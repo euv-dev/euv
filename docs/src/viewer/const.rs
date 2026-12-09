@@ -328,3 +328,6 @@ pub(crate) const WEB_MIME_TEXT_PLAIN: &str = "text/plain";
 pub(crate) const WEB_PROP_DOCS_WAKE: &str = "__euvDocsWake";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_DOCS_IDLE_SETTLE_MS: f64 = 350.0;
+/// Maximum number of buffered re-entrant browser DOM events kept in the docs viewer queue.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_DOCS_DEFERRED_EVENT_CAP: usize = 256;

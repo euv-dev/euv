@@ -124,9 +124,7 @@ impl EuvStreamingMarkdown {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvStreamingMarkdown`.
-#[component]
-/// Inherent implementation of [`EuvStreamingMarkdown`].
+/// Component rendering implementation for [`EuvStreamingMarkdown`].
 impl EuvStreamingMarkdown {
     /// Renders `EuvStreamingMarkdown` with true O(Δ) incremental committed-block mounting, live healed tail patching, citation popovers, and smart sticky auto-scroll.
     ///
@@ -137,7 +135,7 @@ impl EuvStreamingMarkdown {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -429,15 +427,17 @@ impl EuvStreamingMarkdown {
                     Vec<StreamingMdBlock>,
                 ) = {
                     let prev_count: usize = mounted_committed.get();
-                    let mut parser_guard: RefMut<'_, StreamingMarkdownParser> =
-                        parser_cell.borrow_mut();
-                    let mut raw_guard: RefMut<'_, String> = last_raw.borrow_mut();
+                    let (Ok(mut parser_guard), Ok(mut raw_guard)) =
+                        (parser_cell.try_borrow_mut(), last_raw.try_borrow_mut())
+                    else {
+                        return;
+                    };
                     let _: &mut StreamingMarkdownParser =
                         parser_guard.set_thinking_elapsed_ms(elapsed_ms);
                     let is_append: bool =
                         !theme_changed && raw_text.starts_with(raw_guard.as_str());
                     if is_append {
-                        let delta_slice: &str = &raw_text[raw_guard.len()..];
+                        let delta_slice: &str = raw_text.get(raw_guard.len()..).unwrap_or("");
                         if !delta_slice.is_empty() {
                             let _: StreamingParseDelta = parser_guard.push_chunk(delta_slice);
                         }

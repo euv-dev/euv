@@ -18,3 +18,12 @@ pub(crate) const HIT_TEST_STACK_PORTAL_CAP: usize = 32;
 
 /// Stack depth capacity for zero-allocation ancestor path comparison in `tree_order_pair`.
 pub(crate) const HIT_TEST_STACK_PATH_CAP: usize = 64;
+
+/// Maximum finite logical layout dimension accepted at the `LayoutEngine` boundary to prevent infinity/overflow propagation.
+pub(crate) const LAYOUT_MAX_DIMENSION: f32 = 1.0e7;
+
+/// Minimum display scale factor accepted at the `LayoutEngine` damage scaling boundary.
+pub(crate) const LAYOUT_MIN_SCALE: f32 = 0.25;
+
+/// Maximum display scale factor accepted at the `LayoutEngine` damage scaling boundary.
+pub(crate) const LAYOUT_MAX_SCALE: f32 = 16.0;

@@ -2230,7 +2230,7 @@ impl UiAnomalyAuditor {
         let NodeKind::Text(content) = node.get_kind() else {
             return;
         };
-        if content.trim().is_empty() {
+        if content.trim().is_empty() || CodeThemePalette::is_eva_editor_surface(eff_bg) {
             return;
         }
         let text_style: TextStyle = node.style_ref().get_text();

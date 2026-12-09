@@ -876,3 +876,140 @@ fn emoji_grapheme_combining_atlas_and_measurer_coverage_matrix() {
         measurer.measure("e\u{0301} 😀 👨‍👩‍👧‍👦 中文", ellip_style, Some(40.0));
     assert_eq!(ellip_plain.get_lines().len(), 1);
 }
+
+#[test]
+fn font_nan_inf_and_malformed_buffer_defensive_boundaries_never_panic() {
+    let style: TextStyle = *TextStyle::default().set_font_size(16.0);
+    let key_nan_style: GlyphKey = GlyphKey::from_style('A', f32::NAN, FontWeight::Bold);
+    let key_inf_text: GlyphKey = GlyphKey::from_text_style('A', f32::INFINITY, style);
+    let key_resized: GlyphKey = key_nan_style.with_physical_size(f32::NEG_INFINITY);
+    assert!(key_nan_style.physical_size_px() >= GLYPH_MIN_PHYSICAL_PX);
+    assert!(key_inf_text.physical_size_px() <= GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
+    assert!(key_resized.physical_size_px() >= GLYPH_MIN_PHYSICAL_PX);
+    let truncated_glyph: RasterizedGlyph = RasterizedGlyph::new(8, 8, 8, vec![255, 255, 0, 0]);
+    let sdf: SdfGlyphField = build_glyph_sdf_field(&truncated_glyph, f32::NAN, f32::NAN);
+    assert_eq!(sdf.get_width(), 8);
+    assert_eq!(sdf.get_height(), 8);
+    let eval_nan: RasterizedGlyph = evaluate_glyph_sdf(&sdf, f32::NAN);
+    assert!(eval_nan.get_advance() >= 4);
+    let malformed_sdf: SdfGlyphField = SdfGlyphField::new(8, 8, f32::NAN, 4.0, f32::NAN, vec![0.0]);
+    let eval_malformed: RasterizedGlyph = evaluate_glyph_sdf(&malformed_sdf, 24.0);
+    assert!(eval_malformed.get_advance() >= 4);
+    let nan_emoji: RasterizedGlyph = rasterize_emoji_deterministic("😀", f32::NAN);
+    assert!(nan_emoji.is_color_rgba());
+    assert!(nan_emoji.get_advance() >= 8);
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    let det: NativeSystemFont = NativeSystemFont::deterministic();
+    let slot: u32 = atlas.get_or_rasterize_cluster_slot_with("👨‍👩‍👧‍👦", f32::NAN, style, &det);
+    assert!(atlas.get_glyph_by_slot(slot).is_some());
+    let mut nan_style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = nan_style
+        .set_font_size(f32::NAN)
+        .set_letter_spacing(f32::NAN);
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let sz: Size = measurer.measure_size("Hello 😀 中文", nan_style, Some(100.0));
+    assert!(sz.get_width().is_finite() && sz.get_height().is_finite());
+    let layout: TextLayoutResult = measurer.measure("Hello 😀 中文", nan_style, Some(100.0));
+    assert!(layout.get_size().get_width().is_finite());
+}
+
+#[test]
+fn decode_freetype_bitmap_into_enforces_abs_pitch_bounds_across_all_pixel_modes() {
+    let mut dst: Vec<u8> = Vec::new();
+    let gray_src: [u8; 4] = [10, 20, 30, 40];
+    decode_freetype_bitmap_into(
+        &gray_src,
+        (6, 2, 2, FT_PIXEL_MODE_GRAY),
+        (8, 4, 1, 1),
+        &mut dst,
+    );
+    assert_eq!(dst.len(), 32);
+    assert_eq!(dst[8 + 1], 10);
+    assert_eq!(dst[8 + 2], 20);
+    assert_eq!(dst[8 + 3], 0);
+    assert_eq!(dst[16 + 1], 30);
+    assert_eq!(dst[16 + 2], 40);
+    decode_freetype_bitmap_into(
+        &gray_src,
+        (2, 2, -2, FT_PIXEL_MODE_GRAY),
+        (4, 2, 0, 0),
+        &mut dst,
+    );
+    assert_eq!(dst[0], 30);
+    assert_eq!(dst[1], 40);
+    assert_eq!(dst[4], 10);
+    assert_eq!(dst[5], 20);
+    let mono_src: [u8; 1] = [0b1010_0000];
+    decode_freetype_bitmap_into(
+        &mono_src,
+        (16, 1, 1, FT_PIXEL_MODE_MONO),
+        (16, 1, 0, 0),
+        &mut dst,
+    );
+    assert_eq!(dst[0], 255);
+    assert_eq!(dst[1], 0);
+    assert_eq!(dst[2], 255);
+    assert_eq!(dst[8], 0);
+    let gray2_src: [u8; 1] = [0b11_10_01_00];
+    decode_freetype_bitmap_into(
+        &gray2_src,
+        (8, 1, 1, FT_PIXEL_MODE_GRAY2),
+        (8, 1, 0, 0),
+        &mut dst,
+    );
+    assert_eq!(dst[0], 255);
+    assert_eq!(dst[1], 170);
+    assert_eq!(dst[2], 85);
+    assert_eq!(dst[3], 0);
+    assert_eq!(dst[4], 0);
+    let gray4_src: [u8; 1] = [0xF8];
+    decode_freetype_bitmap_into(
+        &gray4_src,
+        (6, 1, 1, FT_PIXEL_MODE_GRAY4),
+        (6, 1, 0, 0),
+        &mut dst,
+    );
+    assert_eq!(dst[0], 255);
+    assert_eq!(dst[1], 136);
+    assert_eq!(dst[2], 0);
+    let bgra_src: [u8; 8] = [10, 20, 30, 255, 64, 32, 16, 128];
+    decode_freetype_bitmap_into(
+        &bgra_src,
+        (4, 1, 8, FT_PIXEL_MODE_BGRA),
+        (4, 1, 0, 0),
+        &mut dst,
+    );
+    assert_eq!(dst.len(), 16);
+    assert_eq!(&dst[0..4], &[30, 20, 10, 255]);
+    assert_eq!(dst[7], 128);
+    assert_eq!(&dst[8..12], &[0, 0, 0, 0]);
+    let unknown_src: [u8; 2] = [77, 88];
+    decode_freetype_bitmap_into(&unknown_src, (8, 1, 2, 99), (8, 1, -1, 0), &mut dst);
+    assert_eq!(dst[0], 88);
+    assert_eq!(dst[1], 0);
+    decode_freetype_bitmap_into(&[], (4, 1, 4, FT_PIXEL_MODE_GRAY), (4, 1, 0, 0), &mut dst);
+    assert_eq!(dst, vec![0, 0, 0, 0]);
+    decode_freetype_bitmap_into(
+        &gray_src,
+        (2, 2, 2, FT_PIXEL_MODE_GRAY),
+        (4, 2, 4, 0),
+        &mut dst,
+    );
+    assert_eq!(dst, vec![0; 8]);
+    decode_freetype_bitmap_into(
+        &gray_src,
+        (2, 3, 2, FT_PIXEL_MODE_GRAY),
+        (4, 2, 0, -1),
+        &mut dst,
+    );
+    assert_eq!(dst[0], 30);
+    assert_eq!(dst[1], 40);
+    let bgra_zero_alpha: [u8; 4] = [10, 20, 30, 0];
+    decode_freetype_bitmap_into(
+        &bgra_zero_alpha,
+        (1, 1, 4, FT_PIXEL_MODE_BGRA),
+        (1, 1, 0, 0),
+        &mut dst,
+    );
+    assert_eq!(dst, vec![0, 0, 0, 0]);
+}

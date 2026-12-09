@@ -115,6 +115,77 @@ pub(crate) struct StereoPcmRingBuffer {
     pub(crate) underruns: u64,
 }
 
+/// Continuous procedural DSP oscillator and filter state mixed inside `AudioMixerCore` with zero allocations.
+#[derive(Clone, Copy, Data, Debug)]
+pub(crate) struct AudioContinuousSynthState {
+    /// Target continuous soundscape parameters updated from the active game scene.
+    #[get(type(copy))]
+    pub(crate) target_bed: ContinuousAudioBed,
+    /// One-pole smoothed normalized engine RPM.
+    #[get(type(copy))]
+    pub(crate) smooth_rpm: f32,
+    /// One-pole smoothed engine throttle load.
+    #[get(type(copy))]
+    pub(crate) smooth_throttle: f32,
+    /// One-pole smoothed engine presence envelope (`0.0` off, `1.0` active).
+    #[get(type(copy))]
+    pub(crate) smooth_engine_env: f32,
+    /// One-pole smoothed turbo/nitrous boost spool.
+    #[get(type(copy))]
+    pub(crate) smooth_boost: f32,
+    /// One-pole smoothed tire drift slip level.
+    #[get(type(copy))]
+    pub(crate) smooth_tire_slip: f32,
+    /// One-pole smoothed aerodynamic wind intensity.
+    #[get(type(copy))]
+    pub(crate) smooth_wind: f32,
+    /// One-pole smoothed ambient water level.
+    #[get(type(copy))]
+    pub(crate) smooth_water_ambient: f32,
+    /// One-pole smoothed dynamic water slosh turbulence.
+    #[get(type(copy))]
+    pub(crate) smooth_water_slosh: f32,
+    /// Primary combustion firing oscillator phase in radians.
+    #[get(type(copy))]
+    pub(crate) engine_phase: f32,
+    /// High-frequency turbocharger compressor whine phase in radians.
+    #[get(type(copy))]
+    pub(crate) turbo_phase: f32,
+    /// Slow left-channel coastal wave LFO phase in radians.
+    #[get(type(copy))]
+    pub(crate) wave_lfo_left: f32,
+    /// Slow right-channel coastal wave LFO phase in radians.
+    #[get(type(copy))]
+    pub(crate) wave_lfo_right: f32,
+    /// Bandpass state variable low-pass memory for tire screech resonance.
+    #[get(type(copy))]
+    pub(crate) tire_bp_low: f32,
+    /// Bandpass state variable band-pass memory for tire screech resonance.
+    #[get(type(copy))]
+    pub(crate) tire_bp_band: f32,
+    /// Left-channel one-pole low-pass filter state for aerodynamic wind rush.
+    #[get(type(copy))]
+    pub(crate) wind_lp_left: f32,
+    /// Right-channel one-pole low-pass filter state for aerodynamic wind rush.
+    #[get(type(copy))]
+    pub(crate) wind_lp_right: f32,
+    /// Left-channel low-pass filter state for ambient coastal/vessel water.
+    #[get(type(copy))]
+    pub(crate) water_lp_left: f32,
+    /// Right-channel low-pass filter state for ambient coastal/vessel water.
+    #[get(type(copy))]
+    pub(crate) water_lp_right: f32,
+    /// Bandpass filter low-pass state for dynamic liquid slosh swirl.
+    #[get(type(copy))]
+    pub(crate) slosh_bp_low: f32,
+    /// Bandpass filter band-pass state for dynamic liquid slosh swirl.
+    #[get(type(copy))]
+    pub(crate) slosh_bp_band: f32,
+    /// Deterministic LCG PRNG state for stereo procedural noise generators.
+    #[get(type(copy))]
+    pub(crate) noise_state: u32,
+}
+
 /// Shared synchronized mixer state accessed by both game-thread producers and audio-thread consumers.
 #[derive(Data, Debug)]
 pub(crate) struct AudioMixerCore {
@@ -123,6 +194,8 @@ pub(crate) struct AudioMixerCore {
     pub(crate) config: AudioOutputConfig,
     /// Active polyphonic synthesized voices.
     pub(crate) voices: Vec<AudioSynthVoice>,
+    /// Continuous procedural soundscape DSP state (engine, drift, wind, water).
+    pub(crate) continuous: AudioContinuousSynthState,
     /// Interleaved stereo f32 PCM output ring buffer.
     pub(crate) ring: StereoPcmRingBuffer,
     /// Global output mute toggle.
@@ -145,8 +218,8 @@ pub(crate) struct AudioMixerCore {
     pub(crate) peak_amplitude: f32,
 }
 
-/// Native macOS CoreAudio AUHAL handle with RAII stop and disposal semantics.
-#[cfg(target_os = "macos")]
+/// Native Apple CoreAudio (`AudioToolbox` AUHAL on macOS, RemoteIO on iOS) handle with RAII teardown.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[derive(Data, Debug)]
 pub(crate) struct CoreAudioAuhalHandle {
     /// Retained `AudioUnit` (`AudioComponentInstance`) raw pointer.
@@ -160,32 +233,32 @@ pub(crate) struct CoreAudioAuhalHandle {
     pub(crate) running: bool,
 }
 
-/// Cross-platform wrapper holding an optional native macOS CoreAudio AUHAL handle.
-#[cfg(target_os = "macos")]
+/// Cross-platform wrapper holding an optional native Apple CoreAudio handle.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[derive(Data, Default)]
 pub(crate) struct NativeAudioDriverSlot {
-    /// Active macOS CoreAudio AUHAL driver handle when started natively.
+    /// Active CoreAudio AUHAL/RemoteIO driver handle when started natively.
     #[get(skip)]
     pub(crate) coreaudio: Option<CoreAudioAuhalHandle>,
 }
 
-/// Cross-platform placeholder slot on targets using deterministic software pull mixing.
-#[cfg(not(target_os = "macos"))]
+/// Cross-platform placeholder slot on targets using WebAudio streaming or deterministic software pull mixing.
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 #[derive(Data, Default)]
 pub(crate) struct NativeAudioDriverSlot {
-    /// Marker state on targets using software pull mixing.
+    /// Whether the WebAudio gesture-unlocked bridge or pull driver is active.
     #[get(type(copy))]
     pub(crate) active: bool,
 }
 
 /// CoreAudio `AudioComponentDescription` C ABI layout.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AudioComponentDescriptionC {
     /// Component type FourCC (`kAudioUnitType_Output`).
     pub(crate) component_type: u32,
-    /// Component subtype FourCC (`kAudioUnitSubType_DefaultOutput`).
+    /// Component subtype FourCC (`kAudioUnitSubType_DefaultOutput` or `kAudioUnitSubType_RemoteIO`).
     pub(crate) component_sub_type: u32,
     /// Component manufacturer FourCC (`kAudioUnitManufacturer_Apple`).
     pub(crate) component_manufacturer: u32,
@@ -196,7 +269,7 @@ pub(crate) struct AudioComponentDescriptionC {
 }
 
 /// CoreAudio `AudioStreamBasicDescription` C ABI layout.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AudioStreamBasicDescriptionC {
@@ -221,7 +294,7 @@ pub(crate) struct AudioStreamBasicDescriptionC {
 }
 
 /// CoreAudio `AURenderCallbackStruct` C ABI layout.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct AuRenderCallbackStructC {
@@ -239,7 +312,7 @@ pub(crate) struct AuRenderCallbackStructC {
 }
 
 /// CoreAudio `AudioBuffer` C ABI layout.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct AudioBufferC {
@@ -252,7 +325,7 @@ pub(crate) struct AudioBufferC {
 }
 
 /// CoreAudio `AudioBufferList` C ABI layout.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct AudioBufferListC {
@@ -262,7 +335,7 @@ pub(crate) struct AudioBufferListC {
     pub(crate) buffers: [AudioBufferC; 1],
 }
 
-/// Production stereo `f32` PCM audio mixer draining `AudioBus` with native macOS CoreAudio AUHAL output and deterministic pull mode.
+/// Production stereo `f32` PCM audio mixer draining `AudioBus` with native CoreAudio/WebAudio output and deterministic pull mode.
 #[derive(Data)]
 pub struct AudioOutputBackend {
     /// Active mixer configuration.
@@ -273,7 +346,7 @@ pub struct AudioOutputBackend {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) core: Arc<Mutex<AudioMixerCore>>,
-    /// Active driver kind (`PullMixer` or verified `CoreAudioAuhal`).
+    /// Active driver kind (`PullMixer`, `CoreAudioAuhal`, `CoreAudioRemoteIo`, or `WebAudio`).
     #[get(type(copy))]
     pub(crate) driver_kind: AudioDriverKind,
     /// Current backend lifecycle state.
@@ -284,4 +357,32 @@ pub struct AudioOutputBackend {
     #[get_mut(pub(crate))]
     #[set(skip)]
     pub(crate) native_slot: NativeAudioDriverSlot,
+    /// Reusable stereo PCM scratch buffer for zero-allocation WebAudio frame pumping.
+    #[cfg(target_arch = "wasm32")]
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) pump_scratch: Vec<f32>,
+}
+
+/// Internal state backing a shared `GameAudioSession`.
+#[derive(Debug)]
+pub(crate) struct GameAudioSessionInner {
+    /// Lazily initialized cross-platform audio output backend.
+    pub(crate) backend: Option<AudioOutputBackend>,
+    /// Global user mute toggle synchronized across all game scenes.
+    pub(crate) muted: bool,
+    /// Master output volume in `[0.0, 1.0]`.
+    pub(crate) master_gain: f32,
+    /// Whether `start_best_effort` should skip native OS speaker startup (headless / CI).
+    pub(crate) headless: bool,
+    /// Whether the Web Audio context has been unlocked by a user gesture.
+    pub(crate) gesture_unlocked: bool,
+}
+
+/// Cloneable shared game audio controller coordinating procedural synthesis, native/WebAudio playback, muting, and route-leave silence across all game scenes.
+#[derive(Clone, Debug)]
+pub struct GameAudioSession {
+    /// Reference-counted non-reentrant cell owning the lazy audio backend and mute state.
+    pub(crate) inner: Rc<RefCell<GameAudioSessionInner>>,
 }

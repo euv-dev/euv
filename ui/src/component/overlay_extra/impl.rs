@@ -1,8 +1,6 @@
 use super::*;
 
-/// Declarative `#[component]` implementation for `EuvDrawer`.
-#[component]
-/// Inherent implementation of [`EuvDrawer`].
+/// Component rendering implementation for [`EuvDrawer`].
 impl EuvDrawer {
     /// Renders `EuvDrawer` into the ambient framework-managed `Context`.
     ///
@@ -13,7 +11,7 @@ impl EuvDrawer {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -661,9 +659,7 @@ impl EuvDrawer {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvSheet`.
-#[component]
-/// Inherent implementation of [`EuvSheet`].
+/// Component rendering implementation for [`EuvSheet`].
 impl EuvSheet {
     /// Renders `EuvSheet` into the ambient framework-managed `Context`.
     ///
@@ -674,7 +670,7 @@ impl EuvSheet {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1333,9 +1329,7 @@ impl EuvSheet {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvPopover`.
-#[component]
-/// Inherent implementation of [`EuvPopover`].
+/// Component rendering implementation for [`EuvPopover`].
 impl EuvPopover {
     /// Renders `EuvPopover` into the ambient framework-managed `Context`.
     ///
@@ -1346,7 +1340,7 @@ impl EuvPopover {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1498,9 +1492,7 @@ impl EuvTooltip {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvTooltip`.
-#[component]
-/// Inherent implementation of [`EuvTooltip`].
+/// Component rendering implementation for [`EuvTooltip`].
 impl EuvTooltip {
     /// Renders `EuvTooltip` into the ambient framework-managed `Context`.
     ///
@@ -1511,7 +1503,7 @@ impl EuvTooltip {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1772,9 +1764,7 @@ impl EuvDropdown {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvDropdown`.
-#[component]
-/// Inherent implementation of [`EuvDropdown`].
+/// Component rendering implementation for [`EuvDropdown`].
 impl EuvDropdown {
     /// Renders `EuvDropdown` into the ambient framework-managed `Context`.
     ///
@@ -1785,7 +1775,7 @@ impl EuvDropdown {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -2177,9 +2167,7 @@ impl EuvNotification {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvNotification`.
-#[component]
-/// Inherent implementation of [`EuvNotification`].
+/// Component rendering implementation for [`EuvNotification`].
 impl EuvNotification {
     /// Renders `EuvNotification` into the ambient framework-managed `Context`.
     ///
@@ -2190,7 +2178,7 @@ impl EuvNotification {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -2449,9 +2437,7 @@ impl EuvNotification {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvLoading`.
-#[component]
-/// Inherent implementation of [`EuvLoading`].
+/// Component rendering implementation for [`EuvLoading`].
 impl EuvLoading {
     /// Renders `EuvLoading` into the ambient framework-managed `Context`.
     ///
@@ -2462,7 +2448,7 @@ impl EuvLoading {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -2786,9 +2772,7 @@ impl EuvWebViewSheet {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvWebViewSheet`.
-#[component]
-/// Inherent implementation of [`EuvWebViewSheet`].
+/// Component rendering implementation for [`EuvWebViewSheet`].
 impl EuvWebViewSheet {
     /// Renders `EuvWebViewSheet` as a bottom half-sheet drawer synchronized with the native WebView bridge.
     ///
@@ -2799,7 +2783,7 @@ impl EuvWebViewSheet {
     /// # Returns
     ///
     /// - `NodeId` - Mounted portal root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tokens: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -3641,15 +3625,17 @@ impl EuvWebViewSheet {
                             (),
                         );
                     }
-                    let url_changed: bool = {
-                        let mut prev_guard: RefMut<'_, String> = prev_url_cell.borrow_mut();
-                        if *prev_guard != current_url {
-                            *prev_guard = current_url.clone();
-                            true
+                    let url_changed: bool =
+                        if let Ok(mut prev_guard) = prev_url_cell.try_borrow_mut() {
+                            if *prev_guard != current_url {
+                                *prev_guard = current_url.clone();
+                                true
+                            } else {
+                                false
+                            }
                         } else {
                             false
-                        }
-                    };
+                        };
                     if (needs_mount || url_changed) && !current_url.trim().is_empty() {
                         if !needs_mount && is_webview_sheet_native_attached() {
                             let _: bool =
@@ -3661,7 +3647,9 @@ impl EuvWebViewSheet {
                     }
                 } else if was_open {
                     cancel_pending_webview_sheet_open();
-                    prev_url_cell.borrow_mut().clear();
+                    if let Ok(mut prev_guard) = prev_url_cell.try_borrow_mut() {
+                        prev_guard.clear();
+                    }
                     drag_close_active.set(false);
                     drag_close_moved.set(false);
                     let _: bool = expanded_sig.set_if_changed(false);
@@ -3800,9 +3788,7 @@ impl EuvExternalLink {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvExternalLink`.
-#[component]
-/// Inherent implementation of [`EuvExternalLink`].
+/// Component rendering implementation for [`EuvExternalLink`].
 impl EuvExternalLink {
     /// Renders `EuvExternalLink` as a contrast-paired external browser launch control.
     ///
@@ -3813,7 +3799,7 @@ impl EuvExternalLink {
     /// # Returns
     ///
     /// - `NodeId` - Mounted external link node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let label_owned: String = self.get_label().clone();

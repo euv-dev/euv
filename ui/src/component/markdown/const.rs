@@ -1,3 +1,5 @@
+use super::*;
+
 /// Exact VS Code `Eva Light Bold` editor background (`#EBEEF5`).
 pub const EVA_LIGHT_BG: u32 = 0xEBEEF5;
 /// Exact VS Code `Eva Light Bold` header / tab strip background (`#E1E4EB`).
@@ -6,77 +8,118 @@ pub const EVA_LIGHT_HEADER_BG: u32 = 0xE1E4EB;
 pub const EVA_LIGHT_BORDER: u32 = 0xCED1D7;
 /// Exact VS Code `Eva Light Bold` foreground text (`#5D5D5F`).
 pub const EVA_LIGHT_FG: u32 = 0x5D5D5F;
-/// WCAG-compliant VS Code `Eva Light Bold` line number color (`#63656B`).
-pub const EVA_LIGHT_LINE_NUM: u32 = 0x63656B;
+/// Exact VS Code `Eva Light Bold` line number foreground (`#B3B3B4`).
+pub const EVA_LIGHT_LINE_NUM: u32 = 0xB3B3B4;
+/// Exact VS Code `Eva Light Bold` active line number foreground (`#5D5D5F`).
+pub const EVA_LIGHT_LINE_NUM_ACTIVE: u32 = 0x5D5D5F;
 /// Exact VS Code `Eva Light Bold` active / highlighted line background (`#E3E6ED`).
 pub const EVA_LIGHT_LINE_HL: u32 = 0xE3E6ED;
-/// WCAG-compliant VS Code `Eva Light Bold` comment foreground (`#68686C`, italic).
-pub const EVA_LIGHT_COMMENT: u32 = 0x68686C;
-/// Exact VS Code `Eva Light Bold` storage keyword foreground (`#7C4DFF`, bold).
+/// Exact VS Code `Eva Light Bold` comment foreground (`#A9A9AA`, italic).
+pub const EVA_LIGHT_COMMENT: u32 = 0xA9A9AA;
+/// Exact VS Code `Eva Light Bold` storage / import keyword foreground (`#7C4DFF`, bold).
 pub const EVA_LIGHT_KEYWORD: u32 = 0x7C4DFF;
-/// Exact VS Code `Eva Light Bold` control-flow keyword foreground (`#C838C6`, bold).
+/// Exact VS Code `Eva Light Bold` control-flow / logical / comparison keyword foreground (`#C838C6`, bold).
 pub const EVA_LIGHT_CONTROL: u32 = 0xC838C6;
-/// WCAG-compliant VS Code `Eva Light Bold` operator foreground (`#007177`).
-pub const EVA_LIGHT_OPERATOR: u32 = 0x007177;
-/// WCAG-compliant VS Code `Eva Light Bold` string literal foreground (`#246B28`).
-pub const EVA_LIGHT_STRING: u32 = 0x246B28;
-/// WCAG-compliant VS Code `Eva Light Bold` numeric constant foreground (`#B33B0A`).
-pub const EVA_LIGHT_NUMBER: u32 = 0xB33B0A;
+/// Exact VS Code `Eva Light Bold` `self` / `this` / `super` language variable foreground (`#FA278E`, bold).
+pub const EVA_LIGHT_SELF: u32 = 0xFA278E;
+/// Exact VS Code `Eva Light Bold` operator foreground (`#00BEC4`).
+pub const EVA_LIGHT_OPERATOR: u32 = 0x00BEC4;
+/// Exact VS Code `Eva Light Bold` string literal foreground (`#53A053`).
+pub const EVA_LIGHT_STRING: u32 = 0x53A053;
+/// Exact VS Code `Eva Light Bold` string escape character foreground (`#888888`).
+pub const EVA_LIGHT_ESCAPE: u32 = 0x888888;
+/// Exact VS Code `Eva Light Bold` numeric literal / constant variable foreground (`#FF6D12`).
+pub const EVA_LIGHT_NUMBER: u32 = 0xFF6D12;
 /// Exact VS Code `Eva Light Bold` language constant / boolean foreground (`#C838C6`, bold).
 pub const EVA_LIGHT_CONSTANT: u32 = 0xC838C6;
-/// Exact VS Code `Eva Light Bold` function / macro / attribute foreground (`#437AED`, bold).
+/// Exact VS Code `Eva Light Bold` function / macro / attribute / lifetime foreground (`#437AED`, bold).
 pub const EVA_LIGHT_FUNCTION: u32 = 0x437AED;
-/// WCAG-compliant VS Code `Eva Light Bold` user type / struct / trait foreground (`#007177`).
-pub const EVA_LIGHT_TYPE: u32 = 0x007177;
-/// WCAG-compliant VS Code `Eva Light Bold` primitive / numeric type foreground (`#B83280`).
-pub const EVA_LIGHT_PRIMITIVE: u32 = 0xB83280;
-/// WCAG-compliant VS Code `Eva Light Bold` parameter / bold markup foreground (`#8A5B00`).
-pub const EVA_LIGHT_PARAM: u32 = 0x8A5B00;
-/// Exact VS Code `Eva Light Bold` property / Result / heading foreground (`#CD6069`).
+/// Exact VS Code `Eva Light Bold` user type / struct / trait foreground (`#00BEC4`).
+pub const EVA_LIGHT_TYPE: u32 = 0x00BEC4;
+/// Exact VS Code `Eva Light Bold` primitive / numeric type foreground (`#EF8ED8`).
+pub const EVA_LIGHT_PRIMITIVE: u32 = 0xEF8ED8;
+/// Exact VS Code `Eva Light Bold` parameter / bold markup foreground (`#F0AA0B`).
+pub const EVA_LIGHT_PARAM: u32 = 0xF0AA0B;
+/// Exact VS Code `Eva Light Bold` property / namespace / `Result` / heading foreground (`#CD6069`).
 pub const EVA_LIGHT_PROPERTY: u32 = 0xCD6069;
-/// WCAG-compliant VS Code `Eva Light Bold` punctuation foreground (`#5E6068`).
-pub const EVA_LIGHT_PUNCT: u32 = 0x5E6068;
+/// Exact VS Code `Eva Light Bold` comma / delimiter punctuation foreground (`#A0A1A7F2`).
+pub const EVA_LIGHT_PUNCT: u32 = 0xA0A1A7;
+/// Exact VS Code `Eva Light Bold` comma punctuation alpha (`0xF2`).
+pub const EVA_LIGHT_PUNCT_ALPHA: u8 = 0xF2;
+/// Exact VS Code `Eva Light Bold` colon separator punctuation foreground (`#8E8E90`).
+pub const EVA_LIGHT_PUNCT_COLON: u32 = 0x8E8E90;
+/// Exact VS Code `Eva Light Bold` statement terminator (`;`) punctuation foreground (`#A9A9AA`).
+pub const EVA_LIGHT_PUNCT_SEMI: u32 = 0xA9A9AA;
+/// Exact VS Code `Eva Light Bold` accessor dot / assignment punctuation foreground (`#5D5D5FD8`).
+pub const EVA_LIGHT_PUNCT_DOT: u32 = 0x5D5D5F;
+/// Exact VS Code `Eva Light Bold` accessor dot / bracket level 1 alpha (`0xD8`).
+pub const EVA_LIGHT_PUNCT_DOT_ALPHA: u8 = 0xD8;
 /// Exact VS Code `Eva Light Bold` inline code background (`#E5E8EF`).
 pub const EVA_LIGHT_INLINE_CODE_BG: u32 = 0xE5E8EF;
-/// WCAG-compliant VS Code `Eva Light Bold` inline code foreground (`#246B28`).
-pub const EVA_LIGHT_INLINE_CODE_FG: u32 = 0x246B28;
+/// Exact VS Code `Eva Light Bold` inline code foreground (`#53A053`).
+pub const EVA_LIGHT_INLINE_CODE_FG: u32 = 0x53A053;
 /// Exact VS Code `Eva Light Bold` blockquote background (`#E0E3E9`).
 pub const EVA_LIGHT_QUOTE_BG: u32 = 0xE0E3E9;
 /// Exact VS Code `Eva Light Bold` blockquote border (`#598DEF`).
 pub const EVA_LIGHT_QUOTE_BORDER: u32 = 0x598DEF;
-/// WCAG-compliant VS Code `Eva Light Bold` hyperlink foreground (`#1D55D6`).
-pub const EVA_LIGHT_LINK: u32 = 0x1D55D6;
-/// WCAG-compliant VS Code `Eva Light Bold` diff inserted line foreground (`#246B28`).
-pub const EVA_LIGHT_DIFF_ADD: u32 = 0x246B28;
-/// WCAG-compliant VS Code `Eva Light Bold` diff deleted line foreground (`#C92A2A`).
-pub const EVA_LIGHT_DIFF_DEL: u32 = 0xC92A2A;
+/// Exact VS Code `Eva Light Bold` hyperlink foreground (`#437AED`).
+pub const EVA_LIGHT_LINK: u32 = 0x437AED;
+/// Exact VS Code `Eva Light Bold` diff inserted line / gutter foreground (`#44C145`).
+pub const EVA_LIGHT_DIFF_ADD: u32 = 0x44C145;
+/// Exact VS Code `Eva Light Bold` diff deleted line / gutter foreground (`#F14C4C`).
+pub const EVA_LIGHT_DIFF_DEL: u32 = 0xF14C4C;
+/// Exact VS Code `Eva Light Bold` diff hunk header / range foreground (`#9277E6`).
+pub const EVA_LIGHT_DIFF_HEADER: u32 = 0x9277E6;
+/// Exact VS Code `Eva Light Bold` `diffEditor.insertedLineBackground` alpha (`#44C14533`).
+pub const EVA_LIGHT_DIFF_ADD_LINE_ALPHA: u8 = 0x33;
+/// Exact VS Code `Eva Light Bold` `diffEditor.insertedTextBackground` alpha (`#44C14559`).
+pub const EVA_LIGHT_DIFF_ADD_TEXT_ALPHA: u8 = 0x59;
+/// Exact VS Code `Eva Light Bold` `diffEditor.removedLineBackground` alpha (`#F14C4C21`).
+pub const EVA_LIGHT_DIFF_DEL_LINE_ALPHA: u8 = 0x21;
+/// Exact VS Code `Eva Light Bold` `diffEditor.removedTextBackground` alpha (`#F14C4C33`).
+pub const EVA_LIGHT_DIFF_DEL_TEXT_ALPHA: u8 = 0x33;
+/// Exact VS Code `Eva Light Bold` `diffEditor.diagonalFill` color (`#C4C7CD`).
+pub const EVA_LIGHT_DIFF_DIAGONAL: u32 = 0xC4C7CD;
+/// Exact VS Code `Eva Light Bold` `diffEditor.unchangedRegionBackground` (`#E4E7EE`).
+pub const EVA_LIGHT_DIFF_UNCHANGED_BG: u32 = 0xE4E7EE;
+/// Exact VS Code `Eva Light Bold` `diffEditor.unchangedRegionForeground` (`#5D5D5F`).
+pub const EVA_LIGHT_DIFF_UNCHANGED_FG: u32 = 0x5D5D5F;
+/// Exact VS Code `Eva Light Bold` `editorBracketHighlight.foreground1..6` RGB values.
+pub const EVA_LIGHT_BRACKETS_RGB: [u32; 6] =
+    [0x5D5D5F, 0xC838C6, 0x7C4DFF, 0xF183DA, 0x00BEC4, 0x3EC141];
 /// Exact VS Code `Eva Dark Bold` editor background (`#282C34`).
 pub const EVA_DARK_BG: u32 = 0x282C34;
 /// Exact VS Code `Eva Dark Bold` header / tab strip background (`#21252B`).
 pub const EVA_DARK_HEADER_BG: u32 = 0x21252B;
-/// Exact VS Code `Eva Dark Bold` border color (`#343A46`).
-pub const EVA_DARK_BORDER: u32 = 0x343A46;
+/// Exact VS Code `Eva Dark Bold` `editorGroup.border` color (`#181A1F`).
+pub const EVA_DARK_BORDER: u32 = 0x181A1F;
 /// Exact VS Code `Eva Dark Bold` foreground text (`#B0B7C3`).
 pub const EVA_DARK_FG: u32 = 0xB0B7C3;
-/// WCAG-compliant VS Code `Eva Dark Bold` line number color (`#8E95B3`).
-pub const EVA_DARK_LINE_NUM: u32 = 0x8E95B3;
+/// Exact VS Code `Eva Dark Bold` line number foreground (`#535773`).
+pub const EVA_DARK_LINE_NUM: u32 = 0x535773;
+/// Exact VS Code `Eva Dark Bold` active line number foreground (`#9DA5B3`).
+pub const EVA_DARK_LINE_NUM_ACTIVE: u32 = 0x9DA5B3;
 /// Exact VS Code `Eva Dark Bold` active / highlighted line background (`#2F323C`).
 pub const EVA_DARK_LINE_HL: u32 = 0x2F323C;
-/// WCAG-compliant VS Code `Eva Dark Bold` comment foreground (`#8D96C0`, italic).
-pub const EVA_DARK_COMMENT: u32 = 0x8D96C0;
-/// Exact VS Code `Eva Dark Bold` storage keyword foreground (`#A78CFA`, bold).
+/// Exact VS Code `Eva Dark Bold` comment foreground (`#676E95`, italic).
+pub const EVA_DARK_COMMENT: u32 = 0x676E95;
+/// Exact VS Code `Eva Dark Bold` storage / import keyword foreground (`#A78CFA`, bold).
 pub const EVA_DARK_KEYWORD: u32 = 0xA78CFA;
-/// Exact VS Code `Eva Dark Bold` control-flow keyword foreground (`#CF68E1`, bold).
+/// Exact VS Code `Eva Dark Bold` control-flow / logical / comparison keyword foreground (`#CF68E1`, bold).
 pub const EVA_DARK_CONTROL: u32 = 0xCF68E1;
+/// Exact VS Code `Eva Dark Bold` `self` / `this` / `super` language variable foreground (`#F02B77`, bold).
+pub const EVA_DARK_SELF: u32 = 0xF02B77;
 /// Exact VS Code `Eva Dark Bold` operator foreground (`#56B7C3`).
 pub const EVA_DARK_OPERATOR: u32 = 0x56B7C3;
 /// Exact VS Code `Eva Dark Bold` string literal foreground (`#98C379`).
 pub const EVA_DARK_STRING: u32 = 0x98C379;
-/// Exact VS Code `Eva Dark Bold` numeric constant foreground (`#FF9070`).
+/// Exact VS Code `Eva Dark Bold` string escape character foreground (`#8A97C3`).
+pub const EVA_DARK_ESCAPE: u32 = 0x8A97C3;
+/// Exact VS Code `Eva Dark Bold` numeric literal / constant variable foreground (`#FF9070`).
 pub const EVA_DARK_NUMBER: u32 = 0xFF9070;
 /// Exact VS Code `Eva Dark Bold` language constant / boolean foreground (`#CF68E1`, bold).
 pub const EVA_DARK_CONSTANT: u32 = 0xCF68E1;
-/// Exact VS Code `Eva Dark Bold` function / macro / attribute foreground (`#6495EE`, bold).
+/// Exact VS Code `Eva Dark Bold` function / macro / attribute / lifetime foreground (`#6495EE`, bold).
 pub const EVA_DARK_FUNCTION: u32 = 0x6495EE;
 /// Exact VS Code `Eva Dark Bold` user type / struct / trait foreground (`#56B7C3`).
 pub const EVA_DARK_TYPE: u32 = 0x56B7C3;
@@ -84,10 +127,16 @@ pub const EVA_DARK_TYPE: u32 = 0x56B7C3;
 pub const EVA_DARK_PRIMITIVE: u32 = 0xFF6AB3;
 /// Exact VS Code `Eva Dark Bold` parameter / bold markup foreground (`#E4BF7F`).
 pub const EVA_DARK_PARAM: u32 = 0xE4BF7F;
-/// Exact VS Code `Eva Dark Bold` property / Result / heading foreground (`#E06C75`).
+/// Exact VS Code `Eva Dark Bold` property / namespace / `Result` / heading foreground (`#E06C75`).
 pub const EVA_DARK_PROPERTY: u32 = 0xE06C75;
-/// WCAG-compliant VS Code `Eva Dark Bold` punctuation foreground (`#8B97B0`).
-pub const EVA_DARK_PUNCT: u32 = 0x8B97B0;
+/// Exact VS Code `Eva Dark Bold` comma / delimiter punctuation foreground (`#79859D`).
+pub const EVA_DARK_PUNCT: u32 = 0x79859D;
+/// Exact VS Code `Eva Dark Bold` colon separator punctuation foreground (`#8E99B1`).
+pub const EVA_DARK_PUNCT_COLON: u32 = 0x8E99B1;
+/// Exact VS Code `Eva Dark Bold` statement terminator (`;`) punctuation foreground (`#676E95`).
+pub const EVA_DARK_PUNCT_SEMI: u32 = 0x676E95;
+/// Exact VS Code `Eva Dark Bold` accessor dot / assignment punctuation foreground (`#838FA7`).
+pub const EVA_DARK_PUNCT_DOT: u32 = 0x838FA7;
 /// Exact VS Code `Eva Dark Bold` inline code background (`#181A1F`).
 pub const EVA_DARK_INLINE_CODE_BG: u32 = 0x181A1F;
 /// Exact VS Code `Eva Dark Bold` inline code foreground (`#98C379`).
@@ -96,12 +145,33 @@ pub const EVA_DARK_INLINE_CODE_FG: u32 = 0x98C379;
 pub const EVA_DARK_QUOTE_BG: u32 = 0x31353C;
 /// Exact VS Code `Eva Dark Bold` blockquote border (`#4283F5`).
 pub const EVA_DARK_QUOTE_BORDER: u32 = 0x4283F5;
-/// WCAG-compliant VS Code `Eva Dark Bold` hyperlink foreground (`#60A5FA`).
-pub const EVA_DARK_LINK: u32 = 0x60A5FA;
+/// Exact VS Code `Eva Dark Bold` hyperlink foreground (`#6495EE`).
+pub const EVA_DARK_LINK: u32 = 0x6495EE;
 /// Exact VS Code `Eva Dark Bold` diff inserted line foreground (`#4EC150`).
 pub const EVA_DARK_DIFF_ADD: u32 = 0x4EC150;
-/// Exact VS Code `Eva Dark Bold` diff deleted line foreground (`#F14C4C`).
+/// Exact VS Code `Eva Dark Bold` `editorGutter.addedBackground` (`#40AD41`).
+pub const EVA_DARK_DIFF_GUTTER_ADD: u32 = 0x40AD41;
+/// Exact VS Code `Eva Dark Bold` diff deleted line / gutter foreground (`#F14C4C`).
 pub const EVA_DARK_DIFF_DEL: u32 = 0xF14C4C;
+/// Exact VS Code `Eva Dark Bold` diff hunk header / range foreground (`#A78CFA`).
+pub const EVA_DARK_DIFF_HEADER: u32 = 0xA78CFA;
+/// Exact VS Code `Eva Dark Bold` `diffEditor.insertedLineBackground` alpha (`#4EC15019`).
+pub const EVA_DARK_DIFF_ADD_LINE_ALPHA: u8 = 0x19;
+/// Exact VS Code `Eva Dark Bold` `diffEditor.insertedTextBackground` alpha (`#4EC15033`).
+pub const EVA_DARK_DIFF_ADD_TEXT_ALPHA: u8 = 0x33;
+/// Exact VS Code `Eva Dark Bold` `diffEditor.removedLineBackground` alpha (`#F14C4C33`).
+pub const EVA_DARK_DIFF_DEL_LINE_ALPHA: u8 = 0x33;
+/// Exact VS Code `Eva Dark Bold` `diffEditor.removedTextBackground` alpha (`#F14C4C4C`).
+pub const EVA_DARK_DIFF_DEL_TEXT_ALPHA: u8 = 0x4C;
+/// Exact VS Code `Eva Dark Bold` `diffEditor.diagonalFill` color (`#5F668B`).
+pub const EVA_DARK_DIFF_DIAGONAL: u32 = 0x5F668B;
+/// Exact VS Code `Eva Dark Bold` `diffEditor.unchangedRegionBackground` (`#252931`).
+pub const EVA_DARK_DIFF_UNCHANGED_BG: u32 = 0x252931;
+/// Exact VS Code `Eva Dark Bold` `diffEditor.unchangedRegionForeground` (`#B0B7C3`).
+pub const EVA_DARK_DIFF_UNCHANGED_FG: u32 = 0xB0B7C3;
+/// Exact VS Code `Eva Dark Bold` `editorBracketHighlight.foreground1..6` RGB values.
+pub const EVA_DARK_BRACKETS_RGB: [u32; 6] =
+    [0x838FA7, 0xCF68E1, 0xA78CFA, 0xFF6AB3, 0x56B7C3, 0x3EC141];
 
 pub(crate) const CODE_DOT_RED: u32 = 0xFF5F56;
 pub(crate) const CODE_DOT_YELLOW: u32 = 0xFFBD2E;
@@ -477,6 +547,7 @@ pub(crate) const KW_CTRL_EXTERN: &str = "extern";
 pub(crate) const KW_CTRL_CRATE: &str = "crate";
 pub(crate) const KW_CTRL_SUPER: &str = "super";
 pub(crate) const KW_CTRL_SELF: &str = "self";
+pub(crate) const KW_SELF_THIS: &str = "this";
 pub(crate) const KW_CTRL_SELF_UPPER: &str = "Self";
 pub(crate) const KW_CTRL_DYN: &str = "dyn";
 pub(crate) const KW_CTRL_EXPORT: &str = "export";
@@ -569,8 +640,236 @@ pub(crate) const MD_BYTE_LBRACKET: u8 = b'[';
 pub(crate) const MD_BYTE_RBRACKET: u8 = b']';
 pub(crate) const MD_BYTE_AMP: u8 = b'&';
 pub(crate) const CODE_BYTE_RPAREN: u8 = b')';
+pub(crate) const CODE_BYTE_LBRACE: u8 = b'{';
+pub(crate) const CODE_BYTE_RBRACE: u8 = b'}';
+pub(crate) const CODE_BYTE_COMMA: u8 = b',';
+pub(crate) const CODE_BYTE_SEMI: u8 = b';';
 pub(crate) const CODE_BYTE_GT: u8 = b'>';
 pub(crate) const CODE_BYTE_ZERO: u8 = b'0';
+pub(crate) const CODE_DIFF_HEADER_HUNK: &str = "@@";
+pub(crate) const CODE_DIFF_HEADER_OLD: &str = "---";
+pub(crate) const CODE_DIFF_HEADER_NEW: &str = "+++";
+pub(crate) const CODE_BLOCK_COMMENT_CLOSE: &str = "*/";
+pub(crate) const CODE_LANG_AUTO_ID: &str = "";
+pub(crate) const CODE_LANG_AUTO_DISPLAY: &str = "Auto";
+pub(crate) const CODE_LANG_RS: &str = "rs";
+pub(crate) const CODE_LANG_PATCH: &str = "patch";
+pub(crate) const CODE_LANG_JSONC: &str = "jsonc";
+pub(crate) const CODE_LANG_JSON5: &str = "json5";
+pub(crate) const CODE_FILE_DOCKERFILE: &str = "dockerfile";
+pub(crate) const CODE_FILE_MAKEFILE: &str = "makefile";
+pub(crate) const CODE_FILE_CMAKELISTS: &str = "cmakelists.txt";
+pub(crate) const CODE_FILE_JENKINSFILE: &str = "jenkinsfile";
+pub(crate) const CODE_LANGUAGE_ENTRIES: &[(EuvCodeLanguage, &str, &str, &[&str])] = &[
+    (
+        EuvCodeLanguage::PlainText,
+        "text",
+        "Plain Text",
+        &["txt", "plain", "plaintext"],
+    ),
+    (EuvCodeLanguage::Rust, "rust", "Rust", &["rs"]),
+    (
+        EuvCodeLanguage::TypeScript,
+        "typescript",
+        "TypeScript",
+        &["ts", "mts", "cts"],
+    ),
+    (EuvCodeLanguage::Tsx, "tsx", "TSX", &["typescriptreact"]),
+    (
+        EuvCodeLanguage::JavaScript,
+        "javascript",
+        "JavaScript",
+        &["js", "mjs", "cjs"],
+    ),
+    (EuvCodeLanguage::Jsx, "jsx", "JSX", &["javascriptreact"]),
+    (
+        EuvCodeLanguage::Python,
+        "python",
+        "Python",
+        &["py", "py3", "pyi"],
+    ),
+    (EuvCodeLanguage::Go, "go", "Go", &["golang"]),
+    (EuvCodeLanguage::Java, "java", "Java", &[]),
+    (EuvCodeLanguage::Kotlin, "kotlin", "Kotlin", &["kt", "kts"]),
+    (EuvCodeLanguage::Swift, "swift", "Swift", &[]),
+    (
+        EuvCodeLanguage::ObjectiveC,
+        "objective-c",
+        "Objective-C",
+        &["objc", "obj-c", "m", "mm"],
+    ),
+    (EuvCodeLanguage::C, "c", "C", &["h"]),
+    (
+        EuvCodeLanguage::Cpp,
+        "cpp",
+        "C++",
+        &["c++", "cc", "cxx", "hpp", "hh", "hxx"],
+    ),
+    (EuvCodeLanguage::CSharp, "csharp", "C#", &["cs", "c#"]),
+    (EuvCodeLanguage::Zig, "zig", "Zig", &[]),
+    (EuvCodeLanguage::Ruby, "ruby", "Ruby", &["rb"]),
+    (EuvCodeLanguage::Php, "php", "PHP", &[]),
+    (EuvCodeLanguage::Dart, "dart", "Dart", &[]),
+    (EuvCodeLanguage::Scala, "scala", "Scala", &["sc"]),
+    (EuvCodeLanguage::Elixir, "elixir", "Elixir", &["ex", "exs"]),
+    (EuvCodeLanguage::Erlang, "erlang", "Erlang", &["erl", "hrl"]),
+    (EuvCodeLanguage::Haskell, "haskell", "Haskell", &["hs"]),
+    (EuvCodeLanguage::Lua, "lua", "Lua", &[]),
+    (EuvCodeLanguage::Perl, "perl", "Perl", &["pl", "pm"]),
+    (EuvCodeLanguage::R, "r", "R", &[]),
+    (EuvCodeLanguage::Julia, "julia", "Julia", &["jl"]),
+    (EuvCodeLanguage::OCaml, "ocaml", "OCaml", &["ml", "mli"]),
+    (
+        EuvCodeLanguage::FSharp,
+        "fsharp",
+        "F#",
+        &["fs", "fsx", "f#"],
+    ),
+    (
+        EuvCodeLanguage::Clojure,
+        "clojure",
+        "Clojure",
+        &["clj", "cljs", "edn"],
+    ),
+    (EuvCodeLanguage::Groovy, "groovy", "Groovy", &[]),
+    (EuvCodeLanguage::Elm, "elm", "Elm", &[]),
+    (
+        EuvCodeLanguage::Lisp,
+        "lisp",
+        "Lisp",
+        &["commonlisp", "scheme", "racket"],
+    ),
+    (EuvCodeLanguage::Prolog, "prolog", "Prolog", &[]),
+    (EuvCodeLanguage::V, "v", "V", &["vlang"]),
+    (EuvCodeLanguage::Nim, "nim", "Nim", &[]),
+    (EuvCodeLanguage::Odin, "odin", "Odin", &[]),
+    (EuvCodeLanguage::D, "d", "D", &["dlang"]),
+    (
+        EuvCodeLanguage::Fortran,
+        "fortran",
+        "Fortran",
+        &["f90", "f95"],
+    ),
+    (
+        EuvCodeLanguage::CoffeeScript,
+        "coffeescript",
+        "CoffeeScript",
+        &["coffee"],
+    ),
+    (
+        EuvCodeLanguage::Shell,
+        "shell",
+        "Shell",
+        &["sh", "shellscript"],
+    ),
+    (EuvCodeLanguage::Bash, "bash", "Bash", &[]),
+    (EuvCodeLanguage::Zsh, "zsh", "Zsh", &[]),
+    (EuvCodeLanguage::Fish, "fish", "Fish", &[]),
+    (
+        EuvCodeLanguage::PowerShell,
+        "powershell",
+        "PowerShell",
+        &["ps1", "pwsh"],
+    ),
+    (EuvCodeLanguage::Batch, "batch", "Batch", &["bat", "cmd"]),
+    (
+        EuvCodeLanguage::Sql,
+        "sql",
+        "SQL",
+        &["mysql", "postgres", "postgresql", "sqlite", "plsql"],
+    ),
+    (EuvCodeLanguage::GraphQl, "graphql", "GraphQL", &["gql"]),
+    (EuvCodeLanguage::Prisma, "prisma", "Prisma", &[]),
+    (EuvCodeLanguage::Html, "html", "HTML", &["htm"]),
+    (EuvCodeLanguage::Xml, "xml", "XML", &["xhtml", "plist"]),
+    (EuvCodeLanguage::Svg, "svg", "SVG", &[]),
+    (EuvCodeLanguage::Css, "css", "CSS", &[]),
+    (EuvCodeLanguage::Scss, "scss", "SCSS", &[]),
+    (EuvCodeLanguage::Sass, "sass", "Sass", &[]),
+    (EuvCodeLanguage::Less, "less", "Less", &[]),
+    (EuvCodeLanguage::Stylus, "stylus", "Stylus", &["styl"]),
+    (EuvCodeLanguage::Vue, "vue", "Vue", &[]),
+    (EuvCodeLanguage::Svelte, "svelte", "Svelte", &[]),
+    (EuvCodeLanguage::Astro, "astro", "Astro", &[]),
+    (EuvCodeLanguage::Json, "json", "JSON", &[]),
+    (EuvCodeLanguage::Jsonc, "jsonc", "JSONC", &[]),
+    (EuvCodeLanguage::Json5, "json5", "JSON5", &[]),
+    (EuvCodeLanguage::Yaml, "yaml", "YAML", &["yml"]),
+    (EuvCodeLanguage::Toml, "toml", "TOML", &[]),
+    (EuvCodeLanguage::Ini, "ini", "INI", &["cfg", "conf"]),
+    (EuvCodeLanguage::Env, "env", "Env", &["dotenv"]),
+    (EuvCodeLanguage::Properties, "properties", "Properties", &[]),
+    (
+        EuvCodeLanguage::Markdown,
+        "markdown",
+        "Markdown",
+        &["md", "mdx"],
+    ),
+    (EuvCodeLanguage::Diff, "diff", "Diff", &["patch"]),
+    (
+        EuvCodeLanguage::Dockerfile,
+        "dockerfile",
+        "Dockerfile",
+        &["docker"],
+    ),
+    (
+        EuvCodeLanguage::Makefile,
+        "makefile",
+        "Makefile",
+        &["make", "mk"],
+    ),
+    (EuvCodeLanguage::CMake, "cmake", "CMake", &[]),
+    (EuvCodeLanguage::Nginx, "nginx", "Nginx", &[]),
+    (EuvCodeLanguage::Apache, "apache", "Apache", &["htaccess"]),
+    (
+        EuvCodeLanguage::Protobuf,
+        "protobuf",
+        "Protobuf",
+        &["proto"],
+    ),
+    (EuvCodeLanguage::Thrift, "thrift", "Thrift", &[]),
+    (EuvCodeLanguage::CapnProto, "capnp", "Cap'n Proto", &[]),
+    (EuvCodeLanguage::Solidity, "solidity", "Solidity", &["sol"]),
+    (EuvCodeLanguage::Move, "move", "Move", &[]),
+    (EuvCodeLanguage::Cairo, "cairo", "Cairo", &[]),
+    (EuvCodeLanguage::Wgsl, "wgsl", "WGSL", &[]),
+    (
+        EuvCodeLanguage::Glsl,
+        "glsl",
+        "GLSL",
+        &["vert", "frag", "comp"],
+    ),
+    (EuvCodeLanguage::Hlsl, "hlsl", "HLSL", &[]),
+    (EuvCodeLanguage::Metal, "metal", "Metal", &["msl"]),
+    (
+        EuvCodeLanguage::Asm,
+        "asm",
+        "Assembly",
+        &["assembly", "nasm", "s"],
+    ),
+    (EuvCodeLanguage::Wasm, "wasm", "WebAssembly", &[]),
+    (EuvCodeLanguage::Wat, "wat", "WAT", &["wast"]),
+    (EuvCodeLanguage::Latex, "latex", "LaTeX", &["tex"]),
+    (EuvCodeLanguage::Regex, "regex", "Regex", &["regexp"]),
+    (EuvCodeLanguage::Http, "http", "HTTP", &["rest"]),
+    (EuvCodeLanguage::Csv, "csv", "CSV", &["tsv"]),
+    (EuvCodeLanguage::Log, "log", "Log", &[]),
+    (EuvCodeLanguage::Nix, "nix", "Nix", &[]),
+    (
+        EuvCodeLanguage::Terraform,
+        "terraform",
+        "Terraform",
+        &["tf", "hcl"],
+    ),
+    (EuvCodeLanguage::Bicep, "bicep", "Bicep", &[]),
+    (
+        EuvCodeLanguage::Jenkinsfile,
+        "jenkinsfile",
+        "Jenkinsfile",
+        &[],
+    ),
+    (EuvCodeLanguage::Mermaid, "mermaid", "Mermaid", &[]),
+];
 pub(crate) const CODE_PUNCT_BYTES: &[u8] = b"(){}[],;.:";
 pub(crate) const CODE_OP_BYTES: &[u8] = b"=+-*/><!&|^%";
 pub(crate) const MD_URL_TRAILING_PUNCT: &[u8] = b".,;:!?";

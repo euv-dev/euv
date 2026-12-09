@@ -279,6 +279,12 @@ impl PhysicsWorld2D {
     ///
     /// - `&[CollisionEvent]` - Borrowed slice of solid and trigger contacts detected this step.
     pub fn step_in_place(&mut self, world: &mut GameWorld, dt_secs: f32) -> &[CollisionEvent] {
+        if !dt_secs.is_finite() || dt_secs <= 0.0 {
+            let Self { events_scratch, .. } = self;
+            events_scratch.clear();
+            return events_scratch.as_slice();
+        }
+        let dt_secs: f32 = dt_secs.min(0.25);
         let config_spec: PhysicsConfig = self.get_config();
         let gx_dt: f32 = config_spec.get_gravity().get_x() * dt_secs;
         let gy_dt: f32 = config_spec.get_gravity().get_y() * dt_secs;

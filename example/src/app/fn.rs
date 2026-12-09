@@ -1075,101 +1075,12 @@ pub fn euv_web_boot() {
     }
     on_resize.forget();
     let win_ro: Window = win.clone();
-    let on_ro: Closure<dyn FnMut(f64, f64, f64, f64)> = Closure::wrap(Box::new(
-        move |phys_width_raw: f64, phys_height_raw: f64, css_width: f64, css_height: f64| {
-            let mut metrics_changed: bool = false;
-            let valid_dims: bool = phys_width_raw.is_finite() && phys_height_raw.is_finite();
-            if valid_dims && phys_width_raw >= 64.0 && phys_height_raw >= 64.0 {
-                let observed_width: u32 = phys_width_raw.round().max(1.0) as u32;
-                let observed_height: u32 = phys_height_raw.round().max(1.0) as u32;
-                let prev_phys: (u32, u32) = WEB_OBSERVED_PHYS_SIZE.with(Cell::get);
-                if prev_phys != (observed_width, observed_height) {
-                    WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| {
-                        cell.set((observed_width, observed_height))
-                    });
-                    metrics_changed = true;
-                }
-            }
-            if css_width.is_finite()
-                && css_height.is_finite()
-                && css_width >= 64.0
-                && css_height >= 64.0
-            {
-                let dpr_raw: f64 = win_ro.device_pixel_ratio();
-                let dpr: f32 = if dpr_raw.is_finite() && dpr_raw > 0.0 {
-                    clamp_viewport_scale(dpr_raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
-                } else {
-                    1.0
-                };
-                let (left, top, prev_css_width, prev_css_height, prev_dpr): (
-                    f64,
-                    f64,
-                    f64,
-                    f64,
-                    f32,
-                ) = WEB_CACHED_VIEWPORT.with(Cell::get);
-                let css_changed: bool = (prev_css_width - css_width).abs() > 0.25
-                    || (prev_css_height - css_height).abs() > 0.25
-                    || (prev_dpr - dpr).abs() > 0.005;
-                if css_changed {
-                    WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
-                        cell.set((left, top, css_width, css_height, dpr));
-                    });
-                    metrics_changed = true;
-                }
-                WEB_OBSERVER_HAS_RECT.with(|flag: &Cell<bool>| flag.set(true));
-            }
-            if metrics_changed {
-                web_schedule_viewport_resize(&win_ro);
-            }
-        },
-    )
-        as Box<dyn FnMut(f64, f64, f64, f64)>);
-    let attach_ro_fn: Function =
-        Function::new_with_args(WEB_JS_ATTACH_RESIZE_ARGS, WEB_JS_ATTACH_RESIZE_OBSERVER);
-    drop(attach_ro_fn.call2(
-        &JsValue::NULL,
-        canvas.as_ref(),
-        on_ro.as_ref().unchecked_ref(),
-    ));
-    on_ro.forget();
-    let win_dpr: Window = win.clone();
-    let on_dpr: Closure<dyn FnMut()> = Closure::wrap(Box::new(move || {
-        WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
-        web_schedule_viewport_resize(&win_dpr);
-    }) as Box<dyn FnMut()>);
-    let attach_dpr_fn: Function =
-        Function::new_with_args(WEB_JS_WATCH_DPR_ARGS, WEB_JS_WATCH_DPR_BODY);
-    drop(attach_dpr_fn.call1(&JsValue::NULL, on_dpr.as_ref().unchecked_ref()));
-    on_dpr.forget();
-    let win_fonts: Window = win.clone();
-    let on_fonts_ready: Closure<dyn FnMut()> = Closure::wrap(Box::new(move || {
-        WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
-            if let Ok(mut borrow) = slot.try_borrow_mut()
-                && let Some((app, _)) = borrow.as_mut()
-            {
-                app.get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        let root_id: NodeId = tree.get_root();
-                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        tree.mark_dirty(root_id, dirty_l | DIRTY_PAINT);
-                    },
-                    (),
-                );
-            }
-        });
-        WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
-        if web_should_pump_frames() {
-            web_start_raf_pump(&win_fonts);
-        }
-    }) as Box<dyn FnMut()>);
-    let attach_fonts_fn: Function =
-        Function::new_with_args(WEB_JS_WATCH_DPR_ARGS, WEB_JS_WATCH_FONTS_READY_BODY);
-    drop(attach_fonts_fn.call1(&JsValue::NULL, on_fonts_ready.as_ref().unchecked_ref()));
-    on_fonts_ready.forget();
+    web_attach_canvas_resize_observer(&win_ro, &canvas);
+    web_arm_dpr_media_watcher(&win);
+    web_attach_fonts_ready_listener(&win, &doc);
     let win_raf: Window = win.clone();
     let canvas_raf: HtmlCanvasElement = canvas.clone();
-    WEB_RAF_CALLBACK.with(|slot: &RefCell<Option<Closure<dyn FnMut(f64)>>>| {
+    WEB_RAF_CALLBACK.with(|slot: &WebRafCallback| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             *guard = Some(Closure::wrap(Box::new(move |timestamp_val: f64| {
                 WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.set(None));
@@ -1446,7 +1357,7 @@ fn web_start_raf_pump(win: &Window) {
     if already_scheduled {
         return;
     }
-    WEB_RAF_CALLBACK.with(|slot: &RefCell<Option<Closure<dyn FnMut(f64)>>>| {
+    WEB_RAF_CALLBACK.with(|slot: &WebRafCallback| {
         if let Ok(cb_ref) = slot.try_borrow()
             && let Some(callback_fn) = cb_ref.as_ref()
         {
@@ -1616,7 +1527,247 @@ fn web_stop_raf_pump() {
     WEB_RAF_ACCUM_FRAMES.with(|f_cell: &Cell<u32>| f_cell.set(0));
 }
 
-/// Dispatches a browser-originated `SystemEvent` into the active WebAssembly `App` and pauses or restarts the rAF pump accordingly.
+/// Buffers a DOM event into the non-reentrant FIFO queue and wakes rAF so callbacks firing while `WEB_SHOWCASE_RUNTIME` is borrowed are never dropped.
+///
+/// # Arguments
+///
+/// - `WebDeferredEvent` - Event to defer until the next non-reentrant drain.
+#[cfg(target_arch = "wasm32")]
+fn web_push_deferred_event(event: WebDeferredEvent) {
+    WEB_DEFERRED_EVENTS.with(|queue: &RefCell<WebDeferredEventQueue>| {
+        if let Ok(mut q) = queue.try_borrow_mut() {
+            q.push(event);
+        }
+    });
+    WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+    if web_should_pump_frames()
+        && let Some(win) = window()
+    {
+        web_start_raf_pump(&win);
+    }
+}
+
+/// Attaches a browser `ResizeObserver` onto `canvas` using pure `Reflect` APIs (zero `new Function` / `eval` so strict CSP passes cleanly).
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+/// - `&HtmlCanvasElement` - Mounted showcase `<canvas>`.
+#[cfg(target_arch = "wasm32")]
+fn web_attach_canvas_resize_observer(win: &Window, canvas: &HtmlCanvasElement) {
+    let Ok(ctor_val) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_CTOR_RESIZE_OBSERVER))
+    else {
+        return;
+    };
+    let Ok(ctor_fn) = ctor_val.dyn_into::<Function>() else {
+        return;
+    };
+    let win_ro: Window = win.clone();
+    let on_entries: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |entries: JsValue| {
+        if !Array::is_array(&entries) {
+            return;
+        }
+        let arr: Array = Array::from(&entries);
+        let len: u32 = arr.length();
+        if len == 0 {
+            return;
+        }
+        let entry: JsValue = arr.get(len - 1);
+        let mut phys_w: f64 = 0.0;
+        let mut phys_h: f64 = 0.0;
+        if let Ok(dp_box) = Reflect::get(
+            &entry,
+            &JsValue::from_str(WEB_PROP_DEVICE_PIXEL_CONTENT_BOX),
+        ) && Array::is_array(&dp_box)
+        {
+            let dp_arr: Array = Array::from(&dp_box);
+            if dp_arr.length() > 0 {
+                let first: JsValue = dp_arr.get(0);
+                phys_w = Reflect::get(&first, &JsValue::from_str(WEB_PROP_INLINE_SIZE))
+                    .ok()
+                    .and_then(|val: JsValue| val.as_f64())
+                    .unwrap_or(0.0);
+                phys_h = Reflect::get(&first, &JsValue::from_str(WEB_PROP_BLOCK_SIZE))
+                    .ok()
+                    .and_then(|val: JsValue| val.as_f64())
+                    .unwrap_or(0.0);
+            }
+        }
+        let mut css_w: f64 = 0.0;
+        let mut css_h: f64 = 0.0;
+        if let Ok(rect) = Reflect::get(&entry, &JsValue::from_str(WEB_PROP_CONTENT_RECT))
+            && !rect.is_null()
+            && !rect.is_undefined()
+        {
+            css_w = Reflect::get(&rect, &JsValue::from_str(WEB_PROP_WIDTH))
+                .ok()
+                .and_then(|val: JsValue| val.as_f64())
+                .unwrap_or(0.0);
+            css_h = Reflect::get(&rect, &JsValue::from_str(WEB_PROP_HEIGHT))
+                .ok()
+                .and_then(|val: JsValue| val.as_f64())
+                .unwrap_or(0.0);
+        }
+        let mut metrics_changed: bool = false;
+        if phys_w.is_finite() && phys_h.is_finite() && phys_w >= 64.0 && phys_h >= 64.0 {
+            let obs_w: u32 = phys_w.round().max(1.0) as u32;
+            let obs_h: u32 = phys_h.round().max(1.0) as u32;
+            let prev_phys: (u32, u32) = WEB_OBSERVED_PHYS_SIZE.with(Cell::get);
+            if prev_phys != (obs_w, obs_h) {
+                WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((obs_w, obs_h)));
+                metrics_changed = true;
+            }
+        }
+        if css_w.is_finite() && css_h.is_finite() && css_w >= 64.0 && css_h >= 64.0 {
+            let dpr_raw: f64 = win_ro.device_pixel_ratio();
+            let dpr: f32 = if dpr_raw.is_finite() && dpr_raw > 0.0 {
+                clamp_viewport_scale(dpr_raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
+            } else {
+                1.0
+            };
+            let (left, top, prev_css_w, prev_css_h, prev_dpr): (f64, f64, f64, f64, f32) =
+                WEB_CACHED_VIEWPORT.with(Cell::get);
+            let css_changed: bool = (prev_css_w - css_w).abs() > 0.25
+                || (prev_css_h - css_h).abs() > 0.25
+                || (prev_dpr - dpr).abs() > 0.005;
+            if css_changed {
+                WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
+                    cell.set((left, top, css_w, css_h, dpr));
+                });
+                metrics_changed = true;
+            }
+            WEB_OBSERVER_HAS_RECT.with(|flag: &Cell<bool>| flag.set(true));
+        }
+        if metrics_changed {
+            web_schedule_viewport_resize(&win_ro);
+        }
+    }) as Box<dyn FnMut(JsValue)>);
+    let ctor_args: Array = Array::of1(on_entries.as_ref().unchecked_ref());
+    let Ok(ro_val) = Reflect::construct(&ctor_fn, &ctor_args) else {
+        return;
+    };
+    let Ok(obs_val) = Reflect::get(&ro_val, &JsValue::from_str(WEB_METHOD_OBSERVE)) else {
+        return;
+    };
+    let Ok(obs_fn) = obs_val.dyn_into::<Function>() else {
+        return;
+    };
+    let opts: Object = Object::new();
+    let _: Result<bool, JsValue> = Reflect::set(
+        opts.as_ref(),
+        &JsValue::from_str(WEB_PROP_BOX),
+        &JsValue::from_str(WEB_BOX_DEVICE_PIXEL_CONTENT),
+    );
+    let attached: bool = obs_fn
+        .call2(&ro_val, canvas.as_ref(), opts.as_ref())
+        .is_ok()
+        || obs_fn.call1(&ro_val, canvas.as_ref()).is_ok();
+    if attached {
+        on_entries.forget();
+        WEB_RESIZE_OBSERVER.with(|slot: &RefCell<Option<JsValue>>| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                *guard = Some(ro_val);
+            }
+        });
+    }
+}
+
+/// Arms an event-driven `matchMedia("(resolution: <dpr>dppx)")` listener in pure Rust without `new Function` / `eval`, re-arming cleanly on every DPR change.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+#[cfg(target_arch = "wasm32")]
+fn web_arm_dpr_media_watcher(win: &Window) {
+    let raw_dpr: f64 = win.device_pixel_ratio();
+    let safe_dpr: f64 = if raw_dpr.is_finite() && raw_dpr > 0.0 {
+        raw_dpr
+    } else {
+        1.0
+    };
+    let query: String = format!("(resolution: {safe_dpr}dppx)");
+    let Ok(Some(mql)) = win.match_media(&query) else {
+        return;
+    };
+    let win_next: Window = win.clone();
+    let on_change: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
+        web_schedule_viewport_resize(&win_next);
+        web_arm_dpr_media_watcher(&win_next);
+    }) as Box<dyn FnMut(Event)>);
+    if mql
+        .add_event_listener_with_callback(WEB_EVENT_CHANGE, on_change.as_ref().unchecked_ref())
+        .is_ok()
+    {
+        WEB_DPR_WATCHER.with(|slot: &WebDprWatcher| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                if let Some((prev_mql, prev_cb)) = guard.take() {
+                    drop(prev_mql.remove_event_listener_with_callback(
+                        WEB_EVENT_CHANGE,
+                        prev_cb.as_ref().unchecked_ref(),
+                    ));
+                }
+                *guard = Some((mql, on_change));
+            }
+        });
+    }
+}
+
+/// Attaches a one-shot `document.fonts.ready` Promise callback in pure Rust with rejection handling (zero `new Function` / `eval`, zero unhandled promise rejections).
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser `Window`.
+/// - `&Document` - Active browser `Document`.
+#[cfg(target_arch = "wasm32")]
+fn web_attach_fonts_ready_listener(win: &Window, doc: &Document) {
+    let Ok(fonts) = Reflect::get(doc.as_ref(), &JsValue::from_str(WEB_PROP_FONTS)) else {
+        return;
+    };
+    if fonts.is_null() || fonts.is_undefined() {
+        return;
+    }
+    let Ok(ready_val) = Reflect::get(&fonts, &JsValue::from_str(WEB_PROP_READY)) else {
+        return;
+    };
+    let Ok(promise) = ready_val.dyn_into::<Promise>() else {
+        return;
+    };
+    let win_fonts: Window = win.clone();
+    let on_ready: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+        let mut applied: bool = false;
+        WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+            if let Ok(mut borrow) = slot.try_borrow_mut()
+                && let Some((app, _)) = borrow.as_mut()
+            {
+                app.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        let root_id: NodeId = tree.get_root();
+                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(root_id, dirty_l | DIRTY_PAINT);
+                    },
+                    (),
+                );
+                applied = true;
+            }
+        });
+        if !applied {
+            web_push_deferred_event(WebDeferredEvent::FontsReady);
+            return;
+        }
+        WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+        if web_should_pump_frames() {
+            web_start_raf_pump(&win_fonts);
+        }
+    }) as Box<dyn FnMut(JsValue)>);
+    let chained: Promise = promise.then(&on_ready);
+    on_ready.forget();
+    WEB_NOOP_PROMISE_CATCH.with(|noop: &Closure<dyn FnMut(JsValue)>| {
+        let _: Promise = chained.catch(noop);
+    });
+}
+
+/// Dispatches a browser-originated `SystemEvent` into the active WebAssembly `App` and pauses or restarts the rAF pump accordingly, deferring safely if `WEB_SHOWCASE_RUNTIME` is already borrowed.
 ///
 /// # Arguments
 ///
@@ -1627,17 +1778,22 @@ fn web_dispatch_system_event(event: SystemEvent) {
     let mut should_pump: bool = false;
     let mut has_work: bool = false;
     let mut handled: bool = false;
+    let mut deferred_event: Option<SystemEvent> = Some(event);
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
+            && let Some(ev) = deferred_event.take()
         {
-            app.dispatch_system_event(event);
+            app.dispatch_system_event(ev);
             should_pump = app.should_pump_frames();
             has_work = app.has_pending_work();
             handled = true;
         }
     });
     if !handled {
+        if let Some(ev) = deferred_event {
+            web_push_deferred_event(WebDeferredEvent::System(ev));
+        }
         return;
     }
     WEB_SHOULD_PUMP.with(|flag: &Cell<bool>| flag.set(should_pump));
@@ -1885,17 +2041,24 @@ fn web_sync_fullscreen_from_dom(win: &Window, doc: &Document, canvas: &HtmlCanva
     web_ensure_visible_foreground();
     let dom_fs: bool = web_doc_is_fullscreen(doc);
     if !dom_fs {
+        let mut reconciled: bool = false;
         WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
             if let Ok(mut borrow) = slot.try_borrow_mut()
                 && let Some((app, _)) = borrow.as_mut()
-                && (app.is_immersive_fullscreen()
-                    || is_fullscreen_active()
-                    || EuvOverlayStack::has_fullscreen())
             {
-                let _: usize = sync_external_fullscreen_exit();
-                app.set_immersive_fullscreen(false);
+                if app.is_immersive_fullscreen()
+                    || is_fullscreen_active()
+                    || EuvOverlayStack::has_fullscreen()
+                {
+                    let _: usize = sync_external_fullscreen_exit();
+                    app.set_immersive_fullscreen(false);
+                }
+                reconciled = true;
             }
         });
+        if !reconciled {
+            web_push_deferred_event(WebDeferredEvent::FullscreenExited);
+        }
     }
     let _: bool = web_refresh_cached_viewport(win, canvas);
     let _: bool = web_sync_safe_area();
@@ -1914,6 +2077,7 @@ fn web_sync_fullscreen_from_dom(win: &Window, doc: &Document, canvas: &HtmlCanva
 #[cfg(target_arch = "wasm32")]
 fn web_dispatch_theme_changed(mode: ThemeMode) {
     let mut needs_redraw: bool = false;
+    let mut handled: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
@@ -1921,8 +2085,13 @@ fn web_dispatch_theme_changed(mode: ThemeMode) {
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::ThemeChanged(wid, mode));
             needs_redraw = app.has_pending_work() || is_frame_needed();
+            handled = true;
         }
     });
+    if !handled {
+        web_push_deferred_event(WebDeferredEvent::ThemeChanged(mode));
+        return;
+    }
     if needs_redraw {
         web_mark_needs_frame();
     }
@@ -2131,6 +2300,26 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
         ));
         on_vv_resize.forget();
     }
+    let on_gl_lost: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ev: Event| {
+        ev.prevent_default();
+    }) as Box<dyn FnMut(Event)>);
+    drop(canvas.add_event_listener_with_callback(
+        WEB_EVENT_GL_CONTEXT_LOST,
+        on_gl_lost.as_ref().unchecked_ref(),
+    ));
+    on_gl_lost.forget();
+    let win_gl_restore: Window = win.clone();
+    let on_gl_restored: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
+        web_mark_needs_frame();
+        if web_should_pump_frames() {
+            web_start_raf_pump(&win_gl_restore);
+        }
+    }) as Box<dyn FnMut(Event)>);
+    drop(canvas.add_event_listener_with_callback(
+        WEB_EVENT_GL_CONTEXT_RESTORED,
+        on_gl_restored.as_ref().unchecked_ref(),
+    ));
+    on_gl_restored.forget();
 }
 
 /// Maps a browser `KeyboardEvent.key` and physical `KeyboardEvent.code` into a cross-platform `KeyCode`, ensuring modifier keys and multi-character DOM names never alias printable shortcuts.
@@ -2353,6 +2542,73 @@ fn web_has_active_game_viewport() -> bool {
 #[cfg(target_arch = "wasm32")]
 fn web_flush_pending_inputs(app: &mut App) -> bool {
     let mut needs_redraw: bool = false;
+    let mut deferred_batch: Vec<WebDeferredEvent> = Vec::new();
+    WEB_DEFERRED_EVENTS.with(|queue: &RefCell<WebDeferredEventQueue>| {
+        if let Ok(mut q) = queue.try_borrow_mut() {
+            let _: usize = q.drain_into(&mut deferred_batch);
+        }
+    });
+    if !deferred_batch.is_empty() {
+        let wid: WindowId = app.get_window_state().get_id();
+        for item in deferred_batch.into_iter() {
+            match item {
+                WebDeferredEvent::PointerDown(ptr) => {
+                    app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
+                }
+                WebDeferredEvent::PointerUp(ptr) => {
+                    app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
+                }
+                WebDeferredEvent::PointerCancel(pid) => {
+                    app.dispatch_window_event(WindowEvent::PointerCancel(wid, pid));
+                }
+                WebDeferredEvent::KeyDown {
+                    key,
+                    code,
+                    mods,
+                    repeat,
+                    ime_active,
+                } => {
+                    let mapped: KeyCode = web_map_key(&key, &code);
+                    app.dispatch_window_event(WindowEvent::KeyDown(
+                        wid,
+                        KeyEvent::new(mapped, mods, repeat),
+                    ));
+                    if web_should_dispatch_text_input(ime_active, mods, &key) {
+                        app.dispatch_window_event(WindowEvent::TextInput(wid, key));
+                    }
+                }
+                WebDeferredEvent::TextInput(text) => {
+                    app.dispatch_window_event(WindowEvent::TextInput(wid, text));
+                }
+                WebDeferredEvent::System(sys_ev) => {
+                    app.dispatch_system_event(sys_ev);
+                }
+                WebDeferredEvent::ThemeChanged(mode) => {
+                    app.dispatch_window_event(WindowEvent::ThemeChanged(wid, mode));
+                }
+                WebDeferredEvent::FullscreenExited => {
+                    if app.is_immersive_fullscreen()
+                        || is_fullscreen_active()
+                        || EuvOverlayStack::has_fullscreen()
+                    {
+                        let _: usize = sync_external_fullscreen_exit();
+                        app.set_immersive_fullscreen(false);
+                    }
+                }
+                WebDeferredEvent::FontsReady => {
+                    app.get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            let root_id: NodeId = tree.get_root();
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(root_id, dirty_l | DIRTY_PAINT);
+                        },
+                        (),
+                    );
+                }
+            }
+            needs_redraw = true;
+        }
+    }
     let pending_move: Option<PointerEvent> =
         WEB_PENDING_POINTER_MOVE.with(|cell: &Cell<Option<PointerEvent>>| cell.take());
     if let Some(ptr) = pending_move {
@@ -2367,7 +2623,8 @@ fn web_flush_pending_inputs(app: &mut App) -> bool {
         let has_anim: bool = app
             .get_scene()
             .with_read(SceneTree::has_active_transitions, false);
-        needs_redraw = rev_after != rev_before
+        needs_redraw = needs_redraw
+            || rev_after != rev_before
             || cursor_after != cursor_before
             || active_drag
             || has_anim
@@ -2387,18 +2644,24 @@ fn web_flush_pending_inputs(app: &mut App) -> bool {
     needs_redraw
 }
 
-/// Drains coalesced Web pointer-move and wheel slots once at the start of a browser `requestAnimationFrame` tick.
+/// Drains coalesced Web pointer-move, wheel, and deferred re-entrant events once at the start of a browser `requestAnimationFrame` tick.
 ///
 /// # Returns
 ///
 /// - `bool` - `true` when drained inputs require rendering a new frame.
 #[cfg(target_arch = "wasm32")]
 fn web_drain_pending_inputs_for_raf() -> bool {
-    let has_pending: bool = WEB_PENDING_POINTER_MOVE
-        .with(|cell: &Cell<Option<PointerEvent>>| cell.get().is_some())
-        || WEB_PENDING_SCROLL
-            .with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.get().is_some());
-    if !has_pending {
+    let has_deferred: bool = WEB_DEFERRED_EVENTS.with(|queue: &RefCell<WebDeferredEventQueue>| {
+        queue
+            .try_borrow()
+            .map(|q: Ref<'_, WebDeferredEventQueue>| !q.is_empty())
+            .unwrap_or(false)
+    });
+    let has_move: bool =
+        WEB_PENDING_POINTER_MOVE.with(|cell: &Cell<Option<PointerEvent>>| cell.get().is_some());
+    let has_scroll: bool =
+        WEB_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.get().is_some());
+    if !has_deferred && !has_move && !has_scroll {
         return false;
     }
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
@@ -2447,6 +2710,8 @@ fn web_queue_pointer_down_event(ptr: PointerEvent) {
     });
     if queued {
         web_mark_needs_frame();
+    } else {
+        web_push_deferred_event(WebDeferredEvent::PointerDown(ptr));
     }
 }
 
@@ -2477,6 +2742,8 @@ fn web_queue_pointer_up_event(ptr: PointerEvent) {
     }
     if queued {
         web_mark_needs_frame();
+    } else {
+        web_push_deferred_event(WebDeferredEvent::PointerUp(ptr));
     }
 }
 
@@ -2500,6 +2767,8 @@ fn web_queue_pointer_cancel(pointer_id: u64) {
     });
     if queued {
         web_mark_needs_frame();
+    } else {
+        web_push_deferred_event(WebDeferredEvent::PointerCancel(pointer_id));
     }
 }
 
@@ -2556,6 +2825,14 @@ fn web_queue_key_down(key: &str, code_str: &str, mods: Modifiers, repeat: bool) 
     });
     if queued {
         web_mark_needs_frame();
+    } else {
+        web_push_deferred_event(WebDeferredEvent::KeyDown {
+            key: key.to_string(),
+            code: code_str.to_string(),
+            mods,
+            repeat,
+            ime_active,
+        });
     }
 }
 
@@ -2570,17 +2847,21 @@ fn web_queue_text_input(text: String) {
         return;
     }
     let mut queued: bool = false;
+    let mut pending_text: Option<String> = Some(text);
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
             && let Some((app, _)) = borrow.as_mut()
+            && let Some(payload) = pending_text.take()
         {
             let wid: WindowId = app.get_window_state().get_id();
-            app.dispatch_window_event(WindowEvent::TextInput(wid, text));
+            app.dispatch_window_event(WindowEvent::TextInput(wid, payload));
             queued = true;
         }
     });
     if queued {
         web_mark_needs_frame();
+    } else if let Some(payload) = pending_text {
+        web_push_deferred_event(WebDeferredEvent::TextInput(payload));
     }
 }
 

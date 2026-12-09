@@ -570,3 +570,73 @@ fn web_dom_key_mapping_never_aliases_modifiers_or_named_keys_to_printable_chars(
     assert_eq!(map_web_dom_key("Escape", "Escape"), KeyCode::Escape);
     assert_eq!(map_web_dom_key("1", "Digit1"), KeyCode::Character('1'));
 }
+
+#[test]
+fn web_deferred_event_queue_preserves_fifo_order_and_bounds_overflow() {
+    let mut queue: WebDeferredEventQueue = WebDeferredEventQueue::default();
+    assert!(queue.is_empty());
+    assert_eq!(queue.len(), 0);
+    assert_eq!(queue.dropped_overflow_count(), 0);
+    queue.push(WebDeferredEvent::PointerDown(PointerEvent::mouse(
+        12.0, 24.0,
+    )));
+    queue.push(WebDeferredEvent::KeyDown {
+        key: "Enter".to_string(),
+        code: "Enter".to_string(),
+        mods: Modifiers::default(),
+        repeat: false,
+        ime_active: false,
+    });
+    queue.push(WebDeferredEvent::TextInput("hello".to_string()));
+    queue.push(WebDeferredEvent::ThemeChanged(ThemeMode::Dark));
+    queue.push(WebDeferredEvent::FullscreenExited);
+    queue.push(WebDeferredEvent::FontsReady);
+    assert_eq!(queue.len(), 6);
+    let mut drained: Vec<WebDeferredEvent> = Vec::new();
+    let drained_count: usize = queue.drain_into(&mut drained);
+    assert_eq!(drained_count, 6);
+    assert!(queue.is_empty());
+    assert_eq!(drained.len(), 6);
+    assert!(matches!(drained[0], WebDeferredEvent::PointerDown(_)));
+    assert!(matches!(
+        drained[1],
+        WebDeferredEvent::KeyDown { ref code, .. } if code == "Enter"
+    ));
+    assert!(matches!(drained[2], WebDeferredEvent::TextInput(ref s) if s == "hello"));
+    assert!(matches!(
+        drained[3],
+        WebDeferredEvent::ThemeChanged(ThemeMode::Dark)
+    ));
+    assert!(matches!(drained[4], WebDeferredEvent::FullscreenExited));
+    assert!(matches!(drained[5], WebDeferredEvent::FontsReady));
+    let total_push: usize = WEB_DEFERRED_EVENT_CAP + 15;
+    for idx in 0..total_push {
+        queue.push(WebDeferredEvent::PointerCancel(idx as u64));
+    }
+    assert_eq!(queue.len(), WEB_DEFERRED_EVENT_CAP);
+    assert_eq!(queue.dropped_overflow_count(), 15);
+    drained.clear();
+    let _: usize = queue.drain_into(&mut drained);
+    assert_eq!(drained.len(), WEB_DEFERRED_EVENT_CAP);
+    assert!(matches!(
+        drained.first(),
+        Some(WebDeferredEvent::PointerCancel(15))
+    ));
+    assert!(matches!(
+        drained.last(),
+        Some(WebDeferredEvent::PointerCancel(pointer_id)) if *pointer_id == (total_push - 1) as u64
+    ));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn web_platform_and_app_contain_zero_eval_function_constructors() {
+    let manifest_dir: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let web_app_fn: String = fs::read_to_string(manifest_dir.join("src/app/fn.rs")).unwrap();
+    assert!(!web_app_fn.contains("Function::new_with_args"));
+    assert!(!web_app_fn.contains("Function::new_no_args"));
+    let core_web_fn: String =
+        fs::read_to_string(manifest_dir.join("../core/src/platform/web/fn.rs")).unwrap();
+    assert!(!core_web_fn.contains("Function::new_with_args"));
+    assert!(!core_web_fn.contains("Function::new_no_args"));
+}

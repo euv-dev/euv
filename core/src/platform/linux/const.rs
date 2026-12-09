@@ -511,6 +511,19 @@ pub(crate) const ERR_LINUX_GPU_DIRECT_UNAVAILABLE: &str =
 pub(crate) const ERR_LINUX_EGL_UNAVAILABLE: &str =
     "Linux dynamic libEGL.so.1 / libGLESv2.so.2 presentation unavailable";
 
+/// Error message when Linux EGL reports a lost surface, native window, or context requiring surface recreation.
+pub(crate) const ERR_LINUX_EGL_DEVICE_LOST: &str =
+    "Linux EGL surface or context lost; recreation required";
+
+/// EGL error code indicating the underlying native window is no longer valid (`EGL_BAD_NATIVE_WINDOW`).
+pub(crate) const EGL_BAD_NATIVE_WINDOW: u32 = 0x300B;
+
+/// EGL error code indicating the `EGLSurface` is no longer valid (`EGL_BAD_SURFACE`).
+pub(crate) const EGL_BAD_SURFACE: u32 = 0x300D;
+
+/// EGL error code indicating the EGL context was lost (`EGL_CONTEXT_LOST`).
+pub(crate) const EGL_CONTEXT_LOST: u32 = 0x300E;
+
 /// Shared library name for dynamic EGL loading on Linux.
 pub(crate) const LINUX_LIB_EGL: &str = "libEGL.so.1\0";
 
@@ -522,6 +535,12 @@ pub(crate) const LINUX_LIB_WAYLAND_EGL: &str = "libwayland-egl.so.1\0";
 
 /// Dynamic Xlib symbol returning the underlying socket file descriptor for `poll()`.
 pub(crate) const SYM_X_CONNECTION_NUMBER: &str = "XConnectionNumber\0";
+
+/// Dynamic Xlib symbol installing a process-wide non-fatal X11 protocol error handler (`XSetErrorHandler`).
+pub(crate) const SYM_X_SET_ERROR_HANDLER: &str = "XSetErrorHandler\0";
+
+/// Maximum safe 2D GLES/EGL surface and texture dimension clamped across Linux X11 and Wayland drivers.
+pub(crate) const LINUX_GLES_MAX_TEXTURE_DIM: u32 = 16_384;
 
 /// Dynamic Wayland symbol returning the compositor socket file descriptor for `poll()`.
 pub(crate) const SYM_WL_DISPLAY_GET_FD: &str = "wl_display_get_fd\0";
@@ -573,6 +592,9 @@ pub(crate) const SYM_EGL_SWAP_INTERVAL: &str = "eglSwapInterval\0";
 
 /// Dynamic EGL symbol `eglSwapBuffers`.
 pub(crate) const SYM_EGL_SWAP_BUFFERS: &str = "eglSwapBuffers\0";
+
+/// Dynamic EGL symbol `eglGetError`.
+pub(crate) const SYM_EGL_GET_ERROR: &str = "eglGetError\0";
 
 /// Dynamic EGL symbol `eglDestroySurface`.
 pub(crate) const SYM_EGL_DESTROY_SURFACE: &str = "eglDestroySurface\0";

@@ -82,7 +82,9 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         }
     };
     let fs_portal: NodeId = mount_water_fullscreen_portal(state, viewport, tokens);
-    let main_card: NodeId = mount_water_viewport_card(stats_sig, viewport_frame, tokens);
+    let audio_bar: NodeId =
+        mount_game_audio_controls_row(state, viewport, ROUTE_WATER, WATER_CONTROLS_HINT, tokens);
+    let main_card: NodeId = mount_water_viewport_card(stats_sig, viewport_frame, audio_bar, tokens);
     let ctx: Context = current_context();
     let sync_scope: Scope = create_water_sync_scope(state, &scene_cell, motion_sig);
     let page: NodeId = view! {
@@ -212,12 +214,13 @@ fn create_water_sync_scope(
     scope
 }
 
-/// Mounts the primary full-width interactive liquid vessel card with read-only controls hint and live SI telemetry.
+/// Mounts the primary full-width interactive liquid vessel card with live audio controls, controls hint, and live SI telemetry.
 ///
 /// # Arguments
 ///
 /// - `Signal<GyroLiquidStats>` - Reactive telemetry signal.
 /// - `NodeId` - Adaptive-height mounted liquid viewport frame with corner fullscreen toggle.
+/// - `NodeId` - Mounted game audio mute toggle and controls hint row.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -226,17 +229,9 @@ fn create_water_sync_scope(
 fn mount_water_viewport_card(
     stats_sig: Signal<GyroLiquidStats>,
     viewport_frame: NodeId,
+    audio_bar: NodeId,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let hint_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
-            FontFamily::Monospace
-            TextColor(live.get_palette().get_muted_foreground())
-        }
-    };
     let telemetry_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
@@ -280,10 +275,7 @@ fn mount_water_viewport_card(
             column {
                 style: column_style
                 { viewport_frame }
-                text {
-                    bind_style: hint_style
-                    { WATER_CONTROLS_HINT }
-                }
+                { audio_bar }
                 text {
                     bind_style: telemetry_style
                     { telemetry_text }

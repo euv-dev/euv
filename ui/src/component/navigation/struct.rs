@@ -13,6 +13,7 @@ pub struct EuvNavItem {
 }
 
 /// Vertical sidebar navigation list highlighting the active route reactively.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvSidebarNav {
     /// Ordered navigation items.
@@ -26,6 +27,7 @@ pub struct EuvSidebarNav {
 }
 
 /// Horizontal tab bar switching active tab index reactively.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvTabs {
     /// Ordered tab labels.
@@ -39,6 +41,7 @@ pub struct EuvTabs {
 }
 
 /// Twitter/X-style persistent bottom navigation bar highlighting the active route reactively.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvBottomNav {
     /// Ordered primary bottom-tab items (uses `section` as compact icon glyph when provided).

@@ -572,8 +572,16 @@ pub fn build_glyph_sdf_field(
 ) -> SdfGlyphField {
     let src_w: usize = source.get_width() as usize;
     let src_h: usize = source.get_height() as usize;
-    let safe_canonical: f32 = canonical_size_px.max(GLYPH_MIN_PHYSICAL_PX);
-    let safe_spread: f32 = spread_px.clamp(1.0, 32.0);
+    let safe_canonical: f32 = if canonical_size_px.is_finite() {
+        canonical_size_px.max(GLYPH_MIN_PHYSICAL_PX)
+    } else {
+        GLYPH_MIN_PHYSICAL_PX
+    };
+    let safe_spread: f32 = if spread_px.is_finite() {
+        spread_px.clamp(1.0, 32.0)
+    } else {
+        GLYPH_SDF_DEFAULT_SPREAD_PX
+    };
     let advance_ratio: f32 = (source.get_advance() as f32) / safe_canonical;
     if src_w == 0 || src_h == 0 {
         return SdfGlyphField::new(0, 0, safe_canonical, safe_spread, advance_ratio, Vec::new());
@@ -606,7 +614,7 @@ pub fn build_glyph_sdf_field(
     compute_edt_2d(&mut inside_dist, src_w, src_h);
     let mut distances: Vec<f32> = Vec::with_capacity(total);
     for idx in 0..total {
-        let alpha_frac: f32 = (cov[idx] as f32) / 255.0;
+        let alpha_frac: f32 = (cov.get(idx).copied().unwrap_or(0) as f32) / 255.0;
         let subpixel_bias: f32 = 0.5 - alpha_frac;
         let signed: f32 =
             (outside_dist[idx] - inside_dist[idx] + subpixel_bias).clamp(-safe_spread, safe_spread);
@@ -634,15 +642,32 @@ pub fn build_glyph_sdf_field(
 /// - `RasterizedGlyph` - Crisp analytically anti-aliased glyph bitmap at `target_size_px`.
 #[must_use]
 pub fn evaluate_glyph_sdf(field: &SdfGlyphField, target_size_px: f32) -> RasterizedGlyph {
+    let finite_target: f32 = if target_size_px.is_finite() {
+        target_size_px
+    } else {
+        GLYPH_MIN_PHYSICAL_PX
+    };
     let safe_target: f32 =
-        target_size_px.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
-    let canonical: f32 = field.get_canonical_size_px().max(GLYPH_MIN_PHYSICAL_PX);
+        finite_target.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_ANALYTIC_MAX_PHYSICAL_PX);
+    let raw_canonical: f32 = field.get_canonical_size_px();
+    let canonical: f32 = if raw_canonical.is_finite() {
+        raw_canonical.max(GLYPH_MIN_PHYSICAL_PX)
+    } else {
+        GLYPH_MIN_PHYSICAL_PX
+    };
     let scale_ratio: f32 = safe_target / canonical;
-    let advance: u32 = (field.get_advance_ratio() * safe_target).ceil().max(4.0) as u32;
+    let raw_adv_ratio: f32 = field.get_advance_ratio();
+    let safe_adv_ratio: f32 = if raw_adv_ratio.is_finite() && raw_adv_ratio > 0.0 {
+        raw_adv_ratio
+    } else {
+        0.5
+    };
+    let advance: u32 = (safe_adv_ratio * safe_target).ceil().max(4.0) as u32;
     let src_w: u32 = field.get_width();
     let src_h: u32 = field.get_height();
     let distances: &[f32] = field.get_distances().as_slice();
-    if src_w == 0 || src_h == 0 || distances.is_empty() {
+    let required_len: usize = (src_w as usize).saturating_mul(src_h as usize);
+    if src_w == 0 || src_h == 0 || distances.len() < required_len {
         let out_h: u32 = (safe_target * 0.86).round().max(7.0) as u32;
         let out_w: u32 = (advance as f32 * 0.86).round().max(3.0) as u32;
         return RasterizedGlyph::new(

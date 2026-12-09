@@ -1,6 +1,7 @@
 use super::*;
 
 /// Declarative vertical or horizontal flex stack layout primitive with configurable alignment, justification, wrapping, and spacing.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvStack {
     /// Flex main-axis direction (`Column` by default).
@@ -38,6 +39,7 @@ pub struct EuvStack {
 }
 
 /// Breakpoint-aware multi-column grid adapting automatically across `Compact`, `Medium`, and `Expanded` viewports.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvResponsiveGrid {
     /// Column count on `Breakpoint::Compact` (`< 768px`, defaults to `1`).
@@ -73,6 +75,7 @@ pub struct EuvResponsiveGrid {
 }
 
 /// Multi-column responsive masonry container distributing variable-height cards across independent column lanes.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvMasonry {
     /// Lane count on `Breakpoint::Compact` (`< 768px`, defaults to `1`).
@@ -108,6 +111,7 @@ pub struct EuvMasonry {
 }
 
 /// Interactive draggable horizontal or vertical split pane with ratio clamping, hover/active gutter highlights, keyboard nudging, and double-click reset.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvSplitPane {
     /// Controlled reactive primary pane fraction in `[min_ratio, max_ratio]`.

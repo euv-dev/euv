@@ -58,58 +58,66 @@ public final class EuvNativeBridge {
     }
 
     public static byte[] rasterizeGlyph(int codepoint, float sizePx, int styleFlags) {
-        if (codepoint <= 0 || !Float.isFinite(sizePx) || sizePx < 1.0f) {
+        if (codepoint <= 0
+            || !Character.isValidCodePoint(codepoint)
+            || (codepoint >= 0xD800 && codepoint <= 0xDFFF)
+            || !Float.isFinite(sizePx)
+            || sizePx < 1.0f) {
             return null;
         }
         synchronized (GLYPH_LOCK) {
-            float clampedSize = Math.max(6.0f, Math.min(256.0f, sizePx));
-            GLYPH_PAINT.setTypeface(resolveTypeface(styleFlags));
-            GLYPH_PAINT.setTextSize(clampedSize);
-            GLYPH_PAINT.setColor(0xFFFFFFFF);
-            GLYPH_PAINT.setAntiAlias(true);
-            GLYPH_PAINT.setSubpixelText(true);
-            GLYPH_PAINT.setLinearText(true);
-            String text = new String(Character.toChars(codepoint));
-            Paint.FontMetricsInt fm = GLYPH_PAINT.getFontMetricsInt();
-            int ascent = Math.max(-fm.ascent, (int) Math.ceil(clampedSize * 0.80f));
-            int descent = Math.max(fm.descent, (int) Math.ceil(clampedSize * 0.24f));
-            int outH = Math.min(512, Math.max(8, ascent + descent) + 2);
-            float rawAdv = GLYPH_PAINT.measureText(text);
-            int advPx = Math.max(2, Math.round(rawAdv));
-            GLYPH_PAINT.getTextBounds(text, 0, text.length(), GLYPH_BOUNDS);
-            int padLeft = GLYPH_BOUNDS.left < 0 ? -GLYPH_BOUNDS.left : 0;
-            int contentRight = Math.max(advPx, padLeft + Math.max(0, GLYPH_BOUNDS.right));
-            int outW = Math.min(512, Math.max(4, contentRight + 3));
-            if (glyphBitmap == null || glyphBitmap.getWidth() < outW || glyphBitmap.getHeight() < outH) {
-                int bw = Math.max(outW, glyphBitmap != null ? glyphBitmap.getWidth() : 128);
-                int bh = Math.max(outH, glyphBitmap != null ? glyphBitmap.getHeight() : 128);
-                glyphBitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-                glyphCanvas = new Canvas(glyphBitmap);
+            try {
+                float clampedSize = Math.max(6.0f, Math.min(256.0f, sizePx));
+                GLYPH_PAINT.setTypeface(resolveTypeface(styleFlags));
+                GLYPH_PAINT.setTextSize(clampedSize);
+                GLYPH_PAINT.setColor(0xFFFFFFFF);
+                GLYPH_PAINT.setAntiAlias(true);
+                GLYPH_PAINT.setSubpixelText(true);
+                GLYPH_PAINT.setLinearText(true);
+                String text = new String(Character.toChars(codepoint));
+                Paint.FontMetricsInt fm = GLYPH_PAINT.getFontMetricsInt();
+                int ascent = Math.max(-fm.ascent, (int) Math.ceil(clampedSize * 0.80f));
+                int descent = Math.max(fm.descent, (int) Math.ceil(clampedSize * 0.24f));
+                int outH = Math.min(512, Math.max(8, ascent + descent) + 2);
+                float rawAdv = GLYPH_PAINT.measureText(text);
+                int advPx = Math.max(2, Math.round(rawAdv));
+                GLYPH_PAINT.getTextBounds(text, 0, text.length(), GLYPH_BOUNDS);
+                int padLeft = GLYPH_BOUNDS.left < 0 ? -GLYPH_BOUNDS.left : 0;
+                int contentRight = Math.max(advPx, padLeft + Math.max(0, GLYPH_BOUNDS.right));
+                int outW = Math.min(512, Math.max(4, contentRight + 3));
+                if (glyphBitmap == null || glyphBitmap.getWidth() < outW || glyphBitmap.getHeight() < outH) {
+                    int bw = Math.max(outW, glyphBitmap != null ? glyphBitmap.getWidth() : 128);
+                    int bh = Math.max(outH, glyphBitmap != null ? glyphBitmap.getHeight() : 128);
+                    glyphBitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                    glyphCanvas = new Canvas(glyphBitmap);
+                }
+                glyphBitmap.eraseColor(0);
+                glyphCanvas.drawText(text, padLeft + 1.0f, ascent + 1.0f, GLYPH_PAINT);
+                int count = outW * outH;
+                if (glyphPixels.length < count) {
+                    glyphPixels = new int[count];
+                }
+                glyphBitmap.getPixels(glyphPixels, 0, outW, 0, 0, outW, outH);
+                byte[] out = new byte[12 + count];
+                out[0] = (byte) (outW & 0xFF);
+                out[1] = (byte) ((outW >>> 8) & 0xFF);
+                out[2] = (byte) ((outW >>> 16) & 0xFF);
+                out[3] = (byte) ((outW >>> 24) & 0xFF);
+                out[4] = (byte) (outH & 0xFF);
+                out[5] = (byte) ((outH >>> 8) & 0xFF);
+                out[6] = (byte) ((outH >>> 16) & 0xFF);
+                out[7] = (byte) ((outH >>> 24) & 0xFF);
+                out[8] = (byte) (advPx & 0xFF);
+                out[9] = (byte) ((advPx >>> 8) & 0xFF);
+                out[10] = (byte) ((advPx >>> 16) & 0xFF);
+                out[11] = (byte) ((advPx >>> 24) & 0xFF);
+                for (int i = 0; i < count; i++) {
+                    out[12 + i] = (byte) ((glyphPixels[i] >>> 24) & 0xFF);
+                }
+                return out;
+            } catch (Throwable ignored) {
+                return null;
             }
-            glyphBitmap.eraseColor(0);
-            glyphCanvas.drawText(text, padLeft + 1.0f, ascent + 1.0f, GLYPH_PAINT);
-            int count = outW * outH;
-            if (glyphPixels.length < count) {
-                glyphPixels = new int[count];
-            }
-            glyphBitmap.getPixels(glyphPixels, 0, outW, 0, 0, outW, outH);
-            byte[] out = new byte[12 + count];
-            out[0] = (byte) (outW & 0xFF);
-            out[1] = (byte) ((outW >>> 8) & 0xFF);
-            out[2] = (byte) ((outW >>> 16) & 0xFF);
-            out[3] = (byte) ((outW >>> 24) & 0xFF);
-            out[4] = (byte) (outH & 0xFF);
-            out[5] = (byte) ((outH >>> 8) & 0xFF);
-            out[6] = (byte) ((outH >>> 16) & 0xFF);
-            out[7] = (byte) ((outH >>> 24) & 0xFF);
-            out[8] = (byte) (advPx & 0xFF);
-            out[9] = (byte) ((advPx >>> 8) & 0xFF);
-            out[10] = (byte) ((advPx >>> 16) & 0xFF);
-            out[11] = (byte) ((advPx >>> 24) & 0xFF);
-            for (int i = 0; i < count; i++) {
-                out[12 + i] = (byte) ((glyphPixels[i] >>> 24) & 0xFF);
-            }
-            return out;
         }
     }
     private static volatile boolean nativeLibLoaded = false;

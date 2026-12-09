@@ -200,14 +200,12 @@ pub(crate) fn build_pie_commands(
     }
     left_items.sort_by(|lhs: &PieCalloutItem, rhs: &PieCalloutItem| {
         lhs.get_desired_y()
-            .partial_cmp(&rhs.get_desired_y())
-            .unwrap_or(Ordering::Equal)
+            .total_cmp(&rhs.get_desired_y())
             .then_with(|| lhs.get_slice_idx().cmp(&rhs.get_slice_idx()))
     });
     right_items.sort_by(|lhs: &PieCalloutItem, rhs: &PieCalloutItem| {
         lhs.get_desired_y()
-            .partial_cmp(&rhs.get_desired_y())
-            .unwrap_or(Ordering::Equal)
+            .total_cmp(&rhs.get_desired_y())
             .then_with(|| lhs.get_slice_idx().cmp(&rhs.get_slice_idx()))
     });
     relax_pie_callout_column(&mut left_items, min_col_y, cy);

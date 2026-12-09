@@ -671,6 +671,31 @@ impl VscodeIconTheme {
         ) {
             return Some(path);
         }
+        if let Some(lang) = self
+            .get_filename_to_language_id()
+            .get(&lower)
+            .map(String::as_str)
+            && let Some(path) = resolve_tier_map_path(
+                defs,
+                light_tier,
+                dark_tier,
+                lang,
+                |t: &VscodeIconManifestTier| t.get_language_ids(),
+            )
+        {
+            return Some(path);
+        }
+        if lower.starts_with(VSCODE_DOTENV_PREFIX)
+            && let Some(path) = resolve_tier_map_path(
+                defs,
+                light_tier,
+                dark_tier,
+                VSCODE_LANG_DOTENV,
+                |t: &VscodeIconManifestTier| t.get_language_ids(),
+            )
+        {
+            return Some(path);
+        }
         let dot_suffixes: Vec<&str> = collect_dot_suffixes(&lower);
         for suffix in &dot_suffixes {
             if let Some(path) = resolve_tier_map_path(
@@ -683,17 +708,11 @@ impl VscodeIconTheme {
                 return Some(path);
             }
         }
-        let lang_id: Option<&str> = self
-            .get_filename_to_language_id()
-            .get(&lower)
-            .map(String::as_str)
-            .or_else(|| {
-                dot_suffixes.iter().find_map(|suffix: &&str| {
-                    self.get_ext_to_language_id()
-                        .get(*suffix)
-                        .map(String::as_str)
-                })
-            });
+        let lang_id: Option<&str> = dot_suffixes.iter().find_map(|suffix: &&str| {
+            self.get_ext_to_language_id()
+                .get(*suffix)
+                .map(String::as_str)
+        });
         if let Some(lang) = lang_id
             && let Some(path) = resolve_tier_map_path(
                 defs,
@@ -945,9 +964,7 @@ impl EuvFileExplorer {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvFileExplorer`.
-#[component]
-/// Inherent implementation of [`EuvFileExplorer`].
+/// Component rendering implementation for [`EuvFileExplorer`].
 impl EuvFileExplorer {
     /// Renders `EuvFileExplorer` into the ambient framework-managed `Context` with full Light/Dark live theme reactivity and embedded 1,664-icon SVG rasterization.
     ///
@@ -958,7 +975,7 @@ impl EuvFileExplorer {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root Explorer container node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let Self {
             nodes,
             tokens,

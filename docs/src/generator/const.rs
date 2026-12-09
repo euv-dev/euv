@@ -65,8 +65,8 @@ pub(crate) const SITEMAP_URL_CLOSE: &str = "</loc></url>\n";
 pub(crate) const HTML_DOCTYPE: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><link rel=\"icon\" type=\"image/png\" href=\"https://devhub.vip/pages/docs/img/euv.png\"><link rel=\"apple-touch-icon\" href=\"https://devhub.vip/pages/docs/img/euv.png\"><script>(function(){try{var k='euv-docs-theme',s=localStorage.getItem(k);if(s==='dark'||(!s&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.setAttribute('data-theme','dark');}}catch(e){}})();</script><title>";
 pub(crate) const HTML_TITLE_SEP: &str = " - ";
 pub(crate) const HTML_STYLES_AND_HEAD_END: &str = r#"</title><style>
-:root{--bg:#ffffff;--fg:#09090b;--muted:#f4f4f5;--muted-fg:#52525b;--card:#ffffff;--border:#e4e4e7;--accent:#18181b;--accent-fg:#fafafa;--toolbar-hover:#ebecef;--code-bg:#EBEEF5;--code-head:#E1E4EB;--code-border:#CED1D7;--code-fg:#5D5D5F;--code-ln:#B3B3B4;--code-hl:#E3E6ED;--inline-code-bg:#E5E8EF;--inline-code-fg:#246B28;--tok-kw:#7C4DFF;--tok-ctrl:#C838C6;--tok-op:#007177;--tok-fn:#437AED;--tok-ty:#007177;--tok-prim:#B83280;--tok-str:#246B28;--tok-num:#B33B0A;--tok-cmt:#68686C;--tok-mac:#437AED;--tok-prop:#CD6069;--tok-const:#C838C6;--tok-punc:#5E6068;--tok-add:#246B28;--tok-del:#C92A2A;--link:#1D55D6;--radius:10px;--radius-sm:4px;--radius-md:6px;--shadow:0 1px 2px rgba(0,0,0,.05);--tip:#15803d;--warn:#b45309;--danger:#dc2626;--info:#1d4ed8;--important:#7c3aed}
-[data-theme="dark"]{--bg:#09090b;--fg:#fafafa;--muted:#18181b;--muted-fg:#b4b4bd;--card:#111114;--border:#27272a;--accent:#fafafa;--accent-fg:#09090b;--toolbar-hover:#222226;--code-bg:#282C34;--code-head:#21252B;--code-border:#343A46;--code-fg:#B0B7C3;--code-ln:#8E95B3;--code-hl:#2F323C;--inline-code-bg:#181A1F;--inline-code-fg:#98C379;--tok-kw:#A78CFA;--tok-ctrl:#CF68E1;--tok-op:#56B7C3;--tok-fn:#6495EE;--tok-ty:#56B7C3;--tok-prim:#FF6AB3;--tok-str:#98C379;--tok-num:#FF9070;--tok-cmt:#8D96C0;--tok-mac:#6495EE;--tok-prop:#E06C75;--tok-const:#CF68E1;--tok-punc:#8B97B0;--tok-add:#4EC150;--tok-del:#F14C4C;--link:#60A5FA;--tip:#4ade80;--warn:#fbbf24;--danger:#f87171;--info:#60a5fa;--important:#a78bfa}
+:root{--bg:#ffffff;--fg:#09090b;--muted:#f4f4f5;--muted-fg:#52525b;--card:#ffffff;--border:#e4e4e7;--accent:#18181b;--accent-fg:#fafafa;--toolbar-hover:#ebecef;--code-bg:#EBEEF5;--code-head:#E1E4EB;--code-border:#CED1D7;--code-fg:#5D5D5F;--code-ln:#B3B3B4;--code-hl:#E3E6ED;--inline-code-bg:#E5E8EF;--inline-code-fg:#53A053;--tok-kw:#7C4DFF;--tok-ctrl:#C838C6;--tok-self:#FA278E;--tok-op:#00BEC4;--tok-assign:#5D5D5FD8;--tok-fn:#437AED;--tok-ty:#00BEC4;--tok-prim:#EF8ED8;--tok-param:#F0AA0B;--tok-str:#53A053;--tok-esc:#888888;--tok-num:#FF6D12;--tok-cmt:#A9A9AA;--tok-mac:#437AED;--tok-prop:#CD6069;--tok-const:#C838C6;--tok-punc:#A0A1A7F2;--tok-col:#8E8E90;--tok-semi:#A9A9AA;--tok-dot:#5D5D5FD8;--tok-b0:#5D5D5FD8;--tok-b1:#C838C6;--tok-b2:#7C4DFF;--tok-b3:#F183DA;--tok-b4:#00BEC4;--tok-b5:#3EC141;--tok-add:#44C145;--tok-del:#F14C4C;--tok-dhdr:#9277E6;--link:#437AED;--radius:10px;--radius-sm:4px;--radius-md:6px;--shadow:0 1px 2px rgba(0,0,0,.05);--tip:#15803d;--warn:#b45309;--danger:#dc2626;--info:#1d4ed8;--important:#7c3aed}
+[data-theme="dark"]{--bg:#09090b;--fg:#fafafa;--muted:#18181b;--muted-fg:#b4b4bd;--card:#111114;--border:#27272a;--accent:#fafafa;--accent-fg:#09090b;--toolbar-hover:#222226;--code-bg:#282C34;--code-head:#21252B;--code-border:#181A1F;--code-fg:#B0B7C3;--code-ln:#535773;--code-hl:#2F323C;--inline-code-bg:#181A1F;--inline-code-fg:#98C379;--tok-kw:#A78CFA;--tok-ctrl:#CF68E1;--tok-self:#F02B77;--tok-op:#56B7C3;--tok-assign:#838FA7;--tok-fn:#6495EE;--tok-ty:#56B7C3;--tok-prim:#FF6AB3;--tok-param:#E4BF7F;--tok-str:#98C379;--tok-esc:#8A97C3;--tok-num:#FF9070;--tok-cmt:#676E95;--tok-mac:#6495EE;--tok-prop:#E06C75;--tok-const:#CF68E1;--tok-punc:#79859D;--tok-col:#8E99B1;--tok-semi:#676E95;--tok-dot:#838FA7;--tok-b0:#838FA7;--tok-b1:#CF68E1;--tok-b2:#A78CFA;--tok-b3:#FF6AB3;--tok-b4:#56B7C3;--tok-b5:#3EC141;--tok-add:#4EC150;--tok-del:#F14C4C;--tok-dhdr:#A78CFA;--link:#6495EE;--tip:#4ade80;--warn:#fbbf24;--danger:#f87171;--info:#60a5fa;--important:#a78bfa}
 *{box-sizing:border-box}html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.68;-webkit-font-smoothing:antialiased;overflow-x:clip}
 a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 .content a:not(.anchor):not(.pager-card){border-radius:4px;padding:1px 2px;transition:background .12s;box-decoration-break:clone;-webkit-box-decoration-break:clone}
@@ -160,7 +160,7 @@ a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 .mermaid-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:var(--muted);border-bottom:1px solid var(--border);font-size:12px;font-weight:600;color:var(--fg)}
 .mermaid-body{padding:14px;overflow-x:auto;display:flex;justify-content:center}
 .mermaid-body svg{display:block;max-width:100%;height:auto;font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-.tok-kw{color:var(--tok-kw);font-weight:700}.tok-ctrl{color:var(--tok-ctrl);font-weight:700}.tok-op{color:var(--tok-op);font-weight:400}.tok-fn{color:var(--tok-fn);font-weight:700}.tok-ty{color:var(--tok-ty);font-weight:400}.tok-prim{color:var(--tok-prim);font-weight:400}.tok-str{color:var(--tok-str);font-weight:400}.tok-num{color:var(--tok-num);font-weight:400}.tok-cmt{color:var(--tok-cmt);font-style:italic;font-weight:400}.tok-mac{color:var(--tok-mac);font-weight:700}.tok-prop{color:var(--tok-prop);font-weight:400}.tok-const{color:var(--tok-const);font-weight:700}.tok-punc{color:var(--tok-punc);font-weight:400}.tok-add{color:var(--tok-add);font-weight:400}.tok-del{color:var(--tok-del);font-weight:400}
+.tok-kw{color:var(--tok-kw);font-weight:700}.tok-ctrl{color:var(--tok-ctrl);font-weight:700}.tok-self{color:var(--tok-self);font-weight:700}.tok-op{color:var(--tok-op);font-weight:400}.tok-assign{color:var(--tok-assign);font-weight:400}.tok-fn{color:var(--tok-fn);font-weight:700}.tok-ty{color:var(--tok-ty);font-weight:400}.tok-prim{color:var(--tok-prim);font-weight:400}.tok-param{color:var(--tok-param);font-weight:400}.tok-str{color:var(--tok-str);font-weight:400}.tok-esc{color:var(--tok-esc);font-weight:400}.tok-num{color:var(--tok-num);font-weight:400}.tok-cmt{color:var(--tok-cmt);font-style:italic;font-weight:400}.tok-mac{color:var(--tok-mac);font-weight:700}.tok-lt{color:var(--tok-fn);font-weight:400}.tok-prop{color:var(--tok-prop);font-weight:400}.tok-const{color:var(--tok-const);font-weight:700}.tok-punc{color:var(--tok-punc);font-weight:400}.tok-col{color:var(--tok-col);font-weight:400}.tok-semi{color:var(--tok-semi);font-weight:400}.tok-dot{color:var(--tok-dot);font-weight:700}.tok-b0{color:var(--tok-b0);font-weight:400}.tok-b1{color:var(--tok-b1);font-weight:400}.tok-b2{color:var(--tok-b2);font-weight:400}.tok-b3{color:var(--tok-b3);font-weight:400}.tok-b4{color:var(--tok-b4);font-weight:400}.tok-b5{color:var(--tok-b5);font-weight:400}.tok-add{color:var(--tok-add);font-weight:400}.tok-del{color:var(--tok-del);font-weight:400}.tok-dhdr{color:var(--tok-dhdr);font-weight:400}
 .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:16px 0;border:1px solid var(--border);border-radius:var(--radius);max-width:100%}
 table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--border)}th{background:var(--muted);font-weight:600}tbody tr:last-child td{border-bottom:0}
 .pager{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:36px;padding-top:20px;border-top:1px solid var(--border)}
@@ -360,19 +360,30 @@ pub(crate) const HTML_CODE_LINE_CLOSE: &str = "</span></span>";
 pub(crate) const HTML_SPAN_CLOSE: &str = "</span>";
 pub(crate) const TOK_CLASS_KW: &str = "tok-kw";
 pub(crate) const TOK_CLASS_CTRL: &str = "tok-ctrl";
+pub(crate) const TOK_CLASS_SELF: &str = "tok-self";
 pub(crate) const TOK_CLASS_OP: &str = "tok-op";
+pub(crate) const TOK_CLASS_ASSIGN: &str = "tok-assign";
 pub(crate) const TOK_CLASS_FN: &str = "tok-fn";
 pub(crate) const TOK_CLASS_TY: &str = "tok-ty";
 pub(crate) const TOK_CLASS_PRIM: &str = "tok-prim";
+pub(crate) const TOK_CLASS_PARAM: &str = "tok-param";
 pub(crate) const TOK_CLASS_STR: &str = "tok-str";
+pub(crate) const TOK_CLASS_ESC: &str = "tok-esc";
 pub(crate) const TOK_CLASS_NUM: &str = "tok-num";
 pub(crate) const TOK_CLASS_CMT: &str = "tok-cmt";
 pub(crate) const TOK_CLASS_MAC: &str = "tok-mac";
+pub(crate) const TOK_CLASS_LT: &str = "tok-lt";
 pub(crate) const TOK_CLASS_PROP: &str = "tok-prop";
 pub(crate) const TOK_CLASS_CONST: &str = "tok-const";
 pub(crate) const TOK_CLASS_PUNC: &str = "tok-punc";
+pub(crate) const TOK_CLASS_COL: &str = "tok-col";
+pub(crate) const TOK_CLASS_SEMI: &str = "tok-semi";
+pub(crate) const TOK_CLASS_DOT: &str = "tok-dot";
+pub(crate) const TOK_CLASS_BRACKETS: [&str; 6] =
+    ["tok-b0", "tok-b1", "tok-b2", "tok-b3", "tok-b4", "tok-b5"];
 pub(crate) const TOK_CLASS_ADD: &str = "tok-add";
 pub(crate) const TOK_CLASS_DEL: &str = "tok-del";
+pub(crate) const TOK_CLASS_DHDR: &str = "tok-dhdr";
 pub(crate) const HTML_MARK_OPEN: &str = "<mark>";
 pub(crate) const HTML_MARK_CLOSE: &str = "</mark>";
 pub(crate) const HTML_SUP_OPEN: &str = "<sup>";

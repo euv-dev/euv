@@ -98,9 +98,7 @@ impl EuvToolbar {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvToolbar`.
-#[component]
-/// Inherent implementation of [`EuvToolbar`].
+/// Component rendering implementation for [`EuvToolbar`].
 impl EuvToolbar {
     /// Renders `EuvToolbar` into the ambient framework-managed `Context`.
     ///
@@ -111,7 +109,7 @@ impl EuvToolbar {
     /// # Returns
     ///
     /// - `NodeId` - Mounted toolbar root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let sticky_on: bool = self.get_sticky();
@@ -295,9 +293,7 @@ impl EuvActionBar {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvActionBar`.
-#[component]
-/// Inherent implementation of [`EuvActionBar`].
+/// Component rendering implementation for [`EuvActionBar`].
 impl EuvActionBar {
     /// Renders `EuvActionBar` into the ambient framework-managed `Context`.
     ///
@@ -308,7 +304,7 @@ impl EuvActionBar {
     /// # Returns
     ///
     /// - `NodeId` - Mounted action bar root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let Self {
@@ -448,9 +444,7 @@ impl EuvBackToTop {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvBackToTop`.
-#[component]
-/// Inherent implementation of [`EuvBackToTop`].
+/// Component rendering implementation for [`EuvBackToTop`].
 impl EuvBackToTop {
     /// Renders `EuvBackToTop` into the ambient framework-managed `Context`.
     ///
@@ -461,7 +455,7 @@ impl EuvBackToTop {
     /// # Returns
     ///
     /// - `NodeId` - Mounted floating button node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
@@ -666,9 +660,7 @@ impl EuvAnchorNav {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvAnchorNav`.
-#[component]
-/// Inherent implementation of [`EuvAnchorNav`].
+/// Component rendering implementation for [`EuvAnchorNav`].
 impl EuvAnchorNav {
     /// Renders `EuvAnchorNav` into the ambient framework-managed `Context`.
     ///
@@ -679,7 +671,7 @@ impl EuvAnchorNav {
     /// # Returns
     ///
     /// - `NodeId` - Mounted anchor navigation root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let active_id: Signal<String> = self.get_active_id();
@@ -901,9 +893,7 @@ impl EuvAffix {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvAffix`.
-#[component]
-/// Inherent implementation of [`EuvAffix`].
+/// Component rendering implementation for [`EuvAffix`].
 impl EuvAffix {
     /// Renders `EuvAffix` into the ambient framework-managed `Context`.
     ///
@@ -914,7 +904,7 @@ impl EuvAffix {
     /// # Returns
     ///
     /// - `NodeId` - Mounted affix container root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
@@ -1082,9 +1072,7 @@ impl EuvWatermark {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvWatermark`.
-#[component]
-/// Inherent implementation of [`EuvWatermark`].
+/// Component rendering implementation for [`EuvWatermark`].
 impl EuvWatermark {
     /// Renders `EuvWatermark` into the ambient framework-managed `Context`.
     ///
@@ -1095,7 +1083,7 @@ impl EuvWatermark {
     /// # Returns
     ///
     /// - `NodeId` - Mounted non-interactive watermark canvas overlay node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let Self {

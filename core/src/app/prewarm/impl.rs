@@ -648,11 +648,14 @@ impl<ValueType> BackgroundTask<ValueType> {
             let spawn_res: io::Result<JoinHandle<()>> = Builder::new()
                 .name(PREWARM_BG_THREAD_NAME.to_string())
                 .spawn(move || {
+                    let _ready_guard: BackgroundReadyGuard =
+                        BackgroundReadyGuard { ready: ready_bg };
                     let value: ValueType = work();
-                    if let Ok(mut guard) = slot_bg.lock() {
-                        *guard = Some(value);
-                    }
-                    ready_bg.store(true, Ordering::Release);
+                    let mut guard: MutexGuard<'_, Option<ValueType>> = match slot_bg.lock() {
+                        Ok(guard) => guard,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    *guard = Some(value);
                 });
             if spawn_res.is_err() {
                 ready.store(true, Ordering::Release);
@@ -696,10 +699,11 @@ impl<ValueType> BackgroundTask<ValueType> {
             return None;
         }
         let Self { slot, .. } = self;
-        match slot.lock() {
-            Ok(mut guard) => guard.take(),
-            Err(_) => None,
-        }
+        let mut guard: MutexGuard<'_, Option<ValueType>> = match slot.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.take()
     }
 
     /// Waits briefly until the background worker finishes and returns its payload.
@@ -718,5 +722,19 @@ impl<ValueType> BackgroundTask<ValueType> {
             sleep(Duration::from_micros(250));
         }
         self.try_take()
+    }
+}
+
+/// Ensures `BackgroundTask` readiness is always signaled when a worker thread exits or unwinds.
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for BackgroundReadyGuard {
+    /// Releases the readiness flag so waiters never stall indefinitely.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable readiness guard being dropped.
+    fn drop(&mut self) {
+        let Self { ready } = self;
+        ready.store(true, Ordering::Release);
     }
 }

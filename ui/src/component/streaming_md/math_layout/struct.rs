@@ -26,6 +26,7 @@ pub struct MathPaintBox {
 }
 
 /// Native vector LaTeX math canvas component rendering `MathNode` ASTs across all 34 themes.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvMathCanvas {
     /// Raw LaTeX mathematical expression.

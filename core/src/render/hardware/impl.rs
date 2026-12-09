@@ -1299,6 +1299,19 @@ impl HardwareRenderer {
         self.get_mut_resource_ring().complete_fence(fence_id)
     }
 
+    /// Invalidates cached GPU batch reuse state and forces full glyph and image atlas re-uploads on the next frame after surface or context recreation.
+    pub fn invalidate_gpu_surface_resources(&mut self) {
+        let Self {
+            retained_batch_key,
+            gpu_glyph_atlas,
+            gpu_image_atlas,
+            ..
+        } = self;
+        *retained_batch_key = None;
+        gpu_glyph_atlas.mark_full_upload();
+        gpu_image_atlas.mark_full_upload();
+    }
+
     /// Trims invisible persistent GPU scroll tile caches under memory pressure according to `retain_ratio`.
     ///
     /// # Arguments
@@ -1534,14 +1547,9 @@ impl HardwareRenderer {
         damage: DamageRegion,
         physical_size: Option<(u32, u32)>,
     ) -> Result<(usize, usize), PlatformError> {
-        let scale: f32 = display_list.get_scale_factor().clamp(0.25, 16.0);
-        let (phys_w, phys_h): (u32, u32) = match physical_size {
-            Some((width_px, height_px)) if width_px > 0 && height_px > 0 => (width_px, height_px),
-            _ => (
-                ((display_list.get_viewport().get_width() * scale).round() as u32).max(1),
-                ((display_list.get_viewport().get_height() * scale).round() as u32).max(1),
-            ),
-        };
+        let scale: f32 = sanitize_render_scale(display_list.get_scale_factor());
+        let (phys_w, phys_h): (u32, u32) =
+            sanitize_physical_dims(physical_size, display_list.get_viewport(), scale);
         let max_blur_px: f32 = (64.0 * scale).clamp(64.0, 512.0);
         let full_clip: Rect = Rect::new(0.0, 0.0, phys_w as f32, phys_h as f32);
         let full_entry: GpuClipEntry = GpuClipEntry {

@@ -182,9 +182,7 @@ impl MermaidOccupiedRects {
                 seg_indices.push((idx, seg_len));
             }
         }
-        seg_indices.sort_by(|lhs: &(usize, f32), rhs: &(usize, f32)| {
-            rhs.1.partial_cmp(&lhs.1).unwrap_or(Ordering::Equal)
-        });
+        seg_indices.sort_by(|lhs: &(usize, f32), rhs: &(usize, f32)| rhs.1.total_cmp(&lhs.1));
         let anchor: Point = if let Some(pref) = preferred_center {
             pref
         } else if let Some(&(best_idx, _)) = seg_indices.first() {

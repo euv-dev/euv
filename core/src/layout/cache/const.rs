@@ -79,5 +79,14 @@ pub(crate) const FLEX_ITEM_WIDTH_PERCENT: u16 = 1 << 2;
 /// `FlexItemRecord::flags` bit indicating `LayoutStyle::height` is `Length::Percent(_)`.
 pub(crate) const FLEX_ITEM_HEIGHT_PERCENT: u16 = 1 << 3;
 
+/// `FlexItemRecord::flags` bit indicating `LayoutStyle::width == Length::FitContent`.
+pub(crate) const FLEX_ITEM_WIDTH_FIT_CONTENT: u16 = 1 << 4;
+
+/// `FlexItemRecord::flags` bit indicating `LayoutStyle::height == Length::FitContent`.
+pub(crate) const FLEX_ITEM_HEIGHT_FIT_CONTENT: u16 = 1 << 5;
+
+/// `FlexItemRecord::flags` bit indicating this flex item was shrunk along the main axis.
+pub(crate) const FLEX_ITEM_MAIN_SHRUNK: u16 = 1 << 6;
+
 /// Default `FlexItemRecord::flags` mask for an unattached auto-sized fallback entry.
 pub(crate) const FLEX_ITEM_DEFAULT_FLAGS: u16 = FLEX_ITEM_WIDTH_AUTO + FLEX_ITEM_HEIGHT_AUTO;

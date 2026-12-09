@@ -23,6 +23,7 @@ pub struct ShowcaseGlobalBanner {
 }
 
 /// Typed `Component` + `Lifecycle` page wrapper enforcing `PageRetention::Freeze` for every showcase route.
+#[component(lifecycle)]
 #[derive(Clone, Getter)]
 pub struct ShowcasePage {
     /// Static normalized route path owned by this page component.

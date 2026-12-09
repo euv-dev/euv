@@ -778,3 +778,38 @@ fn batched_writes_and_lazy_memo_fanout_stay_coherent_across_epoch_skip() {
     assert_eq!(runs.get(), 3);
     assert_eq!(observed.get(), 130);
 }
+
+#[test]
+fn reactive_batch_and_flush_guards_recover_cleanly_after_caught_panic() {
+    reset_reactive_runtime();
+    let sig: Signal<u32> = Signal::new(1);
+    let observed: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let observed_eff: Rc<Cell<u32>> = Rc::clone(&observed);
+    let should_panic: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let should_panic_eff: Rc<Cell<bool>> = Rc::clone(&should_panic);
+    let _eff: Effect = Effect::new(move || {
+        let current_val: u32 = sig.get();
+        if should_panic_eff.get() {
+            panic!("intentional effect panic for flush guard recovery");
+        }
+        observed_eff.set(current_val);
+    });
+    assert_eq!(observed.get(), 1);
+    let batch_panic: Result<(), _> = catch_unwind(AssertUnwindSafe(|| {
+        batch(|| {
+            let _: bool = sig.set(2);
+            panic!("intentional batch panic for batch guard recovery");
+        });
+    }));
+    assert!(batch_panic.is_err());
+    let _: bool = sig.set(3);
+    assert_eq!(observed.get(), 3);
+    should_panic.set(true);
+    let flush_panic: Result<(), _> = catch_unwind(AssertUnwindSafe(|| {
+        let _: bool = sig.set(4);
+    }));
+    assert!(flush_panic.is_err());
+    should_panic.set(false);
+    let _: bool = sig.set(5);
+    assert_eq!(observed.get(), 5);
+}

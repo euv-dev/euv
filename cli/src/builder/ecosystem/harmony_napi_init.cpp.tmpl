@@ -100,8 +100,10 @@ namespace {
 
 struct HarmonyEglState {
     EGLDisplay display = EGL_NO_DISPLAY;
+    EGLConfig config = nullptr;
     EGLContext context = EGL_NO_CONTEXT;
     EGLSurface surface = EGL_NO_SURFACE;
+    void *native_window = nullptr;
     GLuint program = 0;
     GLuint vao = 0;
     GLuint texture = 0;
@@ -136,11 +138,35 @@ static int64_t g_last_vsync_ns = 0;
 static HarmonyEglState g_egl;
 static napi_threadsafe_function g_cmd_tsfn = nullptr;
 
+static void clearPendingNapiException(napi_env env) {
+    bool pending = false;
+    if (env != nullptr && napi_is_exception_pending(env, &pending) == napi_ok && pending) {
+        napi_value err = nullptr;
+        napi_get_and_clear_last_exception(env, &err);
+    }
+}
+
+static uint32_t clampHarmonyDim(uint64_t raw) {
+    if (raw == 0) return 0u;
+    return raw > 16384u ? 16384u : static_cast<uint32_t>(raw);
+}
+
+static float sanitizeHarmonyScale(double raw, float fallback) {
+    if (!(raw > 0.0) || raw != raw || raw > 16.0) return fallback;
+    double clamped = raw < 0.25 ? 0.25 : raw;
+    return static_cast<float>(clamped);
+}
+
 static void callCommandHandlerJs(napi_env env, napi_value js_cb, void * /*ctx*/, void * /*data*/) {
     if (env == nullptr || js_cb == nullptr) return;
     napi_value undef = nullptr;
-    napi_get_undefined(env, &undef);
-    napi_call_function(env, undef, js_cb, 0, nullptr, nullptr);
+    if (napi_get_undefined(env, &undef) != napi_ok) {
+        clearPendingNapiException(env);
+        return;
+    }
+    if (napi_call_function(env, undef, js_cb, 0, nullptr, nullptr) != napi_ok) {
+        clearPendingNapiException(env);
+    }
 }
 
 static void notifyPendingCommandsLocked() {
@@ -287,18 +313,23 @@ static void ensureDirectPipelineLocked(EuvHarmonyHost *host) {
 
 static void destroyEglLocked() {
     if (g_egl.display != EGL_NO_DISPLAY) {
-        eglMakeCurrent(g_egl.display, g_egl.surface, g_egl.surface, g_egl.context);
-        if (g_egl.texture) glDeleteTextures(1, &g_egl.texture);
-        if (g_egl.glyph_r8_tex) glDeleteTextures(1, &g_egl.glyph_r8_tex);
-        if (g_egl.glyph_rgba8_tex) glDeleteTextures(1, &g_egl.glyph_rgba8_tex);
-        if (g_egl.image_tex) glDeleteTextures(1, &g_egl.image_tex);
-        if (g_egl.external_tex) glDeleteTextures(1, &g_egl.external_tex);
-        if (g_egl.quad_vbo) glDeleteBuffers(1, &g_egl.quad_vbo);
-        if (g_egl.instance_vbo) glDeleteBuffers(1, &g_egl.instance_vbo);
-        if (g_egl.vao) glDeleteVertexArrays(1, &g_egl.vao);
-        if (g_egl.direct_vao) glDeleteVertexArrays(1, &g_egl.direct_vao);
-        if (g_egl.program) glDeleteProgram(g_egl.program);
-        if (g_egl.direct_program) glDeleteProgram(g_egl.direct_program);
+        bool made_current = false;
+        if (g_egl.context != EGL_NO_CONTEXT && g_egl.surface != EGL_NO_SURFACE) {
+            made_current = eglMakeCurrent(g_egl.display, g_egl.surface, g_egl.surface, g_egl.context) == EGL_TRUE;
+        }
+        if (made_current) {
+            if (g_egl.texture) glDeleteTextures(1, &g_egl.texture);
+            if (g_egl.glyph_r8_tex) glDeleteTextures(1, &g_egl.glyph_r8_tex);
+            if (g_egl.glyph_rgba8_tex) glDeleteTextures(1, &g_egl.glyph_rgba8_tex);
+            if (g_egl.image_tex) glDeleteTextures(1, &g_egl.image_tex);
+            if (g_egl.external_tex) glDeleteTextures(1, &g_egl.external_tex);
+            if (g_egl.quad_vbo) glDeleteBuffers(1, &g_egl.quad_vbo);
+            if (g_egl.instance_vbo) glDeleteBuffers(1, &g_egl.instance_vbo);
+            if (g_egl.vao) glDeleteVertexArrays(1, &g_egl.vao);
+            if (g_egl.direct_vao) glDeleteVertexArrays(1, &g_egl.direct_vao);
+            if (g_egl.program) glDeleteProgram(g_egl.program);
+            if (g_egl.direct_program) glDeleteProgram(g_egl.direct_program);
+        }
         eglMakeCurrent(g_egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         if (g_egl.surface != EGL_NO_SURFACE) eglDestroySurface(g_egl.display, g_egl.surface);
         if (g_egl.context != EGL_NO_CONTEXT) eglDestroyContext(g_egl.display, g_egl.context);
@@ -365,8 +396,10 @@ static bool initEglLocked(void *native_window) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     g_egl.display = dpy;
+    g_egl.config = cfg;
     g_egl.context = ctx;
     g_egl.surface = surf;
+    g_egl.native_window = native_window;
     g_egl.program = prog;
     g_egl.vao = vao;
     g_egl.texture = tex;
@@ -374,9 +407,55 @@ static bool initEglLocked(void *native_window) {
     return true;
 }
 
+static bool rebindEglSurfaceLocked(void *native_window) {
+    if (!native_window) return false;
+    if (!g_egl.ready || g_egl.display == EGL_NO_DISPLAY || g_egl.context == EGL_NO_CONTEXT || g_egl.config == nullptr) {
+        return initEglLocked(native_window);
+    }
+    eglMakeCurrent(g_egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (g_egl.surface != EGL_NO_SURFACE) {
+        eglDestroySurface(g_egl.display, g_egl.surface);
+        g_egl.surface = EGL_NO_SURFACE;
+    }
+    EGLSurface surf = eglCreateWindowSurface(
+        g_egl.display,
+        g_egl.config,
+        reinterpret_cast<EGLNativeWindowType>(native_window),
+        nullptr
+    );
+    if (surf == EGL_NO_SURFACE || eglMakeCurrent(g_egl.display, surf, surf, g_egl.context) != EGL_TRUE) {
+        if (surf != EGL_NO_SURFACE) {
+            eglDestroySurface(g_egl.display, surf);
+        }
+        return initEglLocked(native_window);
+    }
+    eglSwapInterval(g_egl.display, 0);
+    g_egl.surface = surf;
+    g_egl.native_window = native_window;
+    return true;
+}
+
 static bool presentDirectGpuLocked(const EuvHarmonyDirectFrameDesc &desc) {
     if (!g_egl.ready || !g_egl.direct_ready || desc.viewport_w == 0 || desc.viewport_h == 0) return false;
-    if (!eglMakeCurrent(g_egl.display, g_egl.surface, g_egl.surface, g_egl.context)) return false;
+    if (eglMakeCurrent(g_egl.display, g_egl.surface, g_egl.surface, g_egl.context) != EGL_TRUE) {
+        EGLint err = eglGetError();
+        if (err == EGL_CONTEXT_LOST) {
+            destroyEglLocked();
+        } else if (err == EGL_BAD_SURFACE || err == EGL_BAD_NATIVE_WINDOW) {
+            rebindEglSurfaceLocked(g_active_window);
+        }
+        return false;
+    }
+    EGLint queried_w = 0;
+    EGLint queried_h = 0;
+    uint32_t vp_w = desc.viewport_w;
+    uint32_t vp_h = desc.viewport_h;
+    if (eglQuerySurface(g_egl.display, g_egl.surface, EGL_WIDTH, &queried_w) == EGL_TRUE && queried_w > 0) {
+        vp_w = static_cast<uint32_t>(queried_w);
+    }
+    if (eglQuerySurface(g_egl.display, g_egl.surface, EGL_HEIGHT, &queried_h) == EGL_TRUE && queried_h > 0) {
+        vp_h = static_cast<uint32_t>(queried_h);
+    }
     if (desc.glyph_r8_ptr != nullptr && desc.glyph_r8_w > 0 && desc.glyph_r8_h > 0) {
         bool resized = (g_egl.glyph_r8_w != desc.glyph_r8_w || g_egl.glyph_r8_h != desc.glyph_r8_h);
         glActiveTexture(GL_TEXTURE0);
@@ -427,7 +506,7 @@ static bool presentDirectGpuLocked(const EuvHarmonyDirectFrameDesc &desc) {
     }
     size_t byte_len = desc.primitives_len * 64u;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, static_cast<GLsizei>(desc.viewport_w), static_cast<GLsizei>(desc.viewport_h));
+    glViewport(0, 0, static_cast<GLsizei>(vp_w), static_cast<GLsizei>(vp_h));
     glDisable(GL_SCISSOR_TEST);
     glClearColor(desc.clear_rgba[0], desc.clear_rgba[1], desc.clear_rgba[2], desc.clear_rgba[3]);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -445,7 +524,7 @@ static bool presentDirectGpuLocked(const EuvHarmonyDirectFrameDesc &desc) {
         glEnable(GL_SCISSOR_TEST);
         glUseProgram(g_egl.direct_program);
         if (g_egl.direct_viewport_loc >= 0) {
-            glUniform2f(g_egl.direct_viewport_loc, static_cast<float>(desc.viewport_w), static_cast<float>(desc.viewport_h));
+            glUniform2f(g_egl.direct_viewport_loc, static_cast<float>(vp_w), static_cast<float>(vp_h));
         }
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, g_egl.glyph_r8_tex);
@@ -463,9 +542,24 @@ static bool presentDirectGpuLocked(const EuvHarmonyDirectFrameDesc &desc) {
             if (r.base_instance + draw_count > desc.primitives_len) {
                 draw_count = desc.primitives_len - r.base_instance;
             }
-            GLint sy = static_cast<GLint>(desc.viewport_h) - static_cast<GLint>(r.scissor_y + r.scissor_h);
-            if (sy < 0) sy = 0;
-            glScissor(static_cast<GLint>(r.scissor_x), sy, static_cast<GLsizei>(r.scissor_w), static_cast<GLsizei>(r.scissor_h));
+            int64_t x0 = static_cast<int64_t>(r.scissor_x);
+            int64_t y0 = static_cast<int64_t>(r.scissor_y);
+            int64_t x1 = x0 + static_cast<int64_t>(r.scissor_w);
+            int64_t y1 = y0 + static_cast<int64_t>(r.scissor_h);
+            int64_t max_w = static_cast<int64_t>(vp_w);
+            int64_t max_h = static_cast<int64_t>(vp_h);
+            if (x0 < 0) x0 = 0;
+            if (y0 < 0) y0 = 0;
+            if (x1 > max_w) x1 = max_w;
+            if (y1 > max_h) y1 = max_h;
+            if (x1 <= x0 || y1 <= y0) continue;
+            GLint sy = static_cast<GLint>(max_h - y1);
+            glScissor(
+                static_cast<GLint>(x0),
+                sy,
+                static_cast<GLsizei>(x1 - x0),
+                static_cast<GLsizei>(y1 - y0)
+            );
             if (g_egl.direct_scroll_loc >= 0) {
                 glUniform2f(g_egl.direct_scroll_loc, r.scroll_x, r.scroll_y);
             }
@@ -475,7 +569,16 @@ static bool presentDirectGpuLocked(const EuvHarmonyDirectFrameDesc &desc) {
         glDisable(GL_SCISSOR_TEST);
         glDisable(GL_BLEND);
     }
-    return eglSwapBuffers(g_egl.display, g_egl.surface) == EGL_TRUE;
+    if (eglSwapBuffers(g_egl.display, g_egl.surface) != EGL_TRUE) {
+        EGLint err = eglGetError();
+        if (err == EGL_CONTEXT_LOST) {
+            destroyEglLocked();
+        } else if (err == EGL_BAD_SURFACE || err == EGL_BAD_NATIVE_WINDOW) {
+            rebindEglSurfaceLocked(g_active_window);
+        }
+        return false;
+    }
+    return true;
 }
 
 static bool presentEglLocked(const uint8_t *pixels, uint32_t w, uint32_t h, uint32_t dx, uint32_t dy, uint32_t dw, uint32_t dh) {
@@ -564,11 +667,17 @@ static void onSurfaceCreatedCB(OH_NativeXComponent *component, void *window) {
     std::lock_guard<std::mutex> lock(g_host_mutex);
     g_active_xcomponent = component;
     g_active_window = window;
+    if (!window) return;
     uint64_t w = 0, h = 0;
-    OH_NativeXComponent_GetXComponentSize(component, window, &w, &h);
+    if (OH_NativeXComponent_GetXComponentSize(component, window, &w, &h) != OH_NATIVEXCOMPONENT_RESULT_SUCCESS) {
+        w = 0;
+        h = 0;
+    }
     initEglLocked(window);
-    if (g_active_host) {
-        euv_harmony_host_attach_surface(g_active_host, window, component, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+    uint32_t cw = clampHarmonyDim(w);
+    uint32_t ch = clampHarmonyDim(h);
+    if (g_active_host && cw > 0 && ch > 0) {
+        euv_harmony_host_attach_surface(g_active_host, window, component, cw, ch);
     }
     if (!g_vsync) {
         const char *name = "euv_harmony_vsync";
@@ -580,11 +689,24 @@ static void onSurfaceCreatedCB(OH_NativeXComponent *component, void *window) {
 static void onSurfaceChangedCB(OH_NativeXComponent *component, void *window) {
     std::lock_guard<std::mutex> lock(g_host_mutex);
     g_active_window = window;
+    if (window != nullptr) {
+        if (!g_egl.ready) {
+            initEglLocked(window);
+        } else if (window != g_egl.native_window) {
+            rebindEglSurfaceLocked(window);
+        }
+    }
     uint64_t w = 0, h = 0;
-    OH_NativeXComponent_GetXComponentSize(component, window, &w, &h);
+    if (OH_NativeXComponent_GetXComponentSize(component, window, &w, &h) != OH_NATIVEXCOMPONENT_RESULT_SUCCESS) {
+        return;
+    }
+    uint32_t cw = clampHarmonyDim(w);
+    uint32_t ch = clampHarmonyDim(h);
     if (g_active_host) {
-        euv_harmony_host_attach_surface(g_active_host, window, component, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
-        if (euv_harmony_host_is_paused(g_active_host) == 0 && w > 0 && h > 0) {
+        if (cw > 0 && ch > 0) {
+            euv_harmony_host_attach_surface(g_active_host, window, component, cw, ch);
+        }
+        if (euv_harmony_host_is_paused(g_active_host) == 0 && cw > 0 && ch > 0) {
             const float sync_dt = 1.0e-6f;
             if (g_egl.ready) {
                 ensureDirectPipelineLocked(g_active_host);
@@ -681,60 +803,109 @@ static OH_NativeXComponent_MouseEvent_Callback g_mouse_callbacks = {
 static std::string getNapiString(napi_env env, napi_value val) {
     size_t len = 0;
     if (napi_get_value_string_utf8(env, val, nullptr, 0, &len) != napi_ok || len == 0) {
+        clearPendingNapiException(env);
         return {};
     }
     std::string out(len, '\0');
-    napi_get_value_string_utf8(env, val, out.data(), len + 1, &len);
+    if (napi_get_value_string_utf8(env, val, out.data(), len + 1, &len) != napi_ok) {
+        clearPendingNapiException(env);
+        return {};
+    }
+    return out;
+}
+
+static uint32_t getNapiUint32(napi_env env, napi_value val, uint32_t fallback) {
+    uint32_t out = fallback;
+    if (napi_get_value_uint32(env, val, &out) != napi_ok) {
+        clearPendingNapiException(env);
+        return fallback;
+    }
+    return out;
+}
+
+static double getNapiDouble(napi_env env, napi_value val, double fallback) {
+    double out = fallback;
+    if (napi_get_value_double(env, val, &out) != napi_ok) {
+        clearPendingNapiException(env);
+        return fallback;
+    }
     return out;
 }
 
 static EuvHarmonyHost *getHostFromArg(napi_env env, napi_value val) {
     int64_t raw = 0;
-    if (napi_get_value_int64(env, val, &raw) != napi_ok || raw == 0) return nullptr;
+    if (napi_get_value_int64(env, val, &raw) != napi_ok || raw == 0) {
+        clearPendingNapiException(env);
+        return nullptr;
+    }
     return reinterpret_cast<EuvHarmonyHost *>(static_cast<uintptr_t>(raw));
 }
 
 static napi_value napiCreate(napi_env env, napi_callback_info info) {
     size_t argc = 4;
-    napi_value argv[4];
-    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    napi_value argv[4] = {nullptr, nullptr, nullptr, nullptr};
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) {
+        clearPendingNapiException(env);
+        return nullptr;
+    }
     std::string dev = argc >= 1 ? getNapiString(env, argv[0]) : "phone";
-    uint32_t w = 1080, h = 2340;
-    double d = 3.0;
-    if (argc >= 2) napi_get_value_uint32(env, argv[1], &w);
-    if (argc >= 3) napi_get_value_uint32(env, argv[2], &h);
-    if (argc >= 4) napi_get_value_double(env, argv[3], &d);
+    uint32_t w = clampHarmonyDim(argc >= 2 ? getNapiUint32(env, argv[1], 1080u) : 1080u);
+    uint32_t h = clampHarmonyDim(argc >= 3 ? getNapiUint32(env, argv[2], 2340u) : 2340u);
+    if (w == 0) w = 1080u;
+    if (h == 0) h = 2340u;
+    float d = sanitizeHarmonyScale(argc >= 4 ? getNapiDouble(env, argv[3], 3.0) : 3.0, 3.0f);
     std::lock_guard<std::mutex> lock(g_host_mutex);
-    EuvHarmonyHost *host = euv_harmony_host_create(dev.c_str(), w, h, static_cast<float>(d));
+    EuvHarmonyHost *host = euv_harmony_host_create(dev.c_str(), w, h, d);
     g_active_host = host;
     if (host && g_active_window && g_active_xcomponent) {
         uint64_t sw = w, sh = h;
-        OH_NativeXComponent_GetXComponentSize(g_active_xcomponent, g_active_window, &sw, &sh);
-        euv_harmony_host_attach_surface(host, g_active_window, g_active_xcomponent, static_cast<uint32_t>(sw), static_cast<uint32_t>(sh));
+        if (OH_NativeXComponent_GetXComponentSize(g_active_xcomponent, g_active_window, &sw, &sh) == OH_NATIVEXCOMPONENT_RESULT_SUCCESS) {
+            uint32_t cw = clampHarmonyDim(sw);
+            uint32_t ch = clampHarmonyDim(sh);
+            if (cw > 0 && ch > 0) {
+                euv_harmony_host_attach_surface(host, g_active_window, g_active_xcomponent, cw, ch);
+            }
+        }
         armVsyncLocked();
     }
     napi_value res = nullptr;
-    napi_create_int64(env, static_cast<int64_t>(reinterpret_cast<uintptr_t>(host)), &res);
+    if (napi_create_int64(env, static_cast<int64_t>(reinterpret_cast<uintptr_t>(host)), &res) != napi_ok) {
+        clearPendingNapiException(env);
+        return nullptr;
+    }
     return res;
 }
 
 static napi_value napiDestroy(napi_env env, napi_callback_info info) {
     size_t argc = 1;
-    napi_value argv[1];
-    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
-    std::lock_guard<std::mutex> lock(g_host_mutex);
-    EuvHarmonyHost *host = argc >= 1 ? getHostFromArg(env, argv[0]) : nullptr;
-    if (host == g_active_host) g_active_host = nullptr;
-    if (g_cmd_tsfn != nullptr) {
-        napi_release_threadsafe_function(g_cmd_tsfn, napi_tsfn_abort);
+    napi_value argv[1] = {nullptr};
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) {
+        clearPendingNapiException(env);
+        return nullptr;
+    }
+    OH_NativeVSync *vsync_to_destroy = nullptr;
+    napi_threadsafe_function tsfn_to_release = nullptr;
+    EuvHarmonyHost *host = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_host_mutex);
+        host = argc >= 1 ? getHostFromArg(env, argv[0]) : nullptr;
+        if (host == g_active_host) g_active_host = nullptr;
+        tsfn_to_release = g_cmd_tsfn;
         g_cmd_tsfn = nullptr;
-    }
-    if (g_vsync) {
-        OH_NativeVSync_Destroy(g_vsync);
+        vsync_to_destroy = g_vsync;
         g_vsync = nullptr;
+        g_vsync_armed.store(false);
+        destroyEglLocked();
+        if (host) {
+            euv_harmony_host_destroy(host);
+        }
     }
-    destroyEglLocked();
-    euv_harmony_host_destroy(host);
+    if (tsfn_to_release != nullptr) {
+        napi_release_threadsafe_function(tsfn_to_release, napi_tsfn_abort);
+    }
+    if (vsync_to_destroy != nullptr) {
+        OH_NativeVSync_Destroy(vsync_to_destroy);
+    }
     return nullptr;
 }
 
@@ -784,17 +955,18 @@ static napi_value napiSetAvoidArea(napi_env env, napi_callback_info info) {
 
 static napi_value napiResize(napi_env env, napi_callback_info info) {
     size_t argc = 4;
-    napi_value argv[4];
-    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    napi_value argv[4] = {nullptr, nullptr, nullptr, nullptr};
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) {
+        clearPendingNapiException(env);
+        return nullptr;
+    }
     std::lock_guard<std::mutex> lock(g_host_mutex);
     EuvHarmonyHost *host = argc >= 1 ? getHostFromArg(env, argv[0]) : nullptr;
-    uint32_t w = 1, h = 1;
-    double d = 2.0;
-    if (argc >= 2) napi_get_value_uint32(env, argv[1], &w);
-    if (argc >= 3) napi_get_value_uint32(env, argv[2], &h);
-    if (argc >= 4) napi_get_value_double(env, argv[3], &d);
-    if (host) {
-        euv_harmony_host_resize(host, w, h, static_cast<float>(d));
+    uint32_t w = clampHarmonyDim(argc >= 2 ? getNapiUint32(env, argv[1], 0u) : 0u);
+    uint32_t h = clampHarmonyDim(argc >= 3 ? getNapiUint32(env, argv[2], 0u) : 0u);
+    float d = sanitizeHarmonyScale(argc >= 4 ? getNapiDouble(env, argv[3], 2.0) : 2.0, 2.0f);
+    if (host && w > 0 && h > 0) {
+        euv_harmony_host_resize(host, w, h, d);
         armVsyncLocked();
     }
     return nullptr;

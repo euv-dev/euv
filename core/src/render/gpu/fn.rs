@@ -976,8 +976,8 @@ fn metal_create_texture(
             cls_desc,
             mtl_sel_cstr(MTL_SEL_TEX_2D_DESC),
             px_fmt,
-            width.max(1) as usize,
-            height.max(1) as usize,
+            width.clamp(1, MTL_MAX_TEXTURE_DIM) as usize,
+            height.clamp(1, MTL_MAX_TEXTURE_DIM) as usize,
             0,
         );
         if desc.is_null() {
@@ -1629,8 +1629,8 @@ fn metal_create_depth_texture(device: *mut c_void, width: u32, height: u32) -> u
             cls_desc,
             mtl_sel_cstr(MTL_SEL_TEX_2D_DESC),
             MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
-            width.max(1) as usize,
-            height.max(1) as usize,
+            width.clamp(1, MTL_MAX_TEXTURE_DIM) as usize,
+            height.clamp(1, MTL_MAX_TEXTURE_DIM) as usize,
             false,
         );
         if desc.is_null() {
@@ -2389,8 +2389,30 @@ fn metal_upload_texture_dirty_rect(
     if device_handle == 0 || dirty_rect.2 == 0 || dirty_rect.3 == 0 || bytes.is_empty() {
         return false;
     }
+    let (tex_w, tex_h): (u32, u32) = (
+        tex_dims.0.clamp(1, MTL_MAX_TEXTURE_DIM),
+        tex_dims.1.clamp(1, MTL_MAX_TEXTURE_DIM),
+    );
+    let bpp: usize = match format {
+        GpuAtlasPixelFormat::R8Unorm => 1,
+        GpuAtlasPixelFormat::Rgba8Unorm => 4,
+    };
+    let rx: u32 = dirty_rect.0;
+    let ry: u32 = dirty_rect.1;
+    let rw: u32 = dirty_rect.2;
+    let rh: u32 = dirty_rect.3;
+    let min_row_bytes: usize = (rw as usize).saturating_mul(bpp);
+    let required_bytes: usize = ((rh.saturating_sub(1)) as usize)
+        .saturating_mul(bytes_per_row)
+        .saturating_add(min_row_bytes);
+    if rx.saturating_add(rw) > tex_w
+        || ry.saturating_add(rh) > tex_h
+        || bytes_per_row < min_row_bytes
+        || required_bytes > bytes.len()
+    {
+        return false;
+    }
     let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
-    let (tex_w, tex_h): (u32, u32) = (tex_dims.0.max(1), tex_dims.1.max(1));
     let sel: &MetalSelectors = cached_metal_selectors();
     let cur_w: usize = if *texture_handle != 0 {
         mtl_send_usize0(*texture_handle as *mut c_void, sel.width as *mut c_void)
@@ -2665,8 +2687,8 @@ fn metal_submit_ring_frame(
                 && height > 0
                 && mtl_responds_to_sel(layer_ptr, sel.set_drawable_size as *mut c_void)
             {
-                let target_w: f64 = f64::from(width);
-                let target_h: f64 = f64::from(height);
+                let target_w: f64 = f64::from(width.clamp(1, MTL_MAX_TEXTURE_DIM));
+                let target_h: f64 = f64::from(height.clamp(1, MTL_MAX_TEXTURE_DIM));
                 let needs_resize: bool =
                     if mtl_responds_to_sel(layer_ptr, sel.drawable_size as *mut c_void) {
                         // SAFETY: `-[CAMetalLayer drawableSize]` returns a 16-byte `CGSize` in FP registers on 64-bit Apple targets.
@@ -3429,7 +3451,7 @@ fn metal_encode_gpu_scene_pass(
         *tex_dims = (req_w, req_h);
     }
     let color_tex: *mut c_void = *color_tex_h as *mut c_void;
-    if color_tex.is_null() {
+    if color_tex.is_null() || (needs_depth && *depth_tex_h == 0) {
         return None;
     }
     let pass_desc: *mut c_void = mtl_send_ptr0(pass_cls, sel.render_pass_desc as *mut c_void);
@@ -4267,7 +4289,9 @@ fn metal_encode_gpu_scene_pass(
                             let mat_idx: u32 = batch
                                 .get_material_index()
                                 .min(mats_slice.len().saturating_sub(1) as u32);
-                            let mat_ref: &GpuMaterialData3D = &mats_slice[mat_idx as usize];
+                            let Some(mat_ref) = mats_slice.get(mat_idx as usize) else {
+                                continue;
+                            };
                             let tex_slots: [u32; 5] = [
                                 mat_ref.get_tex_indices_a()[0],
                                 mat_ref.get_tex_indices_a()[1],
@@ -4896,9 +4920,19 @@ pub fn gles3_scissor_from_top_down(
     stroke_width: u32,
     sh: u32,
 ) -> [i32; 4] {
-    let y1: u32 = sy.saturating_add(sh).min(surface_h);
-    let y_bottom: u32 = surface_h.saturating_sub(y1);
-    [sx as i32, y_bottom as i32, stroke_width as i32, sh as i32]
+    let clamped_sy: u32 = sy.min(surface_h);
+    let clamped_y1: u32 = sy.saturating_add(sh).min(surface_h);
+    let clamped_h: u32 = clamped_y1.saturating_sub(clamped_sy);
+    if clamped_h == 0 || stroke_width == 0 {
+        return [sx as i32, 0, 0, 0];
+    }
+    let y_bottom: u32 = surface_h.saturating_sub(clamped_y1);
+    [
+        sx as i32,
+        y_bottom as i32,
+        stroke_width as i32,
+        clamped_h as i32,
+    ]
 }
 
 /// Selects the lowest-cost texture upload strategy (`MultiRect`, `MergedBbox`, `FullFrame`, or `None`) from dirty rectangles and surface dimensions.
@@ -5284,38 +5318,69 @@ fn pack_frame_image_atlas(
         .clamp(64, 2048)
         .max(max_w)
         .next_power_of_two()
-        .min(16384);
-    let mut placements: Vec<(u32, u32, u32, u32)> = Vec::with_capacity(images.len());
+        .min(DIRECT_GPU_ATLAS_MAX_DIM);
+    let max_h_by_budget: u32 = (DIRECT_GPU_ATLAS_MAX_BYTES
+        / ((atlas_w as usize).saturating_mul(4).max(4)))
+    .min(DIRECT_GPU_ATLAS_MAX_DIM as usize) as u32;
+    let atlas_h_limit: u32 = max_h_by_budget.max(64);
+    let mut placements: Vec<(u32, u32, u32, u32, bool)> = Vec::with_capacity(images.len());
     let mut cx: u32 = 1;
     let mut cy: u32 = 1;
     let mut shelf_h: u32 = 0;
     for entry in images.iter() {
         let clamped_w: u32 = entry.crop.get_width().min(atlas_w.saturating_sub(2)).max(1);
-        let clamped_h: u32 = entry.crop.get_height().max(1);
-        if cx + clamped_w + 1 > atlas_w {
+        let clamped_h: u32 = entry
+            .crop
+            .get_height()
+            .min(atlas_h_limit.saturating_sub(2))
+            .max(1);
+        if cx.saturating_add(clamped_w).saturating_add(1) > atlas_w {
             cx = 1;
             cy = cy.saturating_add(shelf_h).saturating_add(1);
             shelf_h = 0;
         }
-        placements.push((cx, cy, clamped_w, clamped_h));
-        cx = cx.saturating_add(clamped_w).saturating_add(1);
-        shelf_h = shelf_h.max(clamped_h);
+        let fits: bool = cy.saturating_add(clamped_h).saturating_add(1) <= atlas_h_limit;
+        if fits {
+            placements.push((cx, cy, clamped_w, clamped_h, true));
+            cx = cx.saturating_add(clamped_w).saturating_add(1);
+            shelf_h = shelf_h.max(clamped_h);
+        } else {
+            placements.push((0, 0, 0, 0, false));
+        }
     }
-    let atlas_h: u32 = cy.saturating_add(shelf_h).saturating_add(1).max(64);
-    let mut pixels: Vec<u8> = vec![0; (atlas_w as usize) * (atlas_h as usize) * 4];
+    let atlas_h: u32 = cy
+        .saturating_add(shelf_h)
+        .saturating_add(1)
+        .clamp(64, atlas_h_limit);
+    let byte_len: usize = (atlas_w as usize)
+        .saturating_mul(atlas_h as usize)
+        .saturating_mul(4)
+        .min(DIRECT_GPU_ATLAS_MAX_BYTES);
+    let mut pixels: Vec<u8> = vec![0; byte_len];
     let mut uvs: Vec<[u16; 4]> = Vec::with_capacity(images.len());
     for (idx, entry) in images.iter().enumerate() {
-        let (dx, dy, copy_w, copy_h): (u32, u32, u32, u32) = placements[idx];
+        let (dx, dy, copy_w, copy_h, fits): (u32, u32, u32, u32, bool) = placements[idx];
+        if !fits {
+            uvs.push([0, 0, 0, 0]);
+            continue;
+        }
         let sx: u32 = entry.crop.get_x();
         let sy: u32 = entry.crop.get_y();
         let valid_w: u32 = copy_w.min(entry.src_w.saturating_sub(sx));
         let valid_h: u32 = copy_h.min(entry.src_h.saturating_sub(sy));
         for row in 0..valid_h {
-            let src_off: usize =
-                (((sy + row) as usize) * (entry.src_w as usize) + (sx as usize)) * 4;
-            let dst_off: usize = (((dy + row) as usize) * (atlas_w as usize) + (dx as usize)) * 4;
-            let row_bytes: usize = (valid_w as usize) * 4;
-            if src_off + row_bytes <= entry.pixels.len() && dst_off + row_bytes <= pixels.len() {
+            let src_off: usize = ((sy.saturating_add(row) as usize)
+                .saturating_mul(entry.src_w as usize)
+                .saturating_add(sx as usize))
+            .saturating_mul(4);
+            let dst_off: usize = ((dy.saturating_add(row) as usize)
+                .saturating_mul(atlas_w as usize)
+                .saturating_add(dx as usize))
+            .saturating_mul(4);
+            let row_bytes: usize = (valid_w as usize).saturating_mul(4);
+            if src_off.saturating_add(row_bytes) <= entry.pixels.len()
+                && dst_off.saturating_add(row_bytes) <= pixels.len()
+            {
                 pixels[dst_off..dst_off + row_bytes]
                     .copy_from_slice(&entry.pixels[src_off..src_off + row_bytes]);
             }

@@ -3286,8 +3286,8 @@ pub(crate) fn macos_sync_metal_layer_metrics(
     let layer: *mut c_void = layer_ptr as *mut c_void;
     let clamped_scale: f32 = clamp_viewport_scale(scale);
     let target_scale: f64 = f64::from(clamped_scale);
-    let target_w: f64 = f64::from(phys_w.max(1));
-    let target_h: f64 = f64::from(phys_h.max(1));
+    let target_w: f64 = f64::from(phys_w.clamp(1, MACOS_METAL_MAX_TEXTURE_DIM));
+    let target_h: f64 = f64::from(phys_h.clamp(1, MACOS_METAL_MAX_TEXTURE_DIM));
     let responds_sel: *mut c_void = objc_sel(OBJC_SEL_RESPONDS_TO_SELECTOR);
     let scale_sel: *mut c_void = objc_sel(OBJC_SEL_CONTENTS_SCALE);
     let needs_scale: bool = if objc_send_bool1(layer, responds_sel, scale_sel) {

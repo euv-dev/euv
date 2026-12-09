@@ -439,9 +439,7 @@ impl EuvDataGrid {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvDataGrid`.
-#[component]
-/// Inherent implementation of [`EuvDataGrid`].
+/// Component rendering implementation for [`EuvDataGrid`].
 impl EuvDataGrid {
     /// Renders `EuvDataGrid` into the ambient framework-managed `Context`.
     ///
@@ -452,7 +450,7 @@ impl EuvDataGrid {
     /// # Returns
     ///
     /// - `NodeId` - Mounted data grid root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let Self {

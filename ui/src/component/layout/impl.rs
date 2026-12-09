@@ -1504,9 +1504,7 @@ impl ShellChromePreRevealTargets {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvAppShell`.
-#[component]
-/// Inherent implementation of [`EuvAppShell`].
+/// Component rendering implementation for [`EuvAppShell`].
 impl EuvAppShell {
     /// Renders `EuvAppShell` into the ambient framework-managed `Context`.
     ///
@@ -1517,7 +1515,7 @@ impl EuvAppShell {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         bind_fullscreen_context(&ctx);
         let tokens: ThemeTokens = self.get_tokens();
@@ -4565,9 +4563,7 @@ impl EuvDivider {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvDivider`.
-#[component]
-/// Inherent implementation of [`EuvDivider`].
+/// Component rendering implementation for [`EuvDivider`].
 impl EuvDivider {
     /// Renders `EuvDivider` into the ambient framework-managed `Context`.
     ///
@@ -4578,7 +4574,7 @@ impl EuvDivider {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let border_color: Color = tok.get_palette().get_border();
         let line_w: f32 = tok.get_geometry().get_border_width().max(1.0);
@@ -4631,9 +4627,7 @@ impl EuvPage {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvPage`.
-#[component]
-/// Inherent implementation of [`EuvPage`].
+/// Component rendering implementation for [`EuvPage`].
 impl EuvPage {
     /// Renders `EuvPage` into the ambient framework-managed `Context`.
     ///
@@ -4644,7 +4638,7 @@ impl EuvPage {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let opt_style: Option<Style> = self.get_style();
@@ -4743,9 +4737,7 @@ impl EuvActionRow {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvActionRow`.
-#[component]
-/// Inherent implementation of [`EuvActionRow`].
+/// Component rendering implementation for [`EuvActionRow`].
 impl EuvActionRow {
     /// Renders `EuvActionRow` into the ambient framework-managed `Context`.
     ///
@@ -4756,7 +4748,7 @@ impl EuvActionRow {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let Self { children } = self;
         let row_style: Style = style! {
@@ -4836,9 +4828,7 @@ impl EuvStatGrid {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvStatGrid`.
-#[component]
-/// Inherent implementation of [`EuvStatGrid`].
+/// Component rendering implementation for [`EuvStatGrid`].
 impl EuvStatGrid {
     /// Renders `EuvStatGrid` into the ambient framework-managed `Context`.
     ///
@@ -4849,7 +4839,7 @@ impl EuvStatGrid {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let bp_sig: Signal<Breakpoint> = ctx.get_breakpoint();
         let Self { cards } = self;

@@ -3396,3 +3396,768 @@ fn code_block_only_right_toggle_button_controls_collapse_not_left_header() {
         "right toggle button must expand code block again"
     );
 }
+
+#[test]
+fn eva_light_dark_bold_normal_and_diff_align_strictly_with_vscode_extension() {
+    reset_reactive_runtime();
+    let light_eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Light);
+    let dark_eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Dark);
+    assert_eq!(light_eva.get_background(), Color::hex(0xEBEEF5));
+    assert_eq!(light_eva.get_header_bg(), Color::hex(0xE1E4EB));
+    assert_eq!(light_eva.get_border(), Color::hex(0xCED1D7));
+    assert_eq!(light_eva.get_foreground(), Color::hex(0x5D5D5F));
+    assert_eq!(light_eva.get_line_number(), Color::hex(0xB3B3B4));
+    assert_eq!(light_eva.get_line_number_active(), Color::hex(0x5D5D5F));
+    assert_eq!(light_eva.get_comment(), Color::hex(0xA9A9AA));
+    assert_eq!(light_eva.get_keyword(), Color::hex(0x7C4DFF));
+    assert_eq!(light_eva.get_control(), Color::hex(0xC838C6));
+    assert_eq!(light_eva.get_self_keyword(), Color::hex(0xFA278E));
+    assert_eq!(light_eva.get_operator(), Color::hex(0x00BEC4));
+    assert_eq!(light_eva.get_ty(), Color::hex(0x00BEC4));
+    assert_eq!(light_eva.get_primitive(), Color::hex(0xEF8ED8));
+    assert_eq!(light_eva.get_string(), Color::hex(0x53A053));
+    assert_eq!(light_eva.get_escape(), Color::hex(0x888888));
+    assert_eq!(light_eva.get_number(), Color::hex(0xFF6D12));
+    assert_eq!(light_eva.get_parameter(), Color::hex(0xF0AA0B));
+    assert_eq!(light_eva.get_property(), Color::hex(0xCD6069));
+    assert_eq!(
+        light_eva.get_punctuation(),
+        Color::hex(0xA0A1A7).with_alpha(0xF2)
+    );
+    assert_eq!(light_eva.get_punct_colon(), Color::hex(0x8E8E90));
+    assert_eq!(light_eva.get_punct_semi(), Color::hex(0xA9A9AA));
+    assert_eq!(
+        light_eva.get_punct_dot(),
+        Color::hex(0x5D5D5F).with_alpha(0xD8)
+    );
+    assert_eq!(light_eva.get_diff_add(), Color::hex(0x44C145));
+    assert_eq!(light_eva.get_diff_gutter_add(), Color::hex(0x44C145));
+    assert_eq!(light_eva.get_diff_del(), Color::hex(0xF14C4C));
+    assert_eq!(light_eva.get_diff_header(), Color::hex(0x9277E6));
+    assert_eq!(
+        light_eva.get_diff_add_line(),
+        Color::hex(0x44C145).with_alpha(0x33)
+    );
+    assert_eq!(
+        light_eva.get_diff_add_text(),
+        Color::hex(0x44C145).with_alpha(0x59)
+    );
+    assert_eq!(
+        light_eva.get_diff_del_line(),
+        Color::hex(0xF14C4C).with_alpha(0x21)
+    );
+    assert_eq!(
+        light_eva.get_diff_del_text(),
+        Color::hex(0xF14C4C).with_alpha(0x33)
+    );
+    assert_eq!(light_eva.get_diff_diagonal(), Color::hex(0xC4C7CD));
+    assert_eq!(light_eva.get_diff_unchanged_bg(), Color::hex(0xE4E7EE));
+    assert_eq!(light_eva.get_diff_unchanged_fg(), Color::hex(0x5D5D5F));
+    assert_eq!(
+        light_eva.bracket_color(0),
+        Color::hex(0x5D5D5F).with_alpha(0xD8)
+    );
+    assert_eq!(light_eva.bracket_color(1), Color::hex(0xC838C6));
+    assert_eq!(light_eva.bracket_color(2), Color::hex(0x7C4DFF));
+    assert_eq!(light_eva.bracket_color(3), Color::hex(0xF183DA));
+    assert_eq!(light_eva.bracket_color(4), Color::hex(0x00BEC4));
+    assert_eq!(light_eva.bracket_color(5), Color::hex(0x3EC141));
+    assert_eq!(dark_eva.get_background(), Color::hex(0x282C34));
+    assert_eq!(dark_eva.get_header_bg(), Color::hex(0x21252B));
+    assert_eq!(dark_eva.get_border(), Color::hex(0x181A1F));
+    assert_eq!(dark_eva.get_foreground(), Color::hex(0xB0B7C3));
+    assert_eq!(dark_eva.get_line_number(), Color::hex(0x535773));
+    assert_eq!(dark_eva.get_line_number_active(), Color::hex(0x9DA5B3));
+    assert_eq!(dark_eva.get_comment(), Color::hex(0x676E95));
+    assert_eq!(dark_eva.get_keyword(), Color::hex(0xA78CFA));
+    assert_eq!(dark_eva.get_control(), Color::hex(0xCF68E1));
+    assert_eq!(dark_eva.get_self_keyword(), Color::hex(0xF02B77));
+    assert_eq!(dark_eva.get_operator(), Color::hex(0x56B7C3));
+    assert_eq!(dark_eva.get_primitive(), Color::hex(0xFF6AB3));
+    assert_eq!(dark_eva.get_string(), Color::hex(0x98C379));
+    assert_eq!(dark_eva.get_escape(), Color::hex(0x8A97C3));
+    assert_eq!(dark_eva.get_number(), Color::hex(0xFF9070));
+    assert_eq!(dark_eva.get_parameter(), Color::hex(0xE4BF7F));
+    assert_eq!(dark_eva.get_property(), Color::hex(0xE06C75));
+    assert_eq!(dark_eva.get_punctuation(), Color::hex(0x79859D));
+    assert_eq!(dark_eva.get_punct_colon(), Color::hex(0x8E99B1));
+    assert_eq!(dark_eva.get_punct_semi(), Color::hex(0x676E95));
+    assert_eq!(dark_eva.get_punct_dot(), Color::hex(0x838FA7));
+    assert_eq!(dark_eva.get_diff_add(), Color::hex(0x4EC150));
+    assert_eq!(dark_eva.get_diff_gutter_add(), Color::hex(0x40AD41));
+    assert_eq!(dark_eva.get_diff_del(), Color::hex(0xF14C4C));
+    assert_eq!(dark_eva.get_diff_header(), Color::hex(0xA78CFA));
+    assert_eq!(
+        dark_eva.get_diff_add_line(),
+        Color::hex(0x4EC150).with_alpha(0x19)
+    );
+    assert_eq!(
+        dark_eva.get_diff_add_text(),
+        Color::hex(0x4EC150).with_alpha(0x33)
+    );
+    assert_eq!(
+        dark_eva.get_diff_del_line(),
+        Color::hex(0xF14C4C).with_alpha(0x33)
+    );
+    assert_eq!(
+        dark_eva.get_diff_del_text(),
+        Color::hex(0xF14C4C).with_alpha(0x4C)
+    );
+    assert_eq!(dark_eva.get_diff_diagonal(), Color::hex(0x5F668B));
+    assert_eq!(dark_eva.get_diff_unchanged_bg(), Color::hex(0x252931));
+    assert_eq!(dark_eva.get_diff_unchanged_fg(), Color::hex(0xB0B7C3));
+    assert_eq!(dark_eva.bracket_color(0), Color::hex(0x838FA7));
+    assert_eq!(dark_eva.bracket_color(1), Color::hex(0xCF68E1));
+    assert_eq!(dark_eva.bracket_color(2), Color::hex(0xA78CFA));
+    assert_eq!(dark_eva.bracket_color(3), Color::hex(0xFF6AB3));
+    assert_eq!(dark_eva.bracket_color(4), Color::hex(0x56B7C3));
+    assert_eq!(dark_eva.bracket_color(5), Color::hex(0x3EC141));
+    for eva in [light_eva, dark_eva] {
+        assert_eq!(eva.token_style(CodeTokenKind::Keyword).1, FontWeight::Bold);
+        assert_eq!(eva.token_style(CodeTokenKind::Control).1, FontWeight::Bold);
+        assert_eq!(
+            eva.token_style(CodeTokenKind::SelfKeyword).1,
+            FontWeight::Bold
+        );
+        assert_eq!(eva.token_style(CodeTokenKind::Function).1, FontWeight::Bold);
+        assert_eq!(eva.token_style(CodeTokenKind::Macro).1, FontWeight::Bold);
+        assert_eq!(
+            eva.token_style(CodeTokenKind::AccessorDot).1,
+            FontWeight::Bold
+        );
+        assert_eq!(
+            eva.token_style(CodeTokenKind::LifetimePunct).1,
+            FontWeight::Normal
+        );
+        assert_eq!(
+            eva.token_style(CodeTokenKind::Parameter).1,
+            FontWeight::Normal
+        );
+        assert_eq!(eva.token_style(CodeTokenKind::Type).1, FontWeight::Normal);
+        assert_eq!(
+            eva.token_style(CodeTokenKind::PrimitiveType).1,
+            FontWeight::Normal
+        );
+        assert_eq!(eva.token_style(CodeTokenKind::Escape).1, FontWeight::Normal);
+        assert_eq!(
+            eva.token_style(CodeTokenKind::Bracket(0)).1,
+            FontWeight::Normal
+        );
+        assert!(CodeThemePalette::token_is_italic(CodeTokenKind::Comment));
+        assert!(!CodeThemePalette::token_is_italic(CodeTokenKind::Keyword));
+        assert!(CodeThemePalette::is_eva_editor_surface(
+            eva.get_background()
+        ));
+        assert!(CodeThemePalette::is_eva_editor_surface(blend_over(
+            eva.get_diff_add_line(),
+            eva.get_background()
+        )));
+        assert!(CodeThemePalette::is_eva_editor_surface(blend_over(
+            eva.get_diff_del_text(),
+            eva.get_background()
+        )));
+    }
+    let mut state: CodeTokenizerState = CodeTokenizerState::default();
+    let line1: Vec<CodeSpan> = tokenize_code_line_stateful(
+        "use std::fmt; fn run<'a>(count: usize) -> bool {",
+        CodeLang::Rust,
+        &mut state,
+    );
+    assert!(
+        line1
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "use" && s.get_kind() == CodeTokenKind::Keyword)
+    );
+    assert!(
+        line1
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "std" && s.get_kind() == CodeTokenKind::Property)
+    );
+    assert!(
+        line1
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "::" && s.get_kind() == CodeTokenKind::Operator)
+    );
+    assert!(
+        line1
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "'" && s.get_kind() == CodeTokenKind::LifetimePunct)
+    );
+    assert!(
+        line1
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "a" && s.get_kind() == CodeTokenKind::Macro)
+    );
+    assert!(
+        line1
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "count" && s.get_kind() == CodeTokenKind::Parameter)
+    );
+    assert!(
+        line1
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "->" && s.get_kind() == CodeTokenKind::Keyword)
+    );
+    assert!(
+        line1
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "{" && s.get_kind() == CodeTokenKind::Bracket(0))
+    );
+    let line2: Vec<CodeSpan> = tokenize_code_line_stateful(
+        "    if self.len() == MAX_ITEMS && !flag { println!(\"ok\\n\"); }",
+        CodeLang::Rust,
+        &mut state,
+    );
+    assert!(
+        line2.iter().any(
+            |s: &CodeSpan| s.get_text() == "self" && s.get_kind() == CodeTokenKind::SelfKeyword
+        )
+    );
+    assert!(
+        line2
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "." && s.get_kind() == CodeTokenKind::AccessorDot)
+    );
+    assert!(
+        line2
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "==" && s.get_kind() == CodeTokenKind::Control)
+    );
+    assert!(
+        line2.iter().any(
+            |s: &CodeSpan| s.get_text() == "MAX_ITEMS" && s.get_kind() == CodeTokenKind::Number
+        )
+    );
+    assert!(
+        line2
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "&&" && s.get_kind() == CodeTokenKind::Control)
+    );
+    assert!(
+        line2
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "!" && s.get_kind() == CodeTokenKind::Control)
+    );
+    assert!(
+        line2
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "{" && s.get_kind() == CodeTokenKind::Bracket(1))
+    );
+    assert!(
+        line2
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "(" && s.get_kind() == CodeTokenKind::Bracket(0))
+    );
+    assert!(
+        line2
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "\\n" && s.get_kind() == CodeTokenKind::Escape)
+    );
+    assert!(
+        line2
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == ";" && s.get_kind() == CodeTokenKind::Terminator)
+    );
+    let line3: Vec<CodeSpan> =
+        tokenize_code_line_stateful("    /* multi-line", CodeLang::Rust, &mut state);
+    assert!(state.get_in_block_comment());
+    assert!(
+        line3
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "/* multi-line"
+                && s.get_kind() == CodeTokenKind::Comment)
+    );
+    let line4: Vec<CodeSpan> = tokenize_code_line_stateful(
+        "       comment end */ 1 => true",
+        CodeLang::Rust,
+        &mut state,
+    );
+    assert!(!state.get_in_block_comment());
+    assert!(
+        line4
+            .iter()
+            .any(|s: &CodeSpan| s.get_text() == "=>" && s.get_kind() == CodeTokenKind::Function)
+    );
+    let diff_hdr: Vec<CodeSpan> = tokenize_code_line_with_lang("@@ -1,3 +1,4 @@", CodeLang::Diff);
+    assert_eq!(diff_hdr[0].get_kind(), CodeTokenKind::DiffHeader);
+    let js_assign: Vec<CodeSpan> = tokenize_code_line_with_lang("const x = 1;", CodeLang::Generic);
+    assert!(
+        js_assign.iter().any(
+            |s: &CodeSpan| s.get_text() == "=" && s.get_kind() == CodeTokenKind::AssignOperator
+        )
+    );
+    let old_code: &str = "fn calc(val: u32) -> bool {\n    self.score == MAX_LIMIT\n}";
+    let new_code: &str =
+        "fn calc(val: u32) -> bool {\n    self.score == MAX_LIMIT && val > 0\n    // ok\n}";
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        reset_reactive_runtime();
+        let eva: CodeThemePalette = CodeThemePalette::resolve(mode);
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
+        let mut wcfg: WindowConfig = WindowConfig::default();
+        wcfg.set_size(960, 640).set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        cfg.set_window(wcfg);
+        let mut app: App = App::headless(cfg).expect("headless app");
+        let root_id: NodeId = app.mount(move || {
+            let col_st: Style = style! {
+                Width(Length::Percent(100.0))
+                Gap(SPACE_MD)
+            };
+            view! {
+                column {
+                    style: col_st
+                    EuvCodeBlock {
+                        code: new_code.to_string()
+                        tokens: tokens
+                        language: "rust"
+                        line_numbers: true
+                    }
+                    EuvDiffViewer {
+                        old_text: old_code.to_string()
+                        new_text: new_code.to_string()
+                        old_title: "before.rs".to_string()
+                        new_title: "after.rs".to_string()
+                        mode: DiffViewMode::SideBySide
+                        tokens: tokens
+                    }
+                }
+            }
+        });
+        let _: FrameStats = app.step_frame().expect("eva frame");
+        let (has_self, has_param, has_prim, has_normal_plus, has_line_num, has_diag_canvas): (
+            bool,
+            bool,
+            bool,
+            bool,
+            bool,
+            bool,
+        ) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut found_self: bool = false;
+                let mut found_param: bool = false;
+                let mut found_prim: bool = false;
+                let mut found_plus: bool = false;
+                let mut found_ln: bool = false;
+                let mut found_diag: bool = false;
+                let mut stack: Vec<NodeId> = vec![root_id];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if matches!(node.get_kind(), NodeKind::Canvas(_)) {
+                            found_diag = true;
+                        }
+                        if let NodeKind::Text(txt) = node.get_kind() {
+                            let ts: TextStyle = node.style_ref().get_text();
+                            if txt == "self"
+                                && ts.get_color() == eva.get_self_keyword()
+                                && ts.get_weight() == FontWeight::Bold
+                            {
+                                found_self = true;
+                            }
+                            if txt == "val"
+                                && ts.get_color() == eva.get_parameter()
+                                && ts.get_weight() == FontWeight::Normal
+                            {
+                                found_param = true;
+                            }
+                            if txt == "u32"
+                                && ts.get_color() == eva.get_primitive()
+                                && ts.get_weight() == FontWeight::Normal
+                            {
+                                found_prim = true;
+                            }
+                            if txt == "+"
+                                && ts.get_color() == eva.get_diff_add()
+                                && ts.get_weight() == FontWeight::Normal
+                            {
+                                found_plus = true;
+                            }
+                            if txt == "1" && ts.get_color() == eva.get_line_number() {
+                                found_ln = true;
+                            }
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                (
+                    found_self,
+                    found_param,
+                    found_prim,
+                    found_plus,
+                    found_ln,
+                    found_diag,
+                )
+            },
+            (false, false, false, false, false, false),
+        );
+        assert!(has_self, "mode={mode:?} must render Eva bold self keyword");
+        assert!(has_param, "mode={mode:?} must render Eva parameter color");
+        assert!(has_prim, "mode={mode:?} must render Eva primitive color");
+        assert!(
+            has_normal_plus,
+            "mode={mode:?} must render normal-weight Eva diff + sign"
+        );
+        assert!(
+            has_line_num,
+            "mode={mode:?} must render exact Eva line number color"
+        );
+        assert!(
+            has_diag_canvas,
+            "mode={mode:?} side-by-side diff must render diagonalFill hatch canvas on blank rows"
+        );
+    }
+}
+
+#[test]
+fn euv_code_language_enum_aliases_and_custom_passthrough_work_across_code_and_diff() {
+    assert_eq!(EuvCodeLanguage::default(), EuvCodeLanguage::Auto);
+    assert!(EuvCodeLanguage::Auto.is_auto());
+    assert!(!EuvCodeLanguage::Auto.is_custom());
+    assert_eq!(EuvCodeLanguage::from("   "), EuvCodeLanguage::Auto);
+    assert_eq!(EuvCodeLanguage::from("rs"), EuvCodeLanguage::Rust);
+    assert_eq!(EuvCodeLanguage::from("RUST"), EuvCodeLanguage::Rust);
+    assert_eq!(EuvCodeLanguage::from("ts"), EuvCodeLanguage::TypeScript);
+    assert_eq!(EuvCodeLanguage::from("c++"), EuvCodeLanguage::Cpp);
+    assert_eq!(EuvCodeLanguage::from("cs"), EuvCodeLanguage::CSharp);
+    assert_eq!(EuvCodeLanguage::from("yml"), EuvCodeLanguage::Yaml);
+    assert_eq!(EuvCodeLanguage::from("md"), EuvCodeLanguage::Markdown);
+    assert_eq!(EuvCodeLanguage::from("ps1"), EuvCodeLanguage::PowerShell);
+    assert_eq!(EuvCodeLanguage::from("tf"), EuvCodeLanguage::Terraform);
+    assert_eq!(EuvCodeLanguage::from("kt"), EuvCodeLanguage::Kotlin);
+    assert_eq!(EuvCodeLanguage::from("py"), EuvCodeLanguage::Python);
+    assert_eq!(EuvCodeLanguage::from("sh"), EuvCodeLanguage::Shell);
+    assert_eq!(EuvCodeLanguage::from("plain"), EuvCodeLanguage::PlainText);
+    assert_eq!(EuvCodeLanguage::Rust.as_str(), "rust");
+    assert_eq!(EuvCodeLanguage::Rust.display_name(), "Rust");
+    assert_eq!(format!("{}", EuvCodeLanguage::Cpp), "cpp");
+    assert_eq!(EuvCodeLanguage::Cpp.display_name(), "C++");
+    assert_eq!(EuvCodeLanguage::Rust.to_code_lang(), CodeLang::Rust);
+    assert_eq!(EuvCodeLanguage::Json5.to_code_lang(), CodeLang::Json);
+    assert_eq!(EuvCodeLanguage::Diff.to_code_lang(), CodeLang::Diff);
+    assert_eq!(EuvCodeLanguage::Toml.to_code_lang(), CodeLang::Toml);
+    assert_eq!(EuvCodeLanguage::Yaml.to_code_lang(), CodeLang::Yaml);
+    assert_eq!(
+        EuvCodeLanguage::TypeScript.to_code_lang(),
+        CodeLang::Generic
+    );
+    assert_eq!(
+        EuvCodeLanguage::from_filename("src/main.rs"),
+        EuvCodeLanguage::Rust
+    );
+    assert_eq!(
+        EuvCodeLanguage::from_filename("docker/Dockerfile"),
+        EuvCodeLanguage::Dockerfile
+    );
+    assert_eq!(
+        EuvCodeLanguage::from_filename("Makefile"),
+        EuvCodeLanguage::Makefile
+    );
+    assert_eq!(
+        EuvCodeLanguage::from_filename("CMakeLists.txt"),
+        EuvCodeLanguage::CMake
+    );
+    assert_eq!(
+        EuvCodeLanguage::from_filename("Jenkinsfile"),
+        EuvCodeLanguage::Jenkinsfile
+    );
+    assert_eq!(
+        EuvCodeLanguage::from_filename("unknown.unmapped_ext"),
+        EuvCodeLanguage::Auto
+    );
+    let custom_from_str: EuvCodeLanguage = EuvCodeLanguage::from("  my-custom-dsl  ");
+    assert_eq!(
+        custom_from_str,
+        EuvCodeLanguage::Custom("my-custom-dsl".to_string())
+    );
+    assert!(custom_from_str.is_custom());
+    assert!(!custom_from_str.is_auto());
+    assert_eq!(custom_from_str.as_str(), "my-custom-dsl");
+    assert_eq!(custom_from_str.display_name(), "my-custom-dsl");
+    assert_eq!(format!("{custom_from_str}"), "my-custom-dsl");
+    assert_eq!(custom_from_str.to_code_lang(), CodeLang::Generic);
+    let custom_from_string: EuvCodeLanguage = EuvCodeLanguage::from(String::from("shader-ir-v2"));
+    assert_eq!(
+        custom_from_string,
+        EuvCodeLanguage::Custom("shader-ir-v2".to_string())
+    );
+
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut wcfg: WindowConfig = WindowConfig::default();
+    wcfg.set_size(960, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(wcfg);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let ids: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+    let ids_mount: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&ids);
+    let _: NodeId = app.mount(move || {
+        let code_enum_root: NodeId = EuvCodeBlock::new("fn main() {}".to_string(), tokens)
+            .language(EuvCodeLanguage::Rust)
+            .mount();
+        let code_custom_root: NodeId = EuvCodeBlock::new("rule match x => 1".to_string(), tokens)
+            .language(EuvCodeLanguage::Custom("my-custom-dsl".to_string()))
+            .mount();
+        let code_str_custom_root: NodeId = EuvCodeBlock::new("signal a -> b".to_string(), tokens)
+            .language("proprietary-hdl")
+            .mount();
+        let diff_custom_root: NodeId =
+            EuvDiffViewer::new("node a = 1;".to_string(), "node a = 2;".to_string(), tokens)
+                .language(EuvCodeLanguage::Custom("shader-ir".to_string()))
+                .mount();
+        let diff_enum_root: NodeId = EuvDiffViewer::new(
+            "const x = 1;".to_string(),
+            "const x = 2;".to_string(),
+            tokens,
+        )
+        .language(EuvCodeLanguage::TypeScript)
+        .mount();
+        let md_custom_root: NodeId = EuvMarkdown::new(
+            "```my-custom-dsl\nrule alpha -> beta\n```".to_string(),
+            tokens,
+        )
+        .mount();
+        let col_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_MD)
+        };
+        *ids_mount.borrow_mut() = vec![
+            code_enum_root,
+            code_custom_root,
+            code_str_custom_root,
+            diff_custom_root,
+            diff_enum_root,
+            md_custom_root,
+        ];
+        view! {
+            column {
+                style: col_st
+                { code_enum_root }
+                { code_custom_root }
+                { code_str_custom_root }
+                { diff_custom_root }
+                { diff_enum_root }
+                { md_custom_root }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("code language frame");
+    let roots: Vec<NodeId> = ids.borrow().clone();
+    let code_enum_root: NodeId = roots[0];
+    let code_custom_root: NodeId = roots[1];
+    let code_str_custom_root: NodeId = roots[2];
+    let diff_custom_root: NodeId = roots[3];
+    let diff_enum_root: NodeId = roots[4];
+    let md_custom_root: NodeId = roots[5];
+    let collect_texts: &dyn Fn(NodeId) -> Vec<String> = &|root: NodeId| -> Vec<String> {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut out: Vec<String> = Vec::new();
+                let mut stack: Vec<NodeId> = vec![root];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if let NodeKind::Text(content) = node.get_kind() {
+                            out.push(content.clone());
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                out
+            },
+            Vec::new(),
+        )
+    };
+    assert!(
+        collect_texts(code_enum_root)
+            .iter()
+            .any(|t: &String| t == "RUST"),
+        "EuvCodeBlock must display canonical badge for EuvCodeLanguage::Rust"
+    );
+    assert!(
+        collect_texts(code_custom_root)
+            .iter()
+            .any(|t: &String| t == "MY-CUSTOM-DSL"),
+        "EuvCodeBlock must pass through EuvCodeLanguage::Custom badge"
+    );
+    assert!(
+        collect_texts(code_str_custom_root)
+            .iter()
+            .any(|t: &String| t == "PROPRIETARY-HDL"),
+        "EuvCodeBlock must accept unmaintained string tags via Into<EuvCodeLanguage>"
+    );
+    assert!(
+        collect_texts(diff_custom_root)
+            .iter()
+            .any(|t: &String| t == "SHADER-IR"),
+        "EuvDiffViewer must pass through EuvCodeLanguage::Custom badge"
+    );
+    assert!(
+        collect_texts(diff_enum_root)
+            .iter()
+            .any(|t: &String| t == "TYPESCRIPT"),
+        "EuvDiffViewer must display canonical badge for EuvCodeLanguage::TypeScript"
+    );
+    assert!(
+        collect_texts(md_custom_root)
+            .iter()
+            .any(|t: &String| t == "MY-CUSTOM-DSL"),
+        "EuvMarkdown fenced code blocks must pass through unmaintained language tags"
+    );
+}
+
+#[test]
+fn diff_viewer_responsive_columns_and_single_scrollbar_per_pane() {
+    assert_eq!(
+        resolve_effective_diff_mode(DiffViewMode::Auto, 960.0),
+        DiffViewMode::SideBySide
+    );
+    assert_eq!(
+        resolve_effective_diff_mode(DiffViewMode::Auto, 760.0),
+        DiffViewMode::SideBySide
+    );
+    assert_eq!(
+        resolve_effective_diff_mode(DiffViewMode::Auto, 520.0),
+        DiffViewMode::Unified
+    );
+    assert_eq!(
+        resolve_effective_diff_mode(DiffViewMode::Unified, 1280.0),
+        DiffViewMode::Unified
+    );
+    assert_eq!(
+        resolve_effective_diff_mode(DiffViewMode::SideBySide, 390.0),
+        DiffViewMode::SideBySide
+    );
+    let old_lines: String = (0..10)
+        .map(|idx: usize| {
+            format!(
+                "let old_very_long_identifier_{idx}: &str = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\";"
+            )
+        })
+        .collect::<Vec<String>>()
+        .join("\n");
+    let new_lines: String = (0..10)
+        .map(|idx: usize| {
+            format!(
+                "let new_very_long_identifier_{idx}: &str = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\";"
+            )
+        })
+        .collect::<Vec<String>>()
+        .join("\n");
+    fn count_scroll_views(app: &App, root: NodeId) -> usize {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut count: usize = 0;
+                let mut stack: Vec<NodeId> = vec![root];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if matches!(node.get_kind(), NodeKind::ScrollView) {
+                            let lay: LayoutStyle = node.style_ref().get_layout();
+                            let b: Rect = node.get_layout_box().get_bounds();
+                            let c: Size = node.get_layout_box().get_content_size();
+                            assert_eq!(
+                                lay.get_overflow(),
+                                Overflow::Scroll,
+                                "Diff pane ScrollView must have Overflow::Scroll for clipping and horizontal scrolling"
+                            );
+                            assert!(
+                                b.get_width() > 0.0 && c.get_width() > b.get_width() + 4.0,
+                                "Diff pane ScrollView must have horizontal overflow: bounds={b:?} content={c:?}"
+                            );
+                            count += 1;
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                count
+            },
+            0,
+        )
+    }
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut wcfg: WindowConfig = WindowConfig::default();
+    wcfg.set_size(1024, 640)
+        .set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(wcfg);
+    let mut app: App = App::headless(cfg).expect("wide headless app");
+    let old_auto: String = old_lines.clone();
+    let new_auto: String = new_lines.clone();
+    let old_uni: String = old_lines.clone();
+    let new_uni: String = new_lines.clone();
+    let old_narrow_style: String = old_lines.clone();
+    let new_narrow_style: String = new_lines.clone();
+    let slots: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+    let slots_mount: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&slots);
+    let _: NodeId = app.mount(move || {
+        let auto_diff: NodeId = EuvDiffViewer::new(old_auto.clone(), new_auto.clone(), tokens)
+            .old_title("before.rs")
+            .new_title("after.rs")
+            .mount();
+        let unified_diff: NodeId = EuvDiffViewer::new(old_uni.clone(), new_uni.clone(), tokens)
+            .old_title("before.rs")
+            .new_title("after.rs")
+            .mode(DiffViewMode::Unified)
+            .mount();
+        let narrow_st: Style = style! {
+            Width(Length::Px(460.0))
+        };
+        let narrow_auto_diff: NodeId =
+            EuvDiffViewer::new(old_narrow_style.clone(), new_narrow_style.clone(), tokens)
+                .old_title("before.rs")
+                .new_title("after.rs")
+                .style(narrow_st)
+                .mount();
+        *slots_mount.borrow_mut() = vec![auto_diff, unified_diff, narrow_auto_diff];
+        let col_st: Style = style! {
+            Width(Length::Percent(100.0))
+            Gap(SPACE_MD)
+        };
+        view! {
+            column {
+                style: col_st
+                { auto_diff }
+                { unified_diff }
+                { narrow_auto_diff }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("wide diff frame");
+    let mounted_ids: Vec<NodeId> = slots.borrow().clone();
+    let auto_id: NodeId = mounted_ids[0];
+    let unified_id: NodeId = mounted_ids[1];
+    let narrow_style_id: NodeId = mounted_ids[2];
+    assert_eq!(
+        count_scroll_views(&app, unified_id),
+        1,
+        "Unified 10-line long diff must have exactly 1 shared horizontal ScrollView, never per-line scrollbars"
+    );
+    assert_eq!(
+        count_scroll_views(&app, auto_id),
+        2,
+        "Default Auto diff at 1024px wide viewport must render 2-column Side-by-Side with exactly 1 ScrollView per pane"
+    );
+    assert_eq!(
+        count_scroll_views(&app, narrow_style_id),
+        1,
+        "Auto diff constrained to 460px width must collapse to 1-column Unified with 1 ScrollView"
+    );
+    let _: bool = app
+        .get_context()
+        .get_viewport_size()
+        .set(Size::new(480.0, 800.0));
+    let _: FrameStats = app.step_frame().expect("narrow resize diff frame");
+    assert_eq!(
+        count_scroll_views(&app, auto_id),
+        1,
+        "Resizing viewport to 480px must collapse Auto diff live to 1-column Unified with 1 ScrollView"
+    );
+    let _: bool = app
+        .get_context()
+        .get_viewport_size()
+        .set(Size::new(1024.0, 640.0));
+    let _: FrameStats = app.step_frame().expect("wide restore diff frame");
+    assert_eq!(
+        count_scroll_views(&app, auto_id),
+        2,
+        "Resizing viewport back to 1024px must restore Auto diff live to 2-column Side-by-Side"
+    );
+}

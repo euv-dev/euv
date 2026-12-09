@@ -1,5 +1,100 @@
 use super::*;
 
+/// Sanitizes a logical-to-physical DPI scale factor, rejecting `NaN`, `Inf`, and non-positive values.
+///
+/// # Arguments
+///
+/// - `f32` - Candidate DPI scale factor.
+///
+/// # Returns
+///
+/// - `f32` - Finite scale factor clamped to `[RENDER_MIN_SCALE_FACTOR, RENDER_MAX_SCALE_FACTOR]`.
+#[must_use]
+pub(crate) fn sanitize_render_scale(scale: f32) -> f32 {
+    if !scale.is_finite() || scale <= 0.0 {
+        return 1.0;
+    }
+    scale.clamp(RENDER_MIN_SCALE_FACTOR, RENDER_MAX_SCALE_FACTOR)
+}
+
+/// Clamps physical framebuffer dimensions to safe GPU/CPU limits (`1..=RENDER_MAX_SURFACE_DIM` and `<= RENDER_MAX_SURFACE_PIXELS`).
+///
+/// # Arguments
+///
+/// - `u32` - Requested physical width in pixels.
+/// - `u32` - Requested physical height in pixels.
+///
+/// # Returns
+///
+/// - `(u32, u32)` - Safe non-zero `(width, height)` guaranteed not to overflow RGBA8 byte sizing.
+#[must_use]
+pub(crate) fn sanitize_framebuffer_dims(width: u32, height: u32) -> (u32, u32) {
+    let mut w: u32 = width.clamp(1, RENDER_MAX_SURFACE_DIM);
+    let mut h: u32 = height.clamp(1, RENDER_MAX_SURFACE_DIM);
+    let pixels: usize = (w as usize).saturating_mul(h as usize);
+    if pixels > RENDER_MAX_SURFACE_PIXELS {
+        let ratio: f64 = ((RENDER_MAX_SURFACE_PIXELS as f64) / (pixels as f64)).sqrt();
+        w = (((w as f64) * ratio).floor() as u32).clamp(1, RENDER_MAX_SURFACE_DIM);
+        h = (((h as f64) * ratio).floor() as u32).clamp(1, RENDER_MAX_SURFACE_DIM);
+        while (w as usize).saturating_mul(h as usize) > RENDER_MAX_SURFACE_PIXELS {
+            if w >= h && w > 1 {
+                w -= 1;
+            } else if h > 1 {
+                h -= 1;
+            } else {
+                break;
+            }
+        }
+    }
+    (w, h)
+}
+
+/// Resolves safe physical surface dimensions from optional physical hints, logical viewport size, and DPI scale.
+///
+/// # Arguments
+///
+/// - `Option<(u32, u32)>` - Optional explicit physical `(width, height)` hint.
+/// - `Size` - Logical viewport size.
+/// - `f32` - DPI scale factor (sanitized internally).
+///
+/// # Returns
+///
+/// - `(u32, u32)` - Safe physical `(width, height)` clamped within render surface limits.
+#[must_use]
+pub(crate) fn sanitize_physical_dims(
+    physical: Option<(u32, u32)>,
+    logical: Size,
+    scale: f32,
+) -> (u32, u32) {
+    let safe_scale: f32 = sanitize_render_scale(scale);
+    let (raw_w, raw_h): (u32, u32) = match physical {
+        Some((width_px, height_px)) if width_px > 0 && height_px > 0 => (width_px, height_px),
+        _ => {
+            let lw: f32 = logical.get_width();
+            let lh: f32 = logical.get_height();
+            let safe_lw: f32 = if lw.is_finite() && lw > 0.0 {
+                lw.min(RENDER_MAX_SURFACE_DIM as f32)
+            } else {
+                1.0
+            };
+            let safe_lh: f32 = if lh.is_finite() && lh > 0.0 {
+                lh.min(RENDER_MAX_SURFACE_DIM as f32)
+            } else {
+                1.0
+            };
+            (
+                (safe_lw * safe_scale)
+                    .round()
+                    .clamp(1.0, RENDER_MAX_SURFACE_DIM as f32) as u32,
+                (safe_lh * safe_scale)
+                    .round()
+                    .clamp(1.0, RENDER_MAX_SURFACE_DIM as f32) as u32,
+            )
+        }
+    };
+    sanitize_framebuffer_dims(raw_w, raw_h)
+}
+
 /// Computes a compile-time IEEE-754 `f32` square root via Newton-Raphson iteration for LUT generation.
 ///
 /// # Arguments

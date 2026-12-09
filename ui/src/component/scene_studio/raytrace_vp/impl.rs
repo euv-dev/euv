@@ -367,9 +367,7 @@ impl EuvRaytraceViewport {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvRaytraceViewport`.
-#[component]
-/// Inherent implementation of [`EuvRaytraceViewport`].
+/// Component rendering implementation for [`EuvRaytraceViewport`].
 impl EuvRaytraceViewport {
     /// Renders `EuvRaytraceViewport` wrapped in `EuvGameViewportFrame` with pointer-drag orbiting and keyboard shortcuts (`1/2/3`, `M`, `D`, `R`, `F`/`Esc`).
     ///
@@ -380,7 +378,7 @@ impl EuvRaytraceViewport {
     /// # Returns
     ///
     /// - `NodeId` - Mounted viewport frame root handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();

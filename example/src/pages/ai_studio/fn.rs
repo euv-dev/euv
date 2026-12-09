@@ -305,7 +305,7 @@ pub fn mount_ai_studio_page(_state: &ShowcaseState, tokens: ThemeTokens) -> Node
     )
     .old_title(AI_DIFF_OLD_TITLE)
     .new_title(AI_DIFF_NEW_TITLE)
-    .mode(DiffViewMode::Unified)
+    .mode(DiffViewMode::Auto)
     .mount();
     let json_node: NodeId = EuvJsonTree::new(AI_JSON_SAMPLE.to_string(), tokens)
         .title(AI_JSON_TITLE)

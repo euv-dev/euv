@@ -1,8 +1,6 @@
 use super::*;
 
-/// Declarative `#[component]` implementation for `EuvChart`.
-#[component]
-/// Inherent implementation of [`EuvChart`].
+/// Component rendering implementation for [`EuvChart`].
 impl EuvChart {
     /// Renders `EuvChart` into the ambient framework-managed `Context`.
     ///
@@ -13,7 +11,7 @@ impl EuvChart {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let palette: ThemePalette = init_tok.get_palette();
@@ -184,9 +182,7 @@ impl EuvCombobox {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvCombobox`.
-#[component]
-/// Inherent implementation of [`EuvCombobox`].
+/// Component rendering implementation for [`EuvCombobox`].
 impl EuvCombobox {
     /// Renders `EuvCombobox` into the ambient framework-managed `Context`.
     ///
@@ -197,7 +193,7 @@ impl EuvCombobox {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let Self {
             placeholder,
@@ -535,9 +531,7 @@ impl EuvDataTable {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvDataTable`.
-#[component]
-/// Inherent implementation of [`EuvDataTable`].
+/// Component rendering implementation for [`EuvDataTable`].
 impl EuvDataTable {
     /// Renders `EuvDataTable` into the ambient framework-managed `Context`.
     ///
@@ -548,7 +542,7 @@ impl EuvDataTable {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let Self {
             headers,
@@ -1021,9 +1015,7 @@ impl EuvDataTable {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvDatePicker`.
-#[component]
-/// Inherent implementation of [`EuvDatePicker`].
+/// Component rendering implementation for [`EuvDatePicker`].
 impl EuvDatePicker {
     /// Renders `EuvDatePicker` into the ambient framework-managed `Context`.
     ///
@@ -1034,7 +1026,7 @@ impl EuvDatePicker {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1255,9 +1247,7 @@ impl EuvInputGroup {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvInputGroup`.
-#[component]
-/// Inherent implementation of [`EuvInputGroup`].
+/// Component rendering implementation for [`EuvInputGroup`].
 impl EuvInputGroup {
     /// Renders `EuvInputGroup` into the ambient framework-managed `Context`.
     ///
@@ -1268,7 +1258,7 @@ impl EuvInputGroup {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -1430,9 +1420,7 @@ impl EuvItem {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvItem`.
-#[component]
-/// Inherent implementation of [`EuvItem`].
+/// Component rendering implementation for [`EuvItem`].
 impl EuvItem {
     /// Renders `EuvItem` into the ambient framework-managed `Context`.
     ///
@@ -1443,7 +1431,7 @@ impl EuvItem {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let init_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = init_tok.get_palette();
@@ -1569,9 +1557,7 @@ impl EuvItem {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvNativeSelect`.
-#[component]
-/// Inherent implementation of [`EuvNativeSelect`].
+/// Component rendering implementation for [`EuvNativeSelect`].
 impl EuvNativeSelect {
     /// Renders `EuvNativeSelect` into the ambient framework-managed `Context`.
     ///
@@ -1582,7 +1568,7 @@ impl EuvNativeSelect {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let palette: ThemePalette = init_tok.get_palette();
@@ -1700,9 +1686,7 @@ impl EuvNativeSelect {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvNavigationMenu`.
-#[component]
-/// Inherent implementation of [`EuvNavigationMenu`].
+/// Component rendering implementation for [`EuvNavigationMenu`].
 impl EuvNavigationMenu {
     /// Renders `EuvNavigationMenu` into the ambient framework-managed `Context` with persistent active tab highlighting, live theme reactivity, and uniform Design Token spacing.
     ///
@@ -1713,7 +1697,7 @@ impl EuvNavigationMenu {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1980,9 +1964,7 @@ impl EuvNavigationMenu {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvResizable`.
-#[component]
-/// Inherent implementation of [`EuvResizable`].
+/// Component rendering implementation for [`EuvResizable`].
 impl EuvResizable {
     /// Renders `EuvResizable` into the ambient framework-managed `Context`.
     ///
@@ -1993,7 +1975,7 @@ impl EuvResizable {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let init_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = init_tok.get_palette();
@@ -2147,9 +2129,7 @@ impl EuvResizable {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvSeparator`.
-#[component]
-/// Inherent implementation of [`EuvSeparator`].
+/// Component rendering implementation for [`EuvSeparator`].
 impl EuvSeparator {
     /// Renders `EuvSeparator` into the ambient framework-managed `Context`.
     ///
@@ -2160,7 +2140,7 @@ impl EuvSeparator {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let palette: ThemePalette = live_tokens_untracked(self.get_tokens()).get_palette();
         let Self { label, .. } = self.clone();
         if label.is_empty() {
@@ -2207,9 +2187,7 @@ impl EuvSeparator {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvSonner`.
-#[component]
-/// Inherent implementation of [`EuvSonner`].
+/// Component rendering implementation for [`EuvSonner`].
 impl EuvSonner {
     /// Renders `EuvSonner` into the ambient framework-managed `Context`.
     ///
@@ -2220,7 +2198,7 @@ impl EuvSonner {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let tokens: ThemeTokens = self.get_tokens();
         let messages: Signal<Vec<(String, String)>> = self.get_messages();
         let sonner_style = move || -> Style {
@@ -2327,9 +2305,7 @@ impl EuvSonner {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvDirection`.
-#[component]
-/// Inherent implementation of [`EuvDirection`].
+/// Component rendering implementation for [`EuvDirection`].
 impl EuvDirection {
     /// Renders `EuvDirection` into the ambient framework-managed `Context`.
     ///
@@ -2340,7 +2316,7 @@ impl EuvDirection {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let align: AlignItems = match self.get_direction() {
             EuvTextDirection::Ltr => AlignItems::Start,
             EuvTextDirection::Rtl => AlignItems::End,
@@ -2359,9 +2335,7 @@ impl EuvDirection {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvTrace`.
-#[component]
-/// Inherent implementation of [`EuvTrace`].
+/// Component rendering implementation for [`EuvTrace`].
 impl EuvTrace {
     /// Renders `EuvTrace` into the ambient framework-managed `Context`.
     ///
@@ -2372,7 +2346,7 @@ impl EuvTrace {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let init_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
@@ -2495,9 +2469,7 @@ impl EuvTrace {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvAttachment`.
-#[component]
-/// Inherent implementation of [`EuvAttachment`].
+/// Component rendering implementation for [`EuvAttachment`].
 impl EuvAttachment {
     /// Renders `EuvAttachment` into the ambient framework-managed `Context`.
     ///
@@ -2508,7 +2480,7 @@ impl EuvAttachment {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -2631,9 +2603,7 @@ impl EuvBubble {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvBubble`.
-#[component]
-/// Inherent implementation of [`EuvBubble`].
+/// Component rendering implementation for [`EuvBubble`].
 impl EuvBubble {
     /// Renders `EuvBubble` into the ambient framework-managed `Context`.
     ///
@@ -2644,7 +2614,7 @@ impl EuvBubble {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let init_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
@@ -2724,9 +2694,7 @@ impl EuvBubble {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMarker`.
-#[component]
-/// Inherent implementation of [`EuvMarker`].
+/// Component rendering implementation for [`EuvMarker`].
 impl EuvMarker {
     /// Renders `EuvMarker` into the ambient framework-managed `Context`.
     ///
@@ -2737,7 +2705,7 @@ impl EuvMarker {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let init_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
@@ -2793,9 +2761,7 @@ impl EuvMarker {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvQuestionnaire`.
-#[component]
-/// Inherent implementation of [`EuvQuestionnaire`].
+/// Component rendering implementation for [`EuvQuestionnaire`].
 impl EuvQuestionnaire {
     /// Renders `EuvQuestionnaire` into the ambient framework-managed `Context`.
     ///
@@ -2806,7 +2772,7 @@ impl EuvQuestionnaire {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -3013,9 +2979,7 @@ impl EuvContextMenu {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvContextMenu`.
-#[component]
-/// Inherent implementation of [`EuvContextMenu`].
+/// Component rendering implementation for [`EuvContextMenu`].
 impl EuvContextMenu {
     /// Renders `EuvContextMenu` into the ambient framework-managed `Context`.
     ///
@@ -3026,7 +2990,7 @@ impl EuvContextMenu {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let init_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = init_tok.get_palette();

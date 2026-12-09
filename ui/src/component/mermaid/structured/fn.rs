@@ -117,7 +117,7 @@ fn align_structured_cross_axis(
                         .iter()
                         .map(|&nb: &usize| rects[nb].get_x() + rects[nb].get_width() * 0.5)
                         .collect();
-                    xs.sort_by(|a: &f32, b: &f32| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+                    xs.sort_by(|a: &f32, b: &f32| a.total_cmp(b));
                     let mid: usize = xs.len() / 2;
                     let target: f32 = if xs.len() % 2 == 1 {
                         xs[mid]

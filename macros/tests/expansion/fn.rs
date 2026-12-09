@@ -557,6 +557,7 @@ struct MacroTestStore {
     total: u32,
 }
 
+#[component(lifecycle)]
 #[derive(Clone)]
 struct MacroFreezeCard {
     mounted_hits: Rc<Cell<u32>>,
@@ -564,8 +565,11 @@ struct MacroFreezeCard {
     resumed_hits: Rc<Cell<u32>>,
 }
 
-#[component(retention = Freeze)]
-impl MacroFreezeCard {
+impl Lifecycle for MacroFreezeCard {
+    fn retention_policy(&self) -> PageRetention {
+        PageRetention::Freeze
+    }
+
     fn on_mount(&self, _node: NodeId) {
         self.mounted_hits.set(self.mounted_hits.get() + 1);
     }
@@ -577,7 +581,9 @@ impl MacroFreezeCard {
     fn on_resume(&self, _node: NodeId) {
         self.resumed_hits.set(self.resumed_hits.get() + 1);
     }
+}
 
+impl MacroFreezeCard {
     fn render(&self) -> NodeId {
         let card_style: Style = style! {
             FlexDirection::Column
@@ -786,13 +792,13 @@ fn selectable_and_selection_color_work_in_style_and_view_macros() {
     );
 }
 
+#[component(lifecycle)]
 #[derive(Clone)]
 struct MacroSystemLifecycleCard {
     log: Rc<RefCell<Vec<String>>>,
 }
 
-#[component]
-impl MacroSystemLifecycleCard {
+impl Lifecycle for MacroSystemLifecycleCard {
     fn on_appear(&self) {
         let Self { log } = self;
         log.borrow_mut().push("appear".to_string());
@@ -829,7 +835,9 @@ impl MacroSystemLifecycleCard {
             log.borrow_mut().push(format!("deeplink:{uri}"));
         }
     }
+}
 
+impl MacroSystemLifecycleCard {
     fn render(&self) -> NodeId {
         let column_secondary_style: Style = style! {
             Width(Length::Px(200.0))
@@ -976,12 +984,12 @@ fn euv_attr_macro_and_dsl_schemas_work_end_to_end() {
     }
 }
 
+#[component]
 #[derive(Clone, Props)]
 struct PureRenderOnlyBadge {
     label: String,
 }
 
-#[component]
 impl PureRenderOnlyBadge {
     fn render(&self) -> NodeId {
         let label_text: String = self.label.clone();
@@ -1068,13 +1076,13 @@ fn component_needs_lifecycle_fast_path_and_canvas_caching_dsl_work() {
     );
 }
 
+#[component]
 #[derive(Clone, Props)]
 struct MacroStyledCard {
     title: String,
     style: Option<Style>,
 }
 
-#[component]
 impl MacroStyledCard {
     fn render(&self) -> NodeId {
         let Self { title, style } = self;
@@ -1393,5 +1401,91 @@ fn workspace_markdown_view_blocks_have_zero_loose_style_props() {
     assert!(
         all_violations.is_empty(),
         "Found unconverged loose style props inside markdown view! blocks: {all_violations:?}"
+    );
+}
+
+#[component(retention = Destroy)]
+struct MacroDestroyRetentionCard {
+    label: String,
+}
+
+impl MacroDestroyRetentionCard {
+    fn render(&self) -> NodeId {
+        let txt: String = self.label.clone();
+        view! {
+            text {
+                { txt }
+            }
+        }
+    }
+}
+
+#[component(retention = Alive)]
+struct MacroAliveGenericCard<T>
+where
+    T: ToString + 'static,
+{
+    payload: T,
+}
+
+impl<T> MacroAliveGenericCard<T>
+where
+    T: ToString + 'static,
+{
+    fn render(&self) -> NodeId {
+        let txt: String = self.payload.to_string();
+        view! {
+            text {
+                { txt }
+            }
+        }
+    }
+}
+
+#[test]
+fn struct_component_attr_supports_retention_lifecycle_and_generics() {
+    reset_reactive_runtime();
+    const {
+        assert!(!<PureRenderOnlyBadge as Component>::NEEDS_LIFECYCLE);
+        assert!(<MacroFreezeCard as Component>::NEEDS_LIFECYCLE);
+        assert!(<MacroSystemLifecycleCard as Component>::NEEDS_LIFECYCLE);
+        assert!(<MacroDestroyRetentionCard as Component>::NEEDS_LIFECYCLE);
+        assert!(<MacroAliveGenericCard<u32> as Component>::NEEDS_LIFECYCLE);
+    }
+    let destroy_card: MacroDestroyRetentionCard = MacroDestroyRetentionCard {
+        label: "ephemeral".to_string(),
+    };
+    assert_eq!(destroy_card.retention_policy(), PageRetention::Destroy);
+    let alive_card: MacroAliveGenericCard<u32> = MacroAliveGenericCard { payload: 42 };
+    assert_eq!(alive_card.retention_policy(), PageRetention::Alive);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(240, 120).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let app: App = App::headless(config_spec).unwrap();
+    let mounted_ids: (NodeId, NodeId) = with_context(app.get_context().clone(), || {
+        let id_a: NodeId = destroy_card.mount();
+        let id_b: NodeId = alive_card.mount();
+        (id_a, id_b)
+    });
+    let texts: (Option<String>, Option<String>) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let text_a: Option<String> = match tree.get_node(mounted_ids.0).map(SceneNode::get_kind)
+            {
+                Some(NodeKind::Text(txt)) => Some(txt.clone()),
+                _ => None,
+            };
+            let text_b: Option<String> = match tree.get_node(mounted_ids.1).map(SceneNode::get_kind)
+            {
+                Some(NodeKind::Text(txt)) => Some(txt.clone()),
+                _ => None,
+            };
+            (text_a, text_b)
+        },
+        (None, None),
+    );
+    assert_eq!(
+        texts,
+        (Some("ephemeral".to_string()), Some("42".to_string()))
     );
 }

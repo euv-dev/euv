@@ -158,6 +158,66 @@ impl StereoPcmRingBuffer {
     }
 }
 
+/// Default zeroed continuous DSP synthesizer state with deterministic noise seed.
+impl Default for AudioContinuousSynthState {
+    /// Creates an initialized silent `AudioContinuousSynthState`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Silent continuous soundscape synthesizer state.
+    fn default() -> Self {
+        Self {
+            target_bed: ContinuousAudioBed::silent(),
+            smooth_rpm: 0.0,
+            smooth_throttle: 0.0,
+            smooth_engine_env: 0.0,
+            smooth_boost: 0.0,
+            smooth_tire_slip: 0.0,
+            smooth_wind: 0.0,
+            smooth_water_ambient: 0.0,
+            smooth_water_slosh: 0.0,
+            engine_phase: 0.0,
+            turbo_phase: 0.0,
+            wave_lfo_left: 0.0,
+            wave_lfo_right: 1.4,
+            tire_bp_low: 0.0,
+            tire_bp_band: 0.0,
+            wind_lp_left: 0.0,
+            wind_lp_right: 0.0,
+            water_lp_left: 0.0,
+            water_lp_right: 0.0,
+            slosh_bp_low: 0.0,
+            slosh_bp_band: 0.0,
+            noise_state: 0x51A7_9E3D,
+        }
+    }
+}
+
+/// Resets continuous soundscape targets and filter tails cleanly on pause/stop.
+impl AudioContinuousSynthState {
+    /// Returns `true` when either the target bed or smoothed filter tails still carry audible energy.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether continuous DSP synthesis should keep running.
+    #[must_use]
+    pub(crate) fn is_active(&self) -> bool {
+        self.get_target_bed().is_audible()
+            || self.get_smooth_engine_env() > 0.0005
+            || self.get_smooth_tire_slip() > 0.0005
+            || self.get_smooth_wind() > 0.0005
+            || self.get_smooth_water_ambient() > 0.0005
+            || self.get_smooth_water_slosh() > 0.0005
+    }
+
+    /// Silences all continuous beds and clears filter memories immediately.
+    pub(crate) fn reset_silent(&mut self) {
+        let seed: u32 = self.get_noise_state().max(1);
+        *self = Self::default();
+        self.set_noise_state(seed);
+    }
+}
+
 /// Polyphonic voice synthesis, gain/pan mixing, and ring-buffer management for `AudioMixerCore`.
 impl AudioMixerCore {
     /// Creates an initialized `AudioMixerCore` from `config`.
@@ -175,6 +235,7 @@ impl AudioMixerCore {
         Self {
             config: clean_config,
             voices: Vec::with_capacity(clean_config.get_max_voices()),
+            continuous: AudioContinuousSynthState::default(),
             ring: StereoPcmRingBuffer::with_capacity(clean_config.get_ring_frames()),
             muted: false,
             next_birth_order: 1,
@@ -252,6 +313,12 @@ impl AudioMixerCore {
         };
         let mut left_sum: f32 = 0.0;
         let mut right_sum: f32 = 0.0;
+        if self.get_continuous().is_active() {
+            let (bed_l, bed_r): (f32, f32) =
+                synthesize_continuous_bed_sample(self.get_mut_continuous(), sample_rate_hz);
+            left_sum += bed_l;
+            right_sum += bed_r;
+        }
         for voice in self.get_mut_voices().iter_mut() {
             let mono: f32 = synthesize_voice_sample(voice, sample_rate_hz);
             left_sum += mono * voice.get_left_gain();
@@ -309,7 +376,7 @@ impl AudioMixerCore {
             let (left, right): (f32, f32) =
                 if let Some(buffered) = self.get_mut_ring().pop_stereo_frame() {
                     buffered
-                } else if !self.get_voices().is_empty() {
+                } else if !self.get_voices().is_empty() || self.get_continuous().is_active() {
                     self.render_next_stereo_frame()
                 } else {
                     let next_underruns: u64 = self.get_ring().get_underruns().saturating_add(1);
@@ -329,8 +396,8 @@ impl AudioMixerCore {
     }
 }
 
-/// Safe RAII CoreAudio AUHAL teardown on drop.
-#[cfg(target_os = "macos")]
+/// Safe RAII CoreAudio AUHAL/RemoteIO teardown on drop.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 impl Drop for CoreAudioAuhalHandle {
     /// Stops and disposes the native CoreAudio `AudioUnit` and frees its callback context.
     fn drop(&mut self) {
@@ -342,12 +409,14 @@ impl Drop for CoreAudioAuhalHandle {
 impl NativeAudioDriverSlot {
     /// Stops and releases any active native OS audio output driver handle.
     pub(crate) fn stop_native(&mut self) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             self.set_coreaudio(None);
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         {
+            #[cfg(target_arch = "wasm32")]
+            web_audio_silence();
             self.set_active(false);
         }
     }
@@ -419,10 +488,12 @@ impl AudioOutputBackend {
             driver_kind: AudioDriverKind::PullMixer,
             state: AudioOutputState::Running,
             native_slot: NativeAudioDriverSlot::default(),
+            #[cfg(target_arch = "wasm32")]
+            pump_scratch: Vec::new(),
         }
     }
 
-    /// Initializes and starts a real native OS hardware audio driver (CoreAudio AUHAL on macOS).
+    /// Initializes and starts a real native OS hardware audio driver (CoreAudio AUHAL on macOS, RemoteIO on iOS, WebAudio on `wasm32`).
     ///
     /// # Arguments
     ///
@@ -433,25 +504,175 @@ impl AudioOutputBackend {
     /// - `Result<Self, AudioOutputError>` - Running native hardware audio backend or explicit error.
     pub fn start_native(config: AudioOutputConfig) -> Result<Self, AudioOutputError> {
         let clean: AudioOutputConfig = config.sanitized();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             let core: Arc<Mutex<AudioMixerCore>> =
                 Arc::new(Mutex::new(AudioMixerCore::from_config(clean)));
             let handle: CoreAudioAuhalHandle = open_coreaudio_auhal(clean, Arc::clone(&core))?;
             let mut slot: NativeAudioDriverSlot = NativeAudioDriverSlot::default();
             slot.set_coreaudio(Some(handle));
+            let driver_kind: AudioDriverKind = if cfg!(target_os = "ios") {
+                AudioDriverKind::CoreAudioRemoteIo
+            } else {
+                AudioDriverKind::CoreAudioAuhal
+            };
             Ok(Self {
                 config: clean,
                 core,
-                driver_kind: AudioDriverKind::CoreAudioAuhal,
+                driver_kind,
                 state: AudioOutputState::Running,
                 native_slot: slot,
             })
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_arch = "wasm32")]
+        {
+            let core: Arc<Mutex<AudioMixerCore>> =
+                Arc::new(Mutex::new(AudioMixerCore::from_config(clean)));
+            let mut slot: NativeAudioDriverSlot = NativeAudioDriverSlot::default();
+            slot.set_active(true);
+            Ok(Self {
+                config: clean,
+                core,
+                driver_kind: AudioDriverKind::WebAudio,
+                state: AudioOutputState::Running,
+                native_slot: slot,
+                pump_scratch: Vec::with_capacity(WEB_AUDIO_MAX_CHUNK_FRAMES * 2),
+            })
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")))]
         {
             let _: AudioOutputConfig = clean;
             Err(AudioOutputError::DriverUnavailable)
+        }
+    }
+
+    /// Starts the best available cross-platform audio driver, falling back gracefully to silent `PullMixer` in headless/CI environments.
+    ///
+    /// # Arguments
+    ///
+    /// - `AudioOutputConfig` - Requested stereo audio stream configuration.
+    /// - `bool` - Force silent `PullMixer` mode (for headless tests or CI).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready `AudioOutputBackend` guaranteed never to fail or panic.
+    #[must_use]
+    pub fn start_best_effort(config: AudioOutputConfig, force_headless: bool) -> Self {
+        let clean: AudioOutputConfig = config.sanitized();
+        if force_headless || should_use_headless_audio() {
+            return Self::new_pull_mixer(clean);
+        }
+        Self::start_native(clean).unwrap_or_else(|_| Self::new_pull_mixer(clean))
+    }
+
+    /// Updates the continuous procedural soundscape bed mixed smoothly alongside one-shot SFX voices.
+    ///
+    /// # Arguments
+    ///
+    /// - `ContinuousAudioBed` - Latest sanitized continuous soundscape parameters.
+    pub fn set_continuous_bed(&mut self, bed: ContinuousAudioBed) {
+        if let Ok(mut guard) = self.get_core().lock() {
+            guard.get_mut_continuous().set_target_bed(bed);
+        }
+    }
+
+    /// Immediately silences all continuous soundscape layers and clears queued voices.
+    pub fn clear_all_sound(&mut self) {
+        if let Ok(mut guard) = self.get_core().lock() {
+            guard.get_mut_voices().clear();
+            guard.get_mut_continuous().reset_silent();
+            guard.get_mut_ring().clear();
+        }
+        #[cfg(target_arch = "wasm32")]
+        if self.get_driver_kind() == AudioDriverKind::WebAudio {
+            web_audio_silence();
+        }
+    }
+
+    /// Unlocks browser Web Audio on a user interaction gesture (`wasm32` only; harmless no-op on native).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when unlocked or already native.
+    pub fn unlock_user_gesture(&mut self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if self.get_driver_kind() == AudioDriverKind::WebAudio {
+                let unlocked: bool = web_audio_unlock_gesture();
+                if unlocked {
+                    web_audio_set_gain(self.get_config().get_master_gain());
+                }
+                return unlocked;
+            }
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            true
+        }
+    }
+
+    /// Pumps one frame of stereo PCM into the Web Audio streaming bridge on `wasm32` (no-op on CoreAudio pull-thread and `PullMixer`).
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Elapsed frame timestep in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of stereo frames submitted to Web Audio (`0` on native pull drivers).
+    pub fn pump_web_audio_frame(&mut self, dt_secs: f32) -> usize {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if self.get_driver_kind() != AudioDriverKind::WebAudio
+                || self.get_state() != AudioOutputState::Running
+            {
+                return 0;
+            }
+            let safe_dt: f32 = if dt_secs.is_finite() && dt_secs > 0.0 {
+                dt_secs.clamp(0.004, 0.064)
+            } else {
+                1.0 / 60.0
+            };
+            let sample_rate_hz: u32 = self.get_config().get_sample_rate_hz();
+            let target_frames: usize = ((sample_rate_hz as f32 * safe_dt).round() as usize)
+                .clamp(WEB_AUDIO_MIN_CHUNK_FRAMES, WEB_AUDIO_MAX_CHUNK_FRAMES);
+            let has_audio: bool = self
+                .get_core()
+                .lock()
+                .map(|guard: MutexGuard<'_, AudioMixerCore>| {
+                    !guard.get_muted()
+                        && (!guard.get_voices().is_empty()
+                            || guard.get_continuous().is_active()
+                            || guard.get_ring().get_buffered_frames() > 0)
+                })
+                .unwrap_or(false);
+            if !has_audio {
+                return 0;
+            }
+            let sample_count: usize = target_frames.saturating_mul(2);
+            self.get_mut_pump_scratch().resize(sample_count, 0.0);
+            let pulled: usize = {
+                let Self {
+                    core, pump_scratch, ..
+                } = self;
+                if let Ok(mut guard) = core.lock() {
+                    guard.pull_interleaved_stereo(pump_scratch.as_mut_slice())
+                } else {
+                    0
+                }
+            };
+            if pulled > 0 && web_audio_push_pcm(self.get_pump_scratch().as_slice(), sample_rate_hz)
+            {
+                pulled
+            } else {
+                0
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _: f32 = dt_secs;
+            0
         }
     }
 
@@ -579,6 +800,7 @@ impl AudioOutputBackend {
         self.get_mut_native_slot().stop_native();
         if let Ok(mut guard) = self.get_core().lock() {
             guard.get_mut_voices().clear();
+            guard.get_mut_continuous().reset_silent();
             guard.get_mut_ring().clear();
         }
         self.set_state(AudioOutputState::Stopped);
@@ -613,5 +835,288 @@ impl AudioOutputBackend {
                 ..AudioOutputMetrics::default()
             }
         }
+    }
+}
+
+/// Default unmuted lazy `GameAudioSession` with automatic headless test detection.
+impl Default for GameAudioSession {
+    /// Creates a default lazy `GameAudioSession`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Shared lazy game audio session handle.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// High-level cross-platform game audio lifecycle, muting, bus ingestion, and continuous soundscape API for `GameAudioSession`.
+impl GameAudioSession {
+    /// Creates a new lazy `GameAudioSession` that starts native or WebAudio output on first active unmuted game frame.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready cloneable game audio controller.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_headless(should_use_headless_audio())
+    }
+
+    /// Creates a `GameAudioSession` explicitly configured for headless (`PullMixer`) or live hardware output.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - When `true`, strictly uses deterministic software `PullMixer` without opening hardware speakers.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready cloneable game audio controller.
+    #[must_use]
+    pub fn with_headless(headless: bool) -> Self {
+        Self {
+            inner: Rc::new(RefCell::new(GameAudioSessionInner {
+                backend: None,
+                muted: false,
+                master_gain: 0.85,
+                headless,
+                gesture_unlocked: false,
+            })),
+        }
+    }
+
+    /// Ensures the backing `AudioOutputBackend` is initialized and synchronized with current mute/gain settings.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut GameAudioSessionInner` - Mutable inner session state.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut AudioOutputBackend` - Live initialized audio backend reference.
+    fn ensure_backend_locked(inner: &mut GameAudioSessionInner) -> &mut AudioOutputBackend {
+        let gain: f32 = inner.master_gain;
+        let muted: bool = inner.muted;
+        let headless: bool = inner.headless;
+        let unlocked: bool = inner.gesture_unlocked;
+        inner.backend.get_or_insert_with(|| {
+            let mut cfg: AudioOutputConfig = AudioOutputConfig::default();
+            cfg.set_master_gain(gain);
+            let mut backend: AudioOutputBackend =
+                AudioOutputBackend::start_best_effort(cfg, headless);
+            backend.set_muted(muted);
+            if unlocked {
+                let _: bool = backend.unlock_user_gesture();
+            }
+            backend
+        })
+    }
+
+    /// Unlocks browser Web Audio on the first pointer/key gesture (no-op on native platforms).
+    pub fn unlock_from_user_gesture(&self) {
+        let Self { inner } = self;
+        if let Ok(mut guard) = inner.try_borrow_mut() {
+            guard.gesture_unlocked = true;
+            if let Some(backend) = guard.backend.as_mut() {
+                let _: bool = backend.unlock_user_gesture();
+            }
+        }
+    }
+
+    /// Returns whether global game audio output is currently muted.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when muted.
+    #[must_use]
+    pub fn is_muted(&self) -> bool {
+        let Self { inner } = self;
+        inner
+            .try_borrow()
+            .map(|guard: Ref<'_, GameAudioSessionInner>| guard.muted)
+            .unwrap_or(true)
+    }
+
+    /// Updates global game audio mute state immediately, silencing any active beds or WebAudio output when muted.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to mute, `false` to unmute.
+    pub fn set_muted(&self, muted: bool) {
+        let Self { inner } = self;
+        if let Ok(mut guard) = inner.try_borrow_mut() {
+            guard.muted = muted;
+            let gain: f32 = guard.master_gain;
+            if let Some(backend) = guard.backend.as_mut() {
+                backend.set_muted(muted);
+                if muted {
+                    backend.clear_all_sound();
+                } else {
+                    #[cfg(target_arch = "wasm32")]
+                    web_audio_set_gain(gain);
+                    let _: f32 = gain;
+                }
+            }
+        }
+    }
+
+    /// Updates master linear volume in `[0.0, 1.0]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Linear volume gain.
+    pub fn set_master_gain(&self, gain: f32) {
+        let clamped: f32 = if gain.is_finite() {
+            gain.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let Self { inner } = self;
+        if let Ok(mut guard) = inner.try_borrow_mut() {
+            guard.master_gain = clamped;
+            if let Some(backend) = guard.backend.as_mut() {
+                backend.set_master_gain(clamped);
+                #[cfg(target_arch = "wasm32")]
+                if !guard.muted {
+                    web_audio_set_gain(clamped);
+                }
+            }
+        }
+    }
+
+    /// Drains all pending `AudioCommand` items from `bus` into the audio mixer and applies global mute state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut AudioBus` - Source game audio bus drained in place.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of sound commands ingested.
+    pub fn ingest_bus(&self, bus: &mut AudioBus) -> usize {
+        let Self { inner } = self;
+        let Ok(mut guard) = inner.try_borrow_mut() else {
+            bus.clear_queue();
+            return 0;
+        };
+        if guard.muted {
+            bus.clear_queue();
+            return 0;
+        }
+        let backend: &mut AudioOutputBackend = Self::ensure_backend_locked(&mut guard);
+        if backend.get_state() == AudioOutputState::Paused {
+            backend.resume();
+        }
+        let prev_bus_muted: bool = bus.get_muted();
+        bus.set_muted(false);
+        let count: usize = backend.ingest_bus(bus);
+        bus.set_muted(prev_bus_muted);
+        count
+    }
+
+    /// Updates the continuous procedural soundscape bed (engine, drift, wind, water) for the active game frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `ContinuousAudioBed` - Latest soundscape parameters.
+    pub fn set_continuous_bed(&self, bed: ContinuousAudioBed) {
+        let Self { inner } = self;
+        if let Ok(mut guard) = inner.try_borrow_mut() {
+            if guard.muted {
+                if let Some(backend) = guard.backend.as_mut() {
+                    backend.set_continuous_bed(ContinuousAudioBed::silent());
+                }
+                return;
+            }
+            if !bed.is_audible() && guard.backend.is_none() {
+                return;
+            }
+            let backend: &mut AudioOutputBackend = Self::ensure_backend_locked(&mut guard);
+            if backend.get_state() == AudioOutputState::Paused && bed.is_audible() {
+                backend.resume();
+            }
+            backend.set_continuous_bed(bed);
+        }
+    }
+
+    /// Advances frame-driven audio streaming (`WebAudio` chunk scheduling on `wasm32`; no-op on CoreAudio pull thread).
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Simulation timestep in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Stereo frames pushed to streaming output (`0` on pull drivers).
+    pub fn pump_frame(&self, dt_secs: f32) -> usize {
+        let Self { inner } = self;
+        if let Ok(mut guard) = inner.try_borrow_mut() {
+            if guard.muted {
+                return 0;
+            }
+            if let Some(backend) = guard.backend.as_mut() {
+                return backend.pump_web_audio_frame(dt_secs);
+            }
+        }
+        0
+    }
+
+    /// Immediately silences all voices and continuous beds and pauses output when leaving a game route or backgrounding.
+    pub fn silence_and_pause(&self) {
+        let Self { inner } = self;
+        if let Ok(mut guard) = inner.try_borrow_mut()
+            && let Some(backend) = guard.backend.as_mut()
+        {
+            backend.clear_all_sound();
+            backend.pause();
+        }
+    }
+
+    /// Resumes a paused audio session when entering or unpausing a game route.
+    pub fn resume(&self) {
+        let Self { inner } = self;
+        if let Ok(mut guard) = inner.try_borrow_mut()
+            && !guard.muted
+            && let Some(backend) = guard.backend.as_mut()
+        {
+            backend.resume();
+            #[cfg(target_arch = "wasm32")]
+            web_audio_set_gain(guard.master_gain);
+        }
+    }
+
+    /// Pulls interleaved stereo PCM samples directly for deterministic testing or offline capture.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [f32]` - Interleaved stereo destination buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Stereo frames written.
+    pub fn pull_interleaved_f32(&self, output: &mut [f32]) -> usize {
+        let Self { inner } = self;
+        if let Ok(mut guard) = inner.try_borrow_mut() {
+            let backend: &mut AudioOutputBackend = Self::ensure_backend_locked(&mut guard);
+            return backend.pull_interleaved_f32(output);
+        }
+        output.fill(0.0);
+        output.len() / 2
+    }
+
+    /// Returns live `AudioOutputMetrics` when the backend has been initialized, or default metrics when still dormant.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioOutputMetrics` - Current mixer telemetry snapshot.
+    #[must_use]
+    pub fn metrics(&self) -> AudioOutputMetrics {
+        let Self { inner } = self;
+        inner
+            .try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, GameAudioSessionInner>| {
+                guard.backend.as_ref().map(AudioOutputBackend::metrics)
+            })
+            .unwrap_or_default()
     }
 }

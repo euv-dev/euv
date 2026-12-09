@@ -1,6 +1,7 @@
 use super::*;
 
 /// Complete declarative page shell with stretched heading accent bar, optional eyebrow/badge, header actions, responsive padding, and section spacing.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvPageScaffold {
     /// Primary page title text.
@@ -40,6 +41,7 @@ pub struct EuvPageScaffold {
 }
 
 /// Titled elevated page section with stretched 4px accent bar, optional subtitle, trailing actions, and collapsible disclosure support.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvSection {
     /// Section heading text.
@@ -72,6 +74,7 @@ pub struct EuvSection {
 }
 
 /// Standardized responsive setting/control row pairing label metadata with an interactive control node and optional divider.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvSettingRow {
     /// Setting title label.
@@ -97,6 +100,7 @@ pub struct EuvSettingRow {
 }
 
 /// Standardized 3D/game/canvas stage container with responsive framing, optional toolbar and telemetry bar, and Escape/portal fullscreen support.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvGameViewportFrame {
     /// Mounted live game, 3D, or canvas viewport node handle.

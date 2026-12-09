@@ -59,7 +59,7 @@ use {
 };
 #[cfg(target_arch = "wasm32")]
 use {
-    js_sys::{Function, Object, Promise, Reflect, Uint8Array, global},
+    js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array, global},
     wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen},
     wasm_bindgen_futures::{JsFuture, spawn_local},
     web_sys::{

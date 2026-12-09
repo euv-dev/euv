@@ -1,7 +1,7 @@
 use super::*;
 
-/// Cache key identifying a rasterized VS Code SVG icon by path, pixel dimension, and dimmed state.
-pub type VscodeRasterIconKey = (PathBuf, u32, bool);
+/// Cache key identifying a rasterized VS Code SVG icon by path, pixel dimension, dimmed state, and theme polarity.
+pub type VscodeRasterIconKey = (PathBuf, u32, bool, ThemeMode);
 
 /// Thread-local map of rasterized VS Code SVG icons cached as straight-RGBA8 buffers.
 pub type VscodeRasterIconMap = HashMap<VscodeRasterIconKey, Option<VscodeRasterIcon>>;

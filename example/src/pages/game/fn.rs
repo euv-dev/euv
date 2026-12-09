@@ -39,15 +39,8 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         }
     };
     let fs_2d_portal: NodeId = mount_game_fullscreen_portal(fs_2d_open, &host, viewport, tokens);
-    let hint_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
-            FontFamily::Monospace
-            TextColor(live.get_palette().get_muted_foreground())
-        }
-    };
+    let audio_bar: NodeId =
+        mount_game_audio_controls_row(state, viewport, ROUTE_GAME, GAME_HUD_CONTROLS_HINT, tokens);
     let card_col_style: Style = style! {
         Width(Length::Percent(100.0))
         Gap(SPACE_SM)
@@ -60,10 +53,7 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             column {
                 style: card_col_style
                 { viewport_frame }
-                text {
-                    bind_style: hint_style
-                    { GAME_HUD_CONTROLS_HINT }
-                }
+                { audio_bar }
             }
         }
     };
@@ -258,4 +248,159 @@ pub(crate) fn mount_game_fullscreen_portal(
         (),
     );
     portal
+}
+
+/// Mounts a compact game audio controls row with a reactive Sound On/Muted toggle, user-gesture Web Audio unlock, and automatic silence on route leave or app backgrounding.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state owning the shared `GameAudioSession`.
+/// - `NodeId` - Active game viewport node whose first pointer/key gesture unlocks Web Audio.
+/// - `&'static str` - Route path owning this game page (`/game`, `/game3d`, or `/water`).
+/// - `&'static str` - Compact controls hint displayed alongside the mute toggle.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted controls row with attached audio lifecycle cleanup scope.
+pub(crate) fn mount_game_audio_controls_row(
+    state: &ShowcaseState,
+    viewport: NodeId,
+    active_route: &'static str,
+    controls_hint: &'static str,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let mut ctx: Context = current_context();
+    let audio_session: GameAudioSession = state.get_game_audio().clone();
+    let muted_sig: Signal<bool> = state.get_game_audio_muted();
+    let route_sig: Signal<String> = state.get_route();
+    let app_state_sig: Signal<AppState> = ctx.get_app_state();
+    let unlock_ptr: GameAudioSession = audio_session.clone();
+    ctx.on_pointer_down(viewport, move |_: &UiEvent| {
+        unlock_ptr.unlock_from_user_gesture();
+    });
+    let unlock_key: GameAudioSession = audio_session.clone();
+    let mute_key_sig: Signal<bool> = muted_sig;
+    ctx.on_key(viewport, move |ui_event: &UiEvent| {
+        unlock_key.unlock_from_user_gesture();
+        if matches!(
+            ui_event.get_kind(),
+            UiEventKind::KeyDown(KeyCode::Character('m') | KeyCode::Character('M'), _)
+        ) {
+            let next_muted: bool = !mute_key_sig.get_untracked();
+            let _: bool = mute_key_sig.set_if_changed(next_muted);
+            unlock_key.set_muted(next_muted);
+        }
+    });
+    let audio_toggle: GameAudioSession = audio_session.clone();
+    let mute_label = move || -> String {
+        if muted_sig.get() {
+            GAME_AUDIO_LABEL_MUTED.to_string()
+        } else {
+            GAME_AUDIO_LABEL_ON.to_string()
+        }
+    };
+    let mute_btn_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let pal: ThemePalette = live.get_palette();
+        let geo: ThemeGeometry = live.get_geometry();
+        let surf: SurfaceColors = if muted_sig.get() {
+            pal.surface(SurfaceRole::Secondary)
+        } else {
+            pal.surface(SurfaceRole::Primary)
+        };
+        style! {
+            FlexDirection::Row
+            AlignItems::Center
+            JustifyContent::Center
+            FlexShrink(0.0)
+            Height(Length::Px(geo.get_control_sm()))
+            Padding(Edges::symmetric(0.0, SPACE_SM))
+            Radius(geo.get_radius_sm())
+            Background(surf.get_bg())
+            Border::new(geo.get_border_width(), surf.get_border())
+            CursorIcon::Pointer
+        }
+    };
+    let mute_text_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        let pal: ThemePalette = live.get_palette();
+        let surf: SurfaceColors = if muted_sig.get() {
+            pal.surface(SurfaceRole::Secondary)
+        } else {
+            pal.surface(SurfaceRole::Primary)
+        };
+        style! {
+            FontSize(11.5)
+            FontWeight::SemiBold
+            TextColor(surf.get_fg())
+        }
+    };
+    let on_mute_click = move |_: &UiEvent| {
+        audio_toggle.unlock_from_user_gesture();
+        let next_muted: bool = !muted_sig.get_untracked();
+        let _: bool = muted_sig.set_if_changed(next_muted);
+        audio_toggle.set_muted(next_muted);
+    };
+    let hint_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        style! {
+            FlexGrow(1.0)
+            FlexShrink(1.0)
+            MinWidth(Length::Px(0.0))
+            FontSize(12.0)
+            FontFamily::Monospace
+            TextColor(live.get_palette().get_muted_foreground())
+        }
+    };
+    let row_style: Style = style! {
+        FlexDirection::Row
+        Width(Length::Percent(100.0))
+        AlignItems::Center
+        Gap(SPACE_SM)
+    };
+    let row_node: NodeId = view! {
+        row {
+            style: row_style
+            text {
+                bind_style: hint_style
+                { controls_hint }
+            }
+            view {
+                bind_style: mute_btn_style
+                role: A11yRole::Group
+                a11y_label: GAME_AUDIO_LABEL_ON.to_string()
+                on_click: on_mute_click
+                text {
+                    bind_style: mute_text_style
+                    { mute_label }
+                }
+            }
+        }
+    };
+    let audio_cleanup: GameAudioSession = audio_session.clone();
+    let audio_effect: GameAudioSession = audio_session;
+    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        on_cleanup(move || {
+            audio_cleanup.silence_and_pause();
+        });
+        Effect::new(move || {
+            let cur_route: String = route_sig.get();
+            let cur_app_state: AppState = app_state_sig.get();
+            let is_muted: bool = muted_sig.get();
+            audio_effect.set_muted(is_muted);
+            if cur_route != active_route || cur_app_state != AppState::Active {
+                audio_effect.silence_and_pause();
+            } else if !is_muted {
+                audio_effect.resume();
+            }
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(row_node, scope);
+        },
+        (),
+    );
+    row_node
 }

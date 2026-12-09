@@ -8937,3 +8937,365 @@ fn input_scene_software_and_hardware_emoji_complex_paths_coverage() {
     );
     assert!(caret_q[0] > 16.0 && caret_q[2] >= 2.0);
 }
+
+#[test]
+fn gles3_scissor_from_top_down_clamps_out_of_bounds_and_height_shrink() {
+    assert_eq!(
+        gles3_scissor_from_top_down(1080, 10, 100, 400, 200),
+        [10, 780, 400, 200]
+    );
+    assert_eq!(
+        gles3_scissor_from_top_down(1080, 10, 900, 400, 400),
+        [10, 0, 400, 180]
+    );
+    assert_eq!(
+        gles3_scissor_from_top_down(1080, 10, 1200, 400, 300),
+        [10, 0, 0, 0]
+    );
+    assert_eq!(
+        gles3_scissor_from_top_down(1080, 10, 1080, 400, 1),
+        [10, 0, 0, 0]
+    );
+    assert_eq!(
+        gles3_scissor_from_top_down(0, 10, 0, 400, 300),
+        [10, 0, 0, 0]
+    );
+    assert_eq!(
+        gles3_scissor_from_top_down(1080, 10, 50, 0, 100),
+        [10, 0, 0, 0]
+    );
+    assert_eq!(
+        gles3_scissor_from_top_down(1080, 10, 50, 100, 0),
+        [10, 0, 0, 0]
+    );
+}
+
+#[test]
+fn renderer_invalidate_gpu_surface_resources_forces_full_atlas_reupload_and_scale_reset() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let root_style: Style = Style::default()
+        .column()
+        .width(Length::Px(320.0))
+        .height(Length::Px(240.0));
+    tree.set_style(root, root_style);
+    let mut text_style: Style = Style::default()
+        .width(Length::Px(200.0))
+        .height(Length::Px(32.0));
+    let _: &mut TextStyle = text_style
+        .get_mut_text()
+        .set_font_size(16.0)
+        .set_color(COLOR_BLACK);
+    let text_id: NodeId =
+        tree.create_node(NodeKind::Text("Rotate Surface".to_string()), text_style);
+    tree.append_child(root, text_id);
+    let img_px: Vec<u8> = [40_u8, 120, 220, 255].repeat(16 * 16);
+    let img_buf: ImageBuffer = ImageBuffer::new(16, 16, img_px);
+    let img_style: Style = Style::default()
+        .width(Length::Px(16.0))
+        .height(Length::Px(16.0));
+    let img_id: NodeId = tree.create_node(NodeKind::Image(img_buf), img_style);
+    tree.append_child(root, img_id);
+    let mut layout: LayoutEngine = LayoutEngine::default();
+    let vp: Size = Size::new(320.0, 240.0);
+    let lstats: LayoutStats = layout.compute(&mut tree, vp);
+    let caps: PlatformCapabilities = PlatformCapabilities::for_platform(PlatformKind::Android);
+    let mut cfg: RenderConfig = RenderConfig::hardware();
+    let _: &mut RenderConfig = cfg.set_direct_gpu_present(true);
+    let mut renderer: Renderer = Renderer::new(PlatformKind::Android, caps, 320, 240, cfg);
+    let params_1x: FrameRenderParams = FrameRenderParams::new(vp)
+        .with_scale(1.0)
+        .with_physical_size(320, 240)
+        .with_clear(COLOR_WHITE)
+        .with_layout_stats(lstats)
+        .with_damage(DamageRegion::full());
+    let stats_1: FrameStats = renderer.render_with(&tree, &params_1x).unwrap();
+    assert_eq!(stats_1.get_submit_outcome(), FrameSubmitOutcome::Submitted);
+    let first_uploads: (bool, bool) = renderer
+        .with_direct_gpu_submission(COLOR_WHITE, |sub: &GpuFrameSubmission| {
+            (
+                sub.glyph_atlas_r8_ref().is_some(),
+                sub.image_atlas_rgba8_ref().is_some(),
+            )
+        })
+        .unwrap();
+    assert_eq!(first_uploads, (true, true));
+    let stats_2: FrameStats = renderer.render_with(&tree, &params_1x).unwrap();
+    assert_eq!(stats_2.get_submit_outcome(), FrameSubmitOutcome::Submitted);
+    let second_uploads: (bool, bool) = renderer
+        .with_direct_gpu_submission(COLOR_WHITE, |sub: &GpuFrameSubmission| {
+            (
+                sub.glyph_atlas_r8_ref().is_some(),
+                sub.image_atlas_rgba8_ref().is_some(),
+            )
+        })
+        .unwrap();
+    assert_eq!(second_uploads, (false, false));
+    let hits_before_inv: u64 = renderer.hardware().unwrap().get_retained_batch_hits();
+    renderer.invalidate_gpu_surface_resources();
+    let params_no_dmg: FrameRenderParams = FrameRenderParams::new(vp)
+        .with_scale(1.0)
+        .with_physical_size(320, 240)
+        .with_clear(COLOR_WHITE)
+        .with_layout_stats(LayoutStats::default())
+        .with_damage(DamageRegion::default());
+    let stats_3: FrameStats = renderer.render_with(&tree, &params_no_dmg).unwrap();
+    assert_eq!(stats_3.get_submit_outcome(), FrameSubmitOutcome::Submitted);
+    assert_eq!(
+        renderer.hardware().unwrap().get_retained_batch_hits(),
+        hits_before_inv
+    );
+    let recreated_uploads: (bool, bool) = renderer
+        .with_direct_gpu_submission(COLOR_WHITE, |sub: &GpuFrameSubmission| {
+            (
+                sub.glyph_atlas_r8_ref().is_some() && !sub.get_glyph_dirty_rects().is_empty(),
+                sub.image_atlas_rgba8_ref().is_some() && !sub.get_image_dirty_rects().is_empty(),
+            )
+        })
+        .unwrap();
+    assert_eq!(recreated_uploads, (true, true));
+    let _: bool = renderer.recover_gpu_present_fault(DamageRegion::full());
+    let post_fault_sub: GpuFrameSubmission =
+        renderer.build_direct_gpu_submission(COLOR_WHITE).unwrap();
+    assert!(post_fault_sub.glyph_atlas_r8_ref().is_some());
+    assert!(post_fault_sub.image_atlas_rgba8_ref().is_some());
+    let params_2x: FrameRenderParams = FrameRenderParams::new(vp)
+        .with_scale(2.0)
+        .with_physical_size(640, 480)
+        .with_clear(COLOR_WHITE)
+        .with_layout_stats(lstats)
+        .with_damage(DamageRegion::full());
+    let _: FrameStats = renderer.render_with(&tree, &params_2x).unwrap();
+    let scale_change_uploads: (bool, bool) = renderer
+        .with_direct_gpu_submission(COLOR_WHITE, |sub: &GpuFrameSubmission| {
+            (
+                sub.glyph_atlas_r8_ref().is_some(),
+                sub.image_atlas_rgba8_ref().is_some(),
+            )
+        })
+        .unwrap();
+    assert!(scale_change_uploads.0);
+    renderer.set_direct_gpu_present(true);
+    let reenabled_sub: GpuFrameSubmission =
+        renderer.build_direct_gpu_submission(COLOR_WHITE).unwrap();
+    assert!(reenabled_sub.glyph_atlas_r8_ref().is_some());
+    assert!(reenabled_sub.image_atlas_rgba8_ref().is_some());
+    renderer.switch_mode(PlatformKind::Android, caps, RenderMode::Hybrid);
+    let _: FrameStats = renderer.render_with(&tree, &params_1x).unwrap();
+    renderer.invalidate_gpu_surface_resources();
+    assert!(
+        renderer
+            .hybrid()
+            .unwrap()
+            .get_gpu_glyph_atlas()
+            .get_submission_needs_full_upload()
+    );
+    let _: FrameStats = renderer.render_with(&tree, &params_2x).unwrap();
+    assert!(
+        renderer
+            .hybrid()
+            .unwrap()
+            .get_gpu_glyph_atlas()
+            .get_submission_needs_full_upload()
+    );
+}
+
+#[test]
+fn renderer_render_with_and_software_honor_authoritative_physical_size() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let root_style: Style = Style::default()
+        .width(Length::Px(393.0))
+        .height(Length::Px(851.0))
+        .background(Color::rgba(30, 64, 175, 255));
+    tree.set_style(root, root_style);
+    let mut layout: LayoutEngine = LayoutEngine::default();
+    let portrait_vp: Size = Size::new(393.0, 851.0);
+    let lstats_p: LayoutStats = layout.compute(&mut tree, portrait_vp);
+    let mut renderer: Renderer = Renderer::new(
+        PlatformKind::Android,
+        PlatformCapabilities::default(),
+        393,
+        851,
+        RenderConfig::software(),
+    );
+    let params_p: FrameRenderParams = FrameRenderParams::new(portrait_vp)
+        .with_scale(2.625)
+        .with_physical_size(1080, 2400)
+        .with_clear(COLOR_WHITE)
+        .with_layout_stats(lstats_p)
+        .with_damage(DamageRegion::full());
+    let _: FrameStats = renderer.render_with(&tree, &params_p).unwrap();
+    let fb_p: &Framebuffer = renderer.framebuffer().unwrap();
+    assert_eq!((fb_p.get_width(), fb_p.get_height()), (1080, 2400));
+    let landscape_vp: Size = Size::new(851.0, 393.0);
+    let root_style_l: Style = Style::default()
+        .width(Length::Px(851.0))
+        .height(Length::Px(393.0))
+        .background(Color::rgba(30, 64, 175, 255));
+    tree.set_style(root, root_style_l);
+    let lstats_l: LayoutStats = layout.compute(&mut tree, landscape_vp);
+    let params_l: FrameRenderParams = FrameRenderParams::new(landscape_vp)
+        .with_scale(2.625)
+        .with_physical_size(2400, 1080)
+        .with_clear(COLOR_WHITE)
+        .with_layout_stats(lstats_l)
+        .with_damage(DamageRegion::full());
+    let _: FrameStats = renderer.render_with(&tree, &params_l).unwrap();
+    let fb_l: &Framebuffer = renderer.framebuffer().unwrap();
+    assert_eq!((fb_l.get_width(), fb_l.get_height()), (2400, 1080));
+}
+
+#[test]
+fn hybrid_renderer_rotation_swap_invalidates_software_caches_and_surface_resources() {
+    let mut dl_p: DisplayList = DisplayList::default();
+    dl_p.reset(Size::new(120.0, 200.0), 1.0);
+    dl_p.push(DrawCommand::Clear(COLOR_WHITE));
+    dl_p.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 120.0, 200.0),
+        color: Color::rgba(24, 90, 180, 255),
+        radius: CornerRadius::all(0.0),
+        border: Border::default(),
+    });
+    dl_p.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(10.0, 10.0, 80.0, 60.0),
+        radius: CornerRadius::all(8.0),
+        blur_radius: 6.0,
+    });
+    let mut hy: HybridRenderer =
+        HybridRenderer::with_backend(GraphicsBackend::Vulkan, 120, 200, RenderConfig::hybrid());
+    let _: (usize, usize) = hy
+        .render_with_physical_size(&dl_p, DamageRegion::full(), Some((120, 200)))
+        .unwrap();
+    assert_eq!(hy.get_software().get_framebuffer().get_width(), 120);
+    assert_eq!(hy.get_software().get_framebuffer().get_height(), 200);
+    hy.get_mut_software().set_base_cache_width(120);
+    hy.get_mut_software().set_base_cache_height(200);
+    hy.get_mut_software().set_base_cache_hash(0x1234_5678);
+    let mut dl_l: DisplayList = DisplayList::default();
+    dl_l.reset(Size::new(200.0, 120.0), 1.0);
+    dl_l.push(DrawCommand::Clear(COLOR_WHITE));
+    dl_l.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 200.0, 120.0),
+        color: Color::rgba(180, 40, 60, 255),
+        radius: CornerRadius::all(0.0),
+        border: Border::default(),
+    });
+    let _: (usize, usize) = hy
+        .render_with_physical_size(&dl_l, DamageRegion::full(), Some((200, 120)))
+        .unwrap();
+    assert_eq!(hy.get_software().get_framebuffer().get_width(), 200);
+    assert_eq!(hy.get_software().get_framebuffer().get_height(), 120);
+    assert_eq!(hy.get_software().get_base_cache_width(), 0);
+    assert_eq!(hy.get_software().get_base_cache_height(), 0);
+    assert_eq!(hy.get_software().get_base_cache_hash(), 0);
+    hy.invalidate_gpu_surface_resources();
+    assert!(hy.get_gpu_glyph_atlas().get_submission_needs_full_upload());
+    assert!(hy.get_gpu_glyph_atlas().get_needs_full_upload());
+}
+
+#[test]
+fn render_boundary_sanitizes_nan_inf_zero_and_oversized_dimensions_across_all_backends() {
+    let fb_zero: Framebuffer = Framebuffer::allocate(0, 0);
+    assert_eq!((fb_zero.get_width(), fb_zero.get_height()), (1, 1));
+    assert_eq!(fb_zero.allocated_bytes(), 4);
+    let mut fb_huge: Framebuffer = Framebuffer::allocate(4, 4);
+    let resized: bool = fb_huge.resize(200_000, 200_000);
+    assert!(resized);
+    let huge_pixels: usize = (fb_huge.get_width() as usize) * (fb_huge.get_height() as usize);
+    assert!(fb_huge.get_width() <= 16_384);
+    assert!(fb_huge.get_height() <= 16_384);
+    assert!(huge_pixels <= 67_108_864);
+    assert_eq!(fb_huge.allocated_bytes(), huge_pixels * 4);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(f32::NAN, f32::INFINITY), f32::NAN);
+    dl.push(DrawCommand::Clear(COLOR_WHITE));
+    dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(0.0, 0.0, 20.0, 20.0),
+        radius: CornerRadius::all(4.0),
+        blur_radius: f32::NAN,
+    });
+    dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(0.0, 0.0, 20.0, 20.0),
+        radius: CornerRadius::all(4.0),
+        blur_radius: -5.0,
+    });
+    let mut sw: SoftwareRenderer = SoftwareRenderer::with_config(16, 16, RenderConfig::software());
+    let _: (usize, usize) = sw.render_with_physical_size(&dl, DamageRegion::full(), None);
+    assert_eq!(sw.get_framebuffer().get_width(), 1);
+    assert_eq!(sw.get_framebuffer().get_height(), 1);
+    let mut dl_inf: DisplayList = DisplayList::default();
+    dl_inf.reset(Size::new(64.0, 64.0), f32::INFINITY);
+    dl_inf.push(DrawCommand::Clear(COLOR_WHITE));
+    let _: (usize, usize) = sw.render_with_physical_size(&dl_inf, DamageRegion::full(), None);
+    assert_eq!(sw.get_framebuffer().get_width(), 64);
+    assert_eq!(sw.get_framebuffer().get_height(), 64);
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Headless,
+        16,
+        16,
+        RenderConfig::default(),
+        false,
+    );
+    let _: (usize, usize) = hw
+        .render_with_physical_size(&dl, DamageRegion::full(), None)
+        .unwrap();
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let mut inp: InputNodeState = InputNodeState::text("a🚀b");
+    let _: &mut InputNodeState = inp.set_caret(2).set_preedit("x".to_string());
+    let inp_id: NodeId = tree.create_input(
+        inp,
+        Style::default()
+            .width(Length::Px(120.0))
+            .height(Length::Px(32.0)),
+    );
+    tree.append_child(root, inp_id);
+    let mut layout_eng: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = layout_eng.compute(&mut tree, Size::new(160.0, 80.0));
+    let mut pipe: Renderer = Renderer::new(
+        PlatformKind::Headless,
+        PlatformCapabilities::default(),
+        32,
+        32,
+        RenderConfig::software(),
+    );
+    let params: FrameRenderParams = FrameRenderParams::new(Size::new(f32::NAN, -10.0))
+        .with_scale(f32::NAN)
+        .with_clear(COLOR_WHITE)
+        .with_damage(DamageRegion::full());
+    let _: FrameStats = pipe
+        .render_frame_composite_aware(&tree, &params, false)
+        .unwrap();
+    let pipe_fb: &Framebuffer = pipe.framebuffer().unwrap();
+    assert_eq!((pipe_fb.get_width(), pipe_fb.get_height()), (1, 1));
+}
+
+#[test]
+fn direct_gpu_image_atlas_caps_extreme_tall_sheets_without_oom() {
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(2048.0, 2048.0), 1.0);
+    dl.push(DrawCommand::Clear(COLOR_WHITE));
+    for idx in 0..9usize {
+        let tall_pixels: Arc<Vec<u8>> =
+            Arc::new(vec![(idx as u8).wrapping_mul(29); 1024 * 2048 * 4]);
+        dl.push(DrawCommand::SharedImage {
+            rect: Rect::new(0.0, (idx as f32) * 32.0, 1024.0, 2048.0),
+            width: 1024,
+            height: 2048,
+            pixels: tall_pixels,
+            radius: CornerRadius::default(),
+        });
+    }
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    let batch: DirectGpuFrameBatch =
+        compile_display_list_direct_gpu_batch(&dl, Some(&mut atlas), None, 0);
+    let upload: &DirectGpuAtlasUpload = batch
+        .try_get_image_rgba8_atlas()
+        .as_ref()
+        .expect("capped direct-GPU image atlas");
+    assert!(upload.get_width() > 0);
+    assert!(upload.get_width() <= 8_192);
+    assert!(upload.get_height() <= 8_192);
+    assert!(upload.get_pixels().len() <= 67_108_864);
+}

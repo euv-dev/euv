@@ -1,6 +1,7 @@
 use super::*;
 
 /// Mounted modal dialog overlay toggled reactively via `open` without unmounting its children.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvModal {
     /// Reactive visibility signal.
@@ -17,6 +18,7 @@ pub struct EuvModal {
 }
 
 /// Floating toast notification banner rendered at `Z_INDEX_TOAST`.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvToast {
     /// Reactive visibility signal.

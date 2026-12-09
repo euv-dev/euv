@@ -132,9 +132,7 @@ impl EuvRichTextToolbar {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvRichTextToolbar`.
-#[component]
-/// Inherent implementation of [`EuvRichTextToolbar`].
+/// Component rendering implementation for [`EuvRichTextToolbar`].
 impl EuvRichTextToolbar {
     /// Renders `EuvRichTextToolbar` with grouped formatting controls, reactive active-format highlights, and 34-theme reactivity.
     ///
@@ -145,7 +143,7 @@ impl EuvRichTextToolbar {
     /// # Returns
     ///
     /// - `NodeId` - Mounted toolbar container root handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);

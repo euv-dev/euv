@@ -496,7 +496,9 @@ fn fluid_ocean_eliminates_border_flicker_horizon_aliasing_and_rectangular_sun_gl
     assert!(MSL_GPU_SCENE_SHADER.contains("374761393u"));
     assert!(MSL_GPU_SCENE_SHADER.contains("px_span_z"));
     assert!(MSL_GPU_SCENE_SHADER.contains("px_span_x"));
-    assert!(MSL_GPU_SCENE_SHADER.contains("-0.5 * nyq * nyq"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("freq * min_span >= 1.15"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("horizon_flat"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("toksvig_var"));
     assert!(MSL_GPU_SCENE_SHADER.contains("normal_var"));
     assert!(MSL_GPU_SCENE_SHADER.contains("ndf1"));
     assert!(MSL_GPU_SCENE_SHADER.contains("ndf2"));
@@ -754,7 +756,7 @@ fn fluid_ocean_realism_and_coastal_horizon_parity_across_all_gpu_backends() {
             "{name} must bind canonical GLSL ES 3.00 ocean and boat shaders"
         );
     }
-    let required_ocean_tokens: [&str; 18] = [
+    let required_ocean_tokens: [&str; 20] = [
         "euv_coastal_island_h",
         "euv_ocean_swell_h",
         "euv_coastal_horizon",
@@ -764,7 +766,9 @@ fn fluid_ocean_realism_and_coastal_horizon_parity_across_all_gpu_backends() {
         "bow_curl",
         "buoy_xz",
         "374761393u",
-        "-0.5 * nyq * nyq",
+        "freq * min_span >= 1.15",
+        "horizon_flat",
+        "toksvig_var",
         "px_span_z",
         "px_span_x",
         "normal_var",
@@ -1069,8 +1073,8 @@ fn fluid_water3d_eliminates_partial_sky_pop_and_regional_water_flicker() {
         "metal ocean shader must use C1-continuous pixel_hor_aa"
     );
     assert!(
-        metal_ocean_body.contains("smoothstep(160.0, 240.0, dist)"),
-        "metal ocean shader must smoothly fade cloud_sun_vis before 240m cutoff"
+        metal_ocean_body.contains("smoothstep(26.0, 55.0, dist)"),
+        "metal ocean shader must smoothly fade cloud_sun_vis before 56m cutoff"
     );
     assert!(
         metal_ocean_body.contains("smoothstep(95.0, 140.0, dist)"),

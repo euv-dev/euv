@@ -1,6 +1,7 @@
 use super::*;
 
 /// Elevated surface card container with optional title, subtitle, and child nodes.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvCard {
     /// Optional card heading.
@@ -22,6 +23,7 @@ pub struct EuvCard {
 }
 
 /// Page header banner component displaying title and subtitle consistently across all pages.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvHeader {
     /// Page title text.
@@ -34,6 +36,7 @@ pub struct EuvHeader {
 }
 
 /// Compact KPI / telemetry metric card.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvStatCard {
     /// Metric label.

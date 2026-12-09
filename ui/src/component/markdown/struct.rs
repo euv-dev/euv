@@ -1,50 +1,59 @@
 use super::*;
 
-/// Resolved VS Code `Eva Light Bold` / `Eva Dark Bold` color palette for `EuvCodeBlock` and Markdown syntax chrome.
+/// Resolved VS Code `Eva Light Bold` / `Eva Dark Bold` color palette for `EuvCodeBlock`, `EuvDiffViewer`, and Markdown syntax chrome.
 #[derive(Clone, Copy, Data, Debug, Eq, PartialEq)]
 pub struct CodeThemePalette {
     /// Theme name (`"Eva Light Bold"` or `"Eva Dark Bold"`).
     pub(crate) theme_name: &'static str,
-    /// Editor surface background.
+    /// Editor surface background (`editor.background`).
     #[get(type(copy))]
     pub(crate) background: Color,
-    /// Header / tab bar background.
+    /// Header / tab bar background (`editorGroupHeader.tabsBackground`).
     #[get(type(copy))]
     pub(crate) header_bg: Color,
-    /// Crisp container border color.
+    /// Crisp container border color (`editorGroup.border`).
     #[get(type(copy))]
     pub(crate) border: Color,
-    /// Default code foreground.
+    /// Default code foreground (`editor.foreground` / `variable.other`).
     #[get(type(copy))]
     pub(crate) foreground: Color,
-    /// Line number gutter foreground.
+    /// Line number gutter foreground (`editorLineNumber.foreground`).
     #[get(type(copy))]
     pub(crate) line_number: Color,
-    /// Highlighted line background.
+    /// Active line number gutter foreground (`editorLineNumber.activeForeground`).
+    #[get(type(copy))]
+    pub(crate) line_number_active: Color,
+    /// Highlighted line background (`editor.lineHighlightBackground`).
     #[get(type(copy))]
     pub(crate) line_highlight: Color,
-    /// Comment token color.
+    /// Comment token color (`comment`, italic).
     #[get(type(copy))]
     pub(crate) comment: Color,
-    /// Storage keyword / modifier token color.
+    /// Storage / modifier / import keyword token color (bold).
     #[get(type(copy))]
     pub(crate) keyword: Color,
-    /// Control-flow keyword token color.
+    /// Control-flow / logical / comparison keyword token color (bold).
     #[get(type(copy))]
     pub(crate) control: Color,
-    /// Operator token color.
+    /// Language `self` / `this` / `super` token color (bold).
+    #[get(type(copy))]
+    pub(crate) self_keyword: Color,
+    /// Arithmetic / bitwise / Rust assignment operator token color.
     #[get(type(copy))]
     pub(crate) operator: Color,
     /// String literal token color.
     #[get(type(copy))]
     pub(crate) string: Color,
-    /// Numeric literal token color.
+    /// String escape sequence token color.
+    #[get(type(copy))]
+    pub(crate) escape: Color,
+    /// Numeric literal / ALL-CAPS constant variable token color.
     #[get(type(copy))]
     pub(crate) number: Color,
-    /// Language constant / boolean token color.
+    /// Language constant / boolean token color (bold).
     #[get(type(copy))]
     pub(crate) constant: Color,
-    /// Function / macro / attribute token color.
+    /// Function / macro / attribute / lifetime token color (bold).
     #[get(type(copy))]
     pub(crate) function: Color,
     /// User type / trait / struct token color.
@@ -53,12 +62,24 @@ pub struct CodeThemePalette {
     /// Built-in primitive / numeric type token color.
     #[get(type(copy))]
     pub(crate) primitive: Color,
-    /// Property / heading token color.
+    /// Function parameter token color (`variable.parameter`).
+    #[get(type(copy))]
+    pub(crate) parameter: Color,
+    /// Property / namespace / heading token color.
     #[get(type(copy))]
     pub(crate) property: Color,
-    /// Punctuation token color.
+    /// Comma / delimiter punctuation token color.
     #[get(type(copy))]
     pub(crate) punctuation: Color,
+    /// Colon separator punctuation token color.
+    #[get(type(copy))]
+    pub(crate) punct_colon: Color,
+    /// Statement terminator (`;`) punctuation token color.
+    #[get(type(copy))]
+    pub(crate) punct_semi: Color,
+    /// Member access dot (bold) / non-Rust assignment (normal) punctuation color.
+    #[get(type(copy))]
+    pub(crate) punct_dot: Color,
     /// Inline code chip background.
     #[get(type(copy))]
     pub(crate) inline_code_bg: Color,
@@ -74,12 +95,58 @@ pub struct CodeThemePalette {
     /// Hyperlink foreground color.
     #[get(type(copy))]
     pub(crate) link: Color,
-    /// Diff insertion foreground color.
+    /// Diff insertion foreground color (`markup.inserted.diff`).
     #[get(type(copy))]
     pub(crate) diff_add: Color,
-    /// Diff deletion foreground color.
+    /// Diff added gutter bar accent (`editorGutter.addedBackground`).
+    #[get(type(copy))]
+    pub(crate) diff_gutter_add: Color,
+    /// Diff deletion foreground / gutter bar color (`markup.deleted.diff` / `editorGutter.deletedBackground`).
     #[get(type(copy))]
     pub(crate) diff_del: Color,
+    /// Diff hunk header / range foreground (`meta.diff.range.unified`).
+    #[get(type(copy))]
+    pub(crate) diff_header: Color,
+    /// Translucent inserted line background overlay (`diffEditor.insertedLineBackground`).
+    #[get(type(copy))]
+    pub(crate) diff_add_line: Color,
+    /// Translucent inserted inline text background overlay (`diffEditor.insertedTextBackground`).
+    #[get(type(copy))]
+    pub(crate) diff_add_text: Color,
+    /// Translucent removed line background overlay (`diffEditor.removedLineBackground`).
+    #[get(type(copy))]
+    pub(crate) diff_del_line: Color,
+    /// Translucent removed inline text background overlay (`diffEditor.removedTextBackground`).
+    #[get(type(copy))]
+    pub(crate) diff_del_text: Color,
+    /// Diagonal hatch fill stroke color for unmatched Side-by-Side diff rows (`diffEditor.diagonalFill`).
+    #[get(type(copy))]
+    pub(crate) diff_diagonal: Color,
+    /// Collapsed unchanged region bar background (`diffEditor.unchangedRegionBackground`).
+    #[get(type(copy))]
+    pub(crate) diff_unchanged_bg: Color,
+    /// Collapsed unchanged region bar foreground (`diffEditor.unchangedRegionForeground`).
+    #[get(type(copy))]
+    pub(crate) diff_unchanged_fg: Color,
+    /// Six-level bracket pair colorization pool (`editorBracketHighlight.foreground1..6`).
+    pub(crate) brackets: [Color; 6],
+}
+
+/// Cross-line lexical state for Eva Bold multi-line comments and independent per-bracket-type colorization.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, PartialEq)]
+pub struct CodeTokenizerState {
+    /// Whether scanning is currently inside a `/* ... */` multi-line block comment.
+    #[get(type(copy))]
+    pub(crate) in_block_comment: bool,
+    /// Active nesting depth for `(...)` parentheses (independent color pool).
+    #[get(type(copy))]
+    pub(crate) paren_depth: u8,
+    /// Active nesting depth for `[...]` square brackets (independent color pool).
+    #[get(type(copy))]
+    pub(crate) bracket_depth: u8,
+    /// Active nesting depth for `{...}` curly braces (independent color pool).
+    #[get(type(copy))]
+    pub(crate) brace_depth: u8,
 }
 
 /// Single syntax-highlighted span within a source code line.
@@ -127,6 +194,7 @@ pub struct EuvMarkdownFootnote {
 }
 
 /// VS Code `Eva Light Bold` / `Eva Dark Bold` syntax-highlighted native code block with H+V scrolling, line numbers, fullscreen modal, selectable text, and animated copy action.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvCodeBlock {
     /// Source code text to display and highlight.
@@ -134,10 +202,10 @@ pub struct EuvCodeBlock {
     /// Active theme tokens controlling Light (`Eva Light Bold`) vs Dark (`Eva Dark Bold`) palette selection.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional language tag (e.g. `"rust"`, `"typescript"`, `"json"`, `"bash"`). Auto-detected when empty.
+    /// Syntax language selection (`EuvCodeLanguage::Auto` auto-detects; `EuvCodeLanguage::Custom(...)` passes through any unmaintained tag losslessly).
     #[new(skip)]
     #[prop(custom)]
-    pub(crate) language: String,
+    pub(crate) language: EuvCodeLanguage,
     /// Optional filename displayed in the header bar (e.g. `"src/main.rs"`).
     #[new(skip)]
     #[get(skip)]
@@ -185,6 +253,7 @@ pub struct EuvCodeBlock {
 }
 
 /// Native Markdown heading component (`H1`–`H6`) with typographic scale and optional accent rule.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvMarkdownHeading {
     /// Heading level (`1..=6`).
@@ -203,6 +272,7 @@ pub struct EuvMarkdownHeading {
 }
 
 /// Native Markdown inline code pill styled with exact VS Code Eva inline-code colors.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvMarkdownInlineCode {
     /// Inline code snippet.
@@ -213,6 +283,7 @@ pub struct EuvMarkdownInlineCode {
 }
 
 /// Native Markdown display math block (`$$...$$`) with rich Unicode mathematical formatting.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvMarkdownMath {
     /// Raw LaTeX/math expression body.
@@ -228,6 +299,7 @@ pub struct EuvMarkdownMath {
 }
 
 /// Native Markdown rich inline paragraph supporting bold, italic, bold-italic, strikethrough, highlight, sup/sub, inline code, math, footnotes, images, links, hard breaks, and `<kbd>` caps.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvMarkdownParagraph {
     /// Parsed inline spans to flow cleanly inside the paragraph.
@@ -253,6 +325,7 @@ pub struct EuvMarkdownParagraph {
 }
 
 /// Native Markdown blockquote and GitHub-flavored Alert callout (`NOTE`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`).
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvMarkdownQuote {
     /// Semantic quote or alert variant.
@@ -312,6 +385,7 @@ pub struct EuvMarkdownQuote {
 }
 
 /// Native Markdown unordered, ordered, nested, and interactive GFM task-checklist component.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvMarkdownList {
     /// Whether list items render with ordinal numbering (`1.`, `2.`, ...).
@@ -367,6 +441,7 @@ pub struct EuvMarkdownList {
 }
 
 /// Native GFM Markdown table with column alignment (`Left`, `Center`, `Right`), horizontal scroll on narrow viewports, tinted header, and zebra striping.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvMarkdownTable {
     /// Column header titles.
@@ -396,6 +471,7 @@ pub struct EuvMarkdownTable {
 }
 
 /// Native Markdown definition list rendering bold terms and indented descriptions.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvMarkdownDefList {
     /// Term and definition entries.
@@ -421,6 +497,7 @@ pub struct EuvMarkdownDefList {
 }
 
 /// Native Markdown footnotes footer section rendering numbered `[^id]` entries.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvMarkdownFootnotes {
     /// Ordered footnote entries.
@@ -446,6 +523,7 @@ pub struct EuvMarkdownFootnotes {
 }
 
 /// Native Markdown thematic horizontal divider (`---`).
+#[component]
 #[derive(Clone, Copy, Data, Debug, New, Props)]
 pub struct EuvMarkdownDivider {
     /// Active theme tokens.
@@ -454,6 +532,7 @@ pub struct EuvMarkdownDivider {
 }
 
 /// Native Markdown image figure loading and rendering real decoded RGBA8 pixels with optional alt caption.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvMarkdownImage {
     /// Accessible alt / caption text.
@@ -470,6 +549,7 @@ pub struct EuvMarkdownImage {
 }
 
 /// Native Markdown collapsible `<details><summary>` disclosure block supporting rich nested Markdown content.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvMarkdownDetails {
     /// Always-visible disclosure header.
@@ -522,6 +602,7 @@ pub struct EuvMarkdownDetails {
 }
 
 /// Complete GitHub-Flavored & Extended Markdown native document renderer composing every Markdown component, native vector `EuvMermaid`, and Eva-themed `EuvCodeBlock`.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvMarkdown {
     /// Raw Markdown source text.

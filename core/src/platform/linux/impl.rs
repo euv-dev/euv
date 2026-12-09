@@ -1087,6 +1087,20 @@ impl LinuxPlatform {
         Ok(telemetry)
     }
 
+    /// Returns `true` when an EGL error code indicates surface, native window, or context loss requiring recreation.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Error code returned by `eglGetError`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for `EGL_CONTEXT_LOST`, `EGL_BAD_SURFACE`, or `EGL_BAD_NATIVE_WINDOW`.
+    #[must_use]
+    pub fn is_egl_device_lost_error(err: u32) -> bool {
+        linux_egl_error_is_device_lost(err)
+    }
+
     /// Presents a complete `GpuFrameSubmission` directly via Linux EGL/GLES3 including `DirectGpuScenePass` (`OceanFluid` + `World3d`) and dirty-subrect atlas uploads.
     ///
     /// # Arguments
@@ -1270,10 +1284,14 @@ impl WindowController for LinuxPlatform {
                 Ok(())
             }
             WindowCommand::Close(id) => {
-                let rec: LinuxWindowRecord = self
+                let mut rec: LinuxWindowRecord = self
                     .get_mut_windows()
                     .remove(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                {
+                    let LinuxWindowRecord { egl_gles, .. } = &mut rec;
+                    *egl_gles = None;
+                }
                 if rec.get_is_wayland() {
                     linux_wayland_destroy_xdg_proxies(
                         rec.get_xdg_toplevel(),
@@ -1656,6 +1674,9 @@ impl PlatformBackend for LinuxPlatform {
         if !has_display {
             return Ok(GpuPresentReceipt::default());
         }
+        if submission.get_width() == 0 || submission.get_height() == 0 {
+            return Ok(GpuPresentReceipt::new(true, 0, 0, 0, 0, false));
+        }
         match self.present_direct_gpu_submission(id, submission) {
             Ok((_, draw_calls, uploaded_instances)) => Ok(GpuPresentReceipt::new(
                 true,
@@ -1665,6 +1686,13 @@ impl PlatformBackend for LinuxPlatform {
                 0,
                 false,
             )),
+            Err(PlatformError::SurfaceError(msg)) if msg == ERR_LINUX_EGL_DEVICE_LOST => {
+                if let Some(rec) = self.get_mut_windows().get_mut(&id) {
+                    let LinuxWindowRecord { egl_gles, .. } = rec;
+                    *egl_gles = None;
+                }
+                Ok(GpuPresentReceipt::new(false, 0, 0, 0, 0, true))
+            }
             Err(PlatformError::SurfaceError(_)) => Ok(GpuPresentReceipt::default()),
             Err(err) => Err(err),
         }

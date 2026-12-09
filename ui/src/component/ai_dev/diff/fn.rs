@@ -653,7 +653,7 @@ pub fn diff_line_colors(kind: DiffLineKind, palette: ThemePalette) -> (Color, Co
 pub(crate) fn diff_vscode_line_colors(
     kind: DiffLineKind,
     eva: CodeThemePalette,
-    palette: ThemePalette,
+    _palette: ThemePalette,
 ) -> (Color, Color, Color, Color, Color) {
     let base_bg: Color = eva.get_background();
     match kind {
@@ -665,28 +665,35 @@ pub(crate) fn diff_vscode_line_colors(
             COLOR_TRANSPARENT,
         ),
         DiffLineKind::Added => {
-            let accent: Color = eva.get_diff_add();
-            let row_bg: Color = blend_over(accent.with_alpha(DIFF_ROW_TINT_ALPHA), base_bg);
-            let gutter_bg: Color = blend_over(accent.with_alpha(DIFF_GUTTER_TINT_ALPHA), base_bg);
-            let word_bg: Color = blend_over(accent.with_alpha(DIFF_WORD_TINT_ALPHA), base_bg);
-            let sign_fg: Color = palette.readable_foreground_with(accent, gutter_bg);
-            (row_bg, gutter_bg, word_bg, sign_fg, accent)
+            let row_bg: Color = blend_over(eva.get_diff_add_line(), base_bg);
+            let word_bg: Color = blend_over(eva.get_diff_add_text(), base_bg);
+            (
+                row_bg,
+                row_bg,
+                word_bg,
+                eva.get_diff_add(),
+                eva.get_diff_gutter_add(),
+            )
         }
         DiffLineKind::Removed => {
-            let accent: Color = eva.get_diff_del();
-            let row_bg: Color = blend_over(accent.with_alpha(DIFF_ROW_TINT_ALPHA), base_bg);
-            let gutter_bg: Color = blend_over(accent.with_alpha(DIFF_GUTTER_TINT_ALPHA), base_bg);
-            let word_bg: Color = blend_over(accent.with_alpha(DIFF_WORD_TINT_ALPHA), base_bg);
-            let sign_fg: Color = palette.readable_foreground_with(accent, gutter_bg);
-            (row_bg, gutter_bg, word_bg, sign_fg, accent)
+            let row_bg: Color = blend_over(eva.get_diff_del_line(), base_bg);
+            let word_bg: Color = blend_over(eva.get_diff_del_text(), base_bg);
+            (
+                row_bg,
+                row_bg,
+                word_bg,
+                eva.get_diff_del(),
+                eva.get_diff_del(),
+            )
         }
     }
 }
 
-/// Infers `(display_badge, CodeLang)` from diff revision titles or fallback source code content.
+/// Resolves `(display_badge, CodeLang)` from an explicit `EuvCodeLanguage`, diff revision titles, or fallback source code content.
 ///
 /// # Arguments
 ///
+/// - `&EuvCodeLanguage` - Explicit language override (`Auto` falls back to title filenames and content inference).
 /// - `&str` - Original file revision title.
 /// - `&str` - Modified file revision title.
 /// - `&str` - Representative source code sample.
@@ -696,57 +703,52 @@ pub(crate) fn diff_vscode_line_colors(
 /// - `(String, CodeLang)` - Uppercase language badge label and resolved `CodeLang` tokenizer hint.
 #[must_use]
 pub(crate) fn resolve_diff_code_lang(
+    language: &EuvCodeLanguage,
     old_title: &str,
     new_title: &str,
     sample_code: &str,
 ) -> (String, CodeLang) {
+    if !language.is_auto() {
+        let trimmed: &str = language.as_str().trim();
+        if !trimmed.is_empty() {
+            return (trimmed.to_ascii_uppercase(), language.to_code_lang());
+        }
+    }
     for title in [new_title, old_title] {
-        let lower: String = title
-            .trim()
-            .trim_end_matches([')', ']', '>'])
-            .trim()
-            .to_ascii_lowercase();
-        if lower.ends_with(DIFF_EXT_RS) {
-            return (DIFF_LANG_RUST_BADGE.to_string(), CodeLang::Rust);
-        }
-        if lower.ends_with(DIFF_EXT_JSON) {
-            return (DIFF_LANG_JSON_BADGE.to_string(), CodeLang::Json);
-        }
-        if lower.ends_with(DIFF_EXT_TOML) {
-            return (DIFF_LANG_TOML_BADGE.to_string(), CodeLang::Toml);
-        }
-        if lower.ends_with(DIFF_EXT_YAML) || lower.ends_with(DIFF_EXT_YML) {
-            return (DIFF_LANG_YAML_BADGE.to_string(), CodeLang::Yaml);
-        }
-        if lower.ends_with(DIFF_EXT_DIFF) || lower.ends_with(DIFF_EXT_PATCH) {
-            return (DIFF_LANG_DIFF_BADGE.to_string(), CodeLang::Diff);
+        let detected: EuvCodeLanguage = EuvCodeLanguage::from_filename(title);
+        if !detected.is_auto() {
+            let badge: String = detected.as_str().to_ascii_uppercase();
+            return (badge, detected.to_code_lang());
         }
     }
     let inferred: &str = infer_code_language(sample_code);
-    (inferred.to_ascii_uppercase(), CodeLang::from_name(inferred))
+    let resolved: EuvCodeLanguage = EuvCodeLanguage::from(inferred);
+    (inferred.to_ascii_uppercase(), resolved.to_code_lang())
 }
 
-/// Intersects syntax-highlighted `CodeSpan` ranges with word-level `DiffWordSpan` change flags so VS Code diff lines preserve full Eva syntax coloring alongside inline word highlights.
+/// Intersects syntax-highlighted `CodeSpan` ranges (using cross-line `CodeTokenizerState`) with word-level `DiffWordSpan` change flags so VS Code diff lines preserve full Eva syntax coloring and independent bracket pair depth alongside inline word highlights.
 ///
 /// # Arguments
 ///
 /// - `&str` - Raw source line text.
 /// - `&[DiffWordSpan]` - Inline word-level diff spans covering the exact bytes of `line_text`.
 /// - `CodeLang` - Pre-resolved language hint for Eva tokenization.
+/// - `&mut CodeTokenizerState` - Mutable cross-line tokenizer state.
 ///
 /// # Returns
 ///
 /// - `Vec<(String, CodeTokenKind, bool)>` - Ordered `(slice, token_kind, word_changed)` triples.
 #[must_use]
-pub(crate) fn intersect_diff_syntax_and_words(
+pub(crate) fn intersect_diff_syntax_and_words_stateful(
     line_text: &str,
     word_spans: &[DiffWordSpan],
     lang: CodeLang,
+    tok_state: &mut CodeTokenizerState,
 ) -> Vec<(String, CodeTokenKind, bool)> {
     if line_text.is_empty() {
         return Vec::new();
     }
-    let syntax_spans: Vec<CodeSpan> = tokenize_code_line_with_lang(line_text, lang);
+    let syntax_spans: Vec<CodeSpan> = tokenize_code_line_stateful(line_text, lang, tok_state);
     let mut word_ranges: Vec<(usize, usize, bool)> = Vec::with_capacity(word_spans.len());
     let mut word_pos: usize = 0;
     for span in word_spans.iter() {
@@ -804,4 +806,86 @@ pub(crate) fn intersect_diff_syntax_and_words(
         syntax_pos = syntax_end;
     }
     out
+}
+
+/// Resolves `DiffViewMode::Auto` into two-column `SideBySide` when `available_width >= DIFF_SIDE_BY_SIDE_MIN_WIDTH` or single-column `Unified` when narrower, preserving explicit user-selected modes.
+///
+/// # Arguments
+///
+/// - `DiffViewMode` - Requested or user-selected diff presentation mode.
+/// - `f32` - Available logical container or viewport width in pixels.
+///
+/// # Returns
+///
+/// - `DiffViewMode` - Concrete `DiffViewMode::SideBySide` or `DiffViewMode::Unified`.
+#[inline(always)]
+#[must_use]
+pub fn resolve_effective_diff_mode(mode: DiffViewMode, available_width: f32) -> DiffViewMode {
+    match mode {
+        DiffViewMode::Auto => {
+            if available_width >= DIFF_SIDE_BY_SIDE_MIN_WIDTH {
+                DiffViewMode::SideBySide
+            } else {
+                DiffViewMode::Unified
+            }
+        }
+        explicit => explicit,
+    }
+}
+
+/// Computes the effective logical width available to `EuvDiffViewer` from viewport width and any explicit pixel `width` or `max_width` style override.
+///
+/// # Arguments
+///
+/// - `f32` - Current logical viewport width in pixels.
+/// - `Option<Style>` - Optional explicit style override applied to the diff viewer root.
+///
+/// # Returns
+///
+/// - `f32` - Effective logical width in pixels used for responsive column layout decisions.
+#[must_use]
+pub(crate) fn resolve_diff_available_width(
+    viewport_width: f32,
+    style_override: Option<Style>,
+) -> f32 {
+    let mut cap: Option<f32> = None;
+    if let Some(st) = style_override {
+        let lay: LayoutStyle = st.get_layout();
+        if let Length::Px(px) = lay.get_width()
+            && px > 0.0
+        {
+            cap = Some(cap.map_or(px, |prev: f32| prev.min(px)));
+        }
+        if let Length::Px(px) = lay.get_max_width()
+            && px > 0.0
+        {
+            cap = Some(cap.map_or(px, |prev: f32| prev.min(px)));
+        }
+    }
+    match cap {
+        Some(limit) if viewport_width > 0.0 => viewport_width.min(limit),
+        Some(limit) => limit,
+        None => viewport_width,
+    }
+}
+
+/// Intersects syntax-highlighted `CodeSpan` ranges with word-level `DiffWordSpan` change flags so VS Code diff lines preserve full Eva syntax coloring alongside inline word highlights.
+///
+/// # Arguments
+///
+/// - `&str` - Raw source line text.
+/// - `&[DiffWordSpan]` - Inline word-level diff spans covering the exact bytes of `line_text`.
+/// - `CodeLang` - Pre-resolved language hint for Eva tokenization.
+///
+/// # Returns
+///
+/// - `Vec<(String, CodeTokenKind, bool)>` - Ordered `(slice, token_kind, word_changed)` triples.
+#[must_use]
+pub fn intersect_diff_syntax_and_words(
+    line_text: &str,
+    word_spans: &[DiffWordSpan],
+    lang: CodeLang,
+) -> Vec<(String, CodeTokenKind, bool)> {
+    let mut tok_state: CodeTokenizerState = CodeTokenizerState::default();
+    intersect_diff_syntax_and_words_stateful(line_text, word_spans, lang, &mut tok_state)
 }

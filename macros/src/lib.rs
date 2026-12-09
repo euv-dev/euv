@@ -29,10 +29,9 @@ use {
     quote::{quote, quote_spanned},
     syn::{
         Attribute, Data, DeriveInput, Error, Expr, ExprRange, Field, Fields, FnArg,
-        GenericArgument, Ident, ImplGenerics, ImplItem, ImplItemFn, ItemFn, ItemImpl, ItemStruct,
-        LitBool, LitInt, LitStr, Meta, Pat, Path, PathArguments, PathSegment, RangeLimits, Result,
-        ReturnType, Stmt, Token, Type, TypeGenerics, Visibility, WhereClause, braced,
-        parenthesized,
+        GenericArgument, Ident, ImplGenerics, Item, ItemFn, ItemStruct, LitBool, LitInt, LitStr,
+        Meta, Pat, Path, PathArguments, PathSegment, RangeLimits, Result, ReturnType, Stmt, Token,
+        Type, TypeGenerics, Visibility, WhereClause, braced, parenthesized,
         parse::{Parse, ParseBuffer, ParseStream},
         parse_macro_input,
         punctuated::Punctuated,
@@ -48,12 +47,12 @@ use {
 /// ```compile_fail
 /// use euv::*;
 ///
+/// #[component]
 /// #[derive(Props)]
 /// struct DemoBtn {
 ///     label: String,
 /// }
 ///
-/// #[component]
 /// impl DemoBtn {
 ///     fn render(&self) -> NodeId {
 ///         view! { text { "ok" } }
@@ -110,13 +109,13 @@ use {
 /// ```compile_fail
 /// use euv::*;
 ///
+/// #[component]
 /// #[derive(Props)]
 /// struct StyledCard {
 ///     title: String,
 ///     style: Option<Style>,
 /// }
 ///
-/// #[component]
 /// impl StyledCard {
 ///     fn render(&self) -> NodeId {
 ///         let Self { title, style } = self;
@@ -390,21 +389,50 @@ pub fn state(input: TokenStream) -> TokenStream {
     expand_state(parsed).into()
 }
 
-/// Attribute macro splitting an `impl MyComponent { fn render(&self) -> NodeId { ... } ... }` block into clean `impl Lifecycle` and `impl Component` blocks.
+/// Attribute macro marking a `struct` as an `euv` declarative `Component` with optional `Lifecycle` or `retention = Freeze | Destroy | Alive` configuration.
+///
+/// Applying `#[component]` to an `impl` block is rejected at compile time:
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// struct BadImplComp;
+///
+/// #[component]
+/// impl BadImplComp {
+///     fn render(&self) -> NodeId {
+///         view! { text { "nope" } }
+///     }
+/// }
+/// ```
+///
+/// Combining `lifecycle` with `retention = ...` is rejected at compile time so `retention_policy` is implemented directly inside `impl Lifecycle`:
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// #[component(lifecycle, retention = Freeze)]
+/// struct BadComboComp;
+/// ```
 ///
 /// # Arguments
 ///
-/// - `TokenStream` - Optional `retention = Freeze | Destroy | Alive` options.
-/// - `TokenStream` - Target `impl` block tokens.
+/// - `TokenStream` - Optional `lifecycle` flag or `retention = Freeze | Destroy | Alive` option.
+/// - `TokenStream` - Target `struct` definition tokens.
 ///
 /// # Returns
 ///
-/// - `TokenStream` - Expanded `Lifecycle`, `Component`, and optional inherent helper `impl` blocks.
+/// - `TokenStream` - Original struct plus generated `::euv::Lifecycle` (when `lifecycle` is omitted) and `::euv::Component` implementations delegating `render` to `Self::render`.
 #[proc_macro_attribute]
 pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
     let args: ComponentAttrArgs = parse_macro_input!(attr as ComponentAttrArgs);
-    let parsed: ItemImpl = parse_macro_input!(item as ItemImpl);
-    expand_component_attr(args, parsed).into()
+    let parsed: Item = parse_macro_input!(item as Item);
+    match parsed {
+        Item::Struct(struct_item) => expand_component_struct_attr(args, struct_item).into(),
+        other => Error::new(other.span(), ERR_COMPONENT_EXPECT_STRUCT)
+            .to_compile_error()
+            .into(),
+    }
 }
 
 /// Derive macro implementing `ComponentProps` and span-preserving fluent named-prop setters for `view! { MyComp { prop: value } }`.

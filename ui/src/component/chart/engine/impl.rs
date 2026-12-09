@@ -222,9 +222,20 @@ impl EuvChartState {
     /// - `f32` - Requested upper percentage.
     /// - `f32` - Minimum allowed span percentage.
     pub fn set_zoom(&mut self, start_pct: f32, end_pct: f32, min_span_pct: f32) {
-        let min_span: f32 = min_span_pct.clamp(2.0, 95.0);
-        let lo: f32 = start_pct.clamp(0.0, 100.0 - min_span);
-        let hi: f32 = end_pct.clamp(lo + min_span, 100.0);
+        let safe_min_span: f32 = if min_span_pct.is_finite() {
+            min_span_pct
+        } else {
+            2.0
+        };
+        let min_span: f32 = safe_min_span.clamp(2.0, 95.0);
+        let safe_start: f32 = if start_pct.is_finite() {
+            start_pct
+        } else {
+            0.0
+        };
+        let safe_end: f32 = if end_pct.is_finite() { end_pct } else { 100.0 };
+        let lo: f32 = safe_start.clamp(0.0, 100.0 - min_span);
+        let hi: f32 = safe_end.clamp(lo + min_span, 100.0);
         self.set_zoom_start_pct(lo);
         self.set_zoom_end_pct(hi);
     }
@@ -242,17 +253,27 @@ impl EuvChartState {
     ///
     /// - `bool` - True when the zoom window changed.
     pub fn zoom_by_wheel(&mut self, wheel_delta: f32, anchor_frac: f32, min_span_pct: f32) -> bool {
-        if wheel_delta.abs() < 1e-4 {
+        if !wheel_delta.is_finite() || wheel_delta.abs() < 1e-4 {
             return false;
         }
         let cur_start: f32 = self.get_zoom_start_pct();
         let cur_end: f32 = self.get_zoom_end_pct();
         let cur_span: f32 = (cur_end - cur_start).max(1.0);
         let factor: f32 = if wheel_delta < 0.0 { 0.85 } else { 1.18 };
-        let min_span: f32 = min_span_pct.clamp(2.0, 95.0);
+        let safe_min_span: f32 = if min_span_pct.is_finite() {
+            min_span_pct
+        } else {
+            2.0
+        };
+        let min_span: f32 = safe_min_span.clamp(2.0, 95.0);
+        let safe_anchor: f32 = if anchor_frac.is_finite() {
+            anchor_frac.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
         let next_span: f32 = (cur_span * factor).clamp(min_span, 100.0);
-        let pivot: f32 = cur_start + cur_span * anchor_frac.clamp(0.0, 1.0);
-        let mut next_start: f32 = pivot - next_span * anchor_frac.clamp(0.0, 1.0);
+        let pivot: f32 = cur_start + cur_span * safe_anchor;
+        let mut next_start: f32 = pivot - next_span * safe_anchor;
         let mut next_end: f32 = next_start + next_span;
         if next_start < 0.0 {
             next_end = (next_end - next_start).min(100.0);
@@ -280,13 +301,17 @@ impl EuvChartState {
     ///
     /// - `bool` - True when the zoom window moved.
     pub fn pan_by_pct(&mut self, delta_pct: f32) -> bool {
+        if !delta_pct.is_finite() {
+            return false;
+        }
         let cur_start: f32 = self.get_zoom_start_pct();
         let cur_end: f32 = self.get_zoom_end_pct();
-        let span: f32 = cur_end - cur_start;
+        let span: f32 = (cur_end - cur_start).clamp(0.0, 100.0);
         if span >= 99.9 {
             return false;
         }
-        let next_start: f32 = (cur_start + delta_pct).clamp(0.0, 100.0 - span);
+        let max_start: f32 = (100.0 - span).max(0.0);
+        let next_start: f32 = (cur_start + delta_pct).clamp(0.0, max_start);
         let next_end: f32 = next_start + span;
         let changed: bool = (next_start - cur_start).abs() > 0.05;
         self.set_zoom_start_pct(next_start);

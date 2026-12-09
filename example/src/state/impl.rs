@@ -521,6 +521,7 @@ impl LazyWaterScene {
     /// - `Rc<RefCell<Option<GyroLiquidGameScene>>>` - Shared lazy scene handle cell.
     /// - `Rc<Cell<Option<WaterSignals>>>` - Shared lazy `/water` signals cell.
     /// - `Rc<Cell<Option<Signal<DeviceMotionSample>>>>` - Optional hardware motion signal registered by `mount_water_page`.
+    /// - `GameAudioSession` - Shared cross-platform procedural game audio session.
     ///
     /// # Returns
     ///
@@ -531,6 +532,7 @@ impl LazyWaterScene {
         scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>>,
         signals_cell: Rc<Cell<Option<WaterSignals>>>,
         motion_sig_cell: Rc<Cell<Option<Signal<DeviceMotionSample>>>>,
+        game_audio: GameAudioSession,
     ) -> Self {
         let scene: GyroLiquidGameScene = {
             let existing_opt: Option<GyroLiquidGameScene> =
@@ -576,15 +578,16 @@ impl LazyWaterScene {
             }
             let _: bool = sig.get_stats().set_if_changed(scene.stats());
         }
-        Self::create_deferred(scene_cell, signals_cell)
+        Self::create_deferred(scene_cell, signals_cell, game_audio)
     }
 
-    /// Creates a zero-allocation lazy placeholder bound to shared `scene_cell` and `signals_cell`.
+    /// Creates a zero-allocation lazy placeholder bound to shared `scene_cell`, `signals_cell`, and `game_audio`.
     ///
     /// # Arguments
     ///
     /// - `Rc<RefCell<Option<GyroLiquidGameScene>>>` - Shared cell lazily storing the active liquid scene.
     /// - `Rc<Cell<Option<WaterSignals>>>` - Shared cell storing `/water` reactive signals.
+    /// - `GameAudioSession` - Shared cross-platform procedural game audio session.
     ///
     /// # Returns
     ///
@@ -593,11 +596,19 @@ impl LazyWaterScene {
     pub(crate) fn create_deferred(
         scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>>,
         signals_cell: Rc<Cell<Option<WaterSignals>>>,
+        game_audio: GameAudioSession,
     ) -> Self {
         Self {
             scene_cell,
             signals_cell,
             stats_throttle_tick: Rc::new(Cell::new(0)),
+            game_audio,
+            audio_bus: Rc::new(RefCell::new(AudioBus::default())),
+            prev_tilt_deg: Rc::new(Cell::new(0.0)),
+            prev_pointer_down: Rc::new(Cell::new(false)),
+            prev_pointer_pos: Rc::new(Cell::new(Point::default())),
+            droplet_cooldown: Rc::new(Cell::new(0.0)),
+            slosh_cooldown: Rc::new(Cell::new(0.0)),
         }
     }
 
@@ -690,18 +701,24 @@ impl GameScene for LazyWaterScene {
         let no_mods: bool = !mods.get_ctrl() && !mods.get_meta() && !mods.get_alt();
         let allow_shortcuts: bool =
             no_mods && (EuvOverlayStack::active_count() == 0 || EuvOverlayStack::has_fullscreen());
+        let mut splash_triggered: bool = false;
+        let mut splash_strength: f32 = 0.0;
         if allow_shortcuts {
             if input.is_key_just_pressed(KeyCode::Character('q'))
                 || input.is_key_just_pressed(KeyCode::Character('Q'))
             {
                 scene.set_sensor_mode(FluidSensorMode::VirtualTilt);
                 scene.rotate_container_by(-PI * 0.5);
+                splash_triggered = true;
+                splash_strength = 0.72;
             }
             if input.is_key_just_pressed(KeyCode::Character('e'))
                 || input.is_key_just_pressed(KeyCode::Character('E'))
             {
                 scene.set_sensor_mode(FluidSensorMode::VirtualTilt);
                 scene.rotate_container_by(PI * 0.5);
+                splash_triggered = true;
+                splash_strength = 0.72;
             }
             if (input.is_key_just_pressed(KeyCode::Character('f'))
                 || input.is_key_just_pressed(KeyCode::Character('F')))
@@ -713,10 +730,68 @@ impl GameScene for LazyWaterScene {
             }
             if input.is_key_just_pressed(KeyCode::Space) {
                 scene.apply_shake_impulse(0.0, 14.0);
+                splash_triggered = true;
+                splash_strength = 0.92;
             }
         }
         scene.fixed_update(dt, input);
-        self.sync_water_stats_throttled(scene.stats());
+        let live_stats: GyroLiquidStats = scene.stats();
+        let safe_dt: f32 = dt.clamp(0.004, 0.05);
+        let drop_cd: f32 = (self.get_droplet_cooldown().get() - safe_dt).max(0.0);
+        let slosh_cd: f32 = (self.get_slosh_cooldown().get() - safe_dt).max(0.0);
+        self.get_droplet_cooldown().set(drop_cd);
+        self.get_slosh_cooldown().set(slosh_cd);
+        let ptr_down: bool = input.get_buttons_down().get_mask() != 0;
+        let ptr_pos: Point = input.get_pointer_position();
+        let prev_down: bool = self.get_prev_pointer_down().replace(ptr_down);
+        let prev_pos: Point = self.get_prev_pointer_pos().replace(ptr_pos);
+        let cur_tilt: f32 = live_stats.get_tilt_angle_deg();
+        let prev_tilt: f32 = self.get_prev_tilt_deg().replace(cur_tilt);
+        let tilt_rate: f32 = ((cur_tilt - prev_tilt).abs() / safe_dt).clamp(0.0, 240.0);
+        let kinetic_norm: f32 = (live_stats.get_kinetic_energy_mj() / 18.0).clamp(0.0, 1.0);
+        let mut stir_speed: f32 = 0.0;
+        if ptr_down && !prev_down {
+            splash_triggered = true;
+            splash_strength = splash_strength.max(0.65);
+        } else if ptr_down {
+            let dx: f32 = ptr_pos.get_x() - prev_pos.get_x();
+            let dy: f32 = ptr_pos.get_y() - prev_pos.get_y();
+            stir_speed = (dx.hypot(dy) / safe_dt).clamp(0.0, 1_200.0);
+        }
+        if let Ok(mut bus) = self.get_audio_bus().try_borrow_mut() {
+            if splash_triggered {
+                bus.play(
+                    SoundCue::WaterSplash,
+                    splash_strength,
+                    0.0,
+                    0.95 + kinetic_norm * 0.2,
+                );
+            }
+            if stir_speed > 95.0 && drop_cd <= 0.0 {
+                let pitch: f32 = (0.85 + (stir_speed / 900.0) * 0.55).clamp(0.8, 1.5);
+                let vol: f32 = (0.28 + (stir_speed / 900.0) * 0.35).clamp(0.25, 0.65);
+                bus.play(SoundCue::WaterDroplet, vol, 0.0, pitch);
+                self.get_droplet_cooldown().set(0.11);
+            }
+            if tilt_rate > 38.0 && slosh_cd <= 0.0 {
+                let slosh_vol: f32 = (0.35 + (tilt_rate / 180.0) * 0.45).clamp(0.35, 0.80);
+                bus.play(
+                    SoundCue::WaterSlosh,
+                    slosh_vol,
+                    0.0,
+                    0.9 + kinetic_norm * 0.25,
+                );
+                self.get_slosh_cooldown().set(0.32);
+            }
+            let _: usize = self.get_game_audio().ingest_bus(&mut bus);
+        }
+        let slosh_bed: f32 =
+            ((tilt_rate / 120.0) * 0.55 + kinetic_norm * 0.45 + (stir_speed / 800.0) * 0.35)
+                .clamp(0.0, 1.0);
+        self.get_game_audio()
+            .set_continuous_bed(ContinuousAudioBed::water(0.36, slosh_bed));
+        let _: usize = self.get_game_audio().pump_frame(safe_dt);
+        self.sync_water_stats_throttled(live_stats);
     }
 
     /// Renders the optical liquid frame into `ctx`.
@@ -792,6 +867,10 @@ impl ShowcaseState {
     #[must_use]
     pub fn new_with_hub(hub: DynamicUpdateHub, bg_workers: bool) -> Self {
         let (state_scope, _): (Scope, ()) = Scope::run(|_: Scope| {});
+        let game_audio: GameAudioSession = GameAudioSession::new();
+        let game_audio_2d: GameAudioSession = game_audio.clone();
+        let game_audio_3d: GameAudioSession = game_audio.clone();
+        let game_audio_water: GameAudioSession = game_audio.clone();
         let game_fullscreen_open_cell: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
         let fs_cell_2d: Rc<Cell<Option<Signal<bool>>>> = Rc::clone(&game_fullscreen_open_cell);
         let deferred_game2d: DeferredGameScene<DemoPhysicsScene, ()> = DeferredGameScene::new(
@@ -800,6 +879,7 @@ impl ShowcaseState {
             move |(): ()| -> DemoPhysicsScene {
                 let mut arena: DemoPhysicsScene = DemoPhysicsScene::create_arena();
                 arena.set_fullscreen_open_cell(fs_cell_2d);
+                arena.set_game_audio(game_audio_2d);
                 arena
             },
         );
@@ -819,6 +899,7 @@ impl ShowcaseState {
                         signals_3d_install,
                         state_scope,
                         bundle,
+                        game_audio_3d,
                     )
                 },
             )
@@ -860,6 +941,7 @@ impl ShowcaseState {
                         water_cell_install,
                         water_sigs_install,
                         water_motion_install,
+                        game_audio_water,
                     )
                 },
             );
@@ -976,6 +1058,8 @@ impl ShowcaseState {
             game3d_host,
             water_host,
             blender_host,
+            game_audio,
+            game_audio_muted: Signal::new(false),
             blender_runtime_cell,
             blender_handles,
             blender_obj_metrics_sig,
@@ -4803,6 +4887,7 @@ impl ShowcaseState {
         let water_running: bool = !self.get_water_host().is_paused();
         self.get_bg_snap_water_running().set(water_running);
         self.get_water_host().freeze();
+        self.get_game_audio().silence_and_pause();
         let blender_running: bool = !self.get_blender_host().is_paused();
         self.get_bg_snap_blender_running().set(blender_running);
         self.get_blender_host().freeze();
@@ -4902,6 +4987,12 @@ impl ShowcaseState {
         }
         if self.get_bg_snap_water_running().replace(false) && active_route == ROUTE_WATER {
             self.get_water_host().resume_clean();
+        }
+        if active_route == ROUTE_GAME
+            || active_route == ROUTE_GAME_3D
+            || active_route == ROUTE_WATER
+        {
+            self.get_game_audio().resume();
         }
         if self.get_bg_snap_blender_running().replace(false) && active_route == ROUTE_BLENDER {
             self.get_blender_host().resume_clean();
@@ -5018,6 +5109,8 @@ impl DemoPhysicsScene {
             tilemap: TileMap::empty(0, 0, 48.0),
             actions: ActionMap::default(),
             audio: AudioBus::default(),
+            game_audio: GameAudioSession::new(),
+            combo_streak: 0,
             player_id: EntityId::default(),
             fire_cooldown: 0.0,
             dash_cooldown: 0.0,
@@ -5052,17 +5145,21 @@ impl DemoPhysicsScene {
             return;
         }
         let fs_cell: Rc<Cell<Option<Signal<bool>>>> = self.get_fullscreen_open_cell().clone();
+        let audio_session: GameAudioSession = self.get_game_audio().clone();
         let mut hydrated: Self = Self::create_arena();
         hydrated.set_fullscreen_open_cell(fs_cell);
+        hydrated.set_game_audio(audio_session);
         *self = hydrated;
     }
 
     /// Resets the 2D physics arena back to wave 1, score 0, centered player ship, and unpaused state while preserving fullscreen portal wiring.
     pub fn reset_arena(&mut self) {
         let fs_cell: Rc<Cell<Option<Signal<bool>>>> = self.get_fullscreen_open_cell().clone();
+        let audio_session: GameAudioSession = self.get_game_audio().clone();
         let vp_size: Size = self.get_viewport_size();
         let mut fresh: Self = Self::create_arena();
         fresh.set_fullscreen_open_cell(fs_cell);
+        fresh.set_game_audio(audio_session);
         fresh.set_viewport_size(vp_size);
         *self = fresh;
     }
@@ -5202,6 +5299,8 @@ impl DemoPhysicsScene {
             tilemap,
             actions: ActionMap::default(),
             audio: AudioBus::default(),
+            game_audio: GameAudioSession::new(),
+            combo_streak: 0,
             player_id,
             fire_cooldown: 0.0,
             dash_cooldown: 0.0,
@@ -5829,15 +5928,27 @@ impl GameScene for DemoPhysicsScene {
             {
                 let next_paused: bool = !self.get_paused();
                 self.set_paused(next_paused);
+                self.get_mut_audio().play(SoundCue::UiClick, 0.55, 0.0, 1.0);
+                if next_paused {
+                    self.get_game_audio().silence_and_pause();
+                } else {
+                    self.get_game_audio().resume();
+                }
             }
             if input.is_key_just_pressed(KeyCode::Character('r'))
                 || input.is_key_just_pressed(KeyCode::Character('R'))
             {
                 self.reset_arena();
+                self.get_mut_audio()
+                    .play(SoundCue::UiClick, 0.65, 0.0, 1.15);
+                let audio_reset: GameAudioSession = self.get_game_audio().clone();
+                let _: usize = audio_reset.ingest_bus(self.get_mut_audio());
                 return;
             }
         }
         if self.get_paused() {
+            self.get_game_audio()
+                .set_continuous_bed(ContinuousAudioBed::silent());
             return;
         }
         let move_vec: Point = self.get_actions().movement_vector(input);
@@ -5947,9 +6058,15 @@ impl GameScene for DemoPhysicsScene {
                     }
                     (Some(EntityTag::Projectile), Some(EntityTag::Obstacle)) => {
                         to_despawn_scratch.push((ui_event.get_entity_a(), Point::default(), false));
+                        audio.play(SoundCue::Bounce, 0.35, 0.0, 1.35);
                     }
                     (Some(EntityTag::Obstacle), Some(EntityTag::Projectile)) => {
                         to_despawn_scratch.push((ui_event.get_entity_b(), Point::default(), false));
+                        audio.play(SoundCue::Bounce, 0.35, 0.0, 1.35);
+                    }
+                    (Some(EntityTag::Player), Some(EntityTag::Pickup))
+                    | (Some(EntityTag::Pickup), Some(EntityTag::Player)) => {
+                        audio.play(SoundCue::Pickup, 0.72, 0.0, 1.05);
                     }
                     (Some(EntityTag::Player), Some(EntityTag::Enemy))
                     | (Some(EntityTag::Enemy), Some(EntityTag::Player)) => {
@@ -5968,12 +6085,14 @@ impl GameScene for DemoPhysicsScene {
                 camera,
                 particles,
                 audio,
+                combo_streak,
                 shockwaves,
                 ..
             } = self;
             for &(eid, pos, is_enemy) in to_despawn_scratch.iter() {
                 if world.despawn(eid) && is_enemy {
                     *score = score.saturating_add(100);
+                    *combo_streak = combo_streak.saturating_add(1).min(12);
                     camera.add_trauma(0.32);
                     let mut exp: ParticleEmitterConfig = ParticleEmitterConfig::default();
                     exp.set_min_speed(70.0)
@@ -5988,7 +6107,9 @@ impl GameScene for DemoPhysicsScene {
                             break;
                         }
                     }
-                    audio.play(SoundCue::Explosion, 0.9, 0.0, 0.95);
+                    audio.play(SoundCue::Explosion, 0.85, 0.0, 0.95);
+                    let combo_pitch: f32 = (1.0 + (*combo_streak as f32) * 0.07).clamp(1.0, 1.85);
+                    audio.play(SoundCue::ComboChime, 0.55, 0.0, combo_pitch);
                 }
             }
             to_despawn_scratch.clear();
@@ -6002,11 +6123,18 @@ impl GameScene for DemoPhysicsScene {
         if self.get_world().count_by_tag(EntityTag::Enemy) < 3 {
             let next_wave: u32 = self.get_wave().saturating_add(1);
             self.set_wave(next_wave);
+            self.set_combo_streak(0);
+            self.get_mut_audio()
+                .play(SoundCue::WaveClear, 0.78, 0.0, 1.0);
             self.spawn_enemy_wave(6);
         }
         let _: usize = self.get_mut_world().tick_lifetimes(dt);
         let _: usize = self.get_mut_particles().update(dt);
-        self.get_mut_audio().clear_queue();
+        self.get_game_audio()
+            .set_continuous_bed(ContinuousAudioBed::silent());
+        let session_2d: GameAudioSession = self.get_game_audio().clone();
+        let _: usize = session_2d.ingest_bus(self.get_mut_audio());
+        let _: usize = session_2d.pump_frame(dt);
         if let Some(player) = self.get_world().get_entity(player_id) {
             let point_coords: Point = player.get_transform().get_position();
             let box_size: Size = self.get_viewport_size();
@@ -6259,6 +6387,7 @@ impl DemoOpenWorld3DScene {
     /// - `Rc<Cell<Option<Engine3dSignals>>>` - Shared lazy `/game3d` control signal cell.
     /// - `Scope` - Root ownership scope retaining lazily materialized `/game3d` signals across route evictions.
     /// - `OpenWorldCityBundle3D` - Pre-built Vice Boulevard open-world city bundle.
+    /// - `GameAudioSession` - Shared cross-platform procedural game audio session.
     ///
     /// # Returns
     ///
@@ -6268,6 +6397,7 @@ impl DemoOpenWorld3DScene {
         signals_cell: Rc<Cell<Option<Engine3dSignals>>>,
         state_scope: Scope,
         bundle: OpenWorldCityBundle3D,
+        game_audio: GameAudioSession,
     ) -> Self {
         let mut scene: Self = Self {
             world: World3D::default(),
@@ -6303,6 +6433,16 @@ impl DemoOpenWorld3DScene {
             gpu_mesh_lib_len: 0,
             last_hud_speed_kmh: 0,
             last_hud_drive_state: 0,
+            game_audio,
+            audio_bus: AudioBus::default(),
+            prev_gear: 1,
+            prev_boost_active: false,
+            prev_backfire_active: false,
+            prev_speed_mps: 0.0,
+            prev_camera_shake: 0.0,
+            checkpoint_dist_m: 0.0,
+            brake_sfx_cooldown: 0.0,
+            collision_sfx_cooldown: 0.0,
         };
         scene.install_world_bundle(bundle);
         scene
@@ -6430,6 +6570,7 @@ impl DemoOpenWorld3DScene {
             Rc::new(Cell::new(Some(group))),
             state_scope,
             Self::build_city_bundle(),
+            GameAudioSession::new(),
         )
     }
 }
@@ -6622,7 +6763,19 @@ impl GameScene for DemoOpenWorld3DScene {
             effective_input.set_virtual_drift(true);
         }
         let is_paused: bool = self.get_paused();
-        let (speed_kmh, boost_pct, drive_state): (u16, u8, u8) = {
+        let (
+            speed_kmh,
+            boost_pct,
+            drive_state,
+            speed_mps,
+            active_gear,
+            boost_active,
+            boost_spool,
+            backfire_active,
+            drift_slip,
+            cam_shake,
+            on_water,
+        ): (u16, u8, u8, f32, u8, bool, f32, bool, f32, f32, bool) = {
             let Self { world, actions, .. } = self;
             if !is_paused {
                 world.step_simulation(dt, &effective_input, actions);
@@ -6634,13 +6787,142 @@ impl GameScene for DemoOpenWorld3DScene {
             let pct: u8 = (world.player_boost_charge() * 100.0)
                 .round()
                 .clamp(0.0, 100.0) as u8;
-            let reverse_active: bool = world.player_forward_speed_mps() < -0.5;
-            let state_bits: u8 = u8::from(world.player_boost_active())
-                | (u8::from(world.player_drift_active()) << 1)
+            let fwd_mps: f32 = world.player_forward_speed_mps();
+            let reverse_active: bool = fwd_mps < -0.5;
+            let is_boost: bool = world.player_boost_active();
+            let is_drift: bool = world.player_drift_active();
+            let state_bits: u8 = u8::from(is_boost)
+                | (u8::from(is_drift) << 1)
                 | (u8::from(reverse_active) << 2)
                 | (u8::from(is_paused) << 3);
-            (kmh, pct, state_bits)
+            let slip_norm: f32 = if is_drift {
+                (world.player_drift_slip_angle_rad().abs() / 0.55)
+                    .max(0.35)
+                    .clamp(0.0, 1.0)
+            } else {
+                (world.player_drift_slip_angle_rad().abs() / 0.75).clamp(0.0, 1.0)
+            };
+            (
+                kmh,
+                pct,
+                state_bits,
+                world.player_speed_mps(),
+                world.player_active_gear(),
+                is_boost,
+                world.player_boost_spool(),
+                world.player_backfire_active(),
+                slip_norm,
+                world.player_camera_shake(),
+                world.player_on_water(),
+            )
         };
+        if is_paused {
+            self.get_game_audio().silence_and_pause();
+        } else {
+            let safe_dt: f32 = dt.clamp(0.004, 0.05);
+            let brake_cd: f32 = (self.get_brake_sfx_cooldown() - safe_dt).max(0.0);
+            let coll_cd: f32 = (self.get_collision_sfx_cooldown() - safe_dt).max(0.0);
+            self.set_brake_sfx_cooldown(brake_cd);
+            self.set_collision_sfx_cooldown(coll_cd);
+            let prev_gear: u8 = self.get_prev_gear();
+            let prev_boost: bool = self.get_prev_boost_active();
+            let prev_backfire: bool = self.get_prev_backfire_active();
+            let prev_speed: f32 = self.get_prev_speed_mps();
+            let prev_shake: f32 = self.get_prev_camera_shake();
+            let decel_mps2: f32 = (prev_speed - speed_mps) / safe_dt;
+            let throttle_norm: f32 = if effective_input.is_key_down(KeyCode::Character('w'))
+                || effective_input.is_key_down(KeyCode::Character('W'))
+                || effective_input.is_key_down(KeyCode::ArrowUp)
+                || boost_active
+            {
+                1.0
+            } else if speed_mps > 2.0 {
+                0.32
+            } else {
+                0.08
+            };
+            let gear_top_kmh: f32 = match active_gear {
+                1 => 62.0,
+                2 => 108.0,
+                3 => 155.0,
+                4 => 205.0,
+                5 => 255.0,
+                _ => 320.0,
+            };
+            let gear_floor_kmh: f32 = match active_gear {
+                1 => 0.0,
+                2 => 42.0,
+                3 => 82.0,
+                4 => 126.0,
+                5 => 172.0,
+                _ => 218.0,
+            };
+            let gear_span: f32 = (gear_top_kmh - gear_floor_kmh).max(20.0);
+            let rpm_norm: f32 = (0.14
+                + ((speed_kmh as f32 - gear_floor_kmh) / gear_span).clamp(0.0, 1.0) * 0.80
+                + if boost_active { 0.08 } else { 0.0 })
+            .clamp(0.08, 1.0);
+            let cylinders: u8 = if vehicle_idx == 1 { 8 } else { 12 };
+            let wind_norm: f32 = ((speed_kmh as f32 - 35.0) / 230.0).clamp(0.0, 1.0);
+            let water_slosh_norm: f32 = if on_water {
+                (speed_mps / 30.0).clamp(0.2, 1.0)
+            } else {
+                0.0
+            };
+            let next_dist: f32 = self.get_checkpoint_dist_m() + speed_mps.abs() * safe_dt;
+            if next_dist >= 240.0 {
+                self.set_checkpoint_dist_m(next_dist - 240.0);
+                self.get_mut_audio_bus()
+                    .play(SoundCue::Checkpoint, 0.62, 0.0, 1.0);
+            } else {
+                self.set_checkpoint_dist_m(next_dist);
+            }
+            if active_gear != prev_gear && speed_kmh > 12 {
+                let shift_pitch: f32 = if active_gear > prev_gear { 1.12 } else { 0.86 };
+                self.get_mut_audio_bus()
+                    .play(SoundCue::GearShift, 0.68, 0.0, shift_pitch);
+            }
+            if boost_active && !prev_boost {
+                self.get_mut_audio_bus()
+                    .play(SoundCue::TurboBoost, 0.78, 0.0, 1.0);
+            }
+            if backfire_active && !prev_backfire {
+                self.get_mut_audio_bus()
+                    .play(SoundCue::ExhaustBackfire, 0.74, 0.0, 1.0);
+            }
+            if decel_mps2 > 14.0 && speed_kmh > 30 && brake_cd <= 0.0 {
+                self.get_mut_audio_bus()
+                    .play(SoundCue::BrakeScreech, 0.54, 0.0, 1.0);
+                self.set_brake_sfx_cooldown(0.55);
+            }
+            if cam_shake > prev_shake + 0.14 && cam_shake > 0.22 && coll_cd <= 0.0 {
+                let impact_vol: f32 = (0.45 + cam_shake * 0.55).clamp(0.45, 0.95);
+                self.get_mut_audio_bus()
+                    .play(SoundCue::CarCollision, impact_vol, 0.0, 0.95);
+                self.set_collision_sfx_cooldown(0.28);
+            }
+            if cam_cut || vehicle_changed {
+                self.get_mut_audio_bus()
+                    .play(SoundCue::UiClick, 0.45, 0.0, 1.05);
+            }
+            self.set_prev_gear(active_gear);
+            self.set_prev_boost_active(boost_active);
+            self.set_prev_backfire_active(backfire_active);
+            self.set_prev_speed_mps(speed_mps);
+            self.set_prev_camera_shake(cam_shake);
+            let audio_session: GameAudioSession = self.get_game_audio().clone();
+            audio_session.set_continuous_bed(ContinuousAudioBed::racing(
+                rpm_norm,
+                throttle_norm,
+                boost_spool,
+                cylinders,
+                if speed_kmh > 15 { drift_slip } else { 0.0 },
+                wind_norm,
+                water_slosh_norm,
+            ));
+            let _: usize = audio_session.ingest_bus(self.get_mut_audio_bus());
+            let _: usize = audio_session.pump_frame(safe_dt);
+        }
         let _: bool = signals.get_engine3d_speed_kmh().set_if_changed(speed_kmh);
         let _: bool = signals.get_engine3d_boost_pct().set_if_changed(boost_pct);
         let _: bool = signals

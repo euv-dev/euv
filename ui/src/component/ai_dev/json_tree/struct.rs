@@ -29,6 +29,7 @@ pub struct JsonFlatRow {
 }
 
 /// Zero-dependency interactive collapsible JSON tree inspector with type color badges, item counts, search filter, and click-to-copy JSONPath/value.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvJsonTree {
     /// Raw JSON source text.

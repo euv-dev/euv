@@ -11,6 +11,7 @@ pub struct EuvChartPoint {
 }
 
 /// Pure-Rust vector chart widget (`ui.shadcn.com/docs/components/chart`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvChart {
     /// Chart title heading.
@@ -26,6 +27,7 @@ pub struct EuvChart {
 }
 
 /// Searchable dropdown combobox (`ui.shadcn.com/docs/components/combobox`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvCombobox {
     /// Optional placeholder shown when search input is empty.
@@ -51,6 +53,7 @@ pub struct EuvCombobox {
 }
 
 /// Production sortable, filterable, selectable data table (`ui.shadcn.com/docs/components/data-table`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvDataTable {
     /// Column header titles.
@@ -78,6 +81,7 @@ pub struct EuvDataTable {
 }
 
 /// Trigger button + popover calendar date picker (`ui.shadcn.com/docs/components/date-picker`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvDatePicker {
     /// Month and year display label (e.g. `"November 2026"`).
@@ -94,6 +98,7 @@ pub struct EuvDatePicker {
 }
 
 /// Input with leading/trailing visual addons (`ui.shadcn.com/docs/components/input-group`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvInputGroup {
     /// Optional leading prefix addon text (e.g. `"https://"`).
@@ -117,6 +122,7 @@ pub struct EuvInputGroup {
 }
 
 /// Rich list item row (`ui.shadcn.com/docs/components/item`).
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvItem {
     /// Optional leading short tag or avatar monogram.
@@ -145,6 +151,7 @@ pub struct EuvItem {
 }
 
 /// Compact native-styled inline selector (`ui.shadcn.com/docs/components/native-select`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvNativeSelect {
     /// Ordered selectable option labels.
@@ -158,6 +165,7 @@ pub struct EuvNativeSelect {
 }
 
 /// Top-level horizontal navigation menu (`ui.shadcn.com/docs/components/navigation-menu`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvNavigationMenu {
     /// Ordered menu items `(label, detail_summary)`.
@@ -171,6 +179,7 @@ pub struct EuvNavigationMenu {
 }
 
 /// Draggable two-pane resizable split panel group (`ui.shadcn.com/docs/components/resizable`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvResizable {
     /// Left panel node handle.
@@ -188,6 +197,7 @@ pub struct EuvResizable {
 }
 
 /// Hairline separator with optional centered caption (`ui.shadcn.com/docs/components/separator`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvSeparator {
     /// Optional inline label centered across the separator line.
@@ -198,6 +208,7 @@ pub struct EuvSeparator {
 }
 
 /// Stacking rich Sonner toast deck with dismiss action (`ui.shadcn.com/docs/components/sonner`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvSonner {
     /// Reactive stack of `(title, description)` toast entries.
@@ -209,6 +220,7 @@ pub struct EuvSonner {
 }
 
 /// Direction-aware container switching horizontal alignment cleanly between LTR and RTL (`ui.shadcn.com/docs/components/direction`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvDirection {
     /// Active text direction mode.
@@ -242,6 +254,7 @@ pub struct EuvTraceSpan {
 }
 
 /// Waterfall execution trace timeline (`ui.shadcn.com/docs/components/trace`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvTrace {
     /// Trace header title.
@@ -254,6 +267,7 @@ pub struct EuvTrace {
 }
 
 /// File or media attachment chip with size badge and optional remove callback (`ui.shadcn.com/docs/components/attachment`).
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvAttachment {
     /// Attachment file name.
@@ -269,6 +283,7 @@ pub struct EuvAttachment {
 }
 
 /// Chat or assistant message bubble (`ui.shadcn.com/docs/components/bubble` / `message`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvBubble {
     /// Sender display name.
@@ -290,6 +305,7 @@ pub struct EuvBubble {
 }
 
 /// Interactive status or annotation marker badge (`ui.shadcn.com/docs/components/marker`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvMarker {
     /// Short marker index or code (e.g. `"01"`).
@@ -305,6 +321,7 @@ pub struct EuvMarker {
 }
 
 /// Interactive single-choice questionnaire card (`ui.shadcn.com/docs/components/questionnaire`).
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvQuestionnaire {
     /// Question prompt title.
@@ -320,6 +337,7 @@ pub struct EuvQuestionnaire {
 }
 
 /// Cross-platform context action menu (`ui.shadcn.com/docs/components/context-menu`) activated via click, secondary pointer button, or touch long-press.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvContextMenu {
     /// Trigger surface label displayed in the interactive target zone.

@@ -833,6 +833,7 @@ pub fn flush_effects() {
     if matches!(step, FlushStep::Done) {
         return;
     }
+    let mut flush_guard: FlushGuard = FlushGuard::new();
     let mut reusable_batch: Vec<(u32, EffectId)> = Vec::new();
     let mut iterations: usize = 0;
     loop {
@@ -864,6 +865,7 @@ pub fn flush_effects() {
                 },
                 (),
             );
+            flush_guard.disarm();
             break;
         }
         let passed_batch: Vec<(u32, EffectId)> = take(&mut reusable_batch);
@@ -874,6 +876,7 @@ pub fn flush_effects() {
             FlushStep::Done,
         );
     }
+    flush_guard.disarm();
 }
 
 /// Coalesces multiple signal writes inside `operation` into a single reactive flush pass.
@@ -889,22 +892,9 @@ pub fn batch<CallbackFn, ReturnValue>(operation: CallbackFn) -> ReturnValue
 where
     CallbackFn: FnOnce() -> ReturnValue,
 {
-    with_runtime(
-        |runtime_ref: &mut ReactiveRuntime| {
-            let next_depth: u32 = runtime_ref.get_batch_depth().saturating_add(1);
-            runtime_ref.set_batch_depth(next_depth);
-        },
-        (),
-    );
+    let mut batch_guard: BatchGuard = BatchGuard::enter();
     let result: ReturnValue = operation();
-    let should_flush: bool = with_runtime(
-        |render_target: &mut ReactiveRuntime| {
-            let next_depth: u32 = render_target.get_batch_depth().saturating_sub(1);
-            render_target.set_batch_depth(next_depth);
-            next_depth == 0
-        },
-        false,
-    );
+    let should_flush: bool = batch_guard.finish();
     if should_flush {
         flush_effects();
     }

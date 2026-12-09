@@ -142,6 +142,8 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             TextColor(live.get_palette().get_muted_foreground())
         }
     };
+    let audio_bar: NodeId =
+        mount_game_audio_controls_row(state, viewport, ROUTE_GAME_3D, GAME3D_CONTROLS_HINT, tokens);
     let mut sync_host_id: NodeId = NodeId::default();
     let column_style: Style = style! {
         Width(Length::Percent(100.0))
@@ -160,10 +162,7 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     bind_style: telemetry_style
                     { telemetry_text }
                 }
-                text {
-                    bind_style: hint_style
-                    { GAME3D_CONTROLS_HINT }
-                }
+                { audio_bar }
                 text {
                     bind_style: hint_style
                     { status_text }

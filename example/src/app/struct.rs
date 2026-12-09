@@ -171,3 +171,13 @@ pub struct HostCanvasRuntime {
     #[get(type(copy))]
     pub(crate) crown_remainder: f32,
 }
+
+/// Bounded non-reentrant FIFO queue buffering browser DOM events fired while `WEB_SHOWCASE_RUNTIME` is borrowed.
+#[derive(Clone, Data, Debug, Default, PartialEq)]
+pub struct WebDeferredEventQueue {
+    /// Ordered buffered browser events awaiting non-reentrant drain at the next frame boundary.
+    pub(crate) events: VecDeque<WebDeferredEvent>,
+    /// Count of oldest events evicted when the queue exceeded its safety capacity cap.
+    #[get(type(copy))]
+    pub(crate) dropped_overflow: u64,
+}

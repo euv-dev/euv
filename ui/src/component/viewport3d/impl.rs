@@ -847,16 +847,14 @@ impl EuvViewport3D {
     }
 }
 
-/// Declarative `#[component]` rendering implementation for `EuvViewport3D`.
-#[component]
-/// Inherent implementation of [`EuvViewport3D`].
+/// Component rendering implementation for [`EuvViewport3D`].
 impl EuvViewport3D {
     /// Renders `EuvViewport3D` with native hardware `DirectGpuScenePass::PbrScene` (automatic CPU fallback), raycast picking, direct pointer/keyboard controls, edge-to-edge fullscreen portal, and optional Studio inspector rail.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root 3D viewport node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         bind_fullscreen_context(&ctx);
         let base_tokens: ThemeTokens = self.get_tokens();

@@ -1645,7 +1645,39 @@ impl SceneTree {
         self.get_live_count()
     }
 
-    /// Appends `child` to `parent` in O(1) via intrusive sibling links and marks layout and paint dirty upward.
+    /// Returns `true` when `candidate_ancestor` equals `node` or appears along `node`'s ancestor chain.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Retained scene tree.
+    /// - `NodeId` - Candidate ancestor node handle.
+    /// - `NodeId` - Descendant node handle to walk upward from.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when attaching `candidate_ancestor` under `node` would form a cycle.
+    #[must_use]
+    pub fn is_ancestor_of(&self, candidate_ancestor: NodeId, node: NodeId) -> bool {
+        if candidate_ancestor == node {
+            return true;
+        }
+        let max_steps: usize = self.get_nodes().len();
+        let mut cursor: Option<NodeId> = Some(node);
+        let mut steps: usize = 0;
+        while let Some(current) = cursor {
+            if steps > max_steps {
+                return true;
+            }
+            if current == candidate_ancestor {
+                return true;
+            }
+            cursor = self.get_node(current).and_then(SceneNode::parent_id);
+            steps += 1;
+        }
+        false
+    }
+
+    /// Appends `child` to `parent` in O(1) via intrusive sibling links and marks layout and paint dirty upward, rejecting cyclic attachments.
     ///
     /// # Arguments
     ///
@@ -1653,7 +1685,11 @@ impl SceneTree {
     /// - `NodeId` - Parent container node.
     /// - `NodeId` - Child node to attach.
     pub fn append_child(&mut self, parent: NodeId, child: NodeId) {
-        if parent == child || self.get_node(parent).is_none() || self.get_node(child).is_none() {
+        if parent == child
+            || self.get_node(parent).is_none()
+            || self.get_node(child).is_none()
+            || self.is_ancestor_of(child, parent)
+        {
             return;
         }
         let parent_idx: usize = parent.as_usize();
@@ -1686,7 +1722,10 @@ impl SceneTree {
         let parent_idx: usize = parent.as_usize();
         let mut attached_any: bool = false;
         for child in children.iter().copied() {
-            if child == parent || self.get_node(child).is_none() {
+            if child == parent
+                || self.get_node(child).is_none()
+                || self.is_ancestor_of(child, parent)
+            {
                 continue;
             }
             let child_idx: usize = child.as_usize();
@@ -1741,7 +1780,10 @@ impl SceneTree {
             }
         }
         for child in new_children.into_iter() {
-            if child == parent || self.get_node(child).is_none() {
+            if child == parent
+                || self.get_node(child).is_none()
+                || self.is_ancestor_of(child, parent)
+            {
                 continue;
             }
             let child_idx: usize = child.as_usize();
@@ -5456,6 +5498,13 @@ impl SceneTree {
         let NodeKind::Text(content) = best_node.get_kind() else {
             return None;
         };
+        if !pos.get_x().is_finite()
+            || !pos.get_y().is_finite()
+            || !best_rect.get_y().is_finite()
+            || !best_rect.get_height().is_finite()
+        {
+            return None;
+        }
         let min_y: f32 = best_rect.get_y() + 0.5;
         let max_y: f32 = (best_rect.bottom() - 0.5).max(min_y);
         let clamped_y: f32 = pos.get_y().clamp(min_y, max_y);
@@ -6443,7 +6492,11 @@ impl Context {
     #[must_use]
     pub fn storage_handle(&self) -> PlatformStorageHandle {
         let Self { shared, .. } = self;
-        shared.storage.borrow().clone()
+        shared
+            .storage
+            .try_borrow()
+            .map(|guard: Ref<'_, PlatformStorageHandle>| guard.clone())
+            .unwrap_or_default()
     }
 
     /// Replaces the active cross-platform persistent key-value storage handle bound to this context.
@@ -6454,7 +6507,9 @@ impl Context {
     /// - `PlatformStorageHandle` - Storage handle provided by the platform backend or test harness.
     pub fn set_storage(&self, storage: PlatformStorageHandle) {
         let Self { shared, .. } = self;
-        *shared.storage.borrow_mut() = storage;
+        if let Ok(mut guard) = shared.storage.try_borrow_mut() {
+            *guard = storage;
+        }
     }
 
     /// Reads a UTF-8 value persisted under `key` from cross-platform local storage.
@@ -7566,8 +7621,10 @@ impl Drop for ContextGuard {
     fn drop(&mut self) {
         let Self { previous } = self;
         let restored: Option<Context> = previous.take();
-        ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| {
-            *slot.borrow_mut() = restored;
+        let _: Result<(), _> = ACTIVE_CONTEXT.try_with(|slot: &RefCell<Option<Context>>| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                *guard = restored;
+            }
         });
     }
 }

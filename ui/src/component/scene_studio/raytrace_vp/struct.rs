@@ -34,6 +34,7 @@ pub(crate) struct RaytraceViewportRuntime {
 }
 
 /// Interactive progressive ray-tracing viewport powered by `euv-core`'s `RaytraceSession` and `RaytraceSceneBuilder` with orbit camera, keyboard presets (`1/2/3`, `M`, `D`, `R`, `F`/`Esc`), and single-button fullscreen framing via `EuvGameViewportFrame`.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvRaytraceViewport {
     /// Initial built-in scene preset (`CornellBox`, `GlassGallery`, or `LitOutdoor`).

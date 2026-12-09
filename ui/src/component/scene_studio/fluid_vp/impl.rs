@@ -591,9 +591,7 @@ impl EuvFluidViewport {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvFluidViewport`.
-#[component]
-/// Inherent implementation of [`EuvFluidViewport`].
+/// Component rendering implementation for [`EuvFluidViewport`].
 impl EuvFluidViewport {
     /// Renders `EuvFluidViewport` wrapped in `EuvGameViewportFrame` with pointer splash/stir and keyboard controls (`1/2/3`, `Space`, `R`, `F`/`Esc`).
     ///
@@ -604,7 +602,7 @@ impl EuvFluidViewport {
     /// # Returns
     ///
     /// - `NodeId` - Mounted viewport frame root handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();

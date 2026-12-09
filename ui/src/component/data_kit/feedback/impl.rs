@@ -93,9 +93,7 @@ impl EuvDescriptions {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvDescriptions`.
-#[component]
-/// Inherent implementation of [`EuvDescriptions`].
+/// Component rendering implementation for [`EuvDescriptions`].
 impl EuvDescriptions {
     /// Renders `EuvDescriptions` into the ambient framework-managed `Context`.
     ///
@@ -106,7 +104,7 @@ impl EuvDescriptions {
     /// # Returns
     ///
     /// - `NodeId` - Mounted descriptions root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
@@ -410,9 +408,7 @@ impl EuvResult {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvResult`.
-#[component]
-/// Inherent implementation of [`EuvResult`].
+/// Component rendering implementation for [`EuvResult`].
 impl EuvResult {
     /// Renders `EuvResult` into the ambient framework-managed `Context`.
     ///
@@ -423,7 +419,7 @@ impl EuvResult {
     /// # Returns
     ///
     /// - `NodeId` - Mounted result panel root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let status: EuvResultStatus = self.get_status();
@@ -552,9 +548,7 @@ impl EuvEmptyState {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvEmptyState`.
-#[component]
-/// Inherent implementation of [`EuvEmptyState`].
+/// Component rendering implementation for [`EuvEmptyState`].
 impl EuvEmptyState {
     /// Renders `EuvEmptyState` into the ambient framework-managed `Context`.
     ///
@@ -565,7 +559,7 @@ impl EuvEmptyState {
     /// # Returns
     ///
     /// - `NodeId` - Mounted empty-state card root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let icon_opt: Option<EuvIconName> = self.get_icon();
@@ -731,9 +725,7 @@ impl EuvTour {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvTour`.
-#[component]
-/// Inherent implementation of [`EuvTour`].
+/// Component rendering implementation for [`EuvTour`].
 impl EuvTour {
     /// Renders `EuvTour` into the ambient framework-managed `Context`.
     ///
@@ -744,7 +736,7 @@ impl EuvTour {
     /// # Returns
     ///
     /// - `NodeId` - Mounted tour overlay portal node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
@@ -1192,9 +1184,7 @@ impl EuvNotificationCenter {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvNotificationCenter`.
-#[component]
-/// Inherent implementation of [`EuvNotificationCenter`].
+/// Component rendering implementation for [`EuvNotificationCenter`].
 impl EuvNotificationCenter {
     /// Renders `EuvNotificationCenter` into the ambient framework-managed `Context`.
     ///
@@ -1205,7 +1195,7 @@ impl EuvNotificationCenter {
     /// # Returns
     ///
     /// - `NodeId` - Mounted notification center root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let entries_sig: Signal<Vec<EuvNotificationEntry>> = self.get_entries();

@@ -1,6 +1,7 @@
 use super::*;
 
 /// Standardized Markdown and Rich-Text formatting toolbar with active-format indicators, undo/redo availability, hairline separators, and hover-invariant buttons across all 34 themes.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvRichTextToolbar {
     /// Reactive list of currently active formatting actions highlighted in `Primary` style.

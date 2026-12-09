@@ -1,91 +1,72 @@
 use super::*;
 
-/// Expands `#[component]` on an `impl Type { ... }` block into clean `impl Lifecycle` + `impl Component` (plus inherent helpers).
+/// Expands `#[component]` on a `struct` item into clean `impl Lifecycle` (unless `lifecycle` is specified) and `impl Component` delegating to `Self::render`.
 ///
 /// # Arguments
 ///
 /// - `ComponentAttrArgs` - Parsed `#[component(...)]` options.
-/// - `ItemImpl` - Annotated `impl` block.
+/// - `ItemStruct` - Annotated `struct` definition.
 ///
 /// # Returns
 ///
-/// - `proc_macro2::TokenStream` - Generated `Lifecycle`, `Component`, and optional helper `impl` blocks.
-pub(crate) fn expand_component_attr(
+/// - `proc_macro2::TokenStream` - Original struct plus generated `Lifecycle` and `Component` implementations.
+pub(crate) fn expand_component_struct_attr(
     args: ComponentAttrArgs,
-    item: ItemImpl,
+    item: ItemStruct,
 ) -> proc_macro2::TokenStream {
-    let self_type: &Type = item.self_ty.as_ref();
-    let (impl_generics, _, where_clause) = item.generics.split_for_impl();
-    let mut lifecycle_items: Vec<ImplItemFn> = Vec::new();
-    let mut render_fn: Option<ImplItemFn> = None;
-    let mut inherent_items: Vec<ImplItem> = Vec::new();
-    let mut has_retention_fn: bool = false;
-    for impl_item in item.items.into_iter() {
-        match impl_item {
-            ImplItem::Fn(method_item) => {
-                let method_name: String = method_item.sig.ident.to_string();
-                if method_name == COMPONENT_RENDER_FN {
-                    render_fn = Some(method_item);
-                } else if LIFECYCLE_METHOD_NAMES.contains(&method_name.as_str()) {
-                    if method_name == "retention_policy" {
-                        has_retention_fn = true;
-                    }
-                    lifecycle_items.push(method_item);
-                } else {
-                    inherent_items.push(ImplItem::Fn(method_item));
-                }
-            }
-            other_item => inherent_items.push(other_item),
-        }
-    }
-    let Some(render_method) = render_fn else {
-        return Error::new(self_type.span(), ERR_COMPONENT_MISSING_RENDER).to_compile_error();
-    };
-    let has_lifecycle: bool = !lifecycle_items.is_empty() || args.retention.is_some();
-    let needs_lifecycle_const: proc_macro2::TokenStream = if has_lifecycle {
+    let struct_ident: &Ident = &item.ident;
+    let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
+    let needs_lifecycle: bool = args.lifecycle || args.retention.is_some();
+    let needs_lifecycle_const: proc_macro2::TokenStream = if needs_lifecycle {
         quote! {
             const NEEDS_LIFECYCLE: bool = true;
         }
     } else {
         quote! {}
     };
-    let retention_override: proc_macro2::TokenStream =
-        if !has_retention_fn && let Some(retention_ident) = args.retention {
-            quote_spanned! {retention_ident.span()=>
-            /// Body of the `retention_policy` free function.
+    let lifecycle_impl: proc_macro2::TokenStream = if args.lifecycle {
+        quote! {}
+    } else if let Some(retention_ident) = args.retention {
+        quote_spanned! {retention_ident.span()=>
+            impl #impl_generics ::euv::Lifecycle for #struct_ident #ty_generics #where_clause {
+                /// Returns the configured `PageRetention` policy for this component.
+                ///
+                /// # Arguments
+                ///
+                /// - `&Self` - Component instance reference.
+                ///
+                /// # Returns
+                ///
+                /// - `::euv::PageRetention` - Configured retention strategy.
+                #[cfg_attr(not(target_arch = "wasm32"), inline)]
+                fn retention_policy(&self) -> ::euv::PageRetention {
+                    ::euv::PageRetention::#retention_ident
+                }
+            }
+        }
+    } else {
+        quote! {
+            impl #impl_generics ::euv::Lifecycle for #struct_ident #ty_generics #where_clause {}
+        }
+    };
+    quote! {
+        #item
+        #lifecycle_impl
+        impl #impl_generics ::euv::Component for #struct_ident #ty_generics #where_clause {
+            #needs_lifecycle_const
+            /// Renders this component by delegating to `Self::render`.
+            ///
+            /// # Arguments
+            ///
+            /// - `&Self` - Component instance reference.
             ///
             /// # Returns
             ///
-            /// - `::euv::PageRetention` - A `::euv::PageRetention` value.
-                            #[cfg_attr(not(target_arch = "wasm32"), inline)]
-                            fn retention_policy(&self) -> ::euv::PageRetention {
-                                ::euv::PageRetention::#retention_ident
-                            }
-                        }
-        } else {
-            quote! {}
-        };
-    let inherent_block: proc_macro2::TokenStream = if inherent_items.is_empty() {
-        quote! {}
-    } else {
-        quote! {
-        /// Implements `impl #impl_generics #self_type #where_clause`.
-                    impl #impl_generics #self_type #where_clause {
-                        #(#inherent_items)*
-                    }
-                }
-    };
-    quote! {
-            #inherent_block
-    /// Implements `impl #impl_generics ::euv::Lifecycle for #self_type #where_clause`.
-            impl #impl_generics ::euv::Lifecycle for #self_type #where_clause {
-                #retention_override
-                #(#lifecycle_items)*
-            }
-    /// Implements `impl #impl_generics ::euv::Component for #self_type #where_clause`.
-            impl #impl_generics ::euv::Component for #self_type #where_clause {
-                #needs_lifecycle_const
-                #render_method
+            /// - `::euv::NodeId` - Mounted root scene node handle.
+            #[cfg_attr(not(target_arch = "wasm32"), inline)]
+            fn render(&self) -> ::euv::NodeId {
+                Self::render(self)
             }
         }
+    }
 }

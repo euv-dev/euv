@@ -22,9 +22,7 @@ impl EuvMermaid {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMermaid`.
-#[component]
-/// Inherent implementation of [`EuvMermaid`].
+/// Component rendering implementation for [`EuvMermaid`].
 impl EuvMermaid {
     /// Renders a native vector Mermaid diagram with scrollable viewport, Copy button, and interactive Fullscreen modal.
     ///
@@ -35,7 +33,7 @@ impl EuvMermaid {
     /// # Returns
     ///
     /// - `NodeId` - Mounted Mermaid diagram card handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         bind_fullscreen_context(&ctx);
         let base_tokens: ThemeTokens = self.get_tokens();

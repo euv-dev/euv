@@ -1,6 +1,7 @@
 use super::*;
 
 /// Centered responsive page container with constrained maximum width.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvPageContainer {
     /// Ordered child node handles.
@@ -16,6 +17,7 @@ pub struct EuvPageContainer {
 }
 
 /// Bordered surface panel for grouped tools or inspector content.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvPanel {
     /// Optional panel heading.
@@ -29,6 +31,7 @@ pub struct EuvPanel {
 }
 
 /// Flex spacing helper arranging child nodes horizontally or vertically with uniform gap.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvSpace {
     /// When `true`, lays out children in a vertical column; otherwise horizontal row.
@@ -44,6 +47,7 @@ pub struct EuvSpace {
 }
 
 /// Responsive fixed-column CSS-Grid-equivalent container.
+#[component]
 #[derive(Clone, Data, Default, New, Props)]
 pub struct EuvGrid {
     /// Ordered child node handles.
@@ -56,6 +60,7 @@ pub struct EuvGrid {
 }
 
 /// Clipped scrollable viewport wrapper with configurable style height.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvScrollArea {
     /// Ordered child nodes inside the scroll area.
@@ -71,6 +76,7 @@ pub struct EuvScrollArea {
 }
 
 /// Two-pane split layout with proportional primary ratio.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvSplitter {
     /// Primary pane percentage in `[15.0, 85.0]`.
@@ -88,6 +94,7 @@ pub struct EuvSplitter {
 }
 
 /// Top navigation bar displaying brand title and trailing action nodes.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvNavbar {
     /// Brand title text.
@@ -101,6 +108,7 @@ pub struct EuvNavbar {
 }
 
 /// Page footer strip with copyright or metadata text.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvFooter {
     /// Footer text content.
@@ -111,6 +119,7 @@ pub struct EuvFooter {
 }
 
 /// Contiguous horizontal group of button nodes.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvButtonGroup {
     /// Ordered button child handles.
@@ -126,6 +135,7 @@ pub struct EuvButtonGroup {
 }
 
 /// Pressable two-state toggle pill bound to a reactive `Signal<bool>`.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvToggle {
     /// Reactive pressed state signal.

@@ -912,12 +912,14 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
             });
         }
         WM_SIZE => {
-            if w_param == SIZE_MINIMIZED {
+            let raw_w: u32 = (l_param & 0xFFFF) as u32;
+            let raw_h: u32 = ((l_param >> 16) & 0xFFFF) as u32;
+            if w_param == SIZE_MINIMIZED || raw_w == 0 || raw_h == 0 {
                 win32_push_event(hwnd, Win32EventPayload::Minimized(true));
             } else {
                 win32_push_event(hwnd, Win32EventPayload::Minimized(false));
-                let phys_w: u32 = ((l_param & 0xFFFF) as u32).max(1);
-                let phys_h: u32 = (((l_param >> 16) & 0xFFFF) as u32).max(1);
+                let phys_w: u32 = raw_w;
+                let phys_h: u32 = raw_h;
                 // SAFETY: Valid `HWND` passed by Win32.
                 let dpi: u32 = unsafe { GetDpiForWindow(hwnd) };
                 let scale: f32 = clamp_viewport_scale(if dpi > 0 {
@@ -1592,9 +1594,22 @@ unsafe fn win32_d3d11_create_texture_with_srv(
     pixels: &[u8],
     row_pitch: u32,
 ) -> Option<(usize, usize)> {
+    let invalid_dim: bool = width == 0 || height == 0;
+    if device.is_null() || invalid_dim {
+        return None;
+    }
+    let oversized_dim: bool =
+        width > WIN32_D3D11_MAX_TEXTURE_DIM || height > WIN32_D3D11_MAX_TEXTURE_DIM;
+    if oversized_dim || row_pitch == 0 {
+        return None;
+    }
+    let required_bytes: usize = (row_pitch as usize).saturating_mul(height as usize);
+    if pixels.len() < required_bytes {
+        return None;
+    }
     let tex_desc: D3d11Texture2dDesc = D3d11Texture2dDesc {
-        width: width.max(1),
-        height: height.max(1),
+        width,
+        height,
         mip_levels: 1,
         array_size: 1,
         format,
@@ -1707,8 +1722,11 @@ pub(crate) fn win32_d3d11_create_swapchain(
     {
         return None;
     }
-    let w: u32 = width.max(1);
-    let h: u32 = height.max(1);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let w: u32 = width.clamp(1, WIN32_D3D11_MAX_TEXTURE_DIM);
+    let h: u32 = height.clamp(1, WIN32_D3D11_MAX_TEXTURE_DIM);
     // SAFETY: All COM calls validate HRESULT and null pointers; intermediate handles are owned by `Win32D3d11SwapChain` whose `Drop` releases every acquired COM object.
     unsafe {
         let feature_levels: [u32; 1] = [D3D_FEATURE_LEVEL_11_0];
@@ -2097,8 +2115,15 @@ pub(crate) fn win32_d3d11_present_batch(
             ERR_WIN32_D3D11_PRESENT.to_string(),
         ));
     }
-    let vw: u32 = batch.get_viewport_width().max(1);
-    let vh: u32 = batch.get_viewport_height().max(1);
+    if batch.get_viewport_width() == 0 || batch.get_viewport_height() == 0 {
+        return Ok((0, 0));
+    }
+    let vw: u32 = batch
+        .get_viewport_width()
+        .clamp(1, WIN32_D3D11_MAX_TEXTURE_DIM);
+    let vh: u32 = batch
+        .get_viewport_height()
+        .clamp(1, WIN32_D3D11_MAX_TEXTURE_DIM);
     // SAFETY: All COM vtable slots follow the canonical D3D11 / DXGI 1.6 Windows SDK ABI.
     unsafe {
         if vw != swapchain.get_width() || vh != swapchain.get_height() {
@@ -2119,9 +2144,7 @@ pub(crate) fn win32_d3d11_present_batch(
                 swapchain.get_swap_chain_flags(),
             );
             if rz_hr < 0 {
-                return Err(PlatformError::SurfaceError(
-                    ERR_WIN32_D3D11_PRESENT.to_string(),
-                ));
+                return Err(win32_d3d11_hr_error(rz_hr));
             }
             let new_rtv: usize = win32_d3d11_create_backbuffer_rtv(device, sc)
                 .ok_or_else(|| PlatformError::SurfaceError(ERR_WIN32_D3D11_PRESENT.to_string()))?;
@@ -2448,9 +2471,7 @@ pub(crate) fn win32_d3d11_present_batch(
             }
         };
         if pres_hr < 0 {
-            return Err(PlatformError::SurfaceError(
-                ERR_WIN32_D3D11_PRESENT.to_string(),
-            ));
+            return Err(win32_d3d11_hr_error(pres_hr));
         }
         let mut stats: DxgiFrameStatistics = DxgiFrameStatistics::default();
         let get_stats: Win32DxgiGetFrameStatisticsVtableFn =
@@ -2460,6 +2481,36 @@ pub(crate) fn win32_d3d11_present_batch(
         } else {
             Ok((0, 0))
         }
+    }
+}
+
+/// Returns `true` when a DXGI `HRESULT` indicates device removal or reset requiring full D3D11 swapchain recreation.
+///
+/// # Arguments
+///
+/// - `i32` - DXGI `HRESULT` returned by `ResizeBuffers` or `Present`.
+///
+/// # Returns
+///
+/// - `bool` - `true` for `DXGI_ERROR_DEVICE_REMOVED` or `DXGI_ERROR_DEVICE_RESET`.
+pub(crate) fn win32_dxgi_hr_is_device_lost(hr: i32) -> bool {
+    matches!(hr, DXGI_ERROR_DEVICE_REMOVED | DXGI_ERROR_DEVICE_RESET)
+}
+
+/// Translates a failed DXGI `HRESULT` into a `PlatformError::SurfaceError`, tagging device-lost failures explicitly.
+///
+/// # Arguments
+///
+/// - `i32` - Negative DXGI `HRESULT`.
+///
+/// # Returns
+///
+/// - `PlatformError` - Tagged `SurfaceError` distinguishing recoverable device loss from generic presentation failure.
+pub(crate) fn win32_d3d11_hr_error(hr: i32) -> PlatformError {
+    if win32_dxgi_hr_is_device_lost(hr) {
+        PlatformError::SurfaceError(ERR_WIN32_D3D11_DEVICE_LOST.to_string())
+    } else {
+        PlatformError::SurfaceError(ERR_WIN32_D3D11_PRESENT.to_string())
     }
 }
 
@@ -4788,8 +4839,13 @@ pub(crate) fn win32_d3d11_present_submission(
             ERR_WIN32_D3D11_PRESENT.to_string(),
         ));
     }
-    let vw: u32 = submission.get_width().max(1);
-    let vh: u32 = submission.get_height().max(1);
+    if submission.get_width() == 0 || submission.get_height() == 0 {
+        return Ok((0, 0, 0, 0));
+    }
+    let vw: u32 = submission.get_width().clamp(1, WIN32_D3D11_MAX_TEXTURE_DIM);
+    let vh: u32 = submission
+        .get_height()
+        .clamp(1, WIN32_D3D11_MAX_TEXTURE_DIM);
     // SAFETY: All COM vtable slots follow the canonical D3D11 / DXGI 1.6 Windows SDK ABI.
     unsafe {
         if vw != swapchain.get_width() || vh != swapchain.get_height() {
@@ -4810,9 +4866,7 @@ pub(crate) fn win32_d3d11_present_submission(
                 swapchain.get_swap_chain_flags(),
             );
             if rz_hr < 0 {
-                return Err(PlatformError::SurfaceError(
-                    ERR_WIN32_D3D11_PRESENT.to_string(),
-                ));
+                return Err(win32_d3d11_hr_error(rz_hr));
             }
             let new_rtv: usize = win32_d3d11_create_backbuffer_rtv(device, sc)
                 .ok_or_else(|| PlatformError::SurfaceError(ERR_WIN32_D3D11_PRESENT.to_string()))?;
@@ -5158,9 +5212,7 @@ pub(crate) fn win32_d3d11_present_submission(
             }
         };
         if pres_hr < 0 {
-            return Err(PlatformError::SurfaceError(
-                ERR_WIN32_D3D11_PRESENT.to_string(),
-            ));
+            return Err(win32_d3d11_hr_error(pres_hr));
         }
         let mut stats: DxgiFrameStatistics = DxgiFrameStatistics::default();
         let get_stats: Win32DxgiGetFrameStatisticsVtableFn =

@@ -454,3 +454,256 @@ fn vscode_explorer_git_porcelain_theme_json_and_minimal_chrome_coverage() {
     });
     let _: FrameStats = app.step_frame().expect("minimal explorer frame");
 }
+
+#[test]
+fn vscode_explorer_hd_raster_px_and_hidpi_paint_scale_lock() {
+    assert_eq!(VSCODE_EXPLORER_ICON_RASTER_PX, 64);
+    assert_eq!(resolve_vscode_icon_raster_px(16.0, 1.0), 16);
+    assert_eq!(resolve_vscode_icon_raster_px(16.0, 2.0), 32);
+    assert_eq!(resolve_vscode_icon_raster_px(16.0, 2.625), 42);
+    assert_eq!(resolve_vscode_icon_raster_px(16.0, 3.0), 48);
+    assert_eq!(resolve_vscode_icon_raster_px(16.0, 4.0), 64);
+    assert_eq!(resolve_vscode_icon_raster_px(16.0, 0.5), 16);
+    assert_eq!(resolve_vscode_icon_raster_px(64.0, 4.0), 128);
+    for (scale, expected_px) in [(1.0_f32, 16_u32), (2.0_f32, 32_u32), (3.0_f32, 48_u32)] {
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut WindowConfig = cfg
+            .get_mut_window()
+            .set_size(360, 240)
+            .set_render(RenderConfig::software());
+        let mut app: App = App::headless(cfg).expect("hidpi explorer app");
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let nodes: Vec<EuvFileTreeNode> = vec![
+            EuvFileTreeNode::dir(
+                "src",
+                "src",
+                vec![EuvFileTreeNode::file("src/lib.rs", "lib.rs")],
+            ),
+            EuvFileTreeNode::file("Cargo.toml", "Cargo.toml"),
+        ];
+        let _: NodeId = app.mount(move || {
+            EuvFileExplorer::new(nodes, tokens)
+                .show_filter(false)
+                .show_toolbar(false)
+                .max_height(200.0)
+                .mount()
+        });
+        app.set_exact_physical_viewport(
+            (360.0 * scale).round() as u32,
+            (240.0 * scale).round() as u32,
+            scale,
+        );
+        let _: FrameStats = app.step_frame().expect("hidpi explorer frame");
+        let mut dl: DisplayList = DisplayList::default();
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                PaintPass::build(tree, Size::new(360.0, 240.0), scale, COLOR_WHITE, &mut dl);
+            },
+            (),
+        );
+        let icon_dims: Vec<(u32, u32)> = dl
+            .get_commands()
+            .iter()
+            .filter_map(|cmd: &DrawCommand| match cmd {
+                DrawCommand::SharedImage { width, height, .. } => Some((*width, *height)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            icon_dims.len() >= 3,
+            "expected >= 3 HD SharedImage icons at scale {scale}, got {}",
+            icon_dims.len()
+        );
+        for dims in icon_dims {
+            assert_eq!(dims, (expected_px, expected_px));
+        }
+    }
+}
+
+#[test]
+fn vscode_explorer_light_and_dark_icons_align_with_vscode_icons_and_legibility() {
+    let theme: Arc<VscodeIconTheme> = embedded_vscode_icon_theme();
+    let light_dark_pairs: [(&str, &str, &str); 5] = [
+        ("lib.rs", "file_type_rust.svg", "file_type_light_rust.svg"),
+        (
+            "config.toml",
+            "file_type_toml.svg",
+            "file_type_light_toml.svg",
+        ),
+        (
+            "AGENTS.md",
+            "file_type_agents.svg",
+            "file_type_light_agents.svg",
+        ),
+        ("ci.yml", "file_type_yaml.svg", "file_type_light_yaml.svg"),
+        ("config.ini", "file_type_ini.svg", "file_type_light_ini.svg"),
+    ];
+    for (fname, expected_dark, expected_light) in light_dark_pairs {
+        let dark_path: &PathBuf = theme
+            .resolve_file_icon_path(fname, ThemeMode::Dark)
+            .expect("dark icon path");
+        let light_path: &PathBuf = theme
+            .resolve_file_icon_path(fname, ThemeMode::Light)
+            .expect("light icon path");
+        assert_eq!(
+            dark_path.file_name().and_then(OsStr::to_str),
+            Some(expected_dark),
+            "dark icon mismatch for {fname}"
+        );
+        assert_eq!(
+            light_path.file_name().and_then(OsStr::to_str),
+            Some(expected_light),
+            "light icon mismatch for {fname}"
+        );
+        let dark_icon: VscodeRasterIcon =
+            embedded_vscode_file_raster_icon(fname, ThemeMode::Dark, false)
+                .expect("dark raster icon");
+        let light_icon: VscodeRasterIcon =
+            embedded_vscode_file_raster_icon(fname, ThemeMode::Light, false)
+                .expect("light raster icon");
+        assert_eq!(dark_icon.get_width(), VSCODE_EXPLORER_ICON_RASTER_PX);
+        assert_eq!(light_icon.get_width(), VSCODE_EXPLORER_ICON_RASTER_PX);
+        assert_ne!(
+            dark_icon.get_pixels(),
+            light_icon.get_pixels(),
+            "light and dark rasters must differ for {fname}"
+        );
+    }
+    let special_files: [(&str, &str); 12] = [
+        ("Cargo.toml", "file_type_cargo.svg"),
+        ("Cargo.lock", "file_type_cargo.svg"),
+        ("CMakeLists.txt", "file_type_cmake.svg"),
+        (".env", "file_type_dotenv.svg"),
+        (".env.local", "file_type_dotenv.svg"),
+        ("shader.wgsl", "file_type_wgsl.svg"),
+        ("schema.proto", "file_type_protobuf.svg"),
+        ("main.tf", "file_type_terraform.svg"),
+        ("flake.nix", "file_type_nix.svg"),
+        ("schema.prisma", "file_type_prisma.svg"),
+        ("patch.diff", "file_type_diff.svg"),
+        ("Program.cs", "file_type_csharp.svg"),
+    ];
+    for (fname, expected_svg) in special_files {
+        let resolved: &PathBuf = theme
+            .resolve_file_icon_path(fname, ThemeMode::Dark)
+            .expect("special file icon");
+        assert_eq!(
+            resolved.file_name().and_then(OsStr::to_str),
+            Some(expected_svg),
+            "special file mismatch for {fname}"
+        );
+    }
+    let node_dark: &PathBuf = theme
+        .resolve_folder_icon_path("node_modules", false, false, ThemeMode::Dark)
+        .expect("node_modules dark");
+    let node_light: &PathBuf = theme
+        .resolve_folder_icon_path("node_modules", false, false, ThemeMode::Light)
+        .expect("node_modules light");
+    assert_ne!(node_dark, node_light);
+    let default_dark: VscodeRasterIcon =
+        embedded_vscode_file_raster_icon("unknown.xyz", ThemeMode::Dark, false)
+            .expect("default dark file icon");
+    let default_light: VscodeRasterIcon =
+        embedded_vscode_file_raster_icon("unknown.xyz", ThemeMode::Light, false)
+            .expect("default light file icon");
+    assert_ne!(default_dark.get_pixels(), default_light.get_pixels());
+    fn avg_luma(icon: &VscodeRasterIcon) -> f32 {
+        let mut sum: f64 = 0.0;
+        let mut cnt: usize = 0;
+        for px in icon.get_pixels().as_chunks::<4>().0 {
+            if px[3] > 200 {
+                sum += 0.2126 * f64::from(px[0])
+                    + 0.7152 * f64::from(px[1])
+                    + 0.0722 * f64::from(px[2]);
+                cnt += 1;
+            }
+        }
+        if cnt == 0 {
+            0.0
+        } else {
+            (sum / (cnt as f64)) as f32
+        }
+    }
+    assert!(avg_luma(&default_dark) > 170.0);
+    assert!(avg_luma(&default_light) < 140.0);
+}
+
+#[test]
+fn vscode_explorer_reactive_theme_switch_refreshes_light_and_dark_icons() {
+    reset_reactive_runtime();
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Dark);
+    provide_theme(theme_state.clone());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(360, 240)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("reactive theme explorer app");
+    let init_tokens: ThemeTokens = theme_state.current_tokens();
+    let nodes: Vec<EuvFileTreeNode> = vec![
+        EuvFileTreeNode::file("lib.rs", "lib.rs"),
+        EuvFileTreeNode::file("config.toml", "config.toml"),
+        EuvFileTreeNode::file("unknown.xyz", "unknown.xyz"),
+    ];
+    let _: NodeId = app.mount(move || {
+        EuvFileExplorer::new(nodes, init_tokens)
+            .show_filter(false)
+            .show_toolbar(false)
+            .max_height(200.0)
+            .mount()
+    });
+    app.set_exact_physical_viewport(720, 480, 2.0);
+    let _: FrameStats = app.step_frame().expect("dark explorer frame");
+    let mut dl_dark: DisplayList = DisplayList::default();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(
+                tree,
+                Size::new(360.0, 240.0),
+                2.0,
+                COLOR_BLACK,
+                &mut dl_dark,
+            );
+        },
+        (),
+    );
+    let dark_blobs: Vec<Vec<u8>> = dl_dark
+        .get_commands()
+        .iter()
+        .filter_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::SharedImage { pixels, .. } => Some((**pixels).clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dark_blobs.len(), 3);
+    let _: bool = theme_state.get_mode().set(ThemeMode::Light);
+    let _: FrameStats = app.step_frame().expect("light explorer frame");
+    let mut dl_light: DisplayList = DisplayList::default();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(
+                tree,
+                Size::new(360.0, 240.0),
+                2.0,
+                COLOR_WHITE,
+                &mut dl_light,
+            );
+        },
+        (),
+    );
+    let light_blobs: Vec<Vec<u8>> = dl_light
+        .get_commands()
+        .iter()
+        .filter_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::SharedImage { pixels, .. } => Some((**pixels).clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(light_blobs.len(), 3);
+    for idx in 0..3 {
+        assert_ne!(
+            dark_blobs[idx], light_blobs[idx],
+            "row {idx} icon did not refresh on Dark -> Light switch"
+        );
+    }
+}

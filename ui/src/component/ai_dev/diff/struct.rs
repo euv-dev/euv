@@ -65,6 +65,7 @@ pub struct DiffSummary {
 }
 
 /// Interactive theme-safe code diff viewer supporting Unified & Side-by-Side modes, inline word-level highlights, dual line numbers, summary badges, and collapsible unchanged context blocks.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvDiffViewer {
     /// Original source text.
@@ -82,6 +83,10 @@ pub struct EuvDiffViewer {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) new_title: String,
+    /// Optional explicit language override (`EuvCodeLanguage::Auto` infers from revision filenames or code content).
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) language: EuvCodeLanguage,
     /// Initial presentation mode (`Unified` or `SideBySide`).
     #[new(skip)]
     #[get(type(copy))]

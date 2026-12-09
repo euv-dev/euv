@@ -83,16 +83,14 @@ impl EuvAutocomplete {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvAutocomplete`.
-#[component]
-/// Inherent implementation of [`EuvAutocomplete`].
+/// Component rendering implementation for [`EuvAutocomplete`].
 impl EuvAutocomplete {
     /// Renders `EuvAutocomplete` into the ambient framework-managed `Context`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -520,16 +518,14 @@ impl EuvSearchBar {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvSearchBar`.
-#[component]
-/// Inherent implementation of [`EuvSearchBar`].
+/// Component rendering implementation for [`EuvSearchBar`].
 impl EuvSearchBar {
     /// Renders `EuvSearchBar` into the ambient framework-managed `Context`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -996,16 +992,14 @@ impl EuvMentionInput {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMentionInput`.
-#[component]
-/// Inherent implementation of [`EuvMentionInput`].
+/// Component rendering implementation for [`EuvMentionInput`].
 impl EuvMentionInput {
     /// Renders `EuvMentionInput` into the ambient framework-managed `Context`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);

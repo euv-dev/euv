@@ -13,3 +13,6 @@ pub(crate) type DirectoryCardFilterEntry = (
     Signal<bool>,
     Vec<DirectoryRowFilterEntry>,
 );
+/// Coalesced browser pointer-move payload `(pointer_id, is_touch, pos_x, pos_y, pressure)`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type WebDocsPendingMove = (u32, bool, f32, f32, f32);

@@ -1,6 +1,7 @@
 use super::*;
 
 /// Cross-platform reactive text input field with placeholder, masking, and change callback.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvInput {
     /// Reactive bound value signal.
@@ -39,6 +40,7 @@ pub struct EuvInput {
 }
 
 /// Labeled form field wrapper combining label, control node, and optional error caption.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvField {
     /// Field label.
@@ -61,6 +63,7 @@ pub struct EuvField {
 }
 
 /// Cross-platform reactive boolean toggle switch.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvSwitch {
     /// Reactive checked state signal.
@@ -74,6 +77,7 @@ pub struct EuvSwitch {
 }
 
 /// Cross-platform reactive checkbox control.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvCheckbox {
     /// Reactive checked state signal.
@@ -87,6 +91,7 @@ pub struct EuvCheckbox {
 }
 
 /// Cross-platform segmented option selector.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvSegmented {
     /// Ordered option labels.

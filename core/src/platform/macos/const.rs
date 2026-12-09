@@ -1,3 +1,6 @@
+/// Maximum 2D Metal texture and `CAMetalLayer.drawableSize` dimension supported safely across Apple Silicon and Intel GPUs.
+pub(crate) const MACOS_METAL_MAX_TEXTURE_DIM: u32 = 16_384;
+
 /// Objective-C class name for `NSApplication`.
 pub(crate) const OBJC_CLS_NS_APPLICATION: &str = "NSApplication\0";
 

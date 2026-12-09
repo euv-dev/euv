@@ -140,6 +140,7 @@ pub(crate) struct AiDynamicExprParser<'a> {
 }
 
 /// First-class declarative AI Dynamic UI Rendering Engine component mounting static, reactive, or progressively streaming JSON specifications into native `euv-ui` widgets with isolated reactive state and full Light/Dark theme reactivity.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvAiDynamicUi {
     /// Specification source (`Spec`, `SpecSignal`, or live streaming `JsonSignal`).

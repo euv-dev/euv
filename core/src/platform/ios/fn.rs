@@ -24,6 +24,18 @@ unsafe extern "C" {
     fn sel_registerName(name: *const c_char) -> *mut c_void;
     /// Body of the `objc_msgSend` free function.
     fn objc_msgSend();
+    /// Pushes an Objective-C autorelease pool frame on the current thread.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Opaque pool token released via `objc_autoreleasePoolPop`.
+    fn objc_autoreleasePoolPush() -> *mut c_void;
+    /// Pops and drains an Objective-C autorelease pool frame previously pushed on the current thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Opaque pool token returned by `objc_autoreleasePoolPush`.
+    fn objc_autoreleasePoolPop(pool: *mut c_void);
 }
 
 #[link(name = "UIKit", kind = "framework")]
@@ -362,6 +374,39 @@ pub(crate) fn ios_create_native_handles() -> (usize, usize, usize) {
     (ui_window as usize, ui_view as usize, metal_layer as usize)
 }
 
+/// Executes `operation` inside a scoped Objective-C autorelease pool so transient `CAMetalDrawable` objects release immediately.
+///
+/// # Arguments
+///
+/// - `F` - Closure executing Metal/UIKit Objective-C calls.
+///
+/// # Returns
+///
+/// - `T` - Value returned by `operation`.
+pub(crate) fn ios_with_autorelease_pool<T, F>(operation: F) -> T
+where
+    F: FnOnce() -> T,
+{
+    // SAFETY: `objc_autoreleasePoolPush` returns an opaque token popped by `IosAutoreleasePoolGuard::drop`.
+    let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
+    let _guard: IosAutoreleasePoolGuard = IosAutoreleasePoolGuard { pool };
+    operation()
+}
+
+/// Pops an Objective-C autorelease pool token obtained from `objc_autoreleasePoolPush`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Pool token to drain (`null` is ignored).
+pub(crate) fn ios_autorelease_pool_pop(pool: *mut c_void) {
+    if !pool.is_null() {
+        // SAFETY: `pool` was returned by `objc_autoreleasePoolPush` on the current thread.
+        unsafe {
+            objc_autoreleasePoolPop(pool);
+        }
+    }
+}
+
 /// Synchronizes a UIKit `CAMetalLayer`'s `contentsScale` and physical `drawableSize` only when dimensions or scale change, avoiding unnecessary drawable-pool invalidations.
 ///
 /// # Arguments
@@ -376,8 +421,8 @@ pub(crate) fn ios_sync_metal_layer_metrics(layer_ptr: usize, phys_w: u32, phys_h
     }
     let layer: *mut c_void = layer_ptr as *mut c_void;
     let clamped_scale: f64 = (scale.clamp(0.25, 16.0)) as f64;
-    let target_w: f64 = phys_w.max(1) as f64;
-    let target_h: f64 = phys_h.max(1) as f64;
+    let target_w: f64 = phys_w.clamp(1, IOS_METAL_MAX_TEXTURE_DIM) as f64;
+    let target_h: f64 = phys_h.clamp(1, IOS_METAL_MAX_TEXTURE_DIM) as f64;
     // SAFETY: `CAMetalLayer` implements `contentsScale`, `setContentsScale:`, `drawableSize`, and `setDrawableSize:` on 64-bit iOS/iPadOS.
     unsafe {
         let sel_get_scale: *mut c_void =

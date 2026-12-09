@@ -45,7 +45,7 @@ pub fn euv_brand_logo_image_for_scale(logical_size: f32, scale_factor: f32) -> I
     let cached_hit: Option<ImageBuffer> = EUV_BRAND_LOGO_SCALED_CACHE
         .try_with(
             |slot: &RefCell<Vec<(u32, ImageBuffer)>>| -> Option<ImageBuffer> {
-                let guard: Ref<'_, Vec<(u32, ImageBuffer)>> = slot.borrow();
+                let guard: Ref<'_, Vec<(u32, ImageBuffer)>> = slot.try_borrow().ok()?;
                 guard
                     .iter()
                     .find(|(dim, _): &&(u32, ImageBuffer)| *dim == target_dim)

@@ -32,41 +32,173 @@ pub(crate) const AUDIO_ERR_COREAUDIO_INIT: &str = "CoreAudio AUHAL initializatio
 pub(crate) const AUDIO_ERR_COREAUDIO_START: &str = "CoreAudio AUHAL start failed";
 
 /// CoreAudio FourCC for linear PCM format (`'lpcm'`).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const COREAUDIO_FORMAT_LINEAR_PCM: u32 = 0x6C70_636D;
 
 /// CoreAudio format flag denoting 32-bit floating-point PCM samples.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const COREAUDIO_FLAG_IS_FLOAT: u32 = 1 << 0;
 
 /// CoreAudio format flag denoting tightly packed interleaved samples.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const COREAUDIO_FLAG_IS_PACKED: u32 = 1 << 3;
 
 /// CoreAudio component type `'auou'` (`kAudioUnitType_Output`).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const COREAUDIO_UNIT_TYPE_OUTPUT: u32 = 0x6175_6F75;
 
-/// CoreAudio component subtype `'def '` (`kAudioUnitSubType_DefaultOutput`).
+/// CoreAudio component subtype `'def '` (`kAudioUnitSubType_DefaultOutput`) on macOS.
 #[cfg(target_os = "macos")]
-pub(crate) const COREAUDIO_SUBTYPE_DEFAULT_OUTPUT: u32 = 0x6465_6620;
+pub(crate) const COREAUDIO_SUBTYPE_OUTPUT: u32 = 0x6465_6620;
+
+/// CoreAudio component subtype `'rioc'` (`kAudioUnitSubType_RemoteIO`) on iOS.
+#[cfg(target_os = "ios")]
+pub(crate) const COREAUDIO_SUBTYPE_OUTPUT: u32 = 0x7269_6F63;
 
 /// CoreAudio Apple manufacturer identifier `'appl'`.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const COREAUDIO_MANUFACTURER_APPLE: u32 = 0x6170_706C;
 
 /// CoreAudio property identifier `kAudioUnitProperty_StreamFormat` (`8`).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const COREAUDIO_PROP_STREAM_FORMAT: u32 = 8;
 
 /// CoreAudio property identifier `kAudioUnitProperty_SetRenderCallback` (`23`).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const COREAUDIO_PROP_SET_RENDER_CALLBACK: u32 = 23;
 
 /// CoreAudio input scope identifier `kAudioUnitScope_Input` (`1`).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const COREAUDIO_SCOPE_INPUT: u32 = 1;
 
 /// CoreAudio output bus index `0`.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const COREAUDIO_BUS_OUTPUT: u32 = 0;
+
+/// Environment variable disabling native hardware audio device startup in headless CI runs.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const AUDIO_ENV_HEADLESS: &str = "EUV_HEADLESS_AUDIO";
+
+/// Minimum WebAudio streaming chunk duration in stereo frames (~16ms at 48 kHz).
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_MIN_CHUNK_FRAMES: usize = 512;
+
+/// Maximum WebAudio streaming chunk duration in stereo frames (~64ms at 48 kHz).
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_MAX_CHUNK_FRAMES: usize = 3_072;
+
+/// Global JS property caching the shared Web Audio state object `{ ctx, gain, next }`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_GLOBAL_KEY: &str = "__euvGameAudio";
+
+/// Standard Web Audio constructor name on `globalThis`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_CTOR_STANDARD: &str = "AudioContext";
+
+/// Legacy WebKit Web Audio constructor name on `globalThis`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_CTOR_WEBKIT: &str = "webkitAudioContext";
+
+/// Global `Float32Array` typed-array constructor name.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_CTOR_F32_ARRAY: &str = "Float32Array";
+
+/// Global built-in `Boolean` function used as a zero-eval no-op promise rejection handler.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_NOOP_HANDLER: &str = "Boolean";
+
+/// JS property key `ctx` on the shared Web Audio state object.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PROP_CTX: &str = "ctx";
+
+/// JS property key `gain` on the shared Web Audio state object and `GainNode`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PROP_GAIN: &str = "gain";
+
+/// JS property key `next` storing the next Web Audio schedule timestamp in seconds.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PROP_NEXT: &str = "next";
+
+/// JS property key `state` on `AudioContext`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PROP_STATE: &str = "state";
+
+/// JS property value `closed` for `AudioContext.state`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_STATE_CLOSED: &str = "closed";
+
+/// JS property value `suspended` for `AudioContext.state`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_STATE_SUSPENDED: &str = "suspended";
+
+/// JS property value `running` for `AudioContext.state`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_STATE_RUNNING: &str = "running";
+
+/// JS property key `value` on `AudioParam`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PROP_VALUE: &str = "value";
+
+/// JS property key `destination` on `AudioContext`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PROP_DESTINATION: &str = "destination";
+
+/// JS property key `currentTime` on `AudioContext`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PROP_CURRENT_TIME: &str = "currentTime";
+
+/// JS property key `buffer` on `AudioBufferSourceNode` and `Uint8Array`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PROP_BUFFER: &str = "buffer";
+
+/// JS property key `byteOffset` on `Uint8Array`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PROP_BYTE_OFFSET: &str = "byteOffset";
+
+/// JS property key `duration` on `AudioBuffer`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PROP_DURATION: &str = "duration";
+
+/// JS method name `createGain` on `AudioContext`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_METHOD_CREATE_GAIN: &str = "createGain";
+
+/// JS method name `connect` on `AudioNode`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_METHOD_CONNECT: &str = "connect";
+
+/// JS method name `resume` on `AudioContext`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_METHOD_RESUME: &str = "resume";
+
+/// JS method name `catch` on `Promise`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_METHOD_CATCH: &str = "catch";
+
+/// JS method name `createBuffer` on `AudioContext`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_METHOD_CREATE_BUFFER: &str = "createBuffer";
+
+/// JS method name `getChannelData` on `AudioBuffer`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_METHOD_GET_CHANNEL_DATA: &str = "getChannelData";
+
+/// JS method name `set` on `Float32Array`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_METHOD_SET: &str = "set";
+
+/// JS method name `createBufferSource` on `AudioContext`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_METHOD_CREATE_BUFFER_SOURCE: &str = "createBufferSource";
+
+/// JS method name `start` on `AudioBufferSourceNode`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_METHOD_START: &str = "start";
+
+/// JS method name `cancelScheduledValues` on `AudioParam`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_METHOD_CANCEL_SCHEDULED: &str = "cancelScheduledValues";
+
+/// JS method name `setValueAtTime` on `AudioParam`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_METHOD_SET_VALUE_AT_TIME: &str = "setValueAtTime";

@@ -971,9 +971,7 @@ impl EuvAiDynamicUi {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvAiDynamicUi`.
-#[component]
-/// Inherent implementation of [`EuvAiDynamicUi`].
+/// Component rendering implementation for [`EuvAiDynamicUi`].
 impl EuvAiDynamicUi {
     /// Renders `EuvAiDynamicUi` into the ambient framework-managed `Context`.
     ///
@@ -984,7 +982,7 @@ impl EuvAiDynamicUi {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let hide_header: bool = self.get_hide_header();
         let streaming_mode: bool = self.get_streaming_mode();

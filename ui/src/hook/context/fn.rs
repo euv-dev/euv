@@ -692,6 +692,7 @@ pub(crate) fn build_theme_remap_pairs(from: ThemeTokens, to: ThemeTokens) -> The
         (oe.get_line_highlight(), ne.get_line_highlight()),
         (oe.get_inline_code_bg(), ne.get_inline_code_bg()),
         (oe.get_quote_bg(), ne.get_quote_bg()),
+        (oe.get_diff_unchanged_bg(), ne.get_diff_unchanged_bg()),
         (oe.get_border(), ne.get_border()),
         (oe.get_quote_border(), ne.get_quote_border()),
         (oe.get_keyword(), ne.get_keyword()),
@@ -746,22 +747,35 @@ pub(crate) fn build_theme_remap_pairs(from: ThemeTokens, to: ThemeTokens) -> The
         (op.get_border(), np.get_border()),
         (oe.get_foreground(), ne.get_foreground()),
         (oe.get_line_number(), ne.get_line_number()),
+        (oe.get_line_number_active(), ne.get_line_number_active()),
         (oe.get_comment(), ne.get_comment()),
         (oe.get_keyword(), ne.get_keyword()),
         (oe.get_control(), ne.get_control()),
+        (oe.get_self_keyword(), ne.get_self_keyword()),
         (oe.get_operator(), ne.get_operator()),
         (oe.get_string(), ne.get_string()),
+        (oe.get_escape(), ne.get_escape()),
         (oe.get_number(), ne.get_number()),
         (oe.get_constant(), ne.get_constant()),
         (oe.get_function(), ne.get_function()),
         (oe.get_ty(), ne.get_ty()),
         (oe.get_primitive(), ne.get_primitive()),
+        (oe.get_parameter(), ne.get_parameter()),
         (oe.get_property(), ne.get_property()),
         (oe.get_punctuation(), ne.get_punctuation()),
+        (oe.get_punct_colon(), ne.get_punct_colon()),
+        (oe.get_punct_semi(), ne.get_punct_semi()),
+        (oe.get_punct_dot(), ne.get_punct_dot()),
         (oe.get_inline_code_fg(), ne.get_inline_code_fg()),
         (oe.get_link(), ne.get_link()),
         (oe.get_diff_add(), ne.get_diff_add()),
         (oe.get_diff_del(), ne.get_diff_del()),
+        (oe.get_diff_header(), ne.get_diff_header()),
+        (oe.bracket_color(0), ne.bracket_color(0)),
+        (oe.bracket_color(1), ne.bracket_color(1)),
+        (oe.bracket_color(2), ne.bracket_color(2)),
+        (oe.bracket_color(3), ne.bracket_color(3)),
+        (oe.bracket_color(4), ne.bracket_color(4)),
     ];
     ThemeRemapPairs {
         surface,
@@ -1141,29 +1155,39 @@ fn remap_contextual_text(
     };
     let oe: CodeThemePalette = CodeThemePalette::resolve(from.get_mode());
     let ne: CodeThemePalette = CodeThemePalette::resolve(to.get_mode());
-    let is_code_surface: bool = rgb_eq(origin_eff_bg, oe.get_background())
-        || rgb_eq(origin_eff_bg, oe.get_line_highlight())
-        || rgb_eq(origin_eff_bg, oe.get_header_bg())
-        || rgb_eq(origin_eff_bg, oe.get_inline_code_bg());
-    let code_pairs: [(Color, Color); 18] = [
+    let is_code_surface: bool = CodeThemePalette::is_eva_editor_surface(origin_eff_bg);
+    let code_pairs: [(Color, Color); 31] = [
         (oe.get_foreground(), ne.get_foreground()),
         (oe.get_line_number(), ne.get_line_number()),
+        (oe.get_line_number_active(), ne.get_line_number_active()),
         (oe.get_comment(), ne.get_comment()),
         (oe.get_keyword(), ne.get_keyword()),
         (oe.get_control(), ne.get_control()),
+        (oe.get_self_keyword(), ne.get_self_keyword()),
         (oe.get_operator(), ne.get_operator()),
         (oe.get_string(), ne.get_string()),
+        (oe.get_escape(), ne.get_escape()),
         (oe.get_number(), ne.get_number()),
         (oe.get_constant(), ne.get_constant()),
         (oe.get_function(), ne.get_function()),
         (oe.get_ty(), ne.get_ty()),
         (oe.get_primitive(), ne.get_primitive()),
+        (oe.get_parameter(), ne.get_parameter()),
         (oe.get_property(), ne.get_property()),
         (oe.get_punctuation(), ne.get_punctuation()),
+        (oe.get_punct_colon(), ne.get_punct_colon()),
+        (oe.get_punct_semi(), ne.get_punct_semi()),
+        (oe.get_punct_dot(), ne.get_punct_dot()),
         (oe.get_inline_code_fg(), ne.get_inline_code_fg()),
         (oe.get_link(), ne.get_link()),
         (oe.get_diff_add(), ne.get_diff_add()),
         (oe.get_diff_del(), ne.get_diff_del()),
+        (oe.get_diff_header(), ne.get_diff_header()),
+        (oe.bracket_color(0), ne.bracket_color(0)),
+        (oe.bracket_color(1), ne.bracket_color(1)),
+        (oe.bracket_color(2), ne.bracket_color(2)),
+        (oe.bracket_color(3), ne.bracket_color(3)),
+        (oe.bracket_color(4), ne.bracket_color(4)),
     ];
     let code_mapped: Option<Color> = remap_color_from_pairs(origin_text, &code_pairs);
     if is_code_surface && let Some(matched) = code_mapped {

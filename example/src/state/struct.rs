@@ -556,6 +556,20 @@ pub struct LazyWaterScene {
     pub(crate) signals_cell: Rc<Cell<Option<WaterSignals>>>,
     /// Frame counter throttling steady-state timing-only telemetry signal notifications to eliminate redundant per-frame UI text re-layout.
     pub(crate) stats_throttle_tick: Rc<Cell<u8>>,
+    /// Shared cross-platform procedural audio session outputting coastal wave, splash, droplet, and slosh SFX.
+    pub(crate) game_audio: GameAudioSession,
+    /// Per-frame one-shot liquid audio cue queue drained into `game_audio`.
+    pub(crate) audio_bus: Rc<RefCell<AudioBus>>,
+    /// Previous liquid vessel tilt angle in degrees for angular slosh velocity detection.
+    pub(crate) prev_tilt_deg: Rc<Cell<f32>>,
+    /// Previous pointer-down state for splash trigger on initial vessel press.
+    pub(crate) prev_pointer_down: Rc<Cell<bool>>,
+    /// Previous pointer position for drag stir speed and droplet triggering.
+    pub(crate) prev_pointer_pos: Rc<Cell<Point>>,
+    /// Remaining cooldown seconds between procedural water droplet plinks.
+    pub(crate) droplet_cooldown: Rc<Cell<f32>>,
+    /// Remaining cooldown seconds between heavy liquid slosh swish cues.
+    pub(crate) slosh_cooldown: Rc<Cell<f32>>,
 }
 
 /// Serializable snapshot of user-configurable showcase shell and runtime preferences persisted via `Context` storage.
@@ -597,6 +611,11 @@ pub struct ShowcaseState {
     pub(crate) water_host: GameEngineHost,
     /// Embedded Blender 3D Studio & Massive-Asset Streaming Stress Lab host (zero allocation at boot until `/blender` is visited).
     pub(crate) blender_host: GameEngineHost,
+    /// Shared cross-platform procedural game audio session powering `/game`, `/game3d`, and `/water`.
+    pub(crate) game_audio: GameAudioSession,
+    /// Global game audio mute toggle synchronized across `/game`, `/game3d`, and `/water`.
+    #[get(type(copy))]
+    pub(crate) game_audio_muted: Signal<bool>,
     /// Lazily materialized `BlenderStudioRuntime` handle shared between `blender_host` and `/blender` UI controls.
     pub(crate) blender_runtime_cell: Rc<RefCell<Option<BlenderStudioRuntime>>>,
     /// Lightweight pre-wired `/blender` viewport handles populated off Frame 0 by `DeferredGameScene`.
@@ -775,6 +794,11 @@ pub struct DemoPhysicsScene {
     pub(crate) actions: ActionMap,
     /// Deterministic cross-platform sound cue bus.
     pub(crate) audio: AudioBus,
+    /// Shared cross-platform procedural audio session receiving drained 2D SFX commands.
+    pub(crate) game_audio: GameAudioSession,
+    /// Consecutive enemy destruction streak scaling `ComboChime` pitch.
+    #[get(type(copy))]
+    pub(crate) combo_streak: u32,
     /// Player ship entity handle.
     #[get(type(copy))]
     pub(crate) player_id: EntityId,
@@ -942,4 +966,32 @@ pub struct DemoOpenWorld3DScene {
     /// Last driving mode bitmask drawn to the in-canvas 3D HUD overlay.
     #[get(type(copy))]
     pub(crate) last_hud_drive_state: u8,
+    /// Shared cross-platform procedural audio session outputting engine, drift, wind, and racing SFX.
+    pub(crate) game_audio: GameAudioSession,
+    /// One-shot 3D racing SFX cue bus drained every tick into `game_audio`.
+    pub(crate) audio_bus: AudioBus,
+    /// Previous active gear index for sequential `GearShift` SFX edge detection.
+    #[get(type(copy))]
+    pub(crate) prev_gear: u8,
+    /// Previous boost active state for `TurboBoost` rising-edge ignition cue.
+    #[get(type(copy))]
+    pub(crate) prev_boost_active: bool,
+    /// Previous exhaust backfire state for `ExhaustBackfire` rising-edge crackle cue.
+    #[get(type(copy))]
+    pub(crate) prev_backfire_active: bool,
+    /// Previous forward speed in meters per second for hard-braking `BrakeScreech` detection.
+    #[get(type(copy))]
+    pub(crate) prev_speed_mps: f32,
+    /// Previous camera shake magnitude for barrier/curb `CarCollision` spike detection.
+    #[get(type(copy))]
+    pub(crate) prev_camera_shake: f32,
+    /// Cumulative traveled distance since the previous coastal sector `Checkpoint` chime in meters.
+    #[get(type(copy))]
+    pub(crate) checkpoint_dist_m: f32,
+    /// Remaining cooldown seconds between `BrakeScreech` cues.
+    #[get(type(copy))]
+    pub(crate) brake_sfx_cooldown: f32,
+    /// Remaining cooldown seconds between `CarCollision` impact cues.
+    #[get(type(copy))]
+    pub(crate) collision_sfx_cooldown: f32,
 }

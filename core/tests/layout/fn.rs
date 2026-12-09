@@ -2855,3 +2855,312 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
         .unwrap_or_default();
     assert!(cleared_preedit.is_empty());
 }
+
+#[test]
+fn flex_row_percent_child_with_grow_sibling_tightly_hugs_content_height_without_double_percent() {
+    fn build_scene(pct: f32) -> (SceneTree, NodeId, NodeId, NodeId, NodeId, NodeId) {
+        let mut tree: SceneTree = SceneTree::default();
+        let root: NodeId = tree.get_root();
+        let split_row: NodeId = tree.create_view(
+            Style::default()
+                .row()
+                .width(Length::Percent(100.0))
+                .align(AlignItems::Stretch)
+                .border(1.0, Color::rgba(120, 120, 120, 255)),
+        );
+        let mut first_pane_style: Style = Style::default()
+            .column()
+            .width(Length::Percent(pct))
+            .padding(Edges::all(8.0))
+            .flex_shrink(0.0);
+        let _: &mut LayoutStyle = first_pane_style
+            .get_mut_layout()
+            .set_align_self(AlignSelf::Stretch);
+        let first_pane: NodeId = tree.create_view(first_pane_style);
+        let first_card: NodeId = tree.create_view(
+            Style::default()
+                .column()
+                .width(Length::Percent(100.0))
+                .padding(Edges::all(12.0))
+                .gap(8.0),
+        );
+        let first_text: NodeId = tree.create_text(
+            "Drag the center handle or press arrow keys to resize. Double-click resets."
+                .to_string(),
+            Style::default().font_size(14.0),
+        );
+        let gutter: NodeId = tree.create_view(
+            Style::default()
+                .row()
+                .width(Length::Px(10.0))
+                .flex_shrink(0.0),
+        );
+        let mut second_pane_style: Style = Style::default()
+            .column()
+            .padding(Edges::all(8.0))
+            .flex_grow(1.0)
+            .flex_shrink(1.0);
+        let _: &mut LayoutStyle = second_pane_style
+            .get_mut_layout()
+            .set_align_self(AlignSelf::Stretch);
+        let second_pane: NodeId = tree.create_view(second_pane_style);
+        let second_card: NodeId = tree.create_view(
+            Style::default()
+                .column()
+                .width(Length::Percent(100.0))
+                .padding(Edges::all(12.0))
+                .gap(8.0),
+        );
+        let second_text: NodeId = tree.create_text(
+            "Secondary pane expands smoothly while preserving min/max ratios.".to_string(),
+            Style::default().font_size(14.0),
+        );
+        tree.append_child(first_card, first_text);
+        tree.append_child(first_pane, first_card);
+        tree.append_child(second_card, second_text);
+        tree.append_child(second_pane, second_card);
+        tree.append_child(split_row, first_pane);
+        tree.append_child(split_row, gutter);
+        tree.append_child(split_row, second_pane);
+        tree.append_child(root, split_row);
+        (
+            tree,
+            split_row,
+            first_pane,
+            first_card,
+            second_pane,
+            second_card,
+        )
+    }
+    for &viewport_w in [324.0_f32, 740.0, 900.0].iter() {
+        for &pct in [25.0_f32, 50.0, 75.0].iter() {
+            let (mut serial_tree, s_row, s_first, s_fcard, s_second, s_scard): (
+                SceneTree,
+                NodeId,
+                NodeId,
+                NodeId,
+                NodeId,
+                NodeId,
+            ) = build_scene(pct);
+            let (mut parallel_tree, p_row, p_first, p_fcard, p_second, p_scard): (
+                SceneTree,
+                NodeId,
+                NodeId,
+                NodeId,
+                NodeId,
+                NodeId,
+            ) = build_scene(pct);
+            let viewport: Size = Size::new(viewport_w, 900.0);
+            let mut serial_engine: LayoutEngine = LayoutEngine::default();
+            let mut parallel_engine: LayoutEngine = LayoutEngine::default();
+            let _: LayoutStats = serial_engine.compute_serial(&mut serial_tree, viewport);
+            let _: LayoutStats = parallel_engine.compute(&mut parallel_tree, viewport);
+            let s_row_rect: Rect = serial_tree
+                .get_node(s_row)
+                .unwrap()
+                .get_layout_box()
+                .get_bounds();
+            let s_first_rect: Rect = serial_tree
+                .get_node(s_first)
+                .unwrap()
+                .get_layout_box()
+                .get_bounds();
+            let s_fcard_rect: Rect = serial_tree
+                .get_node(s_fcard)
+                .unwrap()
+                .get_layout_box()
+                .get_bounds();
+            let s_second_rect: Rect = serial_tree
+                .get_node(s_second)
+                .unwrap()
+                .get_layout_box()
+                .get_bounds();
+            let s_scard_rect: Rect = serial_tree
+                .get_node(s_scard)
+                .unwrap()
+                .get_layout_box()
+                .get_bounds();
+            let inner_row_w: f32 = viewport_w - 2.0;
+            let expected_first_w: f32 = inner_row_w * (pct / 100.0);
+            assert!(
+                (s_first_rect.get_width() - expected_first_w).abs() <= 1.0,
+                "first pane width must resolve once ({expected_first_w:.1}px), got {:.1}px at vw={viewport_w} pct={pct}",
+                s_first_rect.get_width()
+            );
+            let expected_row_h: f32 =
+                s_fcard_rect.get_height().max(s_scard_rect.get_height()) + 16.0 + 2.0;
+            assert!(
+                (s_row_rect.get_height() - expected_row_h).abs() <= 1.5,
+                "split row height must tightly hug card height ({expected_row_h:.1}px), got {:.1}px at vw={viewport_w} pct={pct} (first_card={:.1}, second_card={:.1})",
+                s_row_rect.get_height(),
+                s_fcard_rect.get_height(),
+                s_scard_rect.get_height()
+            );
+            assert!(
+                (s_first_rect.get_height() - s_second_rect.get_height()).abs() <= 0.5,
+                "stretched panes must match height at vw={viewport_w} pct={pct}"
+            );
+            for (s_id, p_id) in [
+                (s_row, p_row),
+                (s_first, p_first),
+                (s_fcard, p_fcard),
+                (s_second, p_second),
+                (s_scard, p_scard),
+            ]
+            .into_iter()
+            {
+                let sb: Rect = serial_tree
+                    .get_node(s_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_bounds();
+                let pb: Rect = parallel_tree
+                    .get_node(p_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_bounds();
+                assert!(
+                    (sb.get_width() - pb.get_width()).abs() <= 0.01
+                        && (sb.get_height() - pb.get_height()).abs() <= 0.01,
+                    "serial vs parallel parity mismatch at vw={viewport_w} pct={pct}: serial={sb:?} parallel={pb:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn layout_engine_sanitizes_nan_inf_negative_and_zero_viewports_scales_and_constraints() {
+    fn build_degenerate_tree() -> (SceneTree, Vec<NodeId>) {
+        let mut tree: SceneTree = SceneTree::default();
+        let root: NodeId = tree.get_root();
+        let mut nan_box_style: Style = Style::default()
+            .column()
+            .width(Length::Px(f32::NAN))
+            .height(Length::Px(f32::INFINITY))
+            .padding(Edges::all(f32::NAN))
+            .border(f32::NAN, Color::rgba(0, 0, 0, 255));
+        let _: &mut LayoutStyle = nan_box_style
+            .get_mut_layout()
+            .set_min_width(Length::Px(f32::NAN))
+            .set_max_width(Length::Px(f32::INFINITY))
+            .set_min_height(Length::Px(-25.0))
+            .set_max_height(Length::Px(f32::NAN))
+            .set_aspect_ratio(Some(f32::NAN));
+        let nan_box: NodeId = tree.create_view(nan_box_style);
+        let mut inf_ratio_style: Style = Style::default()
+            .width(Length::Px(120.0))
+            .padding(Edges::new(-5.0, f32::INFINITY, f32::NEG_INFINITY, 4.0));
+        let _: &mut LayoutStyle = inf_ratio_style
+            .get_mut_layout()
+            .set_aspect_ratio(Some(f32::INFINITY));
+        let inf_ratio_box: NodeId = tree.create_view(inf_ratio_style);
+        let mut neg_ratio_style: Style = Style::default().height(Length::Px(80.0));
+        let _: &mut LayoutStyle = neg_ratio_style
+            .get_mut_layout()
+            .set_aspect_ratio(Some(-2.0));
+        let neg_ratio_box: NodeId = tree.create_view(neg_ratio_style);
+        let mut valid_ratio_style: Style = Style::default().width(Length::Px(100.0));
+        let _: &mut LayoutStyle = valid_ratio_style
+            .get_mut_layout()
+            .set_aspect_ratio(Some(2.0));
+        let valid_ratio_box: NodeId = tree.create_view(valid_ratio_style);
+        let mut valid_h_ratio_style: Style = Style::default().height(Length::Px(60.0));
+        let _: &mut LayoutStyle = valid_h_ratio_style
+            .get_mut_layout()
+            .set_align_self(AlignSelf::Start)
+            .set_aspect_ratio(Some(1.5));
+        let valid_h_ratio_box: NodeId = tree.create_view(valid_h_ratio_style);
+        let label: NodeId =
+            tree.create_text("Sanitized".to_string(), Style::default().font_size(14.0));
+        tree.append_child(nan_box, label);
+        tree.append_children(
+            root,
+            &[
+                nan_box,
+                inf_ratio_box,
+                neg_ratio_box,
+                valid_ratio_box,
+                valid_h_ratio_box,
+            ],
+        );
+        (
+            tree,
+            vec![
+                root,
+                nan_box,
+                inf_ratio_box,
+                neg_ratio_box,
+                valid_ratio_box,
+                valid_h_ratio_box,
+                label,
+            ],
+        )
+    }
+    let test_viewports: [Size; 6] = [
+        Size::new(f32::NAN, f32::NAN),
+        Size::new(f32::INFINITY, f32::NEG_INFINITY),
+        Size::new(-120.0, -40.0),
+        Size::new(0.0, 0.0),
+        Size::new(1.0e12, 1.0e12),
+        Size::new(640.0, 480.0),
+    ];
+    let test_scales: [f32; 6] = [f32::NAN, 0.0, -2.0, f32::INFINITY, 0.1, 2.0];
+    let mut serial_engine: LayoutEngine = LayoutEngine::default();
+    let mut parallel_engine: LayoutEngine = LayoutEngine::default();
+    for (idx, viewport) in test_viewports.into_iter().enumerate() {
+        let (mut serial_tree, serial_ids): (SceneTree, Vec<NodeId>) = build_degenerate_tree();
+        let (mut parallel_tree, parallel_ids): (SceneTree, Vec<NodeId>) = build_degenerate_tree();
+        let _: LayoutStats = serial_engine.compute_serial(&mut serial_tree, viewport);
+        let _: LayoutStats = parallel_engine.compute_parallel(&mut parallel_tree, viewport);
+        let _: (LayoutStats, LayoutDamageReport) =
+            serial_engine.compute_with_damage(&mut serial_tree, viewport, test_scales[idx]);
+        let _: LayoutStats = serial_engine.compute(&mut serial_tree, viewport);
+        for (&sid, &pid) in serial_ids.iter().zip(parallel_ids.iter()) {
+            let sb: Rect = serial_tree
+                .get_node(sid)
+                .unwrap()
+                .get_layout_box()
+                .get_bounds();
+            let pb: Rect = parallel_tree
+                .get_node(pid)
+                .unwrap()
+                .get_layout_box()
+                .get_bounds();
+            assert!(
+                sb.get_x().is_finite()
+                    && sb.get_y().is_finite()
+                    && sb.get_width().is_finite()
+                    && sb.get_height().is_finite()
+                    && sb.get_width() >= 0.0
+                    && sb.get_height() >= 0.0,
+                "serial bounds must stay finite non-negative for viewport={viewport:?}, got {sb:?}"
+            );
+            assert!(
+                pb.get_x().is_finite()
+                    && pb.get_y().is_finite()
+                    && pb.get_width().is_finite()
+                    && pb.get_height().is_finite()
+                    && pb.get_width() >= 0.0
+                    && pb.get_height() >= 0.0,
+                "parallel bounds must stay finite non-negative for viewport={viewport:?}, got {pb:?}"
+            );
+        }
+    }
+    let (mut tree_valid, ids_valid): (SceneTree, Vec<NodeId>) = build_degenerate_tree();
+    let _: LayoutStats = serial_engine.compute_serial(&mut tree_valid, Size::new(640.0, 480.0));
+    let valid_w_rect: Rect = tree_valid
+        .get_node(ids_valid[4])
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let valid_h_rect: Rect = tree_valid
+        .get_node(ids_valid[5])
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    assert!((valid_w_rect.get_width() - 100.0).abs() <= 0.1);
+    assert!((valid_w_rect.get_height() - 50.0).abs() <= 0.1);
+    assert!((valid_h_rect.get_width() - 90.0).abs() <= 0.1);
+    assert!((valid_h_rect.get_height() - 60.0).abs() <= 0.1);
+}

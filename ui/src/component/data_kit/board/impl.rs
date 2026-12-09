@@ -320,9 +320,7 @@ impl EuvKanbanBoard {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvKanbanBoard`.
-#[component]
-/// Inherent implementation of [`EuvKanbanBoard`].
+/// Component rendering implementation for [`EuvKanbanBoard`].
 impl EuvKanbanBoard {
     /// Renders `EuvKanbanBoard` into the ambient framework-managed `Context`.
     ///
@@ -333,7 +331,7 @@ impl EuvKanbanBoard {
     /// # Returns
     ///
     /// - `NodeId` - Mounted Kanban board root node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let columns_sig: Signal<Vec<EuvKanbanColumn>> = self.get_columns();

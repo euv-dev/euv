@@ -352,8 +352,16 @@ impl IncrementalGpuGlyphAtlas {
         }
     }
 
+    /// Forces the next driver and direct-GPU submission to re-upload the entire R8 glyph atlas after surface or context recreation.
+    pub(crate) fn mark_full_upload(&mut self) {
+        self.get_mut_pending_dirty_rects().clear();
+        self.get_mut_submission_dirty_rects().clear();
+        self.set_needs_full_upload(true);
+        self.set_submission_needs_full_upload(true);
+    }
+
     /// Clears all shelf placements and pixels, marking the atlas for a clean full upload.
-    fn reset_shelves(&mut self) {
+    pub(crate) fn reset_shelves(&mut self) {
         self.get_mut_placements().clear();
         self.get_mut_pixels().fill(0);
         self.set_cursor_x(GPU_GLYPH_ATLAS_PAD_PX);
@@ -858,6 +866,12 @@ impl IncrementalGpuImageAtlas {
             );
             placement.set_uv_rect(uv);
         }
+    }
+
+    /// Forces the next direct-GPU submission to re-upload the entire RGBA8 image atlas after surface or context recreation.
+    pub(crate) fn mark_full_upload(&mut self) {
+        self.get_mut_submission_dirty_rects().clear();
+        self.set_submission_needs_full_upload(true);
     }
 
     /// Clears all packed image placements and pixels, scheduling a clean full RGBA8 upload.

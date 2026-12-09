@@ -172,6 +172,23 @@ pub(crate) fn linux_dlsym(handle: *mut c_void, sym: &'static str) -> *mut c_void
     unsafe { dlsym(handle, sym.as_ptr().cast::<c_char>()) }
 }
 
+/// Non-fatal X11 protocol error handler preventing transient `BadWindow`/`BadDrawable` events during fast resize or close from calling `_XDefaultError -> exit(1)`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - X11 `Display*` pointer.
+/// - `*mut c_void` - X11 `XErrorEvent*` pointer.
+///
+/// # Returns
+///
+/// - `i32` - Always `0` to continue execution safely.
+unsafe extern "C" fn linux_x11_nonfatal_error_handler(
+    _display: *mut c_void,
+    _event: *mut c_void,
+) -> i32 {
+    0
+}
+
 /// Resolves and caches all `libX11.so.6` function pointers once per process (zero per-frame `dlsym`).
 ///
 /// # Returns
@@ -185,7 +202,7 @@ pub(crate) fn linux_x11_syms() -> &'static LinuxX11Syms {
             if x11.is_null() {
                 return LinuxX11Syms::default();
             }
-            LinuxX11Syms {
+            let syms: LinuxX11Syms = LinuxX11Syms {
                 lib: x11 as usize,
                 open_display: linux_dlsym(x11, SYM_X_OPEN_DISPLAY) as usize,
                 default_screen: linux_dlsym(x11, SYM_X_DEFAULT_SCREEN) as usize,
@@ -210,7 +227,15 @@ pub(crate) fn linux_x11_syms() -> &'static LinuxX11Syms {
                 lookup_string: linux_dlsym(x11, SYM_X_LOOKUP_STRING) as usize,
                 resource_manager_string: linux_dlsym(x11, SYM_X_RESOURCE_MANAGER_STRING) as usize,
                 connection_number: linux_dlsym(x11, SYM_X_CONNECTION_NUMBER) as usize,
+                set_error_handler: linux_dlsym(x11, SYM_X_SET_ERROR_HANDLER) as usize,
+            };
+            if syms.set_error_handler != 0 {
+                let set_handler: unsafe extern "C" fn(
+                    unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32,
+                ) -> *mut c_void = transmute(syms.set_error_handler as *const c_void);
+                let _: *mut c_void = set_handler(linux_x11_nonfatal_error_handler);
             }
+            syms
         }
     })
 }
@@ -343,6 +368,7 @@ pub(crate) fn linux_egl_gles_syms() -> &'static LinuxEglGlesSyms {
                 egl_make_current: linux_dlsym(egl, SYM_EGL_MAKE_CURRENT) as usize,
                 egl_swap_interval: linux_dlsym(egl, SYM_EGL_SWAP_INTERVAL) as usize,
                 egl_swap_buffers: linux_dlsym(egl, SYM_EGL_SWAP_BUFFERS) as usize,
+                egl_get_error: linux_dlsym(egl, SYM_EGL_GET_ERROR) as usize,
                 egl_destroy_surface: linux_dlsym(egl, SYM_EGL_DESTROY_SURFACE) as usize,
                 egl_destroy_context: linux_dlsym(egl, SYM_EGL_DESTROY_CONTEXT) as usize,
                 egl_terminate: linux_dlsym(egl, SYM_EGL_TERMINATE) as usize,
@@ -767,8 +793,11 @@ pub(crate) fn linux_egl_create_surface(
     if is_wayland && !syms.get_wayland_egl_ready() {
         return None;
     }
-    let w: u32 = width.max(1);
-    let h: u32 = height.max(1);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let w: u32 = width.clamp(1, LINUX_GLES_MAX_TEXTURE_DIM);
+    let h: u32 = height.clamp(1, LINUX_GLES_MAX_TEXTURE_DIM);
     // SAFETY: Dynamically invokes standard EGL 1.4/1.5 + GLES 3.0 + Wayland-EGL functions with null checks.
     unsafe {
         let egl_get_display: unsafe extern "C" fn(*mut c_void) -> *mut c_void =
@@ -1146,24 +1175,29 @@ pub(crate) fn linux_egl_present_batch(
             ERR_LINUX_EGL_UNAVAILABLE.to_string(),
         ));
     }
-    let vw: u32 = batch.get_viewport_width().max(1);
-    let vh: u32 = batch.get_viewport_height().max(1);
+    let vw: u32 = batch
+        .get_viewport_width()
+        .clamp(1, LINUX_GLES_MAX_TEXTURE_DIM);
+    let vh: u32 = batch
+        .get_viewport_height()
+        .clamp(1, LINUX_GLES_MAX_TEXTURE_DIM);
     // SAFETY: Dynamically invokes bound EGL + GLES 3.0 functions on the active surface context.
     unsafe {
-        if surface.get_is_wayland()
-            && surface.get_wl_egl_window() != 0
-            && (vw != surface.get_width() || vh != surface.get_height())
-            && syms.get_wl_egl_window_resize() != 0
-        {
-            let resize_wl_egl: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32) =
-                transmute(syms.get_wl_egl_window_resize() as *const c_void);
-            resize_wl_egl(
-                surface.get_wl_egl_window() as *mut c_void,
-                vw as i32,
-                vh as i32,
-                0,
-                0,
-            );
+        if vw != surface.get_width() || vh != surface.get_height() {
+            if surface.get_is_wayland()
+                && surface.get_wl_egl_window() != 0
+                && syms.get_wl_egl_window_resize() != 0
+            {
+                let resize_wl_egl: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32) =
+                    transmute(syms.get_wl_egl_window_resize() as *const c_void);
+                resize_wl_egl(
+                    surface.get_wl_egl_window() as *mut c_void,
+                    vw as i32,
+                    vh as i32,
+                    0,
+                    0,
+                );
+            }
             surface.set_width(vw);
             surface.set_height(vh);
         }
@@ -1180,9 +1214,7 @@ pub(crate) fn linux_egl_present_batch(
             surface.get_egl_context() as *mut c_void,
         ) == 0
         {
-            return Err(PlatformError::SurfaceError(
-                ERR_LINUX_EGL_UNAVAILABLE.to_string(),
-            ));
+            return Err(linux_egl_failure_error(syms));
         }
         let active_tex: unsafe extern "C" fn(u32) =
             transmute(syms.get_gl_active_texture() as *const c_void);
@@ -1462,12 +1494,48 @@ pub(crate) fn linux_egl_present_batch(
             surface.get_egl_surface() as *mut c_void,
         ) == 0
         {
-            return Err(PlatformError::SurfaceError(
-                ERR_LINUX_EGL_UNAVAILABLE.to_string(),
-            ));
+            return Err(linux_egl_failure_error(syms));
         }
         Ok(())
     }
+}
+
+/// Returns `true` when an EGL error code indicates surface, native window, or context loss requiring recreation.
+///
+/// # Arguments
+///
+/// - `u32` - Error code returned by `eglGetError`.
+///
+/// # Returns
+///
+/// - `bool` - `true` for `EGL_CONTEXT_LOST`, `EGL_BAD_SURFACE`, or `EGL_BAD_NATIVE_WINDOW`.
+pub(crate) fn linux_egl_error_is_device_lost(err: u32) -> bool {
+    if err == EGL_CONTEXT_LOST || err == EGL_BAD_SURFACE {
+        return true;
+    }
+    err == EGL_BAD_NATIVE_WINDOW
+}
+
+/// Queries `eglGetError` when available and classifies the failure as device-lost or generic EGL unavailability.
+///
+/// # Arguments
+///
+/// - `&LinuxEglGlesSyms` - Resolved EGL/GLES3 symbol table.
+///
+/// # Returns
+///
+/// - `PlatformError` - `SurfaceError` tagged with `ERR_LINUX_EGL_DEVICE_LOST` when the EGL surface/context was lost.
+unsafe fn linux_egl_failure_error(syms: &LinuxEglGlesSyms) -> PlatformError {
+    if syms.get_egl_get_error() != 0 {
+        // SAFETY: `eglGetError` takes no parameters and returns the last EGL error code for the current thread.
+        let get_error: unsafe extern "C" fn() -> u32 =
+            unsafe { transmute(syms.get_egl_get_error() as *const c_void) };
+        let err: u32 = unsafe { get_error() };
+        if linux_egl_error_is_device_lost(err) {
+            return PlatformError::SurfaceError(ERR_LINUX_EGL_DEVICE_LOST.to_string());
+        }
+    }
+    PlatformError::SurfaceError(ERR_LINUX_EGL_UNAVAILABLE.to_string())
 }
 
 /// Allocates an uninitialized `GL_RGBA8` render-target texture with linear clamp-to-edge filtering.
@@ -3934,24 +4002,25 @@ pub(crate) fn linux_egl_present_submission(
             ERR_LINUX_EGL_UNAVAILABLE.to_string(),
         ));
     }
-    let vw: u32 = submission.get_width().max(1);
-    let vh: u32 = submission.get_height().max(1);
+    let vw: u32 = submission.get_width().clamp(1, LINUX_GLES_MAX_TEXTURE_DIM);
+    let vh: u32 = submission.get_height().clamp(1, LINUX_GLES_MAX_TEXTURE_DIM);
     // SAFETY: Dynamically invokes bound EGL + GLES 3.0 functions on the active surface context.
     unsafe {
-        if surface.get_is_wayland()
-            && surface.get_wl_egl_window() != 0
-            && (vw != surface.get_width() || vh != surface.get_height())
-            && syms.get_wl_egl_window_resize() != 0
-        {
-            let resize_wl_egl: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32) =
-                transmute(syms.get_wl_egl_window_resize() as *const c_void);
-            resize_wl_egl(
-                surface.get_wl_egl_window() as *mut c_void,
-                vw as i32,
-                vh as i32,
-                0,
-                0,
-            );
+        if vw != surface.get_width() || vh != surface.get_height() {
+            if surface.get_is_wayland()
+                && surface.get_wl_egl_window() != 0
+                && syms.get_wl_egl_window_resize() != 0
+            {
+                let resize_wl_egl: unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32) =
+                    transmute(syms.get_wl_egl_window_resize() as *const c_void);
+                resize_wl_egl(
+                    surface.get_wl_egl_window() as *mut c_void,
+                    vw as i32,
+                    vh as i32,
+                    0,
+                    0,
+                );
+            }
             surface.set_width(vw);
             surface.set_height(vh);
         }
@@ -3968,9 +4037,7 @@ pub(crate) fn linux_egl_present_submission(
             surface.get_egl_context() as *mut c_void,
         ) == 0
         {
-            return Err(PlatformError::SurfaceError(
-                ERR_LINUX_EGL_UNAVAILABLE.to_string(),
-            ));
+            return Err(linux_egl_failure_error(syms));
         }
         let active_tex: unsafe extern "C" fn(u32) =
             transmute(syms.get_gl_active_texture() as *const c_void);
@@ -4280,9 +4347,7 @@ pub(crate) fn linux_egl_present_submission(
             surface.get_egl_surface() as *mut c_void,
         ) == 0
         {
-            return Err(PlatformError::SurfaceError(
-                ERR_LINUX_EGL_UNAVAILABLE.to_string(),
-            ));
+            return Err(linux_egl_failure_error(syms));
         }
         Ok((total_ranges.max(1), total_prims))
     }

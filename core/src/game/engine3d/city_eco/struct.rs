@@ -383,3 +383,14 @@ pub(crate) struct CityOccupancyTracker3D {
     #[get(type(copy))]
     pub(crate) ground_bounds: (f32, f32, f32, f32),
 }
+
+/// Cached exact triangle-mesh elevation grid matching `build_carved_city_ground_mesh` for zero-penetration car, prop, and camera height queries.
+#[derive(Clone, Debug, Getter)]
+pub(crate) struct CityGroundSurfaceGrid3D {
+    /// Sorted world-space East (X) grid vertex coordinates in meters.
+    pub(crate) east_samples: Vec<f32>,
+    /// Sorted world-space North (Z) grid vertex coordinates in meters.
+    pub(crate) north_samples: Vec<f32>,
+    /// Row-major vertex elevations (`row * east_samples.len() + col`) in meters.
+    pub(crate) elevations: Vec<f32>,
+}

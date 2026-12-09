@@ -1,6 +1,7 @@
 use super::*;
 
 /// Compact dismissible or labeled metadata tag.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvTag {
     /// Tag text label.
@@ -14,6 +15,7 @@ pub struct EuvTag {
 }
 
 /// Circular initials avatar surface.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvAvatar {
     /// Display initials (1-2 chars).
@@ -27,6 +29,7 @@ pub struct EuvAvatar {
 }
 
 /// Crisp vector-rendered symbolic icon badge.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvIcon {
     /// Symbolic glyph string (used when `icon` is `None`).
@@ -46,6 +49,7 @@ pub struct EuvIcon {
 }
 
 /// Keyboard shortcut keycap indicator (`Cmd`, `Ctrl`, `K`).
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvKbd {
     /// Keycap text.
@@ -56,6 +60,7 @@ pub struct EuvKbd {
 }
 
 /// Semantic typography text node across heading, body, and caption scales.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvTypography {
     /// Text string.
@@ -69,6 +74,7 @@ pub struct EuvTypography {
 }
 
 /// Empty-state placeholder card with title and explanation.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvEmpty {
     /// Empty-state heading.
@@ -81,6 +87,7 @@ pub struct EuvEmpty {
 }
 
 /// Shimmer-style skeleton loading placeholder rectangle.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvSkeleton {
     /// Active theme tokens.
@@ -93,6 +100,7 @@ pub struct EuvSkeleton {
 }
 
 /// Vector circular activity spinner rendered via `Canvas`.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvSpinner {
     /// Diameter in logical pixels.
@@ -115,6 +123,7 @@ pub struct EuvTimelineItem {
 }
 
 /// Vertical chronological timeline component.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvTimeline {
     /// Ordered milestone entries.
@@ -125,6 +134,7 @@ pub struct EuvTimeline {
 }
 
 /// Structured vertical list component with dividers.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvList {
     /// Ordered row text labels.
@@ -144,6 +154,7 @@ pub struct EuvTreeNode {
 }
 
 /// Indented hierarchical tree viewer component with interactive branch folding and optional node selection.
+#[component]
 #[derive(Clone, Data, New, Props)]
 pub struct EuvTree {
     /// Root tree nodes.

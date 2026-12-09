@@ -17,6 +17,16 @@ pub const FONT_FAMILY_WEB_MONO: &str =
     "\"JetBrains Mono\", \"SF Mono\", Menlo, Monaco, Consolas, ui-monospace, monospace";
 /// Maximum default strip width in pixels when packing batched missing Web glyphs.
 pub const WEB_GLYPH_STRIP_MAX_WIDTH: u32 = 2048;
+/// FreeType 1-bit monochrome bitmap pixel mode (`FT_PIXEL_MODE_MONO`).
+pub const FT_PIXEL_MODE_MONO: u8 = 1;
+/// FreeType 8-bit grayscale bitmap pixel mode (`FT_PIXEL_MODE_GRAY`).
+pub const FT_PIXEL_MODE_GRAY: u8 = 2;
+/// FreeType 2-bit grayscale bitmap pixel mode (`FT_PIXEL_MODE_GRAY2`).
+pub const FT_PIXEL_MODE_GRAY2: u8 = 3;
+/// FreeType 4-bit grayscale bitmap pixel mode (`FT_PIXEL_MODE_GRAY4`).
+pub const FT_PIXEL_MODE_GRAY4: u8 = 4;
+/// FreeType 32-bit premultiplied BGRA bitmap pixel mode (`FT_PIXEL_MODE_BGRA`).
+pub const FT_PIXEL_MODE_BGRA: u8 = 7;
 
 pub(crate) const CJK_UNIFIED_START: u32 = 0x4E00;
 pub(crate) const CJK_UNIFIED_END: u32 = 0x9FFF;
@@ -165,12 +175,6 @@ pub(crate) const SYM_FT_LOAD_GLYPH: &str = "FT_Load_Glyph";
 pub(crate) const FT_LOAD_RENDER: i32 = 4;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const FT_LOAD_COLOR: i32 = 1 << 20;
-#[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) const FT_PIXEL_MODE_MONO: u8 = 1;
-#[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) const FT_PIXEL_MODE_GRAY: u8 = 2;
-#[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) const FT_PIXEL_MODE_BGRA: u8 = 7;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const RTLD_LAZY_FONT: i32 = 1;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]

@@ -484,16 +484,14 @@ impl EuvFormField {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvFormField`.
-#[component]
-/// Inherent implementation of [`EuvFormField`].
+/// Component rendering implementation for [`EuvFormField`].
 impl EuvFormField {
     /// Renders `EuvFormField` into the ambient framework-managed `Context`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);

@@ -1,6 +1,7 @@
 use super::*;
 
 /// Compact status pill badge component.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvBadge {
     /// Badge text label.
@@ -15,6 +16,7 @@ pub struct EuvBadge {
 }
 
 /// Semantic alert banner displaying title and message.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvAlert {
     /// Alert heading.
@@ -34,6 +36,7 @@ pub struct EuvAlert {
 }
 
 /// Linear progress bar displaying normalized completion in `[0.0, 1.0]`.
+#[component]
 #[derive(Clone, Copy, Data, Debug, New, Props)]
 pub struct EuvProgress {
     /// Progress fraction clamped to `[0.0, 1.0]`.
@@ -108,6 +111,7 @@ pub struct EuvVirtualListHandle {
 }
 
 /// Simple structured cross-platform data table.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvTable {
     /// Ordered column header labels.

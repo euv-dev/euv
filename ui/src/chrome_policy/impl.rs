@@ -249,7 +249,9 @@ impl ChromeLayoutStrategy for SideSafeRailStrategy {
         };
         let dock_left: f32 = if is_right {
             let centered_left: f32 = vp_w - right_raw + (right_raw - dock_w) * 0.5;
-            (centered_left - optical_shift).clamp(vp_w - right_raw + 4.0, vp_w - dock_w - 4.0)
+            let min_left: f32 = vp_w - right_raw + 4.0;
+            let max_left: f32 = (vp_w - dock_w - 4.0).max(min_left);
+            (centered_left - optical_shift).clamp(min_left, max_left)
         } else {
             let centered_left: f32 = (left_raw - dock_w) * 0.5;
             (centered_left + optical_shift).clamp(4.0, (left_raw - dock_w - 4.0).max(4.0))

@@ -1,6 +1,7 @@
 use super::*;
 
 /// Live-filtered suggestion input with highlighted matching substrings, keyboard Up/Down/Enter/Escape navigation, and empty-match fallback.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvAutocomplete {
     /// Bound reactive input text signal.
@@ -43,6 +44,7 @@ pub struct EuvAutocomplete {
 }
 
 /// Standardized search bar with leading search icon, reactive clear button, optional loading spinner, optional shortcut keycap (`⌘K`), and Enter/Escape key handlers.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvSearchBar {
     /// Bound reactive search query string signal.
@@ -103,6 +105,7 @@ pub struct EuvMentionCandidate {
 }
 
 /// Text input or composer detecting `@trigger` tokens, popping up a filterable candidate list, and inserting `@handle ` seamlessly at the trigger position.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvMentionInput {
     /// Bound reactive text value signal.

@@ -761,3 +761,256 @@ fn distinct_worlds_emit_globally_unique_pbr_and_world3d_mesh_revisions() {
     assert!(world_rev_second > 0);
     assert_ne!(world_rev_first, world_rev_second);
 }
+
+#[test]
+fn gpu_pbr_and_metal_scene_shaders_enforce_clear_air_fog_and_ocean_ripples() {
+    assert!(MSL_GPU_SCENE_SHADER.contains("max(dist - 38.0, 0.0)"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("clamp(fog_t, 0.0, 0.62)"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("shore_foam"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("crest_foam"));
+    assert!(MSL_GPU_SCENE_SHADER.contains("float p4 ="));
+    assert!(MSL_PBR_SCENE_SHADER.contains("max(cam_dist - 38.0f, 0.0f)"));
+    assert!(MSL_PBR_SCENE_SHADER.contains("clamp(fog_t, 0.0f, 0.62f)"));
+    assert!(GLSL_ES3_PBR_SCENE_FRAG_SHADER.contains("max(cam_dist - 38.0, 0.0)"));
+    assert!(GLSL_ES3_PBR_SCENE_FRAG_SHADER.contains("clamp(fog_t, 0.0, 0.62)"));
+    assert!(HLSL_PBR_SCENE_SHADER.contains("max(cam_dist - 38.0, 0.0)"));
+    assert!(HLSL_PBR_SCENE_SHADER.contains("clamp(fog_t, 0.0, 0.62)"));
+    assert!(WGSL_PBR_SCENE_SHADER.contains("max(cam_dist - 38.0, 0.0)"));
+    assert!(WGSL_PBR_SCENE_SHADER.contains("clamp(fog_t, 0.0, 0.62)"));
+    assert!(WGSL_PBR_SCENE_SHADER.contains("let srgb ="));
+}
+
+#[test]
+fn tsr_upscaler_simd_1to1_and_subnative_paths_are_deterministic_and_preserve_sky() {
+    fn build_scene(w: usize, h: usize) -> (Vec<u8>, Vec<f32>) {
+        let mut rgba: Vec<u8> = Vec::with_capacity(w * h * 4);
+        let mut depth: Vec<f32> = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                if y < h / 2 {
+                    rgba.extend_from_slice(&[90, 165, 235, 255]);
+                    depth.push(0.0);
+                } else {
+                    let r: u8 = ((x * 7 + y * 5) & 0xFF) as u8;
+                    let g: u8 = ((x * 3 + y * 11 + 40) & 0xFF) as u8;
+                    let b: u8 = ((x * 5 + y * 9 + 80) & 0xFF) as u8;
+                    rgba.extend_from_slice(&[r, g, b, 255]);
+                    depth.push(0.04 + ((y - h / 2) as f32) * 0.005);
+                }
+            }
+        }
+        (rgba, depth)
+    }
+    let (src_1to1, dep_1to1): (Vec<u8>, Vec<f32>) = build_scene(32, 16);
+    let vp: Mat4 = Mat4::identity();
+    let mut tsr_a: TsrUpscaler = TsrUpscaler::default();
+    let mut tsr_b: TsrUpscaler = TsrUpscaler::default();
+    let mut out_a: Vec<u8> = Vec::new();
+    let mut out_b: Vec<u8> = Vec::new();
+    for (jx, jy) in [
+        (0.0_f32, 0.0_f32),
+        (0.25_f32, -0.25_f32),
+        (-0.125_f32, 0.125_f32),
+    ] {
+        let params: TsrFrameParams = TsrFrameParams {
+            src_width: 32,
+            src_height: 16,
+            dst_width: 32,
+            dst_height: 16,
+            camera_position: Vec3::new(0.0, 2.0, 5.0),
+            camera_forward: Vec3::new(0.0, 0.0, -1.0),
+            camera_right_scaled: Vec3::new(1.0, 0.0, 0.0),
+            camera_up_scaled: Vec3::new(0.0, 0.5, 0.0),
+            view_projection: vp,
+            jitter_offset: (jx, jy),
+            sharpness: TSR_DEFAULT_SHARPNESS,
+        };
+        tsr_a.upscale_rgba(&src_1to1, &dep_1to1, &params, &mut out_a);
+        tsr_b.upscale_rgba(&src_1to1, &dep_1to1, &params, &mut out_b);
+        assert_eq!(out_a, out_b);
+        assert_eq!(out_a.len(), 32 * 16 * 4);
+        for x in 0..32 {
+            let off: usize = (2 * 32 + x) * 4;
+            assert_eq!(&out_a[off..(off + 4)], &[90, 165, 235, 255]);
+        }
+    }
+    let (src_sub, dep_sub): (Vec<u8>, Vec<f32>) = build_scene(24, 12);
+    let sub_params: TsrFrameParams = TsrFrameParams {
+        src_width: 24,
+        src_height: 12,
+        dst_width: 36,
+        dst_height: 18,
+        camera_position: Vec3::new(0.0, 2.0, 5.0),
+        camera_forward: Vec3::new(0.0, 0.0, -1.0),
+        camera_right_scaled: Vec3::new(1.0, 0.0, 0.0),
+        camera_up_scaled: Vec3::new(0.0, 0.5, 0.0),
+        view_projection: vp,
+        jitter_offset: (0.125, -0.125),
+        sharpness: TSR_DEFAULT_SHARPNESS,
+    };
+    tsr_a.upscale_rgba(&src_sub, &dep_sub, &sub_params, &mut out_a);
+    tsr_b.upscale_rgba(&src_sub, &dep_sub, &sub_params, &mut out_b);
+    assert_eq!(out_a, out_b);
+    assert_eq!(out_a.len(), 36 * 18 * 4);
+    for px in out_a.as_chunks::<4>().0 {
+        assert_eq!(px[3], 255);
+    }
+    let nan_params: TsrFrameParams = TsrFrameParams {
+        src_width: 24,
+        src_height: 12,
+        dst_width: 24,
+        dst_height: 12,
+        camera_position: Vec3::new(0.0, 2.0, 5.0),
+        camera_forward: Vec3::new(0.0, 0.0, -1.0),
+        camera_right_scaled: Vec3::new(1.0, 0.0, 0.0),
+        camera_up_scaled: Vec3::new(0.0, 0.5, 0.0),
+        view_projection: vp,
+        jitter_offset: (f32::NAN, f32::INFINITY),
+        sharpness: f32::NAN,
+    };
+    tsr_a.upscale_rgba(&src_sub, &dep_sub, &nan_params, &mut out_a);
+    assert_eq!(out_a.len(), 24 * 12 * 4);
+    let huge_params: TsrFrameParams = TsrFrameParams {
+        src_width: 24,
+        src_height: 12,
+        dst_width: 16_384,
+        dst_height: 16_384,
+        camera_position: Vec3::new(0.0, 2.0, 5.0),
+        camera_forward: Vec3::new(0.0, 0.0, -1.0),
+        camera_right_scaled: Vec3::new(1.0, 0.0, 0.0),
+        camera_up_scaled: Vec3::new(0.0, 0.5, 0.0),
+        view_projection: vp,
+        jitter_offset: (0.0, 0.0),
+        sharpness: 0.2,
+    };
+    tsr_a.upscale_rgba(&src_sub, &dep_sub, &huge_params, &mut out_a);
+    assert!(out_a.is_empty());
+}
+
+#[test]
+fn water3d_far_horizon_30_frame_temporal_strobe_and_nyquist_zero_gate() {
+    fn luma_at(rgba: &[u8], idx: usize) -> f32 {
+        let off: usize = idx * 4;
+        0.2126 * (rgba[off] as f32)
+            + 0.7152 * (rgba[off + 1] as f32)
+            + 0.0722 * (rgba[off + 2] as f32)
+    }
+    let width: u32 = 480;
+    let height: u32 = 270;
+    let width_u: usize = width as usize;
+    let height_u: usize = height as usize;
+    let mut sim: LiquidFluidSolver = LiquidFluidSolver::with_config(GyroLiquidConfig::default());
+    for _ in 0..30usize {
+        sim.step(1.0 / 60.0);
+    }
+    let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
+    sim.capture_snapshot_into(&mut snap);
+    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
+    let mut prev_buf: Vec<u8> = Vec::with_capacity(width_u * height_u * 4);
+    let mut curr_buf: Vec<u8> = Vec::with_capacity(width_u * height_u * 4);
+    let (rw, rh): (u32, u32) =
+        renderer.render_snapshot_into_vec(&snap, width, height, &mut prev_buf);
+    assert_eq!((rw, rh), (width, height));
+    let horizon_y: usize = ((height_u as f32) * 0.56) as usize;
+    let water_h: usize = height_u.saturating_sub(horizon_y).max(1);
+    let far_y0: usize = horizon_y + 2;
+    let far_y1: usize = (horizon_y + (water_h * 20) / 100).min(height_u.saturating_sub(2));
+    let mut deltas: Vec<f32> = Vec::new();
+    let mut sum_delta: f64 = 0.0;
+    let mut strobe_pixels: usize = 0;
+    let mut sample_count: usize = 0;
+    let buoy_x_min: usize = (width_u * 12) / 100;
+    let buoy_x_max: usize = (width_u * 28) / 100;
+    let boat_x_min: usize = (width_u * 62) / 100;
+    let boat_x_max: usize = (width_u * 88) / 100;
+    for _ in 0..30usize {
+        sim.step(1.0 / 60.0);
+        sim.capture_snapshot_into(&mut snap);
+        let (_, _): (u32, u32) =
+            renderer.render_snapshot_into_vec(&snap, width, height, &mut curr_buf);
+        for row_y in far_y0..far_y1 {
+            let row_off: usize = row_y * width_u;
+            for col_x in 4..width_u.saturating_sub(4) {
+                if (col_x >= buoy_x_min && col_x <= buoy_x_max)
+                    || (col_x >= boat_x_min && col_x <= boat_x_max)
+                {
+                    continue;
+                }
+                let idx: usize = row_off + col_x;
+                let diff: f32 = (luma_at(&curr_buf, idx) - luma_at(&prev_buf, idx)).abs();
+                sum_delta += f64::from(diff);
+                deltas.push(diff);
+                if diff > 12.0 {
+                    strobe_pixels += 1;
+                }
+                sample_count += 1;
+            }
+        }
+        prev_buf.copy_from_slice(&curr_buf);
+    }
+    deltas.sort_by(|a: &f32, b: &f32| a.total_cmp(b));
+    let mean_delta: f64 = sum_delta / (sample_count.max(1) as f64);
+    let p99_idx: usize = ((deltas.len().saturating_sub(1)) * 99) / 100;
+    let p99_delta: f32 = deltas.get(p99_idx).copied().unwrap_or(0.0);
+    let strobe_ratio: f64 = (strobe_pixels as f64) / (sample_count.max(1) as f64);
+    assert!(
+        mean_delta < 1.0,
+        "far_temporal_mean_delta={mean_delta:.3} exceeded 1.0"
+    );
+    assert!(
+        p99_delta < 6.0,
+        "far_temporal_p99_delta={p99_delta:.3} exceeded 6.0"
+    );
+    assert!(
+        strobe_ratio < 0.003,
+        "far_strobe_pct={:.4}% exceeded 0.3%",
+        strobe_ratio * 100.0
+    );
+    let near_y0: usize = (height_u * 78) / 100;
+    let near_y1: usize = height_u.saturating_sub(4);
+    let mut near_grad_sum: f64 = 0.0;
+    let mut near_grad_cnt: usize = 0;
+    for row_y in near_y0..near_y1 {
+        let row_off: usize = row_y * width_u;
+        for col_x in 4..width_u.saturating_sub(4) {
+            let idx: usize = row_off + col_x;
+            let gx: f32 = (luma_at(&curr_buf, idx + 1) - luma_at(&curr_buf, idx - 1)).abs();
+            let gy: f32 =
+                (luma_at(&curr_buf, idx + width_u) - luma_at(&curr_buf, idx - width_u)).abs();
+            near_grad_sum += f64::from(gx + gy);
+            near_grad_cnt += 1;
+        }
+    }
+    let near_contrast: f64 = near_grad_sum / (near_grad_cnt.max(1) as f64);
+    assert!(
+        near_contrast > 3.5,
+        "near water contrast collapsed to {near_contrast:.3}"
+    );
+}
+
+#[test]
+fn gpu_ocean_and_racing_shaders_enforce_nyquist_toksvig_and_realistic_palette_parity() {
+    for ocean_src in [MSL_GPU_SCENE_SHADER, GLSL_ES3_SCENE_OCEAN_FRAG] {
+        assert!(ocean_src.contains("horizon_flat"));
+        assert!(ocean_src.contains("toksvig_var"));
+        assert!(ocean_src.contains("freq * min_span >= 1.15"));
+        assert!(ocean_src.contains("0.90 + 0.10 * sat_roll"));
+    }
+    for standalone_ocean in [
+        WGSL_FLUID_OCEAN_SHADER,
+        MSL_FLUID_OCEAN_SHADER,
+        GLSL_ES3_FLUID_OCEAN_FRAGMENT_SHADER,
+    ] {
+        assert!(standalone_ocean.contains("horiz_flat"));
+        assert!(standalone_ocean.contains("atm_w"));
+    }
+    for racing_src in [MSL_GPU_SCENE_SHADER, GLSL_ES3_SCENE_3D_MESH_FRAG] {
+        assert!(racing_src.contains("base_col * 0.96"));
+        assert!(racing_src.contains("0.82, 0.50, 0.04"));
+        assert!(racing_src.contains("0.74, 0.74, 0.72"));
+        assert!(racing_src.contains("0.026, 0.102, 0.018"));
+        assert!(racing_src.contains("0.42"));
+        assert!(racing_src.contains("0.90 + 0.10 * sat_roll"));
+        assert!(racing_src.contains("w_far_aa"));
+    }
+}

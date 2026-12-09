@@ -2406,6 +2406,8 @@ impl ParallelLayoutSolver {
             let margin: Edges = rec.get_margin();
             let width_auto: bool = (rec.get_flags() & FLEX_ITEM_WIDTH_AUTO) != 0;
             let height_auto: bool = (rec.get_flags() & FLEX_ITEM_HEIGHT_AUTO) != 0;
+            let width_fit_content: bool = (rec.get_flags() & FLEX_ITEM_WIDTH_FIT_CONTENT) != 0;
+            let height_fit_content: bool = (rec.get_flags() & FLEX_ITEM_HEIGHT_FIT_CONTENT) != 0;
             let item_cross: f32 = if is_row {
                 child_size.get_height()
             } else {
@@ -2455,12 +2457,16 @@ impl ParallelLayoutSolver {
                     content_origin.get_y() + main_cursor + margin.get_top(),
                 )
             };
+            let item_resized_main: bool =
+                rec.get_flex_grow() > 0.0 || (rec.get_flags() & FLEX_ITEM_MAIN_SHRUNK) != 0;
             let stretch_child_w: bool = !(auto_cross_grow && !is_row)
                 && ((!is_row && align == AlignItems::Stretch && width_auto)
-                    || (is_row && main_resized_item && width_auto));
+                    || (is_row && main_resized_item && width_auto)
+                    || (is_row && item_resized_main && width_fit_content));
             let stretch_child_h: bool = !(auto_cross_grow && is_row)
                 && ((is_row && align == AlignItems::Stretch && height_auto)
-                    || (!is_row && main_resized_item && height_auto));
+                    || (!is_row && main_resized_item && height_auto)
+                    || (!is_row && item_resized_main && height_fit_content));
             let space_w: f32 =
                 if !stretch_child_w && (rec.get_flags() & FLEX_ITEM_WIDTH_PERCENT) != 0 {
                     inner_avail.get_width()
@@ -2679,10 +2685,11 @@ impl ParallelLayoutSolver {
                     base_w
                 }
             }
-            (None, false) => content_outer_w,
+            (None, false) => resolved_w.unwrap_or(content_outer_w),
         };
         let mut final_h: f32 = resolved_h.unwrap_or(content_outer_h);
         if let Some(ratio) = layout_style.aspect_ratio_value()
+            && ratio.is_finite()
             && ratio > 0.0
         {
             if resolved_w.is_some() && resolved_h.is_none() {
@@ -3513,6 +3520,8 @@ impl ParallelLayoutSolver {
                                 } else {
                                     item.get_mut_size().set_height(next_main);
                                 }
+                                let next_flags: u16 = item.get_flags() | FLEX_ITEM_MAIN_SHRUNK;
+                                let _: &mut ParallelFlexItem = item.set_flags(next_flags);
                                 absorbed += cut;
                                 any_main_resized = true;
                                 line_shrunk = true;
@@ -3527,7 +3536,8 @@ impl ParallelLayoutSolver {
             }
             if total_grow > 0.0 || any_main_resized {
                 for item in line_items.iter_mut() {
-                    let resized_item: bool = item.get_flex_grow() > 0.0 || any_main_resized;
+                    let resized_item: bool = item.get_flex_grow() > 0.0
+                        || (item.get_flags() & FLEX_ITEM_MAIN_SHRUNK) != 0;
                     let auto_cross: bool = resized_item
                         && if is_row {
                             (item.get_flags() & FLEX_ITEM_HEIGHT_AUTO) != 0
@@ -4102,6 +4112,8 @@ impl ParallelLayoutSolver {
             let margin: Edges = rec.get_margin();
             let width_auto: bool = (rec.get_flags() & FLEX_ITEM_WIDTH_AUTO) != 0;
             let height_auto: bool = (rec.get_flags() & FLEX_ITEM_HEIGHT_AUTO) != 0;
+            let width_fit_content: bool = (rec.get_flags() & FLEX_ITEM_WIDTH_FIT_CONTENT) != 0;
+            let height_fit_content: bool = (rec.get_flags() & FLEX_ITEM_HEIGHT_FIT_CONTENT) != 0;
             let item_cross: f32 = if is_row {
                 child_size.get_height()
             } else {
@@ -4151,12 +4163,16 @@ impl ParallelLayoutSolver {
                     content_origin.get_y() + main_cursor + margin.get_top(),
                 )
             };
+            let item_resized_main: bool =
+                rec.get_flex_grow() > 0.0 || (rec.get_flags() & FLEX_ITEM_MAIN_SHRUNK) != 0;
             let stretch_child_w: bool = !(auto_cross_grow && !is_row)
                 && ((!is_row && align == AlignItems::Stretch && width_auto)
-                    || (is_row && main_resized_item && width_auto));
+                    || (is_row && main_resized_item && width_auto)
+                    || (is_row && item_resized_main && width_fit_content));
             let stretch_child_h: bool = !(auto_cross_grow && is_row)
                 && ((is_row && align == AlignItems::Stretch && height_auto)
-                    || (!is_row && main_resized_item && height_auto));
+                    || (!is_row && main_resized_item && height_auto)
+                    || (!is_row && item_resized_main && height_fit_content));
             let space_w: f32 =
                 if !stretch_child_w && (rec.get_flags() & FLEX_ITEM_WIDTH_PERCENT) != 0 {
                     inner_avail.get_width()

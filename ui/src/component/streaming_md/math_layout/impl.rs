@@ -17,9 +17,7 @@ impl MathBoxMetrics {
     }
 }
 
-/// Declarative `#[component]` implementation for `EuvMathCanvas`.
-#[component]
-/// Inherent implementation of [`EuvMathCanvas`].
+/// Component rendering implementation for [`EuvMathCanvas`].
 impl EuvMathCanvas {
     /// Renders `EuvMathCanvas` as a crisp reactive themed vector canvas into the active `Context`.
     ///
@@ -30,7 +28,7 @@ impl EuvMathCanvas {
     /// # Returns
     ///
     /// - `NodeId` - Mounted root container node handle.
-    fn render(&self) -> NodeId {
+    pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);

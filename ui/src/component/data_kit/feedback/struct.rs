@@ -14,6 +14,7 @@ pub struct EuvDescriptionItem {
 }
 
 /// Structured responsive key-value detail grid supporting bordered or clean variants, 1-3 columns, and copyable cells.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvDescriptions {
     /// Optional section heading above the description grid.
@@ -47,6 +48,7 @@ pub struct EuvDescriptions {
 }
 
 /// Full-state outcome feedback panel with crisp vector status emblem, title, subtitle, and optional primary/secondary actions.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvResult {
     /// Semantic outcome status (`Success`, `Info`, `Warning`, `Error`).
@@ -77,6 +79,7 @@ pub struct EuvResult {
 }
 
 /// Rich empty-state placeholder card with vector illustration icon, heading, description, and optional call-to-action node.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvEmptyState {
     /// Empty-state headline text.
@@ -116,6 +119,7 @@ pub struct EuvTourStep {
 }
 
 /// Interactive multi-step guided onboarding spotlight overlay with Prev/Next/Finish/Skip navigation, step counter, Escape dismissal, and `EuvOverlayStack` integration.
+#[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvTour {
     /// Controlled reactive visibility flag signal.
@@ -164,6 +168,7 @@ pub struct EuvNotificationEntry {
 }
 
 /// Interactive notification center panel with live unread counter badge, All/Unread filter tabs, Mark All Read, per-item read/dismiss actions, and empty-state view.
+#[component]
 #[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvNotificationCenter {
     /// Controlled reactive list of notification entries.
