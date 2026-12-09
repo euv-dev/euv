@@ -35,35 +35,35 @@ impl EuvModal {
         let mut title_node: NodeId = NodeId::default();
         let portal_secondary_style: Style = style! {
             Position::Fixed
-            Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(init_safe_pad)
+            Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(init_safe_pad)
             JustifyContent::Center
             AlignItems::Center
-            Background(theme_palette.get_overlay())
+            Background::new(theme_palette.get_overlay())
             if init_open { PointerEvents::Auto } else { PointerEvents::None }
-            StopScrollPropagation(true)
-            ZIndex(Z_INDEX_MODAL)
+            StopScrollPropagation::new(true)
+            ZIndex::new(Z_INDEX_MODAL)
             if init_open { Display::Flex } else { Display::None }
         };
         let column_style: Style = style! {
-            Width(Length::Percent(92.0))
-            MaxWidth(Length::Px(460.0))
-            MaxHeight(Length::Percent(82.0))
-            Padding(Edges::all(SPACE_XL))
-            Gap(SPACE_MD)
-            Background(card_s.get_bg())
+            Width::new(Length::Percent(92.0))
+            MaxWidth::new(Length::Px(460.0))
+            MaxHeight::new(Length::Percent(82.0))
+            Padding::new(Edges::all(SPACE_XL))
+            Gap::new(SPACE_MD)
+            Background::new(card_s.get_bg())
             Border::new(geometry.get_border_width(), card_s.get_border())
-            Radius(geometry.get_radius_xl())
+            Radius::new(geometry.get_radius_xl())
             Overflow::Hidden
             geometry.get_shadow_lg()
         };
         let text_secondary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(geometry.get_font_heading())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(geometry.get_font_heading())
             FontWeight::Bold
-            TextColor(card_s.get_fg())
+            TextColor::new(card_s.get_fg())
         };
         let backdrop: NodeId = view! {
             portal {
@@ -373,19 +373,19 @@ impl EuvToast {
             AlignItems::Center
             if init_vis { Display::Flex } else { Display::None }
             Position::Fixed
-            Inset(None, Some(SPACE_LG + init_safe.get_right()), Some(SPACE_LG + init_safe.get_bottom()), None)
-            Padding(Edges::symmetric(SPACE_SM, SPACE_LG))
-            Background(init_surface.get_bg())
-            Radius(geometry.get_radius_md())
+            Inset::new(None, Some(SPACE_LG + init_safe.get_right()), Some(SPACE_LG + init_safe.get_bottom()), None)
+            Padding::new(Edges::symmetric(SPACE_SM, SPACE_LG))
+            Background::new(init_surface.get_bg())
+            Radius::new(geometry.get_radius_md())
             Overflow::Hidden
             geometry.get_shadow_md()
             PointerEvents::None
-            ZIndex(Z_INDEX_TOAST)
+            ZIndex::new(Z_INDEX_TOAST)
         };
         let text_style: Style = style! {
-            FontSize(13.0)
+            FontSize::new(13.0)
             FontWeight::Medium
-            TextColor(init_surface.get_fg())
+            TextColor::new(init_surface.get_fg())
         };
         let toast: NodeId = view! {
             portal {

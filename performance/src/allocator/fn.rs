@@ -73,18 +73,18 @@ fn run_native_heap_probe_cycle(
             let caption_fn: Box<dyn Fn() -> String> =
                 Box::new(move || format!("{BENCH_BADGE} {}", derived.get()));
             let column_style: Style = style! {
-                Width(Length::Px(640.0))
-                Padding(Edges::all(SPACE_SM))
-                Gap(SPACE_XS)
-                Background(palette.get_card())
+                Width::new(Length::Px(640.0))
+                Padding::new(Edges::all(SPACE_SM))
+                Gap::new(SPACE_XS)
+                Background::new(palette.get_card())
                 Border::new(geometry.get_border_width(), palette.get_border())
-                Radius(geometry.get_radius_md())
+                Radius::new(geometry.get_radius_md())
                 Overflow::Hidden
             };
             let text_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(13.0)
-                TextColor(palette.get_foreground())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(13.0)
+                TextColor::new(palette.get_foreground())
             };
             view! {
                 column {

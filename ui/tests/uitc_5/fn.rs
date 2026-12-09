@@ -132,7 +132,7 @@ fn all_34_themes_display_and_data_display_radii_and_contrast() {
                 let avatar: NodeId = EuvAvatar::new("EV".to_string(), 36.0, tokens).mount();
                 let progress: NodeId = EuvProgress::new(0.5, tokens)
                     .style(style! {
-                        Height(Length::Px(10.0))
+                        Height::new(Length::Px(10.0))
                     })
                     .mount();
                 let spinner: NodeId = EuvSpinner::new(24.0, tokens).mount();
@@ -169,9 +169,9 @@ fn all_34_themes_display_and_data_display_radii_and_contrast() {
                 tl_c.set(timeline);
                 tr_c.set(tree);
                 let column_ninth_style: Style = style! {
-                    Width(Length::Px(420.0))
-                    Padding(Edges::all(SPACE_MD))
-                    Gap(SPACE_SM)
+                    Width::new(Length::Px(420.0))
+                    Padding::new(Edges::all(SPACE_MD))
+                    Gap::new(SPACE_SM)
                 };
                 view! {
                     column {
@@ -264,17 +264,17 @@ fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
     let _: NodeId = app.mount(move || {
         let p0: NodeId = EuvProgress::new(0.0, init_tokens)
             .style(style! {
-                Height(Length::Px(10.0))
+                Height::new(Length::Px(10.0))
             })
             .mount();
         let p50: NodeId = EuvProgress::new(0.5, init_tokens)
             .style(style! {
-                Height(Length::Px(10.0))
+                Height::new(Length::Px(10.0))
             })
             .mount();
         let p100: NodeId = EuvProgress::new(1.0, init_tokens)
             .style(style! {
-                Height(Length::Px(10.0))
+                Height::new(Length::Px(10.0))
             })
             .mount();
         let spin: NodeId = EuvSpinner::new(28.0, init_tokens).mount();
@@ -293,9 +293,9 @@ fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
         sp_c.set(spin);
         tr_c.set(tree);
         let column_eighth_style: Style = style! {
-            Width(Length::Px(400.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_SM)
+            Width::new(Length::Px(400.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_SM)
         };
         let node_id: NodeId = view! {
             column {
@@ -423,8 +423,8 @@ fn media_players_live_theme_switch_and_interaction_have_zero_stale_colors() {
         let player: NodeId = EuvAudioPlayer::new(audio_sig, init_tokens).mount();
         a_c.set(player);
         let column_seventh_style: Style = style! {
-            Width(Length::Px(460.0))
-            Padding(Edges::all(SPACE_MD))
+            Width::new(Length::Px(460.0))
+            Padding::new(Edges::all(SPACE_MD))
         };
         view! {
             column {
@@ -522,7 +522,7 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
             ));
         let ch: NodeId = EuvEChart::new(opt, tokens)
             .style(style! {
-                Height(Length::Px(140.0))
+                Height::new(Length::Px(140.0))
             })
             .mount();
         t_c.set(tbl);
@@ -531,10 +531,10 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
         ch_c.set(ch);
         let scroll_secondary_style: Style = style! {
             FlexDirection::Column
-            Width(Length::Px(480.0))
-            Height(Length::Px(720.0))
-            Padding(Edges::all(SPACE_SM))
-            Gap(SPACE_SM)
+            Width::new(Length::Px(480.0))
+            Height::new(Length::Px(720.0))
+            Padding::new(Edges::all(SPACE_SM))
+            Gap::new(SPACE_SM)
         };
         view! {
             scroll {
@@ -672,8 +672,8 @@ fn app_shell_mobile_drawer_scrim_tap_closes_after_grabber_drag() {
     let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let column_sixth_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_SM)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_SM)
         };
         let sidebar: NodeId = view! {
             column {
@@ -682,8 +682,8 @@ fn app_shell_mobile_drawer_scrim_tap_closes_after_grabber_drag() {
             }
         };
         let column_fifth_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(400.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(400.0))
         };
         let body: NodeId = view! {
             column {
@@ -793,9 +793,9 @@ fn media_pdf_and_live_photo_ignore_hidden_or_out_of_bounds_gestures() {
         p_c.set(pdf_node);
         l_c.set(live_node);
         let column_quaternary_style: Style = style! {
-            Width(Length::Px(360.0))
-            Padding(Edges::all(12.0))
-            Gap(12.0)
+            Width::new(Length::Px(360.0))
+            Padding::new(Edges::all(12.0))
+            Gap::new(12.0)
         };
         let wrap: NodeId = view! {
             column {
@@ -806,8 +806,8 @@ fn media_pdf_and_live_photo_ignore_hidden_or_out_of_bounds_gestures() {
         };
         w_c.set(wrap);
         let row_tertiary_style: Style = style! {
-            Width(Length::Px(800.0))
-            Height(Length::Px(900.0))
+            Width::new(Length::Px(800.0))
+            Height::new(Length::Px(900.0))
         };
         view! {
             row {
@@ -963,9 +963,9 @@ fn number_input_time_picker_pagination_and_resizable_boundary_safety() {
         let res_node: NodeId = EuvResizable::new(left, right, split_sig, tokens).mount();
         r_c.set(res_node);
         let column_tertiary_style: Style = style! {
-            Width(Length::Px(640.0))
-            Padding(Edges::all(12.0))
-            Gap(12.0)
+            Width::new(Length::Px(640.0))
+            Padding::new(Edges::all(12.0))
+            Gap::new(12.0)
         };
         view! {
             column {
@@ -1055,17 +1055,17 @@ fn inline_scrollable_wheel_chains_to_page_and_modal_backdrop_blocks() {
     let _: NodeId = app.mount(move || {
         let short_area: NodeId = EuvScrollArea::new(tokens)
             .style(style! {
-                Height(Length::Px(100.0))
+                Height::new(Length::Px(100.0))
             })
             .child(view! { text { "S" } })
             .mount();
         let mut long_area_comp: EuvScrollArea = EuvScrollArea::new(tokens).style(style! {
-            Height(Length::Px(80.0))
+            Height::new(Length::Px(80.0))
         });
         for _ in 0..10 {
             long_area_comp = long_area_comp.child({
                 let row_secondary_style: Style = style! {
-                    Height(Length::Px(24.0))
+                    Height::new(Length::Px(24.0))
                 };
                 view! {
                     row {
@@ -1081,18 +1081,18 @@ fn inline_scrollable_wheel_chains_to_page_and_modal_backdrop_blocks() {
             EuvModal::new(modal_open, "D".to_string(), modal_body, tokens).mount();
         let mut page_id: NodeId = NodeId::default();
         let column_secondary_style: Style = style! {
-            Width(Length::Px(640.0))
-            Height(Length::Px(640.0))
+            Width::new(Length::Px(640.0))
+            Height::new(Length::Px(640.0))
         };
         let scroll_style: Style = style! {
             FlexDirection::Column
-            Width(Length::Px(640.0))
-            Height(Length::Px(400.0))
-            Gap(SPACE_SM)
+            Width::new(Length::Px(640.0))
+            Height::new(Length::Px(400.0))
+            Gap::new(SPACE_SM)
         };
         let view_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(1200.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(1200.0))
         };
         let root: NodeId = view! {
             column {
@@ -1175,13 +1175,13 @@ fn all_buttons_and_backgrounded_text_components_vertically_center_labels() {
             EuvNavItem::new("/controls".to_string(), "Controls".to_string()).section("CORE"),
         ];
         let column_style: Style = style! {
-            Width(Length::Px(800.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_SM)
+            Width::new(Length::Px(800.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_SM)
         };
         let row_style: Style = style! {
             AlignItems::Center
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         view! {
             column {

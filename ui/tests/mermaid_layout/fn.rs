@@ -636,7 +636,7 @@ fn euv_mermaid_mounted_canvas_dimensions_match_intrinsic_bounds_with_zero_clippi
     let mut app: App = App::headless(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let root_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
         };
         view! {
             column {

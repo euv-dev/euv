@@ -144,67 +144,67 @@ impl EuvLogViewer {
         };
         let msg_fg: Color = pal.readable_foreground_with(background_surface.get_fg(), zebra_bg);
         let row_st: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(effective_row_height))
-            FlexShrink(0.0)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(effective_row_height))
+            FlexShrink::new(0.0)
             FlexDirection::Row
             AlignItems::Center
-            Gap(SPACE_XS)
-            Padding(Edges::symmetric(0.0, SPACE_XS))
-            Background(zebra_bg)
+            Gap::new(SPACE_XS)
+            Padding::new(Edges::symmetric(0.0, SPACE_XS))
+            Background::new(zebra_bg)
             Overflow::Hidden
         };
         let ts_st: Style = style! {
-            Width(Length::Px(LOG_TS_COL_WIDTH))
-            FlexShrink(0.0)
+            Width::new(Length::Px(LOG_TS_COL_WIDTH))
+            FlexShrink::new(0.0)
             AlignSelf::Center
             FontFamily::Monospace
-            FontSize(10.5)
-            TextColor(pal.get_muted_foreground())
+            FontSize::new(10.5)
+            TextColor::new(pal.get_muted_foreground())
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
         let badge_st: Style = style! {
-            Width(Length::Px(LOG_BADGE_WIDTH))
-            Height(Length::Px(LOG_BADGE_HEIGHT))
-            FlexShrink(0.0)
+            Width::new(Length::Px(LOG_BADGE_WIDTH))
+            Height::new(Length::Px(LOG_BADGE_HEIGHT))
+            FlexShrink::new(0.0)
             FlexDirection::Row
             JustifyContent::Center
             AlignItems::Center
             AlignSelf::Center
-            Background(badge_bg)
-            Radius(RADIUS_PILL)
+            Background::new(badge_bg)
+            Radius::new(RADIUS_PILL)
             Overflow::Hidden
         };
         let badge_txt_st: Style = style! {
             AlignSelf::Center
             FontFamily::Monospace
-            FontSize(9.5)
+            FontSize::new(9.5)
             FontWeight::Bold
-            TextColor(badge_fg)
+            TextColor::new(badge_fg)
             TextAlign::Center
             TextOverflow::Clip
         };
         let src_st: Style = style! {
-            Width(Length::Px(LOG_SRC_COL_WIDTH))
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            Width::new(Length::Px(LOG_SRC_COL_WIDTH))
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             AlignSelf::Center
             FontFamily::Monospace
-            FontSize(11.0)
+            FontSize::new(11.0)
             FontWeight::Medium
-            TextColor(pal.get_muted_foreground())
+            TextColor::new(pal.get_muted_foreground())
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
         let msg_st: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             AlignSelf::Center
             FontFamily::Monospace
-            FontSize(12.0)
-            TextColor(msg_fg)
+            FontSize::new(12.0)
+            TextColor::new(msg_fg)
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
@@ -289,74 +289,74 @@ impl EuvLogViewer {
         let filter_cache: Rc<RefCell<LogFilterCache>> =
             Rc::new(RefCell::new(LogFilterCache::default()));
         let root_st: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(SPACE_SM)
-            Padding(Edges::all(SPACE_MD))
-            Background(card_surf.get_bg())
+            Gap::new(SPACE_SM)
+            Padding::new(Edges::all(SPACE_MD))
+            Background::new(card_surf.get_bg())
             Border::new(init_geom.get_border_width(), card_surf.get_border())
-            Radius(init_geom.get_radius_lg())
+            Radius::new(init_geom.get_radius_lg())
         }
         .with_overrides(*style);
         let header_st: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Stretch
             JustifyContent::SpaceBetween
             FlexWrap::Wrap
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         let title_wrap_st: Style = style! {
             FlexDirection::Row
             AlignItems::Stretch
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         let bar_st: Style = style! {
-            Width(Length::Px(LOG_ACCENT_BAR_WIDTH))
+            Width::new(Length::Px(LOG_ACCENT_BAR_WIDTH))
             AlignSelf::Stretch
-            FlexShrink(0.0)
-            Background(init_pal.get_primary())
-            Radius(RADIUS_PILL)
+            FlexShrink::new(0.0)
+            Background::new(init_pal.get_primary())
+            Radius::new(RADIUS_PILL)
         };
         let title_st: Style = style! {
             AlignSelf::Center
-            FontSize(14.0)
+            FontSize::new(14.0)
             FontWeight::SemiBold
-            TextColor(card_surf.get_fg())
+            TextColor::new(card_surf.get_fg())
         };
         let toolbar_st: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Row
             AlignItems::Center
             JustifyContent::SpaceBetween
             FlexWrap::Wrap
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let chips_st: Style = style! {
             FlexDirection::Row
             AlignItems::Center
             FlexWrap::Wrap
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let viewport_st: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(viewport_height))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(viewport_height))
             FlexDirection::Column
-            Padding(Edges::all(0.0))
-            Background(init_pal.get_background())
+            Padding::new(Edges::all(0.0))
+            Background::new(init_pal.get_background())
             Border::new(init_geom.get_border_width(), card_surf.get_border())
-            Radius(init_geom.get_radius_md())
+            Radius::new(init_geom.get_radius_md())
             Overflow::Scroll
         };
         let rows_host_st: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Column
-            Gap(0.0)
+            Gap::new(0.0)
         };
         let count_st: Style = style! {
             FontFamily::Monospace
-            FontSize(11.5)
-            TextColor(init_pal.get_muted_foreground())
+            FontSize::new(11.5)
+            TextColor::new(init_pal.get_muted_foreground())
         };
         let search_input: NodeId =
             EuvInput::new(query_sig, LOG_SEARCH_PLACEHOLDER.to_string(), base_tokens).mount();
@@ -712,9 +712,9 @@ impl EuvLogViewer {
                     let new_empty: NodeId = untracked(|| {
                         with_context(ctx_rows.clone(), || {
                             let empty_st: Style = style! {
-                                FontSize(12.5)
-                                TextColor(pal.get_muted_foreground())
-                                Padding(Edges::all(SPACE_MD))
+                                FontSize::new(12.5)
+                                TextColor::new(pal.get_muted_foreground())
+                                Padding::new(Edges::all(SPACE_MD))
                             };
                             view! {
                                 text {

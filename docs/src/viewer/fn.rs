@@ -353,13 +353,13 @@ fn docs_interactive_row_style(
     });
     style! {
         FlexDirection::Row
-        Width(Length::Percent(100.0))
-        MinHeight(Length::Px(min_height))
+        Width::new(Length::Percent(100.0))
+        MinHeight::new(Length::Px(min_height))
         AlignItems::Center
-        Gap(SPACE_XS)
-        Padding(padding)
-        Background(bg)
-        Radius(lg.get_radius_sm())
+        Gap::new(SPACE_XS)
+        Padding::new(padding)
+        Background::new(bg)
+        Radius::new(lg.get_radius_sm())
         Overflow::Hidden
         if clickable {
             CursorIcon::Pointer
@@ -704,8 +704,8 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
             };
             return vec![{
                 let column_group_zeta_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Gap(SPACE_SM)
+                    Width::new(Length::Percent(100.0))
+                    Gap::new(SPACE_SM)
                 };
                 view! {
                     column {
@@ -790,9 +790,9 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                 let surf: SurfaceColors =
                     resolve_toolbar_action_surface(live_palette, false, false);
                 style! {
-                    FontSize(12.0)
+                    FontSize::new(12.0)
                     FontWeight::Medium
-                    TextColor(surf.get_fg())
+                    TextColor::new(surf.get_fg())
                 }
             };
             let copy_lbl_fn = move || -> String {
@@ -810,15 +810,15 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                 open_browser_url(&open_href, true);
             };
             let column_group_epsilon_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Gap(SPACE_XS)
+                Width::new(Length::Percent(100.0))
+                Gap::new(SPACE_XS)
             };
             let text_eighth_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(11.5)
+                Width::new(Length::Percent(100.0))
+                FontSize::new(11.5)
                 FontFamily::Monospace
-                TextColor(palette.get_muted_foreground())
-                Selectable(true)
+                TextColor::new(palette.get_muted_foreground())
+                Selectable::new(true)
             };
             let copy_timer_cleanup: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
             let sha_cleanup_ctx: Context = sha_copy_ctx.clone();
@@ -873,29 +873,29 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                 let lp: ThemePalette = live_tok_now.get_palette();
                 let lg: ThemeGeometry = live_tok_now.get_geometry();
                 style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(lg.get_font_heading())
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(lg.get_font_heading())
                     FontWeight::SemiBold
-                    TextColor(lp.surface(SurfaceRole::Card).get_fg())
+                    TextColor::new(lp.surface(SurfaceRole::Card).get_fg())
                 }
             };
             let art_sub_style = move || -> Style {
                 let lp: ThemePalette = use_live_tokens(tokens).get_palette();
                 style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(13.0)
-                    TextColor(lp.get_muted_foreground())
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(13.0)
+                    TextColor::new(lp.get_muted_foreground())
                 }
             };
             let row_fifteenth_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 FlexWrap::Wrap
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
                 AlignItems::Center
             };
             let column_group_delta_style: Style = style! {
-                Width(Length::Percent(100.0))
-                StopEventPropagation(true)
+                Width::new(Length::Percent(100.0))
+                StopEventPropagation::new(true)
             };
             let card_node: NodeId = view! {
                 column {
@@ -942,8 +942,8 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
         cards
     };
     let column_group_gamma_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     view! {
         column {
@@ -1676,8 +1676,8 @@ fn mount_docs_footer_with_recorder(
         if idx > 0 {
             row_children.push({
                 let text_seventh_style: Style = style! {
-                    FontSize(12.0)
-                    TextColor(palette.get_muted_foreground())
+                    FontSize::new(12.0)
+                    TextColor::new(palette.get_muted_foreground())
                     TextAlign::Center
                 };
                 view! {
@@ -1751,10 +1751,10 @@ fn mount_docs_footer_with_recorder(
                 FlexDirection::Row
                 AlignItems::Center
                 JustifyContent::Center
-                Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-                Radius(lg.get_radius_sm())
-                Background(bg)
-                Gap(SPACE_XS)
+                Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
+                Radius::new(lg.get_radius_sm())
+                Background::new(bg)
+                Gap::new(SPACE_XS)
                 if has_link {
                     CursorIcon::Pointer
                 } else {
@@ -1765,11 +1765,11 @@ fn mount_docs_footer_with_recorder(
         let text_color: Color = palette.get_muted_foreground();
         row_children.push({
             let text_sixth_style: Style = style! {
-                FontSize(12.0)
+                FontSize::new(12.0)
                 FontWeight::Normal
-                TextColor(text_color)
+                TextColor::new(text_color)
                 TextAlign::Center
-                Selectable(true)
+                Selectable::new(true)
             };
             view! {
                 row {
@@ -1791,18 +1791,18 @@ fn mount_docs_footer_with_recorder(
         });
     }
     let column_group_beta_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         AlignItems::Center
-        Gap(SPACE_SM)
-        Padding(Edges::new(SPACE_MD, SPACE_MD, SPACE_SM, SPACE_MD))
+        Gap::new(SPACE_SM)
+        Padding::new(Edges::new(SPACE_MD, SPACE_MD, SPACE_SM, SPACE_MD))
     };
     let row_thirteenth_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexWrap::Wrap
         JustifyContent::Center
         AlignItems::Center
-        Gap(DOCS_FOOTER_SEP_GAP)
-        Padding(Edges::symmetric(0.0, SPACE_SM))
+        Gap::new(DOCS_FOOTER_SEP_GAP)
+        Padding::new(Edges::symmetric(0.0, SPACE_SM))
     };
     view! {
         column {
@@ -2008,10 +2008,10 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                 let tok: ThemeTokens = use_live_tokens(tokens);
                 let lp: ThemePalette = tok.get_palette();
                 style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(15.0)
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(15.0)
                     FontWeight::SemiBold
-                    TextColor(lp.surface(SurfaceRole::Card).get_fg())
+                    TextColor::new(lp.surface(SurfaceRole::Card).get_fg())
                     Overflow::Hidden
                     TextOverflow::Ellipsis
                 }
@@ -2019,14 +2019,14 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
             let feat_detail_style = move || -> Style {
                 let lp: ThemePalette = use_live_tokens(tokens).get_palette();
                 let mut detail_st: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    Width(Length::Percent(100.0))
-                    MinHeight(Length::Px(0.0))
-                    FontSize(13.0)
-                    TextColor(lp.get_muted_foreground())
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(1.0)
+                    Width::new(Length::Percent(100.0))
+                    MinHeight::new(Length::Px(0.0))
+                    FontSize::new(13.0)
+                    TextColor::new(lp.get_muted_foreground())
                     Overflow::Hidden
-                    Selectable(true)
+                    Selectable::new(true)
                 };
                 detail_st.get_mut_text().set_line_height(1.38);
                 detail_st
@@ -2112,21 +2112,21 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                 )
             };
             let head_row_st: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 JustifyContent::SpaceBetween
                 AlignItems::Center
-                Gap(SPACE_SM)
-                FlexShrink(0.0)
+                Gap::new(SPACE_SM)
+                FlexShrink::new(0.0)
             };
             let proj_name_st = move || -> Style {
                 let lp: ThemePalette = use_live_tokens(tokens).get_palette();
                 style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    FontSize(15.0)
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(1.0)
+                    MinWidth::new(Length::Px(0.0))
+                    FontSize::new(15.0)
                     FontWeight::SemiBold
-                    TextColor(lp.surface(SurfaceRole::Card).get_fg())
+                    TextColor::new(lp.surface(SurfaceRole::Card).get_fg())
                     Overflow::Hidden
                     TextOverflow::Ellipsis
                 }
@@ -2134,12 +2134,12 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
             let proj_sum_st = move || -> Style {
                 let lp: ThemePalette = use_live_tokens(tokens).get_palette();
                 let mut sum_st: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    Width(Length::Percent(100.0))
-                    MinHeight(Length::Px(0.0))
-                    FontSize(12.5)
-                    TextColor(lp.get_muted_foreground())
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(1.0)
+                    Width::new(Length::Percent(100.0))
+                    MinHeight::new(Length::Px(0.0))
+                    FontSize::new(12.5)
+                    TextColor::new(lp.get_muted_foreground())
                     Overflow::Hidden
                 };
                 sum_st.get_mut_text().set_line_height(1.38);
@@ -2190,7 +2190,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
             .mount()
     } else {
         let column_group_alpha_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
         };
         view! {
             column {
@@ -2217,60 +2217,60 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
     let stat_grid: NodeId = stat_grid_builder.mount();
     let hero_brand_logo: ImageBuffer = euv_brand_logo_image();
     let home_outer_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         AlignItems::Center
     };
     let column_eighteenth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Px(DOCS_HOME_MAX_WIDTH))
-        Gap(SPACE_LG)
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(Length::Px(DOCS_HOME_MAX_WIDTH))
+        Gap::new(SPACE_LG)
     };
     let row_eleventh_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         AlignItems::Center
-        Gap(SPACE_MD)
+        Gap::new(SPACE_MD)
     };
     let row_twelfth_style: Style = style! {
-        Width(Length::Px(52.0))
-        Height(Length::Px(52.0))
-        FlexShrink(0.0)
-        Radius(geometry.get_radius_lg())
-        Background(palette.get_background())
+        Width::new(Length::Px(52.0))
+        Height::new(Length::Px(52.0))
+        FlexShrink::new(0.0)
+        Radius::new(geometry.get_radius_lg())
+        Background::new(palette.get_background())
         Border::new(geometry.get_border_width(), palette.get_border())
         JustifyContent::Center
         AlignItems::Center
         Overflow::Hidden
     };
     let image_style: Style = style! {
-        Width(Length::Px(44.0))
-        Height(Length::Px(44.0))
+        Width::new(Length::Px(44.0))
+        Height::new(Length::Px(44.0))
     };
     let column_nineteenth_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
-        Gap(SPACE_XS)
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
+        Gap::new(SPACE_XS)
     };
     let hero_eyebrow_row: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         AlignItems::Center
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let text_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(28.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(28.0)
         FontWeight::Bold
-        TextColor(palette.get_foreground())
+        TextColor::new(palette.get_foreground())
     };
     let text_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(14.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(14.5)
         FontWeight::Normal
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
     };
     let column_twentieth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let feature_grid_node: Option<NodeId> = if !feature_cards.is_empty() {
         let feat_cols_med: u16 = feature_cards.len().clamp(1, 2) as u16;
@@ -2974,12 +2974,12 @@ fn mount_docs_toc_tree_branch(
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
         let is_active: bool = active_slug.get() == slug_for_bar;
         style! {
-            Width(Length::Px(2.0))
-            MinHeight(Length::Px(14.0))
+            Width::new(Length::Px(2.0))
+            MinHeight::new(Length::Px(14.0))
             AlignSelf::Stretch
-            FlexShrink(0.0)
-            Radius(RADIUS_PILL)
-            Background(if is_active {
+            FlexShrink::new(0.0)
+            Radius::new(RADIUS_PILL)
+            Background::new(if is_active {
                 lp.get_primary()
                 } else {
                     COLOR_TRANSPARENT
@@ -2998,16 +2998,16 @@ fn mount_docs_toc_tree_branch(
             lp.get_muted_foreground()
         };
         let mut computed_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(if depth == 0 { 12.5 } else { 12.0 })
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(if depth == 0 { 12.5 } else { 12.0 })
             if is_active {
                 FontWeight::Medium
             } else {
                 FontWeight::Normal
             }
-            TextColor(fg)
+            TextColor::new(fg)
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
@@ -3064,44 +3064,44 @@ fn mount_docs_toc_tree_branch(
             } else {
                 Display::None
             }
-            Width(Length::Percent(100.0))
-            Padding(Edges::new(2.0, 0.0, 2.0, 8.0))
-            Gap(SPACE_SM)
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::new(2.0, 0.0, 2.0, 8.0))
+            Gap::new(SPACE_SM)
             AlignItems::Stretch
         }
     };
     let guide_line_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
         style! {
-            Width(Length::Px(1.0))
-            FlexShrink(0.0)
-            Background(lp.get_border())
+            Width::new(Length::Px(1.0))
+            FlexShrink::new(0.0)
+            Background::new(lp.get_border())
         }
     };
     let column_sixteenth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(1.0)
+        Width::new(Length::Percent(100.0))
+        Gap::new(1.0)
     };
     let row_tenth_style: Style = style! {
-        Width(Length::Px(20.0))
-        Height(Length::Px(20.0))
-        Padding(Edges::all(SPACE_XS))
-        Radius(tokens.get_geometry().get_radius_sm())
-        FlexShrink(0.0)
+        Width::new(Length::Px(20.0))
+        Height::new(Length::Px(20.0))
+        Padding::new(Edges::all(SPACE_XS))
+        Radius::new(tokens.get_geometry().get_radius_sm())
+        FlexShrink::new(0.0)
         JustifyContent::Center
         AlignItems::Center
         CursorIcon::Pointer
-        StopEventPropagation(true)
+        StopEventPropagation::new(true)
     };
     let canvas_eighth_style: Style = style! {
-        Width(Length::Px(10.0))
-        Height(Length::Px(10.0))
+        Width::new(Length::Px(10.0))
+        Height::new(Length::Px(10.0))
     };
     let column_seventeenth_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
-        Gap(1.0)
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
+        Gap::new(1.0)
     };
     let branch: NodeId = view! {
         column {
@@ -3224,24 +3224,24 @@ fn mount_docs_tree_toc(
         let card_s: SurfaceColors = lp.surface(SurfaceRole::Card);
         style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_XS)
-            Background(card_s.get_bg())
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_XS)
+            Background::new(card_s.get_bg())
             Border::new(lg.get_border_width(), card_s.get_border())
-            Radius(lg.get_radius_md())
+            Radius::new(lg.get_radius_md())
             Overflow::Hidden
         }
     };
     let header_txt_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
         style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(11.5)
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(11.5)
             FontWeight::SemiBold
-            TextColor(lp.get_muted_foreground())
+            TextColor::new(lp.get_muted_foreground())
             Overflow::Hidden
             TextOverflow::Ellipsis
         }
@@ -3255,18 +3255,18 @@ fn mount_docs_tree_toc(
             } else {
                 Display::None
             }
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             if collapsible_card {
-                MaxHeight(Length::Px(DOCS_INLINE_TOC_MAX_HEIGHT))
+                MaxHeight::new(Length::Px(DOCS_INLINE_TOC_MAX_HEIGHT))
             } else {
-                MaxHeight(Length::Auto)
+                MaxHeight::new(Length::Auto)
             }
             if collapsible_card {
                 Overflow::Scroll
             } else {
                 Overflow::Visible
             }
-            Gap(2.0)
+            Gap::new(2.0)
         }
     };
     let on_toggle_card = move |_: &UiEvent| {
@@ -3285,22 +3285,22 @@ fn mount_docs_tree_toc(
     };
     let mut hdr_chev: NodeId = NodeId::default();
     let row_ninth_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         if collapsible_card {
-            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
         } else {
-            Padding(Edges::all(0.0))
+            Padding::new(Edges::all(0.0))
         }
-        Radius(tokens.get_geometry().get_radius_sm())
+        Radius::new(tokens.get_geometry().get_radius_sm())
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
         if collapsible_card { CursorIcon::Pointer } else { CursorIcon::Default }
     };
     let canvas_seventh_style: Style = style! {
-        Width(Length::Px(12.0))
-        Height(Length::Px(12.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(12.0))
+        Height::new(Length::Px(12.0))
+        FlexShrink::new(0.0)
     };
     let toc_node: NodeId = view! {
         column {
@@ -3425,19 +3425,19 @@ fn mount_docs_password_gate(
             } else {
                 Display::None
             }
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
-            TextColor(lp.get_destructive())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
+            TextColor::new(lp.get_destructive())
         }
     };
     let column_fourteenth_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         AlignItems::Center
-        Padding(Edges::symmetric(SPACE_2XL, SPACE_MD))
+        Padding::new(Edges::symmetric(SPACE_2XL, SPACE_MD))
     };
     let column_fifteenth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Px(420.0))
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(Length::Px(420.0))
     };
     view! {
         column {
@@ -3517,7 +3517,7 @@ pub fn mount_doc_page_with_context(
             }
         };
         let column_thirteenth_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
         };
         return view! {
             column {
@@ -3612,21 +3612,21 @@ fn mount_section_index_child_grid(
             )
         };
         let head_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(SPACE_SM)
-            FlexShrink(0.0)
+            Gap::new(SPACE_SM)
+            FlexShrink::new(0.0)
         };
         let title_style = move || -> Style {
             let lp: ThemePalette = use_live_tokens(tokens).get_palette();
             style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                FontSize(14.0)
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
+                FontSize::new(14.0)
                 FontWeight::SemiBold
-                TextColor(lp.surface(SurfaceRole::Card).get_fg())
+                TextColor::new(lp.surface(SurfaceRole::Card).get_fg())
                 Overflow::Hidden
                 TextOverflow::Ellipsis
             }
@@ -3634,12 +3634,12 @@ fn mount_section_index_child_grid(
         let sum_style = move || -> Style {
             let lp: ThemePalette = use_live_tokens(tokens).get_palette();
             let mut st: Style = style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                Width(Length::Percent(100.0))
-                MinHeight(Length::Px(0.0))
-                FontSize(12.5)
-                TextColor(lp.get_muted_foreground())
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                Width::new(Length::Percent(100.0))
+                MinHeight::new(Length::Px(0.0))
+                FontSize::new(12.5)
+                TextColor::new(lp.get_muted_foreground())
                 Overflow::Hidden
             };
             st.get_mut_text().set_line_height(1.38);
@@ -3682,8 +3682,8 @@ fn mount_section_index_child_grid(
         return None;
     }
     let section_col_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let heading_lbl: String = state.section_index_title().to_string();
     Some(view! {
@@ -3784,16 +3784,16 @@ fn mount_unlocked_doc_article(
     let init_safe: SafeAreaInsets = safe_sig.get_untracked();
     let init_wide: bool = init_vp.get_width() >= DOCS_WIDE_TOC_BREAKPOINT;
     let column_twelfth_style: Style = style! {
-        FlexGrow(if has_toc { 1.0 } else { 0.0 })
-        FlexShrink(if has_toc { 1.0 } else { 0.0 })
-        MinWidth(Length::Px(0.0))
-        Width(if has_toc && init_wide { Length::Auto } else { Length::Percent(100.0) })
+        FlexGrow::new(if has_toc { 1.0 } else { 0.0 })
+        FlexShrink::new(if has_toc { 1.0 } else { 0.0 })
+        MinWidth::new(Length::Px(0.0))
+        Width::new(if has_toc && init_wide { Length::Auto } else { Length::Percent(100.0) })
         if has_toc && init_wide {
-            MaxWidth(Length::Px(DOCS_ARTICLE_PROSE_MAX_WIDTH))
+            MaxWidth::new(Length::Px(DOCS_ARTICLE_PROSE_MAX_WIDTH))
         } else {
-            MaxWidth(Length::Auto)
+            MaxWidth::new(Length::Auto)
         }
-        Gap(SPACE_MD)
+        Gap::new(SPACE_MD)
     };
     let doc_main_col: NodeId = view! {
         column {
@@ -3823,7 +3823,7 @@ fn mount_unlocked_doc_article(
     };
     if !has_toc {
         let full_no_toc_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             AlignItems::Stretch
         };
         return view! {
@@ -3930,36 +3930,36 @@ fn mount_unlocked_doc_article(
     let mut right_toc_host: NodeId = NodeId::default();
     let mut right_toc_scroll: NodeId = NodeId::default();
     let column_ninth_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         AlignItems::Center
-        Gap(SPACE_MD)
+        Gap::new(SPACE_MD)
     };
     let column_tenth_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         if init_wide { Display::None } else { Display::Flex }
     };
     let row_eighth_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         if init_wide {
-            MaxWidth(Length::Px(DOCS_WIDE_CONTENT_MAX_WIDTH))
+            MaxWidth::new(Length::Px(DOCS_WIDE_CONTENT_MAX_WIDTH))
         } else {
-            MaxWidth(Length::Auto)
+            MaxWidth::new(Length::Auto)
         }
         JustifyContent::Center
         AlignItems::Start
-        Gap(SPACE_2XL)
+        Gap::new(SPACE_2XL)
     };
     let column_eleventh_style: Style = style! {
-        Width(Length::Px(DOCS_RIGHT_TOC_WIDTH))
-        MaxHeight(Length::Px(init_toc_max_h))
+        Width::new(Length::Px(DOCS_RIGHT_TOC_WIDTH))
+        MaxHeight::new(Length::Px(init_toc_max_h))
         Overflow::Hidden
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
         if init_wide { Display::Flex } else { Display::None }
     };
     let scroll_secondary_style: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        MaxHeight(Length::Px(init_toc_max_h))
+        Width::new(Length::Percent(100.0))
+        MaxHeight::new(Length::Px(init_toc_max_h))
         Overflow::Scroll
     };
     let layout_root: NodeId = view! {
@@ -4370,8 +4370,8 @@ fn mount_unlocked_doc_article(
 /// - `NodeId` - Mounted fallback block column handle.
 fn mount_fallback_doc_blocks(page: &DocPage, asset_base: &str, tokens: ThemeTokens) -> NodeId {
     let column_eighth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     view! {
         column {
@@ -4489,8 +4489,8 @@ pub fn mount_doc_page(page: &DocPage, tokens: ThemeTokens) -> NodeId {
         mount_fallback_doc_blocks(page, "./", tokens)
     };
     let column_seventh_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     view! {
         column {
@@ -4574,16 +4574,16 @@ fn mount_docs_directory_link_row(
             live_palette.get_muted_foreground()
         };
         let mut st: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(if is_dir_header { 13.0 } else { 12.5 })
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(if is_dir_header { 13.0 } else { 12.5 })
             if is_dir_header {
                 FontWeight::Medium
             } else {
                 FontWeight::Normal
             }
-            TextColor(fg)
+            TextColor::new(fg)
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
@@ -4812,9 +4812,9 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         };
         let head_bar_style: Style = style! {
             FlexDirection::Row
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             AlignItems::Center
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let toggle_btn_style = move || -> Style {
             let tok: ThemeTokens = use_live_tokens(tokens);
@@ -4830,20 +4830,20 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                 .get_bg();
             style! {
                 FlexDirection::Row
-                Width(Length::Px(28.0))
-                Height(Length::Px(28.0))
-                FlexShrink(0.0)
+                Width::new(Length::Px(28.0))
+                Height::new(Length::Px(28.0))
+                FlexShrink::new(0.0)
                 JustifyContent::Center
                 AlignItems::Center
-                Background(bg)
-                Radius(lg.get_radius_sm())
+                Background::new(bg)
+                Radius::new(lg.get_radius_sm())
                 CursorIcon::Pointer
-                StopEventPropagation(true)
+                StopEventPropagation::new(true)
             }
         };
         let chev_canvas_style: Style = style! {
-            Width(Length::Px(12.0))
-            Height(Length::Px(12.0))
+            Width::new(Length::Px(12.0))
+            Height::new(Length::Px(12.0))
         };
         let paint_chev = move |bounds: Rect, display_list: &mut DisplayList| {
             let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
@@ -4875,18 +4875,18 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         };
         let title_col_style: Style = style! {
             FlexDirection::Column
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            Gap(2.0)
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            Gap::new(2.0)
         };
         let proj_title_style = move || -> Style {
             let lp: ThemePalette = use_live_tokens(tokens).get_palette();
             style! {
-                Width(Length::Percent(100.0))
-                FontSize(15.0)
+                Width::new(Length::Percent(100.0))
+                FontSize::new(15.0)
                 FontWeight::SemiBold
-                TextColor(lp.surface(SurfaceRole::Card).get_fg())
+                TextColor::new(lp.surface(SurfaceRole::Card).get_fg())
                 Overflow::Hidden
                 TextOverflow::Ellipsis
             }
@@ -4894,17 +4894,17 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         let proj_sum_style = move || -> Style {
             let lp: ThemePalette = use_live_tokens(tokens).get_palette();
             style! {
-                Width(Length::Percent(100.0))
-                FontSize(12.0)
-                TextColor(lp.get_muted_foreground())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(12.0)
+                TextColor::new(lp.get_muted_foreground())
                 Overflow::Hidden
                 TextOverflow::Ellipsis
             }
         };
         let proj_body_style: Style = style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
             if default_expanded {
                 Display::Flex
             } else {
@@ -5019,10 +5019,10 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         let standalone_title_style = move || -> Style {
             let lp: ThemePalette = use_live_tokens(tokens).get_palette();
             style! {
-                Width(Length::Percent(100.0))
-                FontSize(15.0)
+                Width::new(Length::Percent(100.0))
+                FontSize::new(15.0)
                 FontWeight::SemiBold
-                TextColor(lp.surface(SurfaceRole::Card).get_fg())
+                TextColor::new(lp.surface(SurfaceRole::Card).get_fg())
             }
         };
         let standalone_grid: NodeId = view! {
@@ -5038,8 +5038,8 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         let mut standalone_body: NodeId = NodeId::default();
         let standalone_body_style: Style = style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
         };
         let standalone_card: NodeId = view! {
             column {
@@ -5068,8 +5068,8 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
     let has_initial_cards: bool = !cards.is_empty();
     let list_stack_style: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let mut list_stack_node: NodeId = NodeId::default();
     let list_node: NodeId = view! {
@@ -5108,12 +5108,12 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             };
             style! {
                 FlexDirection::Row
-                Height(Length::Px(28.0))
+                Height::new(Length::Px(28.0))
                 AlignItems::Center
-                Padding(Edges::symmetric(0.0, SPACE_SM))
-                Background(surf.get_bg())
+                Padding::new(Edges::symmetric(0.0, SPACE_SM))
+                Background::new(surf.get_bg())
                 Border::new(lg.get_border_width(), surf.get_border())
-                Radius(RADIUS_PILL)
+                Radius::new(RADIUS_PILL)
                 CursorIcon::Pointer
             }
         };
@@ -5126,9 +5126,9 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                 lp.surface(SurfaceRole::Card).get_fg()
             };
             style! {
-                FontSize(12.0)
+                FontSize::new(12.0)
                 FontWeight::Medium
-                TextColor(fg)
+                TextColor::new(fg)
             }
         };
         chip_nodes.push(view! {
@@ -5188,12 +5188,12 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                 };
                 style! {
                     FlexDirection::Row
-                    Height(Length::Px(28.0))
+                    Height::new(Length::Px(28.0))
                     AlignItems::Center
-                    Padding(Edges::symmetric(0.0, SPACE_SM))
-                    Background(surf.get_bg())
+                    Padding::new(Edges::symmetric(0.0, SPACE_SM))
+                    Background::new(surf.get_bg())
                     Border::new(lg.get_border_width(), surf.get_border())
-                    Radius(RADIUS_PILL)
+                    Radius::new(RADIUS_PILL)
                     CursorIcon::Pointer
                 }
             };
@@ -5206,9 +5206,9 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                     lp.surface(SurfaceRole::Card).get_fg()
                 };
                 style! {
-                    FontSize(12.0)
+                    FontSize::new(12.0)
                     FontWeight::Medium
-                    TextColor(fg)
+                    TextColor::new(fg)
                 }
             };
             let chip_a11y: String = format!("{DOCS_DIR_FILTER_PREFIX}{chip_title}");
@@ -5231,7 +5231,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
     }
     let has_chips: bool = !chip_nodes.is_empty();
     let empty_wrap_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         if has_initial_cards { Display::None } else { Display::Flex }
     };
     let mut empty_wrap: NodeId = NodeId::default();
@@ -5242,14 +5242,14 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
     );
     let outer_style: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         AlignItems::Center
     };
     let inner_style: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        MaxWidth(Length::Px(DOCS_HOME_MAX_WIDTH))
-        Gap(SPACE_LG)
+        Width::new(Length::Percent(100.0))
+        MaxWidth::new(Length::Px(DOCS_HOME_MAX_WIDTH))
+        Gap::new(SPACE_LG)
     };
     let header_card_style = move || -> Style {
         let tok: ThemeTokens = use_live_tokens(tokens);
@@ -5258,43 +5258,43 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
     let header_title_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(26.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(26.0)
             FontWeight::Bold
-            TextColor(lp.surface(SurfaceRole::Card).get_fg())
+            TextColor::new(lp.surface(SurfaceRole::Card).get_fg())
         }
     };
     let header_sub_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(14.0)
-            TextColor(lp.get_muted_foreground())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(14.0)
+            TextColor::new(lp.get_muted_foreground())
         }
     };
     let badges_row_style: Style = style! {
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let toolbar_row_style: Style = style! {
         FlexDirection::Row
         FlexWrap::Wrap
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         AlignItems::Center
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let search_wrap_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(220.0))
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(220.0))
     };
     let clear_wrap_style = move || -> Style {
         let has_filter: bool =
             !filter_sig.get().trim().is_empty() || !selected_proj_sig.get().is_empty();
         style! {
-            FlexShrink(0.0)
+            FlexShrink::new(0.0)
             if has_filter {
                 Display::Flex
             } else {
@@ -5333,35 +5333,35 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         );
         style! {
             FlexDirection::Row
-            Height(Length::Px(36.0))
+            Height::new(Length::Px(36.0))
             AlignItems::Center
-            Padding(Edges::symmetric(0.0, SPACE_MD))
-            Background(surf.get_bg())
+            Padding::new(Edges::symmetric(0.0, SPACE_MD))
+            Background::new(surf.get_bg())
             Border::new(lg.get_border_width(), surf.get_border())
-            Radius(lg.get_radius_md())
-            FlexShrink(0.0)
+            Radius::new(lg.get_radius_md())
+            FlexShrink::new(0.0)
             CursorIcon::Pointer
         }
     };
     let toggle_all_txt_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
         style! {
-            FontSize(13.0)
+            FontSize::new(13.0)
             FontWeight::Medium
-            TextColor(lp.surface(SurfaceRole::Card).get_fg())
+            TextColor::new(lp.surface(SurfaceRole::Card).get_fg())
         }
     };
     let chips_row_style: Style = style! {
         FlexDirection::Row
         FlexWrap::Wrap
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         AlignItems::Center
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
     };
     let cards_host_style: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let proj_badge_pill_style = move || -> Style {
         let tok: ThemeTokens = use_live_tokens(tokens);
@@ -5369,9 +5369,9 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         style! {
             FlexDirection::Row
             AlignItems::Center
-            Padding(Edges::symmetric(2.0, SPACE_SM))
-            Background(surf.get_bg())
-            Radius(RADIUS_PILL)
+            Padding::new(Edges::symmetric(2.0, SPACE_SM))
+            Background::new(surf.get_bg())
+            Radius::new(RADIUS_PILL)
         }
     };
     let proj_badge_txt_style = move || -> Style {
@@ -5379,9 +5379,9 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             .get_palette()
             .surface(SurfaceRole::Primary);
         style! {
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontWeight::Medium
-            TextColor(surf.get_fg())
+            TextColor::new(surf.get_fg())
         }
     };
     let page_badge_pill_style = move || -> Style {
@@ -5390,9 +5390,9 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         style! {
             FlexDirection::Row
             AlignItems::Center
-            Padding(Edges::symmetric(2.0, SPACE_SM))
-            Background(surf.get_bg())
-            Radius(RADIUS_PILL)
+            Padding::new(Edges::symmetric(2.0, SPACE_SM))
+            Background::new(surf.get_bg())
+            Radius::new(RADIUS_PILL)
         }
     };
     let page_badge_txt_style = move || -> Style {
@@ -5400,9 +5400,9 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             .get_palette()
             .surface(SurfaceRole::Secondary);
         style! {
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontWeight::Medium
-            TextColor(surf.get_fg())
+            TextColor::new(surf.get_fg())
         }
     };
     let root: NodeId = view! {
@@ -5812,16 +5812,16 @@ fn mount_docs_catalog_branch(
             lp.get_muted_foreground()
         };
         let mut computed_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(if is_dir && depth == 0 { 13.0 } else { 12.5 })
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(if is_dir && depth == 0 { 13.0 } else { 12.5 })
             if is_active {
                 FontWeight::Medium
             } else {
                 FontWeight::Normal
             }
-            TextColor(fg)
+            TextColor::new(fg)
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
@@ -5898,11 +5898,11 @@ fn mount_docs_catalog_branch(
     let lock_dot_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
         style! {
-            Width(Length::Px(6.0))
-            Height(Length::Px(6.0))
-            FlexShrink(0.0)
-            Radius(RADIUS_PILL)
-            Background(lp.get_warning())
+            Width::new(Length::Px(6.0))
+            Height::new(Length::Px(6.0))
+            FlexShrink::new(0.0)
+            Radius::new(RADIUS_PILL)
+            Background::new(lp.get_warning())
         }
     };
     let children_data: Vec<DocCatalogNode> = node.get_children().clone();
@@ -5935,46 +5935,46 @@ fn mount_docs_catalog_branch(
             } else {
                 Display::None
             }
-            Width(Length::Percent(100.0))
-            Padding(Edges::new(2.0, 0.0, 2.0, 10.0))
-            Gap(SPACE_SM)
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::new(2.0, 0.0, 2.0, 10.0))
+            Gap::new(SPACE_SM)
             AlignItems::Stretch
         }
     };
     let tree_guide_style = move || -> Style {
         let lp: ThemePalette = use_live_tokens(tokens).get_palette();
         style! {
-            Width(Length::Px(1.0))
-            FlexShrink(0.0)
-            Background(lp.get_border())
+            Width::new(Length::Px(1.0))
+            FlexShrink::new(0.0)
+            Background::new(lp.get_border())
         }
     };
     let mut row_node: NodeId = NodeId::default();
     let mut chev_canvas: NodeId = NodeId::default();
     let column_fifth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(2.0)
+        Width::new(Length::Percent(100.0))
+        Gap::new(2.0)
     };
     let row_seventh_style: Style = style! {
-        Width(Length::Px(20.0))
-        Height(Length::Px(20.0))
-        Padding(Edges::all(SPACE_XS))
-        Radius(tokens.get_geometry().get_radius_sm())
-        FlexShrink(0.0)
+        Width::new(Length::Px(20.0))
+        Height::new(Length::Px(20.0))
+        Padding::new(Edges::all(SPACE_XS))
+        Radius::new(tokens.get_geometry().get_radius_sm())
+        FlexShrink::new(0.0)
         JustifyContent::Center
         AlignItems::Center
         CursorIcon::Pointer
-        StopEventPropagation(true)
+        StopEventPropagation::new(true)
     };
     let canvas_sixth_style: Style = style! {
-        Width(Length::Px(10.0))
-        Height(Length::Px(10.0))
+        Width::new(Length::Px(10.0))
+        Height::new(Length::Px(10.0))
     };
     let column_sixth_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
-        Gap(2.0)
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
+        Gap::new(2.0)
     };
     let branch_node: NodeId = view! {
         column {
@@ -6121,12 +6121,12 @@ fn mount_docs_catalog_tree(state: &DocsViewerState, tokens: ThemeTokens) -> Node
                     .get_bg();
                 style! {
                     FlexDirection::Row
-                    Width(Length::Percent(100.0))
+                    Width::new(Length::Percent(100.0))
                     AlignItems::Center
-                    Padding(Edges::symmetric(5.0, SPACE_SM))
-                    Margin(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
-                    Radius(lg.get_radius_sm())
-                    Background(bg)
+                    Padding::new(Edges::symmetric(5.0, SPACE_SM))
+                    Margin::new(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
+                    Radius::new(lg.get_radius_sm())
+                    Background::new(bg)
                     Border::new(1.0, lp.get_border())
                     CursorIcon::Pointer
                 }
@@ -6134,9 +6134,9 @@ fn mount_docs_catalog_tree(state: &DocsViewerState, tokens: ThemeTokens) -> Node
             let dir_back_text_style = move || -> Style {
                 let lp: ThemePalette = use_live_tokens(tokens).get_palette();
                 style! {
-                    FontSize(12.0)
+                    FontSize::new(12.0)
                     FontWeight::Medium
-                    TextColor(lp.get_muted_foreground())
+                    TextColor::new(lp.get_muted_foreground())
                     Overflow::Hidden
                     TextOverflow::Ellipsis
                 }
@@ -6181,8 +6181,8 @@ fn mount_docs_catalog_tree(state: &DocsViewerState, tokens: ThemeTokens) -> Node
     };
     let column_quaternary_style: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        Gap(2.0)
+        Width::new(Length::Percent(100.0))
+        Gap::new(2.0)
     };
     let root: NodeId = view! {
         column {
@@ -6279,31 +6279,31 @@ fn mount_docs_locale_dropdown_portal(
         let mut txt_id: NodeId = NodeId::default();
         let mut chk_id: NodeId = NodeId::default();
         let row_sixth_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(DOCS_DROPDOWN_ITEM_HEIGHT))
-            Padding(Edges::symmetric(0.0, SPACE_SM))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(DOCS_DROPDOWN_ITEM_HEIGHT))
+            Padding::new(Edges::symmetric(0.0, SPACE_SM))
             AlignItems::Center
-            Gap(SPACE_SM)
-            Background(init_bg)
-            Radius(item_r)
+            Gap::new(SPACE_SM)
+            Background::new(init_bg)
+            Radius::new(item_r)
             Overflow::Hidden
             CursorIcon::Pointer
-            StopEventPropagation(true)
+            StopEventPropagation::new(true)
         };
         let text_secondary_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(13.0)
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(13.0)
             if is_cur { FontWeight::SemiBold } else { FontWeight::Normal }
-            TextColor(init_fg)
+            TextColor::new(init_fg)
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
         let canvas_fifth_style: Style = style! {
-            Width(Length::Px(13.0))
-            Height(Length::Px(13.0))
-            FlexShrink(0.0)
+            Width::new(Length::Px(13.0))
+            Height::new(Length::Px(13.0))
+            FlexShrink::new(0.0)
         };
         let row_id: NodeId = view! {
             row {
@@ -6340,26 +6340,26 @@ fn mount_docs_locale_dropdown_portal(
     let portal_secondary_style: Style = style! {
         Display::None
         Position::Fixed
-        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        Background(COLOR_TRANSPARENT)
+        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
+        Background::new(COLOR_TRANSPARENT)
         PointerEvents::None
-        StopScrollPropagation(true)
-        ZIndex(DOCS_DROPDOWN_Z_INDEX)
+        StopScrollPropagation::new(true)
+        ZIndex::new(DOCS_DROPDOWN_Z_INDEX)
     };
     let column_tertiary_style: Style = style! {
         Position::Absolute
-        Inset(Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
-        Width(Length::Px(DOCS_LOCALE_MENU_WIDTH))
-        Padding(Edges::all(CONTROL_INSET))
-        Gap(CONTROL_INSET)
-        Background(card_s.get_bg())
+        Inset::new(Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
+        Width::new(Length::Px(DOCS_LOCALE_MENU_WIDTH))
+        Padding::new(Edges::all(CONTROL_INSET))
+        Gap::new(CONTROL_INSET)
+        Background::new(card_s.get_bg())
         Border::new(geometry.get_border_width(), card_s.get_border())
-        Radius(menu_r)
+        Radius::new(menu_r)
         geometry.get_shadow_lg()
         Overflow::Hidden
-        StopEventPropagation(true)
+        StopEventPropagation::new(true)
     };
     let portal: NodeId = view! {
         portal {
@@ -6591,39 +6591,39 @@ fn mount_docs_scheme_dropdown_portal(
         let mut txt_id: NodeId = NodeId::default();
         let mut chk_id: NodeId = NodeId::default();
         let row_fifth_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(DOCS_DROPDOWN_ITEM_HEIGHT))
-            Padding(Edges::symmetric(0.0, SPACE_SM))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(DOCS_DROPDOWN_ITEM_HEIGHT))
+            Padding::new(Edges::symmetric(0.0, SPACE_SM))
             AlignItems::Center
-            Gap(SPACE_SM)
-            Background(init_bg)
-            Radius(item_r)
+            Gap::new(SPACE_SM)
+            Background::new(init_bg)
+            Radius::new(item_r)
             Overflow::Hidden
             CursorIcon::Pointer
-            StopEventPropagation(true)
+            StopEventPropagation::new(true)
         };
         let view_style: Style = style! {
-            Width(Length::Px(12.0))
-            Height(Length::Px(12.0))
-            FlexShrink(0.0)
-            Background(init_swatch)
+            Width::new(Length::Px(12.0))
+            Height::new(Length::Px(12.0))
+            FlexShrink::new(0.0)
+            Background::new(init_swatch)
             Border::new(geometry.get_border_width(), palette.get_border())
-            Radius(RADIUS_PILL)
+            Radius::new(RADIUS_PILL)
         };
         let text_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(13.0)
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(13.0)
             if is_sel { FontWeight::SemiBold } else { FontWeight::Normal }
-            TextColor(init_fg)
+            TextColor::new(init_fg)
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
         let canvas_quaternary_style: Style = style! {
-            Width(Length::Px(13.0))
-            Height(Length::Px(13.0))
-            FlexShrink(0.0)
+            Width::new(Length::Px(13.0))
+            Height::new(Length::Px(13.0))
+            FlexShrink::new(0.0)
         };
         let row_id: NodeId = view! {
             row {
@@ -6663,31 +6663,31 @@ fn mount_docs_scheme_dropdown_portal(
     let portal_style: Style = style! {
         Display::None
         Position::Fixed
-        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        Background(COLOR_TRANSPARENT)
+        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
+        Background::new(COLOR_TRANSPARENT)
         PointerEvents::None
-        StopScrollPropagation(true)
-        ZIndex(DOCS_DROPDOWN_Z_INDEX)
+        StopScrollPropagation::new(true)
+        ZIndex::new(DOCS_DROPDOWN_Z_INDEX)
     };
     let column_secondary_style: Style = style! {
         Position::Absolute
-        Inset(Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
-        Width(Length::Px(DOCS_SCHEME_MENU_WIDTH))
-        Padding(Edges::all(CONTROL_INSET))
-        Background(card_s.get_bg())
+        Inset::new(Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
+        Width::new(Length::Px(DOCS_SCHEME_MENU_WIDTH))
+        Padding::new(Edges::all(CONTROL_INSET))
+        Background::new(card_s.get_bg())
         Border::new(geometry.get_border_width(), card_s.get_border())
-        Radius(menu_r)
+        Radius::new(menu_r)
         geometry.get_shadow_lg()
         Overflow::Hidden
-        StopEventPropagation(true)
+        StopEventPropagation::new(true)
     };
     let scroll_style: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        MaxHeight(Length::Px(DOCS_DROPDOWN_MAX_HEIGHT))
-        Gap(CONTROL_INSET)
+        Width::new(Length::Percent(100.0))
+        MaxHeight::new(Length::Px(DOCS_DROPDOWN_MAX_HEIGHT))
+        Gap::new(CONTROL_INSET)
     };
     let portal: NodeId = view! {
         portal {
@@ -6970,14 +6970,14 @@ fn resolve_docs_topbar_icon_btn_style(
         live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
     style! {
         FlexDirection::Row
-        Width(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-        Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-        FlexShrink(0.0)
+        Width::new(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+        Height::new(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+        FlexShrink::new(0.0)
         JustifyContent::Center
         AlignItems::Center
-        Background(surface.get_bg())
+        Background::new(surface.get_bg())
         Border::new(live_g.get_border_width(), surface.get_border())
-        Radius(live_g.get_radius_md())
+        Radius::new(live_g.get_radius_md())
         CursorIcon::Pointer
     }
 }
@@ -7009,7 +7009,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let scheme_open: Signal<bool> = state.get_scheme_menu_open();
     let cmd_sel: Signal<Option<usize>> = Signal::new(None);
     let cmd_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
     };
     let cmd_host: NodeId = view! {
         column {
@@ -7268,14 +7268,14 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         );
         style! {
             FlexDirection::Row
-            Width(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            FlexShrink(0.0)
+            Width::new(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            Height::new(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            FlexShrink::new(0.0)
             JustifyContent::Center
             AlignItems::Center
-            Background(surface.get_bg())
+            Background::new(surface.get_bg())
             Border::new(live_geo.get_border_width(), surface.get_border())
-            Radius(live_geo.get_radius_md())
+            Radius::new(live_geo.get_radius_md())
             CursorIcon::Pointer
         }
     };
@@ -7292,15 +7292,15 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         );
         style! {
             FlexDirection::Row
-            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            FlexShrink(0.0)
-            Padding(Edges::symmetric(0.0, SPACE_SM))
+            Height::new(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            FlexShrink::new(0.0)
+            Padding::new(Edges::symmetric(0.0, SPACE_SM))
             JustifyContent::Center
             AlignItems::Center
-            Gap(SPACE_XS)
-            Background(surface.get_bg())
+            Gap::new(SPACE_XS)
+            Background::new(surface.get_bg())
             Border::new(live_geo.get_border_width(), surface.get_border())
-            Radius(live_geo.get_radius_md())
+            Radius::new(live_geo.get_radius_md())
             CursorIcon::Pointer
         }
     };
@@ -7314,9 +7314,9 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             false,
         );
         style! {
-            FontSize(12.5)
+            FontSize::new(12.5)
             FontWeight::Medium
-            TextColor(surface.get_fg())
+            TextColor::new(surface.get_fg())
         }
     };
     let search_pill_style = move || -> Style {
@@ -7329,16 +7329,16 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
         style! {
             FlexDirection::Row
-            MinWidth(Length::Px(136.0))
-            Height(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            FlexShrink(0.0)
-            Padding(Edges::symmetric(0.0, SPACE_SM))
+            MinWidth::new(Length::Px(136.0))
+            Height::new(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
+            FlexShrink::new(0.0)
+            Padding::new(Edges::symmetric(0.0, SPACE_SM))
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(SPACE_SM)
-            Background(surface.get_bg())
+            Gap::new(SPACE_SM)
+            Background::new(surface.get_bg())
             Border::new(live_g.get_border_width(), surface.get_border())
-            Radius(live_g.get_radius_md())
+            Radius::new(live_g.get_radius_md())
             CursorIcon::Pointer
         }
     };
@@ -7347,8 +7347,8 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         let surface: SurfaceColors =
             live_p.interaction_colors(InteractionRole::OutlineSurface, false, false, false);
         style! {
-            FontSize(12.5)
-            TextColor(surface.get_fg())
+            FontSize::new(12.5)
+            TextColor::new(surface.get_fg())
         }
     };
     let kbd_badge_style = move || -> Style {
@@ -7356,12 +7356,12 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
         style! {
-            Padding(Edges::symmetric(1.0, 5.0))
-            Background(live_p.get_muted())
+            Padding::new(Edges::symmetric(1.0, 5.0))
+            Background::new(live_p.get_muted())
             Border::new(live_g.get_border_width(), live_p.get_border())
-            Radius(live_g.get_radius_sm())
-            FontSize(11.0)
-            TextColor(live_p.get_muted_foreground())
+            Radius::new(live_g.get_radius_sm())
+            FontSize::new(11.0)
+            TextColor::new(live_p.get_muted_foreground())
         }
     };
     let paint_dir_desk = move |bounds: Rect, display_list: &mut DisplayList| {
@@ -7526,21 +7526,21 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let mut scheme_btn_desk: NodeId = NodeId::default();
     let mut scheme_btn_mob: NodeId = NodeId::default();
     let row_tertiary_style: Style = style! {
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
         AlignItems::Center
     };
     let row_quaternary_style: Style = style! {
         AlignItems::Center
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let canvas_secondary_style: Style = style! {
-        Width(Length::Px(15.0))
-        Height(Length::Px(15.0))
-        FlexShrink(0.0)
+        Width::new(Length::Px(15.0))
+        Height::new(Length::Px(15.0))
+        FlexShrink::new(0.0)
     };
     let canvas_tertiary_style: Style = style! {
-        Width(Length::Px(DOCS_TOPBAR_ICON_SIZE))
-        Height(Length::Px(DOCS_TOPBAR_ICON_SIZE))
+        Width::new(Length::Px(DOCS_TOPBAR_ICON_SIZE))
+        Height::new(Length::Px(DOCS_TOPBAR_ICON_SIZE))
     };
     let on_search_pill_enter = move |_: &UiEvent| {
         let _: bool = search_pill_hov.set_if_changed(true);
@@ -7745,12 +7745,12 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         }
     };
     let row_secondary_style: Style = style! {
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
         AlignItems::Center
     };
     let canvas_style: Style = style! {
-        Width(Length::Px(DOCS_TOPBAR_ICON_SIZE))
-        Height(Length::Px(DOCS_TOPBAR_ICON_SIZE))
+        Width::new(Length::Px(DOCS_TOPBAR_ICON_SIZE))
+        Height::new(Length::Px(DOCS_TOPBAR_ICON_SIZE))
     };
     let mobile_actions: NodeId = view! {
         row {
@@ -7999,8 +7999,8 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         (),
     );
     let column_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
     };
     let viewer_root: NodeId = view! {
         column {

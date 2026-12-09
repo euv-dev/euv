@@ -201,9 +201,9 @@ impl EuvProgress {
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let mut track_st: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(8.0))
-            Radius(RADIUS_PILL)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(8.0))
+            Radius::new(RADIUS_PILL)
             Overflow::Hidden
         };
         track_st = track_st.with_overrides(self.get_style());
@@ -708,11 +708,11 @@ impl EuvVirtualList {
         };
         let scroll_tertiary_style: Style = style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(view_h))
-            Background(theme_palette.get_card())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(view_h))
+            Background::new(theme_palette.get_card())
             Border::new(border_w, theme_palette.get_border())
-            Radius(geometry.get_radius_md())
+            Radius::new(geometry.get_radius_md())
         };
         let container: NodeId = view! {
             scroll {
@@ -975,11 +975,11 @@ impl EuvVirtualList {
         };
         let scroll_secondary_style: Style = style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(view_h))
-            Background(theme_palette.get_card())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(view_h))
+            Background::new(theme_palette.get_card())
             Border::new(border_w, theme_palette.get_border())
-            Radius(geometry.get_radius_md())
+            Radius::new(geometry.get_radius_md())
         };
         let container: NodeId = view! {
             scroll {
@@ -1518,55 +1518,55 @@ impl EuvTable {
         let mut top_bar_node: NodeId = NodeId::default();
         let mut body_scroll_node: NodeId = NodeId::default();
         let column_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Margin(Edges::all(0.0))
-            Padding(Edges::all(0.0))
-            Background(live_p.get_card())
-            Radius(0.0)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Margin::new(Edges::all(0.0))
+            Padding::new(Edges::all(0.0))
+            Background::new(live_p.get_card())
+            Radius::new(0.0)
             Overflow::Hidden
-            StopScrollPropagation(true)
-            StopEventPropagation(true)
+            StopScrollPropagation::new(true)
+            StopEventPropagation::new(true)
         };
         let header_surface: SurfaceColors = resolve_toolbar_header_surface(live_p);
         let row_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(init_fs.get_header_padding())
+            Width::new(Length::Percent(100.0))
+            Padding::new(init_fs.get_header_padding())
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(SPACE_SM)
-            Background(header_surface.get_bg())
+            Gap::new(SPACE_SM)
+            Background::new(header_surface.get_bg())
             Overflow::Hidden
             TextSelectMode::None
         };
         let text_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(13.0)
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(13.0)
             FontWeight::SemiBold
-            TextColor(header_surface.get_fg())
+            TextColor::new(header_surface.get_fg())
             TextOverflow::Ellipsis
         };
         let view_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(live_g.get_border_width().max(1.0)))
-            Background(live_p.get_border())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(live_g.get_border_width().max(1.0)))
+            Background::new(live_p.get_border())
         };
         let scroll_style: Style = style! {
             FlexDirection::Column
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinHeight(Length::Px(0.0))
-            Width(Length::Percent(100.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinHeight::new(Length::Px(0.0))
+            Width::new(Length::Percent(100.0))
             AlignItems::Start
-            Padding(Edges::new(
+            Padding::new(Edges::new(
                 SPACE_MD,
                 SPACE_MD + init_body.get_right(),
                 SPACE_MD + init_body.get_bottom(),
                 SPACE_MD + init_body.get_left()
             ))
-            StopScrollPropagation(true)
+            StopScrollPropagation::new(true)
         };
         let card: NodeId = view! {
             column {

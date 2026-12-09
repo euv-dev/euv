@@ -878,8 +878,8 @@ fn build_static_chart_card(
         let _: bool = zoom_log.set_if_changed(msg);
     });
     let euv_e_chart_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(height))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(height))
     };
     view! {
         EuvCard {
@@ -982,11 +982,11 @@ where
         }]
     };
     let toggle_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
     };
     let chart_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(CHART_CARD_TALL_HEIGHT))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(CHART_CARD_TALL_HEIGHT))
     };
     view! {
         EuvCard {
@@ -1324,10 +1324,10 @@ pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let status_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.5)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.5)
             FontWeight::Medium
-            TextColor(live.get_palette().get_primary())
+            TextColor::new(live.get_palette().get_primary())
         }
     };
     let build_gallery = move || -> Vec<NodeId> {
@@ -1337,11 +1337,11 @@ pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         vec![mount_responsive_grid(cards, CHARTS_GRID_MAX_COLS)]
     };
     let column_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
     };
     let column_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     view! {
         EuvPage {

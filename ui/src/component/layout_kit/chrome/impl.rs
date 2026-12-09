@@ -137,10 +137,10 @@ impl EuvToolbar {
             let mut st: Style = style! {
                 FlexDirection::Row
                 FlexWrap::Wrap
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 JustifyContent::SpaceBetween
                 AlignItems::Center
-                Gap(gap_val)
+                Gap::new(gap_val)
             };
             if surface_on {
                 let _: &mut LayoutStyle = st
@@ -166,22 +166,22 @@ impl EuvToolbar {
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::Center
-            Gap(gap_val)
+            Gap::new(gap_val)
         };
         let slot_center_style: Style = style! {
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::Center
             JustifyContent::Center
-            FlexGrow(1.0)
-            Gap(gap_val)
+            FlexGrow::new(1.0)
+            Gap::new(gap_val)
         };
         let slot_right_style: Style = style! {
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::Center
             JustifyContent::End
-            Gap(gap_val)
+            Gap::new(gap_val)
         };
         view! {
             row {
@@ -328,10 +328,10 @@ impl EuvActionBar {
             let mut st: Style = style! {
                 FlexDirection::Row
                 FlexWrap::Wrap
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 JustifyContent::SpaceBetween
                 AlignItems::Center
-                Gap(gap_val)
+                Gap::new(gap_val)
             };
             if surface_on {
                 let _: &mut LayoutStyle = st
@@ -349,7 +349,7 @@ impl EuvActionBar {
             FlexDirection::Row
             FlexWrap::Wrap
             AlignItems::Center
-            Gap(gap_val)
+            Gap::new(gap_val)
         };
         view! {
             row {
@@ -509,19 +509,19 @@ impl EuvBackToTop {
                 Self::button_colors(live.get_palette(), hovered.get(), pressed.get());
             let st: Style = style! {
                 Position::Fixed
-                Inset(None, Some(BACK_TO_TOP_EDGE_OFFSET), Some(BACK_TO_TOP_EDGE_OFFSET), None)
+                Inset::new(None, Some(BACK_TO_TOP_EDGE_OFFSET), Some(BACK_TO_TOP_EDGE_OFFSET), None)
                 FlexDirection::Row
-                Height(Length::Px(geo.get_control_md()))
-                Padding(Edges::symmetric(0.0, SPACE_MD))
+                Height::new(Length::Px(geo.get_control_md()))
+                Padding::new(Edges::symmetric(0.0, SPACE_MD))
                 AlignItems::Center
                 JustifyContent::Center
-                Gap(SPACE_XS)
-                Radius(RADIUS_PILL)
-                Background(surface.get_bg())
+                Gap::new(SPACE_XS)
+                Radius::new(RADIUS_PILL)
+                Background::new(surface.get_bg())
                 Border::new(geo.get_border_width(), surface.get_border())
                 geo.get_shadow_md()
                 CursorIcon::Pointer
-                ZIndex(Z_INDEX_CHROME)
+                ZIndex::new(Z_INDEX_CHROME)
                 if visible { Display::Flex } else { Display::None }
                 if visible { PointerEvents::Auto } else { PointerEvents::None }
             };
@@ -531,9 +531,9 @@ impl EuvBackToTop {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let surface: SurfaceColors = Self::button_colors(live.get_palette(), false, false);
             style! {
-                FontSize(12.5)
+                FontSize::new(12.5)
                 FontWeight::Medium
-                TextColor(surface.get_fg())
+                TextColor::new(surface.get_fg())
             }
         };
         let paint_up_arrow = move |bounds: Rect, display_list: &mut DisplayList| {
@@ -564,9 +564,9 @@ impl EuvBackToTop {
             });
         };
         let icon_style: Style = style! {
-            Width(Length::Px(BACK_TO_TOP_ICON_SIZE))
-            Height(Length::Px(BACK_TO_TOP_ICON_SIZE))
-            FlexShrink(0.0)
+            Width::new(Length::Px(BACK_TO_TOP_ICON_SIZE))
+            Height::new(Length::Px(BACK_TO_TOP_ICON_SIZE))
+            FlexShrink::new(0.0)
         };
         let a11y_lbl: String = display_label.clone();
         view! {
@@ -719,12 +719,12 @@ impl EuvAnchorNav {
                     concentric_radius(live.get_geometry().get_radius_lg(), CONTROL_INSET);
                 style! {
                     FlexDirection::Row
-                    Width(Length::Percent(100.0))
-                    Padding(Edges::new(5.0, SPACE_SM, 5.0, SPACE_XS + indent))
+                    Width::new(Length::Percent(100.0))
+                    Padding::new(Edges::new(5.0, SPACE_SM, 5.0, SPACE_XS + indent))
                     AlignItems::Stretch
-                    Gap(SPACE_SM)
-                    Radius(row_radius)
-                    Background(bg)
+                    Gap::new(SPACE_SM)
+                    Radius::new(row_radius)
+                    Background::new(bg)
                     CursorIcon::Pointer
                     Overflow::Hidden
                 }
@@ -736,12 +736,12 @@ impl EuvAnchorNav {
                 let (_, rail_col, _): (Color, Color, Color) =
                     Self::item_colors(live.get_palette(), is_active, false);
                 style! {
-                    Width(Length::Px(ANCHOR_NAV_RAIL_WIDTH))
-                    MinHeight(Length::Px(14.0))
+                    Width::new(Length::Px(ANCHOR_NAV_RAIL_WIDTH))
+                    MinHeight::new(Length::Px(14.0))
                     AlignSelf::Stretch
-                    FlexShrink(0.0)
-                    Radius(RADIUS_PILL)
-                    Background(rail_col)
+                    FlexShrink::new(0.0)
+                    Radius::new(RADIUS_PILL)
+                    Background::new(rail_col)
                 }
             };
             let id_txt: String = item_id;
@@ -751,12 +751,12 @@ impl EuvAnchorNav {
                 let (_, _, fg): (Color, Color, Color) =
                     Self::item_colors(live.get_palette(), is_active, false);
                 style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    FontSize(13.0)
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(1.0)
+                    MinWidth::new(Length::Px(0.0))
+                    FontSize::new(13.0)
                     if is_active { FontWeight::SemiBold } else { FontWeight::Normal }
-                    TextColor(fg)
+                    TextColor::new(fg)
                     TextOverflow::Ellipsis
                 }
             };
@@ -787,23 +787,23 @@ impl EuvAnchorNav {
             let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
             let st: Style = style! {
                 FlexDirection::Column
-                Width(Length::Percent(100.0))
-                Padding(Edges::all(SPACE_MD))
-                Gap(SPACE_XS)
-                Background(card_s.get_bg())
+                Width::new(Length::Percent(100.0))
+                Padding::new(Edges::all(SPACE_MD))
+                Gap::new(SPACE_XS)
+                Background::new(card_s.get_bg())
                 Border::new(geo.get_border_width(), card_s.get_border())
-                Radius(geo.get_radius_lg())
+                Radius::new(geo.get_radius_lg())
             };
             st.with_overrides(opt_style)
         };
         let heading_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Width(Length::Percent(100.0))
-                Padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
-                FontSize(12.0)
+                Width::new(Length::Percent(100.0))
+                Padding::new(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
+                FontSize::new(12.0)
                 FontWeight::SemiBold
-                TextColor(live.get_palette().get_muted_foreground())
+                TextColor::new(live.get_palette().get_muted_foreground())
             }
         };
         let a11y_nav: String = heading.clone();
@@ -925,9 +925,9 @@ impl EuvAffix {
             let is_pin: bool = pinned_sig.get();
             let mut st: Style = style! {
                 FlexDirection::Column
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 Position::Relative
-                ZIndex(if is_pin { z_val } else { Z_INDEX_CONTENT })
+                ZIndex::new(if is_pin { z_val } else { Z_INDEX_CONTENT })
             };
             if is_pin {
                 let card_s: SurfaceColors = live.get_palette().surface(SurfaceRole::Card);
@@ -1122,9 +1122,9 @@ impl EuvWatermark {
             let tint: Color = live.get_palette().get_foreground().with_alpha(alpha);
             let st: Style = style! {
                 Position::Absolute
-                Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 PointerEvents::None
-                TextColor(tint)
+                TextColor::new(tint)
                 Overflow::Hidden
             };
             st.with_overrides(opt_style)

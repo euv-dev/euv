@@ -109,22 +109,22 @@ pub(crate) fn mount_dynamic_native_banner(
         ));
     };
     let row_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexWrap::Wrap
-        Padding(Edges::all(SPACE_MD))
-        Gap(SPACE_MD)
+        Padding::new(Edges::all(SPACE_MD))
+        Gap::new(SPACE_MD)
         AlignItems::Center
-        Background(success_surface.get_bg())
-        Radius(live_tok.get_geometry().get_radius_md())
+        Background::new(success_surface.get_bg())
+        Radius::new(live_tok.get_geometry().get_radius_md())
         Overflow::Hidden
     };
     let text_twelfth_style: Style = style! {
-        FlexGrow(1.0)
-        FlexShrink(1.0)
-        MinWidth(Length::Px(0.0))
-        FontSize(14.0)
+        FlexGrow::new(1.0)
+        FlexShrink::new(1.0)
+        MinWidth::new(Length::Px(0.0))
+        FontSize::new(14.0)
         FontWeight::Bold
-        TextColor(success_surface.get_fg())
+        TextColor::new(success_surface.get_fg())
     };
     view! {
         row {
@@ -262,27 +262,27 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
         )
     };
     let column_eighth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let row_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_MD))
-        Background(palette.get_muted())
+        Width::new(Length::Percent(100.0))
+        Padding::new(Edges::all(SPACE_MD))
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
+        Radius::new(geometry.get_radius_md())
         Overflow::Hidden
     };
     let text_tenth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.0)
-        TextColor(palette.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.0)
+        TextColor::new(palette.get_muted_foreground())
     };
     let text_eleventh_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
         FontFamily::Monospace
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -419,14 +419,14 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
     };
     let status_text = move || -> String { wasm_status_sig.get() };
     let column_seventh_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let text_ninth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.5)
         FontWeight::Medium
-        TextColor(palette.get_primary())
+        TextColor::new(palette.get_primary())
     };
     view! {
         EuvCard {
@@ -616,14 +616,14 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
         .collect();
     let status_text = move || -> String { wasm_status_sig.get() };
     let column_sixth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let text_eighth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.5)
         FontWeight::Medium
-        TextColor(palette.get_primary())
+        TextColor::new(palette.get_primary())
     };
     view! {
         EuvCard {
@@ -777,32 +777,32 @@ pub(crate) fn mount_dynamic_component_card(state: &ShowcaseState, tokens: ThemeT
         let _: Result<u64, DynamicUpdateError> = hub_mrb.rollback_component(SLOT_METRICS_WIDGET);
     };
     let column_fifth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let text_fifth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.0)
         FontWeight::SemiBold
-        TextColor(palette.get_primary())
+        TextColor::new(palette.get_primary())
     };
     let row_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_MD))
-        Background(palette.get_muted())
+        Width::new(Length::Percent(100.0))
+        Padding::new(Edges::all(SPACE_MD))
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
+        Radius::new(geometry.get_radius_md())
         Overflow::Hidden
     };
     let text_sixth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.0)
-        TextColor(palette.get_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.0)
+        TextColor::new(palette.get_foreground())
     };
     let text_seventh_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.0)
-        TextColor(palette.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.0)
+        TextColor::new(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -1001,27 +1001,27 @@ pub(crate) fn mount_dynamic_page_slot_card(state: &ShowcaseState, tokens: ThemeT
         )
     };
     let column_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let column_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_MD))
-        Background(palette.get_muted())
+        Width::new(Length::Percent(100.0))
+        Padding::new(Edges::all(SPACE_MD))
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
+        Radius::new(geometry.get_radius_md())
         Overflow::Hidden
     };
     let text_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.0)
-        TextColor(palette.get_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.0)
+        TextColor::new(palette.get_foreground())
     };
     let text_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
         FontFamily::Monospace
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -1762,7 +1762,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             }
         };
         let btn_fill: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
         };
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let node_id: NodeId = view! {
@@ -1776,54 +1776,54 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
         vec![node_id]
     };
     let column_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
         Overflow::Hidden
     };
     let row_style: Style = style! {
-        FlexGrow(1.0)
-        MinWidth(Length::Px(0.0))
+        FlexGrow::new(1.0)
+        MinWidth::new(Length::Px(0.0))
         AlignItems::Center
     };
     let live_slot_label_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(11.5)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(11.5)
         FontWeight::SemiBold
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
     };
     let live_slot_box_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_SM))
-        Background(palette.get_muted())
+        Width::new(Length::Percent(100.0))
+        Padding::new(Edges::all(SPACE_SM))
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_sm())
+        Radius::new(geometry.get_radius_sm())
         Overflow::Hidden
     };
     let live_slot_text_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.5)
-        TextColor(palette.get_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.5)
+        TextColor::new(palette.get_foreground())
     };
     let column_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Padding(Edges::all(SPACE_SM))
-        Gap(SPACE_XS)
-        Background(palette.get_muted())
+        Width::new(Length::Percent(100.0))
+        Padding::new(Edges::all(SPACE_SM))
+        Gap::new(SPACE_XS)
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_sm())
+        Radius::new(geometry.get_radius_sm())
         Overflow::Hidden
     };
     let text_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
         FontWeight::SemiBold
         FontFamily::Monospace
-        TextColor(palette.get_foreground())
+        TextColor::new(palette.get_foreground())
     };
     let text_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
-        TextColor(palette.get_muted_foreground())
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
+        TextColor::new(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -1974,21 +1974,21 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
         let live: ThemeTokens = use_live_tokens(tokens);
         let pal: ThemePalette = live.get_palette();
         let lbl_st: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontWeight::SemiBold
-            TextColor(pal.get_muted_foreground())
+            TextColor::new(pal.get_muted_foreground())
         };
         let editor_st: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(132.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(132.0))
             FontFamily::Monospace
-            FontSize(11.5)
+            FontSize::new(11.5)
         };
         let box_st: Style = style! {
-            Width(Length::Percent(100.0))
-            MinWidth(Length::Px(0.0))
-            Gap(SPACE_SM)
+            Width::new(Length::Percent(100.0))
+            MinWidth::new(Length::Px(0.0))
+            Gap::new(SPACE_SM)
         };
         vec![view! {
             column {
@@ -2048,38 +2048,38 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
         })
         .mount();
     let toolbar_row_st: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         FlexWrap::Wrap
         AlignItems::Center
         JustifyContent::SpaceBetween
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let badge_host_st: Style = style! {
-        Width(Length::FitContent)
+        Width::new(Length::FitContent)
         AlignItems::Center
     };
     let editor_host_st: Style = style! {
-        Width(Length::Percent(100.0))
-        MinWidth(Length::Px(0.0))
+        Width::new(Length::Percent(100.0))
+        MinWidth::new(Length::Px(0.0))
     };
     let body_col_st: Style = style! {
-        Width(Length::Percent(100.0))
-        MinWidth(Length::Px(0.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        MinWidth::new(Length::Px(0.0))
+        Gap::new(SPACE_MD)
     };
     let host_log_st = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let pal: ThemePalette = live.get_palette();
         let geom: ThemeGeometry = live.get_geometry();
         style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-            Background(pal.get_muted())
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Background::new(pal.get_muted())
             Border::new(geom.get_border_width(), pal.get_border())
-            Radius(geom.get_radius_sm())
-            FontSize(11.5)
+            Radius::new(geom.get_radius_sm())
+            FontSize::new(11.5)
             FontFamily::Monospace
-            TextColor(pal.get_muted_foreground())
+            TextColor::new(pal.get_muted_foreground())
         }
     };
     let card_node: NodeId = view! {

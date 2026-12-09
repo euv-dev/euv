@@ -296,19 +296,19 @@ pub fn fullscreen_button_base_style(
     let surface: SurfaceColors = resolve_fullscreen_button_surface(palette, mode, hovered, pressed);
     style! {
         FlexDirection::Row
-        Width(Length::Px(btn_sz))
-        Height(Length::Px(btn_sz))
-        FlexShrink(0.0)
+        Width::new(Length::Px(btn_sz))
+        Height::new(Length::Px(btn_sz))
+        FlexShrink::new(0.0)
         JustifyContent::Center
         AlignItems::Center
-        Radius(geometry.get_radius_sm())
-        Background(surface.get_bg())
+        Radius::new(geometry.get_radius_sm())
+        Background::new(surface.get_bg())
         Border::new(geometry.get_border_width(), surface.get_border())
         geometry.get_shadow_xs()
         Overflow::Hidden
         CursorIcon::Pointer
         PointerEvents::Auto
-        StopEventPropagation(true)
+        StopEventPropagation::new(true)
     }
 }
 
@@ -404,13 +404,13 @@ pub fn toolbar_action_badge_style(tokens: ThemeTokens) -> Style {
     let surface: SurfaceColors = resolve_toolbar_action_surface(palette, false, false);
     style! {
         FlexDirection::Row
-        Height(Length::Px(geometry.get_control_sm()))
-        FlexShrink(0.0)
-        Padding(Edges::symmetric(0.0, SPACE_SM))
+        Height::new(Length::Px(geometry.get_control_sm()))
+        FlexShrink::new(0.0)
+        Padding::new(Edges::symmetric(0.0, SPACE_SM))
         JustifyContent::Center
         AlignItems::Center
-        Radius(geometry.get_radius_sm())
-        Background(surface.get_bg())
+        Radius::new(geometry.get_radius_sm())
+        Background::new(surface.get_bg())
         Border::new(geometry.get_border_width(), surface.get_border())
         Overflow::Hidden
     }
@@ -441,18 +441,18 @@ pub fn toolbar_action_button_style(
     let surface: SurfaceColors = resolve_toolbar_action_surface(palette, hovered, pressed);
     let mut base: Style = style! {
         FlexDirection::Row
-        Height(Length::Px(btn_sz))
-        FlexShrink(0.0)
+        Height::new(Length::Px(btn_sz))
+        FlexShrink::new(0.0)
         JustifyContent::Center
         AlignItems::Center
-        Radius(geometry.get_radius_sm())
-        Background(surface.get_bg())
+        Radius::new(geometry.get_radius_sm())
+        Background::new(surface.get_bg())
         Border::new(geometry.get_border_width(), surface.get_border())
         geometry.get_shadow_xs()
         Overflow::Hidden
         CursorIcon::Pointer
         PointerEvents::Auto
-        StopEventPropagation(true)
+        StopEventPropagation::new(true)
     };
     if square {
         let _: &mut LayoutStyle = base.get_mut_layout().set_width(Length::Px(btn_sz));
@@ -520,9 +520,9 @@ where
         let live_palette: ThemePalette = use_live_tokens(tokens).get_palette();
         let surf: SurfaceColors = resolve_toolbar_action_surface(live_palette, false, false);
         let mut label_style: Style = style! {
-            FontSize(if monospace { 11.0 } else { 14.0 })
+            FontSize::new(if monospace { 11.0 } else { 14.0 })
             if monospace { FontWeight::SemiBold } else { FontWeight::Bold }
-            TextColor(surf.get_fg())
+            TextColor::new(surf.get_fg())
             TextOverflow::Clip
         };
         if monospace {
@@ -620,9 +620,9 @@ where
         toolbar_action_button_style(init_tok, true, true, false).get_paint();
     let btn_node: NodeId = tree.create_view(init_style);
     let canvas_style: Style = style! {
-        Width(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
-        Height(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
-        FlexShrink(0.0)
+        Width::new(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
+        Height::new(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
+        FlexShrink::new(0.0)
     };
     let paint_cb: CanvasDrawCallback = Rc::new(RefCell::new(paint_icon));
     let icon_canvas: NodeId =

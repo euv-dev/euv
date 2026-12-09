@@ -93,16 +93,16 @@ impl EuvBreadcrumb {
                 };
                 let row_ninth_style: Style = style! {
                     AlignItems::Center
-                    Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-                    Radius(geometry.get_radius_sm())
-                    Background(init_bg)
+                    Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
+                    Radius::new(geometry.get_radius_sm())
+                    Background::new(init_bg)
                     Overflow::Hidden
                     CursorIcon::Pointer
                 };
                 let text_tenth_style: Style = style! {
-                    FontSize(13.0)
+                    FontSize::new(13.0)
                     if is_cur { FontWeight::SemiBold } else { FontWeight::Normal }
-                    TextColor(init_fg)
+                    TextColor::new(init_fg)
                 };
                 let item: NodeId = view! {
                     row {
@@ -125,8 +125,8 @@ impl EuvBreadcrumb {
             } else {
                 row_items.push({
                     let text_ninth_style: Style = style! {
-                        FontSize(13.0)
-                        TextColor(if idx == last_idx { fg_active } else { fg_muted })
+                        FontSize::new(13.0)
+                        TextColor::new(if idx == last_idx { fg_active } else { fg_muted })
                     };
                     view! {
                         text {
@@ -139,8 +139,8 @@ impl EuvBreadcrumb {
             if idx < last_idx {
                 row_items.push({
                     let text_eighth_style: Style = style! {
-                        FontSize(12.0)
-                        TextColor(fg_muted)
+                        FontSize::new(12.0)
+                        TextColor::new(fg_muted)
                     };
                     view! {
                         text {
@@ -153,9 +153,9 @@ impl EuvBreadcrumb {
         }
         let row_eighth_style: Style = style! {
             FlexWrap::Wrap
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             AlignItems::Center
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let root: NodeId = view! {
             row {
@@ -290,18 +290,18 @@ impl EuvPagination {
         let row_sixth_style: Style = style! {
             FlexWrap::Wrap
             AlignItems::Center
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         let row_seventh_style: Style = style! {
-            Height(Length::Px(bar_h))
-            Padding(Edges::symmetric(0.0, SPACE_SM))
+            Height::new(Length::Px(bar_h))
+            Padding::new(Edges::symmetric(0.0, SPACE_SM))
             JustifyContent::Center
             AlignItems::Center
         };
         let text_seventh_style: Style = style! {
-            FontSize(13.0)
+            FontSize::new(13.0)
             FontWeight::Medium
-            TextColor(theme_palette.get_foreground())
+            TextColor::new(theme_palette.get_foreground())
         };
         view! {
             row {
@@ -399,31 +399,31 @@ impl EuvSteps {
             };
             let row_quaternary_style: Style = style! {
                 AlignItems::Center
-                Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-                Radius(init_tok.get_geometry().get_radius_md())
-                Gap(SPACE_SM)
+                Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
+                Radius::new(init_tok.get_geometry().get_radius_md())
+                Gap::new(SPACE_SM)
                 CursorIcon::Pointer
             };
             let row_fifth_style: Style = style! {
-                Width(Length::Px(24.0))
-                Height(Length::Px(24.0))
-                FlexShrink(0.0)
+                Width::new(Length::Px(24.0))
+                Height::new(Length::Px(24.0))
+                FlexShrink::new(0.0)
                 JustifyContent::Center
                 AlignItems::Center
-                Radius(RADIUS_PILL)
+                Radius::new(RADIUS_PILL)
                 Overflow::Hidden
                 Border::new(init_border.get_width(), init_border.get_color())
-                Background(init_bg)
+                Background::new(init_bg)
             };
             let text_fifth_style: Style = style! {
-                FontSize(12.0)
+                FontSize::new(12.0)
                 FontWeight::Bold
-                TextColor(init_fg)
+                TextColor::new(init_fg)
             };
             let text_sixth_style: Style = style! {
-                FontSize(13.0)
+                FontSize::new(13.0)
                 FontWeight::Medium
-                TextColor(theme_palette.get_foreground())
+                TextColor::new(theme_palette.get_foreground())
             };
             let item: NodeId = view! {
                 row {
@@ -451,8 +451,8 @@ impl EuvSteps {
         }
         let row_tertiary_style: Style = style! {
             FlexWrap::Wrap
-            Width(Length::Percent(100.0))
-            Gap(SPACE_MD)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_MD)
         };
         let root: NodeId = view! {
             row {
@@ -607,46 +607,46 @@ impl EuvAccordion {
                 draw_euv_icon(icon, bounds, display_list, live_p.get_muted_foreground());
             };
             let column_tertiary_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Background(theme_palette.get_card())
+                Width::new(Length::Percent(100.0))
+                Background::new(theme_palette.get_card())
                 Border::new(geometry.get_border_width(), theme_palette.get_border())
-                Radius(geometry.get_radius_md())
+                Radius::new(geometry.get_radius_md())
                 Overflow::Hidden
             };
             let row_secondary_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 JustifyContent::SpaceBetween
                 AlignItems::Center
-                Gap(SPACE_SM)
-                Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-                Radius(concentric_radius(geometry.get_radius_md(), geometry.get_border_width()))
-                Background(init_hdr_bg)
+                Gap::new(SPACE_SM)
+                Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
+                Radius::new(concentric_radius(geometry.get_radius_md(), geometry.get_border_width()))
+                Background::new(init_hdr_bg)
                 CursorIcon::Pointer
                 Overflow::Hidden
             };
             let text_tertiary_style: Style = style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                FontSize(14.0)
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
+                FontSize::new(14.0)
                 FontWeight::SemiBold
-                TextColor(init_title_fg)
+                TextColor::new(init_title_fg)
             };
             let canvas_style: Style = style! {
-                Width(Length::Px(12.0))
-                Height(Length::Px(12.0))
-                FlexShrink(0.0)
+                Width::new(Length::Px(12.0))
+                Height::new(Length::Px(12.0))
+                FlexShrink::new(0.0)
             };
             let column_quaternary_style: Style = style! {
                 if is_open { Display::Flex } else { Display::None }
-                Width(Length::Percent(100.0))
-                Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                Width::new(Length::Percent(100.0))
+                Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
                 Overflow::Hidden
             };
             let text_quaternary_style: Style = style! {
-                Width(Length::Percent(100.0))
-                FontSize(13.0)
-                TextColor(theme_palette.get_muted_foreground())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(13.0)
+                TextColor::new(theme_palette.get_muted_foreground())
             };
             let card: NodeId = view! {
                 column {
@@ -687,8 +687,8 @@ impl EuvAccordion {
             cards.push(card);
         }
         let column_secondary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_XS)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_XS)
         };
         let root: NodeId = view! {
             column {
@@ -845,20 +845,20 @@ impl EuvToc {
                 }
             };
             let row_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 AlignItems::Center
-                Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-                Radius(row_radius)
-                Background(init_bg)
+                Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
+                Radius::new(row_radius)
+                Background::new(init_bg)
                 Overflow::Hidden
                 CursorIcon::Pointer
             };
             let text_secondary_style: Style = style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                FontSize(13.0)
-                TextColor(init_fg)
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
+                FontSize::new(13.0)
+                TextColor::new(init_fg)
                 Overflow::Hidden
                 TextOverflow::Ellipsis
             };
@@ -882,19 +882,19 @@ impl EuvToc {
             row_nodes.push(row_node);
         }
         let column_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(CONTROL_INSET)
-            Background(theme_palette.get_muted())
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(CONTROL_INSET)
+            Background::new(theme_palette.get_muted())
             Border::new(geometry.get_border_width(), theme_palette.get_border())
-            Radius(outer_radius)
+            Radius::new(outer_radius)
             Overflow::Hidden
         };
         let text_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontWeight::Bold
-            TextColor(theme_palette.get_muted_foreground())
+            TextColor::new(theme_palette.get_muted_foreground())
         };
         let root: NodeId = view! {
             column {

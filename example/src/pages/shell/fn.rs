@@ -219,8 +219,8 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
         let cmd_open: Signal<bool> = state_c.get_cmd_palette_open();
         let column_quaternary_style: Style = style! {
             Position::Absolute
-            Width(Length::Px(0.0))
-            Height(Length::Px(0.0))
+            Width::new(Length::Px(0.0))
+            Height::new(Length::Px(0.0))
         };
         let cmd_slot: NodeId = view! {
             column {
@@ -275,8 +275,8 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
         vec![global_wasm_slot, cmd_slot]
     };
     let column_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
     };
     let root_node: NodeId = view! {
         column {
@@ -348,7 +348,7 @@ pub(crate) fn mount_native_app_shell(
         vec![sidebar_node]
     };
     let nav_col_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
     };
     let nav: NodeId = view! {
         column {
@@ -466,8 +466,8 @@ pub(crate) fn mount_native_app_shell(
         vec![palette_btn_desk, palette_btn_mob],
     );
     let column_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
     };
     view! {
         column {
@@ -923,39 +923,39 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
         let mut txt_id: NodeId = NodeId::default();
         let mut chk_id: NodeId = NodeId::default();
         let row_secondary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(SCHEME_DROPDOWN_ITEM_HEIGHT))
-            Padding(Edges::symmetric(0.0, SPACE_SM))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(SCHEME_DROPDOWN_ITEM_HEIGHT))
+            Padding::new(Edges::symmetric(0.0, SPACE_SM))
             AlignItems::Center
-            Gap(SPACE_SM)
-            Background(init_bg)
-            Radius(item_r)
+            Gap::new(SPACE_SM)
+            Background::new(init_bg)
+            Radius::new(item_r)
             Overflow::Hidden
             CursorIcon::Pointer
-            StopEventPropagation(true)
+            StopEventPropagation::new(true)
         };
         let view_style: Style = style! {
-            Width(Length::Px(12.0))
-            Height(Length::Px(12.0))
-            FlexShrink(0.0)
-            Background(init_swatch)
+            Width::new(Length::Px(12.0))
+            Height::new(Length::Px(12.0))
+            FlexShrink::new(0.0)
+            Background::new(init_swatch)
             Border::new(1.0, palette.get_border())
-            Radius(RADIUS_PILL)
+            Radius::new(RADIUS_PILL)
         };
         let text_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(13.0)
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(13.0)
             if is_sel { FontWeight::SemiBold } else { FontWeight::Normal }
-            TextColor(init_fg)
+            TextColor::new(init_fg)
             Overflow::Hidden
             TextOverflow::Ellipsis
         };
         let canvas_secondary_style: Style = style! {
-            Width(Length::Px(13.0))
-            Height(Length::Px(13.0))
-            FlexShrink(0.0)
+            Width::new(Length::Px(13.0))
+            Height::new(Length::Px(13.0))
+            FlexShrink::new(0.0)
         };
         let row_id: NodeId = view! {
             row {
@@ -995,31 +995,31 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
     let portal_style: Style = style! {
         Display::None
         Position::Fixed
-        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
-        Background(COLOR_TRANSPARENT)
+        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
+        Background::new(COLOR_TRANSPARENT)
         PointerEvents::None
-        StopScrollPropagation(true)
-        ZIndex(SCHEME_DROPDOWN_Z_INDEX)
+        StopScrollPropagation::new(true)
+        ZIndex::new(SCHEME_DROPDOWN_Z_INDEX)
     };
     let column_style: Style = style! {
         Position::Absolute
-        Inset(Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
-        Width(Length::Px(SCHEME_DROPDOWN_WIDTH))
-        Padding(Edges::all(CONTROL_INSET))
-        Background(card_s.get_bg())
+        Inset::new(Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
+        Width::new(Length::Px(SCHEME_DROPDOWN_WIDTH))
+        Padding::new(Edges::all(CONTROL_INSET))
+        Background::new(card_s.get_bg())
         Border::new(geometry.get_border_width(), card_s.get_border())
-        Radius(menu_r)
+        Radius::new(menu_r)
         geometry.get_shadow_lg()
         Overflow::Hidden
-        StopEventPropagation(true)
+        StopEventPropagation::new(true)
     };
     let scroll_style: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        MaxHeight(Length::Px(SCHEME_DROPDOWN_MAX_HEIGHT))
-        Gap(CONTROL_INSET)
+        Width::new(Length::Percent(100.0))
+        MaxHeight::new(Length::Px(SCHEME_DROPDOWN_MAX_HEIGHT))
+        Gap::new(CONTROL_INSET)
     };
     let portal: NodeId = view! {
         portal {
@@ -1285,14 +1285,14 @@ fn resolve_topbar_icon_btn_style(
     };
     style! {
         FlexDirection::Row
-        Width(Length::Px(TOPBAR_CONTROL_SIZE))
-        Height(Length::Px(TOPBAR_CONTROL_SIZE))
-        FlexShrink(0.0)
+        Width::new(Length::Px(TOPBAR_CONTROL_SIZE))
+        Height::new(Length::Px(TOPBAR_CONTROL_SIZE))
+        FlexShrink::new(0.0)
         JustifyContent::Center
         AlignItems::Center
-        Background(btn_bg)
+        Background::new(btn_bg)
         Border::new(live_g.get_border_width(), surface.get_border())
-        Radius(live_g.get_radius_md())
+        Radius::new(live_g.get_radius_md())
         CursorIcon::Pointer
     }
 }
@@ -1441,12 +1441,12 @@ pub(crate) fn mount_topbar_actions(
     let mut mode_btn: NodeId = NodeId::default();
     let mut mode_icon_canvas: NodeId = NodeId::default();
     let row_style: Style = style! {
-        Gap(SPACE_XS)
+        Gap::new(SPACE_XS)
         AlignItems::Center
     };
     let canvas_style: Style = style! {
-        Width(Length::Px(TOPBAR_ICON_SIZE))
-        Height(Length::Px(TOPBAR_ICON_SIZE))
+        Width::new(Length::Px(TOPBAR_ICON_SIZE))
+        Height::new(Length::Px(TOPBAR_ICON_SIZE))
     };
     let mut settings_pair: Option<(NodeId, NodeId)> = None;
     let mut extra_action_nodes: Vec<NodeId> = Vec::new();

@@ -240,20 +240,20 @@ pub(crate) const ERR_LOOSE_STYLE_PROP_PREFIX: &str = "style property";
 
 /// Common non-canonical CSS/style alias keys rejected when written directly on a `view!` element.
 pub(crate) const LOOSE_STYLE_ALIAS_PROPS: &[(&str, &str)] = &[
-    ("bg", "Background(...)"),
-    ("text_color", "TextColor(...)"),
-    ("border_radius", "Radius(...)"),
+    ("bg", "Background::new(...)"),
+    ("text_color", "TextColor::new(...)"),
+    ("border_radius", "Radius::new(...)"),
     ("border_width", "Border::new(...)"),
     ("border_color", "Border::new(...)"),
     ("align_items", "AlignItems::..."),
     ("justify_content", "JustifyContent::..."),
-    ("flex", "FlexGrow(...)"),
-    ("top", "Inset(...)"),
-    ("right", "Inset(...)"),
-    ("bottom", "Inset(...)"),
-    ("left", "Inset(...)"),
+    ("flex", "FlexGrow::new(...)"),
+    ("top", "Inset::new(...)"),
+    ("right", "Inset::new(...)"),
+    ("bottom", "Inset::new(...)"),
+    ("left", "Inset::new(...)"),
     ("box_shadow", "Shadow::new(...)"),
-    ("height_px", "Height(...)"),
+    ("height_px", "Height::new(...)"),
     ("backdrop_blur", "Shadow::new(...)"),
 ];
 

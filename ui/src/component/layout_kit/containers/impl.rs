@@ -110,9 +110,9 @@ impl EuvStack {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let bg_fg: Color = live.get_palette().surface(SurfaceRole::Background).get_fg();
             let mut st: Style = style! {
-                Width(Length::Percent(100.0))
-                Gap(gap_val)
-                TextColor(bg_fg)
+                Width::new(Length::Percent(100.0))
+                Gap::new(gap_val)
+                TextColor::new(bg_fg)
             };
             let _: &mut LayoutStyle = st
                 .get_mut_layout()
@@ -276,10 +276,10 @@ impl EuvResponsiveGrid {
             let cols: u16 =
                 Self::resolve_columns(bp_sig.get(), cols_compact, cols_medium, cols_expanded);
             let st: Style = style! {
-                GridColumns(cols)
-                Width(Length::Percent(100.0))
-                Gap(gap_val)
-                TextColor(live.get_palette().surface(SurfaceRole::Background).get_fg())
+                GridColumns::new(cols)
+                Width::new(Length::Percent(100.0))
+                Gap::new(gap_val)
+                TextColor::new(live.get_palette().surface(SurfaceRole::Background).get_fg())
             };
             st.with_overrides(opt_style)
         };
@@ -449,11 +449,11 @@ impl EuvMasonry {
             let visible_lane: bool = lane_idx < init_cols;
             let lane_style: Style = style! {
                 FlexDirection::Column
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                FlexBasis(Length::Px(0.0))
-                MinWidth(Length::Px(0.0))
-                Gap(gap_val)
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                FlexBasis::new(Length::Px(0.0))
+                MinWidth::new(Length::Px(0.0))
+                Gap::new(gap_val)
                 if visible_lane { Display::Flex } else { Display::None }
             };
             let lane_id: NodeId = view! {
@@ -468,10 +468,10 @@ impl EuvMasonry {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let st: Style = style! {
                 FlexDirection::Row
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 AlignItems::Start
-                Gap(gap_val)
-                TextColor(live.get_palette().surface(SurfaceRole::Background).get_fg())
+                Gap::new(gap_val)
+                TextColor::new(live.get_palette().surface(SurfaceRole::Background).get_fg())
             };
             st.with_overrides(opt_style)
         };
@@ -687,11 +687,11 @@ impl EuvSplitPane {
             let geo: ThemeGeometry = live.get_geometry();
             let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
             let mut st: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 AlignItems::Stretch
-                Background(card_s.get_bg())
+                Background::new(card_s.get_bg())
                 Border::new(geo.get_border_width(), card_s.get_border())
-                Radius(geo.get_radius_md())
+                Radius::new(geo.get_radius_md())
                 Overflow::Hidden
             };
             let _: &mut LayoutStyle = if is_horizontal {
@@ -707,10 +707,10 @@ impl EuvSplitPane {
             let pct: f32 = Self::clamp_ratio(ratio_sig.get(), min_r, max_r) * 100.0;
             let mut st: Style = style! {
                 FlexDirection::Column
-                Padding(Edges::all(SPACE_SM))
-                MinWidth(Length::Px(0.0))
-                MinHeight(Length::Px(0.0))
-                FlexShrink(0.0)
+                Padding::new(Edges::all(SPACE_SM))
+                MinWidth::new(Length::Px(0.0))
+                MinHeight::new(Length::Px(0.0))
+                FlexShrink::new(0.0)
                 Overflow::Hidden
             };
             if is_horizontal {
@@ -728,12 +728,12 @@ impl EuvSplitPane {
         };
         let second_pane_style: Style = style! {
             FlexDirection::Column
-            Padding(Edges::all(SPACE_SM))
+            Padding::new(Edges::all(SPACE_SM))
             AlignSelf::Stretch
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            MinHeight(Length::Px(0.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            MinHeight::new(Length::Px(0.0))
             Overflow::Hidden
         };
         let gutter_style = move || -> Style {
@@ -742,12 +742,12 @@ impl EuvSplitPane {
                 Self::gutter_colors(live.get_palette(), hovered.get(), dragging_sig.get());
             let mut st: Style = style! {
                 FlexDirection::Row
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
                 JustifyContent::Center
                 AlignItems::Center
-                Background(gutter_bg)
-                StopScrollPropagation(true)
-                StopEventPropagation(true)
+                Background::new(gutter_bg)
+                StopScrollPropagation::new(true)
+                StopEventPropagation::new(true)
             };
             if is_horizontal {
                 let _: &mut LayoutStyle = st
@@ -773,10 +773,10 @@ impl EuvSplitPane {
                 (SPLIT_PANE_GRIP_LENGTH, SPLIT_PANE_GRIP_THICKNESS)
             };
             style! {
-                Width(Length::Px(w))
-                Height(Length::Px(h))
-                Radius(RADIUS_PILL)
-                Background(grip_col)
+                Width::new(Length::Px(w))
+                Height::new(Length::Px(h))
+                Radius::new(RADIUS_PILL)
+                Background::new(grip_col)
             }
         };
         let mut first_pane: NodeId = NodeId::default();

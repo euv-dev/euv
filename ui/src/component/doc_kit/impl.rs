@@ -131,30 +131,30 @@ impl EuvDocToc {
             let mut bar_id: NodeId = NodeId::default();
             let mut lbl_id: NodeId = NodeId::default();
             let row_eighth_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Padding(Edges::new(4.0, SPACE_SM, 4.0, SPACE_XS + indent))
+                Width::new(Length::Percent(100.0))
+                Padding::new(Edges::new(4.0, SPACE_SM, 4.0, SPACE_XS + indent))
                 AlignItems::Stretch
-                Gap(SPACE_SM)
-                Radius(row_radius)
-                Background(init_row_bg)
+                Gap::new(SPACE_SM)
+                Radius::new(row_radius)
+                Background::new(init_row_bg)
                 CursorIcon::Pointer
                 Overflow::Hidden
             };
             let view_fifth_style: Style = style! {
-                Width(Length::Px(2.5))
-                MinHeight(Length::Px(14.0))
+                Width::new(Length::Px(2.5))
+                MinHeight::new(Length::Px(14.0))
                 AlignSelf::Stretch
-                FlexShrink(0.0)
-                Radius(RADIUS_PILL)
-                Background(init_bar_bg)
+                FlexShrink::new(0.0)
+                Radius::new(RADIUS_PILL)
+                Background::new(init_bar_bg)
             };
             let text_eighth_style: Style = style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                FontSize(12.5)
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
+                FontSize::new(12.5)
                 if is_active { FontWeight::SemiBold } else { FontWeight::Normal }
-                TextColor(init_lbl_fg)
+                TextColor::new(init_lbl_fg)
                 Overflow::Hidden
                 TextOverflow::Ellipsis
             };
@@ -185,19 +185,19 @@ impl EuvDocToc {
             row_nodes.push(item_node);
         }
         let column_fifth_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_XS)
-            Background(init_p.get_card())
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_XS)
+            Background::new(init_p.get_card())
             Border::new(init_g.get_border_width(), init_p.get_border())
-            Radius(outer_radius)
+            Radius::new(outer_radius)
             Overflow::Hidden
         };
         let text_seventh_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(11.5)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(11.5)
             FontWeight::Bold
-            TextColor(init_p.get_muted_foreground())
+            TextColor::new(init_p.get_muted_foreground())
         };
         let root: NodeId = view! {
             column {
@@ -467,23 +467,23 @@ impl EuvDocPager {
         let mut title_txt_id: NodeId = NodeId::default();
         let dir_row: NodeId = if is_next {
             let row_seventh_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Height(Length::Px(15.0))
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(15.0))
                 header_justify
                 AlignItems::Center
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
             };
             let text_sixth_style: Style = style! {
-                FlexShrink(0.0)
-                Height(Length::Px(15.0))
-                FontSize(11.0)
+                FlexShrink::new(0.0)
+                Height::new(Length::Px(15.0))
+                FontSize::new(11.0)
                 FontWeight::Medium
-                TextColor(init_meta_fg)
+                TextColor::new(init_meta_fg)
             };
             let canvas_tertiary_style: Style = style! {
-                Width(Length::Px(12.0))
-                Height(Length::Px(12.0))
-                FlexShrink(0.0)
+                Width::new(Length::Px(12.0))
+                Height::new(Length::Px(12.0))
+                FlexShrink::new(0.0)
             };
             view! {
                 row {
@@ -503,23 +503,23 @@ impl EuvDocPager {
             }
         } else {
             let row_sixth_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Height(Length::Px(15.0))
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(15.0))
                 header_justify
                 AlignItems::Center
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
             };
             let canvas_secondary_style: Style = style! {
-                Width(Length::Px(12.0))
-                Height(Length::Px(12.0))
-                FlexShrink(0.0)
+                Width::new(Length::Px(12.0))
+                Height::new(Length::Px(12.0))
+                FlexShrink::new(0.0)
             };
             let text_fifth_style: Style = style! {
-                FlexShrink(0.0)
-                Height(Length::Px(15.0))
-                FontSize(11.0)
+                FlexShrink::new(0.0)
+                Height::new(Length::Px(15.0))
+                FontSize::new(11.0)
                 FontWeight::Medium
-                TextColor(init_meta_fg)
+                TextColor::new(init_meta_fg)
             };
             view! {
                 row {
@@ -539,25 +539,25 @@ impl EuvDocPager {
             }
         };
         let column_quaternary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(56.0))
-            MinWidth(Length::Px(0.0))
-            Padding(Edges::symmetric(DOC_PAGER_PAD_V, DOC_PAGER_PAD_H))
-            Gap(DOC_PAGER_INNER_GAP)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(56.0))
+            MinWidth::new(Length::Px(0.0))
+            Padding::new(Edges::symmetric(DOC_PAGER_PAD_V, DOC_PAGER_PAD_H))
+            Gap::new(DOC_PAGER_INNER_GAP)
             JustifyContent::Center
             align_items
-            Background(init_bg)
+            Background::new(init_bg)
             Border::new(geometry.get_border_width(), init_border)
-            Radius(geometry.get_radius_md())
+            Radius::new(geometry.get_radius_md())
             Overflow::Hidden
             CursorIcon::Pointer
         };
         let text_quaternary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(20.0))
-            FontSize(14.0)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(20.0))
+            FontSize::new(14.0)
             FontWeight::SemiBold
-            TextColor(init_title_fg)
+            TextColor::new(init_title_fg)
             text_align
             Overflow::Hidden
             TextOverflow::Ellipsis
@@ -662,7 +662,7 @@ impl EuvDocPager {
         if !has_any {
             let view_quaternary_style: Style = style! {
                 Display::None
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
             };
             return view! {
                 view {
@@ -683,8 +683,8 @@ impl EuvDocPager {
         } else {
             let view_tertiary_style: Style = style! {
                 if init_wide { Display::Flex } else { Display::None }
-                Width(Length::Percent(100.0))
-                Height(Length::Px(1.0))
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(1.0))
                 PointerEvents::None
             };
             let spacer: NodeId = view! {
@@ -707,8 +707,8 @@ impl EuvDocPager {
         } else {
             let view_secondary_style: Style = style! {
                 if init_wide { Display::Flex } else { Display::None }
-                Width(Length::Percent(100.0))
-                Height(Length::Px(1.0))
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(1.0))
                 PointerEvents::None
             };
             let spacer: NodeId = view! {
@@ -720,10 +720,10 @@ impl EuvDocPager {
             spacer
         };
         let grid_style: Style = style! {
-            GridColumns(if init_wide { 2 } else { 1 })
-            Width(Length::Percent(100.0))
-            Gap(if init_wide { SPACE_MD } else { SPACE_SM })
-            Padding(Edges::new(SPACE_SM, 0.0, 0.0, 0.0))
+            GridColumns::new(if init_wide { 2 } else { 1 })
+            Width::new(Length::Percent(100.0))
+            Gap::new(if init_wide { SPACE_MD } else { SPACE_SM })
+            Padding::new(Edges::new(SPACE_SM, 0.0, 0.0, 0.0))
         };
         let root: NodeId = view! {
             grid {
@@ -924,30 +924,30 @@ impl EuvDocSectionNav {
                 let mut ind_id: NodeId = NodeId::default();
                 let mut lbl_id: NodeId = NodeId::default();
                 let row_fifth_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Height(Length::Px(row_h))
+                    Width::new(Length::Percent(100.0))
+                    Height::new(Length::Px(row_h))
                     AlignItems::Center
-                    Gap(SPACE_SM)
-                    Padding(Edges::symmetric(0.0, SPACE_SM))
-                    Radius(init_g.get_radius_md())
-                    Background(init_row_bg)
+                    Gap::new(SPACE_SM)
+                    Padding::new(Edges::symmetric(0.0, SPACE_SM))
+                    Radius::new(init_g.get_radius_md())
+                    Background::new(init_row_bg)
                     CursorIcon::Pointer
                     Overflow::Hidden
                 };
                 let view_style: Style = style! {
-                    Width(Length::Px(3.5))
-                    Height(Length::Px(18.0))
-                    FlexShrink(0.0)
-                    Radius(RADIUS_PILL)
-                    Background(init_ind_bg)
+                    Width::new(Length::Px(3.5))
+                    Height::new(Length::Px(18.0))
+                    FlexShrink::new(0.0)
+                    Radius::new(RADIUS_PILL)
+                    Background::new(init_ind_bg)
                 };
                 let text_tertiary_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    FontSize(13.0)
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(1.0)
+                    MinWidth::new(Length::Px(0.0))
+                    FontSize::new(13.0)
                     if is_active { FontWeight::SemiBold } else { FontWeight::Medium }
-                    TextColor(init_lbl_fg)
+                    TextColor::new(init_lbl_fg)
                     Overflow::Hidden
                     TextOverflow::Ellipsis
                 };
@@ -984,62 +984,62 @@ impl EuvDocSectionNav {
             let mut chev_node: NodeId = NodeId::default();
             let mut list_col: NodeId = NodeId::default();
             let column_secondary_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Gap(2.0)
-                Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+                Width::new(Length::Percent(100.0))
+                Gap::new(2.0)
+                Padding::new(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
             };
             let row_secondary_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Padding(Edges::symmetric(4.0, SPACE_SM))
+                Width::new(Length::Percent(100.0))
+                Padding::new(Edges::symmetric(4.0, SPACE_SM))
                 JustifyContent::SpaceBetween
                 AlignItems::Center
-                Gap(SPACE_XS)
-                Radius(init_g.get_radius_sm())
+                Gap::new(SPACE_XS)
+                Radius::new(init_g.get_radius_sm())
                 CursorIcon::Pointer
                 Overflow::Hidden
             };
             let row_tertiary_style: Style = style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
                 AlignItems::Center
-                Gap(SPACE_XS)
+                Gap::new(SPACE_XS)
                 Overflow::Hidden
             };
             let canvas_style: Style = style! {
-                Width(Length::Px(12.0))
-                Height(Length::Px(12.0))
-                FlexShrink(0.0)
+                Width::new(Length::Px(12.0))
+                Height::new(Length::Px(12.0))
+                FlexShrink::new(0.0)
             };
             let text_style: Style = style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                FontSize(11.0)
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
+                FontSize::new(11.0)
                 FontWeight::Bold
-                TextColor(init_p.get_muted_foreground())
+                TextColor::new(init_p.get_muted_foreground())
                 Overflow::Hidden
                 TextOverflow::Ellipsis
             };
             let row_quaternary_style: Style = style! {
-                FlexShrink(0.0)
+                FlexShrink::new(0.0)
                 JustifyContent::Center
                 AlignItems::Center
-                Padding(Edges::symmetric(1.0, 6.0))
-                Radius(RADIUS_PILL)
-                Background(init_p.get_muted())
+                Padding::new(Edges::symmetric(1.0, 6.0))
+                Radius::new(RADIUS_PILL)
+                Background::new(init_p.get_muted())
                 Border::new(init_g.get_border_width(), init_p.get_border())
                 Overflow::Hidden
             };
             let text_secondary_style: Style = style! {
-                FontSize(10.5)
+                FontSize::new(10.5)
                 FontWeight::SemiBold
-                TextColor(init_badge_fg)
+                TextColor::new(init_badge_fg)
             };
             let column_tertiary_style: Style = style! {
                 if init_open { Display::Flex } else { Display::None }
-                Width(Length::Percent(100.0))
-                Gap(2.0)
+                Width::new(Length::Percent(100.0))
+                Gap::new(2.0)
             };
             let group_col: NodeId = view! {
                 column {
@@ -1095,8 +1095,8 @@ impl EuvDocSectionNav {
             group_nodes.push(group_col);
         }
         let column_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_SM)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_SM)
         };
         let root: NodeId = view! {
             column {
@@ -1314,10 +1314,10 @@ impl EuvDocMetaBar {
         let updated_tag: String = format!("{DOC_META_UPDATED_PREFIX} {}", updated.trim());
         let has_source: bool = !source_path.trim().is_empty();
         let row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexWrap::Wrap
             AlignItems::Center
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         view! {
             row {

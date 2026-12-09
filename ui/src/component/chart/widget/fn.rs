@@ -266,9 +266,9 @@ where
     let row_style: Style =
         fullscreen_button_base_style(init_tok, EuvFullscreenButtonMode::Enter, false, false);
     let canvas_style: Style = style! {
-        Width(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
-        Height(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
-        FlexShrink(0.0)
+        Width::new(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
+        Height::new(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
+        FlexShrink::new(0.0)
     };
     let node_id: NodeId = view! {
         row {

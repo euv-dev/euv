@@ -185,23 +185,23 @@ fn external_fullscreen_exit_dismisses_component_portal_and_restores_inline_layou
         let ctx: Context = current_context();
         bind_fullscreen_context(&ctx);
         let column_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
         };
         let view_style: Style = style! {
-            Width(Length::Px(420.0))
-            Height(Length::Px(240.0))
-            Background(tokens.get_palette().get_card())
+            Width::new(Length::Px(420.0))
+            Height::new(Length::Px(240.0))
+            Background::new(tokens.get_palette().get_card())
         };
         let portal_style: Style = style! {
             Position::Fixed
-            Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            ZIndex(Z_INDEX_FULLSCREEN)
+            Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            ZIndex::new(Z_INDEX_FULLSCREEN)
             Display::None
             PointerEvents::None
-            Background(tokens.get_palette().get_background())
+            Background::new(tokens.get_palette().get_background())
         };
         let root: NodeId = view! {
             column {

@@ -159,18 +159,18 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let summary_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.5)
-            TextColor(live.get_palette().get_muted_foreground())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.5)
+            TextColor::new(live.get_palette().get_muted_foreground())
         }
     };
     let telemetry_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontFamily::Monospace
-            TextColor(live.get_palette().get_primary())
+            TextColor::new(live.get_palette().get_primary())
         }
     };
     let build_family_bar = move || -> Vec<NodeId> {
@@ -186,7 +186,7 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let cb_log: Signal<String> = copy_log;
         let diagram_node: NodeId = EuvMermaid::new(src.to_string(), live_tok)
             .style(style! {
-                MaxHeight(Length::Px(MERMAID_INLINE_MAX_HEIGHT))
+                MaxHeight::new(Length::Px(MERMAID_INLINE_MAX_HEIGHT))
             })
             .on_copy(move |raw: &str| {
                 let _: bool = cb_log.set(format!("Copied {} bytes ({label})", raw.len()));
@@ -215,7 +215,7 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         vec![code_node]
     };
     let column_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
     };
     let main_col: NodeId = view! {
         EuvCard {
@@ -233,11 +233,11 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let column_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let column_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
     };
     let rail_col: NodeId = view! {
         column {
@@ -264,7 +264,7 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     };
     let studio_node: NodeId = mount_studio_layout(main_col, rail_col);
     let column_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
     };
     let page_node: NodeId = view! {
         EuvPage {

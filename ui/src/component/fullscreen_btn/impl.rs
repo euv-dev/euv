@@ -314,9 +314,9 @@ impl EuvFullscreenButton {
                 .get_paint();
         let btn_node: NodeId = tree.create_view(init_style);
         let canvas_style: Style = style! {
-            Width(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
-            Height(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
-            FlexShrink(0.0)
+            Width::new(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
+            Height::new(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
+            FlexShrink::new(0.0)
         };
         let paint_icon: CanvasDrawCallback = Rc::new(RefCell::new(
             move |bounds: Rect, display_list: &mut DisplayList| {

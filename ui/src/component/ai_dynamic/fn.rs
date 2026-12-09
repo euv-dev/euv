@@ -1947,32 +1947,32 @@ pub(crate) fn mount_ai_dynamic_spec_body(
             interpolate_ai_dynamic_template(&sub_tpl, &st, &AiDynamicEvalScope::default())
         };
         let head_row_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexWrap::Wrap
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         let head_col_style: Style = style! {
-            FlexGrow(1.0)
-            MinWidth(Length::Px(0.0))
-            Gap(SPACE_XS)
+            FlexGrow::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            Gap::new(SPACE_XS)
         };
         let title_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Width(Length::Percent(100.0))
-                FontSize(live.get_geometry().get_font_heading())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(live.get_geometry().get_font_heading())
                 FontWeight::SemiBold
-                TextColor(live.get_palette().get_foreground())
+                TextColor::new(live.get_palette().get_foreground())
             }
         };
         let sub_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Width(Length::Percent(100.0))
-                FontSize(12.5)
-                TextColor(live.get_palette().get_muted_foreground())
+                Width::new(Length::Percent(100.0))
+                FontSize::new(12.5)
+                TextColor::new(live.get_palette().get_muted_foreground())
             }
         };
         let mut head_items: Vec<NodeId> = Vec::new();
@@ -2028,23 +2028,23 @@ pub(crate) fn mount_ai_dynamic_spec_body(
             let _: bool = toast_sig.set(None);
         };
         let toast_box_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexWrap::Wrap
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Gap(SPACE_SM)
-            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            Background(surf.get_bg())
+            Gap::new(SPACE_SM)
+            Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Background::new(surf.get_bg())
             Border::new(live.get_geometry().get_border_width(), surf.get_border())
-            Radius(live.get_geometry().get_radius_md())
+            Radius::new(live.get_geometry().get_radius_md())
             Overflow::Hidden
         };
         let toast_msg_style: Style = style! {
-            FlexGrow(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(12.5)
+            FlexGrow::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(12.5)
             FontWeight::Medium
-            TextColor(surf.get_fg())
+            TextColor::new(surf.get_fg())
         };
         let msg: String = toast.get_message().clone();
         vec![view! {
@@ -2065,7 +2065,7 @@ pub(crate) fn mount_ai_dynamic_spec_body(
         }]
     };
     let toast_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
     };
     top_nodes.push(view! {
         column {
@@ -2086,33 +2086,33 @@ pub(crate) fn mount_ai_dynamic_spec_body(
             rt_close.execute_ops(&[AiDynamicOp::CloseWebView], &AiDynamicEvalScope::default());
         };
         let bar_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexWrap::Wrap
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Gap(SPACE_SM)
-            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            Background(pal.get_muted())
+            Gap::new(SPACE_SM)
+            Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Background::new(pal.get_muted())
             Border::new(geom.get_border_width(), pal.get_border())
-            Radius(geom.get_radius_md())
+            Radius::new(geom.get_radius_md())
             Overflow::Hidden
         };
         let info_col_style: Style = style! {
-            FlexGrow(1.0)
-            MinWidth(Length::Px(0.0))
-            Gap(2.0)
+            FlexGrow::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            Gap::new(2.0)
         };
         let title_st: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.5)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.5)
             FontWeight::SemiBold
-            TextColor(pal.get_foreground())
+            TextColor::new(pal.get_foreground())
         };
         let url_st: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(11.5)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(11.5)
             FontFamily::Monospace
-            TextColor(pal.get_muted_foreground())
+            TextColor::new(pal.get_muted_foreground())
         };
         vec![view! {
             row {
@@ -2139,7 +2139,7 @@ pub(crate) fn mount_ai_dynamic_spec_body(
         }]
     };
     let webview_host_style: Style = style! {
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
     };
     top_nodes.push(view! {
         column {
@@ -2150,9 +2150,9 @@ pub(crate) fn mount_ai_dynamic_spec_body(
     let root_node: NodeId = mount_ai_dynamic_node(spec.get_root(), runtime, empty_scope, 1);
     top_nodes.push(root_node);
     let body_style: Style = style! {
-        Width(Length::Percent(100.0))
-        MinWidth(Length::Px(0.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        MinWidth::new(Length::Px(0.0))
+        Gap::new(SPACE_MD)
     };
     view! {
         column {
@@ -2205,10 +2205,10 @@ pub(crate) fn mount_ai_dynamic_node(
             };
             let align_items: AlignItems = map_ai_dynamic_align(*align);
             let mut col_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
-                Gap(safe_gap)
-                Padding(Edges::all(safe_pad))
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
+                Gap::new(safe_gap)
+                Padding::new(Edges::all(safe_pad))
             };
             let _: &mut LayoutStyle = col_style.get_mut_layout().set_align_items(align_items);
             let mounted: Vec<NodeId> = children
@@ -2242,9 +2242,9 @@ pub(crate) fn mount_ai_dynamic_node(
                 FlexWrap::NoWrap
             };
             let mut row_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
-                Gap(safe_gap)
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
+                Gap::new(safe_gap)
             };
             let _: &mut LayoutStyle = row_style
                 .get_mut_layout()
@@ -2283,10 +2283,10 @@ pub(crate) fn mount_ai_dynamic_node(
                     Breakpoint::Expanded => target_cols,
                 };
                 style! {
-                    GridColumns(cols)
-                    Width(Length::Percent(100.0))
-                    MinWidth(Length::Px(0.0))
-                    Gap(safe_gap)
+                    GridColumns::new(cols)
+                    Width::new(Length::Percent(100.0))
+                    MinWidth::new(Length::Px(0.0))
+                    Gap::new(safe_gap)
                 }
             };
             let mounted: Vec<NodeId> = children
@@ -2317,9 +2317,9 @@ pub(crate) fn mount_ai_dynamic_node(
                 })
                 .collect();
             let inner_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
-                Gap(SPACE_SM)
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
+                Gap::new(SPACE_SM)
             };
             let body: NodeId = view! {
                 column {
@@ -2400,14 +2400,14 @@ pub(crate) fn mount_ai_dynamic_node(
                         .collect()
                 };
                 let wrap_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    MinWidth(Length::Px(0.0))
-                    Gap(SPACE_SM)
+                    Width::new(Length::Percent(100.0))
+                    MinWidth::new(Length::Px(0.0))
+                    Gap::new(SPACE_SM)
                 };
                 let pane_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    MinWidth(Length::Px(0.0))
-                    Gap(SPACE_SM)
+                    Width::new(Length::Percent(100.0))
+                    MinWidth::new(Length::Px(0.0))
+                    Gap::new(SPACE_SM)
                 };
                 let root: NodeId = view! {
                     column {
@@ -2445,14 +2445,14 @@ pub(crate) fn mount_ai_dynamic_node(
                     .collect()
             };
             let wrap_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
-                Gap(SPACE_SM)
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
+                Gap::new(SPACE_SM)
             };
             let pane_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
-                Gap(SPACE_SM)
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
+                Gap::new(SPACE_SM)
             };
             view! {
                 column {
@@ -2493,9 +2493,9 @@ pub(crate) fn mount_ai_dynamic_node(
                 })
                 .collect();
             let inner_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
-                Gap(SPACE_SM)
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
+                Gap::new(SPACE_SM)
             };
             let body: NodeId = view! {
                 column {
@@ -2546,10 +2546,10 @@ pub(crate) fn mount_ai_dynamic_node(
                 AI_DYNAMIC_DEFAULT_SCROLL_MAX_H
             };
             let scroll_style: Style = style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
-                MaxHeight(Length::Px(safe_h))
-                Gap(SPACE_SM)
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
+                MaxHeight::new(Length::Px(safe_h))
+                Gap::new(SPACE_SM)
                 Overflow::Scroll
             };
             let mounted: Vec<NodeId> = children
@@ -2576,9 +2576,9 @@ pub(crate) fn mount_ai_dynamic_node(
                 AI_DYNAMIC_DEFAULT_SPACER_PX
             };
             let sp_style: Style = style! {
-                Width(Length::Px(safe_sz))
-                Height(Length::Px(safe_sz))
-                FlexShrink(0.0)
+                Width::new(Length::Px(safe_sz))
+                Height::new(Length::Px(safe_sz))
+                FlexShrink::new(0.0)
             };
             view! {
                 view {
@@ -2604,10 +2604,10 @@ pub(crate) fn mount_ai_dynamic_node(
             let heading_style = move || -> Style {
                 let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
                 style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(font_px)
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(font_px)
                     FontWeight::SemiBold
-                    TextColor(live_pal.get_foreground())
+                    TextColor::new(live_pal.get_foreground())
                 }
             };
             view! {
@@ -2644,30 +2644,30 @@ pub(crate) fn mount_ai_dynamic_node(
                 };
                 match variant_copy {
                     AiDynamicTextStyle::Body => style! {
-                        FontSize(13.5)
-                        TextColor(color)
+                        FontSize::new(13.5)
+                        TextColor::new(color)
                     },
                     AiDynamicTextStyle::Muted => style! {
-                        FontSize(12.5)
-                        TextColor(color)
+                        FontSize::new(12.5)
+                        TextColor::new(color)
                     },
                     AiDynamicTextStyle::Bold => style! {
-                        FontSize(13.5)
+                        FontSize::new(13.5)
                         FontWeight::SemiBold
-                        TextColor(color)
+                        TextColor::new(color)
                     },
                     AiDynamicTextStyle::Mono => style! {
-                        FontSize(12.5)
+                        FontSize::new(12.5)
                         FontFamily::Monospace
-                        TextColor(color)
+                        TextColor::new(color)
                     },
                     AiDynamicTextStyle::Code => style! {
-                        FontSize(12.0)
+                        FontSize::new(12.0)
                         FontFamily::Monospace
-                        Padding(Edges::symmetric(2.0, 6.0))
-                        Background(pal.get_muted())
-                        Radius(geom.get_radius_sm())
-                        TextColor(pal.get_foreground())
+                        Padding::new(Edges::symmetric(2.0, 6.0))
+                        Background::new(pal.get_muted())
+                        Radius::new(geom.get_radius_sm())
+                        TextColor::new(pal.get_foreground())
                     },
                 }
             };
@@ -2696,7 +2696,7 @@ pub(crate) fn mount_ai_dynamic_node(
                 }]
             };
             let host_style: Style = style! {
-                Width(Length::FitContent)
+                Width::new(Length::FitContent)
                 AlignItems::Center
             };
             view! {
@@ -2731,7 +2731,7 @@ pub(crate) fn mount_ai_dynamic_node(
                 }]
             };
             let host_style: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
             };
             view! {
                 column {
@@ -2773,32 +2773,32 @@ pub(crate) fn mount_ai_dynamic_node(
                 let pal: ThemePalette = live.get_palette();
                 let geom: ThemeGeometry = live.get_geometry();
                 style! {
-                    Width(Length::Percent(100.0))
-                    MinWidth(Length::Px(0.0))
-                    Padding(Edges::all(SPACE_MD))
-                    Gap(SPACE_XS)
-                    Background(pal.get_card())
+                    Width::new(Length::Percent(100.0))
+                    MinWidth::new(Length::Px(0.0))
+                    Padding::new(Edges::all(SPACE_MD))
+                    Gap::new(SPACE_XS)
+                    Background::new(pal.get_card())
                     Border::new(geom.get_border_width(), pal.get_border())
-                    Radius(geom.get_radius_md())
+                    Radius::new(geom.get_radius_md())
                     Overflow::Hidden
                 }
             };
             let lbl_style = move || -> Style {
                 let pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
                 style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.0)
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(12.0)
                     FontWeight::Medium
-                    TextColor(pal.get_muted_foreground())
+                    TextColor::new(pal.get_muted_foreground())
                 }
             };
             let val_style = move || -> Style {
                 let pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
                 style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(22.0)
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(22.0)
                     FontWeight::Bold
-                    TextColor(pal.get_foreground())
+                    TextColor::new(pal.get_foreground())
                 }
             };
             let del_style = move || -> Style {
@@ -2808,10 +2808,10 @@ pub(crate) fn mount_ai_dynamic_node(
                     other => pal.surface(map_ai_dynamic_surface_role(other)).get_bg(),
                 };
                 style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.0)
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(12.0)
                     FontWeight::Medium
-                    TextColor(fg)
+                    TextColor::new(fg)
                 }
             };
             let mut items: Vec<NodeId> = vec![
@@ -2866,20 +2866,20 @@ pub(crate) fn mount_ai_dynamic_node(
                         interpolate_ai_dynamic_template(&lbl_tpl, &st, &sc_p);
                     let pct_str: String = format!("{pct}%");
                     let head_st: Style = style! {
-                        Width(Length::Percent(100.0))
+                        Width::new(Length::Percent(100.0))
                         JustifyContent::SpaceBetween
                         AlignItems::Center
-                        Gap(SPACE_SM)
+                        Gap::new(SPACE_SM)
                     };
                     let lbl_st: Style = style! {
-                        FontSize(12.5)
+                        FontSize::new(12.5)
                         FontWeight::Medium
-                        TextColor(pal.get_foreground())
+                        TextColor::new(pal.get_foreground())
                     };
                     let pct_st: Style = style! {
-                        FontSize(12.0)
+                        FontSize::new(12.0)
                         FontFamily::Monospace
-                        TextColor(pal.get_muted_foreground())
+                        TextColor::new(pal.get_muted_foreground())
                     };
                     let mut h_items: Vec<NodeId> = Vec::new();
                     if !resolved_lbl.is_empty() {
@@ -2914,8 +2914,8 @@ pub(crate) fn mount_ai_dynamic_node(
                 rows
             };
             let wrap_st: Style = style! {
-                Width(Length::Percent(100.0))
-                Gap(SPACE_XS)
+                Width::new(Length::Percent(100.0))
+                Gap::new(SPACE_XS)
             };
             view! {
                 column {
@@ -2941,24 +2941,24 @@ pub(crate) fn mount_ai_dynamic_node(
                         let v_str: String =
                             interpolate_ai_dynamic_template(kv.get_value(), &st, &sc_kv);
                         let row_st: Style = style! {
-                            Width(Length::Percent(100.0))
+                            Width::new(Length::Percent(100.0))
                             FlexWrap::Wrap
                             JustifyContent::SpaceBetween
                             AlignItems::Center
-                            Gap(SPACE_SM)
-                            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-                            Background(pal.get_muted())
-                            Radius(geom.get_radius_sm())
+                            Gap::new(SPACE_SM)
+                            Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
+                            Background::new(pal.get_muted())
+                            Radius::new(geom.get_radius_sm())
                         };
                         let k_st: Style = style! {
-                            FontSize(12.0)
+                            FontSize::new(12.0)
                             FontWeight::Medium
-                            TextColor(pal.get_muted_foreground())
+                            TextColor::new(pal.get_muted_foreground())
                         };
                         let v_st: Style = style! {
-                            FontSize(12.5)
+                            FontSize::new(12.5)
                             FontWeight::SemiBold
-                            TextColor(pal.get_foreground())
+                            TextColor::new(pal.get_foreground())
                         };
                         view! {
                             row {
@@ -2977,8 +2977,8 @@ pub(crate) fn mount_ai_dynamic_node(
                     .collect()
             };
             let col_st: Style = style! {
-                Width(Length::Percent(100.0))
-                Gap(SPACE_XS)
+                Width::new(Length::Percent(100.0))
+                Gap::new(SPACE_XS)
             };
             view! {
                 column {
@@ -3062,8 +3062,8 @@ pub(crate) fn mount_ai_dynamic_node(
                 vec![grid.mount()]
             };
             let host_st: Style = style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
             };
             view! {
                 column {
@@ -3091,7 +3091,7 @@ pub(crate) fn mount_ai_dynamic_node(
                 }]
             };
             let host_st: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
             };
             view! {
                 column {
@@ -3116,8 +3116,8 @@ pub(crate) fn mount_ai_dynamic_node(
                 }]
             };
             let host_st: Style = style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
             };
             view! {
                 column {
@@ -3150,8 +3150,8 @@ pub(crate) fn mount_ai_dynamic_node(
                 vec![cb.mount()]
             };
             let host_st: Style = style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
             };
             view! {
                 column {
@@ -3176,8 +3176,8 @@ pub(crate) fn mount_ai_dynamic_node(
                 }]
             };
             let host_st: Style = style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
             };
             view! {
                 column {
@@ -3220,8 +3220,8 @@ pub(crate) fn mount_ai_dynamic_node(
                 })
             });
             let chart_style: Style = style! {
-                Width(Length::Percent(100.0))
-                Height(Length::Px(safe_h))
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(safe_h))
             };
             let chart: EuvEChart = EuvEChart::new(init_opt, base_tokens)
                 .option_signal(opt_sig)
@@ -3315,42 +3315,42 @@ pub(crate) fn mount_ai_dynamic_node(
                     );
                 };
                 let box_st: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Padding(Edges::all(SPACE_MD))
-                    Gap(SPACE_SM)
-                    Background(pal.get_card())
+                    Width::new(Length::Percent(100.0))
+                    Padding::new(Edges::all(SPACE_MD))
+                    Gap::new(SPACE_SM)
+                    Background::new(pal.get_card())
                     Border::new(geom.get_border_width(), pal.get_border())
-                    Radius(geom.get_radius_md())
+                    Radius::new(geom.get_radius_md())
                     Overflow::Hidden
                 };
                 let top_row_st: Style = style! {
-                    Width(Length::Percent(100.0))
+                    Width::new(Length::Percent(100.0))
                     FlexWrap::Wrap
                     JustifyContent::SpaceBetween
                     AlignItems::Center
-                    Gap(SPACE_SM)
+                    Gap::new(SPACE_SM)
                 };
                 let text_col_st: Style = style! {
-                    FlexGrow(1.0)
-                    MinWidth(Length::Px(0.0))
-                    Gap(2.0)
+                    FlexGrow::new(1.0)
+                    MinWidth::new(Length::Px(0.0))
+                    Gap::new(2.0)
                 };
                 let title_st: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(14.0)
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(14.0)
                     FontWeight::SemiBold
-                    TextColor(pal.get_foreground())
+                    TextColor::new(pal.get_foreground())
                 };
                 let url_st: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.0)
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(12.0)
                     FontFamily::Monospace
-                    TextColor(pal.get_muted_foreground())
+                    TextColor::new(pal.get_muted_foreground())
                 };
                 let desc_st: Style = style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.5)
-                    TextColor(pal.get_muted_foreground())
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(12.5)
+                    TextColor::new(pal.get_muted_foreground())
                 };
                 let mut rows: Vec<NodeId> = vec![view! {
                     row {
@@ -3390,7 +3390,7 @@ pub(crate) fn mount_ai_dynamic_node(
                 }]
             };
             let host_st: Style = style! {
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
             };
             view! {
                 column {
@@ -3435,12 +3435,12 @@ pub(crate) fn mount_ai_dynamic_node(
             };
             let host_st: Style = if fill_w {
                 style! {
-                    Width(Length::Percent(100.0))
-                    MinWidth(Length::Px(0.0))
+                    Width::new(Length::Percent(100.0))
+                    MinWidth::new(Length::Px(0.0))
                 }
             } else {
                 style! {
-                    Width(Length::FitContent)
+                    Width::new(Length::FitContent)
                 }
             };
             view! {
@@ -3516,8 +3516,8 @@ pub(crate) fn mount_ai_dynamic_node(
                     }
                 };
                 let wrap_st: Style = style! {
-                    FlexGrow(1.0)
-                    MinWidth(Length::Px(140.0))
+                    FlexGrow::new(1.0)
+                    MinWidth::new(Length::Px(140.0))
                 };
                 view! {
                     column {
@@ -3528,8 +3528,8 @@ pub(crate) fn mount_ai_dynamic_node(
                 }
             } else {
                 let wrap_st: Style = style! {
-                    FlexGrow(1.0)
-                    MinWidth(Length::Px(140.0))
+                    FlexGrow::new(1.0)
+                    MinWidth::new(Length::Px(140.0))
                 };
                 view! {
                     column {
@@ -3763,16 +3763,16 @@ pub(crate) fn mount_ai_dynamic_node(
                 }
             };
             let wrap_st: Style = style! {
-                Width(Length::Percent(100.0))
-                Gap(SPACE_XS)
+                Width::new(Length::Percent(100.0))
+                Gap::new(SPACE_XS)
             };
             let lbl_st = move || -> Style {
                 let pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
                 style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.5)
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(12.5)
                     FontWeight::Medium
-                    TextColor(pal.get_foreground())
+                    TextColor::new(pal.get_foreground())
                 }
             };
             let root: NodeId = view! {
@@ -3854,10 +3854,10 @@ pub(crate) fn mount_ai_dynamic_node(
                 let lbl_st = move || -> Style {
                     let pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
                     style! {
-                        Width(Length::Percent(100.0))
-                        FontSize(12.5)
+                        Width::new(Length::Percent(100.0))
+                        FontSize::new(12.5)
                         FontWeight::Medium
-                        TextColor(pal.get_foreground())
+                        TextColor::new(pal.get_foreground())
                     }
                 };
                 items.push(view! {
@@ -3876,8 +3876,8 @@ pub(crate) fn mount_ai_dynamic_node(
                 }
             });
             let wrap_st: Style = style! {
-                Width(Length::Percent(100.0))
-                Gap(SPACE_XS)
+                Width::new(Length::Percent(100.0))
+                Gap::new(SPACE_XS)
             };
             let root: NodeId = view! {
                 column {
@@ -3981,9 +3981,9 @@ pub(crate) fn mount_ai_dynamic_node(
                     .collect()
             };
             let host_st: Style = style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
-                Gap(SPACE_SM)
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
+                Gap::new(SPACE_SM)
             };
             view! {
                 column {
@@ -4032,10 +4032,10 @@ pub(crate) fn mount_ai_dynamic_node(
                         &AiDynamicEvalScope::default(),
                     );
                     let empty_st: Style = style! {
-                        Width(Length::Percent(100.0))
-                        Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-                        FontSize(12.5)
-                        TextColor(pal.get_muted_foreground())
+                        Width::new(Length::Percent(100.0))
+                        Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
+                        FontSize::new(12.5)
+                        TextColor::new(pal.get_muted_foreground())
                     };
                     return vec![view! {
                         text {
@@ -4064,9 +4064,9 @@ pub(crate) fn mount_ai_dynamic_node(
                 rows
             };
             let host_st: Style = style! {
-                Width(Length::Percent(100.0))
-                MinWidth(Length::Px(0.0))
-                Gap(SPACE_SM)
+                Width::new(Length::Percent(100.0))
+                MinWidth::new(Length::Px(0.0))
+                Gap::new(SPACE_SM)
             };
             view! {
                 column {

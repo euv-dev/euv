@@ -23,31 +23,31 @@ fn rule1_edge_flush_inset_catches_flush_and_protruding_children_and_passes_inset
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Background::new(COLOR_WHITE)
         });
         let card: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Px(400.0))
+            Width::new(Length::Px(400.0))
             Border::new(1.0, Color::hex(0xD4D4D8))
-            Radius(12.0)
-            Background(COLOR_WHITE)
+            Radius::new(12.0)
+            Background::new(COLOR_WHITE)
         });
         let data_view_table: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(120.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(120.0))
             Border::new(1.0, Color::hex(0xA1A1AA))
-            Radius(6.0)
-            Background(Color::hex(0xFAFAFA))
+            Radius::new(6.0)
+            Background::new(Color::hex(0xFAFAFA))
         });
         let cell: NodeId = ctx.text(
             "Series A: 120".to_string(),
             style! {
-                FontSize(14.0)
-                TextColor(Color::hex(0x18181B))
+                FontSize::new(14.0)
+                TextColor::new(Color::hex(0x18181B))
             },
         );
         ctx.append(data_view_table, cell);
@@ -65,27 +65,27 @@ fn rule1_edge_flush_inset_catches_flush_and_protruding_children_and_passes_inset
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Background::new(COLOR_WHITE)
         });
         let card: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Px(240.0))
-            Height(Length::Px(160.0))
-            Padding(Edges::all(12.0))
+            Width::new(Length::Px(240.0))
+            Height::new(Length::Px(160.0))
+            Padding::new(Edges::all(12.0))
             Border::new(1.0, Color::hex(0xD4D4D8))
-            Radius(12.0)
-            Background(COLOR_WHITE)
+            Radius::new(12.0)
+            Background::new(COLOR_WHITE)
         });
         let wide_panel: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Px(320.0))
-            Height(Length::Px(80.0))
+            Width::new(Length::Px(320.0))
+            Height::new(Length::Px(80.0))
             Border::new(1.0, Color::hex(0xA1A1AA))
-            Radius(6.0)
-            Background(Color::hex(0xFAFAFA))
+            Radius::new(6.0)
+            Background::new(Color::hex(0xFAFAFA))
         });
         ctx.append(card, wide_panel);
         ctx.append(root, card);
@@ -100,33 +100,33 @@ fn rule1_edge_flush_inset_catches_flush_and_protruding_children_and_passes_inset
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Background::new(COLOR_WHITE)
         });
         let card: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Px(400.0))
-            Padding(Edges::all(12.0))
+            Width::new(Length::Px(400.0))
+            Padding::new(Edges::all(12.0))
             Border::new(1.0, Color::hex(0xD4D4D8))
-            Radius(12.0)
-            Background(COLOR_WHITE)
+            Radius::new(12.0)
+            Background::new(COLOR_WHITE)
         });
         let data_view_table: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(120.0))
-            Padding(Edges::all(8.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(120.0))
+            Padding::new(Edges::all(8.0))
             Border::new(1.0, Color::hex(0xA1A1AA))
-            Radius(8.0)
-            Background(Color::hex(0xFAFAFA))
+            Radius::new(8.0)
+            Background::new(Color::hex(0xFAFAFA))
         });
         let cell: NodeId = ctx.text(
             "Series A: 120".to_string(),
             style! {
-                FontSize(14.0)
-                TextColor(Color::hex(0x18181B))
+                FontSize::new(14.0)
+                TextColor::new(Color::hex(0x18181B))
             },
         );
         ctx.append(data_view_table, cell);
@@ -147,23 +147,23 @@ fn rule2_clipped_overflow_catches_non_scroll_hidden_overflow_and_allows_scroll_v
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(16.0))
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(16.0))
+            Background::new(COLOR_WHITE)
         });
         let clipped_box: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Width(Length::Px(160.0))
-            Height(Length::Px(60.0))
+            Width::new(Length::Px(160.0))
+            Height::new(Length::Px(60.0))
             Overflow::Hidden
-            Background(Color::hex(0xF4F4F5))
+            Background::new(Color::hex(0xF4F4F5))
         });
         let wide_btn: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Width(Length::Px(260.0))
-            Height(Length::Px(36.0))
-            Background(Color::hex(0x18181B))
+            Width::new(Length::Px(260.0))
+            Height::new(Length::Px(36.0))
+            Background::new(Color::hex(0x18181B))
             CursorIcon::Pointer
         });
         ctx.append(clipped_box, wide_btn);
@@ -179,47 +179,47 @@ fn rule2_clipped_overflow_catches_non_scroll_hidden_overflow_and_allows_scroll_v
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(16.0))
-            Gap(12.0)
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(16.0))
+            Gap::new(12.0)
+            Background::new(COLOR_WHITE)
         });
         let hidden_ok: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Width(Length::Px(240.0))
-            Height(Length::Px(60.0))
-            Padding(Edges::all(8.0))
+            Width::new(Length::Px(240.0))
+            Height::new(Length::Px(60.0))
+            Padding::new(Edges::all(8.0))
             Overflow::Hidden
-            Background(Color::hex(0xF4F4F5))
+            Background::new(Color::hex(0xF4F4F5))
         });
         let fit_btn: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Width(Length::Px(140.0))
-            Height(Length::Px(32.0))
-            Background(Color::hex(0x18181B))
+            Width::new(Length::Px(140.0))
+            Height::new(Length::Px(32.0))
+            Background::new(Color::hex(0x18181B))
             CursorIcon::Pointer
         });
         ctx.append(hidden_ok, fit_btn);
         let scroller: NodeId = ctx.scroll_view(style! {
             FlexDirection::Column
-            Width(Length::Px(240.0))
-            Height(Length::Px(100.0))
-            Gap(8.0)
-            Background(Color::hex(0xFAFAFA))
+            Width::new(Length::Px(240.0))
+            Height::new(Length::Px(100.0))
+            Gap::new(8.0)
+            Background::new(Color::hex(0xFAFAFA))
         });
         for idx in 0..8 {
             let row: NodeId = ctx.view(style! {
                 FlexDirection::Row
-                Width(Length::Px(200.0))
-                Height(Length::Px(32.0))
-                Background(Color::hex(0xE4E4E7))
+                Width::new(Length::Px(200.0))
+                Height::new(Length::Px(32.0))
+                Background::new(Color::hex(0xE4E4E7))
             });
             let node_id: NodeId = ctx.text(
                 format!("Item {}", idx),
                 style! {
-                    FontSize(14.0)
-                    TextColor(Color::hex(0x18181B))
+                    FontSize::new(14.0)
+                    TextColor::new(Color::hex(0x18181B))
                 },
             );
             ctx.append(row, node_id);
@@ -243,16 +243,16 @@ fn rule3_safe_area_collision_catches_top_and_bottom_scroll_traps_and_passes_padd
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(8.0))
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(8.0))
+            Background::new(COLOR_WHITE)
         });
         let title: NodeId = ctx.text(
             "Colliding Header".to_string(),
             style! {
-                FontSize(16.0)
-                TextColor(Color::hex(0x18181B))
+                FontSize::new(16.0)
+                TextColor::new(Color::hex(0x18181B))
             },
         );
         ctx.append(root, title);
@@ -267,26 +267,26 @@ fn rule3_safe_area_collision_catches_top_and_bottom_scroll_traps_and_passes_padd
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.scroll_view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::new(56.0, 16.0, 0.0, 16.0))
-            Gap(12.0)
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::new(56.0, 16.0, 0.0, 16.0))
+            Gap::new(12.0)
+            Background::new(COLOR_WHITE)
         });
         for idx in 0..22 {
             let item: NodeId = ctx.view(style! {
                 FlexDirection::Row
-                Width(Length::Percent(100.0))
-                Height(Length::Px(44.0))
-                Padding(Edges::symmetric(8.0, 12.0))
-                Background(Color::hex(0xF4F4F5))
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(44.0))
+                Padding::new(Edges::symmetric(8.0, 12.0))
+                Background::new(Color::hex(0xF4F4F5))
                 CursorIcon::Pointer
             });
             let node_id: NodeId = ctx.text(
                 format!("Row {}", idx),
                 style! {
-                    FontSize(14.0)
-                    TextColor(Color::hex(0x18181B))
+                    FontSize::new(14.0)
+                    TextColor::new(Color::hex(0x18181B))
                 },
             );
             ctx.append(item, node_id);
@@ -302,26 +302,26 @@ fn rule3_safe_area_collision_catches_top_and_bottom_scroll_traps_and_passes_padd
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.scroll_view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::new(56.0, 16.0, 44.0, 16.0))
-            Gap(12.0)
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::new(56.0, 16.0, 44.0, 16.0))
+            Gap::new(12.0)
+            Background::new(COLOR_WHITE)
         });
         for idx in 0..22 {
             let item: NodeId = ctx.view(style! {
                 FlexDirection::Row
-                Width(Length::Percent(100.0))
-                Height(Length::Px(44.0))
-                Padding(Edges::symmetric(8.0, 12.0))
-                Background(Color::hex(0xF4F4F5))
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(44.0))
+                Padding::new(Edges::symmetric(8.0, 12.0))
+                Background::new(Color::hex(0xF4F4F5))
                 CursorIcon::Pointer
             });
             let target_node_id: NodeId = ctx.text(
                 format!("Safe Row {}", idx),
                 style! {
-                    FontSize(14.0)
-                    TextColor(Color::hex(0x18181B))
+                    FontSize::new(14.0)
+                    TextColor::new(Color::hex(0x18181B))
                 },
             );
             ctx.append(item, target_node_id);
@@ -342,24 +342,24 @@ fn rule4_sibling_overlap_catches_in_flow_overlap_and_exempts_absolute_overlay() 
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Background::new(COLOR_WHITE)
         });
         let btn_a: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Width(Length::Px(120.0))
-            Height(Length::Px(36.0))
-            Background(Color::hex(0x18181B))
+            Width::new(Length::Px(120.0))
+            Height::new(Length::Px(36.0))
+            Background::new(Color::hex(0x18181B))
             CursorIcon::Pointer
         });
         let btn_b: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Width(Length::Px(120.0))
-            Height(Length::Px(36.0))
-            Margin(Edges::new(0.0, 0.0, 0.0, -24.0))
-            Background(Color::hex(0x2563EB))
+            Width::new(Length::Px(120.0))
+            Height::new(Length::Px(36.0))
+            Margin::new(Edges::new(0.0, 0.0, 0.0, -24.0))
+            Background::new(Color::hex(0x2563EB))
             CursorIcon::Pointer
         });
         ctx.append(root, btn_a);
@@ -375,33 +375,33 @@ fn rule4_sibling_overlap_catches_in_flow_overlap_and_exempts_absolute_overlay() 
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Gap(12.0)
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Gap::new(12.0)
+            Background::new(COLOR_WHITE)
         });
         let btn_a: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Width(Length::Px(120.0))
-            Height(Length::Px(36.0))
-            Background(Color::hex(0x18181B))
+            Width::new(Length::Px(120.0))
+            Height::new(Length::Px(36.0))
+            Background::new(Color::hex(0x18181B))
             CursorIcon::Pointer
         });
         let btn_b: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Width(Length::Px(120.0))
-            Height(Length::Px(36.0))
-            Background(Color::hex(0x2563EB))
+            Width::new(Length::Px(120.0))
+            Height::new(Length::Px(36.0))
+            Background::new(Color::hex(0x2563EB))
             CursorIcon::Pointer
         });
         let abs_badge: NodeId = ctx.view(style! {
             Position::Absolute
-            Inset(Some(16.0), None, None, Some(128.0))
-            Width(Length::Px(18.0))
-            Height(Length::Px(18.0))
-            Radius(9.0)
-            Background(Color::hex(0xDC2626))
+            Inset::new(Some(16.0), None, None, Some(128.0))
+            Width::new(Length::Px(18.0))
+            Height::new(Length::Px(18.0))
+            Radius::new(9.0)
+            Background::new(Color::hex(0xDC2626))
         });
         ctx.append(root, btn_a);
         ctx.append(root, btn_b);
@@ -425,22 +425,22 @@ fn rule5_contrast_floor_composites_semi_transparent_ancestors_and_enforces_wcag_
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Gap(12.0)
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Gap::new(12.0)
+            Background::new(COLOR_WHITE)
         });
         let overlay: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Padding(Edges::all(12.0))
-            Background(Color::new(0, 0, 0, 128))
+            Padding::new(Edges::all(12.0))
+            Background::new(Color::new(0, 0, 0, 128))
         });
         let unreadable: NodeId = ctx.text(
             "Low Contrast Over Alpha Surface".to_string(),
             style! {
-                FontSize(14.0)
-                TextColor(Color::hex(0x7F7F7F))
+                FontSize::new(14.0)
+                TextColor::new(Color::hex(0x7F7F7F))
             },
         );
         ctx.append(overlay, unreadable);
@@ -458,16 +458,16 @@ fn rule5_contrast_floor_composites_semi_transparent_ancestors_and_enforces_wcag_
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Background::new(COLOR_WHITE)
         });
         let mid_gray: NodeId = ctx.text(
             "Medium Gray Body Copy".to_string(),
             style! {
-                FontSize(14.0)
-                TextColor(Color::hex(0x808080))
+                FontSize::new(14.0)
+                TextColor::new(Color::hex(0x808080))
             },
         );
         ctx.append(root, mid_gray);
@@ -487,22 +487,22 @@ fn rule5_contrast_floor_composites_semi_transparent_ancestors_and_enforces_wcag_
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Gap(12.0)
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Gap::new(12.0)
+            Background::new(COLOR_WHITE)
         });
         let dark_card: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Padding(Edges::all(12.0))
-            Background(Color::new(15, 23, 42, 230))
+            Padding::new(Edges::all(12.0))
+            Background::new(Color::new(15, 23, 42, 230))
         });
         let crisp_light: NodeId = ctx.text(
             "Crisp White On Dark Card".to_string(),
             style! {
-                FontSize(14.0)
-                TextColor(COLOR_WHITE)
+                FontSize::new(14.0)
+                TextColor::new(COLOR_WHITE)
             },
         );
         ctx.append(dark_card, crisp_light);
@@ -522,26 +522,26 @@ fn rule6_sibling_control_height_parity_catches_uneven_toolbar_and_passes_uniform
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Background::new(COLOR_WHITE)
         });
         let toolbar: NodeId = ctx.view(style! {
             FlexDirection::Row
             AlignItems::Center
-            Gap(8.0)
-            Background(Color::hex(0xF4F4F5))
-            Padding(Edges::all(8.0))
+            Gap::new(8.0)
+            Background::new(Color::hex(0xF4F4F5))
+            Padding::new(Edges::all(8.0))
         });
         let heights: [f32; 3] = [32.0, 32.0, 44.0];
         for (idx, height_val) in heights.iter().enumerate() {
             let node_id: NodeId = ctx.view(style! {
                 FlexDirection::Row
-                Width(Length::Px(80.0))
-                Height(Length::Px(*height_val))
-                Background(Color::hex(0x18181B))
-                Radius(6.0)
+                Width::new(Length::Px(80.0))
+                Height::new(Length::Px(*height_val))
+                Background::new(Color::hex(0x18181B))
+                Radius::new(6.0)
                 CursorIcon::Pointer
             });
             ctx.set_a11y(
@@ -568,26 +568,26 @@ fn rule6_sibling_control_height_parity_catches_uneven_toolbar_and_passes_uniform
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Background::new(COLOR_WHITE)
         });
         let toolbar: NodeId = ctx.view(style! {
             FlexDirection::Row
             AlignItems::Center
-            Gap(8.0)
-            Background(Color::hex(0xF4F4F5))
-            Padding(Edges::all(8.0))
+            Gap::new(8.0)
+            Background::new(Color::hex(0xF4F4F5))
+            Padding::new(Edges::all(8.0))
         });
         let heights: [f32; 3] = [32.0, 32.0, 33.0];
         for (idx, span_height) in heights.iter().enumerate() {
             let target_node_id: NodeId = ctx.view(style! {
                 FlexDirection::Row
-                Width(Length::Px(80.0))
-                Height(Length::Px(*span_height))
-                Background(Color::hex(0x18181B))
-                Radius(6.0)
+                Width::new(Length::Px(80.0))
+                Height::new(Length::Px(*span_height))
+                Background::new(Color::hex(0x18181B))
+                Radius::new(6.0)
                 CursorIcon::Pointer
             });
             ctx.set_a11y(
@@ -614,32 +614,32 @@ fn rule7_scroll_trap_static_and_active_behavioral_chaining_probe() {
         let mut ctx: Context = current_context();
         let outer: NodeId = ctx.scroll_view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(16.0))
-            Gap(12.0)
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(16.0))
+            Gap::new(12.0)
+            Background::new(COLOR_WHITE)
         });
         let trap_barrier: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            StopScrollPropagation(true)
+            Width::new(Length::Percent(100.0))
+            StopScrollPropagation::new(true)
         });
         let inner: NodeId = ctx.scroll_view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(140.0))
-            Padding(Edges::all(8.0))
-            Gap(8.0)
-            Background(Color::hex(0xF4F4F5))
-            StopScrollPropagation(true)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(140.0))
+            Padding::new(Edges::all(8.0))
+            Gap::new(8.0)
+            Background::new(Color::hex(0xF4F4F5))
+            StopScrollPropagation::new(true)
         });
         for idx in 0..8 {
             let node_id: NodeId = ctx.text(
                 format!("Inner Line {}", idx),
                 style! {
-                    FontSize(14.0)
-                    TextColor(Color::hex(0x18181B))
+                    FontSize::new(14.0)
+                    TextColor::new(Color::hex(0x18181B))
                 },
             );
             ctx.append(inner, node_id);
@@ -649,15 +649,15 @@ fn rule7_scroll_trap_static_and_active_behavioral_chaining_probe() {
         for idx in 0..16 {
             let block: NodeId = ctx.view(style! {
                 FlexDirection::Row
-                Width(Length::Percent(100.0))
-                Height(Length::Px(48.0))
-                Background(Color::hex(0xE4E4E7))
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(48.0))
+                Background::new(Color::hex(0xE4E4E7))
             });
             let target_node_id: NodeId = ctx.text(
                 format!("Outer Block {}", idx),
                 style! {
-                    FontSize(14.0)
-                    TextColor(Color::hex(0x18181B))
+                    FontSize::new(14.0)
+                    TextColor::new(Color::hex(0x18181B))
                 },
             );
             ctx.append(block, target_node_id);
@@ -687,26 +687,26 @@ fn rule7_scroll_trap_static_and_active_behavioral_chaining_probe() {
         let mut ctx: Context = current_context();
         let outer: NodeId = ctx.scroll_view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(16.0))
-            Gap(12.0)
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(16.0))
+            Gap::new(12.0)
+            Background::new(COLOR_WHITE)
         });
         let inner: NodeId = ctx.scroll_view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(140.0))
-            Padding(Edges::all(8.0))
-            Gap(8.0)
-            Background(Color::hex(0xF4F4F5))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(140.0))
+            Padding::new(Edges::all(8.0))
+            Gap::new(8.0)
+            Background::new(Color::hex(0xF4F4F5))
         });
         for idx in 0..8 {
             let element_id: NodeId = ctx.text(
                 format!("Chained Line {}", idx),
                 style! {
-                    FontSize(14.0)
-                    TextColor(Color::hex(0x18181B))
+                    FontSize::new(14.0)
+                    TextColor::new(Color::hex(0x18181B))
                 },
             );
             ctx.append(inner, element_id);
@@ -715,15 +715,15 @@ fn rule7_scroll_trap_static_and_active_behavioral_chaining_probe() {
         for idx in 0..16 {
             let block: NodeId = ctx.view(style! {
                 FlexDirection::Row
-                Width(Length::Percent(100.0))
-                Height(Length::Px(48.0))
-                Background(Color::hex(0xE4E4E7))
+                Width::new(Length::Percent(100.0))
+                Height::new(Length::Px(48.0))
+                Background::new(Color::hex(0xE4E4E7))
             });
             let label_text: NodeId = ctx.text(
                 format!("Page Block {}", idx),
                 style! {
-                    FontSize(14.0)
-                    TextColor(Color::hex(0x18181B))
+                    FontSize::new(14.0)
+                    TextColor::new(Color::hex(0x18181B))
                 },
             );
             ctx.append(block, label_text);
@@ -731,14 +731,14 @@ fn rule7_scroll_trap_static_and_active_behavioral_chaining_probe() {
         }
         let modal_portal: NodeId = ctx.portal(style! {
             Display::None
-            Width(Length::Px(200.0))
-            Height(Length::Px(120.0))
+            Width::new(Length::Px(200.0))
+            Height::new(Length::Px(120.0))
         });
         let modal_scroll: NodeId = ctx.scroll_view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            StopScrollPropagation(true)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            StopScrollPropagation::new(true)
         });
         ctx.append(modal_portal, modal_scroll);
         ctx.append(outer, modal_portal);
@@ -763,25 +763,25 @@ fn rule8_reactive_render_coherency_catches_stale_click_and_passes_repainting_but
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(24.0))
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(24.0))
+            Background::new(COLOR_WHITE)
         });
         let stale_btn: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Width(Length::Px(160.0))
-            Height(Length::Px(40.0))
-            Padding(Edges::symmetric(8.0, 14.0))
-            Background(Color::hex(0x18181B))
-            Radius(8.0)
+            Width::new(Length::Px(160.0))
+            Height::new(Length::Px(40.0))
+            Padding::new(Edges::symmetric(8.0, 14.0))
+            Background::new(Color::hex(0x18181B))
+            Radius::new(8.0)
             CursorIcon::Pointer
         });
         let node_id: NodeId = ctx.text(
             "Stale Button".to_string(),
             style! {
-                FontSize(14.0)
-                TextColor(COLOR_WHITE)
+                FontSize::new(14.0)
+                TextColor::new(COLOR_WHITE)
             },
         );
         ctx.append(stale_btn, node_id);
@@ -811,25 +811,25 @@ fn rule8_reactive_render_coherency_catches_stale_click_and_passes_repainting_but
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(24.0))
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(24.0))
+            Background::new(COLOR_WHITE)
         });
         let live_btn: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Width(Length::Px(160.0))
-            Height(Length::Px(40.0))
-            Padding(Edges::symmetric(8.0, 14.0))
-            Background(Color::hex(0x18181B))
-            Radius(8.0)
+            Width::new(Length::Px(160.0))
+            Height::new(Length::Px(40.0))
+            Padding::new(Edges::symmetric(8.0, 14.0))
+            Background::new(Color::hex(0x18181B))
+            Radius::new(8.0)
             CursorIcon::Pointer
         });
         let target_node_id: NodeId = ctx.text(
             "Toggle Paint".to_string(),
             style! {
-                FontSize(14.0)
-                TextColor(COLOR_WHITE)
+                FontSize::new(14.0)
+                TextColor::new(COLOR_WHITE)
             },
         );
         ctx.append(live_btn, target_node_id);
@@ -850,11 +850,11 @@ fn rule8_reactive_render_coherency_catches_stale_click_and_passes_repainting_but
                 };
                 style! {
                     FlexDirection::Row
-                    Width(Length::Px(160.0))
-                    Height(Length::Px(40.0))
-                    Padding(Edges::symmetric(8.0, 14.0))
-                    Background(bg)
-                    Radius(8.0)
+                    Width::new(Length::Px(160.0))
+                    Height::new(Length::Px(40.0))
+                    Padding::new(Edges::symmetric(8.0, 14.0))
+                    Background::new(bg)
+                    Radius::new(8.0)
                     CursorIcon::Pointer
                 }
             })
@@ -940,50 +940,50 @@ fn automator_unified_audit_and_json_serialization_on_canonical_dashboard() {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.scroll_view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Gap(16.0)
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Gap::new(16.0)
+            Background::new(COLOR_WHITE)
         });
         let header: NodeId = ctx.view(style! {
             FlexDirection::Row
             AlignItems::Center
-            Gap(8.0)
-            Width(Length::Percent(100.0))
+            Gap::new(8.0)
+            Width::new(Length::Percent(100.0))
         });
         let btn_a: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Height(Length::Px(32.0))
-            Padding(Edges::symmetric(0.0, 12.0))
+            Height::new(Length::Px(32.0))
+            Padding::new(Edges::symmetric(0.0, 12.0))
             AlignItems::Center
-            Background(Color::hex(0x18181B))
-            Radius(6.0)
+            Background::new(Color::hex(0x18181B))
+            Radius::new(6.0)
             CursorIcon::Pointer
         });
         let lbl_a: NodeId = ctx.text(
             "Chart".to_string(),
             style! {
-                FontSize(13.0)
-                TextColor(COLOR_WHITE)
+                FontSize::new(13.0)
+                TextColor::new(COLOR_WHITE)
             },
         );
         ctx.append(btn_a, lbl_a);
         ctx.set_a11y(btn_a, A11yProps::new(A11yRole::Button, "Chart".to_string()));
         let btn_b: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Height(Length::Px(32.0))
-            Padding(Edges::symmetric(0.0, 12.0))
+            Height::new(Length::Px(32.0))
+            Padding::new(Edges::symmetric(0.0, 12.0))
             AlignItems::Center
-            Background(Color::hex(0x27272A))
-            Radius(6.0)
+            Background::new(Color::hex(0x27272A))
+            Radius::new(6.0)
             CursorIcon::Pointer
         });
         let lbl_b: NodeId = ctx.text(
             "Data".to_string(),
             style! {
-                FontSize(13.0)
-                TextColor(COLOR_WHITE)
+                FontSize::new(13.0)
+                TextColor::new(COLOR_WHITE)
             },
         );
         ctx.append(btn_b, lbl_b);
@@ -992,28 +992,28 @@ fn automator_unified_audit_and_json_serialization_on_canonical_dashboard() {
         ctx.append(header, btn_b);
         let card: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(12.0))
-            Gap(10.0)
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(12.0))
+            Gap::new(10.0)
             Border::new(1.0, Color::hex(0xD4D4D8))
-            Radius(12.0)
+            Radius::new(12.0)
             Overflow::Hidden
-            Background(COLOR_WHITE)
+            Background::new(COLOR_WHITE)
         });
         let table: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(10.0))
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(10.0))
             Border::new(1.0, Color::hex(0xE4E4E7))
-            Radius(8.0)
-            Background(Color::hex(0xFAFAFA))
+            Radius::new(8.0)
+            Background::new(Color::hex(0xFAFAFA))
         });
         let row_txt: NodeId = ctx.text(
             "Q1 Revenue: $128,400".to_string(),
             style! {
-                Width(Length::Percent(100.0))
-                FontSize(14.0)
-                TextColor(Color::hex(0x18181B))
+                Width::new(Length::Percent(100.0))
+                FontSize::new(14.0)
+                TextColor::new(Color::hex(0x18181B))
             },
         );
         ctx.append(table, row_txt);
@@ -1043,36 +1043,36 @@ fn standalone_scene_tree_audit_and_portal_z_order_isolation_produce_zero_false_p
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Background::new(COLOR_WHITE)
         });
         let semi_card: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Padding(Edges::all(12.0))
-            Background(Color::new(0, 0, 0, 128))
+            Padding::new(Edges::all(12.0))
+            Background::new(Color::new(0, 0, 0, 128))
         });
         let inner_txt: NodeId = ctx.text(
             "Backdrop Layer Text".to_string(),
             style! {
-                FontSize(14.0)
-                TextColor(COLOR_WHITE)
+                FontSize::new(14.0)
+                TextColor::new(COLOR_WHITE)
             },
         );
         ctx.append(semi_card, inner_txt);
         ctx.append(root, semi_card);
         let portal: NodeId = ctx.portal(style! {
             Position::Fixed
-            Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            Padding(Edges::all(24.0))
-            Background(Color::hex(0x18181B))
+            Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            Padding::new(Edges::all(24.0))
+            Background::new(Color::hex(0x18181B))
         });
         let modal_lbl: NodeId = ctx.text(
             "Top Layer Modal".to_string(),
             style! {
-                FontSize(16.0)
-                TextColor(COLOR_WHITE)
+                FontSize::new(16.0)
+                TextColor::new(COLOR_WHITE)
             },
         );
         ctx.append(portal, modal_lbl);

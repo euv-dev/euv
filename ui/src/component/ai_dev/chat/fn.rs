@@ -225,22 +225,22 @@ where
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let btn_st: Style = style! {
-        Width(Length::Px(CHAT_ACTION_BTN_SIZE))
-        Height(Length::Px(CHAT_ACTION_BTN_SIZE))
+        Width::new(Length::Px(CHAT_ACTION_BTN_SIZE))
+        Height::new(Length::Px(CHAT_ACTION_BTN_SIZE))
         FlexDirection::Row
         AlignItems::Center
         JustifyContent::Center
-        Radius(geo.get_radius_sm())
-        Background(COLOR_TRANSPARENT)
+        Radius::new(geo.get_radius_sm())
+        Background::new(COLOR_TRANSPARENT)
         CursorIcon::Pointer
-        FlexShrink(0.0)
+        FlexShrink::new(0.0)
     };
     let hover_st: Style = style! {
-        Background(pal.get_accent())
+        Background::new(pal.get_accent())
     };
     let icon_st: Style = style! {
-        Width(Length::Px(14.0))
-        Height(Length::Px(14.0))
+        Width::new(Length::Px(14.0))
+        Height::new(Length::Px(14.0))
         PointerEvents::None
     };
     let painter = move |bounds: Rect, dl: &mut DisplayList| {

@@ -433,8 +433,8 @@ impl EuvRaytraceViewport {
         let _: bool = active_stats.set_if_changed(init_stats);
         let runtime: Rc<RefCell<RaytraceViewportRuntime>> = Rc::new(RefCell::new(runtime_init));
         let canvas_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
             CursorIcon::Grab
         };
         let rt_paint: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);

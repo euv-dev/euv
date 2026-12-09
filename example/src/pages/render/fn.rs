@@ -190,27 +190,27 @@ pub(crate) fn mount_render_vector_card(
         display_list.push(DrawCommand::PopClip);
     };
     let column_fifth_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let text_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(13.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(13.0)
         FontWeight::SemiBold
-        TextColor(palette.get_primary())
+        TextColor::new(palette.get_primary())
     };
     let text_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
         FontWeight::Medium
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
     };
     let canvas_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(RENDER_VECTOR_CANVAS_HEIGHT))
-        Background(palette.get_muted())
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(RENDER_VECTOR_CANVAS_HEIGHT))
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
+        Radius::new(geometry.get_radius_md())
     };
     let card: NodeId = view! {
         EuvCard {
@@ -290,35 +290,35 @@ pub(crate) fn mount_render_blur_card(
         let lp: ThemePalette = live.get_palette();
         let lg: ThemeGeometry = live.get_geometry();
         style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             FlexDirection::Column
             JustifyContent::Center
-            Gap(SPACE_XS)
-            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            Background(lp.get_card().with_alpha(212))
+            Gap::new(SPACE_XS)
+            Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Background::new(lp.get_card().with_alpha(212))
             Border::new(lg.get_border_width(), lp.get_border())
-            Radius(lg.get_radius_md())
+            Radius::new(lg.get_radius_md())
             Overflow::Hidden
         }
     };
     let glass_title_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(14.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(14.0)
             FontWeight::Bold
             TextOverflow::Ellipsis
-            TextColor(live.get_palette().get_card_foreground())
+            TextColor::new(live.get_palette().get_card_foreground())
         }
     };
     let glass_sub_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontFamily::Monospace
             TextOverflow::Ellipsis
-            TextColor(live.get_palette().get_card_foreground())
+            TextColor::new(live.get_palette().get_card_foreground())
         }
     };
     let blur_caption = move || -> String {
@@ -327,21 +327,21 @@ pub(crate) fn mount_render_blur_card(
     };
     let view_style: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        Height(Length::Px(RENDER_EFFECT_STAGE_HEIGHT))
-        Padding(Edges::all(SPACE_MD))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(RENDER_EFFECT_STAGE_HEIGHT))
+        Padding::new(Edges::all(SPACE_MD))
         JustifyContent::Center
         AlignItems::Center
-        Background(palette.get_muted())
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
+        Radius::new(geometry.get_radius_md())
         Overflow::Hidden
     };
     let canvas_secondary_style: Style = style! {
         Position::Absolute
-        Inset(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width(Length::Percent(100.0))
-        Height(Length::Percent(100.0))
+        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
     };
     let card: NodeId = view! {
         EuvCard {
@@ -396,12 +396,12 @@ pub(crate) fn mount_render_shadow_card(shadow_idx: Signal<usize>, tokens: ThemeT
         };
         style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_XS)
-            Background(lp.get_card())
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_XS)
+            Background::new(lp.get_card())
             Border::new(lg.get_border_width(), lp.get_border())
-            Radius(lg.get_radius_lg())
+            Radius::new(lg.get_radius_lg())
             sh
             Overflow::Hidden
         }
@@ -409,19 +409,19 @@ pub(crate) fn mount_render_shadow_card(shadow_idx: Signal<usize>, tokens: ThemeT
     let tile_title_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(14.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(14.0)
             FontWeight::Bold
-            TextColor(live.get_palette().get_card_foreground())
+            TextColor::new(live.get_palette().get_card_foreground())
         }
     };
     let tile_meta_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontFamily::Monospace
-            TextColor(live.get_palette().get_muted_foreground())
+            TextColor::new(live.get_palette().get_muted_foreground())
         }
     };
     let shadow_meta = move || -> String {
@@ -440,13 +440,13 @@ pub(crate) fn mount_render_shadow_card(shadow_idx: Signal<usize>, tokens: ThemeT
         )
     };
     let column_quaternary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(RENDER_EFFECT_STAGE_HEIGHT))
-        Padding(Edges::all(SPACE_LG))
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(RENDER_EFFECT_STAGE_HEIGHT))
+        Padding::new(Edges::all(SPACE_LG))
         JustifyContent::Center
-        Background(palette.get_muted())
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
+        Radius::new(geometry.get_radius_md())
         Overflow::Hidden
     };
     view! {
@@ -491,15 +491,15 @@ pub(crate) fn mount_render_gradient_card(angle_idx: Signal<usize>, tokens: Theme
         let grad: LinearGradient = LinearGradient::new(angle, lp.get_primary(), lp.get_success());
         style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(RENDER_EFFECT_STAGE_HEIGHT))
-            Padding(Edges::all(SPACE_MD))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(RENDER_EFFECT_STAGE_HEIGHT))
+            Padding::new(Edges::all(SPACE_MD))
             JustifyContent::End
-            Gap(SPACE_XS)
-            Background(lp.get_primary())
+            Gap::new(SPACE_XS)
+            Background::new(lp.get_primary())
             grad
             Border::new(lg.get_border_width(), lp.get_border())
-            Radius(lg.get_radius_md())
+            Radius::new(lg.get_radius_md())
             Overflow::Hidden
         }
     };
@@ -509,31 +509,31 @@ pub(crate) fn mount_render_gradient_card(angle_idx: Signal<usize>, tokens: Theme
         let lg: ThemeGeometry = live.get_geometry();
         style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            Gap(SPACE_XS)
-            Background(lp.get_card().with_alpha(236))
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Gap::new(SPACE_XS)
+            Background::new(lp.get_card().with_alpha(236))
             Border::new(lg.get_border_width(), lp.get_border())
-            Radius(lg.get_radius_sm())
+            Radius::new(lg.get_radius_sm())
             Overflow::Hidden
         }
     };
     let grad_title_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(14.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(14.0)
             FontWeight::Bold
-            TextColor(live.get_palette().surface(SurfaceRole::Card).get_fg())
+            TextColor::new(live.get_palette().surface(SurfaceRole::Card).get_fg())
         }
     };
     let grad_meta_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontFamily::Monospace
-            TextColor(live.get_palette().get_muted_foreground())
+            TextColor::new(live.get_palette().get_muted_foreground())
         }
     };
     let grad_meta = move || -> String {
@@ -657,11 +657,11 @@ pub(crate) fn mount_render_damage_card(
         display_list.push(DrawCommand::PopClip);
     };
     let canvas_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Height(Length::Px(RENDER_EFFECT_STAGE_HEIGHT))
-        Background(palette.get_muted())
+        Width::new(Length::Percent(100.0))
+        Height::new(Length::Px(RENDER_EFFECT_STAGE_HEIGHT))
+        Background::new(palette.get_muted())
         Border::new(geometry.get_border_width(), palette.get_border())
-        Radius(geometry.get_radius_md())
+        Radius::new(geometry.get_radius_md())
     };
     let card: NodeId = view! {
         EuvCard {
@@ -758,25 +758,25 @@ pub(crate) fn mount_render_shader_cache_card(tokens: ThemeTokens) -> NodeId {
     let primary_mono_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.5)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.5)
             FontFamily::Monospace
             FontWeight::SemiBold
-            TextColor(live.get_palette().get_primary())
+            TextColor::new(live.get_palette().get_primary())
         }
     };
     let muted_mono_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(11.5)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(11.5)
             FontFamily::Monospace
-            TextColor(live.get_palette().get_muted_foreground())
+            TextColor::new(live.get_palette().get_muted_foreground())
         }
     };
     let card_col_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     view! {
         EuvCard {
@@ -883,20 +883,20 @@ pub fn mount_render_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         }
     };
     let column_tertiary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let text_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
         FontWeight::Medium
-        TextColor(palette.get_muted_foreground())
+        TextColor::new(palette.get_muted_foreground())
     };
     let text_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        FontSize(12.0)
+        Width::new(Length::Percent(100.0))
+        FontSize::new(12.0)
         FontFamily::Monospace
-        TextColor(palette.get_primary())
+        TextColor::new(palette.get_primary())
     };
     let controls_card: NodeId = view! {
         EuvCard {
@@ -962,8 +962,8 @@ pub fn mount_render_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     };
     let shader_cache_card: NodeId = mount_render_shader_cache_card(tokens);
     let column_secondary_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let rail: NodeId = view! {
         column {
@@ -973,8 +973,8 @@ pub fn mount_render_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         }
     };
     let column_style: Style = style! {
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let main: NodeId = view! {
         column {

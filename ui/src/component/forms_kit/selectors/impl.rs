@@ -129,75 +129,75 @@ impl EuvMultiSelect {
         let trigger_idle: SurfaceColors = Self::trigger_colors(init_palette, false);
         let card_surface: SurfaceColors = init_palette.surface(SurfaceRole::Card);
         let root_base_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_XS)
-            if disabled { Opacity(SELECTOR_DISABLED_OPACITY) } else { Opacity(1.0) }
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_XS)
+            if disabled { Opacity::new(SELECTOR_DISABLED_OPACITY) } else { Opacity::new(1.0) }
             if disabled { PointerEvents::None } else { PointerEvents::Auto }
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let trigger_style: Style = style! {
-            Width(Length::Percent(100.0))
-            MinHeight(Length::Px(init_geometry.get_control_md()))
-            Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Width::new(Length::Percent(100.0))
+            MinHeight::new(Length::Px(init_geometry.get_control_md()))
+            Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(SPACE_SM)
-            Background(trigger_idle.get_bg())
+            Gap::new(SPACE_SM)
+            Background::new(trigger_idle.get_bg())
             Border::new(init_geometry.get_border_width(), trigger_idle.get_border())
-            Radius(init_geometry.get_radius_md())
+            Radius::new(init_geometry.get_radius_md())
             CursorIcon::Pointer
         };
         let chips_wrap_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             FlexWrap::Wrap
             AlignItems::Center
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let chevron_style: Style = style! {
-            Width(Length::Px(12.0))
-            Height(Length::Px(12.0))
-            FlexShrink(0.0)
+            Width::new(Length::Px(12.0))
+            Height::new(Length::Px(12.0))
+            FlexShrink::new(0.0)
         };
         let popover_style: Style = style! {
             if init_open { Display::Flex } else { Display::None }
             if init_open { PointerEvents::Auto } else { PointerEvents::None }
             FlexDirection::Column
             Position::Absolute
-            Inset(Some(init_geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0))
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_SM))
-            Gap(SPACE_XS)
-            Background(card_surface.get_bg())
+            Inset::new(Some(init_geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0))
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_SM))
+            Gap::new(SPACE_XS)
+            Background::new(card_surface.get_bg())
             Border::new(init_geometry.get_border_width(), card_surface.get_border())
-            Radius(init_geometry.get_radius_lg())
+            Radius::new(init_geometry.get_radius_lg())
             init_geometry.get_shadow_md()
             Overflow::Hidden
-            StopEventPropagation(true)
-            StopScrollPropagation(true)
-            ZIndex(Z_INDEX_FLOATING)
+            StopEventPropagation::new(true)
+            StopScrollPropagation::new(true)
+            ZIndex::new(Z_INDEX_FLOATING)
         };
         let toolbar_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let toolbar_actions_style: Style = style! {
             AlignItems::Center
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let count_text_style: Style = style! {
-            FontSize(11.0)
-            TextColor(init_palette.readable_foreground_with(
+            FontSize::new(11.0)
+            TextColor::new(init_palette.readable_foreground_with(
                 init_palette.get_muted_foreground(),
                 card_surface.get_bg(),
             ))
         };
         let list_col_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(CONTROL_INSET)
+            Width::new(Length::Percent(100.0))
+            Gap::new(CONTROL_INSET)
         };
         let opts_for_chips: Rc<[String]> = Rc::clone(&options_rc);
         let ph_for_chips: String = resolved_placeholder;
@@ -215,8 +215,8 @@ impl EuvMultiSelect {
                 .collect::<Vec<usize>>();
             if valid.is_empty() {
                 let ph_style: Style = style! {
-                    FontSize(13.0)
-                    TextColor(muted_fg)
+                    FontSize::new(13.0)
+                    TextColor::new(muted_fg)
                 };
                 let ph_node: NodeId = view! {
                     text {
@@ -232,32 +232,32 @@ impl EuvMultiSelect {
             for &opt_idx in valid.iter().take(visible_len) {
                 let chip_label: String = opts_for_chips[opt_idx].clone();
                 let chip_style: Style = style! {
-                    Height(Length::Px(24.0))
-                    Padding(Edges::symmetric(0.0, SPACE_SM))
+                    Height::new(Length::Px(24.0))
+                    Padding::new(Edges::symmetric(0.0, SPACE_SM))
                     AlignItems::Center
-                    Gap(SPACE_XS)
-                    Background(chip_surface.get_bg())
+                    Gap::new(SPACE_XS)
+                    Background::new(chip_surface.get_bg())
                     Border::new(live_g.get_border_width(), chip_surface.get_border())
-                    Radius(live_g.get_radius_sm())
+                    Radius::new(live_g.get_radius_sm())
                 };
                 let chip_txt_style: Style = style! {
-                    FontSize(12.0)
+                    FontSize::new(12.0)
                     FontWeight::Medium
-                    TextColor(chip_surface.get_fg())
+                    TextColor::new(chip_surface.get_fg())
                 };
                 let remove_style: Style = style! {
-                    Width(Length::Px(16.0))
-                    Height(Length::Px(16.0))
+                    Width::new(Length::Px(16.0))
+                    Height::new(Length::Px(16.0))
                     JustifyContent::Center
                     AlignItems::Center
-                    Radius(RADIUS_PILL)
+                    Radius::new(RADIUS_PILL)
                     CursorIcon::Pointer
-                    StopEventPropagation(true)
+                    StopEventPropagation::new(true)
                 };
                 let remove_txt_style: Style = style! {
-                    FontSize(11.0)
+                    FontSize::new(11.0)
                     FontWeight::SemiBold
-                    TextColor(chip_surface.get_fg())
+                    TextColor::new(chip_surface.get_fg())
                 };
                 let on_chip_remove = move |_: &UiEvent| {
                     if !disabled {
@@ -318,29 +318,29 @@ impl EuvMultiSelect {
                 let row_colors: SurfaceColors = Self::option_colors(live_p, is_sel, is_foc);
                 let row_hover_colors: SurfaceColors = Self::option_colors(live_p, is_sel, true);
                 let row_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Height(Length::Px(live_g.get_control_sm()))
-                    Padding(Edges::symmetric(0.0, SPACE_SM))
+                    Width::new(Length::Percent(100.0))
+                    Height::new(Length::Px(live_g.get_control_sm()))
+                    Padding::new(Edges::symmetric(0.0, SPACE_SM))
                     JustifyContent::SpaceBetween
                     AlignItems::Center
-                    Gap(SPACE_SM)
-                    Background(row_colors.get_bg())
-                    Radius(item_radius)
+                    Gap::new(SPACE_SM)
+                    Background::new(row_colors.get_bg())
+                    Radius::new(item_radius)
                     CursorIcon::Pointer
                 };
                 let label_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    FontSize(13.0)
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(1.0)
+                    MinWidth::new(Length::Px(0.0))
+                    FontSize::new(13.0)
                     if is_sel { FontWeight::Medium } else { FontWeight::Normal }
-                    TextColor(row_colors.get_fg())
+                    TextColor::new(row_colors.get_fg())
                     TextOverflow::Ellipsis
                 };
                 let mark_style: Style = style! {
-                    FontSize(12.0)
+                    FontSize::new(12.0)
                     FontWeight::SemiBold
-                    TextColor(row_colors.get_fg())
+                    TextColor::new(row_colors.get_fg())
                 };
                 let on_row_click = move |_: &UiEvent| {
                     if !disabled {
@@ -385,10 +385,10 @@ impl EuvMultiSelect {
                 let empty_fg: Color = live_p
                     .readable_foreground_with(live_p.get_muted_foreground(), live_p.get_card());
                 let empty_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Padding(Edges::all(SPACE_SM))
-                    FontSize(12.0)
-                    TextColor(empty_fg)
+                    Width::new(Length::Percent(100.0))
+                    Padding::new(Edges::all(SPACE_SM))
+                    FontSize::new(12.0)
+                    TextColor::new(empty_fg)
                 };
                 let empty_node: NodeId = view! {
                     text {
@@ -797,54 +797,54 @@ impl EuvRichSelect {
         let trigger_idle: SurfaceColors = Self::trigger_colors(init_palette, false);
         let card_surface: SurfaceColors = init_palette.surface(SurfaceRole::Card);
         let root_base_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_XS)
-            if disabled { Opacity(SELECTOR_DISABLED_OPACITY) } else { Opacity(1.0) }
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_XS)
+            if disabled { Opacity::new(SELECTOR_DISABLED_OPACITY) } else { Opacity::new(1.0) }
             if disabled { PointerEvents::None } else { PointerEvents::Auto }
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let trigger_style: Style = style! {
-            Width(Length::Percent(100.0))
-            MinHeight(Length::Px(init_geometry.get_control_md()))
-            Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+            Width::new(Length::Percent(100.0))
+            MinHeight::new(Length::Px(init_geometry.get_control_md()))
+            Padding::new(Edges::symmetric(SPACE_XS, SPACE_MD))
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(SPACE_SM)
-            Background(trigger_idle.get_bg())
+            Gap::new(SPACE_SM)
+            Background::new(trigger_idle.get_bg())
             Border::new(init_geometry.get_border_width(), trigger_idle.get_border())
-            Radius(init_geometry.get_radius_md())
+            Radius::new(init_geometry.get_radius_md())
             Overflow::Hidden
             CursorIcon::Pointer
         };
         let trigger_inner_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             AlignItems::Center
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         let chevron_style: Style = style! {
-            Width(Length::Px(12.0))
-            Height(Length::Px(12.0))
-            FlexShrink(0.0)
+            Width::new(Length::Px(12.0))
+            Height::new(Length::Px(12.0))
+            FlexShrink::new(0.0)
         };
         let popover_style: Style = style! {
             if init_open { Display::Flex } else { Display::None }
             if init_open { PointerEvents::Auto } else { PointerEvents::None }
             FlexDirection::Column
             Position::Absolute
-            Inset(Some(init_geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0))
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(CONTROL_INSET))
-            Gap(CONTROL_INSET)
-            Background(card_surface.get_bg())
+            Inset::new(Some(init_geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0))
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(CONTROL_INSET))
+            Gap::new(CONTROL_INSET)
+            Background::new(card_surface.get_bg())
             Border::new(init_geometry.get_border_width(), card_surface.get_border())
-            Radius(init_geometry.get_radius_lg())
+            Radius::new(init_geometry.get_radius_lg())
             init_geometry.get_shadow_md()
             Overflow::Hidden
-            StopEventPropagation(true)
-            StopScrollPropagation(true)
-            ZIndex(Z_INDEX_FLOATING)
+            StopEventPropagation::new(true)
+            StopScrollPropagation::new(true)
+            ZIndex::new(Z_INDEX_FLOATING)
         };
         let opts_for_trig: Rc<[EuvRichSelectOption]> = Rc::clone(&options_rc);
         let ph_for_trig: String = resolved_placeholder;
@@ -860,8 +860,8 @@ impl EuvRichSelect {
                 let ph_fg: Color = live_p
                     .readable_foreground_with(live_p.get_muted_foreground(), trig_colors.get_bg());
                 let ph_style: Style = style! {
-                    FontSize(13.0)
-                    TextColor(ph_fg)
+                    FontSize::new(13.0)
+                    TextColor::new(ph_fg)
                     TextOverflow::Ellipsis
                 };
                 let ph_node: NodeId = view! {
@@ -878,12 +878,12 @@ impl EuvRichSelect {
                 nodes.push(lead);
             }
             let lbl_style: Style = style! {
-                FlexGrow(1.0)
-                FlexShrink(1.0)
-                MinWidth(Length::Px(0.0))
-                FontSize(13.0)
+                FlexGrow::new(1.0)
+                FlexShrink::new(1.0)
+                MinWidth::new(Length::Px(0.0))
+                FontSize::new(13.0)
                 FontWeight::Medium
-                TextColor(trig_colors.get_fg())
+                TextColor::new(trig_colors.get_fg())
                 TextOverflow::Ellipsis
             };
             let lbl_node: NodeId = view! {
@@ -917,38 +917,38 @@ impl EuvRichSelect {
                     live_p.readable_foreground_with(live_p.get_muted_foreground(), eff_bg)
                 };
                 let row_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    MinHeight(Length::Px(live_g.get_control_sm()))
-                    Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                    Width::new(Length::Percent(100.0))
+                    MinHeight::new(Length::Px(live_g.get_control_sm()))
+                    Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
                     JustifyContent::SpaceBetween
                     AlignItems::Center
-                    Gap(SPACE_SM)
-                    Background(row_colors.get_bg())
-                    Radius(item_radius)
+                    Gap::new(SPACE_SM)
+                    Background::new(row_colors.get_bg())
+                    Radius::new(item_radius)
                     CursorIcon::Pointer
                 };
                 let left_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(1.0)
+                    MinWidth::new(Length::Px(0.0))
                     AlignItems::Center
-                    Gap(SPACE_SM)
+                    Gap::new(SPACE_SM)
                 };
                 let txt_col_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    Gap(2.0)
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(1.0)
+                    MinWidth::new(Length::Px(0.0))
+                    Gap::new(2.0)
                 };
                 let lbl_style: Style = style! {
-                    FontSize(13.0)
+                    FontSize::new(13.0)
                     if is_active { FontWeight::SemiBold } else { FontWeight::Normal }
-                    TextColor(row_colors.get_fg())
+                    TextColor::new(row_colors.get_fg())
                     TextOverflow::Ellipsis
                 };
                 let desc_style: Style = style! {
-                    FontSize(11.0)
-                    TextColor(desc_fg)
+                    FontSize::new(11.0)
+                    TextColor::new(desc_fg)
                     TextOverflow::Ellipsis
                 };
                 let opt_val: String = opt.get_value().clone();
@@ -970,8 +970,8 @@ impl EuvRichSelect {
                 let leading_opt: Option<NodeId> =
                     build_rich_leading_node(opt, live_tok, row_colors.get_fg());
                 let check_override: Style = style! {
-                    TextColor(row_colors.get_fg())
-                    FlexShrink(0.0)
+                    TextColor::new(row_colors.get_fg())
+                    FlexShrink::new(0.0)
                 };
                 let check_node: Option<NodeId> = if is_active {
                     Some(view! {
@@ -1051,10 +1051,10 @@ impl EuvRichSelect {
         let mut popover_node: NodeId = NodeId::default();
         let menu_scroll_style: Style = style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(max_menu_h.max(120.0)))
-            MaxHeight(Length::Px(max_menu_h.max(120.0)))
-            Gap(CONTROL_INSET)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(max_menu_h.max(120.0)))
+            MaxHeight::new(Length::Px(max_menu_h.max(120.0)))
+            Gap::new(CONTROL_INSET)
         };
         let root: NodeId = if max_menu_h > 0.0 {
             view! {
@@ -1407,75 +1407,75 @@ impl EuvCascader {
         let clear_idle: SurfaceColors =
             init_palette.interaction_colors(InteractionRole::GhostSurface, false, false, false);
         let root_base_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_XS)
-            if disabled { Opacity(SELECTOR_DISABLED_OPACITY) } else { Opacity(1.0) }
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_XS)
+            if disabled { Opacity::new(SELECTOR_DISABLED_OPACITY) } else { Opacity::new(1.0) }
             if disabled { PointerEvents::None } else { PointerEvents::Auto }
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let trigger_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(init_geometry.get_control_md()))
-            Padding(Edges::symmetric(0.0, SPACE_MD))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(init_geometry.get_control_md()))
+            Padding::new(Edges::symmetric(0.0, SPACE_MD))
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(SPACE_SM)
-            Background(trigger_idle.get_bg())
+            Gap::new(SPACE_SM)
+            Background::new(trigger_idle.get_bg())
             Border::new(init_geometry.get_border_width(), trigger_idle.get_border())
-            Radius(init_geometry.get_radius_md())
+            Radius::new(init_geometry.get_radius_md())
             Overflow::Hidden
             CursorIcon::Pointer
         };
         let trigger_text_style: Style = style! {
-            FlexGrow(1.0)
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
-            FontSize(13.0)
-            TextColor(trigger_idle.get_fg())
+            FlexGrow::new(1.0)
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
+            FontSize::new(13.0)
+            TextColor::new(trigger_idle.get_fg())
             TextOverflow::Ellipsis
         };
         let clear_style: Style = style! {
             if init_empty { Display::None } else { Display::Flex }
-            Width(Length::Px(22.0))
-            Height(Length::Px(22.0))
+            Width::new(Length::Px(22.0))
+            Height::new(Length::Px(22.0))
             JustifyContent::Center
             AlignItems::Center
-            Background(clear_idle.get_bg())
-            Radius(RADIUS_PILL)
+            Background::new(clear_idle.get_bg())
+            Radius::new(RADIUS_PILL)
             CursorIcon::Pointer
-            StopEventPropagation(true)
+            StopEventPropagation::new(true)
         };
         let clear_txt_style: Style = style! {
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontWeight::SemiBold
-            TextColor(clear_idle.get_fg())
+            TextColor::new(clear_idle.get_fg())
         };
         let chevron_style: Style = style! {
-            Width(Length::Px(12.0))
-            Height(Length::Px(12.0))
-            FlexShrink(0.0)
+            Width::new(Length::Px(12.0))
+            Height::new(Length::Px(12.0))
+            FlexShrink::new(0.0)
         };
         let popover_style: Style = style! {
             if init_open { Display::Flex } else { Display::None }
             if init_open { PointerEvents::Auto } else { PointerEvents::None }
             FlexDirection::Column
             Position::Absolute
-            Inset(Some(init_geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0))
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(CONTROL_INSET))
-            Gap(SPACE_XS)
-            Background(card_surface.get_bg())
+            Inset::new(Some(init_geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0))
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(CONTROL_INSET))
+            Gap::new(SPACE_XS)
+            Background::new(card_surface.get_bg())
             Border::new(init_geometry.get_border_width(), card_surface.get_border())
-            Radius(init_geometry.get_radius_lg())
+            Radius::new(init_geometry.get_radius_lg())
             init_geometry.get_shadow_md()
             Overflow::Hidden
-            StopEventPropagation(true)
-            StopScrollPropagation(true)
-            ZIndex(Z_INDEX_FLOATING)
+            StopEventPropagation::new(true)
+            StopScrollPropagation::new(true)
+            ZIndex::new(Z_INDEX_FLOATING)
         };
         let cols_row_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_XS)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_XS)
         };
         let opts_for_label: Rc<[EuvCascaderOption]> = Rc::clone(&options_rc);
         let ph_for_label: String = resolved_placeholder;
@@ -1526,28 +1526,28 @@ impl EuvCascader {
                     let row_colors: SurfaceColors = Self::option_colors(live_p, is_active, false);
                     let row_hover: SurfaceColors = Self::option_colors(live_p, is_active, true);
                     let row_style: Style = style! {
-                        Width(Length::Percent(100.0))
-                        Height(Length::Px(live_g.get_control_sm()))
-                        Padding(Edges::symmetric(0.0, SPACE_SM))
+                        Width::new(Length::Percent(100.0))
+                        Height::new(Length::Px(live_g.get_control_sm()))
+                        Padding::new(Edges::symmetric(0.0, SPACE_SM))
                         JustifyContent::SpaceBetween
                         AlignItems::Center
-                        Gap(SPACE_XS)
-                        Background(row_colors.get_bg())
-                        Radius(item_radius)
+                        Gap::new(SPACE_XS)
+                        Background::new(row_colors.get_bg())
+                        Radius::new(item_radius)
                         CursorIcon::Pointer
                     };
                     let lbl_style: Style = style! {
-                        FlexGrow(1.0)
-                        FlexShrink(1.0)
-                        MinWidth(Length::Px(0.0))
-                        FontSize(13.0)
+                        FlexGrow::new(1.0)
+                        FlexShrink::new(1.0)
+                        MinWidth::new(Length::Px(0.0))
+                        FontSize::new(13.0)
                         if is_active { FontWeight::SemiBold } else { FontWeight::Normal }
-                        TextColor(row_colors.get_fg())
+                        TextColor::new(row_colors.get_fg())
                         TextOverflow::Ellipsis
                     };
                     let branch_style: Style = style! {
-                        FontSize(12.0)
-                        TextColor(row_colors.get_fg())
+                        FontSize::new(12.0)
+                        TextColor::new(row_colors.get_fg())
                     };
                     let val_owned: String = item.get_value().clone();
                     let lbl_owned: String = item.get_label().clone();
@@ -1602,12 +1602,12 @@ impl EuvCascader {
                     item_nodes.push(item_node);
                 }
                 let col_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexBasis(Length::Px(0.0))
-                    Gap(CONTROL_INSET)
-                    Padding(Edges::all(CONTROL_INSET))
+                    FlexGrow::new(1.0)
+                    FlexBasis::new(Length::Px(0.0))
+                    Gap::new(CONTROL_INSET)
+                    Padding::new(Edges::all(CONTROL_INSET))
                     Border::new(live_g.get_border_width(), live_p.get_border())
-                    Radius(live_g.get_radius_md())
+                    Radius::new(live_g.get_radius_md())
                 };
                 let col_node: NodeId = view! {
                     column {
@@ -1973,66 +1973,66 @@ impl EuvTransfer {
         let muted_fg: Color = init_palette
             .readable_foreground_with(init_palette.get_muted_foreground(), card_surface.get_bg());
         let root_base_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             AlignItems::Stretch
-            Gap(SPACE_SM)
+            Gap::new(SPACE_SM)
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let pane_style: Style = style! {
-            FlexGrow(1.0)
-            FlexBasis(Length::Px(0.0))
-            MinWidth(Length::Px(0.0))
-            Padding(Edges::all(SPACE_SM))
-            Gap(SPACE_XS)
-            Background(card_surface.get_bg())
+            FlexGrow::new(1.0)
+            FlexBasis::new(Length::Px(0.0))
+            MinWidth::new(Length::Px(0.0))
+            Padding::new(Edges::all(SPACE_SM))
+            Gap::new(SPACE_XS)
+            Background::new(card_surface.get_bg())
             Border::new(init_geometry.get_border_width(), card_surface.get_border())
-            Radius(init_geometry.get_radius_lg())
+            Radius::new(init_geometry.get_radius_lg())
         };
         let header_style: Style = style! {
-            Width(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
             JustifyContent::SpaceBetween
             AlignItems::Center
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let header_left_style: Style = style! {
             AlignItems::Center
-            Gap(SPACE_XS)
+            Gap::new(SPACE_XS)
         };
         let select_all_box_idle: SurfaceColors =
             init_palette.interaction_colors(InteractionRole::OutlineSurface, false, false, false);
         let select_all_box_style: Style = style! {
-            Width(Length::Px(22.0))
-            Height(Length::Px(22.0))
+            Width::new(Length::Px(22.0))
+            Height::new(Length::Px(22.0))
             JustifyContent::Center
             AlignItems::Center
-            Background(select_all_box_idle.get_bg())
+            Background::new(select_all_box_idle.get_bg())
             Border::new(init_geometry.get_border_width(), select_all_box_idle.get_border())
-            Radius(init_geometry.get_radius_sm())
+            Radius::new(init_geometry.get_radius_sm())
             CursorIcon::Pointer
         };
         let select_all_txt_style: Style = style! {
-            FontSize(11.0)
+            FontSize::new(11.0)
             FontWeight::SemiBold
-            TextColor(select_all_box_idle.get_fg())
+            TextColor::new(select_all_box_idle.get_fg())
         };
         let title_style: Style = style! {
-            FontSize(13.0)
+            FontSize::new(13.0)
             FontWeight::SemiBold
-            TextColor(card_surface.get_fg())
+            TextColor::new(card_surface.get_fg())
         };
         let counter_style: Style = style! {
-            FontSize(11.0)
-            TextColor(muted_fg)
+            FontSize::new(11.0)
+            TextColor::new(muted_fg)
         };
         let list_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(CONTROL_INSET)
+            Width::new(Length::Percent(100.0))
+            Gap::new(CONTROL_INSET)
         };
         let center_col_style: Style = style! {
             JustifyContent::Center
             AlignItems::Center
-            Gap(SPACE_XS)
-            FlexShrink(0.0)
+            Gap::new(SPACE_XS)
+            FlexShrink::new(0.0)
         };
         let items_src_all: Rc<[EuvTransferItem]> = Rc::clone(&items_rc);
         let on_toggle_all_source = move |_: &UiEvent| {
@@ -2125,30 +2125,30 @@ impl EuvTransfer {
                 let rc: SurfaceColors = Self::row_colors(live_p, is_chk, false);
                 let rh: SurfaceColors = Self::row_colors(live_p, is_chk, true);
                 let r_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    MinHeight(Length::Px(live_g.get_control_sm()))
-                    Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                    Width::new(Length::Percent(100.0))
+                    MinHeight::new(Length::Px(live_g.get_control_sm()))
+                    Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
                     JustifyContent::SpaceBetween
                     AlignItems::Center
-                    Gap(SPACE_XS)
-                    Background(rc.get_bg())
-                    Radius(live_g.get_radius_sm())
-                    if is_dis { Opacity(SELECTOR_DISABLED_OPACITY) } else { Opacity(1.0) }
+                    Gap::new(SPACE_XS)
+                    Background::new(rc.get_bg())
+                    Radius::new(live_g.get_radius_sm())
+                    if is_dis { Opacity::new(SELECTOR_DISABLED_OPACITY) } else { Opacity::new(1.0) }
                     CursorIcon::Pointer
                 };
                 let l_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    FontSize(12.0)
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(1.0)
+                    MinWidth::new(Length::Px(0.0))
+                    FontSize::new(12.0)
                     if is_chk { FontWeight::Medium } else { FontWeight::Normal }
-                    TextColor(rc.get_fg())
+                    TextColor::new(rc.get_fg())
                     TextOverflow::Ellipsis
                 };
                 let m_style: Style = style! {
-                    FontSize(12.0)
+                    FontSize::new(12.0)
                     FontWeight::SemiBold
-                    TextColor(rc.get_fg())
+                    TextColor::new(rc.get_fg())
                 };
                 let key_owned: String = item.get_key().clone();
                 let lbl_owned: String = item.get_label().clone();
@@ -2204,9 +2204,9 @@ impl EuvTransfer {
                 let e_fg: Color = live_p
                     .readable_foreground_with(live_p.get_muted_foreground(), live_p.get_card());
                 let e_style: Style = style! {
-                    Padding(Edges::all(SPACE_SM))
-                    FontSize(12.0)
-                    TextColor(e_fg)
+                    Padding::new(Edges::all(SPACE_SM))
+                    FontSize::new(12.0)
+                    TextColor::new(e_fg)
                 };
                 rows.push(view! {
                     text {
@@ -2237,30 +2237,30 @@ impl EuvTransfer {
                 let rc: SurfaceColors = Self::row_colors(live_p, is_chk, false);
                 let rh: SurfaceColors = Self::row_colors(live_p, is_chk, true);
                 let r_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    MinHeight(Length::Px(live_g.get_control_sm()))
-                    Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                    Width::new(Length::Percent(100.0))
+                    MinHeight::new(Length::Px(live_g.get_control_sm()))
+                    Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
                     JustifyContent::SpaceBetween
                     AlignItems::Center
-                    Gap(SPACE_XS)
-                    Background(rc.get_bg())
-                    Radius(live_g.get_radius_sm())
-                    if is_dis { Opacity(SELECTOR_DISABLED_OPACITY) } else { Opacity(1.0) }
+                    Gap::new(SPACE_XS)
+                    Background::new(rc.get_bg())
+                    Radius::new(live_g.get_radius_sm())
+                    if is_dis { Opacity::new(SELECTOR_DISABLED_OPACITY) } else { Opacity::new(1.0) }
                     CursorIcon::Pointer
                 };
                 let l_style: Style = style! {
-                    FlexGrow(1.0)
-                    FlexShrink(1.0)
-                    MinWidth(Length::Px(0.0))
-                    FontSize(12.0)
+                    FlexGrow::new(1.0)
+                    FlexShrink::new(1.0)
+                    MinWidth::new(Length::Px(0.0))
+                    FontSize::new(12.0)
                     if is_chk { FontWeight::Medium } else { FontWeight::Normal }
-                    TextColor(rc.get_fg())
+                    TextColor::new(rc.get_fg())
                     TextOverflow::Ellipsis
                 };
                 let m_style: Style = style! {
-                    FontSize(12.0)
+                    FontSize::new(12.0)
                     FontWeight::SemiBold
-                    TextColor(rc.get_fg())
+                    TextColor::new(rc.get_fg())
                 };
                 let key_owned: String = item.get_key().clone();
                 let lbl_owned: String = item.get_label().clone();
@@ -2316,9 +2316,9 @@ impl EuvTransfer {
                 let e_fg: Color = live_p
                     .readable_foreground_with(live_p.get_muted_foreground(), live_p.get_card());
                 let e_style: Style = style! {
-                    Padding(Edges::all(SPACE_SM))
-                    FontSize(12.0)
-                    TextColor(e_fg)
+                    Padding::new(Edges::all(SPACE_SM))
+                    FontSize::new(12.0)
+                    TextColor::new(e_fg)
                 };
                 rows.push(view! {
                     text {

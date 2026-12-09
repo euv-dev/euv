@@ -16,24 +16,24 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.scroll_view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(20.0))
-            Gap(12.0)
-            Background(COLOR_WHITE)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(20.0))
+            Gap::new(12.0)
+            Background::new(COLOR_WHITE)
         });
         let node_id: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Padding(Edges::symmetric(8.0, 14.0))
-            Background(Color::hex(0x18181B))
-            Radius(6.0)
+            Padding::new(Edges::symmetric(8.0, 14.0))
+            Background::new(Color::hex(0x18181B))
+            Radius::new(6.0)
             CursorIcon::Pointer
         });
         let btn_lbl: NodeId = ctx.text(
             "Increment Counter".to_string(),
             style! {
-                FontSize(14.0)
-                TextColor(COLOR_WHITE)
+                FontSize::new(14.0)
+                TextColor::new(COLOR_WHITE)
             },
         );
         ctx.append(node_id, btn_lbl);
@@ -47,8 +47,8 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
         let status: NodeId = ctx.text(
             "Count=0".to_string(),
             style! {
-                FontSize(14.0)
-                TextColor(Color::hex(0x18181B))
+                FontSize::new(14.0)
+                TextColor::new(Color::hex(0x18181B))
             },
         );
         let scene_h: SceneHandle = ctx.get_scene().clone();
@@ -71,9 +71,9 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
                 false,
             ),
             style! {
-                Width(Length::Px(260.0))
-                Height(Length::Px(36.0))
-                Padding(Edges::symmetric(6.0, 10.0))
+                Width::new(Length::Px(260.0))
+                Height::new(Length::Px(36.0))
+                Padding::new(Edges::symmetric(6.0, 10.0))
                 Border::new(1.0, Color::hex(0xD4D4D8))
             },
         );
@@ -365,15 +365,15 @@ fn ai_schema_v2_direct_query_parity_same_frame_layout_state_and_redaction() {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(16.0))
-            Gap(8.0)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(16.0))
+            Gap::new(8.0)
         });
         let title: NodeId = ctx.text(
             "Account Settings".to_string(),
             style! {
-                FontSize(16.0)
+                FontSize::new(16.0)
             },
         );
         let mut title_a11y: A11yProps =
@@ -390,8 +390,8 @@ fn ai_schema_v2_direct_query_parity_same_frame_layout_state_and_redaction() {
                 false,
             ),
             style! {
-                Width(Length::Px(220.0))
-                Height(Length::Px(32.0))
+                Width::new(Length::Px(220.0))
+                Height::new(Length::Px(32.0))
             },
         );
         let token_text: NodeId = ctx.text("ghp_live_token_abc".to_string(), Style::default());

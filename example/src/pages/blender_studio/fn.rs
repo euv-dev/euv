@@ -1029,44 +1029,44 @@ where
         let geometry: ThemeGeometry = live.get_geometry();
         style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            MinWidth(Length::Px(0.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_XS)
-            Background(palette.get_card())
+            Width::new(Length::Percent(100.0))
+            MinWidth::new(Length::Px(0.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_XS)
+            Background::new(palette.get_card())
             Border::new(geometry.get_border_width(), palette.get_border())
-            Radius(geometry.get_radius_md())
+            Radius::new(geometry.get_radius_md())
             Overflow::Hidden
         }
     };
     let label_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(11.5)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(11.5)
             FontWeight::Medium
-            TextColor(live.get_palette().get_muted_foreground())
+            TextColor::new(live.get_palette().get_muted_foreground())
             TextOverflow::Ellipsis
         }
     };
     let value_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(17.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(17.0)
             FontWeight::Bold
             FontFamily::Monospace
-            TextColor(live.get_palette().get_foreground())
+            TextColor::new(live.get_palette().get_foreground())
             TextOverflow::Ellipsis
         }
     };
     let caption_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(11.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(11.0)
             FontFamily::Monospace
-            TextColor(live.get_palette().get_muted_foreground())
+            TextColor::new(live.get_palette().get_muted_foreground())
             TextOverflow::Ellipsis
         }
     };
@@ -1113,44 +1113,44 @@ where
 {
     let col_style: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        Gap(SPACE_XS)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_XS)
     };
     let header_style: Style = style! {
         FlexDirection::Row
-        Width(Length::Percent(100.0))
+        Width::new(Length::Percent(100.0))
         JustifyContent::SpaceBetween
         AlignItems::Center
-        Gap(SPACE_SM)
+        Gap::new(SPACE_SM)
     };
     let lbl_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            FontSize(12.0)
+            FontSize::new(12.0)
             FontWeight::Medium
-            TextColor(live.get_palette().get_foreground())
-            FlexShrink(1.0)
-            MinWidth(Length::Px(0.0))
+            TextColor::new(live.get_palette().get_foreground())
+            FlexShrink::new(1.0)
+            MinWidth::new(Length::Px(0.0))
             TextOverflow::Ellipsis
         }
     };
     let val_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            FontSize(11.5)
+            FontSize::new(11.5)
             FontFamily::Monospace
-            TextColor(live.get_palette().get_muted_foreground())
-            FlexShrink(0.0)
+            TextColor::new(live.get_palette().get_muted_foreground())
+            FlexShrink::new(0.0)
         }
     };
     let track_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
             FlexDirection::Row
-            Width(Length::Percent(100.0))
-            Height(Length::Px(8.0))
-            Background(live.get_palette().get_muted())
-            Radius(live.get_geometry().get_radius_sm())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(8.0))
+            Background::new(live.get_palette().get_muted())
+            Radius::new(live.get_geometry().get_radius_sm())
             Overflow::Hidden
         }
     };
@@ -1163,10 +1163,10 @@ where
             live.get_palette().get_primary()
         };
         style! {
-            Width(Length::Percent(pct))
-            Height(Length::Percent(100.0))
-            Background(fill_color)
-            Radius(live.get_geometry().get_radius_sm())
+            Width::new(Length::Percent(pct))
+            Height::new(Length::Percent(100.0))
+            Background::new(fill_color)
+            Radius::new(live.get_geometry().get_radius_sm())
         }
     };
     view! {
@@ -1230,8 +1230,8 @@ fn mount_blender_studio_tab(
         style! {
             FlexDirection::Column
             display_mode
-            Width(Length::Percent(100.0))
-            Gap(SPACE_MD)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_MD)
         }
     };
     let vp_sig: Signal<Size> = use_viewport_size();
@@ -1240,8 +1240,8 @@ fn mount_blender_studio_tab(
             adaptive_viewport_height(vp_sig.get().get_height()).clamp(320.0, 520.0);
         style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(viewport_height))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(viewport_height))
         }
     };
     let picked_sig: Signal<Option<ScenePickHit3D>> = signals.get_picked_hit();
@@ -1284,10 +1284,10 @@ fn mount_blender_studio_tab(
     let mono_muted_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontFamily::Monospace
-            TextColor(live.get_palette().get_muted_foreground())
+            TextColor::new(live.get_palette().get_muted_foreground())
         }
     };
     let pick_text_style = move || -> Style {
@@ -1296,44 +1296,44 @@ fn mount_blender_studio_tab(
         let safe_fg: Color = live_palette
             .readable_foreground_with(live_palette.get_primary(), live_palette.get_card());
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontWeight::SemiBold
             FontFamily::Monospace
-            TextColor(safe_fg)
+            TextColor::new(safe_fg)
         }
     };
     let sec_lbl_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontWeight::SemiBold
-            TextColor(live.get_palette().get_foreground())
+            TextColor::new(live.get_palette().get_foreground())
         }
     };
     let slider_lbl_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(11.5)
-            TextColor(live.get_palette().get_muted_foreground())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(11.5)
+            TextColor::new(live.get_palette().get_muted_foreground())
         }
     };
     let vp_box_col: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let badge_row_style: Style = style! {
         FlexDirection::Row
         FlexWrap::Wrap
-        Width(Length::Percent(100.0))
-        Gap(SPACE_XS)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_XS)
         AlignItems::Center
     };
     let vp_fill_style: Style = style! {
-        Height(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
     };
     let viewport_node: NodeId = view! {
         EuvViewport3D {
@@ -1375,8 +1375,8 @@ fn mount_blender_studio_tab(
         .mount();
     let main_col_style: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        Gap(SPACE_MD)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_MD)
     };
     let main_card: NodeId = view! {
         column {
@@ -1547,8 +1547,8 @@ fn mount_blender_studio_tab(
     };
     let rail_col: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let inspector_card: NodeId = view! {
         EuvCard {
@@ -1761,8 +1761,8 @@ fn mount_blender_stress_tab(
         style! {
             FlexDirection::Column
             display_mode
-            Width(Length::Percent(100.0))
-            Gap(SPACE_MD)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_MD)
         }
     };
     let vp_sig: Signal<Size> = use_viewport_size();
@@ -1771,27 +1771,27 @@ fn mount_blender_stress_tab(
             adaptive_viewport_height(vp_sig.get().get_height()).clamp(280.0, 460.0);
         style! {
             FlexDirection::Column
-            Width(Length::Percent(100.0))
-            Height(Length::Px(viewport_height))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(viewport_height))
         }
     };
     let tele_sig: Signal<BlenderStudioTelemetry> = signals.get_telemetry();
     let mono_muted_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontFamily::Monospace
-            TextColor(live.get_palette().get_muted_foreground())
+            TextColor::new(live.get_palette().get_muted_foreground())
         }
     };
     let sec_lbl_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
             FontWeight::SemiBold
-            TextColor(live.get_palette().get_foreground())
+            TextColor::new(live.get_palette().get_foreground())
         }
     };
     let pak_summary_text = move || -> String {
@@ -1810,7 +1810,7 @@ fn mount_blender_stress_tab(
         )
     };
     let stress_vp_fill_style: Style = style! {
-        Height(Length::Percent(100.0))
+        Height::new(Length::Percent(100.0))
     };
     let stress_vp_node: NodeId = view! {
         EuvViewport3D {
@@ -1828,8 +1828,8 @@ fn mount_blender_stress_tab(
     };
     let vp_col: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let stress_vp_card: NodeId = view! {
         EuvCard {
@@ -1866,8 +1866,8 @@ fn mount_blender_stress_tab(
     ];
     let ctrl_col: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let stress_ctrl_card: NodeId = view! {
         EuvCard {
@@ -2102,8 +2102,8 @@ fn mount_blender_stress_tab(
     );
     let bars_col: Style = style! {
         FlexDirection::Column
-        Width(Length::Percent(100.0))
-        Gap(SPACE_SM)
+        Width::new(Length::Percent(100.0))
+        Gap::new(SPACE_SM)
     };
     let hud_card: NodeId = view! {
         EuvCard {
@@ -2276,9 +2276,9 @@ pub fn mount_blender_studio_page(state: &ShowcaseState, tokens: ThemeTokens) -> 
         create_blender_sync_scope(state, signals, Rc::clone(handles.get_studio_world()));
     let pump_style: Style = style! {
         Position::Absolute
-        Inset(Some(0.0), None, None, Some(0.0))
-        Width(Length::Px(1.0))
-        Height(Length::Px(1.0))
+        Inset::new(Some(0.0), None, None, Some(0.0))
+        Width::new(Length::Px(1.0))
+        Height::new(Length::Px(1.0))
         PointerEvents::None
     };
     let pump_node: NodeId = state.get_blender_host().mount_viewport(pump_style);

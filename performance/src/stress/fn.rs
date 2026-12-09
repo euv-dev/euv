@@ -208,101 +208,101 @@ fn build_partial_row_ab_app(partial_enabled: bool) -> Option<(App, Vec<(NodeId, 
         let mut ctx: Context = current_context();
         let root_style: Style = style! {
             FlexDirection::Column
-            Width(Length::Px(1280.0))
-            Height(Length::Px(720.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_SM)
-            Background(palette.get_background())
+            Width::new(Length::Px(1280.0))
+            Height::new(Length::Px(720.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_SM)
+            Background::new(palette.get_background())
         };
         let root: NodeId = ctx.view(root_style);
         let header_style: Style = style! {
             FlexDirection::Row
-            Width(Length::Percent(100.0))
-            Height(Length::Px(56.0))
-            Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(56.0))
+            Padding::new(Edges::symmetric(SPACE_XS, SPACE_MD))
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Background(palette.get_card())
+            Background::new(palette.get_card())
             Border::new(geometry.get_border_width(), palette.get_border())
-            Radius(geometry.get_radius_md())
+            Radius::new(geometry.get_radius_md())
         };
         let header: NodeId = ctx.view(header_style);
         let title_node: NodeId = ctx.text(
             format!("{BENCH_TITLE} — Partial Layout A/B Matrix"),
             style! {
-                FontSize(16.0)
+                FontSize::new(16.0)
                 FontWeight::Bold
-                TextColor(palette.get_foreground())
+                TextColor::new(palette.get_foreground())
             },
         );
         let subtitle_node: NodeId = ctx.text(
             BENCH_SUBTITLE.to_string(),
             style! {
-                FontSize(12.0)
-                TextColor(palette.get_muted_foreground())
+                FontSize::new(12.0)
+                TextColor::new(palette.get_muted_foreground())
             },
         );
         ctx.append(header, title_node);
         ctx.append(header, subtitle_node);
         ctx.append(root, header);
         let grid_style: Style = style! {
-            GridColumns(2)
-            Width(Length::Percent(100.0))
-            Gap(SPACE_SM)
+            GridColumns::new(2)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_SM)
         };
         let grid: NodeId = ctx.view(grid_style);
         for idx in 0..24usize {
             let row_card_style: Style = style! {
                 FlexDirection::Row
-                Width(Length::Px(612.0))
-                Height(Length::Px(46.0))
-                Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+                Width::new(Length::Px(612.0))
+                Height::new(Length::Px(46.0))
+                Padding::new(Edges::symmetric(SPACE_XS, SPACE_MD))
                 AlignItems::Center
                 JustifyContent::SpaceBetween
                 Overflow::Hidden
-                Background(palette.get_card())
+                Background::new(palette.get_card())
                 Border::new(geometry.get_border_width(), palette.get_border())
-                Radius(geometry.get_radius_sm())
+                Radius::new(geometry.get_radius_sm())
             };
             let card: NodeId = ctx.view(row_card_style);
             let label_node: NodeId = ctx.text(
                 format!("Worker Lane #{idx:02} — Telemetry Stream"),
                 style! {
-                    FontSize(13.0)
-                    TextColor(palette.get_foreground())
+                    FontSize::new(13.0)
+                    TextColor::new(palette.get_foreground())
                 },
             );
             let right_cluster: NodeId = ctx.view(style! {
                 FlexDirection::Row
-                Width(Length::Px(220.0))
-                Height(Length::Px(30.0))
+                Width::new(Length::Px(220.0))
+                Height::new(Length::Px(30.0))
                 AlignItems::Center
                 JustifyContent::End
-                Gap(SPACE_SM)
+                Gap::new(SPACE_SM)
             });
             let badge_box: NodeId = ctx.view(style! {
                 FlexDirection::Row
-                Width(Length::Px(72.0))
-                Height(Length::Px(24.0))
+                Width::new(Length::Px(72.0))
+                Height::new(Length::Px(24.0))
                 AlignItems::Center
                 JustifyContent::Center
-                Background(palette.get_primary())
-                Radius(geometry.get_radius_sm())
+                Background::new(palette.get_primary())
+                Radius::new(geometry.get_radius_sm())
             });
             let badge_txt: NodeId = ctx.text(
                 BENCH_BADGE.to_string(),
                 style! {
-                    FontSize(11.0)
+                    FontSize::new(11.0)
                     FontWeight::Bold
-                    TextColor(palette.get_primary_foreground())
+                    TextColor::new(palette.get_primary_foreground())
                 },
             );
             ctx.append(badge_box, badge_txt);
             let value_node: NodeId = ctx.text(
                 format!("v=0000.{idx:02}"),
                 style! {
-                    FontSize(13.0)
-                    TextColor(palette.get_foreground())
+                    FontSize::new(13.0)
+                    TextColor::new(palette.get_foreground())
                 },
             );
             ctx.append(right_cluster, badge_box);
@@ -551,18 +551,18 @@ pub fn stress_virtual_list_scroll_tail(iterations: usize) -> StressMatrixEntry {
                 let mut row_label: String = String::with_capacity(32);
                 row_label.push_str(BENCH_ROW_LABEL);
                 let row_style: Style = style! {
-                    Width(Length::Percent(100.0))
-                    Height(Length::Px(36.0))
-                    Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+                    Width::new(Length::Percent(100.0))
+                    Height::new(Length::Px(36.0))
+                    Padding::new(Edges::symmetric(SPACE_XS, SPACE_MD))
                     AlignItems::Center
                     JustifyContent::SpaceBetween
                     Border::new(geometry.get_border_width(), palette.get_border())
                 };
                 let text_fifth_style: Style = style! {
-                    Width(Length::Px(220.0))
-                    Height(Length::Px(18.0))
-                    FontSize(13.0)
-                    TextColor(palette.get_foreground())
+                    Width::new(Length::Px(220.0))
+                    Height::new(Length::Px(18.0))
+                    FontSize::new(13.0)
+                    TextColor::new(palette.get_foreground())
                 };
                 let row_node: NodeId = view! {
                     row {
@@ -659,36 +659,36 @@ pub fn stress_window_resize_reflow(iterations: usize) -> StressMatrixEntry {
     app.set_telemetry_enabled(true);
     let shell_node: NodeId = app.mount(|| {
         let column_quaternary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_SM)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_SM)
             Overflow::Hidden
-            Background(palette.get_background())
+            Background::new(palette.get_background())
         };
         let grid_quaternary_style: Style = style! {
-            GridColumns(3)
-            Width(Length::Percent(100.0))
-            Gap(SPACE_SM)
+            GridColumns::new(3)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_SM)
         };
         let column_fifth_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_SM))
-            Gap(SPACE_XS)
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_SM))
+            Gap::new(SPACE_XS)
             Overflow::Hidden
-            Background(palette.get_card())
+            Background::new(palette.get_card())
             Border::new(geometry.get_border_width(), palette.get_border())
-            Radius(geometry.get_radius_md())
+            Radius::new(geometry.get_radius_md())
         };
         let text_tertiary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(13.0)
-            TextColor(palette.get_foreground())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(13.0)
+            TextColor::new(palette.get_foreground())
         };
         let text_quaternary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(11.0)
-            TextColor(palette.get_muted_foreground())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(11.0)
+            TextColor::new(palette.get_muted_foreground())
         };
         view! {
             column {
@@ -797,7 +797,7 @@ pub fn stress_terminal_tui_diff(iterations: usize) -> StressMatrixEntry {
         String::from(STRESS_TUI_HEADER),
         style! {
             FontWeight::Bold
-            TextColor(Color::rgb(96, 165, 250))
+            TextColor::new(Color::rgb(96, 165, 250))
         },
     );
     tree.append_child(container, header);
@@ -805,7 +805,7 @@ pub fn stress_terminal_tui_diff(iterations: usize) -> StressMatrixEntry {
         let row_txt: NodeId = tree.create_text(
             format!("Service #{idx:02}  status=OK  latency=120us  queue=0"),
             style! {
-                TextColor(Color::rgb(226, 232, 240))
+                TextColor::new(Color::rgb(226, 232, 240))
             },
         );
         tree.append_child(container, row_txt);
@@ -813,7 +813,7 @@ pub fn stress_terminal_tui_diff(iterations: usize) -> StressMatrixEntry {
     let counter_node: NodeId = tree.create_text(
         String::from(STRESS_TUI_TICK_ZERO),
         style! {
-            TextColor(Color::rgb(52, 211, 153))
+            TextColor::new(Color::rgb(52, 211, 153))
         },
     );
     tree.append_child(container, counter_node);
@@ -915,79 +915,79 @@ pub fn stress_scroll_240hz_stability(iterations: usize) -> StressMatrixEntry {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Px(1280.0))
-            Height(Length::Px(720.0))
-            Background(palette.get_background())
+            Width::new(Length::Px(1280.0))
+            Height::new(Length::Px(720.0))
+            Background::new(palette.get_background())
         });
         let header: NodeId = ctx.view(style! {
             FlexDirection::Row
-            Width(Length::Percent(100.0))
-            Height(Length::Px(56.0))
-            Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(56.0))
+            Padding::new(Edges::symmetric(SPACE_XS, SPACE_MD))
             AlignItems::Center
             JustifyContent::SpaceBetween
-            Background(palette.get_card())
+            Background::new(palette.get_card())
             Border::new(geometry.get_border_width(), palette.get_border())
         });
         let title_node: NodeId = ctx.text(
             format!("{BENCH_TITLE} — 240Hz/360Hz/480Hz Scroll Stability"),
             style! {
-                FontSize(15.0)
+                FontSize::new(15.0)
                 FontWeight::Bold
-                TextColor(palette.get_foreground())
+                TextColor::new(palette.get_foreground())
             },
         );
         ctx.append(header, title_node);
         ctx.append(root, header);
         let scroller: NodeId = ctx.view(style! {
             FlexDirection::Column
-            Width(Length::Px(1280.0))
-            Height(Length::Px(664.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_SM)
+            Width::new(Length::Px(1280.0))
+            Height::new(Length::Px(664.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_SM)
             Overflow::Scroll
         });
         scroll_id = scroller;
         for idx in 0..80usize {
             let card: NodeId = ctx.view(style! {
                 FlexDirection::Column
-                Width(Length::Px(1248.0))
-                Height(Length::Px(82.0))
-                Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-                Gap(SPACE_XS)
+                Width::new(Length::Px(1248.0))
+                Height::new(Length::Px(82.0))
+                Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
+                Gap::new(SPACE_XS)
                 Overflow::Hidden
-                Background(palette.get_card())
+                Background::new(palette.get_card())
                 Border::new(geometry.get_border_width(), palette.get_border())
-                Radius(geometry.get_radius_md())
+                Radius::new(geometry.get_radius_md())
             });
             let top_row: NodeId = ctx.view(style! {
                 FlexDirection::Row
-                Width(Length::Percent(100.0))
+                Width::new(Length::Percent(100.0))
                 AlignItems::Center
                 JustifyContent::SpaceBetween
             });
             let card_title: NodeId = ctx.text(
                 format!("{STRESS_SCROLL_CARD_TITLE} #{idx:02}"),
                 style! {
-                    FontSize(14.0)
+                    FontSize::new(14.0)
                     FontWeight::SemiBold
-                    TextColor(palette.get_foreground())
+                    TextColor::new(palette.get_foreground())
                 },
             );
             let badge: NodeId = ctx.text(
                 format!("lane={idx:02} | 480Hz"),
                 style! {
-                    FontSize(11.0)
+                    FontSize::new(11.0)
                     FontWeight::Bold
-                    TextColor(palette.get_primary())
+                    TextColor::new(palette.get_primary())
                 },
             );
             let card_desc: NodeId = ctx.text(
                 STRESS_SCROLL_CARD_COPY.to_string(),
                 style! {
-                    Width(Length::Percent(100.0))
-                    FontSize(12.0)
-                    TextColor(palette.get_muted_foreground())
+                    Width::new(Length::Percent(100.0))
+                    FontSize::new(12.0)
+                    TextColor::new(palette.get_muted_foreground())
                 },
             );
             ctx.append(top_row, card_title);
@@ -1104,37 +1104,37 @@ pub fn stress_idle_anim_480hz_stability(iterations: usize) -> StressMatrixEntry 
     let mut pulse_node: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let column_secondary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_MD))
-            Gap(SPACE_SM)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_MD))
+            Gap::new(SPACE_SM)
             Overflow::Hidden
-            Background(palette.get_background())
+            Background::new(palette.get_background())
         };
         let view_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(14.0))
-            Radius(7.0)
-            Background(palette.get_primary())
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(14.0))
+            Radius::new(7.0)
+            Background::new(palette.get_primary())
         };
         let grid_tertiary_style: Style = style! {
-            GridColumns(4)
-            Width(Length::Percent(100.0))
-            Gap(SPACE_SM)
+            GridColumns::new(4)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_SM)
         };
         let column_tertiary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_SM))
-            Gap(SPACE_XS)
+            Width::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_SM))
+            Gap::new(SPACE_XS)
             Overflow::Hidden
-            Background(palette.get_card())
+            Background::new(palette.get_card())
             Border::new(geometry.get_border_width(), palette.get_border())
-            Radius(geometry.get_radius_md())
+            Radius::new(geometry.get_radius_md())
         };
         let text_secondary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(13.0)
-            TextColor(palette.get_foreground())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(13.0)
+            TextColor::new(palette.get_foreground())
         };
         view! {
             column {
@@ -1246,29 +1246,29 @@ pub fn stress_pointer_move_480hz_stability(iterations: usize) -> StressMatrixEnt
     app.set_telemetry_enabled(true);
     let _: NodeId = app.mount(|| {
         let grid_secondary_style: Style = style! {
-            GridColumns(5)
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
-            Padding(Edges::all(SPACE_SM))
-            Gap(SPACE_XS)
+            GridColumns::new(5)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
+            Padding::new(Edges::all(SPACE_SM))
+            Gap::new(SPACE_XS)
             Overflow::Hidden
-            Background(palette.get_background())
+            Background::new(palette.get_background())
         };
         let column_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Px(76.0))
-            Padding(Edges::all(SPACE_XS))
-            Gap(2.0)
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Px(76.0))
+            Padding::new(Edges::all(SPACE_XS))
+            Gap::new(2.0)
             Overflow::Hidden
             CursorIcon::Pointer
-            Background(palette.get_card())
+            Background::new(palette.get_card())
             Border::new(geometry.get_border_width(), palette.get_border())
-            Radius(geometry.get_radius_sm())
+            Radius::new(geometry.get_radius_sm())
         };
         let text_style: Style = style! {
-            Width(Length::Percent(100.0))
-            FontSize(12.0)
-            TextColor(palette.get_foreground())
+            Width::new(Length::Percent(100.0))
+            FontSize::new(12.0)
+            TextColor::new(palette.get_foreground())
         };
         view! {
             grid {
@@ -1367,8 +1367,8 @@ pub fn stress_game2d_240hz_stability(iterations: usize) -> StressMatrixEntry {
     let mount_host: GameEngineHost = host.clone();
     let _: NodeId = app.mount(move || {
         mount_host.mount_viewport(style! {
-            Width(Length::Px(800.0))
-            Height(Length::Px(520.0))
+            Width::new(Length::Px(800.0))
+            Height::new(Length::Px(520.0))
         })
     });
     for _ in 0..8usize {
@@ -1441,8 +1441,8 @@ pub fn stress_game2d_480hz_pacing(iterations: usize) -> StressMatrixEntry {
     let mount_host: GameEngineHost = host.clone();
     let _: NodeId = app.mount(move || {
         mount_host.mount_viewport(style! {
-            Width(Length::Px(800.0))
-            Height(Length::Px(520.0))
+            Width::new(Length::Px(800.0))
+            Height::new(Length::Px(520.0))
         })
     });
     let mut pacing: FramePacingController = FramePacingController::new(480.0, true, None, 1);
@@ -1784,8 +1784,8 @@ pub fn stress_game3d_240hz_stability_gpu(iterations: usize) -> StressMatrixEntry
     let mount_host: GameEngineHost = host.clone();
     let _: NodeId = app.mount(move || {
         mount_host.mount_viewport(style! {
-            Width(Length::Px(800.0))
-            Height(Length::Px(450.0))
+            Width::new(Length::Px(800.0))
+            Height::new(Length::Px(450.0))
         })
     });
     let wid: WindowId = app.get_window_state().get_id();

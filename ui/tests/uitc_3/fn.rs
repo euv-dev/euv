@@ -182,9 +182,9 @@ fn uitc_3_all_34_themes_fresh_mount_radii_and_contrast() {
                 dt_c.set(dt);
                 ds_c.set(ds);
                 let row_secondary_style: Style = style! {
-                    Width(Length::Px(360.0))
-                    Height(Length::Px(SHELL_BOTTOM_NAV_HEIGHT))
-                    Padding(Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5))
+                    Width::new(Length::Px(360.0))
+                    Height::new(Length::Px(SHELL_BOTTOM_NAV_HEIGHT))
+                    Padding::new(Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5))
                 };
                 let bnav_host: NodeId = view! {
                     row {
@@ -481,14 +481,14 @@ fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
             EuvPage::new("Fluid".to_string(), "Full width".to_string(), tokens).mount();
         let capped: NodeId = EuvPage::new("Capped".to_string(), "Opt-in".to_string(), tokens)
             .style(style! {
-                MaxWidth(Length::Px(720.0))
+                MaxWidth::new(Length::Px(720.0))
             })
             .mount();
         f_c.set(fluid);
         c_c.set(capped);
         let column_secondary_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_MD)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_MD)
         };
         let content: NodeId = view! {
             column {
@@ -801,9 +801,9 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
         dt_c.set(dt);
         ds_c.set(ds);
         let row_style: Style = style! {
-            Width(Length::Px(320.0))
-            Height(Length::Px(SHELL_BOTTOM_NAV_HEIGHT))
-            Padding(Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5))
+            Width::new(Length::Px(320.0))
+            Height::new(Length::Px(SHELL_BOTTOM_NAV_HEIGHT))
+            Padding::new(Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5))
         };
         let bn_host: NodeId = view! {
             row {
@@ -812,8 +812,8 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
             }
         };
         let column_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Gap(SPACE_SM)
+            Width::new(Length::Percent(100.0))
+            Gap::new(SPACE_SM)
         };
         view! {
             column {

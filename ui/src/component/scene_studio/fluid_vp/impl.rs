@@ -647,8 +647,8 @@ impl EuvFluidViewport {
         let _: bool = active_status.set_if_changed(init_telemetry);
         let runtime: Rc<RefCell<FluidViewportRuntime>> = Rc::new(RefCell::new(runtime_init));
         let canvas_style: Style = style! {
-            Width(Length::Percent(100.0))
-            Height(Length::Percent(100.0))
+            Width::new(Length::Percent(100.0))
+            Height::new(Length::Percent(100.0))
             CursorIcon::Crosshair
         };
         let rt_paint: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);

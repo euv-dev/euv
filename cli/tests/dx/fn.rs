@@ -376,7 +376,7 @@ fn dx_scaffold_generates_keyless_style_templates_and_euv_toml() {
     assert_eq!(app_report.get_files().len(), 6);
     let main_rs: String = fs::read_to_string(tmp_root.join("my-app/src/main.rs")).unwrap();
     assert!(main_rs.contains("style! {"));
-    assert!(main_rs.contains("Width(Length::Percent(100.0))"));
+    assert!(main_rs.contains("Width::new(Length::Percent(100.0))"));
     assert!(main_rs.contains("style: root_style"));
     assert!(!main_rs.contains("style: {"));
     let app_euv_toml: String = fs::read_to_string(tmp_root.join("my-app/euv.toml")).unwrap();
