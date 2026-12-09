@@ -218,9 +218,9 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
         let hub: DynamicUpdateHub = state_c.get_dynamic_hub().clone();
         let cmd_open: Signal<bool> = state_c.get_cmd_palette_open();
         let column_quaternary_style: Style = style! {
-            Position::Absolute
-            Width::new(Length::Px(0.0))
-            Height::new(Length::Px(0.0))
+            Layout::Position(Absolute)
+            Size::Width(Length::Number(0.0))
+            Size::Height(Length::Number(0.0))
         };
         let cmd_slot: NodeId = view! {
             column {
@@ -275,8 +275,8 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
         vec![global_wasm_slot, cmd_slot]
     };
     let column_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Percent(100.0))
     };
     let root_node: NodeId = view! {
         column {
@@ -348,7 +348,7 @@ pub(crate) fn mount_native_app_shell(
         vec![sidebar_node]
     };
     let nav_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
+        Size::Width(Length::Percent(100.0))
     };
     let nav: NodeId = view! {
         column {
@@ -433,7 +433,7 @@ pub(crate) fn mount_native_app_shell(
     let (mobile_actions, palette_btn_mob): (NodeId, NodeId) =
         mount_topbar_actions(state_shell, scheme_menu_open, tokens, false);
     let brand_route_sig: Signal<String> = state_shell.get_route();
-    let on_brand_home = move |_: &UiEvent| {
+    let on_brand_home = move |_: &Event| {
         let _: bool = brand_route_sig.set_if_changed(ROUTE_OVERVIEW.to_string());
         request_shell_chrome_reveal();
     };
@@ -466,8 +466,8 @@ pub(crate) fn mount_native_app_shell(
         vec![palette_btn_desk, palette_btn_mob],
     );
     let column_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Percent(100.0))
     };
     view! {
         column {
@@ -908,7 +908,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
             .get_palette()
             .get_primary();
         let lbl_str: &'static str = scheme_display_label(scheme);
-        let on_pick = move |_: &UiEvent| {
+        let on_pick = move |_: &Event| {
             let _: bool = scheme_sig.set_if_changed(scheme);
             let _: bool = open_sig.set_if_changed(false);
         };
@@ -923,39 +923,39 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
         let mut txt_id: NodeId = NodeId::default();
         let mut chk_id: NodeId = NodeId::default();
         let row_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(SCHEME_DROPDOWN_ITEM_HEIGHT))
-            Padding::new(Edges::symmetric(0.0, SPACE_SM))
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Background::new(init_bg)
-            Radius::new(item_r)
-            Overflow::Hidden
-            CursorIcon::Pointer
-            StopEventPropagation::new(true)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(SCHEME_DROPDOWN_ITEM_HEIGHT))
+            Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Paint::Background(init_bg)
+            Paint::Radius(item_r)
+            Layout::Overflow(Hidden)
+            Interact::Cursor(Pointer)
+            Interact::StopEvent(true)
         };
         let view_style: Style = style! {
-            Width::new(Length::Px(12.0))
-            Height::new(Length::Px(12.0))
-            FlexShrink::new(0.0)
-            Background::new(init_swatch)
-            Border::new(1.0, palette.get_border())
-            Radius::new(RADIUS_PILL)
+            Size::Width(Length::Number(12.0))
+            Size::Height(Length::Number(12.0))
+            Flex::Shrink(0.0)
+            Paint::Background(init_swatch)
+            Paint::Border(Border::new(1.0, palette.get_border()))
+            Paint::Radius(RADIUS_PILL)
         };
         let text_style: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(13.0)
-            if is_sel { FontWeight::SemiBold } else { FontWeight::Normal }
-            TextColor::new(init_fg)
-            Overflow::Hidden
-            TextOverflow::Ellipsis
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Text::Size(13.0)
+            Text::Weight(if is_sel { FontWeight::SemiBold } else { FontWeight::Normal })
+            Text::Color(init_fg)
+            Layout::Overflow(Hidden)
+            Text::Overflow(Ellipsis)
         };
         let canvas_secondary_style: Style = style! {
-            Width::new(Length::Px(13.0))
-            Height::new(Length::Px(13.0))
-            FlexShrink::new(0.0)
+            Size::Width(Length::Number(13.0))
+            Size::Height(Length::Number(13.0))
+            Flex::Shrink(0.0)
         };
         let row_id: NodeId = view! {
             row {
@@ -979,10 +979,10 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
                 }
             }
         };
-        ctx.on_pointer_enter(row_id, move |_: &UiEvent| {
+        ctx.on_pointer_enter(row_id, move |_: &Event| {
             let _: bool = hovered_idx.set_if_changed(Some(idx));
         });
-        ctx.on_pointer_leave(row_id, move |_: &UiEvent| {
+        ctx.on_pointer_leave(row_id, move |_: &Event| {
             if hovered_idx.get_untracked() == Some(idx) {
                 let _: bool = hovered_idx.set_if_changed(None);
             }
@@ -993,33 +993,33 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
     let mut card: NodeId = NodeId::default();
     let mut scroll_list: NodeId = NodeId::default();
     let portal_style: Style = style! {
-        Display::None
-        Position::Fixed
-        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        Background::new(COLOR_TRANSPARENT)
-        PointerEvents::None
-        StopScrollPropagation::new(true)
-        ZIndex::new(SCHEME_DROPDOWN_Z_INDEX)
+        Layout::Display(None)
+        Layout::Position(Fixed)
+        Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Percent(100.0))
+        Paint::Background(COLOR_TRANSPARENT)
+        Interact::PointerEvents(None)
+        Interact::StopScroll(true)
+        Layout::ZIndex(SCHEME_DROPDOWN_Z_INDEX)
     };
     let column_style: Style = style! {
-        Position::Absolute
-        Inset::new(Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0))
-        Width::new(Length::Px(SCHEME_DROPDOWN_WIDTH))
-        Padding::new(Edges::all(CONTROL_INSET))
-        Background::new(card_s.get_bg())
-        Border::new(geometry.get_border_width(), card_s.get_border())
-        Radius::new(menu_r)
-        geometry.get_shadow_lg()
-        Overflow::Hidden
-        StopEventPropagation::new(true)
+        Layout::Position(Absolute)
+        Space::Inset(Inset::new(Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0)))
+        Size::Width(Length::Number(SCHEME_DROPDOWN_WIDTH))
+        Space::Padding(Edges::all(CONTROL_INSET))
+        Paint::Background(card_s.get_bg())
+        Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
+        Paint::Radius(menu_r)
+        Paint::Shadow(geometry.get_shadow_lg())
+        Layout::Overflow(Hidden)
+        Interact::StopEvent(true)
     };
     let scroll_style: Style = style! {
-        FlexDirection::Column
-        Width::new(Length::Percent(100.0))
-        MaxHeight::new(Length::Px(SCHEME_DROPDOWN_MAX_HEIGHT))
-        Gap::new(CONTROL_INSET)
+        Flex::Direction(Column)
+        Size::Width(Length::Percent(100.0))
+        Size::MaxHeight(Length::Number(SCHEME_DROPDOWN_MAX_HEIGHT))
+        Space::Gap(CONTROL_INSET)
     };
     let portal: NodeId = view! {
         portal {
@@ -1037,19 +1037,19 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
             }
         }
     };
-    ctx.on_click(portal, move |ui_event: &UiEvent| {
+    ctx.on_click(portal, move |ui_event: &Event| {
         if ui_event.get_target() == portal {
             let _: bool = open_sig.set_if_changed(false);
         }
     });
     for key_target in [portal, card].into_iter() {
-        ctx.on_key(key_target, move |interaction_event: &UiEvent| {
+        ctx.on_key(key_target, move |interaction_event: &Event| {
             let is_esc: bool = matches!(
                 interaction_event.get_kind(),
-                UiEventKind::KeyDown(KeyCode::Escape, _)
+                EventKind::KeyDown(KeyCode::Escape, _)
             ) || matches!(
                 interaction_event.get_kind(),
-                UiEventKind::KeyDown(KeyCode::Back, _)
+                EventKind::KeyDown(KeyCode::Back, _)
             );
             if is_esc && open_sig.get_untracked() {
                 let _: bool = open_sig.set_if_changed(false);
@@ -1138,14 +1138,14 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
                     item_count
                         .get_mut_style()
                         .get_mut_layout()
-                        .set_max_height(Length::Px(inner_max_h));
+                        .set_max_height(Length::Number(inner_max_h));
                     tree.mark_dirty(scroll_list, dirty_all);
                 }
                 if let Some(node_entry) = tree.get_node_mut(card) {
                     let lay: &mut LayoutStyle = node_entry.get_mut_style().get_mut_layout();
                     lay.set_left(Some(left))
                         .set_top(Some(top))
-                        .set_width(Length::Px(menu_w));
+                        .set_width(Length::Number(menu_w));
                     tree.mark_dirty(card, dirty_all);
                 }
                 if !is_open {
@@ -1284,16 +1284,16 @@ fn resolve_topbar_icon_btn_style(
         live_p.get_background()
     };
     style! {
-        FlexDirection::Row
-        Width::new(Length::Px(TOPBAR_CONTROL_SIZE))
-        Height::new(Length::Px(TOPBAR_CONTROL_SIZE))
-        FlexShrink::new(0.0)
-        JustifyContent::Center
-        AlignItems::Center
-        Background::new(btn_bg)
-        Border::new(live_g.get_border_width(), surface.get_border())
-        Radius::new(live_g.get_radius_md())
-        CursorIcon::Pointer
+        Flex::Direction(Row)
+        Size::Width(Length::Number(TOPBAR_CONTROL_SIZE))
+        Size::Height(Length::Number(TOPBAR_CONTROL_SIZE))
+        Flex::Shrink(0.0)
+        Flex::JustifyContent(Center)
+        Flex::AlignItems(Center)
+        Paint::Background(btn_bg)
+        Paint::Border(Border::new(live_g.get_border_width(), surface.get_border()))
+        Paint::Radius(live_g.get_radius_md())
+        Interact::Cursor(Pointer)
     }
 }
 
@@ -1342,56 +1342,56 @@ pub(crate) fn mount_topbar_actions(
         let style_val: Style = resolve_topbar_icon_btn_style(tokens, settings_hov, settings_press);
         style_val
     };
-    let on_search_enter = move |_: &UiEvent| {
+    let on_search_enter = move |_: &Event| {
         let _: bool = search_hov.set_if_changed(true);
     };
-    let on_search_leave = move |_: &UiEvent| {
+    let on_search_leave = move |_: &Event| {
         let _: bool = search_hov.set_if_changed(false);
         let _: bool = search_press.set_if_changed(false);
     };
-    let on_search_down = move |_: &UiEvent| {
+    let on_search_down = move |_: &Event| {
         let _: bool = search_press.set_if_changed(true);
     };
-    let on_search_up = move |_: &UiEvent| {
+    let on_search_up = move |_: &Event| {
         let _: bool = search_press.set_if_changed(false);
     };
-    let on_palette_enter = move |_: &UiEvent| {
+    let on_palette_enter = move |_: &Event| {
         let _: bool = palette_hov.set_if_changed(true);
     };
-    let on_palette_leave = move |_: &UiEvent| {
+    let on_palette_leave = move |_: &Event| {
         let _: bool = palette_hov.set_if_changed(false);
         let _: bool = palette_press.set_if_changed(false);
     };
-    let on_palette_down = move |_: &UiEvent| {
+    let on_palette_down = move |_: &Event| {
         let _: bool = palette_press.set_if_changed(true);
     };
-    let on_palette_up = move |_: &UiEvent| {
+    let on_palette_up = move |_: &Event| {
         let _: bool = palette_press.set_if_changed(false);
     };
-    let on_mode_enter = move |_: &UiEvent| {
+    let on_mode_enter = move |_: &Event| {
         let _: bool = mode_hov.set_if_changed(true);
     };
-    let on_mode_leave = move |_: &UiEvent| {
+    let on_mode_leave = move |_: &Event| {
         let _: bool = mode_hov.set_if_changed(false);
         let _: bool = mode_press.set_if_changed(false);
     };
-    let on_mode_down = move |_: &UiEvent| {
+    let on_mode_down = move |_: &Event| {
         let _: bool = mode_press.set_if_changed(true);
     };
-    let on_mode_up = move |_: &UiEvent| {
+    let on_mode_up = move |_: &Event| {
         let _: bool = mode_press.set_if_changed(false);
     };
-    let on_settings_enter = move |_: &UiEvent| {
+    let on_settings_enter = move |_: &Event| {
         let _: bool = settings_hov.set_if_changed(true);
     };
-    let on_settings_leave = move |_: &UiEvent| {
+    let on_settings_leave = move |_: &Event| {
         let _: bool = settings_hov.set_if_changed(false);
         let _: bool = settings_press.set_if_changed(false);
     };
-    let on_settings_down = move |_: &UiEvent| {
+    let on_settings_down = move |_: &Event| {
         let _: bool = settings_press.set_if_changed(true);
     };
-    let on_settings_up = move |_: &UiEvent| {
+    let on_settings_up = move |_: &Event| {
         let _: bool = settings_press.set_if_changed(false);
     };
     let paint_search = move |bounds: Rect, display_list: &mut DisplayList| {
@@ -1419,17 +1419,17 @@ pub(crate) fn mount_topbar_actions(
         let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
         draw_gear_icon(bounds, display_list_primary, live_p.get_foreground());
     };
-    let on_open_cmd = move |_: &UiEvent| {
+    let on_open_cmd = move |_: &Event| {
         let _: bool = scheme_menu_open.set_if_changed(false);
         let _: bool = cmd_open.set_if_changed(true);
     };
-    let on_toggle_scheme = move |_: &UiEvent| {
+    let on_toggle_scheme = move |_: &Event| {
         let _: bool = scheme_menu_open.set(!scheme_menu_open.get_untracked());
     };
-    let on_toggle_mode = move |_: &UiEvent| {
+    let on_toggle_mode = move |_: &Event| {
         st_mode.toggle_theme_mode();
     };
-    let on_open_settings = move |_: &UiEvent| {
+    let on_open_settings = move |_: &Event| {
         let _: bool = scheme_menu_open.set_if_changed(false);
         let _: bool = route_sig.set_if_changed(ROUTE_SETTINGS.to_string());
         request_shell_chrome_reveal();
@@ -1441,12 +1441,12 @@ pub(crate) fn mount_topbar_actions(
     let mut mode_btn: NodeId = NodeId::default();
     let mut mode_icon_canvas: NodeId = NodeId::default();
     let row_style: Style = style! {
-        Gap::new(SPACE_XS)
-        AlignItems::Center
+        Space::Gap(SPACE_XS)
+        Flex::AlignItems(Center)
     };
     let canvas_style: Style = style! {
-        Width::new(Length::Px(TOPBAR_ICON_SIZE))
-        Height::new(Length::Px(TOPBAR_ICON_SIZE))
+        Size::Width(Length::Number(TOPBAR_ICON_SIZE))
+        Size::Height(Length::Number(TOPBAR_ICON_SIZE))
     };
     let mut settings_pair: Option<(NodeId, NodeId)> = None;
     let mut extra_action_nodes: Vec<NodeId> = Vec::new();

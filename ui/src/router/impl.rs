@@ -867,27 +867,27 @@ impl EuvRouterOutlet {
         let mut ctx_local: Context = ctx.clone();
         let toast_node: NodeId = with_context(ctx.clone(), || {
             let portal_style: Style = style! {
-                Display::None
-                Position::Fixed
-                Inset::new(None, Some(0.0), Some(bottom_inset), Some(0.0))
-                Width::new(Length::Percent(100.0))
-                JustifyContent::Center
-                AlignItems::Center
-                PointerEvents::None
-                ZIndex::new(Z_INDEX_EXIT_TOAST)
+                Layout::Display(None)
+                Layout::Position(Fixed)
+                Space::Inset(Inset::new(None, Some(0.0), Some(bottom_inset), Some(0.0)))
+                Size::Width(Length::Percent(100.0))
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
+                Interact::PointerEvents(None)
+                Layout::ZIndex(Z_INDEX_EXIT_TOAST)
             };
             let row_style: Style = style! {
-                Padding::new(Edges::symmetric(10.0, 20.0))
-                Background::new(Color::rgba(17, 24, 39, 236))
-                Border::new(1.0, Color::rgba(255, 255, 255, 36))
-                Radius::new(EXIT_TOAST_RADIUS)
-                Shadow::new(0.0, 8.0, 24.0, 0.0, Color::rgba(0, 0, 0, 84))
+                Space::Padding(Edges::symmetric(10.0, 20.0))
+                Paint::Background(Color::rgba(17, 24, 39, 236))
+                Paint::Border(Border::new(1.0, Color::rgba(255, 255, 255, 36)))
+                Paint::Radius(EXIT_TOAST_RADIUS)
+                Paint::Shadow(Shadow::new(0.0, 8.0, 24.0, 0.0, Color::rgba(0, 0, 0, 84)))
             };
             let text_style: Style = style! {
-                FontSize::new(13.5)
-                FontWeight::Medium
-                TextColor::new(Color::rgb(248, 250, 252))
-                TextAlign::Center
+                Text::Size(13.5)
+                Text::Weight(Medium)
+                Text::Color(Color::rgb(248, 250, 252))
+                Text::Align(Center)
             };
             view! {
                 portal {
@@ -1050,25 +1050,24 @@ impl EuvRouterOutlet {
                     }
                     let width_val: NodeId = tree.create_scroll_view(w_style);
                     let scene_scroll_clamp: SceneHandle = env.scene.clone();
-                    let clamp_handler: UiEventHandler =
-                        Rc::new(RefCell::new(move |_: &UiEvent| {
-                            scene_scroll_clamp.with_write(
-                                |scene_tree: &mut SceneTree| {
-                                    if let Some(cur) = scene_tree.get_node(width_val).map(
-                                        |target_node: &SceneNode| {
+                    let clamp_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+                        scene_scroll_clamp.with_write(
+                            |scene_tree: &mut SceneTree| {
+                                if let Some(cur) =
+                                    scene_tree
+                                        .get_node(width_val)
+                                        .map(|target_node: &SceneNode| {
                                             target_node.get_layout_box().get_scroll_offset()
-                                        },
-                                    ) && cur.get_x().abs() > 0.01
-                                    {
-                                        scene_tree.set_scroll_offset(
-                                            width_val,
-                                            Point::new(0.0, cur.get_y()),
-                                        );
-                                    }
-                                },
-                                (),
-                            );
-                        }));
+                                        })
+                                    && cur.get_x().abs() > 0.01
+                                {
+                                    scene_tree
+                                        .set_scroll_offset(width_val, Point::new(0.0, cur.get_y()));
+                                }
+                            },
+                            (),
+                        );
+                    }));
                     if let Some(wn) = tree.get_node_mut(width_val) {
                         wn.get_mut_handlers().set_on_scroll(Some(clamp_handler));
                     }
@@ -1145,7 +1144,7 @@ impl EuvRouterOutlet {
             .set_flex_shrink(1.0)
             .set_width(Length::Percent(100.0))
             .set_height(Length::Percent(100.0))
-            .set_min_height(Length::Px(0.0))
+            .set_min_height(Length::Number(0.0))
             .set_overflow(Overflow::Hidden);
         let host: NodeId = ctx.view(host_style);
         let router: EuvRouter = self.get_router().clone();
@@ -2698,7 +2697,7 @@ impl EuvLink {
         let to: String = self.get_to().clone();
         let label: String = self.get_label().clone();
         let router: EuvRouter = self.get_router().clone();
-        let on_link_click = move |_: &UiEvent| {
+        let on_link_click = move |_: &Event| {
             router.push(&to);
         };
         EuvButton::new(label, tokens)

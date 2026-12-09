@@ -56,5 +56,5 @@ pub struct EuvFullscreenButton {
     #[set(pub(crate))]
     #[get_mut(skip)]
     #[prop(custom)]
-    pub(crate) on_click: Option<UiEventHandler>,
+    pub(crate) on_click: Option<EventHandler>,
 }

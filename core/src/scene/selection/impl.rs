@@ -120,3 +120,84 @@ impl SelectionState {
         extract_char_range(text, start_char, end_char)
     }
 }
+
+/// Hit-testing helpers for `TouchSelectionOverlayGeometry`.
+impl TouchSelectionOverlayGeometry {
+    /// Hit-tests `pos` against the visible floating Copy / Select All toolbar buttons.
+    ///
+    /// # Arguments
+    ///
+    /// - `Point` - Logical pointer coordinates.
+    /// - `f32` - Extra outer hit padding in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<TouchSelectionToolbarAction>` - Matched toolbar action when hit and visible.
+    #[must_use]
+    pub fn hit_test_toolbar(
+        &self,
+        pos: Point,
+        padding: f32,
+    ) -> Option<TouchSelectionToolbarAction> {
+        if !self.get_toolbar_visible() {
+            return None;
+        }
+        let pad: f32 = padding.max(0.0);
+        let copy_r: Rect = self.get_copy_rect();
+        if pos.get_x() >= copy_r.get_x() - pad
+            && pos.get_x() <= copy_r.right()
+            && pos.get_y() >= copy_r.get_y() - pad
+            && pos.get_y() <= copy_r.bottom() + pad
+        {
+            return Some(TouchSelectionToolbarAction::Copy);
+        }
+        let all_r: Rect = self.get_select_all_rect();
+        if pos.get_x() >= all_r.get_x()
+            && pos.get_x() <= all_r.right() + pad
+            && pos.get_y() >= all_r.get_y() - pad
+            && pos.get_y() <= all_r.bottom() + pad
+        {
+            return Some(TouchSelectionToolbarAction::SelectAll);
+        }
+        None
+    }
+
+    /// Hit-tests `pos` against the start and end teardrop handles using a generous `>= 36x36px` touch radius.
+    ///
+    /// # Arguments
+    ///
+    /// - `Point` - Logical pointer coordinates.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<TouchSelectionHandleKind>` - Closest handle within hit radius, if any.
+    #[must_use]
+    pub fn hit_test_handle(&self, pos: Point) -> Option<TouchSelectionHandleKind> {
+        let start_center: Point = self.get_start_handle_center();
+        let end_center: Point = self.get_end_handle_center();
+        let d_start_bulb: f32 =
+            (pos.get_x() - start_center.get_x()).hypot(pos.get_y() - start_center.get_y());
+        let d_start_tip: f32 =
+            (pos.get_x() - self.get_start_x()).hypot(pos.get_y() - self.get_start_bottom_y());
+        let d_start: f32 = d_start_bulb.min(d_start_tip);
+        let d_end_bulb: f32 =
+            (pos.get_x() - end_center.get_x()).hypot(pos.get_y() - end_center.get_y());
+        let d_end_tip: f32 =
+            (pos.get_x() - self.get_end_x()).hypot(pos.get_y() - self.get_end_bottom_y());
+        let d_end: f32 = d_end_bulb.min(d_end_tip);
+        let hit_r: f32 = TOUCH_SELECTION_HANDLE_HIT_RADIUS_DP;
+        if d_start <= hit_r && d_end <= hit_r {
+            if d_start <= d_end {
+                Some(TouchSelectionHandleKind::Start)
+            } else {
+                Some(TouchSelectionHandleKind::End)
+            }
+        } else if d_start <= hit_r {
+            Some(TouchSelectionHandleKind::Start)
+        } else if d_end <= hit_r {
+            Some(TouchSelectionHandleKind::End)
+        } else {
+            None
+        }
+    }
+}

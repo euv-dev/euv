@@ -37,7 +37,7 @@ pub const GPU_LAYOUT_FLAG_IS_SCROLL: u32 = 1 << 28;
 /// Encoded sizing mode tag for `Length::Auto` inside `GpuLayoutNodeInput::flags_kind`.
 pub const GPU_SIZE_MODE_AUTO: u32 = 0;
 
-/// Encoded sizing mode tag for definite pixel `Length::Px` inside `GpuLayoutNodeInput::flags_kind`.
+/// Encoded sizing mode tag for definite pixel `Length::Number` inside `GpuLayoutNodeInput::flags_kind`.
 pub const GPU_SIZE_MODE_PX: u32 = 1;
 
 /// Encoded sizing mode tag for parent-relative `Length::Percent` inside `GpuLayoutNodeInput::flags_kind`.

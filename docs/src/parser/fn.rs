@@ -56,11 +56,11 @@ fn parse_markdown_page_with_frontmatter(
     let parser: Parser<'_> = Parser::new_ext(body, Options::all());
     for event in parser {
         match event {
-            Event::Start(Tag::Heading { level, id, .. }) => {
+            pulldown_cmark::Event::Start(Tag::Heading { level, id, .. }) => {
                 active_heading = Some((heading_level_num(level), id));
                 buffer.clear();
             }
-            Event::End(TagEnd::Heading(_)) => {
+            pulldown_cmark::Event::End(TagEnd::Heading(_)) => {
                 if let Some((level, custom_id)) = active_heading.take() {
                     let text: String = buffer.trim().to_string();
                     if !text.is_empty() {
@@ -81,18 +81,18 @@ fn parse_markdown_page_with_frontmatter(
                 }
                 buffer.clear();
             }
-            Event::Start(Tag::BlockQuote(_)) => {
+            pulldown_cmark::Event::Start(Tag::BlockQuote(_)) => {
                 blockquote_depth += 1;
             }
-            Event::End(TagEnd::BlockQuote(_)) => {
+            pulldown_cmark::Event::End(TagEnd::BlockQuote(_)) => {
                 blockquote_depth = blockquote_depth.saturating_sub(1);
             }
-            Event::Start(Tag::Table(_)) => {
+            pulldown_cmark::Event::Start(Tag::Table(_)) => {
                 in_table = true;
                 table_headers.clear();
                 table_rows.clear();
             }
-            Event::End(TagEnd::Table) => {
+            pulldown_cmark::Event::End(TagEnd::Table) => {
                 if in_table {
                     in_table = false;
                     let headers: Vec<String> = take(&mut table_headers);
@@ -102,40 +102,40 @@ fn parse_markdown_page_with_frontmatter(
                     }
                 }
             }
-            Event::Start(Tag::TableHead) => {
+            pulldown_cmark::Event::Start(Tag::TableHead) => {
                 in_table_head = true;
                 current_row.clear();
             }
-            Event::End(TagEnd::TableHead) => {
+            pulldown_cmark::Event::End(TagEnd::TableHead) => {
                 in_table_head = false;
                 table_headers = take(&mut current_row);
             }
-            Event::Start(Tag::TableRow) => {
+            pulldown_cmark::Event::Start(Tag::TableRow) => {
                 current_row.clear();
             }
-            Event::End(TagEnd::TableRow) => {
+            pulldown_cmark::Event::End(TagEnd::TableRow) => {
                 if !in_table_head {
                     table_rows.push(take(&mut current_row));
                 }
             }
-            Event::Start(Tag::TableCell) => {
+            pulldown_cmark::Event::Start(Tag::TableCell) => {
                 in_table_cell = true;
                 buffer.clear();
             }
-            Event::End(TagEnd::TableCell) => {
+            pulldown_cmark::Event::End(TagEnd::TableCell) => {
                 if in_table_cell {
                     in_table_cell = false;
                     current_row.push(buffer.trim().to_string());
                 }
                 buffer.clear();
             }
-            Event::Start(Tag::Paragraph) => {
+            pulldown_cmark::Event::Start(Tag::Paragraph) => {
                 if list_stack.is_empty() {
                     in_paragraph = true;
                     buffer.clear();
                 }
             }
-            Event::End(TagEnd::Paragraph) => {
+            pulldown_cmark::Event::End(TagEnd::Paragraph) => {
                 if in_paragraph {
                     in_paragraph = false;
                     let text: String = buffer.trim().to_string();
@@ -153,7 +153,7 @@ fn parse_markdown_page_with_frontmatter(
                     top.push(' ');
                 }
             }
-            Event::Start(Tag::Item) => {
+            pulldown_cmark::Event::Start(Tag::Item) => {
                 if let Some(parent_text) = list_stack.last_mut() {
                     let trimmed: String = parent_text.trim().to_string();
                     if !trimmed.is_empty() {
@@ -163,7 +163,7 @@ fn parse_markdown_page_with_frontmatter(
                 }
                 list_stack.push(String::new());
             }
-            Event::End(TagEnd::Item) => {
+            pulldown_cmark::Event::End(TagEnd::Item) => {
                 if let Some(item_buf) = list_stack.pop() {
                     let text: String = item_buf.trim().to_string();
                     if !text.is_empty() {
@@ -171,7 +171,7 @@ fn parse_markdown_page_with_frontmatter(
                     }
                 }
             }
-            Event::Start(Tag::CodeBlock(kind)) => {
+            pulldown_cmark::Event::Start(Tag::CodeBlock(kind)) => {
                 let lang: String = match kind {
                     CodeBlockKind::Fenced(tag) => {
                         let trimmed: &str = tag.split_whitespace().next().unwrap_or("");
@@ -186,18 +186,18 @@ fn parse_markdown_page_with_frontmatter(
                 active_code_lang = Some(lang);
                 buffer.clear();
             }
-            Event::End(TagEnd::CodeBlock) => {
+            pulldown_cmark::Event::End(TagEnd::CodeBlock) => {
                 if let Some(language) = active_code_lang.take() {
                     let code: String = buffer.trim_end().to_string();
                     blocks.push(DocBlock::Code { language, code });
                 }
                 buffer.clear();
             }
-            Event::Start(Tag::Image { dest_url, .. }) => {
+            pulldown_cmark::Event::Start(Tag::Image { dest_url, .. }) => {
                 active_image_src = Some(dest_url.into_string());
                 image_alt_buf.clear();
             }
-            Event::End(TagEnd::Image) => {
+            pulldown_cmark::Event::End(TagEnd::Image) => {
                 if let Some(src) = active_image_src.take() {
                     let alt: String = image_alt_buf.trim().to_string();
                     image_alt_buf.clear();
@@ -206,7 +206,7 @@ fn parse_markdown_page_with_frontmatter(
                     }
                 }
             }
-            Event::TaskListMarker(checked) => {
+            pulldown_cmark::Event::TaskListMarker(checked) => {
                 let marker: &str = if checked { "[x] " } else { "[ ] " };
                 if let Some(top) = list_stack.last_mut() {
                     top.push_str(marker);
@@ -214,10 +214,10 @@ fn parse_markdown_page_with_frontmatter(
                     buffer.push_str(marker);
                 }
             }
-            Event::Rule => {
+            pulldown_cmark::Event::Rule => {
                 blocks.push(DocBlock::HorizontalRule);
             }
-            Event::Text(text) | Event::Code(text) => {
+            pulldown_cmark::Event::Text(text) | pulldown_cmark::Event::Code(text) => {
                 if active_image_src.is_some() {
                     image_alt_buf.push_str(&text);
                 } else if !list_stack.is_empty()
@@ -232,7 +232,7 @@ fn parse_markdown_page_with_frontmatter(
                     buffer.push_str(&text);
                 }
             }
-            Event::SoftBreak | Event::HardBreak => {
+            pulldown_cmark::Event::SoftBreak | pulldown_cmark::Event::HardBreak => {
                 let sep: char = if active_code_lang.is_some() {
                     '\n'
                 } else {

@@ -57,10 +57,10 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
             tokens: tokens
         }
     };
-    let on_reset_handle = move |_: &UiEvent| {
+    let on_reset_handle = move |_: &Event| {
         let _: bool = username.set_if_changed(DEFAULT_USERNAME.to_string());
     };
-    let on_fix_email = move |_: &UiEvent| {
+    let on_fix_email = move |_: &Event| {
         let _: bool = email_val.set_if_changed(FORMS_EMAIL_PLACEHOLDER.to_string());
     };
     let email_error_sig: Signal<Option<String>> = {
@@ -100,16 +100,16 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
         )
     };
     let column_fifth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let euv_textarea_style: Style = style! {
-        Height::new(Length::Px(72.0))
+        Size::Height(Length::Number(72.0))
     };
     let text_fifth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Color(palette.get_muted_foreground())
     };
     let card_node: NodeId = view! {
         EuvCard {
@@ -221,13 +221,13 @@ pub(crate) fn mount_forms_toggles_card(state: &ShowcaseState, tokens: ThemeToken
         )
     };
     let column_quaternary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let text_quaternary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -324,13 +324,13 @@ pub(crate) fn mount_forms_selectors_card(state: &ShowcaseState, tokens: ThemeTok
         )
     };
     let column_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let text_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -399,13 +399,13 @@ pub(crate) fn mount_forms_structured_card(state: &ShowcaseState, tokens: ThemeTo
         )
     };
     let column_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let text_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -474,13 +474,13 @@ pub(crate) fn mount_forms_pickers_card(state: &ShowcaseState, tokens: ThemeToken
         )
     };
     let column_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let text_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {

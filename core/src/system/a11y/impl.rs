@@ -264,7 +264,7 @@ impl A11yTree {
                             A11yRole::Window
                         } else if node
                             .get_handlers()
-                            .handler_for(&UiEventKind::Click(Point::default()))
+                            .handler_for(&EventKind::Click(Point::default()))
                             .is_some()
                         {
                             A11yRole::Button

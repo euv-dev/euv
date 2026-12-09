@@ -407,7 +407,7 @@ pub struct EuvMermaid {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides controlling maximum inline viewport height and container styling (defaults to `max_height: Length::Px(420.0)`).
+    /// Optional style overrides controlling maximum inline viewport height and container styling (defaults to `max_height: Length::Number(420.0)`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,

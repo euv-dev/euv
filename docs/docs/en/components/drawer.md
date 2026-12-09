@@ -14,15 +14,15 @@ cargo add euv euv-ui
 ## Declarative Macro Usage
 
 ```rust
-let on_close = move |_: &UiEvent| {
+let on_close = move |_: &Event| {
     let _: bool = drawer_open.set_if_changed(false);
 };
 let column_style: Style = style! {
-    Width::new(Length::Percent(100.0))
-    Gap::new(SPACE_MD)
+    Size::Width(Length::Percent(100.0))
+    Space::Gap(SPACE_MD)
 };
 let text_style: Style = style! {
-    Width::new(Length::Percent(100.0))
+    Size::Width(Length::Percent(100.0))
 };
 let drawer_body: NodeId = view! {
     column {

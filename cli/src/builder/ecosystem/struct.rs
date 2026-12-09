@@ -56,6 +56,10 @@ pub struct HarmonyBuildConfig {
     /// When `true` and a `.hap` is assembled, installs it via `hdc install -r`.
     #[get(type(copy))]
     pub(crate) install_hap: bool,
+    /// Enables HarmonyOS `allowBackup` metadata in generated app and module manifests so user preferences survive reinstall.
+    #[get(type(copy))]
+    #[serde(default = "harmony_default_retain_data")]
+    pub(crate) retain_data_on_uninstall: bool,
 }
 
 /// Report emitted after generating or compiling a HarmonyOS / OpenHarmony project.

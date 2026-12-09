@@ -147,7 +147,7 @@ pub struct EuvFileUpload {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_pick: Option<UiEventHandler>,
+    pub(crate) on_pick: Option<EventHandler>,
     /// Optional callback triggered with the item `id` when Retry is activated.
     #[new(skip)]
     #[debug(skip)]

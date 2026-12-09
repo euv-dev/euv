@@ -80,6 +80,10 @@ pub struct AndroidBuildConfig {
     pub(crate) build_tools: Option<String>,
     /// Optional Android emulator AVD name booted when `--install` finds no online device.
     pub(crate) avd_name: Option<String>,
+    /// Preserves persistent user preferences across Android uninstall and reinstall via `hasFragileUserData` and Auto Backup rules.
+    #[get(type(copy))]
+    #[serde(default = "android_default_retain_data")]
+    pub(crate) retain_data_on_uninstall: bool,
 }
 
 /// Machine-readable report produced after generating or building an Android / Wear OS APK.

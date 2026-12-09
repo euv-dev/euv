@@ -169,7 +169,7 @@ pub fn evaluate_subtree_gpu_eligibility(
 fn resolve_gpu_length(length: Length, parent_extent: f32, viewport_extent: f32) -> f32 {
     match length {
         Length::Auto | Length::FitContent => -1.0,
-        Length::Px(px_val) => px_val.max(0.0),
+        Length::Number(px_val) => px_val.max(0.0),
         Length::Percent(pct_val) => (parent_extent * pct_val * 0.01).max(0.0),
         Length::Fraction(frac_val) => (parent_extent * frac_val).max(0.0),
         Length::ViewportWidth(vw_val) | Length::ViewportHeight(vw_val) => {

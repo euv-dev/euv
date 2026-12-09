@@ -231,8 +231,8 @@ fn qa_round1_static_idle_with_fps_hud_enters_true_zero_render_sleep() {
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(640.0))
-                .height(Length::Px(400.0)),
+                .width(Length::Number(640.0))
+                .height(Length::Number(400.0)),
         );
         let is_idle_sig: Signal<bool> = ctx.get_is_idle();
         let fps_sig: Signal<f32> = ctx.get_present_fps();

@@ -346,6 +346,15 @@ pub(crate) const WEB_METHOD_ADD_EVENT_LISTENER: &str = "addEventListener";
 /// Browser `window.localStorage` property name.
 pub(crate) const WEB_PROP_LOCAL_STORAGE: &str = "localStorage";
 
+/// Browser `window.navigator` property name.
+pub(crate) const WEB_PROP_NAVIGATOR: &str = "navigator";
+
+/// Browser `navigator.storage` property name.
+pub(crate) const WEB_PROP_STORAGE: &str = "storage";
+
+/// Browser `StorageManager.persist` method name.
+pub(crate) const WEB_METHOD_PERSIST: &str = "persist";
+
 /// Browser `Storage.getItem` method name.
 pub(crate) const WEB_METHOD_GET_ITEM: &str = "getItem";
 

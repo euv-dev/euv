@@ -294,3 +294,106 @@ pub(crate) fn word_bounds_at_char(text: &str, char_idx: usize) -> (usize, usize)
     }
     (start, end)
 }
+
+/// Resolves a crisp opaque handle accent color from a translucent selection highlight tint.
+///
+/// # Arguments
+///
+/// - `Color` - Effective selection highlight color.
+///
+/// # Returns
+///
+/// - `Color` - Opaque accent color for caret stems and teardrop handles.
+#[must_use]
+pub(crate) fn selection_accent_from_highlight(highlight: Color) -> Color {
+    let [r, g, b, a]: [u8; 4] = highlight.to_rgba_bytes();
+    if a == 0 {
+        TOUCH_SELECTION_ACCENT_FALLBACK
+    } else {
+        Color::rgba(r, g, b, 255)
+    }
+}
+
+/// Builds complete handle and floating Copy / Select All toolbar geometry from first and last selection highlight rectangles.
+///
+/// # Arguments
+///
+/// - `Rect` - First (leading) logical highlight rectangle of the selection.
+/// - `Rect` - Last (trailing) logical highlight rectangle of the selection.
+/// - `Color` - Solid accent color for stems and teardrop handles.
+/// - `Size` - Active logical viewport size for clamping and auto-flip positioning.
+/// - `bool` - Whether the floating action toolbar should be visible.
+///
+/// # Returns
+///
+/// - `TouchSelectionOverlayGeometry` - Resolved logical overlay geometry.
+#[must_use]
+pub(crate) fn build_touch_selection_overlay_geometry(
+    first_rect: Rect,
+    last_rect: Rect,
+    accent_color: Color,
+    viewport: Size,
+    toolbar_visible: bool,
+) -> TouchSelectionOverlayGeometry {
+    let start_x: f32 = first_rect.get_x();
+    let start_top_y: f32 = first_rect.get_y();
+    let start_bottom_y: f32 = first_rect.bottom();
+    let end_x: f32 = last_rect.right();
+    let end_top_y: f32 = last_rect.get_y();
+    let end_bottom_y: f32 = last_rect.bottom();
+    let start_handle_center: Point = Point::new(
+        start_x - TOUCH_SELECTION_HANDLE_SPREAD_X_DP,
+        start_bottom_y + TOUCH_SELECTION_HANDLE_DROP_OFFSET_DP,
+    );
+    let end_handle_center: Point = Point::new(
+        end_x + TOUCH_SELECTION_HANDLE_SPREAD_X_DP,
+        end_bottom_y + TOUCH_SELECTION_HANDLE_DROP_OFFSET_DP,
+    );
+    let tb_w: f32 =
+        TOUCH_SELECTION_TOOLBAR_COPY_WIDTH_DP + TOUCH_SELECTION_TOOLBAR_SELECT_ALL_WIDTH_DP;
+    let tb_h: f32 = TOUCH_SELECTION_TOOLBAR_HEIGHT_DP;
+    let margin: f32 = TOUCH_SELECTION_TOOLBAR_MARGIN_DP;
+    let vp_w: f32 = viewport.get_width().max(tb_w + margin * 2.0);
+    let vp_h: f32 = viewport.get_height().max(tb_h + margin * 2.0);
+    let anchor_mid_x: f32 = if (end_top_y - start_top_y).abs() <= 4.0 {
+        (start_x + end_x) * 0.5
+    } else {
+        (first_rect.get_x() + first_rect.right()) * 0.5
+    };
+    let max_tb_x: f32 = (vp_w - tb_w - margin).max(margin);
+    let tb_x: f32 = (anchor_mid_x - tb_w * 0.5).clamp(margin, max_tb_x);
+    let above_y: f32 = start_top_y - TOUCH_SELECTION_TOOLBAR_GAP_DP - tb_h;
+    let max_tb_y: f32 = (vp_h - tb_h - margin).max(margin);
+    let tb_y: f32 = if above_y >= margin {
+        above_y.clamp(margin, max_tb_y)
+    } else {
+        let below_y: f32 = end_bottom_y
+            + TOUCH_SELECTION_HANDLE_DROP_OFFSET_DP
+            + TOUCH_SELECTION_HANDLE_RADIUS_DP
+            + TOUCH_SELECTION_TOOLBAR_GAP_DP;
+        below_y.clamp(margin, max_tb_y)
+    };
+    let toolbar_rect: Rect = Rect::new(tb_x, tb_y, tb_w, tb_h);
+    let copy_rect: Rect = Rect::new(tb_x, tb_y, TOUCH_SELECTION_TOOLBAR_COPY_WIDTH_DP, tb_h);
+    let select_all_rect: Rect = Rect::new(
+        tb_x + TOUCH_SELECTION_TOOLBAR_COPY_WIDTH_DP,
+        tb_y,
+        TOUCH_SELECTION_TOOLBAR_SELECT_ALL_WIDTH_DP,
+        tb_h,
+    );
+    TouchSelectionOverlayGeometry {
+        start_x,
+        start_top_y,
+        start_bottom_y,
+        start_handle_center,
+        end_x,
+        end_top_y,
+        end_bottom_y,
+        end_handle_center,
+        accent_color,
+        toolbar_rect,
+        copy_rect,
+        select_all_rect,
+        toolbar_visible,
+    }
+}

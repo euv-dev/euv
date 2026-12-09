@@ -42,7 +42,7 @@ pub struct EuvProgress {
     /// Progress fraction clamped to `[0.0, 1.0]`.
     #[get(type(copy))]
     pub(crate) value: f32,
-    /// Optional style overrides merged onto the progress track (`style: { height: Length::Px(12.0) }`).
+    /// Optional style overrides merged onto the progress track (`style: { height: Length::Number(12.0) }`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,

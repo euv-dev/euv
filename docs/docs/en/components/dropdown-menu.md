@@ -27,5 +27,5 @@ view! {
 
 ## Layout Guarantees
 
-- **Unified Control Spec**: Trigger uses `Height::new(Length::Px(g.get_control_md()))`, `Padding::new(Edges::symmetric(0.0, SPACE_MD))`, `Background::new(p.get_background())`, `Radius::new(g.get_radius_md())`, and crisp vector chevron parity with `EuvSelect`, `EuvCombobox`, `EuvNativeSelect`, and `EuvDatePicker`.
-- **1:1 Popup Width Parity**: Both the trigger bar and the dropdown menu span `Width::new(Length::Percent(100.0))` inside their shared container so the list width always matches the trigger width exactly.
+- **Unified Control Spec**: Trigger uses `Size::Height(Length::Number(g.get_control_md()))`, `Space::Padding(Edges::symmetric(0.0, SPACE_MD))`, `Paint::Background(p.get_background())`, `Paint::Radius(g.get_radius_md())`, and crisp vector chevron parity with `EuvSelect`, `EuvCombobox`, `EuvNativeSelect`, and `EuvDatePicker`.
+- **1:1 Popup Width Parity**: Both the trigger bar and the dropdown menu span `Size::Width(Length::Percent(100.0))` inside their shared container so the list width always matches the trigger width exactly.

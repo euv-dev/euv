@@ -99,7 +99,7 @@ impl EuvSidebarNav {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
-            .set_height(Length::Px(row_h))
+            .set_height(Length::Number(row_h))
             .set_align_items(AlignItems::Center)
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM)
@@ -112,8 +112,8 @@ impl EuvSidebarNav {
         let mut base_ind_st: Style = Style::default();
         base_ind_st
             .get_mut_layout()
-            .set_width(Length::Px(3.5))
-            .set_height(Length::Px(18.0))
+            .set_width(Length::Number(3.5))
+            .set_height(Length::Number(18.0))
             .set_flex_shrink(0.0);
         base_ind_st
             .get_mut_paint()
@@ -123,7 +123,7 @@ impl EuvSidebarNav {
             .get_mut_layout()
             .set_flex_grow(1.0)
             .set_flex_shrink(1.0)
-            .set_min_width(Length::Px(0.0))
+            .set_min_width(Length::Number(0.0))
             .set_overflow(Overflow::Hidden);
         base_lbl_st
             .get_mut_text()
@@ -168,20 +168,17 @@ impl EuvSidebarNav {
                     row_st.get_mut_paint().set_background(Some(row_bg));
                     let row_node: NodeId = tree.create_view(row_st);
                     let click_path: String = item.get_path().clone();
-                    let click_handler: UiEventHandler =
-                        Rc::new(RefCell::new(move |_: &UiEvent| {
-                            let _: bool = active_route.set_if_changed(click_path.clone());
-                        }));
-                    let enter_handler: UiEventHandler =
-                        Rc::new(RefCell::new(move |_: &UiEvent| {
-                            let _: bool = hovered_idx.set_if_changed(Some(idx));
-                        }));
-                    let leave_handler: UiEventHandler =
-                        Rc::new(RefCell::new(move |_: &UiEvent| {
-                            if hovered_idx.get_untracked() == Some(idx) {
-                                let _: bool = hovered_idx.set_if_changed(None);
-                            }
-                        }));
+                    let click_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+                        let _: bool = active_route.set_if_changed(click_path.clone());
+                    }));
+                    let enter_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+                        let _: bool = hovered_idx.set_if_changed(Some(idx));
+                    }));
+                    let leave_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+                        if hovered_idx.get_untracked() == Some(idx) {
+                            let _: bool = hovered_idx.set_if_changed(None);
+                        }
+                    }));
                     if let Some(node) = tree.get_node_mut(row_node) {
                         node.get_mut_handlers()
                             .set_on_click(Some(click_handler))
@@ -383,38 +380,38 @@ impl EuvTabs {
         };
         let tab_font_size: f32 = if labels.len() >= 6 { 11.5 } else { 13.0 };
         let bar_st: Style = style! {
-            FlexDirection::Row
-            FlexWrap::NoWrap
-            Width::new(Length::Percent(100.0))
-            Gap::new(CONTROL_INSET)
-            Padding::new(Edges::all(CONTROL_INSET))
-            Overflow::Hidden
-            Background::new(init_p.get_muted())
-            Radius::new(track_radius)
+            Flex::Direction(Row)
+            Flex::Wrap(NoWrap)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(CONTROL_INSET)
+            Space::Padding(Edges::all(CONTROL_INSET))
+            Layout::Overflow(Hidden)
+            Paint::Background(init_p.get_muted())
+            Paint::Radius(track_radius)
         };
         let base_tab_st: Style = style! {
-            FlexDirection::Row
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            FlexBasis::new(Length::Px(0.0))
-            MinWidth::new(Length::Px(0.0))
-            Height::new(Length::Px(init_g.get_control_sm()))
-            JustifyContent::Center
-            AlignItems::Center
-            Padding::new(Edges::symmetric(0.0, tab_pad_x))
-            Overflow::Hidden
-            Radius::new(tab_radius)
-            CursorIcon::Pointer
+            Flex::Direction(Row)
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Flex::Basis(Length::Number(0.0))
+            Size::MinWidth(Length::Number(0.0))
+            Size::Height(Length::Number(init_g.get_control_sm()))
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Space::Padding(Edges::symmetric(0.0, tab_pad_x))
+            Layout::Overflow(Hidden)
+            Paint::Radius(tab_radius)
+            Interact::Cursor(Pointer)
         };
         let base_lbl_st: Style = style! {
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            MaxWidth::new(Length::Percent(100.0))
-            FontSize::new(tab_font_size)
-            FontWeight::Medium
-            TextAlign::Center
-            TextOverflow::Ellipsis
-            Overflow::Hidden
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Size::MaxWidth(Length::Percent(100.0))
+            Text::Size(tab_font_size)
+            Text::Weight(Medium)
+            Text::Align(Center)
+            Text::Overflow(Ellipsis)
+            Layout::Overflow(Hidden)
         };
         let scene: SceneHandle = ctx.get_scene().clone();
         let (bar_node, bound_tabs): (NodeId, Vec<(NodeId, NodeId)>) = scene.with_write(
@@ -443,20 +440,17 @@ impl EuvTabs {
                         .set_border(Border::new(border_width, border_col))
                         .set_shadow(shadow_opt);
                     let tab_id: NodeId = tree.create_view(tab_st);
-                    let click_handler: UiEventHandler =
-                        Rc::new(RefCell::new(move |_: &UiEvent| {
-                            let _: bool = active.set_if_changed(idx);
-                        }));
-                    let enter_handler: UiEventHandler =
-                        Rc::new(RefCell::new(move |_: &UiEvent| {
-                            let _: bool = hovered_tab.set_if_changed(Some(idx));
-                        }));
-                    let leave_handler: UiEventHandler =
-                        Rc::new(RefCell::new(move |_: &UiEvent| {
-                            if hovered_tab.get_untracked() == Some(idx) {
-                                let _: bool = hovered_tab.set_if_changed(None);
-                            }
-                        }));
+                    let click_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+                        let _: bool = active.set_if_changed(idx);
+                    }));
+                    let enter_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+                        let _: bool = hovered_tab.set_if_changed(Some(idx));
+                    }));
+                    let leave_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+                        if hovered_tab.get_untracked() == Some(idx) {
+                            let _: bool = hovered_tab.set_if_changed(None);
+                        }
+                    }));
                     if let Some(node) = tree.get_node_mut(tab_id) {
                         node.get_mut_handlers()
                             .set_on_click(Some(click_handler))
@@ -663,21 +657,21 @@ impl EuvBottomNav {
         let initial_spacer_pct: f32 = (initial_spacer_idx as f32) * slot_pct;
         let mut pill_node: NodeId = NodeId::default();
         let row_quaternary_style: Style = style! {
-            initial_display
-            Position::Absolute
-            Inset::new(Some(0.0), None, None, Some(0.0))
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(init_slot_edges)
-            ZIndex::new(0)
-            PointerEvents::None
+            Layout::Display(initial_display)
+            Layout::Position(Absolute)
+            Space::Inset(Inset::new(Some(0.0), None, None, Some(0.0)))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(init_slot_edges)
+            Layout::ZIndex(0)
+            Interact::PointerEvents(None)
         };
         let view_tertiary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Radius::new(pill_radius)
-            Background::new(init_primary.get_bg())
-            Overflow::Hidden
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Paint::Radius(pill_radius)
+            Paint::Background(init_primary.get_bg())
+            Layout::Overflow(Hidden)
         };
         let indicator_node: NodeId = view! {
             row {
@@ -691,30 +685,30 @@ impl EuvBottomNav {
         let mut indicator_spacer: NodeId = NodeId::default();
         let mut indicator_slot_anchor: NodeId = NodeId::default();
         let row_tertiary_style: Style = style! {
-            initial_display
-            if init_vertical { FlexDirection::Column } else { FlexDirection::Row }
-            Position::Absolute
-            Inset::new(Some(0.0), None, None, Some(0.0))
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            JustifyContent::Start
-            AlignItems::Center
-            Gap::new(0.0)
-            ZIndex::new(-1)
-            PointerEvents::None
+            Layout::Display(initial_display)
+            Flex::Direction(if init_vertical { FlexDirection::Column } else { FlexDirection::Row })
+            Layout::Position(Absolute)
+            Space::Inset(Inset::new(Some(0.0), None, None, Some(0.0)))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Flex::JustifyContent(Start)
+            Flex::AlignItems(Center)
+            Space::Gap(0.0)
+            Layout::ZIndex(-1)
+            Interact::PointerEvents(None)
         };
         let view_style: Style = style! {
-            initial_spacer_display
-            Width::new(if init_vertical { Length::Px(1.0) } else { Length::Percent(initial_spacer_pct) })
-            Height::new(if init_vertical { Length::Percent(initial_spacer_pct) } else { Length::Px(1.0) })
-            FlexShrink::new(0.0)
-            PointerEvents::None
+            Layout::Display(initial_spacer_display)
+            Size::Width(if init_vertical { Length::Number(1.0) } else { Length::Percent(initial_spacer_pct) })
+            Size::Height(if init_vertical { Length::Percent(initial_spacer_pct) } else { Length::Number(1.0) })
+            Flex::Shrink(0.0)
+            Interact::PointerEvents(None)
         };
         let view_secondary_style: Style = style! {
-            Width::new(if init_vertical { Length::Percent(100.0) } else { Length::Percent(slot_pct) })
-            Height::new(if init_vertical { Length::Percent(slot_pct) } else { Length::Percent(100.0) })
-            FlexShrink::new(0.0)
-            PointerEvents::None
+            Size::Width(if init_vertical { Length::Percent(100.0) } else { Length::Percent(slot_pct) })
+            Size::Height(if init_vertical { Length::Percent(slot_pct) } else { Length::Percent(100.0) })
+            Flex::Shrink(0.0)
+            Interact::PointerEvents(None)
         };
         let indicator_track: NodeId = view! {
             view {
@@ -745,14 +739,14 @@ impl EuvBottomNav {
             let hover_paint: Rc<Cell<bool>> = Rc::clone(&hover_cell);
             let (init_tab_bg, init_fg): (Color, Color) =
                 Self::tab_colors(init_p, init_under, false);
-            let on_tab_click = move |_: &UiEvent| {
+            let on_tab_click = move |_: &Event| {
                 let _: usize = EuvOverlayStack::dismiss_all();
                 let _: bool = active_route.set_if_changed(click_path.clone());
             };
-            let on_tab_enter = move |_: &UiEvent| {
+            let on_tab_enter = move |_: &Event| {
                 let _: bool = hovered_tab.set_if_changed(Some(tab_idx));
             };
-            let on_tab_leave = move |_: &UiEvent| {
+            let on_tab_leave = move |_: &Event| {
                 if hovered_tab.get_untracked() == Some(tab_idx) {
                     let _: bool = hovered_tab.set_if_changed(None);
                 }
@@ -764,8 +758,8 @@ impl EuvBottomNav {
                 draw_bottom_nav_icon(bounds, display_list, &icon_path, &icon_label, col);
             };
             let canvas_style: Style = style! {
-                Width::new(Length::Px(20.0))
-                Height::new(Length::Px(18.0))
+                Size::Width(Length::Number(20.0))
+                Size::Height(Length::Number(18.0))
             };
             let icon_canvas: NodeId = view! {
                 canvas {
@@ -776,34 +770,34 @@ impl EuvBottomNav {
             let mut tab_col: NodeId = NodeId::default();
             let mut label_node: NodeId = NodeId::default();
             let row_secondary_style: Style = style! {
-                FlexGrow::new(1.0)
-                FlexShrink::new(1.0)
-                MinWidth::new(Length::Px(0.0))
-                MinHeight::new(Length::Px(0.0))
-                Width::new(if init_vertical { Length::Percent(100.0) } else { Length::Auto })
-                Height::new(if init_vertical { Length::Auto } else { Length::Percent(100.0) })
-                Padding::new(init_slot_edges)
-                ZIndex::new(1)
+                Flex::Grow(1.0)
+                Flex::Shrink(1.0)
+                Size::MinWidth(Length::Number(0.0))
+                Size::MinHeight(Length::Number(0.0))
+                Size::Width(if init_vertical { Length::Percent(100.0) } else { Length::Auto })
+                Size::Height(if init_vertical { Length::Auto } else { Length::Percent(100.0) })
+                Space::Padding(init_slot_edges)
+                Layout::ZIndex(1)
             };
             let column_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Percent(100.0))
-                JustifyContent::Center
-                AlignItems::Center
-                Gap::new(2.0)
-                Padding::new(Edges::symmetric(2.0, 4.0))
-                Radius::new(pill_radius)
-                Overflow::Hidden
-                Background::new(init_tab_bg)
-                CursorIcon::Pointer
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Percent(100.0))
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
+                Space::Gap(2.0)
+                Space::Padding(Edges::symmetric(2.0, 4.0))
+                Paint::Radius(pill_radius)
+                Layout::Overflow(Hidden)
+                Paint::Background(init_tab_bg)
+                Interact::Cursor(Pointer)
             };
             let text_style: Style = style! {
-                if init_icon_only { Display::None } else { Display::Flex }
-                FontSize::new(10.5)
-                if init_under { FontWeight::Bold } else { FontWeight::Medium }
-                TextColor::new(init_fg)
-                TextAlign::Center
-                TextOverflow::Clip
+                Layout::Display(if init_icon_only { Display::None } else { Display::Flex })
+                Text::Size(10.5)
+                Text::Weight(if init_under { FontWeight::Bold } else { FontWeight::Medium })
+                Text::Color(init_fg)
+                Text::Align(Center)
+                Text::Overflow(Clip)
             };
             let tab_slot: NodeId = view! {
                 row {
@@ -847,13 +841,13 @@ impl EuvBottomNav {
                 .as_slice(),
         );
         let row_style: Style = style! {
-            if init_vertical { FlexDirection::Column } else { FlexDirection::Row }
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            JustifyContent::SpaceBetween
-            AlignItems::Center
-            Gap::new(0.0)
-            Overflow::Hidden
+            Flex::Direction(if init_vertical { FlexDirection::Column } else { FlexDirection::Row })
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
+            Space::Gap(0.0)
+            Layout::Overflow(Hidden)
         };
         let bar_node: NodeId = view! {
             view {
@@ -1091,11 +1085,11 @@ impl EuvBottomNav {
                                 let lay: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
                                 lay.set_display(spacer_disp);
                                 if is_vert {
-                                    lay.set_width(Length::Px(1.0))
+                                    lay.set_width(Length::Number(1.0))
                                         .set_height(Length::Percent(spacer_pct));
                                 } else {
                                     lay.set_width(Length::Percent(spacer_pct))
-                                        .set_height(Length::Px(1.0));
+                                        .set_height(Length::Number(1.0));
                                 }
                             }
                             if let Some(node) = tree.get_node_mut(indicator_node) {
@@ -1221,11 +1215,11 @@ impl EuvBottomNav {
                         if let Some(node) = tree.get_node_mut(indicator_spacer) {
                             let lay: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
                             if is_vert {
-                                lay.set_width(Length::Px(1.0))
+                                lay.set_width(Length::Number(1.0))
                                     .set_height(Length::Percent(spacer_pct));
                             } else {
                                 lay.set_width(Length::Percent(spacer_pct))
-                                    .set_height(Length::Px(1.0));
+                                    .set_height(Length::Number(1.0));
                             }
                         }
                         if let Some(node) = tree.get_node_mut(indicator_slot_anchor) {

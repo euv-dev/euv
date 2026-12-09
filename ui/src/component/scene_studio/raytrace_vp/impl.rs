@@ -433,9 +433,9 @@ impl EuvRaytraceViewport {
         let _: bool = active_stats.set_if_changed(init_stats);
         let runtime: Rc<RefCell<RaytraceViewportRuntime>> = Rc::new(RefCell::new(runtime_init));
         let canvas_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            CursorIcon::Grab
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Interact::Cursor(Grab)
         };
         let rt_paint: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
         let paint_rt = move |bounds: Rect, canvas_dl: &mut DisplayList| {
@@ -481,8 +481,8 @@ impl EuvRaytraceViewport {
             }
         };
         let rt_down: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
-        ctx.on_pointer_down(canvas_node, move |ev: &UiEvent| {
-            if let UiEventKind::PointerDown(pos) = ev.get_kind()
+        ctx.on_pointer_down(canvas_node, move |ev: &Event| {
+            if let EventKind::PointerDown(pos) = ev.get_kind()
                 && let Ok(mut guard) = rt_down.try_borrow_mut()
             {
                 guard.set_dragging(true);
@@ -491,8 +491,8 @@ impl EuvRaytraceViewport {
         });
         let rt_move: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
         let scene_move: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_move(canvas_node, move |ev: &UiEvent| {
-            if let UiEventKind::PointerMove(pos) = ev.get_kind() {
+        ctx.on_pointer_move(canvas_node, move |ev: &Event| {
+            if let EventKind::PointerMove(pos) = ev.get_kind() {
                 let stats_opt: Option<RaytraceStats> = rt_move.try_borrow_mut().ok().and_then(
                     |mut guard: RefMut<'_, RaytraceViewportRuntime>| {
                         if !guard.get_dragging() {
@@ -523,7 +523,7 @@ impl EuvRaytraceViewport {
         });
         let rt_up: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
         let scene_up: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_up(canvas_node, move |_: &UiEvent| {
+        ctx.on_pointer_up(canvas_node, move |_: &Event| {
             let refined_stats: Option<RaytraceStats> = rt_up.try_borrow_mut().ok().and_then(
                 |mut guard: RefMut<'_, RaytraceViewportRuntime>| {
                     let was_dragging: bool = guard.get_dragging();
@@ -548,8 +548,8 @@ impl EuvRaytraceViewport {
         });
         let rt_key: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
         let scene_key: SceneHandle = ctx.get_scene().clone();
-        ctx.on_key(canvas_node, move |ev: &UiEvent| {
-            let UiEventKind::KeyDown(code, _) = ev.get_kind() else {
+        ctx.on_key(canvas_node, move |ev: &Event| {
+            let EventKind::KeyDown(code, _) = ev.get_kind() else {
                 return;
             };
             match code {

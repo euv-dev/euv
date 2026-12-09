@@ -349,8 +349,8 @@ fn fluid_optical_renderer_refracts_caustics_resizes_and_supports_fullscreen_via_
     let _: NodeId = app.mount(move || {
         host_mount.mount_viewport(
             Style::default()
-                .width(Length::Px(640.0))
-                .height(Length::Px(400.0)),
+                .width(Length::Number(640.0))
+                .height(Length::Number(400.0)),
         )
     });
     app.attach_game_host(host);

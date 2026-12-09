@@ -70,43 +70,43 @@ pub fn measure_single_cold_start_ttff() -> ColdStartTtffStages {
     let geometry: ThemeGeometry = tokens.get_geometry();
     let _: NodeId = app.mount(|| {
         let column_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
-            Overflow::Hidden
-            Background::new(palette.get_background())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
+            Layout::Overflow(Hidden)
+            Paint::Background(palette.get_background())
         };
         let grid_style: Style = style! {
-            GridColumns::new(3)
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Layout::GridColumns(3)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         };
         let column_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_SM))
-            Gap::new(SPACE_XS)
-            Overflow::Hidden
-            Background::new(palette.get_card())
-            Border::new(geometry.get_border_width(), palette.get_border())
-            Radius::new(geometry.get_radius_md())
-            geometry.get_shadow_sm()
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_SM))
+            Space::Gap(SPACE_XS)
+            Layout::Overflow(Hidden)
+            Paint::Background(palette.get_card())
+            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+            Paint::Radius(geometry.get_radius_md())
+            Paint::Shadow(geometry.get_shadow_sm())
         };
         let text_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(13.0)
-            FontWeight::SemiBold
-            TextColor::new(palette.get_card_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(13.0)
+            Text::Weight(SemiBold)
+            Text::Color(palette.get_card_foreground())
         };
         let text_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(11.0)
-            TextColor::new(palette.get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(11.0)
+            Text::Color(palette.get_muted_foreground())
         };
         let row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            JustifyContent::SpaceBetween
-            AlignItems::Center
+            Size::Width(Length::Percent(100.0))
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
         };
         view! {
             column {

@@ -162,9 +162,9 @@ impl EuvSceneStudio {
         let workspace_style = move || -> Style {
             let expanded: bool = matches!(bp_sig.get(), Breakpoint::Expanded);
             let base: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Gap::new(SPACE_MD)
-                AlignItems::Start
+                Size::Width(Length::Percent(100.0))
+                Space::Gap(SPACE_MD)
+                Flex::AlignItems(Start)
             };
             if expanded && has_rail {
                 base.row()
@@ -175,9 +175,9 @@ impl EuvSceneStudio {
         let stage_col_style = move || -> Style {
             let expanded: bool = matches!(bp_sig.get(), Breakpoint::Expanded);
             let base: Style = style! {
-                FlexDirection::Column
-                Gap::new(SPACE_MD)
-                MinWidth::new(Length::Px(0.0))
+                Flex::Direction(Column)
+                Space::Gap(SPACE_MD)
+                Size::MinWidth(Length::Number(0.0))
             };
             if expanded && has_rail {
                 base.flex_grow(1.0).flex_shrink(1.0)
@@ -188,13 +188,13 @@ impl EuvSceneStudio {
         let rail_col_style = move || -> Style {
             let expanded: bool = matches!(bp_sig.get(), Breakpoint::Expanded);
             let base: Style = style! {
-                FlexDirection::Column
-                Gap::new(SPACE_MD)
-                FlexShrink::new(0.0)
-                MinWidth::new(Length::Px(0.0))
+                Flex::Direction(Column)
+                Space::Gap(SPACE_MD)
+                Flex::Shrink(0.0)
+                Size::MinWidth(Length::Number(0.0))
             };
             if expanded {
-                base.width(Length::Px(SCENE_STUDIO_RAIL_WIDTH))
+                base.width(Length::Number(SCENE_STUDIO_RAIL_WIDTH))
             } else {
                 base.width(Length::Percent(100.0))
             }

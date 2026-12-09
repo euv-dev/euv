@@ -152,6 +152,42 @@ pub(crate) const FILE_IC_LAUNCHER_XML: &str = "ic_launcher.xml";
 pub(crate) const FILE_IC_LAUNCHER_ROUND_XML: &str = "ic_launcher_round.xml";
 /// Android adaptive icon background color XML resource filename.
 pub(crate) const FILE_IC_LAUNCHER_BG_XML: &str = "ic_launcher_background.xml";
+/// Android XML rules resource subdirectory (`res/xml/`).
+pub(crate) const DIR_XML: &str = "xml";
+/// Android Auto Backup rules XML resource filename (`res/xml/backup_rules.xml`).
+pub(crate) const FILE_BACKUP_RULES_XML: &str = "backup_rules.xml";
+/// Android 12+ data extraction rules XML resource filename (`res/xml/data_extraction_rules.xml`).
+pub(crate) const FILE_DATA_EXTRACTION_RULES_XML: &str = "data_extraction_rules.xml";
+/// Android `<application>` attributes enabling native uninstall data retention and Auto Backup.
+pub(crate) const ANDROID_RETENTION_ENABLED_ATTRS: &str = "\
+        android:allowBackup=\"true\"\n\
+        android:hasFragileUserData=\"true\"\n\
+        android:fullBackupContent=\"@xml/backup_rules\"\n\
+        android:dataExtractionRules=\"@xml/data_extraction_rules\"\n";
+/// Android `<application>` attributes disabling uninstall data retention and Auto Backup.
+pub(crate) const ANDROID_RETENTION_DISABLED_ATTRS: &str = "\
+        android:allowBackup=\"false\"\n\
+        android:hasFragileUserData=\"false\"\n";
+/// Android Auto Backup XML rules preserving `sharedpref` and `euv_prefs/` across reinstalls.
+pub(crate) const ANDROID_BACKUP_RULES_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="sharedpref" path="." />
+    <include domain="file" path="euv_prefs/" />
+</full-backup-content>
+"#;
+/// Android 12+ data extraction rules XML preserving `sharedpref` and `euv_prefs/` across cloud backup and device transfer.
+pub(crate) const ANDROID_DATA_EXTRACTION_RULES_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="." />
+        <include domain="file" path="euv_prefs/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="." />
+        <include domain="file" path="euv_prefs/" />
+    </device-transfer>
+</data-extraction-rules>
+"#;
 /// Android mipmap density directories paired with exact legacy square pixel sizes.
 pub(crate) const ANDROID_MIPMAP_DENSITIES: &[(&str, u32)] = &[
     ("mipmap-mdpi", 48),

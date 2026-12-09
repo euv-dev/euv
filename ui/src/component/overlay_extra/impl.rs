@@ -40,64 +40,64 @@ impl EuvDrawer {
         let mut drawer_scroll: NodeId = NodeId::default();
         let mut title_node: NodeId = NodeId::default();
         let portal_quaternary_style: Style = style! {
-            FlexDirection::Row
-            if init_open { Display::Flex } else { Display::None }
-            Position::Fixed
-            Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            JustifyContent::End
-            Background::new(theme_palette.get_overlay())
-            if init_open { PointerEvents::Auto } else { PointerEvents::None }
-            StopScrollPropagation::new(true)
-            ZIndex::new(Z_INDEX_DRAWER)
+            Flex::Direction(Row)
+            Layout::Display(if init_open { Display::Flex } else { Display::None })
+            Layout::Position(Fixed)
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Flex::JustifyContent(End)
+            Paint::Background(theme_palette.get_overlay())
+            Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
+            Interact::StopScroll(true)
+            Layout::ZIndex(Z_INDEX_DRAWER)
         };
         let row_fifth_style: Style = style! {
-            Width::new(Length::Px(init_def_w))
-            MaxWidth::new(Length::Percent(94.0))
-            Height::new(Length::Percent(100.0))
-            Background::new(card_s.get_bg())
-            Border::new(geometry.get_border_width(), card_s.get_border())
-            geometry.get_shadow_lg()
-            Overflow::Hidden
+            Size::Width(Length::Number(init_def_w))
+            Size::MaxWidth(Length::Percent(94.0))
+            Size::Height(Length::Percent(100.0))
+            Paint::Background(card_s.get_bg())
+            Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
+            Paint::Shadow(geometry.get_shadow_lg())
+            Layout::Overflow(Hidden)
         };
         let row_sixth_style: Style = style! {
-            Width::new(Length::Px(22.0))
-            Height::new(Length::Percent(100.0))
-            FlexShrink::new(0.0)
-            JustifyContent::Center
-            AlignItems::Center
-            CursorIcon::EwResize
-            StopScrollPropagation::new(true)
-            StopEventPropagation::new(true)
+            Size::Width(Length::Number(22.0))
+            Size::Height(Length::Percent(100.0))
+            Flex::Shrink(0.0)
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Interact::Cursor(EwResize)
+            Interact::StopScroll(true)
+            Interact::StopEvent(true)
         };
         let view_secondary_style: Style = style! {
-            Width::new(Length::Px(4.0))
-            Height::new(Length::Px(46.0))
-            Radius::new(RADIUS_PILL)
-            Background::new(theme_palette.get_muted_foreground().with_alpha(128))
+            Size::Width(Length::Number(4.0))
+            Size::Height(Length::Number(46.0))
+            Paint::Radius(RADIUS_PILL)
+            Paint::Background(theme_palette.get_muted_foreground().with_alpha(128))
         };
         let scroll_secondary_style: Style = style! {
-            FlexDirection::Column
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            MinHeight::new(Length::Px(0.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::new(
+            Flex::Direction(Column)
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Size::MinHeight(Length::Number(0.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::new(
                 SPACE_XL + init_safe.get_top(),
                 SPACE_XL + init_safe.get_right(),
                 SPACE_XL + init_safe.get_bottom(),
                 SPACE_SM
             ))
-            Gap::new(SPACE_MD)
-            StopScrollPropagation::new(true)
+            Space::Gap(SPACE_MD)
+            Interact::StopScroll(true)
         };
         let text_eighth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(geometry.get_font_heading())
-            FontWeight::Bold
-            TextColor::new(card_s.get_fg())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(geometry.get_font_heading())
+            Text::Weight(Bold)
+            Text::Color(card_s.get_fg())
         };
         let scrim: NodeId = view! {
             portal {
@@ -131,8 +131,8 @@ impl EuvDrawer {
         let drag_down_w: Rc<Cell<f32>> = drag_base_w.clone();
         let drag_down_moved: Rc<Cell<bool>> = drag_moved.clone();
         let handle_down: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_down(grabber, move |ui_event: &UiEvent| {
-            if let UiEventKind::PointerDown(sample_point) = ui_event.get_kind() {
+        ctx.on_pointer_down(grabber, move |ui_event: &Event| {
+            if let EventKind::PointerDown(sample_point) = ui_event.get_kind() {
                 handle_down.with_write(
                     |tree: &mut SceneTree| {
                         tree.cancel_subtree_transitions(panel);
@@ -158,11 +158,11 @@ impl EuvDrawer {
             let sx_move: Rc<Cell<f32>> = drag_start_x.clone();
             let bw_move: Rc<Cell<f32>> = drag_base_w.clone();
             let dm_move: Rc<Cell<bool>> = drag_moved.clone();
-            ctx.on_pointer_move(target_node, move |interaction_event: &UiEvent| {
+            ctx.on_pointer_move(target_node, move |interaction_event: &Event| {
                 if !da_move.get() {
                     return;
                 }
-                if let UiEventKind::PointerMove(target_point) = interaction_event.get_kind() {
+                if let EventKind::PointerMove(target_point) = interaction_event.get_kind() {
                     let dx: f32 = target_point.get_x() - sx_move.get();
                     if dx.abs() > 4.0 {
                         dm_move.set(true);
@@ -182,7 +182,7 @@ impl EuvDrawer {
                                 let computed_style: &mut Style = item_count.get_mut_style();
                                 computed_style
                                     .get_mut_layout()
-                                    .set_width(Length::Px(next_w));
+                                    .set_width(Length::Number(next_w));
                                 computed_style
                                     .get_mut_paint()
                                     .set_transform(Transform2D::new(tx, 0.0, 1.0, 1.0, 0.0));
@@ -197,7 +197,7 @@ impl EuvDrawer {
             let h_cancel: SceneHandle = ctx.get_scene().clone();
             let da_cancel: Rc<Cell<bool>> = drag_active.clone();
             let dm_cancel: Rc<Cell<bool>> = drag_moved.clone();
-            ctx.on_pointer_cancel(target_node, move |_: &UiEvent| {
+            ctx.on_pointer_cancel(target_node, move |_: &Event| {
                 if !da_cancel.replace(false) {
                     return;
                 }
@@ -241,12 +241,12 @@ impl EuvDrawer {
             let h_up: SceneHandle = ctx.get_scene().clone();
             let da_up: Rc<Cell<bool>> = drag_active.clone();
             let sx_up: Rc<Cell<f32>> = drag_start_x.clone();
-            ctx.on_pointer_up(target_node, move |event_payload: &UiEvent| {
+            ctx.on_pointer_up(target_node, move |event_payload: &Event| {
                 if !da_up.replace(false) {
                     return;
                 }
                 let dx: f32 = match event_payload.get_kind() {
-                    UiEventKind::PointerUp(vertex_point) => vertex_point.get_x() - sx_up.get(),
+                    EventKind::PointerUp(vertex_point) => vertex_point.get_x() - sx_up.get(),
                     _ => 0.0,
                 };
                 let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
@@ -284,7 +284,7 @@ impl EuvDrawer {
                             total_len
                                 .get_mut_style()
                                 .get_mut_layout()
-                                .set_width(Length::Px(target_w));
+                                .set_width(Length::Number(target_w));
                             let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(panel, layout_dirty | DIRTY_PAINT);
                         }
@@ -314,13 +314,13 @@ impl EuvDrawer {
             });
         }
         let scrim_down_moved: Rc<Cell<bool>> = drag_moved.clone();
-        ctx.on_pointer_down(scrim, move |dispatched_event: &UiEvent| {
+        ctx.on_pointer_down(scrim, move |dispatched_event: &Event| {
             if dispatched_event.get_target() == scrim {
                 scrim_down_moved.set(false);
             }
         });
         let click_moved: Rc<Cell<bool>> = drag_moved.clone();
-        ctx.on_click(scrim, move |event_item: &UiEvent| {
+        ctx.on_click(scrim, move |event_item: &Event| {
             if click_moved.replace(false) {
                 return;
             }
@@ -329,10 +329,10 @@ impl EuvDrawer {
             }
         });
         for key_target in [scrim, panel].into_iter() {
-            ctx.on_key(key_target, move |ui_event_primary: &UiEvent| {
+            ctx.on_key(key_target, move |ui_event_primary: &Event| {
                 if matches!(
                     ui_event_primary.get_kind(),
-                    UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
                 ) && open.get_untracked()
                 {
                     let _: bool = open.set_if_changed(false);
@@ -452,7 +452,7 @@ impl EuvDrawer {
                 let target_w: f32 = if is_exp { max_w } else { def_w };
                 handle_dim.with_write(
                     |tree: &mut SceneTree| {
-                        let next_len: Length = Length::Px(target_w);
+                        let next_len: Length = Length::Number(target_w);
                         let changed: bool = if let Some(item_count_slot) = tree.get_node_mut(panel)
                         {
                             if item_count_slot.style_ref().get_layout().get_width() != next_len {
@@ -531,7 +531,9 @@ impl EuvDrawer {
                             }
                             if let Some(item_count_3) = tree.get_node_mut(panel) {
                                 let resolved_style: &mut Style = item_count_3.get_mut_style();
-                                resolved_style.get_mut_layout().set_width(Length::Px(def_w));
+                                resolved_style
+                                    .get_mut_layout()
+                                    .set_width(Length::Number(def_w));
                                 resolved_style.get_mut_paint().set_opacity(1.0);
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -603,7 +605,7 @@ impl EuvDrawer {
                                     let lay_w: f32 =
                                         match scene_node_local.style_ref().get_layout().get_width()
                                         {
-                                            Length::Px(px) if px > 40.0 => px,
+                                            Length::Number(px) if px > 40.0 => px,
                                             _ => def_w,
                                         };
                                     let span_width: f32 =
@@ -700,70 +702,70 @@ impl EuvSheet {
         let mut title_node: NodeId = NodeId::default();
         let sheet_r: f32 = geometry.get_radius_xl();
         let mut sheet_panel_base: Style = style! {
-            FlexDirection::Column
+            Flex::Direction(Column)
         };
         sheet_panel_base
             .get_mut_paint()
             .set_radius(CornerRadius::new(sheet_r, sheet_r, 0.0, 0.0));
         let portal_tertiary_style: Style = style! {
-            FlexDirection::Column
-            if init_open { Display::Flex } else { Display::None }
-            Position::Fixed
-            Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            JustifyContent::End
-            Background::new(theme_palette.get_overlay())
-            if init_open { PointerEvents::Auto } else { PointerEvents::None }
-            StopScrollPropagation::new(true)
-            ZIndex::new(Z_INDEX_DRAWER)
+            Flex::Direction(Column)
+            Layout::Display(if init_open { Display::Flex } else { Display::None })
+            Layout::Position(Fixed)
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Flex::JustifyContent(End)
+            Paint::Background(theme_palette.get_overlay())
+            Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
+            Interact::StopScroll(true)
+            Layout::ZIndex(Z_INDEX_DRAWER)
         };
         let column_seventh_style: Style = style! {
             sheet_panel_base
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(init_def_h))
-            MaxHeight::new(Length::Percent(90.0))
-            Background::new(card_s.get_bg())
-            Border::new(geometry.get_border_width(), card_s.get_border())
-            geometry.get_shadow_lg()
-            Overflow::Hidden
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(init_def_h))
+            Size::MaxHeight(Length::Percent(90.0))
+            Paint::Background(card_s.get_bg())
+            Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
+            Paint::Shadow(geometry.get_shadow_lg())
+            Layout::Overflow(Hidden)
         };
         let row_quaternary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(28.0))
-            FlexShrink::new(0.0)
-            JustifyContent::Center
-            AlignItems::Center
-            CursorIcon::NsResize
-            StopScrollPropagation::new(true)
-            StopEventPropagation::new(true)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(28.0))
+            Flex::Shrink(0.0)
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Interact::Cursor(NsResize)
+            Interact::StopScroll(true)
+            Interact::StopEvent(true)
         };
         let view_style: Style = style! {
-            Width::new(Length::Px(46.0))
-            Height::new(Length::Px(5.0))
-            Radius::new(RADIUS_PILL)
-            Background::new(theme_palette.get_muted_foreground().with_alpha(128))
+            Size::Width(Length::Number(46.0))
+            Size::Height(Length::Number(5.0))
+            Paint::Radius(RADIUS_PILL)
+            Paint::Background(theme_palette.get_muted_foreground().with_alpha(128))
         };
         let scroll_style: Style = style! {
-            FlexDirection::Column
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinHeight::new(Length::Px(0.0))
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::new(
+            Flex::Direction(Column)
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinHeight(Length::Number(0.0))
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::new(
                 SPACE_SM,
                 SPACE_XL + init_safe.get_right(),
                 SPACE_XL + init_safe.get_bottom(),
                 SPACE_XL + init_safe.get_left()
             ))
-            Gap::new(SPACE_MD)
-            StopScrollPropagation::new(true)
+            Space::Gap(SPACE_MD)
+            Interact::StopScroll(true)
         };
         let text_seventh_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(geometry.get_font_heading())
-            FontWeight::Bold
-            TextColor::new(card_s.get_fg())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(geometry.get_font_heading())
+            Text::Weight(Bold)
+            Text::Color(card_s.get_fg())
         };
         let scrim: NodeId = view! {
             portal {
@@ -797,8 +799,8 @@ impl EuvSheet {
         let drag_down_h: Rc<Cell<f32>> = drag_base_h.clone();
         let drag_down_moved: Rc<Cell<bool>> = drag_moved.clone();
         let handle_down: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_down(grabber, move |ui_event: &UiEvent| {
-            if let UiEventKind::PointerDown(sample_point) = ui_event.get_kind() {
+        ctx.on_pointer_down(grabber, move |ui_event: &Event| {
+            if let EventKind::PointerDown(sample_point) = ui_event.get_kind() {
                 handle_down.with_write(
                     |tree: &mut SceneTree| {
                         tree.cancel_subtree_transitions(panel);
@@ -824,11 +826,11 @@ impl EuvSheet {
             let sy_move: Rc<Cell<f32>> = drag_start_y.clone();
             let bh_move: Rc<Cell<f32>> = drag_base_h.clone();
             let dm_move: Rc<Cell<bool>> = drag_moved.clone();
-            ctx.on_pointer_move(target_node, move |interaction_event: &UiEvent| {
+            ctx.on_pointer_move(target_node, move |interaction_event: &Event| {
                 if !da_move.get() {
                     return;
                 }
-                if let UiEventKind::PointerMove(target_point) = interaction_event.get_kind() {
+                if let EventKind::PointerMove(target_point) = interaction_event.get_kind() {
                     let dy: f32 = target_point.get_y() - sy_move.get();
                     if dy.abs() > 4.0 {
                         dm_move.set(true);
@@ -848,7 +850,7 @@ impl EuvSheet {
                                 let computed_style: &mut Style = item_count.get_mut_style();
                                 computed_style
                                     .get_mut_layout()
-                                    .set_height(Length::Px(next_h));
+                                    .set_height(Length::Number(next_h));
                                 computed_style
                                     .get_mut_paint()
                                     .set_transform(Transform2D::new(0.0, ty, 1.0, 1.0, 0.0));
@@ -863,7 +865,7 @@ impl EuvSheet {
             let h_cancel: SceneHandle = ctx.get_scene().clone();
             let da_cancel: Rc<Cell<bool>> = drag_active.clone();
             let dm_cancel: Rc<Cell<bool>> = drag_moved.clone();
-            ctx.on_pointer_cancel(target_node, move |_: &UiEvent| {
+            ctx.on_pointer_cancel(target_node, move |_: &Event| {
                 if !da_cancel.replace(false) {
                     return;
                 }
@@ -907,12 +909,12 @@ impl EuvSheet {
             let h_up: SceneHandle = ctx.get_scene().clone();
             let da_up: Rc<Cell<bool>> = drag_active.clone();
             let sy_up: Rc<Cell<f32>> = drag_start_y.clone();
-            ctx.on_pointer_up(target_node, move |event_payload: &UiEvent| {
+            ctx.on_pointer_up(target_node, move |event_payload: &Event| {
                 if !da_up.replace(false) {
                     return;
                 }
                 let dy: f32 = match event_payload.get_kind() {
-                    UiEventKind::PointerUp(vertex_point) => vertex_point.get_y() - sy_up.get(),
+                    EventKind::PointerUp(vertex_point) => vertex_point.get_y() - sy_up.get(),
                     _ => 0.0,
                 };
                 let vp_h: f32 = vp_sig.get_untracked().get_height().max(320.0);
@@ -950,7 +952,7 @@ impl EuvSheet {
                             total_len
                                 .get_mut_style()
                                 .get_mut_layout()
-                                .set_height(Length::Px(target_h));
+                                .set_height(Length::Number(target_h));
                             let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(panel, layout_dirty | DIRTY_PAINT);
                         }
@@ -980,13 +982,13 @@ impl EuvSheet {
             });
         }
         let scrim_down_moved: Rc<Cell<bool>> = drag_moved.clone();
-        ctx.on_pointer_down(scrim, move |dispatched_event: &UiEvent| {
+        ctx.on_pointer_down(scrim, move |dispatched_event: &Event| {
             if dispatched_event.get_target() == scrim {
                 scrim_down_moved.set(false);
             }
         });
         let click_moved: Rc<Cell<bool>> = drag_moved.clone();
-        ctx.on_click(scrim, move |event_item: &UiEvent| {
+        ctx.on_click(scrim, move |event_item: &Event| {
             if click_moved.replace(false) {
                 return;
             }
@@ -995,10 +997,10 @@ impl EuvSheet {
             }
         });
         for key_target in [scrim, panel].into_iter() {
-            ctx.on_key(key_target, move |ui_event_primary: &UiEvent| {
+            ctx.on_key(key_target, move |ui_event_primary: &Event| {
                 if matches!(
                     ui_event_primary.get_kind(),
-                    UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
                 ) && open.get_untracked()
                 {
                     let _: bool = open.set_if_changed(false);
@@ -1118,7 +1120,7 @@ impl EuvSheet {
                 let target_h: f32 = if is_exp { max_h } else { def_h };
                 handle_dim.with_write(
                     |tree: &mut SceneTree| {
-                        let next_len: Length = Length::Px(target_h);
+                        let next_len: Length = Length::Number(target_h);
                         let changed: bool = if let Some(item_count_slot) = tree.get_node_mut(panel)
                         {
                             if item_count_slot.style_ref().get_layout().get_height() != next_len {
@@ -1199,7 +1201,7 @@ impl EuvSheet {
                                 let resolved_style: &mut Style = item_count_3.get_mut_style();
                                 resolved_style
                                     .get_mut_layout()
-                                    .set_height(Length::Px(def_h));
+                                    .set_height(Length::Number(def_h));
                                 resolved_style.get_mut_paint().set_opacity(1.0);
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -1273,7 +1275,7 @@ impl EuvSheet {
                                         .get_layout()
                                         .get_height()
                                     {
-                                        Length::Px(px) if px > 40.0 => px,
+                                        Length::Number(px) if px > 40.0 => px,
                                         _ => def_h,
                                     };
                                     let half_extent: f32 =
@@ -1353,25 +1355,25 @@ impl EuvPopover {
         let init_open: bool = open.get_untracked();
         let mut card: NodeId = NodeId::default();
         let column_fifth_style: Style = style! {
-            AlignItems::Start
-            Gap::new(SPACE_XS)
+            Flex::AlignItems(Start)
+            Space::Gap(SPACE_XS)
         };
         let column_sixth_style: Style = style! {
-            if init_open { Display::Flex } else { Display::None }
-            FlexDirection::Column
-            Position::Absolute
-            Inset::new(Some(geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
-            Background::new(card_s.get_bg())
-            Border::new(geometry.get_border_width(), card_s.get_border())
-            Radius::new(geometry.get_radius_md())
-            Overflow::Hidden
-            geometry.get_shadow_md()
-            if init_open { PointerEvents::Auto } else { PointerEvents::None }
-            StopEventPropagation::new(true)
-            StopScrollPropagation::new(true)
-            ZIndex::new(Z_INDEX_DRAWER - 10)
+            Layout::Display(if init_open { Display::Flex } else { Display::None })
+            Flex::Direction(Column)
+            Layout::Position(Absolute)
+            Space::Inset(Inset::new(Some(geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0)))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
+            Paint::Background(card_s.get_bg())
+            Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
+            Paint::Radius(geometry.get_radius_md())
+            Layout::Overflow(Hidden)
+            Paint::Shadow(geometry.get_shadow_md())
+            Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
+            Interact::StopEvent(true)
+            Interact::StopScroll(true)
+            Layout::ZIndex(Z_INDEX_DRAWER - 10)
         };
         let backdrop: NodeId =
             mount_floating_portal_backdrop(&mut ctx, open, Z_INDEX_DRAWER - 10, init_open);
@@ -1448,7 +1450,7 @@ impl EuvPopover {
             },
             (),
         );
-        ctx.on_click(trigger, move |_: &UiEvent| {
+        ctx.on_click(trigger, move |_: &Event| {
             let _: bool = open.set(!open.get_untracked());
         });
         attach_floating_portal_close_keys(&mut ctx, open, &[trigger, card]);
@@ -1518,23 +1520,23 @@ impl EuvTooltip {
         let mut tip: NodeId = NodeId::default();
         let mut tip_text: NodeId = NodeId::default();
         let column_quaternary_style: Style = style! {
-            AlignItems::Start
-            Gap::new(SPACE_XS)
+            Flex::AlignItems(Start)
+            Space::Gap(SPACE_XS)
         };
         let row_tertiary_style: Style = style! {
-            if pinned { Display::Flex } else { Display::None }
-            AlignItems::Center
-            Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
-            Background::new(tip_bg)
-            Radius::new(geometry.get_radius_sm())
-            Overflow::Hidden
-            geometry.get_shadow_md()
-            PointerEvents::None
-            ZIndex::new(Z_INDEX_TOOLTIP)
+            Layout::Display(if pinned { Display::Flex } else { Display::None })
+            Flex::AlignItems(Center)
+            Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Paint::Background(tip_bg)
+            Paint::Radius(geometry.get_radius_sm())
+            Layout::Overflow(Hidden)
+            Paint::Shadow(geometry.get_shadow_md())
+            Interact::PointerEvents(None)
+            Layout::ZIndex(Z_INDEX_TOOLTIP)
         };
         let text_sixth_style: Style = style! {
-            FontSize::new(11.0)
-            TextColor::new(tip_fg)
+            Text::Size(11.0)
+            Text::Color(tip_fg)
         };
         let wrap: NodeId = view! {
             column {
@@ -1552,10 +1554,10 @@ impl EuvTooltip {
             }
         };
         if !pinned {
-            ctx.on_pointer_enter(wrap, move |_: &UiEvent| {
+            ctx.on_pointer_enter(wrap, move |_: &Event| {
                 let _: bool = hovered.set_if_changed(true);
             });
-            ctx.on_pointer_leave(wrap, move |_: &UiEvent| {
+            ctx.on_pointer_leave(wrap, move |_: &Event| {
                 let _: bool = hovered.set_if_changed(false);
             });
         }
@@ -1802,13 +1804,13 @@ impl EuvDropdown {
         let mut trigger_label: NodeId = NodeId::default();
         let mut chevron_node: NodeId = NodeId::default();
         let mut menu: NodeId = NodeId::default();
-        let on_toggle = move |_: &UiEvent| {
+        let on_toggle = move |_: &Event| {
             let _: bool = open.set(!open.get_untracked());
         };
-        let on_escape = move |ui_event: &UiEvent| {
+        let on_escape = move |ui_event: &Event| {
             if matches!(
                 ui_event.get_kind(),
-                UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
             ) && open.get_untracked()
             {
                 let _: bool = open.set_if_changed(false);
@@ -1839,27 +1841,27 @@ impl EuvDropdown {
             let is_sel: bool = init_sel == Some(idx);
             let (init_item_bg, init_item_fg): (Color, Color) =
                 Self::item_colors(theme_palette, is_sel, false);
-            let on_pick = move |_: &UiEvent| {
+            let on_pick = move |_: &Event| {
                 let _: bool = last_selected.set_if_changed(Some(idx));
                 let _: bool = hovered_idx.set_if_changed(None);
                 let _: bool = open.set_if_changed(false);
             };
             let mut item_txt: NodeId = NodeId::default();
             let row_secondary_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Px(geometry.get_control_sm()))
-                Padding::new(Edges::symmetric(0.0, SPACE_MD))
-                AlignItems::Center
-                Background::new(init_item_bg)
-                Radius::new(item_r)
-                Overflow::Hidden
-                CursorIcon::Pointer
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Number(geometry.get_control_sm()))
+                Space::Padding(Edges::symmetric(0.0, SPACE_MD))
+                Flex::AlignItems(Center)
+                Paint::Background(init_item_bg)
+                Paint::Radius(item_r)
+                Layout::Overflow(Hidden)
+                Interact::Cursor(Pointer)
             };
             let text_fifth_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(13.0)
-                TextColor::new(init_item_fg)
-                TextOverflow::Ellipsis
+                Size::Width(Length::Percent(100.0))
+                Text::Size(13.0)
+                Text::Color(init_item_fg)
+                Text::Overflow(Ellipsis)
             };
             let item_row: NodeId = view! {
                 row {
@@ -1874,10 +1876,10 @@ impl EuvDropdown {
                     }
                 }
             };
-            ctx.on_pointer_enter(item_row, move |_: &UiEvent| {
+            ctx.on_pointer_enter(item_row, move |_: &Event| {
                 let _: bool = hovered_idx.set_if_changed(Some(idx));
             });
-            ctx.on_pointer_leave(item_row, move |_: &UiEvent| {
+            ctx.on_pointer_leave(item_row, move |_: &Event| {
                 if hovered_idx.get_untracked() == Some(idx) {
                     let _: bool = hovered_idx.set_if_changed(None);
                 }
@@ -1887,53 +1889,53 @@ impl EuvDropdown {
             menu_items.push(item_row);
         }
         let column_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_XS)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_XS)
         };
         let row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(geometry.get_control_md()))
-            Padding::new(Edges::symmetric(0.0, SPACE_MD))
-            JustifyContent::SpaceBetween
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Background::new(bg_s.get_bg())
-            Border::new(geometry.get_border_width(), bg_s.get_border())
-            Radius::new(menu_r)
-            Overflow::Hidden
-            CursorIcon::Pointer
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(geometry.get_control_md()))
+            Space::Padding(Edges::symmetric(0.0, SPACE_MD))
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Paint::Background(bg_s.get_bg())
+            Paint::Border(Border::new(geometry.get_border_width(), bg_s.get_border()))
+            Paint::Radius(menu_r)
+            Layout::Overflow(Hidden)
+            Interact::Cursor(Pointer)
         };
         let text_quaternary_style: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(14.0)
-            FontWeight::Medium
-            TextColor::new(bg_s.get_fg())
-            TextOverflow::Ellipsis
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Text::Size(14.0)
+            Text::Weight(Medium)
+            Text::Color(bg_s.get_fg())
+            Text::Overflow(Ellipsis)
         };
         let canvas_style: Style = style! {
-            Width::new(Length::Px(12.0))
-            Height::new(Length::Px(12.0))
-            FlexShrink::new(0.0)
+            Size::Width(Length::Number(12.0))
+            Size::Height(Length::Number(12.0))
+            Flex::Shrink(0.0)
         };
         let column_tertiary_style: Style = style! {
-            if init_open { Display::Flex } else { Display::None }
-            FlexDirection::Column
-            Position::Absolute
-            Inset::new(Some(geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0))
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(CONTROL_INSET))
-            Gap::new(CONTROL_INSET)
-            Background::new(card_s.get_bg())
-            Border::new(geometry.get_border_width(), card_s.get_border())
-            Radius::new(menu_r)
-            geometry.get_shadow_md()
-            Overflow::Hidden
-            if init_open { PointerEvents::Auto } else { PointerEvents::None }
-            StopEventPropagation::new(true)
-            StopScrollPropagation::new(true)
-            ZIndex::new(Z_INDEX_DRAWER - 10)
+            Layout::Display(if init_open { Display::Flex } else { Display::None })
+            Flex::Direction(Column)
+            Layout::Position(Absolute)
+            Space::Inset(Inset::new(Some(geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0)))
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(CONTROL_INSET))
+            Space::Gap(CONTROL_INSET)
+            Paint::Background(card_s.get_bg())
+            Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
+            Paint::Radius(menu_r)
+            Paint::Shadow(geometry.get_shadow_md())
+            Layout::Overflow(Hidden)
+            Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
+            Interact::StopEvent(true)
+            Interact::StopScroll(true)
+            Layout::ZIndex(Z_INDEX_DRAWER - 10)
         };
         let backdrop: NodeId =
             mount_floating_portal_backdrop(&mut ctx, open, Z_INDEX_DRAWER - 10, init_open);
@@ -2198,32 +2200,32 @@ impl EuvNotification {
         let mut title_node: NodeId = NodeId::default();
         let mut msg_node: NodeId = NodeId::default();
         let portal_secondary_style: Style = style! {
-            FlexDirection::Column
-            if init_vis { Display::Flex } else { Display::None }
-            Position::Fixed
-            Inset::new(Some(SPACE_LG + init_safe.get_top()), Some(SPACE_LG + init_safe.get_right()), None, None)
-            Width::new(Length::Percent(90.0))
-            MaxWidth::new(Length::Px(340.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_XS)
-            Background::new(card_s.get_bg())
-            Border::new(geometry.get_border_width(), accent)
-            Radius::new(geometry.get_radius_lg())
-            geometry.get_shadow_lg()
-            Overflow::Hidden
-            if init_vis { PointerEvents::Auto } else { PointerEvents::None }
-            ZIndex::new(Z_INDEX_TOAST)
+            Flex::Direction(Column)
+            Layout::Display(if init_vis { Display::Flex } else { Display::None })
+            Layout::Position(Fixed)
+            Space::Inset(Inset::new(Some(SPACE_LG + init_safe.get_top()), Some(SPACE_LG + init_safe.get_right()), None, None))
+            Size::Width(Length::Percent(90.0))
+            Size::MaxWidth(Length::Number(340.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_XS)
+            Paint::Background(card_s.get_bg())
+            Paint::Border(Border::new(geometry.get_border_width(), accent))
+            Paint::Radius(geometry.get_radius_lg())
+            Paint::Shadow(geometry.get_shadow_lg())
+            Layout::Overflow(Hidden)
+            Interact::PointerEvents(if init_vis { PointerEvents::Auto } else { PointerEvents::None })
+            Layout::ZIndex(Z_INDEX_TOAST)
         };
         let text_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(14.0)
-            FontWeight::Bold
-            TextColor::new(title_fg)
+            Size::Width(Length::Percent(100.0))
+            Text::Size(14.0)
+            Text::Weight(Bold)
+            Text::Color(title_fg)
         };
         let text_tertiary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            TextColor::new(msg_fg)
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Color(msg_fg)
         };
         let card: NodeId = view! {
             portal {
@@ -2462,33 +2464,33 @@ impl EuvLoading {
         let mut card: NodeId = NodeId::default();
         let mut label_node: NodeId = NodeId::default();
         let portal_style: Style = style! {
-            FlexDirection::Column
-            if init_active { Display::Flex } else { Display::None }
-            Position::Fixed
-            Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            JustifyContent::Center
-            AlignItems::Center
-            Background::new(theme_palette.get_overlay())
-            if init_active { PointerEvents::Auto } else { PointerEvents::None }
-            StopScrollPropagation::new(true)
-            ZIndex::new(Z_INDEX_MODAL)
+            Flex::Direction(Column)
+            Layout::Display(if init_active { Display::Flex } else { Display::None })
+            Layout::Position(Fixed)
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Paint::Background(theme_palette.get_overlay())
+            Interact::PointerEvents(if init_active { PointerEvents::Auto } else { PointerEvents::None })
+            Interact::StopScroll(true)
+            Layout::ZIndex(Z_INDEX_MODAL)
         };
         let column_style: Style = style! {
-            Padding::new(Edges::symmetric(SPACE_LG, SPACE_XL))
-            Gap::new(SPACE_MD)
-            AlignItems::Center
-            Background::new(card_s.get_bg())
-            Border::new(geometry.get_border_width(), card_s.get_border())
-            Radius::new(geometry.get_radius_lg())
-            Overflow::Hidden
-            geometry.get_shadow_lg()
+            Space::Padding(Edges::symmetric(SPACE_LG, SPACE_XL))
+            Space::Gap(SPACE_MD)
+            Flex::AlignItems(Center)
+            Paint::Background(card_s.get_bg())
+            Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
+            Paint::Radius(geometry.get_radius_lg())
+            Layout::Overflow(Hidden)
+            Paint::Shadow(geometry.get_shadow_lg())
         };
         let text_style: Style = style! {
-            FontSize::new(14.0)
-            FontWeight::Medium
-            TextColor::new(card_s.get_fg())
+            Text::Size(14.0)
+            Text::Weight(Medium)
+            Text::Color(card_s.get_fg())
         };
         let portal: NodeId = view! {
             portal {
@@ -2508,16 +2510,16 @@ impl EuvLoading {
                 }
             }
         };
-        ctx.on_click(portal, move |ui_event: &UiEvent| {
+        ctx.on_click(portal, move |ui_event: &Event| {
             if ui_event.get_target() == portal {
                 let _: bool = active.set_if_changed(false);
             }
         });
         for key_target in [portal, card].into_iter() {
-            ctx.on_key(key_target, move |interaction_event: &UiEvent| {
+            ctx.on_key(key_target, move |interaction_event: &Event| {
                 if matches!(
                     interaction_event.get_kind(),
-                    UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
                 ) && active.get_untracked()
                 {
                     let _: bool = active.set_if_changed(false);
@@ -2813,7 +2815,7 @@ impl EuvWebViewSheet {
         let mut body_scroll_node: NodeId = NodeId::default();
         let sheet_corner_radius: f32 = init_geometry.get_radius_xl();
         let mut panel_base_style: Style = style! {
-            FlexDirection::Column
+            Flex::Direction(Column)
         };
         let _: &mut PaintStyle = panel_base_style
             .get_mut_paint()
@@ -2824,87 +2826,87 @@ impl EuvWebViewSheet {
                 0.0,
             ));
         let scrim_portal_style: Style = style! {
-            FlexDirection::Column
-            Display::None
-            Position::Fixed
-            Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            JustifyContent::End
-            Background::new(init_palette.get_overlay())
-            Opacity::new(0.0)
-            PointerEvents::None
-            StopScrollPropagation::new(true)
-            ZIndex::new(Z_INDEX_DRAWER)
+            Flex::Direction(Column)
+            Layout::Display(None)
+            Layout::Position(Fixed)
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Flex::JustifyContent(End)
+            Paint::Background(init_palette.get_overlay())
+            Paint::Opacity(0.0)
+            Interact::PointerEvents(None)
+            Interact::StopScroll(true)
+            Layout::ZIndex(Z_INDEX_DRAWER)
         };
         let panel_column_style: Style = style! {
             panel_base_style
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(init_default_height))
-            MaxHeight::new(Length::Percent(92.0))
-            Background::new(card_surface.get_bg())
-            Border::new(init_geometry.get_border_width(), card_surface.get_border())
-            init_geometry.get_shadow_lg()
-            Overflow::Hidden
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(init_default_height))
+            Size::MaxHeight(Length::Percent(92.0))
+            Paint::Background(card_surface.get_bg())
+            Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
+            Paint::Shadow(init_geometry.get_shadow_lg())
+            Layout::Overflow(Hidden)
         };
         let grabber_row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(24.0))
-            FlexShrink::new(0.0)
-            JustifyContent::Center
-            AlignItems::Center
-            CursorIcon::NsResize
-            StopScrollPropagation::new(true)
-            StopEventPropagation::new(true)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(24.0))
+            Flex::Shrink(0.0)
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Interact::Cursor(NsResize)
+            Interact::StopScroll(true)
+            Interact::StopEvent(true)
         };
         let grabber_pill_style: Style = style! {
-            Width::new(Length::Px(44.0))
-            Height::new(Length::Px(5.0))
-            Radius::new(RADIUS_PILL)
-            Background::new(init_palette.get_muted_foreground().with_alpha(128))
+            Size::Width(Length::Number(44.0))
+            Size::Height(Length::Number(5.0))
+            Paint::Radius(RADIUS_PILL)
+            Paint::Background(init_palette.get_muted_foreground().with_alpha(128))
         };
         let header_row_style: Style = style! {
-            FlexDirection::Row
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::new(
+            Flex::Direction(Row)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::new(
                 0.0,
                 SPACE_MD + init_safe.get_right(),
                 SPACE_SM,
                 SPACE_MD + init_safe.get_left()
             ))
-            JustifyContent::SpaceBetween
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            FlexShrink::new(0.0)
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Flex::Shrink(0.0)
         };
         let address_pill_style = move || -> Style {
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_pal: ThemePalette = live_tok.get_palette();
             let live_geo: ThemeGeometry = live_tok.get_geometry();
             style! {
-                FlexDirection::Row
-                FlexGrow::new(1.0)
-                FlexShrink::new(1.0)
-                MinWidth::new(Length::Px(0.0))
-                Height::new(Length::Px(live_geo.get_control_sm()))
-                Padding::new(Edges::symmetric(0.0, SPACE_SM))
-                AlignItems::Center
-                Background::new(live_pal.get_muted())
-                Border::new(live_geo.get_border_width(), live_pal.get_border())
-                Radius::new(live_geo.get_radius_sm())
-                Overflow::Hidden
+                Flex::Direction(Row)
+                Flex::Grow(1.0)
+                Flex::Shrink(1.0)
+                Size::MinWidth(Length::Number(0.0))
+                Size::Height(Length::Number(live_geo.get_control_sm()))
+                Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+                Flex::AlignItems(Center)
+                Paint::Background(live_pal.get_muted())
+                Paint::Border(Border::new(live_geo.get_border_width(), live_pal.get_border()))
+                Paint::Radius(live_geo.get_radius_sm())
+                Layout::Overflow(Hidden)
             }
         };
         let address_text_style = move || -> Style {
             let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
             style! {
-                FlexGrow::new(1.0)
-                FlexShrink::new(1.0)
-                MinWidth::new(Length::Px(0.0))
-                FontSize::new(12.0)
-                FontFamily::Monospace
-                TextColor::new(live_pal.get_muted_foreground())
-                TextOverflow::Ellipsis
+                Flex::Grow(1.0)
+                Flex::Shrink(1.0)
+                Size::MinWidth(Length::Number(0.0))
+                Text::Size(12.0)
+                Text::Family(Monospace)
+                Text::Color(live_pal.get_muted_foreground())
+                Text::Overflow(Ellipsis)
             }
         };
         let address_url_text = move || -> String {
@@ -2916,9 +2918,9 @@ impl EuvWebViewSheet {
             }
         };
         let controls_row_style: Style = style! {
-            FlexShrink::new(0.0)
-            AlignItems::Center
-            Gap::new(SPACE_XS)
+            Flex::Shrink(0.0)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_XS)
         };
         let icon_button_style = move || -> Style {
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
@@ -2928,21 +2930,21 @@ impl EuvWebViewSheet {
             let surface_cols: SurfaceColors =
                 live_pal.interaction_colors(InteractionRole::OutlineSurface, false, false, false);
             style! {
-                FlexDirection::Row
-                Width::new(Length::Px(ctrl_size))
-                Height::new(Length::Px(ctrl_size))
-                JustifyContent::Center
-                AlignItems::Center
-                Background::new(surface_cols.get_bg())
-                Border::new(live_geo.get_border_width(), surface_cols.get_border())
-                Radius::new(live_geo.get_radius_sm())
-                CursorIcon::Pointer
-                Overflow::Hidden
+                Flex::Direction(Row)
+                Size::Width(Length::Number(ctrl_size))
+                Size::Height(Length::Number(ctrl_size))
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
+                Paint::Background(surface_cols.get_bg())
+                Paint::Border(Border::new(live_geo.get_border_width(), surface_cols.get_border()))
+                Paint::Radius(live_geo.get_radius_sm())
+                Interact::Cursor(Pointer)
+                Layout::Overflow(Hidden)
             }
         };
         let icon_canvas_style: Style = style! {
-            Width::new(Length::Px(14.0))
-            Height::new(Length::Px(14.0))
+            Size::Width(Length::Number(14.0))
+            Size::Height(Length::Number(14.0))
         };
         let paint_reload_icon = move |bounds: Rect, display_list: &mut DisplayList| {
             let live_pal: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
@@ -2972,7 +2974,7 @@ impl EuvWebViewSheet {
             );
         };
         let title_reload: String = title_owned.clone();
-        let on_reload_click = move |_: &UiEvent| {
+        let on_reload_click = move |_: &Event| {
             let next_count: u32 = reload_count_sig.get_untracked().saturating_add(1);
             let _: bool = reload_count_sig.set(next_count);
             if !reload_webview_sheet_bridge() {
@@ -2982,76 +2984,76 @@ impl EuvWebViewSheet {
                 }
             }
         };
-        let on_open_browser_click = move |_: &UiEvent| {
+        let on_open_browser_click = move |_: &Event| {
             let current_url: String = url_sig.get_untracked();
             let _: bool = open_external_url(&current_url);
         };
-        let on_close_click = move |_: &UiEvent| {
+        let on_close_click = move |_: &Event| {
             let _: bool = open_sig.set_if_changed(false);
         };
         let divider_style = move || -> Style {
             let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
             style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Px(1.0))
-                Background::new(live_pal.get_border())
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Number(1.0))
+                Paint::Background(live_pal.get_border())
             }
         };
         let scroll_viewport_style: Style = style! {
-            FlexDirection::Column
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinHeight::new(Length::Px(0.0))
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::new(
+            Flex::Direction(Column)
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinHeight(Length::Number(0.0))
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::new(
                 SPACE_MD,
                 SPACE_MD + init_safe.get_right(),
                 SPACE_LG + init_safe.get_bottom(),
                 SPACE_MD + init_safe.get_left()
             ))
-            Gap::new(SPACE_MD)
-            StopScrollPropagation::new(true)
+            Space::Gap(SPACE_MD)
+            Interact::StopScroll(true)
         };
         let preview_card_style = move || -> Style {
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_pal: ThemePalette = live_tok.get_palette();
             let live_geo: ThemeGeometry = live_tok.get_geometry();
             style! {
-                FlexDirection::Column
-                Width::new(Length::Percent(100.0))
-                MinHeight::new(Length::Px(180.0))
-                Padding::new(Edges::all(SPACE_LG))
-                Gap::new(SPACE_SM)
-                Background::new(live_pal.get_background())
-                Border::new(live_geo.get_border_width(), live_pal.get_border())
-                Radius::new(live_geo.get_radius_lg())
-                Overflow::Hidden
+                Flex::Direction(Column)
+                Size::Width(Length::Percent(100.0))
+                Size::MinHeight(Length::Number(180.0))
+                Space::Padding(Edges::all(SPACE_LG))
+                Space::Gap(SPACE_SM)
+                Paint::Background(live_pal.get_background())
+                Paint::Border(Border::new(live_geo.get_border_width(), live_pal.get_border()))
+                Paint::Radius(live_geo.get_radius_lg())
+                Layout::Overflow(Hidden)
             }
         };
         let host_heading_style = move || -> Style {
             let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
             style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(16.0)
-                FontWeight::Bold
-                TextColor::new(live_pal.get_foreground())
+                Size::Width(Length::Percent(100.0))
+                Text::Size(16.0)
+                Text::Weight(Bold)
+                Text::Color(live_pal.get_foreground())
             }
         };
         let path_summary_style = move || -> Style {
             let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
             style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(12.5)
-                FontFamily::Monospace
-                TextColor::new(live_pal.get_primary())
+                Size::Width(Length::Percent(100.0))
+                Text::Size(12.5)
+                Text::Family(Monospace)
+                Text::Color(live_pal.get_primary())
             }
         };
         let caption_text_style = move || -> Style {
             let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
             style! {
-                Width::new(Length::Percent(100.0))
-                FontSize::new(12.5)
-                TextColor::new(live_pal.get_muted_foreground())
+                Size::Width(Length::Percent(100.0))
+                Text::Size(12.5)
+                Text::Color(live_pal.get_muted_foreground())
             }
         };
         let host_heading_text = move || -> String {
@@ -3158,8 +3160,8 @@ impl EuvWebViewSheet {
         let drag_down_h: Rc<Cell<f32>> = Rc::clone(&drag_base_height_cell);
         let drag_down_moved: Rc<Cell<bool>> = Rc::clone(&drag_moved_cell);
         let handle_down: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_down(grabber_row_node, move |event_ref: &UiEvent| {
-            if let UiEventKind::PointerDown(pointer_pos) = event_ref.get_kind() {
+        ctx.on_pointer_down(grabber_row_node, move |event_ref: &Event| {
+            if let EventKind::PointerDown(pointer_pos) = event_ref.get_kind() {
                 handle_down.with_write(
                     |tree: &mut SceneTree| {
                         tree.cancel_subtree_transitions(sheet_panel_node);
@@ -3185,11 +3187,11 @@ impl EuvWebViewSheet {
             let start_y_move: Rc<Cell<f32>> = Rc::clone(&drag_start_y_cell);
             let base_h_move: Rc<Cell<f32>> = Rc::clone(&drag_base_height_cell);
             let moved_flag: Rc<Cell<bool>> = Rc::clone(&drag_moved_cell);
-            ctx.on_pointer_move(target_node, move |event_ref: &UiEvent| {
+            ctx.on_pointer_move(target_node, move |event_ref: &Event| {
                 if !active_move.get() {
                     return;
                 }
-                if let UiEventKind::PointerMove(pointer_pos) = event_ref.get_kind() {
+                if let EventKind::PointerMove(pointer_pos) = event_ref.get_kind() {
                     let delta_y: f32 = pointer_pos.get_y() - start_y_move.get();
                     if delta_y.abs() > 4.0 {
                         moved_flag.set(true);
@@ -3209,7 +3211,7 @@ impl EuvWebViewSheet {
                                 let panel_style: &mut Style = panel_mut.get_mut_style();
                                 let _: &mut LayoutStyle = panel_style
                                     .get_mut_layout()
-                                    .set_height(Length::Px(next_height));
+                                    .set_height(Length::Number(next_height));
                                 let _: &mut PaintStyle = panel_style.get_mut_paint().set_transform(
                                     Transform2D::new(0.0, translate_y, 1.0, 1.0, 0.0),
                                 );
@@ -3224,7 +3226,7 @@ impl EuvWebViewSheet {
             let handle_cancel: SceneHandle = ctx.get_scene().clone();
             let active_cancel: Rc<Cell<bool>> = Rc::clone(&drag_active_cell);
             let moved_cancel: Rc<Cell<bool>> = Rc::clone(&drag_moved_cell);
-            ctx.on_pointer_cancel(target_node, move |_: &UiEvent| {
+            ctx.on_pointer_cancel(target_node, move |_: &Event| {
                 if !active_cancel.replace(false) {
                     return;
                 }
@@ -3268,12 +3270,12 @@ impl EuvWebViewSheet {
             let handle_up: SceneHandle = ctx.get_scene().clone();
             let active_up: Rc<Cell<bool>> = Rc::clone(&drag_active_cell);
             let start_y_up: Rc<Cell<f32>> = Rc::clone(&drag_start_y_cell);
-            ctx.on_pointer_up(target_node, move |event_ref: &UiEvent| {
+            ctx.on_pointer_up(target_node, move |event_ref: &Event| {
                 if !active_up.replace(false) {
                     return;
                 }
                 let delta_y: f32 = match event_ref.get_kind() {
-                    UiEventKind::PointerUp(pointer_pos) => pointer_pos.get_y() - start_y_up.get(),
+                    EventKind::PointerUp(pointer_pos) => pointer_pos.get_y() - start_y_up.get(),
                     _ => 0.0,
                 };
                 let vp_height: f32 = viewport_sig.get_untracked().get_height().max(320.0);
@@ -3311,7 +3313,7 @@ impl EuvWebViewSheet {
                             let panel_style: &mut Style = panel_mut.get_mut_style();
                             let _: &mut LayoutStyle = panel_style
                                 .get_mut_layout()
-                                .set_height(Length::Px(target_height));
+                                .set_height(Length::Number(target_height));
                             let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(sheet_panel_node, dirty_layout | DIRTY_PAINT);
                         }
@@ -3341,13 +3343,13 @@ impl EuvWebViewSheet {
             });
         }
         let scrim_down_moved: Rc<Cell<bool>> = Rc::clone(&drag_moved_cell);
-        ctx.on_pointer_down(scrim_node, move |event_ref: &UiEvent| {
+        ctx.on_pointer_down(scrim_node, move |event_ref: &Event| {
             if event_ref.get_target() == scrim_node {
                 scrim_down_moved.set(false);
             }
         });
         let click_moved_flag: Rc<Cell<bool>> = Rc::clone(&drag_moved_cell);
-        ctx.on_click(scrim_node, move |event_ref: &UiEvent| {
+        ctx.on_click(scrim_node, move |event_ref: &Event| {
             if click_moved_flag.replace(false) {
                 return;
             }
@@ -3356,10 +3358,10 @@ impl EuvWebViewSheet {
             }
         });
         for key_target in [scrim_node, sheet_panel_node].into_iter() {
-            ctx.on_key(key_target, move |event_ref: &UiEvent| {
+            ctx.on_key(key_target, move |event_ref: &Event| {
                 if matches!(
                     event_ref.get_kind(),
-                    UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
                 ) && open_sig.get_untracked()
                 {
                     let _: bool = open_sig.set_if_changed(false);
@@ -3491,7 +3493,7 @@ impl EuvWebViewSheet {
                 };
                 scene_dim.with_write(
                     |tree: &mut SceneTree| {
-                        let next_len: Length = Length::Px(target_height);
+                        let next_len: Length = Length::Number(target_height);
                         let has_active_anim: bool = tree.has_active_transitions();
                         let changed: bool =
                             if let Some(panel_mut) = tree.get_node_mut(sheet_panel_node) {
@@ -3589,7 +3591,7 @@ impl EuvWebViewSheet {
                                     let panel_style: &mut Style = panel_mut.get_mut_style();
                                     let _: &mut LayoutStyle = panel_style
                                         .get_mut_layout()
-                                        .set_height(Length::Px(default_height));
+                                        .set_height(Length::Number(default_height));
                                     let _: &mut PaintStyle =
                                         panel_style.get_mut_paint().set_opacity(1.0).set_transform(
                                             Transform2D::new(0.0, start_ty, 1.0, 1.0, 0.0),
@@ -3690,7 +3692,7 @@ impl EuvWebViewSheet {
                                         panel_ref.get_layout_box().get_bounds().get_height();
                                     let layout_h: f32 =
                                         match panel_ref.style_ref().get_layout().get_height() {
-                                            Length::Px(px_val) if px_val > 40.0 => px_val,
+                                            Length::Number(px_val) if px_val > 40.0 => px_val,
                                             _ => default_height,
                                         };
                                     let resolved_h: f32 =
@@ -3821,18 +3823,18 @@ impl EuvExternalLink {
                 is_pressed,
             );
             style! {
-                FlexDirection::Row
-                Width::new(Length::FitContent)
-                Height::new(Length::Px(live_geo.get_control_sm()))
-                Padding::new(Edges::symmetric(0.0, SPACE_MD))
-                JustifyContent::Center
-                AlignItems::Center
-                Gap::new(SPACE_XS)
-                Background::new(surface_cols.get_bg())
-                Border::new(live_geo.get_border_width(), surface_cols.get_border())
-                Radius::new(live_geo.get_radius_md())
-                CursorIcon::Pointer
-                Overflow::Hidden
+                Flex::Direction(Row)
+                Size::Width(Length::FitContent)
+                Size::Height(Length::Number(live_geo.get_control_sm()))
+                Space::Padding(Edges::symmetric(0.0, SPACE_MD))
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
+                Space::Gap(SPACE_XS)
+                Paint::Background(surface_cols.get_bg())
+                Paint::Border(Border::new(live_geo.get_border_width(), surface_cols.get_border()))
+                Paint::Radius(live_geo.get_radius_md())
+                Interact::Cursor(Pointer)
+                Layout::Overflow(Hidden)
             }
         };
         let label_style = move || -> Style {
@@ -3847,18 +3849,18 @@ impl EuvExternalLink {
                 is_pressed,
             );
             style! {
-                MaxWidth::new(Length::Percent(100.0))
-                FontSize::new(12.5)
-                FontWeight::Medium
-                TextColor::new(surface_cols.get_fg())
-                TextAlign::Center
-                TextOverflow::Ellipsis
+                Size::MaxWidth(Length::Percent(100.0))
+                Text::Size(12.5)
+                Text::Weight(Medium)
+                Text::Color(surface_cols.get_fg())
+                Text::Align(Center)
+                Text::Overflow(Ellipsis)
             }
         };
         let icon_style: Style = style! {
-            Width::new(Length::Px(13.0))
-            Height::new(Length::Px(13.0))
-            FlexShrink::new(0.0)
+            Size::Width(Length::Number(13.0))
+            Size::Height(Length::Number(13.0))
+            Flex::Shrink(0.0)
         };
         let paint_arrow_icon = move |bounds: Rect, display_list: &mut DisplayList| {
             let live_pal: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
@@ -3870,7 +3872,7 @@ impl EuvExternalLink {
             );
         };
         let click_url: String = url_owned;
-        let on_link_click = move |_: &UiEvent| {
+        let on_link_click = move |_: &Event| {
             let launched_ok: bool = open_external_url(&click_url);
             if let Some(callback_ref) = on_open_opt.as_ref() {
                 callback_ref(&click_url, launched_ok);
@@ -3892,25 +3894,25 @@ impl EuvExternalLink {
                 }
             }
         };
-        ctx.on_hover(link_root, move |event_ref: &UiEvent| {
+        ctx.on_hover(link_root, move |event_ref: &Event| {
             match event_ref.get_kind() {
-                UiEventKind::PointerEnter => {
+                EventKind::PointerEnter => {
                     let _: bool = hovered_sig.set_if_changed(true);
                 }
-                UiEventKind::PointerLeave => {
+                EventKind::PointerLeave => {
                     let _: bool = hovered_sig.set_if_changed(false);
                     let _: bool = pressed_sig.set_if_changed(false);
                 }
                 _ => {}
             }
         });
-        ctx.on_pointer_down(link_root, move |_: &UiEvent| {
+        ctx.on_pointer_down(link_root, move |_: &Event| {
             let _: bool = pressed_sig.set_if_changed(true);
         });
-        ctx.on_pointer_up(link_root, move |_: &UiEvent| {
+        ctx.on_pointer_up(link_root, move |_: &Event| {
             let _: bool = pressed_sig.set_if_changed(false);
         });
-        ctx.on_pointer_cancel(link_root, move |_: &UiEvent| {
+        ctx.on_pointer_cancel(link_root, move |_: &Event| {
             let _: bool = hovered_sig.set_if_changed(false);
             let _: bool = pressed_sig.set_if_changed(false);
         });

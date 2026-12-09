@@ -34,7 +34,7 @@ cargo add euv euv-ui
 use {euv::*, euv_ui::*};
 
 fn primary_action(tokens: ThemeTokens) -> NodeId {
-    let on_click = move |_: &UiEvent| {};
+    let on_click = move |_: &Event| {};
 
     view! {
         EuvButton {

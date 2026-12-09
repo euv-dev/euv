@@ -184,8 +184,8 @@ impl ChromeScrollObserver {
     /// # Arguments
     ///
     /// - `&Self` - Shared scroll observer handle.
-    /// - `&UiEvent` - Dispatched scroll event payload.
-    pub(crate) fn observe_unconsumed_up(&self, ui_event: &UiEvent) {
+    /// - `&Event` - Dispatched scroll event payload.
+    pub(crate) fn observe_unconsumed_up(&self, ui_event: &Event) {
         if !self.is_enabled() || !self.get_chrome_hidden().get_untracked() {
             return;
         }
@@ -197,7 +197,7 @@ impl ChromeScrollObserver {
             return;
         }
         let event_dy: f32 = match ui_event.get_kind() {
-            UiEventKind::Scroll(delta) => delta.get_y(),
+            EventKind::Scroll(delta) => delta.get_y(),
             _ => 0.0,
         };
         if event_dy < -0.5 {
@@ -212,8 +212,8 @@ impl ChromeScrollObserver {
     ///
     /// - `&Self` - Shared scroll observer handle.
     /// - `NodeId` - Scrolled container node handle.
-    /// - `&UiEvent` - Dispatched scroll event payload.
-    pub(crate) fn observe(&self, scroll_node: NodeId, ui_event: &UiEvent) {
+    /// - `&Event` - Dispatched scroll event payload.
+    pub(crate) fn observe(&self, scroll_node: NodeId, ui_event: &Event) {
         if !self.is_enabled() {
             return;
         }
@@ -225,7 +225,7 @@ impl ChromeScrollObserver {
             return;
         }
         let event_dy: f32 = match ui_event.get_kind() {
-            UiEventKind::Scroll(delta) => delta.get_y(),
+            EventKind::Scroll(delta) => delta.get_y(),
             _ => 0.0,
         };
         let (visible, scroll_y): (bool, f32) = self.get_scene().with_read(
@@ -514,7 +514,7 @@ impl EuvAppShell {
     #[must_use]
     pub fn on_brand_click<CallbackFn>(mut self, handler: CallbackFn) -> Self
     where
-        CallbackFn: Fn(&UiEvent) + 'static,
+        CallbackFn: Fn(&Event) + 'static,
     {
         self.set_on_brand_click(Some(Rc::new(handler)));
         self
@@ -843,12 +843,12 @@ impl EuvAppShell {
                         continue;
                     }
                     if let Some(wn) = tree.get_node_mut(kid) {
-                        let prev_handler: Option<UiEventHandler> = wn
+                        let prev_handler: Option<EventHandler> = wn
                             .get_handlers()
-                            .handler_for(&UiEventKind::Scroll(Point::default()));
+                            .handler_for(&EventKind::Scroll(Point::default()));
                         let obs_c: ChromeScrollObserver = observer.clone();
-                        let wrapped: UiEventHandler =
-                            Rc::new(RefCell::new(move |ui_event: &UiEvent| {
+                        let wrapped: EventHandler =
+                            Rc::new(RefCell::new(move |ui_event: &Event| {
                                 if let Some(prev) = prev_handler.as_ref()
                                     && let Ok(mut factor_val) = prev.try_borrow_mut()
                                 {
@@ -916,19 +916,19 @@ impl EuvAppShell {
         let initial_owned: String = brand_initial.to_string();
         if let Some(logo_buf) = custom_logo.cloned() {
             let row_nineteenth_style: Style = style! {
-                Width::new(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                Height::new(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                FlexShrink::new(0.0)
-                Radius::new(badge_r)
-                Background::new(palette.get_background())
-                Border::new(geometry.get_border_width(), palette.get_border())
-                JustifyContent::Center
-                AlignItems::Center
-                Overflow::Hidden
+                Size::Width(Length::Number(SHELL_BRAND_BADGE_SIZE))
+                Size::Height(Length::Number(SHELL_BRAND_BADGE_SIZE))
+                Flex::Shrink(0.0)
+                Paint::Radius(badge_r)
+                Paint::Background(palette.get_background())
+                Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
+                Layout::Overflow(Hidden)
             };
             let image_style: Style = style! {
-                Width::new(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                Height::new(Length::Px(SHELL_BRAND_BADGE_SIZE))
+                Size::Width(Length::Number(SHELL_BRAND_BADGE_SIZE))
+                Size::Height(Length::Number(SHELL_BRAND_BADGE_SIZE))
             };
             let badge: NodeId = view! {
                 row {
@@ -947,19 +947,19 @@ impl EuvAppShell {
                 Self::draw_euv_brand_emblem(bounds, draw_commands);
             };
             let row_eighteenth_style: Style = style! {
-                Width::new(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                Height::new(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                FlexShrink::new(0.0)
-                Radius::new(badge_r)
-                Background::new(palette.get_background())
-                Border::new(geometry.get_border_width(), palette.get_border())
-                JustifyContent::Center
-                AlignItems::Center
-                Overflow::Hidden
+                Size::Width(Length::Number(SHELL_BRAND_BADGE_SIZE))
+                Size::Height(Length::Number(SHELL_BRAND_BADGE_SIZE))
+                Flex::Shrink(0.0)
+                Paint::Radius(badge_r)
+                Paint::Background(palette.get_background())
+                Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
+                Layout::Overflow(Hidden)
             };
             let canvas_secondary_style: Style = style! {
-                Width::new(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                Height::new(Length::Px(SHELL_BRAND_BADGE_SIZE))
+                Size::Width(Length::Number(SHELL_BRAND_BADGE_SIZE))
+                Size::Height(Length::Number(SHELL_BRAND_BADGE_SIZE))
             };
             let badge: NodeId = view! {
                 row {
@@ -977,22 +977,22 @@ impl EuvAppShell {
         } else {
             let mut txt_id: NodeId = NodeId::default();
             let row_seventeenth_style: Style = style! {
-                Width::new(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                Height::new(Length::Px(SHELL_BRAND_BADGE_SIZE))
-                FlexShrink::new(0.0)
-                Radius::new(badge_r)
-                Background::new(primary.get_bg())
-                Border::new(geometry.get_border_width(), primary.get_border())
-                Overflow::Hidden
-                JustifyContent::Center
-                AlignItems::Center
+                Size::Width(Length::Number(SHELL_BRAND_BADGE_SIZE))
+                Size::Height(Length::Number(SHELL_BRAND_BADGE_SIZE))
+                Flex::Shrink(0.0)
+                Paint::Radius(badge_r)
+                Paint::Background(primary.get_bg())
+                Paint::Border(Border::new(geometry.get_border_width(), primary.get_border()))
+                Layout::Overflow(Hidden)
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
             };
             let text_eighth_style: Style = style! {
-                FontSize::new(13.0)
-                FontWeight::Bold
-                TextColor::new(primary.get_fg())
-                TextAlign::Center
-                TextOverflow::Clip
+                Text::Size(13.0)
+                Text::Weight(Bold)
+                Text::Color(primary.get_fg())
+                Text::Align(Center)
+                Text::Overflow(Clip)
             };
             let badge: NodeId = view! {
                 row {
@@ -1080,10 +1080,10 @@ impl EuvAppShell {
         let scene_hover: SceneHandle = ctx.get_scene().clone();
         let hov_h: Rc<Cell<bool>> = Rc::clone(&hovered_state);
         let prs_h: Rc<Cell<bool>> = Rc::clone(&pressed_state);
-        ctx.on_hover(node_id, move |ui_event: &UiEvent| {
+        ctx.on_hover(node_id, move |ui_event: &Event| {
             let next_hov: bool = match ui_event.get_kind() {
-                UiEventKind::PointerEnter => true,
-                UiEventKind::PointerLeave => {
+                EventKind::PointerEnter => true,
+                EventKind::PointerLeave => {
                     prs_h.set(false);
                     false
                 }
@@ -1104,7 +1104,7 @@ impl EuvAppShell {
         let scene_down: SceneHandle = ctx.get_scene().clone();
         let hov_d: Rc<Cell<bool>> = Rc::clone(&hovered_state);
         let prs_d: Rc<Cell<bool>> = Rc::clone(&pressed_state);
-        ctx.on_pointer_down(node_id, move |_: &UiEvent| {
+        ctx.on_pointer_down(node_id, move |_: &Event| {
             prs_d.set(true);
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             let cur_hov: bool = hov_d.get();
@@ -1120,7 +1120,7 @@ impl EuvAppShell {
         let scene_up: SceneHandle = ctx.get_scene().clone();
         let hov_u: Rc<Cell<bool>> = Rc::clone(&hovered_state);
         let prs_u: Rc<Cell<bool>> = Rc::clone(&pressed_state);
-        ctx.on_pointer_up(node_id, move |_: &UiEvent| {
+        ctx.on_pointer_up(node_id, move |_: &Event| {
             prs_u.set(false);
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             let cur_hov: bool = hov_u.get();
@@ -1136,7 +1136,7 @@ impl EuvAppShell {
         let scene_cancel: SceneHandle = ctx.get_scene().clone();
         let hov_c: Rc<Cell<bool>> = Rc::clone(&hovered_state);
         let prs_c: Rc<Cell<bool>> = Rc::clone(&pressed_state);
-        ctx.on_pointer_cancel(node_id, move |_: &UiEvent| {
+        ctx.on_pointer_cancel(node_id, move |_: &Event| {
             hov_c.set(false);
             prs_c.set(false);
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1377,8 +1377,8 @@ impl ShellChromePreRevealTargets {
                     portal_st
                         .get_mut_layout()
                         .set_display(Display::Flex)
-                        .set_width(Length::Px(vp_w))
-                        .set_height(Length::Px(active_top_h + div_h));
+                        .set_width(Length::Number(vp_w))
+                        .set_height(Length::Number(active_top_h + div_h));
                     portal_st
                         .get_mut_paint()
                         .set_pointer_events(PointerEvents::Auto);
@@ -1413,8 +1413,8 @@ impl ShellChromePreRevealTargets {
                         dock_st
                             .get_mut_layout()
                             .set_display(Display::Flex)
-                            .set_width(Length::Px(chrome.get_dock_width()))
-                            .set_height(Length::Px(chrome.get_dock_height()))
+                            .set_width(Length::Number(chrome.get_dock_width()))
+                            .set_height(Length::Number(chrome.get_dock_height()))
                             .set_left(Some(chrome.get_dock_left()))
                             .set_bottom(dock_bottom_opt)
                             .set_right(None)
@@ -1715,31 +1715,31 @@ impl EuvAppShell {
                 format_shell_fps_mobile_label(fps_bucket)
             };
             let row_sixteenth_style: Style = style! {
-                init_fps_disp
-                MinWidth::new(Length::Px(48.0))
-                Height::new(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-                Padding::new(Edges::symmetric(0.0, SPACE_SM))
-                Radius::new(geometry.get_radius_md())
-                JustifyContent::Center
-                AlignItems::Center
-                Gap::new(SPACE_XS)
-                Background::new(palette.get_background())
-                Border::new(geometry.get_border_width(), palette.get_border())
-                Overflow::Hidden
+                Layout::Display(init_fps_disp)
+                Size::MinWidth(Length::Number(48.0))
+                Size::Height(Length::Number(SHELL_TOPBAR_CONTROL_HEIGHT))
+                Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+                Paint::Radius(geometry.get_radius_md())
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
+                Space::Gap(SPACE_XS)
+                Paint::Background(palette.get_background())
+                Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                Layout::Overflow(Hidden)
             };
             let view_seventh_style: Style = style! {
-                Width::new(Length::Px(6.0))
-                Height::new(Length::Px(6.0))
-                Radius::new(RADIUS_PILL)
-                Background::new(init_dot_col)
+                Size::Width(Length::Number(6.0))
+                Size::Height(Length::Number(6.0))
+                Paint::Radius(RADIUS_PILL)
+                Paint::Background(init_dot_col)
             };
             let text_seventh_style: Style = style! {
-                FontSize::new(11.0)
-                FontFamily::Monospace
-                FontWeight::Bold
-                TextColor::new(init_topbar_ctrl_fg)
-                TextAlign::Center
-                TextOverflow::Clip
+                Text::Size(11.0)
+                Text::Family(Monospace)
+                Text::Weight(Bold)
+                Text::Color(init_topbar_ctrl_fg)
+                Text::Align(Center)
+                Text::Overflow(Clip)
             };
             let pill: NodeId = view! {
                 row {
@@ -1772,31 +1772,31 @@ impl EuvAppShell {
                 format_shell_fps_desktop_label(fps_bucket_sig.get(), hz_bucket_sig.get())
             };
             let row_fifteenth_style: Style = style! {
-                init_fps_disp
-                MinWidth::new(Length::Px(84.0))
-                Height::new(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-                Padding::new(Edges::symmetric(0.0, SPACE_SM))
-                Radius::new(geometry.get_radius_md())
-                JustifyContent::Center
-                AlignItems::Center
-                Gap::new(SPACE_XS)
-                Background::new(palette.get_background())
-                Border::new(geometry.get_border_width(), palette.get_border())
-                Overflow::Hidden
+                Layout::Display(init_fps_disp)
+                Size::MinWidth(Length::Number(84.0))
+                Size::Height(Length::Number(SHELL_TOPBAR_CONTROL_HEIGHT))
+                Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+                Paint::Radius(geometry.get_radius_md())
+                Flex::JustifyContent(Center)
+                Flex::AlignItems(Center)
+                Space::Gap(SPACE_XS)
+                Paint::Background(palette.get_background())
+                Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                Layout::Overflow(Hidden)
             };
             let view_sixth_style: Style = style! {
-                Width::new(Length::Px(6.0))
-                Height::new(Length::Px(6.0))
-                Radius::new(RADIUS_PILL)
-                Background::new(init_dot_col)
+                Size::Width(Length::Number(6.0))
+                Size::Height(Length::Number(6.0))
+                Paint::Radius(RADIUS_PILL)
+                Paint::Background(init_dot_col)
             };
             let text_sixth_style: Style = style! {
-                FontSize::new(11.0)
-                FontFamily::Monospace
-                FontWeight::Bold
-                TextColor::new(init_topbar_ctrl_fg)
-                TextAlign::Center
-                TextOverflow::Clip
+                Text::Size(11.0)
+                Text::Family(Monospace)
+                Text::Weight(Bold)
+                Text::Color(init_topbar_ctrl_fg)
+                Text::Align(Center)
+                Text::Overflow(Clip)
             };
             let pill: NodeId = view! {
                 row {
@@ -1829,14 +1829,14 @@ impl EuvAppShell {
                 live_p.surface(SurfaceRole::Background).get_fg(),
             );
         };
-        let on_toggle_menu_btn = move |_: &UiEvent| {
+        let on_toggle_menu_btn = move |_: &Event| {
             let _: bool = menu_open.set(!menu_open.get_untracked());
         };
         let show_menu_btn: bool =
             !has_bottom_nav || (has_custom_brand_action && drawer_open_opt.is_none());
         let top_brand_cb: Option<ShellBrandClickHandler> = on_brand_click_opt.clone();
         let top_brand_url: Option<String> = brand_url_opt.clone();
-        let on_top_brand_click = move |ui_event: &UiEvent| {
+        let on_top_brand_click = move |ui_event: &Event| {
             if let Some(callback_fn) = top_brand_cb.as_ref() {
                 callback_fn(ui_event);
             } else if let Some(url) = top_brand_url.as_ref() {
@@ -1847,7 +1847,7 @@ impl EuvAppShell {
         };
         let drawer_brand_cb: Option<ShellBrandClickHandler> = on_brand_click_opt.clone();
         let drawer_brand_url: Option<String> = brand_url_opt.clone();
-        let on_drawer_brand_click = move |interaction_event: &UiEvent| {
+        let on_drawer_brand_click = move |interaction_event: &Event| {
             if let Some(handler_cb) = drawer_brand_cb.as_ref() {
                 handler_cb(interaction_event);
             } else if let Some(url) = drawer_brand_url.as_ref() {
@@ -1890,288 +1890,288 @@ impl EuvAppShell {
             CursorIcon::Default
         };
         let column_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Background::new(palette.get_background())
-            Overflow::Hidden
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Paint::Background(palette.get_background())
+            Layout::Overflow(Hidden)
         };
         let column_secondary_style: Style = style! {
-            if init_desktop { Display::None } else { Display::Flex }
-            if init_desktop { Position::Relative } else { Position::Absolute }
-            Inset::new(Some(0.0), Some(0.0), None, Some(0.0))
-            Width::new(Length::Percent(100.0))
-            FlexShrink::new(0.0)
-            Overflow::Hidden
-            ZIndex::new(Z_INDEX_CHROME)
+            Layout::Display(if init_desktop { Display::None } else { Display::Flex })
+            Layout::Position(if init_desktop { Position::Relative } else { Position::Absolute })
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), None, Some(0.0)))
+            Size::Width(Length::Percent(100.0))
+            Flex::Shrink(0.0)
+            Layout::Overflow(Hidden)
+            Layout::ZIndex(Z_INDEX_CHROME)
         };
         let row_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(MOBILE_HEADER_HEIGHT))
-            JustifyContent::SpaceBetween
-            AlignItems::Center
-            Gap::new(SPACE_XS)
-            Background::new(palette.get_card())
-            Overflow::Hidden
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(MOBILE_HEADER_HEIGHT))
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_XS)
+            Paint::Background(palette.get_card())
+            Layout::Overflow(Hidden)
         };
         let row_tertiary_style: Style = style! {
-            FlexGrow::new(0.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            Height::new(Length::Px(SHELL_BRAND_TARGET_HEIGHT))
-            Padding::new(Edges::symmetric(SHELL_BRAND_PAD_V, SHELL_BRAND_PAD_H))
-            Radius::new(geometry.get_radius_md())
-            JustifyContent::Center
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Overflow::Hidden
-            CursorIcon::Pointer
+            Flex::Grow(0.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Size::Height(Length::Number(SHELL_BRAND_TARGET_HEIGHT))
+            Space::Padding(Edges::symmetric(SHELL_BRAND_PAD_V, SHELL_BRAND_PAD_H))
+            Paint::Radius(geometry.get_radius_md())
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Layout::Overflow(Hidden)
+            Interact::Cursor(Pointer)
         };
         let text_style: Style = style! {
-            FlexGrow::new(0.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(14.0)
-            FontWeight::Bold
-            TextColor::new(palette.get_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
+            Flex::Grow(0.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Text::Size(14.0)
+            Text::Weight(Bold)
+            Text::Color(palette.get_foreground())
+            Layout::Overflow(Hidden)
+            Text::Overflow(Ellipsis)
         };
         let row_quaternary_style: Style = style! {
-            FlexShrink::new(0.0)
-            AlignItems::Center
-            Gap::new(SPACE_XS)
+            Flex::Shrink(0.0)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_XS)
         };
         let row_fifth_style: Style = style! {
-            Width::new(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            Height::new(Length::Px(SHELL_TOPBAR_CONTROL_HEIGHT))
-            JustifyContent::Center
-            AlignItems::Center
-            Radius::new(geometry.get_radius_md())
-            Background::new(palette.get_background())
-            Border::new(geometry.get_border_width(), palette.get_border())
-            Overflow::Hidden
-            CursorIcon::Pointer
+            Size::Width(Length::Number(SHELL_TOPBAR_CONTROL_HEIGHT))
+            Size::Height(Length::Number(SHELL_TOPBAR_CONTROL_HEIGHT))
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Paint::Radius(geometry.get_radius_md())
+            Paint::Background(palette.get_background())
+            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+            Layout::Overflow(Hidden)
+            Interact::Cursor(Pointer)
         };
         let canvas_style: Style = style! {
-            Width::new(Length::Px(15.0))
-            Height::new(Length::Px(15.0))
+            Size::Width(Length::Number(15.0))
+            Size::Height(Length::Number(15.0))
         };
         let view_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(div_h))
-            Background::new(palette.get_border())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(div_h))
+            Paint::Background(palette.get_border())
         };
         let column_tertiary_style: Style = style! {
-            if init_desktop { Display::Flex } else { Display::None }
-            if init_desktop { Position::Absolute } else { Position::Relative }
-            Inset::new(Some(0.0), Some(0.0), None, Some(0.0))
-            Width::new(Length::Percent(100.0))
-            FlexShrink::new(0.0)
-            Overflow::Hidden
-            ZIndex::new(Z_INDEX_CHROME)
+            Layout::Display(if init_desktop { Display::Flex } else { Display::None })
+            Layout::Position(if init_desktop { Position::Absolute } else { Position::Relative })
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), None, Some(0.0)))
+            Size::Width(Length::Percent(100.0))
+            Flex::Shrink(0.0)
+            Layout::Overflow(Hidden)
+            Layout::ZIndex(Z_INDEX_CHROME)
         };
         let row_sixth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(SHELL_DESKTOP_HEADER_HEIGHT))
-            JustifyContent::SpaceBetween
-            AlignItems::Center
-            Gap::new(SPACE_MD)
-            Padding::new(Edges::symmetric(0.0, SPACE_MD))
-            Background::new(palette.get_card())
-            Overflow::Hidden
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(SHELL_DESKTOP_HEADER_HEIGHT))
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_MD)
+            Space::Padding(Edges::symmetric(0.0, SPACE_MD))
+            Paint::Background(palette.get_card())
+            Layout::Overflow(Hidden)
         };
         let row_seventh_style: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Overflow::Hidden
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Layout::Overflow(Hidden)
         };
         let row_eighth_style: Style = style! {
-            FlexShrink::new(0.0)
-            Height::new(Length::Px(SHELL_BRAND_TARGET_HEIGHT))
-            Padding::new(Edges::symmetric(SHELL_BRAND_PAD_V, SHELL_BRAND_PAD_H))
-            Radius::new(geometry.get_radius_md())
-            JustifyContent::Center
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Overflow::Hidden
-            desktop_brand_cursor
+            Flex::Shrink(0.0)
+            Size::Height(Length::Number(SHELL_BRAND_TARGET_HEIGHT))
+            Space::Padding(Edges::symmetric(SHELL_BRAND_PAD_V, SHELL_BRAND_PAD_H))
+            Paint::Radius(geometry.get_radius_md())
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Layout::Overflow(Hidden)
+            Interact::Cursor(desktop_brand_cursor)
         };
         let text_secondary_style: Style = style! {
-            FontSize::new(15.0)
-            FontWeight::Bold
-            TextColor::new(palette.get_foreground())
+            Text::Size(15.0)
+            Text::Weight(Bold)
+            Text::Color(palette.get_foreground())
         };
         let text_tertiary_style: Style = style! {
-            Display::None
-            FlexShrink::new(0.0)
-            FontSize::new(13.0)
-            FontWeight::Normal
-            TextColor::new(palette.get_muted_foreground())
+            Layout::Display(None)
+            Flex::Shrink(0.0)
+            Text::Size(13.0)
+            Text::Weight(Normal)
+            Text::Color(palette.get_muted_foreground())
         };
         let text_quaternary_style: Style = style! {
-            Display::None
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(13.0)
-            FontWeight::Medium
-            TextColor::new(palette.get_muted_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
+            Layout::Display(None)
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Text::Size(13.0)
+            Text::Weight(Medium)
+            Text::Color(palette.get_muted_foreground())
+            Layout::Overflow(Hidden)
+            Text::Overflow(Ellipsis)
         };
         let row_ninth_style: Style = style! {
-            FlexShrink::new(0.0)
-            AlignItems::Center
-            Gap::new(SPACE_SM)
+            Flex::Shrink(0.0)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
         };
         let row_tenth_style: Style = style! {
-            FlexGrow::new(1.0)
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(0.0))
-            Overflow::Hidden
+            Flex::Grow(1.0)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(0.0))
+            Layout::Overflow(Hidden)
         };
         let scroll_style: Style = style! {
-            FlexDirection::Column
-            if init_desktop && init_sidebar_visible { Display::Flex } else { Display::None }
-            Width::new(Length::Px(SHELL_DESKTOP_SIDEBAR_WIDTH))
-            Height::new(Length::Percent(100.0))
-            MinHeight::new(Length::Px(0.0))
-            FlexShrink::new(0.0)
-            Overflow::Scroll
-            Gap::new(SPACE_MD)
-            Background::new(palette.get_card())
-            ZIndex::new(Z_INDEX_CHROME)
+            Flex::Direction(Column)
+            Layout::Display(if init_desktop && init_sidebar_visible { Display::Flex } else { Display::None })
+            Size::Width(Length::Number(SHELL_DESKTOP_SIDEBAR_WIDTH))
+            Size::Height(Length::Percent(100.0))
+            Size::MinHeight(Length::Number(0.0))
+            Flex::Shrink(0.0)
+            Layout::Overflow(Scroll)
+            Space::Gap(SPACE_MD)
+            Paint::Background(palette.get_card())
+            Layout::ZIndex(Z_INDEX_CHROME)
         };
         let view_tertiary_style: Style = style! {
-            if init_desktop && init_sidebar_visible { Display::Flex } else { Display::None }
-            Width::new(Length::Px(div_h))
-            Height::new(Length::Percent(100.0))
-            FlexShrink::new(0.0)
-            Background::new(palette.get_border())
-            ZIndex::new(Z_INDEX_CHROME)
+            Layout::Display(if init_desktop && init_sidebar_visible { Display::Flex } else { Display::None })
+            Size::Width(Length::Number(div_h))
+            Size::Height(Length::Percent(100.0))
+            Flex::Shrink(0.0)
+            Paint::Background(palette.get_border())
+            Layout::ZIndex(Z_INDEX_CHROME)
         };
         let column_quaternary_style: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            Height::new(Length::Percent(100.0))
-            Overflow::Hidden
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Size::Height(Length::Percent(100.0))
+            Layout::Overflow(Hidden)
         };
         let scroll_secondary_style: Style = style! {
-            FlexDirection::Column
-            FlexGrow::new(1.0)
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            MinWidth::new(Length::Px(0.0))
-            AlignItems::Center
-            if has_managed_outlet { Overflow::Hidden } else { Overflow::Scroll }
-            Gap::new(if has_managed_outlet { 0.0 } else { SPACE_LG })
+            Flex::Direction(Column)
+            Flex::Grow(1.0)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Size::MinWidth(Length::Number(0.0))
+            Flex::AlignItems(Center)
+            Layout::Overflow(if has_managed_outlet { Overflow::Hidden } else { Overflow::Scroll })
+            Space::Gap(if has_managed_outlet { 0.0 } else { SPACE_LG })
         };
         let top_chrome_inflow_slot_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexShrink::new(0.0)
-            Overflow::Hidden
-            ZIndex::new(Z_INDEX_CHROME - 1)
+            Size::Width(Length::Percent(100.0))
+            Flex::Shrink(0.0)
+            Layout::Overflow(Hidden)
+            Layout::ZIndex(Z_INDEX_CHROME - 1)
         };
         let top_chrome_portal_style: Style = style! {
-            FlexDirection::Column
-            Display::None
-            Position::Absolute
-            Inset::new(Some(0.0), Some(0.0), None, Some(0.0))
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(MOBILE_HEADER_HEIGHT + div_h))
-            Overflow::Hidden
-            PointerEvents::None
-            ZIndex::new(Z_INDEX_CHROME - 1)
+            Flex::Direction(Column)
+            Layout::Display(None)
+            Layout::Position(Absolute)
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), None, Some(0.0)))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(MOBILE_HEADER_HEIGHT + div_h))
+            Layout::Overflow(Hidden)
+            Interact::PointerEvents(None)
+            Layout::ZIndex(Z_INDEX_CHROME - 1)
         };
         let row_eleventh_style: Style = style! {
-            if has_bottom_nav && !init_desktop { Display::Flex } else { Display::None }
-            Position::Fixed
-            Inset::new(None, None, Some(SHELL_BOTTOM_NAV_FLOAT_COMPACT), Some(SHELL_BOTTOM_NAV_SIDE_MARGIN))
-            Width::new(Length::Px(340.0))
-            Height::new(Length::Px(SHELL_BOTTOM_NAV_HEIGHT))
-            Padding::new(if init_frameless_dock { Edges::all(0.0) } else { dock_host_pad })
-            JustifyContent::Center
-            AlignItems::Center
-            Background::new(if init_frameless_dock { COLOR_TRANSPARENT } else { palette.get_card().with_alpha(SHELL_BOTTOM_NAV_BG_ALPHA) })
-            Border::new(if init_frameless_dock { 0.0 } else { geometry.get_border_width() }, if init_frameless_dock { COLOR_TRANSPARENT } else { palette.get_border() })
-            Radius::new(if init_frameless_dock { 0.0 } else { dock_radius })
-            if init_frameless_dock { Shadow::default() } else { geometry.get_shadow_lg() }
-            Overflow::Hidden
-            if has_bottom_nav && !init_desktop { PointerEvents::Auto } else { PointerEvents::None }
-            StopScrollPropagation::new(true)
-            ZIndex::new(Z_INDEX_CHROME)
+            Layout::Display(if has_bottom_nav && !init_desktop { Display::Flex } else { Display::None })
+            Layout::Position(Fixed)
+            Space::Inset(Inset::new(None, None, Some(SHELL_BOTTOM_NAV_FLOAT_COMPACT), Some(SHELL_BOTTOM_NAV_SIDE_MARGIN)))
+            Size::Width(Length::Number(340.0))
+            Size::Height(Length::Number(SHELL_BOTTOM_NAV_HEIGHT))
+            Space::Padding(if init_frameless_dock { Edges::all(0.0) } else { dock_host_pad })
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Paint::Background(if init_frameless_dock { COLOR_TRANSPARENT } else { palette.get_card().with_alpha(SHELL_BOTTOM_NAV_BG_ALPHA) })
+            Paint::Border(Border::new(if init_frameless_dock { 0.0 } else { geometry.get_border_width() }, if init_frameless_dock { COLOR_TRANSPARENT } else { palette.get_border() }))
+            Paint::Radius(if init_frameless_dock { 0.0 } else { dock_radius })
+            if init_frameless_dock { Paint::Shadow(Shadow::default()) } else { Paint::Shadow(geometry.get_shadow_lg()) }
+            Layout::Overflow(Hidden)
+            Interact::PointerEvents(if has_bottom_nav && !init_desktop { PointerEvents::Auto } else { PointerEvents::None })
+            Interact::StopScroll(true)
+            Layout::ZIndex(Z_INDEX_CHROME)
         };
         let portal_style: Style = style! {
-            FlexDirection::Row
-            Display::None
-            Position::Fixed
-            Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            JustifyContent::Start
-            Background::new(palette.get_overlay())
-            Overflow::Hidden
-            PointerEvents::None
-            StopScrollPropagation::new(true)
-            ZIndex::new(Z_INDEX_DRAWER)
+            Flex::Direction(Row)
+            Layout::Display(None)
+            Layout::Position(Fixed)
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Flex::JustifyContent(Start)
+            Paint::Background(palette.get_overlay())
+            Layout::Overflow(Hidden)
+            Interact::PointerEvents(None)
+            Interact::StopScroll(true)
+            Layout::ZIndex(Z_INDEX_DRAWER)
         };
         let row_twelfth_style: Style = style! {
-            Width::new(Length::Px(248.0))
-            MaxWidth::new(Length::Percent(92.0))
-            Height::new(Length::Percent(100.0))
-            Background::new(palette.get_card())
-            Border::new(geometry.get_border_width(), palette.get_border())
-            geometry.get_shadow_lg()
-            Overflow::Hidden
+            Size::Width(Length::Number(248.0))
+            Size::MaxWidth(Length::Percent(92.0))
+            Size::Height(Length::Percent(100.0))
+            Paint::Background(palette.get_card())
+            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+            Paint::Shadow(geometry.get_shadow_lg())
+            Layout::Overflow(Hidden)
         };
         let scroll_tertiary_style: Style = style! {
-            FlexDirection::Column
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            MinHeight::new(Length::Px(0.0))
-            Height::new(Length::Percent(100.0))
-            Overflow::Scroll
-            Gap::new(SPACE_SM)
-            StopScrollPropagation::new(true)
+            Flex::Direction(Column)
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Size::MinHeight(Length::Number(0.0))
+            Size::Height(Length::Percent(100.0))
+            Layout::Overflow(Scroll)
+            Space::Gap(SPACE_SM)
+            Interact::StopScroll(true)
         };
         let row_thirteenth_style: Style = style! {
-            AlignSelf::Start
-            Height::new(Length::Px(SHELL_BRAND_TARGET_HEIGHT))
-            FlexShrink::new(0.0)
-            JustifyContent::Center
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Padding::new(Edges::symmetric(SHELL_BRAND_PAD_V, SHELL_BRAND_PAD_H))
-            Radius::new(geometry.get_radius_md())
-            Overflow::Hidden
-            CursorIcon::Pointer
+            Flex::AlignSelf(Start)
+            Size::Height(Length::Number(SHELL_BRAND_TARGET_HEIGHT))
+            Flex::Shrink(0.0)
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Space::Padding(Edges::symmetric(SHELL_BRAND_PAD_V, SHELL_BRAND_PAD_H))
+            Paint::Radius(geometry.get_radius_md())
+            Layout::Overflow(Hidden)
+            Interact::Cursor(Pointer)
         };
         let text_fifth_style: Style = style! {
-            FontSize::new(14.5)
-            FontWeight::Bold
-            TextColor::new(palette.get_foreground())
+            Text::Size(14.5)
+            Text::Weight(Bold)
+            Text::Color(palette.get_foreground())
         };
         let row_fourteenth_style: Style = style! {
-            Width::new(Length::Px(20.0))
-            Height::new(Length::Percent(100.0))
-            FlexShrink::new(0.0)
-            JustifyContent::Center
-            AlignItems::Center
-            CursorIcon::EwResize
-            StopScrollPropagation::new(true)
-            StopEventPropagation::new(true)
+            Size::Width(Length::Number(20.0))
+            Size::Height(Length::Percent(100.0))
+            Flex::Shrink(0.0)
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Interact::Cursor(EwResize)
+            Interact::StopScroll(true)
+            Interact::StopEvent(true)
         };
         let view_quaternary_style: Style = style! {
-            Width::new(Length::Px(4.0))
-            Height::new(Length::Px(46.0))
-            Radius::new(RADIUS_PILL)
-            Background::new(palette.get_muted_foreground().with_alpha(128))
+            Size::Width(Length::Number(4.0))
+            Size::Height(Length::Number(46.0))
+            Paint::Radius(RADIUS_PILL)
+            Paint::Background(palette.get_muted_foreground().with_alpha(128))
         };
         let root: NodeId = view! {
             column {
@@ -2356,7 +2356,7 @@ impl EuvAppShell {
                 },
                 (),
             );
-            ctx.on_click(desktop_brand_row, move |event_payload: &UiEvent| {
+            ctx.on_click(desktop_brand_row, move |event_payload: &Event| {
                 if let Some(callback_fn_primary) = desktop_brand_cb.as_ref() {
                     callback_fn_primary(event_payload);
                 } else if let Some(url) = desktop_brand_url.as_ref() {
@@ -2387,14 +2387,14 @@ impl EuvAppShell {
         );
         if auto_hide_capable {
             let reveal_scroll_obs: ChromeScrollObserver = scroll_observer.clone();
-            ctx.on_scroll(content_column, move |dispatched_event: &UiEvent| {
+            ctx.on_scroll(content_column, move |dispatched_event: &Event| {
                 reveal_scroll_obs.observe_unconsumed_up(dispatched_event);
             });
         }
         if !has_managed_outlet {
             let main_clamp_scene: SceneHandle = ctx.get_scene().clone();
             let main_scroll_obs: ChromeScrollObserver = scroll_observer.clone();
-            ctx.on_scroll(main_area, move |event_item: &UiEvent| {
+            ctx.on_scroll(main_area, move |event_item: &Event| {
                 main_clamp_scene.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(cur) = tree.get_node(main_area).map(|node_entry: &SceneNode| {
@@ -2418,7 +2418,7 @@ impl EuvAppShell {
             let scene_pe: SceneHandle = ctx.get_scene().clone();
             let hooked_pe: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&hooked_scroll_nodes);
             let obs_pe: ChromeScrollObserver = scroll_observer.clone();
-            ctx.on_pointer_enter(main_area, move |_: &UiEvent| {
+            ctx.on_pointer_enter(main_area, move |_: &Event| {
                 Self::attach_outlet_scroll_observers(&scene_pe, main_content, &hooked_pe, &obs_pe);
             });
         }
@@ -2428,8 +2428,8 @@ impl EuvAppShell {
         let d_down_moved: Rc<Cell<bool>> = drawer_drag_moved.clone();
         let d_down_portal_left: Rc<Cell<f32>> = drawer_portal_left_cell.clone();
         let h_down: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_down(drawer_grabber, move |ui_event_primary: &UiEvent| {
-            if let UiEventKind::PointerDown(sample_point) = ui_event_primary.get_kind() {
+        ctx.on_pointer_down(drawer_grabber, move |ui_event_primary: &Event| {
+            if let EventKind::PointerDown(sample_point) = ui_event_primary.get_kind() {
                 h_down.with_write(
                     |tree: &mut SceneTree| {
                         tree.cancel_subtree_transitions(drawer_panel);
@@ -2453,7 +2453,7 @@ impl EuvAppShell {
             }
         });
         let d_scrim_moved: Rc<Cell<bool>> = drawer_drag_moved.clone();
-        ctx.on_pointer_down(drawer_portal, move |_: &UiEvent| {
+        ctx.on_pointer_down(drawer_portal, move |_: &Event| {
             d_scrim_moved.set(false);
         });
         for target_node in [drawer_grabber, drawer_panel, drawer_portal].into_iter() {
@@ -2463,11 +2463,11 @@ impl EuvAppShell {
             let bw_move: Rc<Cell<f32>> = drawer_drag_base_w.clone();
             let dm_move: Rc<Cell<bool>> = drawer_drag_moved.clone();
             let pl_move: Rc<Cell<f32>> = drawer_portal_left_cell.clone();
-            ctx.on_pointer_move(target_node, move |ui_event_secondary: &UiEvent| {
+            ctx.on_pointer_move(target_node, move |ui_event_secondary: &Event| {
                 if !da_move.get() {
                     return;
                 }
-                if let UiEventKind::PointerMove(target_point) = ui_event_secondary.get_kind() {
+                if let EventKind::PointerMove(target_point) = ui_event_secondary.get_kind() {
                     let dx: f32 = target_point.get_x() - sx_move.get();
                     if dx.abs() > 4.0 {
                         dm_move.set(true);
@@ -2489,7 +2489,7 @@ impl EuvAppShell {
                                 let computed_style: &mut Style = normal_vec.get_mut_style();
                                 computed_style
                                     .get_mut_layout()
-                                    .set_width(Length::Px(next_w));
+                                    .set_width(Length::Number(next_w));
                                 computed_style
                                     .get_mut_paint()
                                     .set_transform(Transform2D::new(tx, 0.0, 1.0, 1.0, 0.0));
@@ -2505,12 +2505,12 @@ impl EuvAppShell {
             let da_up: Rc<Cell<bool>> = drawer_drag_active.clone();
             let sx_up: Rc<Cell<f32>> = drawer_drag_start_x.clone();
             let pl_up: Rc<Cell<f32>> = drawer_portal_left_cell.clone();
-            ctx.on_pointer_up(target_node, move |ui_event_next: &UiEvent| {
+            ctx.on_pointer_up(target_node, move |ui_event_next: &Event| {
                 if !da_up.replace(false) {
                     return;
                 }
                 let dx: f32 = match ui_event_next.get_kind() {
-                    UiEventKind::PointerUp(vertex_point) => vertex_point.get_x() - sx_up.get(),
+                    EventKind::PointerUp(vertex_point) => vertex_point.get_x() - sx_up.get(),
                     _ => 0.0,
                 };
                 let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
@@ -2551,7 +2551,7 @@ impl EuvAppShell {
                             let element_style: &mut Style = item_count_primary.get_mut_style();
                             element_style
                                 .get_mut_layout()
-                                .set_width(Length::Px(target_w));
+                                .set_width(Length::Number(target_w));
                             if cur_tx.abs() <= 0.5 {
                                 element_style
                                     .get_mut_paint()
@@ -2581,7 +2581,7 @@ impl EuvAppShell {
             let h_cancel: SceneHandle = ctx.get_scene().clone();
             let da_cancel: Rc<Cell<bool>> = drawer_drag_active.clone();
             let dm_cancel: Rc<Cell<bool>> = drawer_drag_moved.clone();
-            ctx.on_pointer_cancel(target_node, move |_: &UiEvent| {
+            ctx.on_pointer_cancel(target_node, move |_: &Event| {
                 if !da_cancel.replace(false) {
                     return;
                 }
@@ -2601,7 +2601,7 @@ impl EuvAppShell {
             });
         }
         let drawer_click_moved: Rc<Cell<bool>> = drawer_drag_moved.clone();
-        ctx.on_click(drawer_portal, move |ui_event_alt: &UiEvent| {
+        ctx.on_click(drawer_portal, move |ui_event_alt: &Event| {
             if drawer_click_moved.replace(false) {
                 return;
             }
@@ -3093,7 +3093,7 @@ impl EuvAppShell {
                                 .get_mut_style()
                                 .get_mut_layout()
                                 .set_display(Display::Flex)
-                                .set_height(Length::Px(mobile_bar_h))
+                                .set_height(Length::Number(mobile_bar_h))
                                 .set_padding(mobile_bar_pad);
                             tree.mark_dirty(top_bar, mask_all);
                         }
@@ -3104,7 +3104,7 @@ impl EuvAppShell {
                                 .get_mut_style()
                                 .get_mut_layout()
                                 .set_display(Display::Flex)
-                                .set_width(Length::Px((vp_w - div_l - div_r).max(0.0)))
+                                .set_width(Length::Number((vp_w - div_l - div_r).max(0.0)))
                                 .set_margin(Edges::new(0.0, div_r, 0.0, div_l));
                             tree.mark_dirty(top_bar_divider, mask_all);
                         }
@@ -3113,7 +3113,7 @@ impl EuvAppShell {
                                 .get_mut_style()
                                 .get_mut_layout()
                                 .set_display(Display::Flex)
-                                .set_height(Length::Px(desktop_bar_h))
+                                .set_height(Length::Number(desktop_bar_h))
                                 .set_padding(desktop_bar_pad);
                             tree.mark_dirty(desktop_top_bar, mask_all);
                         }
@@ -3158,8 +3158,8 @@ impl EuvAppShell {
                                 portal_st
                                     .get_mut_layout()
                                     .set_display(Display::Flex)
-                                    .set_width(Length::Px(vp_w))
-                                    .set_height(Length::Px(active_top_h + div_h));
+                                    .set_width(Length::Number(vp_w))
+                                    .set_height(Length::Number(active_top_h + div_h));
                                 portal_st
                                     .get_mut_paint()
                                     .set_pointer_events(if !top_hidden {
@@ -3172,8 +3172,8 @@ impl EuvAppShell {
                                 portal_st
                                     .get_mut_layout()
                                     .set_display(Display::None)
-                                    .set_width(Length::Px(0.0))
-                                    .set_height(Length::Px(0.0));
+                                    .set_width(Length::Number(0.0))
+                                    .set_height(Length::Number(0.0));
                                 portal_st
                                     .get_mut_paint()
                                     .set_pointer_events(PointerEvents::None);
@@ -3202,14 +3202,14 @@ impl EuvAppShell {
                             item_count_16
                                 .get_mut_style()
                                 .get_mut_layout()
-                                .set_height(Length::Px(body_h));
+                                .set_height(Length::Number(body_h));
                             tree.mark_dirty(body_row, mask_all);
                         }
                         if let Some(item_count_17) = tree.get_node_mut(content_column) {
                             let computed_style_inner: &mut Style = item_count_17.get_mut_style();
                             computed_style_inner
                                 .get_mut_layout()
-                                .set_height(Length::Px(body_h));
+                                .set_height(Length::Number(body_h));
                             computed_style_inner
                                 .get_mut_paint()
                                 .set_stop_scroll_propagation(is_chrome_hidden);
@@ -3221,7 +3221,7 @@ impl EuvAppShell {
                                 .get_mut_layout()
                                 .set_display(desktop_disp)
                                 .set_margin(Edges::all(0.0))
-                                .set_height(Length::Px(body_h));
+                                .set_height(Length::Number(body_h));
                             tree.mark_dirty(nav_divider, mask_all);
                         }
                         if let Some(item_count_19) = tree.get_node_mut(nav_rail) {
@@ -3238,9 +3238,9 @@ impl EuvAppShell {
                                 .get_mut_style()
                                 .get_mut_layout()
                                 .set_display(desktop_disp)
-                                .set_width(Length::Px(SHELL_DESKTOP_SIDEBAR_WIDTH))
+                                .set_width(Length::Number(SHELL_DESKTOP_SIDEBAR_WIDTH))
                                 .set_margin(Edges::all(0.0))
-                                .set_height(Length::Px(body_h))
+                                .set_height(Length::Number(body_h))
                                 .set_padding(Edges::new(
                                     rail_top_pad,
                                     SPACE_SM,
@@ -3290,7 +3290,7 @@ impl EuvAppShell {
                         if let Some(item_count_20) = tree.get_node_mut(main_area) {
                             let lay: &mut LayoutStyle =
                                 item_count_20.get_mut_style().get_mut_layout();
-                            lay.set_height(Length::Px(main_h));
+                            lay.set_height(Length::Number(main_h));
                             if has_managed_outlet {
                                 lay.set_padding(Edges::all(0.0))
                                     .set_overflow(Overflow::Hidden)
@@ -3355,8 +3355,8 @@ impl EuvAppShell {
                                     computed_style_cur
                                         .get_mut_layout()
                                         .set_display(Display::Flex)
-                                        .set_width(Length::Px(dock_w))
-                                        .set_height(Length::Px(dock_h))
+                                        .set_width(Length::Number(dock_w))
+                                        .set_height(Length::Number(dock_h))
                                         .set_left(Some(dock_left))
                                         .set_bottom(dock_bottom)
                                         .set_right(None)
@@ -3400,8 +3400,8 @@ impl EuvAppShell {
                                     computed_style_slot
                                         .get_mut_layout()
                                         .set_display(Display::None)
-                                        .set_width(Length::Px(dock_w))
-                                        .set_height(Length::Px(dock_h))
+                                        .set_width(Length::Number(dock_w))
+                                        .set_height(Length::Number(dock_h))
                                         .set_left(Some(dock_left))
                                         .set_bottom(dock_bottom)
                                         .set_right(None)
@@ -3436,8 +3436,8 @@ impl EuvAppShell {
                                 computed_style_2
                                     .get_mut_layout()
                                     .set_display(Display::Flex)
-                                    .set_width(Length::Px(dock_w))
-                                    .set_height(Length::Px(dock_h))
+                                    .set_width(Length::Number(dock_w))
+                                    .set_height(Length::Number(dock_h))
                                     .set_left(Some(dock_left))
                                     .set_bottom(dock_bottom)
                                     .set_right(None)
@@ -3488,7 +3488,7 @@ impl EuvAppShell {
                             brand_row_node
                                 .get_mut_style()
                                 .get_mut_layout()
-                                .set_height(Length::Px(
+                                .set_height(Length::Number(
                                     SHELL_BRAND_BADGE_SIZE + top_brand_pad_v * 2.0,
                                 ))
                                 .set_padding(Edges::symmetric(top_brand_pad_v, SHELL_BRAND_PAD_H));
@@ -3546,8 +3546,8 @@ impl EuvAppShell {
                                 .get_mut_layout()
                                 .set_left(Some(drawer_portal_left))
                                 .set_right(Some(0.0))
-                                .set_width(Length::Px(drawer_portal_w))
-                                .set_height(Length::Px(drawer_vp_h))
+                                .set_width(Length::Number(drawer_portal_w))
+                                .set_height(Length::Number(drawer_vp_h))
                                 .set_overflow(Overflow::Hidden);
                             if drawer_dirty_needed {
                                 tree.mark_dirty(drawer_portal, mask_all);
@@ -3557,7 +3557,7 @@ impl EuvAppShell {
                             item_count_28
                                 .get_mut_style()
                                 .get_mut_layout()
-                                .set_height(Length::Px(drawer_vp_h));
+                                .set_height(Length::Number(drawer_vp_h));
                             if drawer_dirty_needed {
                                 tree.mark_dirty(drawer_panel, mask_all);
                             }
@@ -3576,7 +3576,7 @@ impl EuvAppShell {
                             item_count_29
                                 .get_mut_style()
                                 .get_mut_layout()
-                                .set_height(Length::Px(drawer_inner_h))
+                                .set_height(Length::Number(drawer_inner_h))
                                 .set_padding(Edges::new(
                                     drawer_top_pad,
                                     SPACE_SM,
@@ -3589,7 +3589,7 @@ impl EuvAppShell {
                         }
                         let drawer_closing: bool = !drawer_open_now && drawer_visible_now;
                         if !drawer_closing {
-                            let drawer_w_len: Length = Length::Px(drawer_target_w);
+                            let drawer_w_len: Length = Length::Number(drawer_target_w);
                             let drawer_resized: bool =
                                 if let Some(item_count_30) = tree.get_node_mut(drawer_panel) {
                                     let changed: bool =
@@ -3907,7 +3907,7 @@ impl EuvAppShell {
                             let computed_style_4: &mut Style = item_count_38.get_mut_style();
                             computed_style_4
                                 .get_mut_layout()
-                                .set_height(Length::Px(next_div_h));
+                                .set_height(Length::Number(next_div_h));
                             computed_style_4
                                 .get_mut_paint()
                                 .set_background(Some(next_p.get_border()));
@@ -3931,7 +3931,7 @@ impl EuvAppShell {
                             let computed_style_5: &mut Style = item_count_41.get_mut_style();
                             computed_style_5
                                 .get_mut_layout()
-                                .set_height(Length::Px(next_div_h));
+                                .set_height(Length::Number(next_div_h));
                             computed_style_5
                                 .get_mut_paint()
                                 .set_background(Some(next_p.get_border()));
@@ -4039,7 +4039,7 @@ impl EuvAppShell {
                             let computed_style_6: &mut Style = item_count_52.get_mut_style();
                             computed_style_6
                                 .get_mut_layout()
-                                .set_width(Length::Px(next_div_h));
+                                .set_width(Length::Number(next_div_h));
                             computed_style_6
                                 .get_mut_paint()
                                 .set_background(Some(next_p.get_border()));
@@ -4293,8 +4293,8 @@ impl EuvAppShell {
                                     .set_display(Display::Flex)
                                     .set_left(Some(portal_left))
                                     .set_right(Some(0.0))
-                                    .set_width(Length::Px(portal_w))
-                                    .set_height(Length::Px(vp_h))
+                                    .set_width(Length::Number(portal_w))
+                                    .set_height(Length::Number(vp_h))
                                     .set_overflow(Overflow::Hidden);
                                 computed_style_7
                                     .get_mut_paint()
@@ -4308,8 +4308,8 @@ impl EuvAppShell {
                                 let computed_style_8: &mut Style = item_count_58.get_mut_style();
                                 computed_style_8
                                     .get_mut_layout()
-                                    .set_width(Length::Px(def_w))
-                                    .set_height(Length::Px(vp_h));
+                                    .set_width(Length::Number(def_w))
+                                    .set_height(Length::Number(vp_h));
                                 computed_style_8
                                     .get_mut_paint()
                                     .set_opacity(1.0)
@@ -4338,7 +4338,7 @@ impl EuvAppShell {
                                 item_count_59
                                     .get_mut_style()
                                     .get_mut_layout()
-                                    .set_height(Length::Px(drawer_inner_h))
+                                    .set_height(Length::Number(drawer_inner_h))
                                     .set_padding(Edges::new(
                                         drawer_top_pad,
                                         SPACE_SM,
@@ -4433,7 +4433,7 @@ impl EuvAppShell {
                                         scene_node_3.get_layout_box().get_bounds().get_width();
                                     let styled_w: f32 =
                                         match scene_node_3.style_ref().get_layout().get_width() {
-                                            Length::Px(px) if px > 40.0 => px,
+                                            Length::Number(px) if px > 40.0 => px,
                                             _ => def_w,
                                         };
                                     let span_width: f32 =
@@ -4580,9 +4580,9 @@ impl EuvDivider {
         let line_w: f32 = tok.get_geometry().get_border_width().max(1.0);
         let is_vert: bool = self.get_vertical();
         let view_style: Style = style! {
-            Width::new(if is_vert { Length::Px(line_w) } else { Length::Percent(100.0) })
-            Height::new(if is_vert { Length::Percent(100.0) } else { Length::Px(line_w) })
-            Background::new(border_color)
+            Size::Width(if is_vert { Length::Number(line_w) } else { Length::Percent(100.0) })
+            Size::Height(if is_vert { Length::Percent(100.0) } else { Length::Number(line_w) })
+            Paint::Background(border_color)
         };
         view! {
             view {
@@ -4653,7 +4653,7 @@ impl EuvPage {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
             .set_width(Length::Percent(100.0))
-            .set_max_width(Length::Px(SHELL_CONTENT_MAX_WIDTH))
+            .set_max_width(Length::Number(SHELL_CONTENT_MAX_WIDTH))
             .set_row_gap(SPACE_LG)
             .set_column_gap(SPACE_LG);
         if let Some(overflow_mode) = opt_style {
@@ -4752,10 +4752,10 @@ impl EuvActionRow {
         let mut ctx: Context = current_context();
         let Self { children } = self;
         let row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexWrap::Wrap
-            AlignItems::Center
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Flex::Wrap(Wrap)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
         };
         let root: NodeId = view! {
             row {
@@ -4787,7 +4787,7 @@ impl EuvActionRow {
                                 let _: &mut LayoutStyle = child_layout
                                     .set_flex_grow(1.0)
                                     .set_flex_shrink(1.0)
-                                    .set_flex_basis(Length::Px(0.0));
+                                    .set_flex_basis(Length::Number(0.0));
                                 if matches!(child_layout.get_min_width(), Length::Auto) {
                                     let min_width_px: f32 = if is_switch_like {
                                         ACTION_ROW_SWITCH_MIN_WIDTH
@@ -4795,7 +4795,7 @@ impl EuvActionRow {
                                         ACTION_ROW_MIN_BUTTON_WIDTH.min(ACTION_ROW_MAX_BUTTON_WIDTH)
                                     };
                                     let _: &mut LayoutStyle =
-                                        child_layout.set_min_width(Length::Px(min_width_px));
+                                        child_layout.set_min_width(Length::Number(min_width_px));
                                 }
                             }
                         }
@@ -4850,9 +4850,9 @@ impl EuvStatGrid {
             Breakpoint::Expanded => max_cols,
         };
         let grid_style: Style = style! {
-            GridColumns::new(init_cols)
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_MD)
+            Layout::GridColumns(init_cols)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_MD)
         };
         let root: NodeId = view! {
             grid {

@@ -34,36 +34,36 @@ impl EuvModal {
         let mut dialog: NodeId = NodeId::default();
         let mut title_node: NodeId = NodeId::default();
         let portal_secondary_style: Style = style! {
-            Position::Fixed
-            Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(init_safe_pad)
-            JustifyContent::Center
-            AlignItems::Center
-            Background::new(theme_palette.get_overlay())
-            if init_open { PointerEvents::Auto } else { PointerEvents::None }
-            StopScrollPropagation::new(true)
-            ZIndex::new(Z_INDEX_MODAL)
-            if init_open { Display::Flex } else { Display::None }
+            Layout::Position(Fixed)
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(init_safe_pad)
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
+            Paint::Background(theme_palette.get_overlay())
+            Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
+            Interact::StopScroll(true)
+            Layout::ZIndex(Z_INDEX_MODAL)
+            Layout::Display(if init_open { Display::Flex } else { Display::None })
         };
         let column_style: Style = style! {
-            Width::new(Length::Percent(92.0))
-            MaxWidth::new(Length::Px(460.0))
-            MaxHeight::new(Length::Percent(82.0))
-            Padding::new(Edges::all(SPACE_XL))
-            Gap::new(SPACE_MD)
-            Background::new(card_s.get_bg())
-            Border::new(geometry.get_border_width(), card_s.get_border())
-            Radius::new(geometry.get_radius_xl())
-            Overflow::Hidden
-            geometry.get_shadow_lg()
+            Size::Width(Length::Percent(92.0))
+            Size::MaxWidth(Length::Number(460.0))
+            Size::MaxHeight(Length::Percent(82.0))
+            Space::Padding(Edges::all(SPACE_XL))
+            Space::Gap(SPACE_MD)
+            Paint::Background(card_s.get_bg())
+            Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
+            Paint::Radius(geometry.get_radius_xl())
+            Layout::Overflow(Hidden)
+            Paint::Shadow(geometry.get_shadow_lg())
         };
         let text_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(geometry.get_font_heading())
-            FontWeight::Bold
-            TextColor::new(card_s.get_fg())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(geometry.get_font_heading())
+            Text::Weight(Bold)
+            Text::Color(card_s.get_fg())
         };
         let backdrop: NodeId = view! {
             portal {
@@ -82,16 +82,16 @@ impl EuvModal {
                 }
             }
         };
-        ctx.on_click(backdrop, move |ui_event: &UiEvent| {
+        ctx.on_click(backdrop, move |ui_event: &Event| {
             if ui_event.get_target() == backdrop {
                 let _: bool = open.set_if_changed(false);
             }
         });
         for key_target in [backdrop, dialog].into_iter() {
-            ctx.on_key(key_target, move |interaction_event: &UiEvent| {
+            ctx.on_key(key_target, move |interaction_event: &Event| {
                 if matches!(
                     interaction_event.get_kind(),
-                    UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
                 ) && open.get_untracked()
                 {
                     let _: bool = open.set_if_changed(false);
@@ -369,23 +369,23 @@ impl EuvToast {
         let init_safe: SafeAreaInsets = safe_sig.get_untracked();
         let mut msg_node: NodeId = NodeId::default();
         let portal_style: Style = style! {
-            FlexDirection::Row
-            AlignItems::Center
-            if init_vis { Display::Flex } else { Display::None }
-            Position::Fixed
-            Inset::new(None, Some(SPACE_LG + init_safe.get_right()), Some(SPACE_LG + init_safe.get_bottom()), None)
-            Padding::new(Edges::symmetric(SPACE_SM, SPACE_LG))
-            Background::new(init_surface.get_bg())
-            Radius::new(geometry.get_radius_md())
-            Overflow::Hidden
-            geometry.get_shadow_md()
-            PointerEvents::None
-            ZIndex::new(Z_INDEX_TOAST)
+            Flex::Direction(Row)
+            Flex::AlignItems(Center)
+            Layout::Display(if init_vis { Display::Flex } else { Display::None })
+            Layout::Position(Fixed)
+            Space::Inset(Inset::new(None, Some(SPACE_LG + init_safe.get_right()), Some(SPACE_LG + init_safe.get_bottom()), None))
+            Space::Padding(Edges::symmetric(SPACE_SM, SPACE_LG))
+            Paint::Background(init_surface.get_bg())
+            Paint::Radius(geometry.get_radius_md())
+            Layout::Overflow(Hidden)
+            Paint::Shadow(geometry.get_shadow_md())
+            Interact::PointerEvents(None)
+            Layout::ZIndex(Z_INDEX_TOAST)
         };
         let text_style: Style = style! {
-            FontSize::new(13.0)
-            FontWeight::Medium
-            TextColor::new(init_surface.get_fg())
+            Text::Size(13.0)
+            Text::Weight(Medium)
+            Text::Color(init_surface.get_fg())
         };
         let toast: NodeId = view! {
             portal {

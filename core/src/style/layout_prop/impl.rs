@@ -167,7 +167,7 @@ impl LayoutStyle {
         let tag: u32 = (self.get_length_tags() >> shift) & LENGTH_TAG_MASK;
         let val: f32 = self.get_length_vals()[slot];
         match tag {
-            1 => Length::Px(val),
+            1 => Length::Number(val),
             2 => Length::Percent(val),
             3 => Length::Fraction(val),
             4 => Length::ViewportWidth(val),
@@ -188,7 +188,7 @@ impl LayoutStyle {
     fn write_length(&mut self, slot: usize, length: Length) {
         let (tag, val): (u32, f32) = match length {
             Length::Auto => (0, 0.0),
-            Length::Px(item_val) => (1, item_val),
+            Length::Number(item_val) => (1, item_val),
             Length::Percent(tex_v) => (2, tex_v),
             Length::Fraction(bary_v) => (3, bary_v),
             Length::ViewportWidth(sample_val) => (4, sample_val),

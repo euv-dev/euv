@@ -24,14 +24,14 @@ impl NodeInitPatch {
     /// # Arguments
     ///
     /// - `Self` - Patch builder.
-    /// - `UiEventHandler` - Click event callback.
+    /// - `EventHandler` - Click event callback.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated patch builder.
     #[must_use]
     #[inline(always)]
-    pub fn with_on_click(mut self, handler: UiEventHandler) -> Self {
+    pub fn with_on_click(mut self, handler: EventHandler) -> Self {
         let _: &mut Self = self.set_on_click(Some(handler));
         self
     }
@@ -41,14 +41,14 @@ impl NodeInitPatch {
     /// # Arguments
     ///
     /// - `Self` - Patch builder.
-    /// - `UiEventHandler` - Change event callback.
+    /// - `EventHandler` - Change event callback.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated patch builder.
     #[must_use]
     #[inline(always)]
-    pub fn with_on_change(mut self, handler: UiEventHandler) -> Self {
+    pub fn with_on_change(mut self, handler: EventHandler) -> Self {
         let _: &mut Self = self.set_on_change(Some(handler));
         self
     }
@@ -58,14 +58,14 @@ impl NodeInitPatch {
     /// # Arguments
     ///
     /// - `Self` - Patch builder.
-    /// - `UiEventHandler` - Scroll event callback.
+    /// - `EventHandler` - Scroll event callback.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated patch builder.
     #[must_use]
     #[inline(always)]
-    pub fn with_on_scroll(mut self, handler: UiEventHandler) -> Self {
+    pub fn with_on_scroll(mut self, handler: EventHandler) -> Self {
         let _: &mut Self = self.set_on_scroll(Some(handler));
         self
     }
@@ -75,14 +75,14 @@ impl NodeInitPatch {
     /// # Arguments
     ///
     /// - `Self` - Patch builder.
-    /// - `UiEventHandler` - Pointer-down event callback.
+    /// - `EventHandler` - Pointer-down event callback.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated patch builder.
     #[must_use]
     #[inline(always)]
-    pub fn with_on_pointer_down(mut self, handler: UiEventHandler) -> Self {
+    pub fn with_on_pointer_down(mut self, handler: EventHandler) -> Self {
         let _: &mut Self = self.set_on_pointer_down(Some(handler));
         self
     }
@@ -92,14 +92,14 @@ impl NodeInitPatch {
     /// # Arguments
     ///
     /// - `Self` - Patch builder.
-    /// - `UiEventHandler` - Pointer-move event callback.
+    /// - `EventHandler` - Pointer-move event callback.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated patch builder.
     #[must_use]
     #[inline(always)]
-    pub fn with_on_pointer_move(mut self, handler: UiEventHandler) -> Self {
+    pub fn with_on_pointer_move(mut self, handler: EventHandler) -> Self {
         let _: &mut Self = self.set_on_pointer_move(Some(handler));
         self
     }
@@ -109,14 +109,14 @@ impl NodeInitPatch {
     /// # Arguments
     ///
     /// - `Self` - Patch builder.
-    /// - `UiEventHandler` - Pointer-up event callback.
+    /// - `EventHandler` - Pointer-up event callback.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated patch builder.
     #[must_use]
     #[inline(always)]
-    pub fn with_on_pointer_up(mut self, handler: UiEventHandler) -> Self {
+    pub fn with_on_pointer_up(mut self, handler: EventHandler) -> Self {
         let _: &mut Self = self.set_on_pointer_up(Some(handler));
         self
     }
@@ -126,14 +126,14 @@ impl NodeInitPatch {
     /// # Arguments
     ///
     /// - `Self` - Patch builder.
-    /// - `UiEventHandler` - Pointer-enter event callback.
+    /// - `EventHandler` - Pointer-enter event callback.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated patch builder.
     #[must_use]
     #[inline(always)]
-    pub fn with_on_pointer_enter(mut self, handler: UiEventHandler) -> Self {
+    pub fn with_on_pointer_enter(mut self, handler: EventHandler) -> Self {
         let _: &mut Self = self.set_on_pointer_enter(Some(handler));
         self
     }
@@ -143,14 +143,14 @@ impl NodeInitPatch {
     /// # Arguments
     ///
     /// - `Self` - Patch builder.
-    /// - `UiEventHandler` - Pointer-leave event callback.
+    /// - `EventHandler` - Pointer-leave event callback.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated patch builder.
     #[must_use]
     #[inline(always)]
-    pub fn with_on_pointer_leave(mut self, handler: UiEventHandler) -> Self {
+    pub fn with_on_pointer_leave(mut self, handler: EventHandler) -> Self {
         let _: &mut Self = self.set_on_pointer_leave(Some(handler));
         self
     }
@@ -160,15 +160,15 @@ impl NodeInitPatch {
     /// # Arguments
     ///
     /// - `Self` - Patch builder.
-    /// - `UiEventHandler` - Hover event callback.
+    /// - `EventHandler` - Hover event callback.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated patch builder.
     #[must_use]
     #[inline(always)]
-    pub fn with_on_hover(mut self, handler: UiEventHandler) -> Self {
-        let leave_handler: UiEventHandler = Rc::clone(&handler);
+    pub fn with_on_hover(mut self, handler: EventHandler) -> Self {
+        let leave_handler: EventHandler = Rc::clone(&handler);
         let _: &mut Self = self
             .set_on_pointer_enter(Some(handler))
             .set_on_pointer_leave(Some(leave_handler));
@@ -180,14 +180,14 @@ impl NodeInitPatch {
     /// # Arguments
     ///
     /// - `Self` - Patch builder.
-    /// - `UiEventHandler` - Key-down event callback.
+    /// - `EventHandler` - Key-down event callback.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated patch builder.
     #[must_use]
     #[inline(always)]
-    pub fn with_on_key(mut self, handler: UiEventHandler) -> Self {
+    pub fn with_on_key(mut self, handler: EventHandler) -> Self {
         let _: &mut Self = self.set_on_key_down(Some(handler));
         self
     }
@@ -197,14 +197,14 @@ impl NodeInitPatch {
     /// # Arguments
     ///
     /// - `Self` - Patch builder.
-    /// - `UiEventHandler` - Focus event callback.
+    /// - `EventHandler` - Focus event callback.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated patch builder.
     #[must_use]
     #[inline(always)]
-    pub fn with_on_focus(mut self, handler: UiEventHandler) -> Self {
+    pub fn with_on_focus(mut self, handler: EventHandler) -> Self {
         let _: &mut Self = self.set_on_focus(Some(handler));
         self
     }
@@ -214,14 +214,14 @@ impl NodeInitPatch {
     /// # Arguments
     ///
     /// - `Self` - Patch builder.
-    /// - `UiEventHandler` - Blur event callback.
+    /// - `EventHandler` - Blur event callback.
     ///
     /// # Returns
     ///
     /// - `Self` - Updated patch builder.
     #[must_use]
     #[inline(always)]
-    pub fn with_on_blur(mut self, handler: UiEventHandler) -> Self {
+    pub fn with_on_blur(mut self, handler: EventHandler) -> Self {
         let _: &mut Self = self.set_on_blur(Some(handler));
         self
     }

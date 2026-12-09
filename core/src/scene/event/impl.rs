@@ -70,13 +70,13 @@ impl EventHandlers {
     /// # Arguments
     ///
     /// - `&Self` - Event handler collection.
-    /// - `&UiEventKind` - Event kind being dispatched.
+    /// - `&EventKind` - Event kind being dispatched.
     ///
     /// # Returns
     ///
-    /// - `Option<UiEventHandler>` - Matching callback handle.
+    /// - `Option<EventHandler>` - Matching callback handle.
     #[must_use]
-    pub fn handler_for(&self, kind: &UiEventKind) -> Option<UiEventHandler> {
+    pub fn handler_for(&self, kind: &EventKind) -> Option<EventHandler> {
         let Self {
             on_click,
             on_pointer_down,
@@ -92,19 +92,19 @@ impl EventHandlers {
             on_blur,
         } = self;
         match kind {
-            UiEventKind::Click(_) => on_click.clone(),
-            UiEventKind::PointerDown(_) => on_pointer_down.clone(),
-            UiEventKind::PointerMove(_) => on_pointer_move.clone(),
-            UiEventKind::PointerUp(_) => on_pointer_up.clone(),
-            UiEventKind::PointerCancel => on_pointer_cancel.clone(),
-            UiEventKind::PointerEnter => on_pointer_enter.clone(),
-            UiEventKind::PointerLeave => on_pointer_leave.clone(),
-            UiEventKind::Scroll(_) => on_scroll.clone(),
-            UiEventKind::KeyDown(_, _) => on_key_down.clone(),
-            UiEventKind::KeyUp(_, _) | UiEventKind::TextInput(_) => None,
-            UiEventKind::Change(_) => on_change.clone(),
-            UiEventKind::Focus => on_focus.clone(),
-            UiEventKind::Blur => on_blur.clone(),
+            EventKind::Click(_) => on_click.clone(),
+            EventKind::PointerDown(_) => on_pointer_down.clone(),
+            EventKind::PointerMove(_) => on_pointer_move.clone(),
+            EventKind::PointerUp(_) => on_pointer_up.clone(),
+            EventKind::PointerCancel => on_pointer_cancel.clone(),
+            EventKind::PointerEnter => on_pointer_enter.clone(),
+            EventKind::PointerLeave => on_pointer_leave.clone(),
+            EventKind::Scroll(_) => on_scroll.clone(),
+            EventKind::KeyDown(_, _) => on_key_down.clone(),
+            EventKind::KeyUp(_, _) | EventKind::TextInput(_) => None,
+            EventKind::Change(_) => on_change.clone(),
+            EventKind::Focus => on_focus.clone(),
+            EventKind::Blur => on_blur.clone(),
         }
     }
 }

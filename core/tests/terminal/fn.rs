@@ -15,7 +15,7 @@ fn build_sample_terminal_scene() -> (SceneTree, NodeId, NodeId, NodeId, NodeId, 
         btn_node.get_mut_interaction().set_focusable(true);
         btn_node
             .get_mut_handlers()
-            .set_on_click(Some(Rc::new(RefCell::new(move |_: &UiEvent| {
+            .set_on_click(Some(Rc::new(RefCell::new(move |_: &Event| {
                 clicks_cb.set(clicks_cb.get() + 1);
             }))));
     }

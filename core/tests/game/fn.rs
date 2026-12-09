@@ -48,8 +48,8 @@ fn game_engine_host_fixed_timestep_input_and_viewport_rendering_work() {
     let _: NodeId = app.mount(move || {
         host_mount.mount_viewport(
             Style::default()
-                .width(Length::Px(320.0))
-                .height(Length::Px(200.0)),
+                .width(Length::Number(320.0))
+                .height(Length::Number(200.0)),
         )
     });
     let frame_a: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
@@ -85,11 +85,11 @@ fn scroll_container_clamps_offset_and_dispatches_on_scroll_callback() {
         scroll_id = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(300.0))
-                .height(Length::Px(120.0)),
+                .width(Length::Number(300.0))
+                .height(Length::Number(120.0)),
         );
-        ctx.on_scroll(scroll_id, move |ui_event: &UiEvent| {
-            if let UiEventKind::Scroll(delta) = ui_event.get_kind() {
+        ctx.on_scroll(scroll_id, move |ui_event: &Event| {
+            if let EventKind::Scroll(delta) = ui_event.get_kind() {
                 scrolled_c.set(scrolled_c.get() + delta.get_y());
             }
         });
@@ -97,8 +97,8 @@ fn scroll_container_clamps_offset_and_dispatches_on_scroll_callback() {
             let row: NodeId = ctx.text(
                 format!("Row #{item_index}"),
                 Style::default()
-                    .width(Length::Px(280.0))
-                    .height(Length::Px(24.0)),
+                    .width(Length::Number(280.0))
+                    .height(Length::Number(24.0)),
             );
             ctx.append(scroll_id, row);
         }
@@ -257,15 +257,15 @@ fn idle_frames_skip_rasterization_and_hover_uses_partial_dirty_rect() {
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(300.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(300.0))
                 .padding(Edges::all(16.0))
                 .background(COLOR_WHITE),
         );
         let node_id: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(80.0))
-                .height(Length::Px(32.0))
+                .width(Length::Number(80.0))
+                .height(Length::Number(32.0))
                 .background(Color::hex(0xE4E4E7))
                 .cursor(CursorIcon::Pointer),
         );
@@ -1056,8 +1056,8 @@ fn game_zero_alloc_input_snapshot_pooled_frame_and_2d_engine_hot_paths() {
     let _: NodeId = app.mount(move || {
         host_c.mount_viewport(
             Style::default()
-                .width(Length::Px(160.0))
-                .height(Length::Px(120.0)),
+                .width(Length::Number(160.0))
+                .height(Length::Number(120.0)),
         )
     });
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
@@ -3620,8 +3620,8 @@ fn racing_car_touch_reverse_steering_all_quadrants_and_pointer_cancel() {
         let mut vp_style: Style = Style::default();
         let _: &mut LayoutStyle = vp_style
             .get_mut_layout()
-            .set_width(Length::Px(400.0))
-            .set_height(Length::Px(300.0));
+            .set_width(Length::Number(400.0))
+            .set_height(Length::Number(300.0));
         host_mount.mount_viewport(vp_style)
     });
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("initial frame");

@@ -219,29 +219,29 @@ pub(crate) fn mount_chat_action_icon_btn<PaintFn, ClickFn>(
 ) -> NodeId
 where
     PaintFn: Fn(Rect, &mut DisplayList, ThemeTokens) + 'static,
-    ClickFn: Fn(&UiEvent) + 'static,
+    ClickFn: Fn(&Event) + 'static,
 {
     let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let btn_st: Style = style! {
-        Width::new(Length::Px(CHAT_ACTION_BTN_SIZE))
-        Height::new(Length::Px(CHAT_ACTION_BTN_SIZE))
-        FlexDirection::Row
-        AlignItems::Center
-        JustifyContent::Center
-        Radius::new(geo.get_radius_sm())
-        Background::new(COLOR_TRANSPARENT)
-        CursorIcon::Pointer
-        FlexShrink::new(0.0)
+        Size::Width(Length::Number(CHAT_ACTION_BTN_SIZE))
+        Size::Height(Length::Number(CHAT_ACTION_BTN_SIZE))
+        Flex::Direction(Row)
+        Flex::AlignItems(Center)
+        Flex::JustifyContent(Center)
+        Paint::Radius(geo.get_radius_sm())
+        Paint::Background(COLOR_TRANSPARENT)
+        Interact::Cursor(Pointer)
+        Flex::Shrink(0.0)
     };
     let hover_st: Style = style! {
-        Background::new(pal.get_accent())
+        Paint::Background(pal.get_accent())
     };
     let icon_st: Style = style! {
-        Width::new(Length::Px(14.0))
-        Height::new(Length::Px(14.0))
-        PointerEvents::None
+        Size::Width(Length::Number(14.0))
+        Size::Height(Length::Number(14.0))
+        Interact::PointerEvents(None)
     };
     let painter = move |bounds: Rect, dl: &mut DisplayList| {
         let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);

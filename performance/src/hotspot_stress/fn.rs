@@ -290,12 +290,14 @@ pub fn hotspot_layout_dirty_subtree_10k(iterations: usize) -> HotspotStressEntry
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     let mut root_style: Style = Style::default().column();
-    root_style.get_mut_layout().set_width(Length::Px(1280.0));
+    root_style
+        .get_mut_layout()
+        .set_width(Length::Number(1280.0));
     root_style.get_mut_layout().set_row_gap(4.0);
     tree.set_style(root, root_style);
     let mut row_style: Style = Style::default().row();
     row_style.get_mut_layout().set_width(Length::Percent(100.0));
-    row_style.get_mut_layout().set_height(Length::Px(24.0));
+    row_style.get_mut_layout().set_height(Length::Number(24.0));
     let mut text_style: Style = Style::default();
     text_style.get_mut_text().set_font_size(12.0);
     let mut targets: Vec<NodeId> = Vec::with_capacity(200);
@@ -320,7 +322,7 @@ pub fn hotspot_layout_dirty_subtree_10k(iterations: usize) -> HotspotStressEntry
         let next_w: f32 = if step % 2 == 0 { 160.0 } else { 220.0 };
         let start: Instant = Instant::now();
         let _: bool = tree.mutate_style(target, |style: &mut Style| {
-            let _: &mut LayoutStyle = style.get_mut_layout().set_width(Length::Px(next_w));
+            let _: &mut LayoutStyle = style.get_mut_layout().set_width(Length::Number(next_w));
         });
         let stats: LayoutStats = engine.compute(&mut tree, viewport);
         samples_us.push(start.elapsed().as_secs_f64() * 1_000_000.0);
@@ -359,8 +361,12 @@ pub fn hotspot_layout_deep_flex_tree(iterations: usize) -> HotspotStressEntry {
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     let mut root_style: Style = Style::default().column();
-    root_style.get_mut_layout().set_width(Length::Px(1200.0));
-    root_style.get_mut_layout().set_height(Length::Px(900.0));
+    root_style
+        .get_mut_layout()
+        .set_width(Length::Number(1200.0));
+    root_style
+        .get_mut_layout()
+        .set_height(Length::Number(900.0));
     tree.set_style(root, root_style);
     let mut branch_row: Style = Style::default().row();
     branch_row.get_mut_layout().set_flex_grow(1.0);
@@ -377,8 +383,8 @@ pub fn hotspot_layout_deep_flex_tree(iterations: usize) -> HotspotStressEntry {
         .set_width(Length::Percent(100.0));
     branch_col.get_mut_layout().set_padding(Edges::all(2.0));
     let mut side_style: Style = Style::default();
-    side_style.get_mut_layout().set_width(Length::Px(80.0));
-    side_style.get_mut_layout().set_height(Length::Px(24.0));
+    side_style.get_mut_layout().set_width(Length::Number(80.0));
+    side_style.get_mut_layout().set_height(Length::Number(24.0));
     let mut leaf_style: Style = Style::default();
     leaf_style
         .get_mut_layout()
@@ -412,7 +418,7 @@ pub fn hotspot_layout_deep_flex_tree(iterations: usize) -> HotspotStressEntry {
         let width: f32 = if step % 2 == 0 { 1120.0 } else { 1200.0 };
         let start: Instant = Instant::now();
         let _: bool = tree.mutate_style(root, |style: &mut Style| {
-            let _: &mut LayoutStyle = style.get_mut_layout().set_width(Length::Px(width));
+            let _: &mut LayoutStyle = style.get_mut_layout().set_width(Length::Number(width));
         });
         let stats: LayoutStats = engine.compute(&mut tree, Size::new(width, 900.0));
         samples_us.push(start.elapsed().as_secs_f64() * 1_000_000.0);
@@ -445,7 +451,9 @@ pub fn hotspot_layout_parallel_soa_10k(iterations: usize) -> HotspotStressEntry 
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     let mut root_style: Style = Style::default().column();
-    root_style.get_mut_layout().set_width(Length::Px(1280.0));
+    root_style
+        .get_mut_layout()
+        .set_width(Length::Number(1280.0));
     root_style.get_mut_layout().set_row_gap(4.0);
     tree.set_style(root, root_style);
     let mut card_style: Style = Style::default().column();
@@ -471,7 +479,7 @@ pub fn hotspot_layout_parallel_soa_10k(iterations: usize) -> HotspotStressEntry 
     let _: LayoutStats = engine.compute_serial(&mut tree, Size::new(1280.0, 900.0));
     let serial_start: Instant = Instant::now();
     let _: bool = tree.mutate_style(root, |style: &mut Style| {
-        let _: &mut LayoutStyle = style.get_mut_layout().set_width(Length::Px(1024.0));
+        let _: &mut LayoutStyle = style.get_mut_layout().set_width(Length::Number(1024.0));
     });
     let serial_stats: LayoutStats = engine.compute_serial(&mut tree, Size::new(1024.0, 900.0));
     let serial_us: f64 = serial_start.elapsed().as_secs_f64() * 1_000_000.0;
@@ -482,7 +490,7 @@ pub fn hotspot_layout_parallel_soa_10k(iterations: usize) -> HotspotStressEntry 
         let next_w: f32 = if step % 2 == 0 { 1280.0 } else { 1024.0 };
         let start: Instant = Instant::now();
         let _: bool = tree.mutate_style(root, |style: &mut Style| {
-            let _: &mut LayoutStyle = style.get_mut_layout().set_width(Length::Px(next_w));
+            let _: &mut LayoutStyle = style.get_mut_layout().set_width(Length::Number(next_w));
         });
         let _: LayoutStats = engine.compute_parallel(&mut tree, Size::new(next_w, 900.0));
         let soa: &SceneLayoutSoa = engine.sync_layout_soa(&tree);
@@ -564,14 +572,18 @@ pub fn hotspot_scene_hittest_10k_scroll_top(iterations: usize) -> HotspotStressE
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     let mut scroll_style: Style = Style::default().column();
-    scroll_style.get_mut_layout().set_width(Length::Px(800.0));
-    scroll_style.get_mut_layout().set_height(Length::Px(600.0));
+    scroll_style
+        .get_mut_layout()
+        .set_width(Length::Number(800.0));
+    scroll_style
+        .get_mut_layout()
+        .set_height(Length::Number(600.0));
     scroll_style.get_mut_layout().set_overflow(Overflow::Scroll);
     let scroll_id: NodeId = tree.create_scroll_view(scroll_style);
     tree.append_child(root, scroll_id);
     let mut row_style: Style = Style::default().row();
     row_style.get_mut_layout().set_width(Length::Percent(100.0));
-    row_style.get_mut_layout().set_height(Length::Px(28.0));
+    row_style.get_mut_layout().set_height(Length::Number(28.0));
     let mut text_style: Style = Style::default();
     text_style.get_mut_text().set_font_size(12.0);
     for idx in 0..10_000usize {
@@ -641,13 +653,13 @@ pub fn hotspot_scene_pointer_move_5k(iterations: usize) -> HotspotStressEntry {
     };
     let _: NodeId = app.mount(|| {
         let scroll_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
         };
         let row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(28.0))
-            CursorIcon::Pointer
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(28.0))
+            Interact::Cursor(Pointer)
         };
         view! {
             scroll {
@@ -716,12 +728,12 @@ pub fn hotspot_scene_scroll_dispatch_10k(iterations: usize) -> HotspotStressEntr
     let mut scroll_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let scroll_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
         };
         let row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(28.0))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(28.0))
         };
         view! {
             scroll {
@@ -849,14 +861,18 @@ pub fn hotspot_render_display_list_10k_scroll(iterations: usize) -> HotspotStres
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     let mut scroll_style: Style = Style::default().column();
-    scroll_style.get_mut_layout().set_width(Length::Px(800.0));
-    scroll_style.get_mut_layout().set_height(Length::Px(600.0));
+    scroll_style
+        .get_mut_layout()
+        .set_width(Length::Number(800.0));
+    scroll_style
+        .get_mut_layout()
+        .set_height(Length::Number(600.0));
     scroll_style.get_mut_layout().set_overflow(Overflow::Scroll);
     let scroll_id: NodeId = tree.create_scroll_view(scroll_style);
     tree.append_child(root, scroll_id);
     let mut row_style: Style = Style::default().row();
     row_style.get_mut_layout().set_width(Length::Percent(100.0));
-    row_style.get_mut_layout().set_height(Length::Px(28.0));
+    row_style.get_mut_layout().set_height(Length::Number(28.0));
     row_style
         .get_mut_paint()
         .set_background(Some(Color::rgb(28, 34, 48)));
@@ -1374,13 +1390,17 @@ pub fn hotspot_visual_backend_dispatch_overhead(iterations: usize) -> HotspotStr
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     let mut root_style: Style = Style::default().column();
-    root_style.get_mut_layout().set_width(Length::Px(1024.0));
-    root_style.get_mut_layout().set_height(Length::Px(640.0));
+    root_style
+        .get_mut_layout()
+        .set_width(Length::Number(1024.0));
+    root_style
+        .get_mut_layout()
+        .set_height(Length::Number(640.0));
     root_style.get_mut_layout().set_row_gap(4.0);
     tree.set_style(root, root_style);
     let mut row_style: Style = Style::default().row();
     row_style.get_mut_layout().set_width(Length::Percent(100.0));
-    row_style.get_mut_layout().set_height(Length::Px(28.0));
+    row_style.get_mut_layout().set_height(Length::Number(28.0));
     row_style
         .get_mut_paint()
         .set_background(Some(Color::rgb(26, 32, 46)));

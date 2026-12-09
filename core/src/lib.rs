@@ -130,9 +130,9 @@ use {
     js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array, global},
     wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure},
     web_sys::{
-        CanvasRenderingContext2d, Document, DomRect, Element, Event, HtmlCanvasElement,
-        HtmlElement, ImageData, MediaQueryList, Navigator, Performance, TextMetrics,
-        WebGl2RenderingContext, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer,
-        WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, Window, window,
+        self, CanvasRenderingContext2d, Document, DomRect, Element, HtmlCanvasElement, HtmlElement,
+        ImageData, MediaQueryList, Navigator, Performance, TextMetrics, WebGl2RenderingContext,
+        WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer, WebGlShader, WebGlTexture,
+        WebGlUniformLocation, WebGlVertexArrayObject, Window, window,
     },
 };

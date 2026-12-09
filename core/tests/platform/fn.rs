@@ -228,8 +228,8 @@ fn renderer_lazily_sizes_inactive_modes_and_supports_mode_switching() {
     let child: NodeId = tree.create_node(
         NodeKind::View,
         Style::default()
-            .width(Length::Px(120.0))
-            .height(Length::Px(60.0))
+            .width(Length::Number(120.0))
+            .height(Length::Number(60.0))
             .background(Color::hex(0x4F46E5)),
     );
     tree.append_child(root, child);
@@ -345,16 +345,16 @@ fn fifty_cycle_same_process_exit_reenter_keeps_sessions_and_ui_interactive() {
             let root: NodeId = ctx.view(
                 Style::default()
                     .column()
-                    .width(Length::Px(390.0))
-                    .height(Length::Px(844.0)),
+                    .width(Length::Number(390.0))
+                    .height(Length::Number(844.0)),
             );
             let node_id: NodeId = ctx.view(
                 Style::default()
-                    .width(Length::Px(160.0))
-                    .height(Length::Px(48.0))
+                    .width(Length::Number(160.0))
+                    .height(Length::Number(48.0))
                     .background(Color::hex(0x4F46E5)),
             );
-            ctx.on_click(node_id, move |_: &UiEvent| {
+            ctx.on_click(node_id, move |_: &Event| {
                 let _: bool = clicked.set(clicked.get_untracked() + 1);
             });
             ctx.append(root, node_id);
@@ -473,16 +473,16 @@ fn ultra_high_refresh_240hz_360hz_480hz_pacing_and_smooth_scroll_have_zero_ceili
         let node_id: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(320.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(320.0))
                 .overflow(Overflow::Scroll),
         );
         scroll_id = node_id;
         for idx in 0..40usize {
             let row: NodeId = ctx.view(
                 Style::default()
-                    .width(Length::Px(400.0))
-                    .height(Length::Px(48.0))
+                    .width(Length::Number(400.0))
+                    .height(Length::Number(48.0))
                     .background(if idx % 2 == 0 {
                         Color::rgb(245, 247, 250)
                     } else {
@@ -541,23 +541,22 @@ fn focus_loss_cancels_active_pointers_and_modifier_copy_works() {
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(480.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(480.0))
+                .height(Length::Number(320.0)),
         );
         let node_id: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(200.0))
-                .height(Length::Px(80.0)),
+                .width(Length::Number(200.0))
+                .height(Length::Number(80.0)),
         );
         let callback_fn: Rc<Cell<u32>> = cancelled_cb.clone();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {
-                    let down_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {}));
-                    let cancel_handler: UiEventHandler =
-                        Rc::new(RefCell::new(move |_: &UiEvent| {
-                            callback_fn.set(callback_fn.get().saturating_add(1));
-                        }));
+                    let down_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {}));
+                    let cancel_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+                        callback_fn.set(callback_fn.get().saturating_add(1));
+                    }));
                     node.get_mut_handlers()
                         .set_on_pointer_down(Some(down_handler));
                     node.get_mut_handlers()
@@ -569,8 +568,8 @@ fn focus_loss_cancels_active_pointers_and_modifier_copy_works() {
         let txt: NodeId = ctx.text(
             "Copyable Euv Text".to_string(),
             Style::default()
-                .width(Length::Px(300.0))
-                .height(Length::Px(40.0))
+                .width(Length::Number(300.0))
+                .height(Length::Number(40.0))
                 .selectable(true),
         );
         text_id_cb.set(txt);
@@ -3294,4 +3293,75 @@ fn win32_dxgi_hr_classification_detects_device_removed_and_reset() {
     ));
     assert!(!WindowsPlatform::is_dxgi_device_lost_hr(0));
     assert!(!WindowsPlatform::is_dxgi_device_lost_hr(-1));
+}
+
+#[test]
+fn app_config_retain_data_on_uninstall_defaults_true_and_desktop_prefs_survive_reinstall() {
+    let default_cfg: AppConfig = AppConfig::default();
+    assert!(default_cfg.get_retain_data_on_uninstall());
+    let disabled_cfg: AppConfig = AppConfig::default().retain_data_on_uninstall(false);
+    assert!(!disabled_cfg.get_retain_data_on_uninstall());
+    let reenabled_cfg: AppConfig = disabled_cfg.retain_data_on_uninstall(true);
+    assert!(reenabled_cfg.get_retain_data_on_uninstall());
+    let mut mut_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = mut_cfg.set_retain_data_on_uninstall(false);
+    assert!(!mut_cfg.get_retain_data_on_uninstall());
+    let mac_path: PathBuf =
+        resolve_default_prefs_path_for(None, Some("/Users/tester"), None, None, true, false)
+            .expect("macos prefs path");
+    assert_eq!(
+        mac_path,
+        PathBuf::from("/Users/tester/Library/Application Support/euv/prefs.json")
+    );
+    let win_path: PathBuf = resolve_default_prefs_path_for(
+        None,
+        Some("C:\\Users\\tester"),
+        None,
+        Some("C:\\Users\\tester\\AppData\\Roaming"),
+        false,
+        true,
+    )
+    .expect("windows prefs path");
+    assert_eq!(
+        win_path,
+        PathBuf::from("C:\\Users\\tester\\AppData\\Roaming")
+            .join("euv")
+            .join("prefs.json")
+    );
+    let linux_xdg_path: PathBuf = resolve_default_prefs_path_for(
+        None,
+        Some("/home/tester"),
+        Some("/home/tester/.custom-cfg"),
+        None,
+        false,
+        false,
+    )
+    .expect("linux xdg prefs path");
+    assert_eq!(
+        linux_xdg_path,
+        PathBuf::from("/home/tester/.custom-cfg/euv/prefs.json")
+    );
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let prefs_file: PathBuf = env::temp_dir()
+        .join(format!("euv-retention-test-{stamp}"))
+        .join("euv")
+        .join("prefs.json");
+    let first_install: PlatformStorageHandle =
+        PlatformStorageHandle::disk_json_at(prefs_file.clone());
+    assert!(first_install.set("theme", "dark").is_ok());
+    assert!(first_install.set("session_token", "abc123").is_ok());
+    drop(first_install);
+    let reinstall_handle: PlatformStorageHandle =
+        PlatformStorageHandle::disk_json_at(prefs_file.clone());
+    assert_eq!(reinstall_handle.get("theme"), Some("dark".to_string()));
+    assert_eq!(
+        reinstall_handle.get("session_token"),
+        Some("abc123".to_string())
+    );
+    if let Some(root_dir) = prefs_file.parent().and_then(Path::parent) {
+        let _: io::Result<()> = fs::remove_dir_all(root_dir);
+    }
 }

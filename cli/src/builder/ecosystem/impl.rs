@@ -431,6 +431,7 @@ impl Default for HarmonyBuildConfig {
             ohos_sdk_root: None,
             shell_only: false,
             install_hap: false,
+            retain_data_on_uninstall: true,
         }
     }
 }

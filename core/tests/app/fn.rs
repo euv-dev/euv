@@ -65,8 +65,8 @@ fn background_freeze_suspends_logic_layout_paint_render_transitions_game_and_eff
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(240.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(240.0)),
         );
         let _: Effect = Effect::new(move || {
             let _: i32 = active_sig.get();
@@ -80,15 +80,15 @@ fn background_freeze_suspends_logic_layout_paint_render_transitions_game_and_eff
         });
         let anim_card: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(40.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(40.0))
                 .background(Color::hex(0x2563EB)),
         );
         anim_cell_c.set(anim_card);
         let viewport_node: NodeId = host_mount.mount_viewport(
             Style::default()
-                .width(Length::Px(180.0))
-                .height(Length::Px(120.0)),
+                .width(Length::Number(180.0))
+                .height(Length::Number(120.0)),
         );
         let (inactive_scope, inactive_node): (Scope, NodeId) =
             Scope::run(move |_reactive_scope: Scope| {
@@ -309,8 +309,8 @@ fn platform_backends_pause_and_resume_frame_pumps_across_all_seven_targets() {
             let mut ctx: Context = current_context();
             ctx.view(
                 Style::default()
-                    .width(Length::Px(320.0))
-                    .height(Length::Px(200.0))
+                    .width(Length::Number(320.0))
+                    .height(Length::Number(200.0))
                     .background(Color::hex(0x0EA5E9)),
             )
         });
@@ -356,20 +356,20 @@ fn unresponsive_ui_recovers_from_swallowed_pointer_up_and_pointer_cancel() {
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(240.0))
+                .width(Length::Number(360.0))
+                .height(Length::Number(240.0))
                 .padding(Edges::all(20.0)),
         );
         let node_id: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(140.0))
-                .height(Length::Px(48.0))
+                .width(Length::Number(140.0))
+                .height(Length::Number(48.0))
                 .background(Color::hex(0x2563EB)),
         );
-        ctx.on_click(node_id, move |_: &UiEvent| {
+        ctx.on_click(node_id, move |_: &Event| {
             clicks_c.set(clicks_c.get().saturating_add(1));
         });
-        ctx.on_pointer_cancel(node_id, move |_: &UiEvent| {
+        ctx.on_pointer_cancel(node_id, move |_: &Event| {
             cancels_c.set(cancels_c.get().saturating_add(1));
         });
         btn_c.set(node_id);
@@ -586,21 +586,21 @@ fn invisible_portals_never_swallow_clicks_while_visible_portal_enforces_tier0_ba
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(240.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(240.0)),
         );
         let bg_btn: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(360.0))
-                .height(Length::Px(240.0))
+                .width(Length::Number(360.0))
+                .height(Length::Number(240.0))
                 .background(Color::hex(0x0F172A)),
         );
-        ctx.on_click(bg_btn, move |_: &UiEvent| {
+        ctx.on_click(bg_btn, move |_: &Event| {
             bg_c.set(bg_c.get().saturating_add(1));
         });
         let mut portal_style: Style = Style::default()
-            .width(Length::Px(360.0))
-            .height(Length::Px(240.0))
+            .width(Length::Number(360.0))
+            .height(Length::Number(240.0))
             .z_index(100)
             .background(Color::rgba(0, 0, 0, 128));
         portal_style
@@ -613,11 +613,11 @@ fn invisible_portals_never_swallow_clicks_while_visible_portal_enforces_tier0_ba
         let portal: NodeId = ctx.portal(portal_style);
         let modal_btn: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(60.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(60.0))
                 .background(Color::hex(0x2563EB)),
         );
-        ctx.on_click(modal_btn, move |_: &UiEvent| {
+        ctx.on_click(modal_btn, move |_: &Event| {
             modal_c.set(modal_c.get().saturating_add(1));
         });
         ctx.append(portal, modal_btn);
@@ -855,16 +855,16 @@ fn fifty_cycle_rapid_exit_terminate_background_reentry_keeps_ui_100_percent_inte
         let scroll: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(320.0)),
         );
         let node_id: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(200.0))
-                .height(Length::Px(60.0))
+                .width(Length::Number(200.0))
+                .height(Length::Number(60.0))
                 .background(Color::hex(0x2563EB)),
         );
-        ctx.on_click(node_id, move |_: &UiEvent| {
+        ctx.on_click(node_id, move |_: &Event| {
             let _: bool = {
                 if let Some(mut updated_value) = click_sig.try_get_untracked() {
                     {
@@ -879,8 +879,8 @@ fn fifty_cycle_rapid_exit_terminate_background_reentry_keeps_ui_100_percent_inte
         });
         let spacer: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(360.0))
-                .height(Length::Px(1200.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(1200.0)),
         );
         ctx.append_many(scroll, &[node_id, spacer]);
         sc_c.set(scroll);
@@ -1077,25 +1077,25 @@ fn gesture_arena_vertical_scroll_cancels_pressed_button_and_suppresses_click() {
         let scroll: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(240.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(240.0)),
         );
         let node_id: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(320.0))
-                .height(Length::Px(80.0))
+                .width(Length::Number(320.0))
+                .height(Length::Number(80.0))
                 .background(Color::hex(0x2563EB)),
         );
-        ctx.on_click(node_id, move |_: &UiEvent| {
+        ctx.on_click(node_id, move |_: &Event| {
             clicks_c.set(clicks_c.get().saturating_add(1));
         });
-        ctx.on_pointer_cancel(node_id, move |_: &UiEvent| {
+        ctx.on_pointer_cancel(node_id, move |_: &Event| {
             cancels_c.set(cancels_c.get().saturating_add(1));
         });
         let filler: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(320.0))
-                .height(Length::Px(1200.0)),
+                .width(Length::Number(320.0))
+                .height(Length::Number(1200.0)),
         );
         ctx.append_many(scroll, &[node_id, filler]);
         sc_c.set(scroll);
@@ -1222,32 +1222,32 @@ fn gesture_arena_horizontal_scroll_beats_route_swipe_while_non_scrollable_allows
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(260.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(260.0)),
         );
         let h_scroll: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(120.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(120.0)),
         );
         let wide_code: NodeId = ctx.view(
             Style::default()
-                .min_width(Length::Px(960.0))
-                .height(Length::Px(100.0))
+                .min_width(Length::Number(960.0))
+                .height(Length::Number(100.0))
                 .background(Color::hex(0x1E293B)),
         );
-        ctx.on_click(wide_code, move |_: &UiEvent| {
+        ctx.on_click(wide_code, move |_: &Event| {
             code_c.set(code_c.get().saturating_add(1));
         });
         ctx.append(h_scroll, wide_code);
         let plain_card: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(360.0))
-                .height(Length::Px(120.0))
+                .width(Length::Number(360.0))
+                .height(Length::Number(120.0))
                 .background(Color::hex(0x334155)),
         );
-        ctx.on_click(plain_card, move |_: &UiEvent| {
+        ctx.on_click(plain_card, move |_: &Event| {
             card_c.set(card_c.get().saturating_add(1));
         });
         ctx.append_many(root, &[h_scroll, plain_card]);
@@ -1378,16 +1378,16 @@ fn gesture_arena_inertial_fling_tap_to_stop_arrests_fling_and_suppresses_click()
         let scroll: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(260.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(260.0)),
         );
         let tall_btn: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(360.0))
-                .height(Length::Px(2400.0))
+                .width(Length::Number(360.0))
+                .height(Length::Number(2400.0))
                 .background(Color::hex(0x2563EB)),
         );
-        ctx.on_click(tall_btn, move |_: &UiEvent| {
+        ctx.on_click(tall_btn, move |_: &Event| {
             clicks_c.set(clicks_c.get().saturating_add(1));
         });
         ctx.append(scroll, tall_btn);
@@ -1530,35 +1530,35 @@ fn gesture_arena_wheel_scroll_isolation_and_direct_drag_priority() {
         let scroll: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(260.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(260.0)),
         );
         let node_id: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(320.0))
-                .height(Length::Px(80.0))
+                .width(Length::Number(320.0))
+                .height(Length::Number(80.0))
                 .background(Color::hex(0x2563EB)),
         );
-        ctx.on_click(node_id, move |_: &UiEvent| {
+        ctx.on_click(node_id, move |_: &Event| {
             clicks_c.set(clicks_c.get().saturating_add(1));
         });
-        ctx.on_pointer_cancel(node_id, move |_: &UiEvent| {
+        ctx.on_pointer_cancel(node_id, move |_: &Event| {
             cancels_c.set(cancels_c.get().saturating_add(1));
         });
         let slider: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(320.0))
-                .height(Length::Px(60.0))
+                .width(Length::Number(320.0))
+                .height(Length::Number(60.0))
                 .background(Color::hex(0x0EA5E9)),
         );
-        ctx.on_pointer_down(slider, |_: &UiEvent| {});
-        ctx.on_pointer_move(slider, move |_: &UiEvent| {
+        ctx.on_pointer_down(slider, |_: &Event| {});
+        ctx.on_pointer_move(slider, move |_: &Event| {
             moves_c.set(moves_c.get().saturating_add(1));
         });
         let filler: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(320.0))
-                .height(Length::Px(1200.0)),
+                .width(Length::Number(320.0))
+                .height(Length::Number(1200.0)),
         );
         ctx.append_many(scroll, &[node_id, slider, filler]);
         sc_c.set(scroll);
@@ -1771,25 +1771,25 @@ fn horizontal_route_swipe_crossing_code_block_never_scrolls_code_block() {
         let page: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(320.0)),
         );
         let header: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(360.0))
-                .height(Length::Px(80.0))
+                .width(Length::Number(360.0))
+                .height(Length::Number(80.0))
                 .background(Color::hex(0x0F172A)),
         );
         let code_box: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(140.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(140.0)),
         );
         let wide_code: NodeId = ctx.view(
             Style::default()
-                .min_width(Length::Px(1000.0))
-                .height(Length::Px(120.0))
+                .min_width(Length::Number(1000.0))
+                .height(Length::Number(120.0))
                 .background(Color::hex(0x1E293B)),
         );
         ctx.append(code_box, wide_code);
@@ -1876,24 +1876,24 @@ fn horizontal_code_block_drag_past_edge_never_triggers_route_swipe_or_parent_scr
         let outer: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(320.0)),
         );
         let wide_outer_row: NodeId = ctx.view(
             Style::default()
-                .min_width(Length::Px(900.0))
-                .height(Length::Px(40.0)),
+                .min_width(Length::Number(900.0))
+                .height(Length::Number(40.0)),
         );
         let code_box: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(140.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(140.0)),
         );
         let wide_code: NodeId = ctx.view(
             Style::default()
-                .min_width(Length::Px(500.0))
-                .height(Length::Px(120.0))
+                .min_width(Length::Number(500.0))
+                .height(Length::Number(120.0))
                 .background(Color::hex(0x1E293B)),
         );
         ctx.append(code_box, wide_code);
@@ -2068,26 +2068,26 @@ fn diagonal_vertical_scroll_over_code_block_never_shifts_code_block_horizontally
         let page: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(320.0)),
         );
         let code_box: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(140.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(140.0)),
         );
         let wide_code: NodeId = ctx.view(
             Style::default()
-                .min_width(Length::Px(1000.0))
-                .height(Length::Px(120.0))
+                .min_width(Length::Number(1000.0))
+                .height(Length::Number(120.0))
                 .background(Color::hex(0x1E293B)),
         );
         ctx.append(code_box, wide_code);
         let filler: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(360.0))
-                .height(Length::Px(1200.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(1200.0)),
         );
         ctx.append_many(page, &[code_box, filler]);
         pc.set(page);
@@ -2182,36 +2182,36 @@ fn wheel_horizontal_scroll_isolates_single_code_block_and_never_leaks_outside_ho
         let outer: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(320.0)),
         );
         let header: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(360.0))
-                .height(Length::Px(60.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(60.0)),
         );
         let code_a: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(100.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(100.0)),
         );
         let wide_a: NodeId = ctx.view(
             Style::default()
-                .min_width(Length::Px(900.0))
-                .height(Length::Px(80.0)),
+                .min_width(Length::Number(900.0))
+                .height(Length::Number(80.0)),
         );
         ctx.append(code_a, wide_a);
         let code_b: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(100.0)),
+                .width(Length::Number(360.0))
+                .height(Length::Number(100.0)),
         );
         let wide_b: NodeId = ctx.view(
             Style::default()
-                .min_width(Length::Px(900.0))
-                .height(Length::Px(80.0)),
+                .min_width(Length::Number(900.0))
+                .height(Length::Number(80.0)),
         );
         ctx.append(code_b, wide_b);
         ctx.append_many(outer, &[header, code_a, code_b]);
@@ -2315,8 +2315,8 @@ fn newly_created_subtree_text_updates_never_skip_frames_after_initial_layout() {
         let host: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(360.0))
-                .height(Length::Px(240.0))
+                .width(Length::Number(360.0))
+                .height(Length::Number(240.0))
                 .background(Color::hex(0xFFFFFF)),
         );
         hc.set(host);
@@ -2329,8 +2329,8 @@ fn newly_created_subtree_text_updates_never_skip_frames_after_initial_layout() {
             let label: NodeId = tree.create_text(
                 "Counter: 1".to_string(),
                 Style::default()
-                    .width(Length::Px(220.0))
-                    .height(Length::Px(32.0))
+                    .width(Length::Number(220.0))
+                    .height(Length::Number(32.0))
                     .font_size(18.0)
                     .color(Color::hex(0x0F172A)),
             );
@@ -2383,31 +2383,31 @@ fn scroll_chaining_rule_a_non_scrollable_nested_container_bubbles_wheel_and_touc
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(320.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(320.0)),
         );
         let outer_v: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(180.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(180.0)),
         );
         let inner_no_ov: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(120.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(120.0)),
         );
         let short_child: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(360.0))
-                .height(Length::Px(60.0))
+                .width(Length::Number(360.0))
+                .height(Length::Number(60.0))
                 .background(Color::hex(0x334155)),
         );
         let tall_filler: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(400.0))
-                .height(Length::Px(500.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(500.0))
                 .background(Color::hex(0x1E293B)),
         );
         ctx.append(inner_no_ov, short_child);
@@ -2415,25 +2415,25 @@ fn scroll_chaining_rule_a_non_scrollable_nested_container_bubbles_wheel_and_touc
         let outer_h: NodeId = ctx.scroll_view(
             Style::default()
                 .row()
-                .width(Length::Px(400.0))
-                .height(Length::Px(140.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(140.0)),
         );
         let inner_h_no_ov: NodeId = ctx.scroll_view(
             Style::default()
                 .row()
-                .width(Length::Px(300.0))
-                .height(Length::Px(120.0)),
+                .width(Length::Number(300.0))
+                .height(Length::Number(120.0)),
         );
         let narrow_child: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(180.0))
-                .height(Length::Px(100.0))
+                .width(Length::Number(180.0))
+                .height(Length::Number(100.0))
                 .background(Color::hex(0x475569)),
         );
         let wide_filler: NodeId = ctx.view(
             Style::default()
-                .min_width(Length::Px(600.0))
-                .height(Length::Px(120.0))
+                .min_width(Length::Number(600.0))
+                .height(Length::Number(120.0))
                 .background(Color::hex(0x0F172A)),
         );
         ctx.append(inner_h_no_ov, narrow_child);
@@ -2582,93 +2582,93 @@ fn scroll_chaining_rule_b_vertical_horizontal_and_cross_axis_boundaries_and_part
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(400.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(400.0)),
         );
         let outer_v: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(200.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(200.0)),
         );
         let top_pad: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(400.0))
-                .height(Length::Px(60.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(60.0)),
         );
         let inner_v: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(80.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(80.0)),
         );
         let inner_v_content: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(380.0))
-                .height(Length::Px(180.0))
+                .width(Length::Number(380.0))
+                .height(Length::Number(180.0))
                 .background(Color::hex(0x334155)),
         );
         ctx.append(inner_v, inner_v_content);
         let inner_h_in_v: NodeId = ctx.scroll_view(
             Style::default()
                 .row()
-                .width(Length::Px(400.0))
-                .height(Length::Px(60.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(60.0)),
         );
         let wide_strip: NodeId = ctx.view(
             Style::default()
-                .min_width(Length::Px(700.0))
-                .height(Length::Px(50.0))
+                .min_width(Length::Number(700.0))
+                .height(Length::Number(50.0))
                 .background(Color::hex(0x1E293B)),
         );
         ctx.append(inner_h_in_v, wide_strip);
         let bottom_pad: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(400.0))
-                .height(Length::Px(400.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(400.0)),
         );
         ctx.append_many(outer_v, &[top_pad, inner_v, inner_h_in_v, bottom_pad]);
         let outer_h: NodeId = ctx.scroll_view(
             Style::default()
                 .row()
-                .width(Length::Px(400.0))
-                .height(Length::Px(200.0)),
+                .width(Length::Number(400.0))
+                .height(Length::Number(200.0)),
         );
         let left_pad: NodeId = ctx.view(
             Style::default()
-                .min_width(Length::Px(80.0))
-                .height(Length::Px(180.0)),
+                .min_width(Length::Number(80.0))
+                .height(Length::Number(180.0)),
         );
         let inner_h: NodeId = ctx.scroll_view(
             Style::default()
                 .row()
-                .width(Length::Px(160.0))
-                .height(Length::Px(180.0)),
+                .width(Length::Number(160.0))
+                .height(Length::Number(180.0)),
         );
         let inner_h_content: NodeId = ctx.view(
             Style::default()
-                .min_width(Length::Px(260.0))
-                .height(Length::Px(160.0))
+                .min_width(Length::Number(260.0))
+                .height(Length::Number(160.0))
                 .background(Color::hex(0x475569)),
         );
         ctx.append(inner_h, inner_h_content);
         let inner_v_in_h: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(160.0))
-                .height(Length::Px(180.0)),
+                .width(Length::Number(160.0))
+                .height(Length::Number(180.0)),
         );
         let tall_strip: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(140.0))
-                .height(Length::Px(360.0))
+                .width(Length::Number(140.0))
+                .height(Length::Number(360.0))
                 .background(Color::hex(0x0F172A)),
         );
         ctx.append(inner_v_in_h, tall_strip);
         let right_pad: NodeId = ctx.view(
             Style::default()
-                .min_width(Length::Px(500.0))
-                .height(Length::Px(180.0)),
+                .min_width(Length::Number(500.0))
+                .height(Length::Number(180.0)),
         );
         ctx.append_many(outer_h, &[left_pad, inner_h, inner_v_in_h, right_pad]);
         ctx.append_many(root, &[outer_v, outer_h]);
@@ -2990,19 +2990,19 @@ fn scroll_chaining_touch_boundary_handoff_smooth_wheel_overlay_barrier_and_resiz
             Style::default()
                 .column()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(140.0)),
+                .height(Length::Number(140.0)),
         );
         let inner_body: NodeId = ctx.view(
             Style::default()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(220.0))
+                .height(Length::Number(220.0))
                 .background(Color::hex(0x334155)),
         );
         ctx.append(inner, inner_body);
         let outer_filler: NodeId = ctx.view(
             Style::default()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(600.0))
+                .height(Length::Number(600.0))
                 .background(Color::hex(0x1E293B)),
         );
         ctx.append_many(outer, &[inner, outer_filler]);
@@ -3244,8 +3244,8 @@ fn surface_present_distinguishes_skip_submit_failure_and_auto_retries_same_gener
         let mut ctx: Context = current_context();
         ctx.view(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(60.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(60.0))
                 .background(Color::rgb(59, 130, 246)),
         )
     });
@@ -3566,41 +3566,41 @@ fn passive_canvas_in_scroll_view_scrolls_and_chains_while_interactive_canvas_kee
         page_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
-            .set_width(Length::Px(360.0))
-            .set_height(Length::Px(520.0));
+            .set_width(Length::Number(360.0))
+            .set_height(Length::Number(520.0));
         let mut inner_st: Style = Style::default();
         inner_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
             .set_align_items(AlignItems::Start)
-            .set_width(Length::Px(340.0))
-            .set_height(Length::Px(220.0))
+            .set_width(Length::Number(340.0))
+            .set_height(Length::Number(220.0))
             .set_flex_shrink(0.0);
         let mut passive_st: Style = Style::default();
         passive_st
             .get_mut_layout()
-            .set_width(Length::Px(720.0))
-            .set_height(Length::Px(520.0))
+            .set_width(Length::Number(720.0))
+            .set_height(Length::Number(520.0))
             .set_flex_shrink(0.0);
         let mut inter_scroll_st: Style = Style::default();
         inter_scroll_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
             .set_align_items(AlignItems::Start)
-            .set_width(Length::Px(340.0))
-            .set_height(Length::Px(180.0))
+            .set_width(Length::Number(340.0))
+            .set_height(Length::Number(180.0))
             .set_flex_shrink(0.0);
         let mut inter_canvas_st: Style = Style::default();
         inter_canvas_st
             .get_mut_layout()
-            .set_width(Length::Px(640.0))
-            .set_height(Length::Px(420.0))
+            .set_width(Length::Number(640.0))
+            .set_height(Length::Number(420.0))
             .set_flex_shrink(0.0);
         let mut spacer_st: Style = Style::default();
         spacer_st
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
-            .set_height(Length::Px(900.0))
+            .set_height(Length::Number(900.0))
             .set_flex_shrink(0.0);
         let (root_id, inner_id, passive_id, inter_sc_id, inter_cv_id): (
             NodeId,
@@ -3640,10 +3640,10 @@ fn passive_canvas_in_scroll_view_scrolls_and_chains_while_interactive_canvas_kee
             ),
         );
         let moves_down: Rc<Cell<usize>> = Rc::clone(&inter_moves_c);
-        ctx.on_pointer_down(inter_cv_id, move |_: &UiEvent| {
+        ctx.on_pointer_down(inter_cv_id, move |_: &Event| {
             let _: usize = moves_down.get();
         });
-        ctx.on_pointer_move(inter_cv_id, move |_: &UiEvent| {
+        ctx.on_pointer_move(inter_cv_id, move |_: &Event| {
             inter_moves_c.set(inter_moves_c.get() + 1);
         });
         page_c.set(root_id);
@@ -3875,7 +3875,7 @@ fn text_select_mode_none_blocks_drag_and_multi_span_multi_line_select_and_copy()
             let col: NodeId = tree.create_view(
                 Style::default()
                     .column()
-                    .width(Length::Px(600.0))
+                    .width(Length::Number(600.0))
                     .padding(Edges::all(16.0))
                     .gap(10.0),
             );
@@ -3903,7 +3903,7 @@ fn text_select_mode_none_blocks_drag_and_multi_span_multi_line_select_and_copy()
                 let g_row: NodeId = scene_tree.create_view(
                     Style::default()
                         .row()
-                        .width(Length::Px(32.0))
+                        .width(Length::Number(32.0))
                         .text_select(TextSelectMode::None),
                 );
                 let g_txt: NodeId = scene_tree.create_text(
@@ -4251,13 +4251,13 @@ fn surgical_portal_backdrop_non_intersecting_damage_never_escalates_full_frame()
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(1200.0))
-                .height(Length::Px(800.0))
+                .width(Length::Number(1200.0))
+                .height(Length::Number(800.0))
                 .background(Color::hex(0x0F172A)),
         );
         let mut far_style: Style = Style::default()
-            .width(Length::Px(64.0))
-            .height(Length::Px(36.0))
+            .width(Length::Number(64.0))
+            .height(Length::Number(36.0))
             .background(Color::hex(0x2563EB));
         far_style
             .get_mut_layout()
@@ -4266,8 +4266,8 @@ fn surgical_portal_backdrop_non_intersecting_damage_never_escalates_full_frame()
             .set_top(Some(700.0));
         let far_badge: NodeId = ctx.view(far_style);
         let mut near_style: Style = Style::default()
-            .width(Length::Px(10.0))
-            .height(Length::Px(24.0))
+            .width(Length::Number(10.0))
+            .height(Length::Number(24.0))
             .background(Color::hex(0x10B981));
         near_style
             .get_mut_layout()
@@ -4276,8 +4276,8 @@ fn surgical_portal_backdrop_non_intersecting_damage_never_escalates_full_frame()
             .set_top(Some(30.0));
         let near_badge: NodeId = ctx.view(near_style);
         let mut portal_style: Style = Style::default()
-            .width(Length::Px(180.0))
-            .height(Length::Px(60.0))
+            .width(Length::Number(180.0))
+            .height(Length::Number(60.0))
             .background(Color::rgba(30, 41, 59, 180));
         portal_style
             .get_mut_layout()
@@ -4370,13 +4370,13 @@ fn distant_small_dirty_rects_stay_multi_rect_instead_of_giant_merged_bbox() {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(1200.0))
-                .height(Length::Px(800.0))
+                .width(Length::Number(1200.0))
+                .height(Length::Number(800.0))
                 .background(Color::hex(0x0F172A)),
         );
         let mut fps_style: Style = Style::default()
-            .width(Length::Px(64.0))
-            .height(Length::Px(24.0))
+            .width(Length::Number(64.0))
+            .height(Length::Number(24.0))
             .background(Color::hex(0x16A34A));
         fps_style
             .get_mut_layout()
@@ -4385,8 +4385,8 @@ fn distant_small_dirty_rects_stay_multi_rect_instead_of_giant_merged_bbox() {
             .set_top(Some(12.0));
         let fps_badge: NodeId = ctx.view(fps_style);
         let mut cursor_style: Style = Style::default()
-            .width(Length::Px(24.0))
-            .height(Length::Px(24.0))
+            .width(Length::Number(24.0))
+            .height(Length::Number(24.0))
             .background(Color::hex(0x38BDF8));
         cursor_style
             .get_mut_layout()
@@ -4574,8 +4574,8 @@ fn run_frames_survives_transient_surface_error_and_aborts_after_threshold() {
         let mut ctx: Context = current_context();
         ctx.view(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(60.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(60.0))
                 .background(Color::rgb(59, 130, 246)),
         )
     });
@@ -4598,8 +4598,8 @@ fn run_frames_survives_transient_surface_error_and_aborts_after_threshold() {
         let mut ctx: Context = current_context();
         ctx.view(
             Style::default()
-                .width(Length::Px(80.0))
-                .height(Length::Px(40.0))
+                .width(Length::Number(80.0))
+                .height(Length::Number(40.0))
                 .background(Color::rgb(239, 68, 68)),
         )
     });
@@ -4619,8 +4619,8 @@ fn run_frames_survives_transient_surface_error_and_aborts_after_threshold() {
         let mut ctx: Context = current_context();
         ctx.view(
             Style::default()
-                .width(Length::Px(80.0))
-                .height(Length::Px(40.0))
+                .width(Length::Number(80.0))
+                .height(Length::Number(40.0))
                 .background(Color::rgb(34, 197, 94)),
         )
     });
@@ -4822,12 +4822,12 @@ fn app_handles_non_finite_events_zero_resize_cycle_rejection_stale_teardown_and_
         );
         let btn: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(44.0)),
+                .width(Length::Number(120.0))
+                .height(Length::Number(44.0)),
         );
         btn_slot_mount.set(btn);
         let scene_cb: SceneHandle = ctx.get_scene().clone();
-        ctx.on_click(btn, move |_: &UiEvent| {
+        ctx.on_click(btn, move |_: &Event| {
             clicked_cb.set(true);
             scene_cb.with_write(
                 |tree: &mut SceneTree| {
@@ -4878,9 +4878,9 @@ fn app_handles_non_finite_events_zero_resize_cycle_rejection_stale_teardown_and_
     let _: FrameStats = app.step_frame().expect("post self-dispose frame");
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
-    let node_a: NodeId = tree.create_view(Style::default().width(Length::Px(40.0)));
-    let node_b: NodeId = tree.create_view(Style::default().width(Length::Px(40.0)));
-    let node_c: NodeId = tree.create_view(Style::default().width(Length::Px(40.0)));
+    let node_a: NodeId = tree.create_view(Style::default().width(Length::Number(40.0)));
+    let node_b: NodeId = tree.create_view(Style::default().width(Length::Number(40.0)));
+    let node_c: NodeId = tree.create_view(Style::default().width(Length::Number(40.0)));
     tree.append_child(root, node_a);
     tree.append_child(node_a, node_b);
     tree.append_child(node_b, node_c);
@@ -5056,4 +5056,1052 @@ fn gpu_present_fault_recovery_and_scene_nan_text_hit_test_branches_stay_safe() {
         tree.hit_test_selectable_scope(txt_id, Point::new(12.0, 10.0))
             .is_some()
     );
+}
+
+#[test]
+fn mobile_touch_long_press_word_select_handle_drag_crossing_and_copy() {
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg.get_mut_window().set_width(420).set_height(640);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let clicks_cb: Rc<Cell<u32>> = Rc::clone(&clicks);
+    let text_id_cell: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let text_id_mount: Rc<Cell<Option<NodeId>>> = Rc::clone(&text_id_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root_node: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(420.0))
+                .height(Length::Number(640.0))
+                .padding(Edges::new(140.0, 24.0, 24.0, 24.0))
+                .background(Color::rgb(255, 255, 255)),
+        );
+        let text_node: NodeId = ctx.text(
+            "Hello 世界🚀 world!".to_string(),
+            Style::default()
+                .font_size(18.0)
+                .text_select(TextSelectMode::SelectAndCopy),
+        );
+        let clicks_inner: Rc<Cell<u32>> = Rc::clone(&clicks_cb);
+        ctx.on_click(root_node, move |_ev: &Event| {
+            clicks_inner.set(clicks_inner.get() + 1);
+        });
+        ctx.append(root_node, text_node);
+        text_id_mount.set(Some(text_node));
+        root_node
+    });
+    let _: FrameStats = app.step_frame().expect("initial layout");
+    let text_id: NodeId = text_id_cell.get().expect("text node id");
+    let text_rect: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| tree.text_node_screen_content_rect(text_id),
+            None,
+        )
+        .expect("text rect");
+    let press_pt: Point = Point::new(text_rect.get_x() + 16.0, text_rect.get_y() + 12.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Touch,
+            press_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    for _ in 0..32 {
+        let _: FrameStats = app.step_frame().expect("hold frame");
+    }
+    assert!(app.get_scene().is_touch_selection_active());
+    assert_eq!(
+        app.get_scene().get_selected_text(),
+        Some("Hello".to_string())
+    );
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Touch,
+            press_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("post release frame");
+    assert_eq!(clicks.get(), 0);
+    assert!(app.get_scene().is_touch_selection_active());
+    assert_eq!(
+        app.get_scene().get_selected_text(),
+        Some("Hello".to_string())
+    );
+    let viewport: Size = app.get_window_state().logical_size();
+    let overlay: TouchSelectionOverlayGeometry = app
+        .get_scene()
+        .touch_selection_overlay(viewport)
+        .expect("touch overlay");
+    assert!(overlay.get_toolbar_visible());
+    assert!(overlay.get_toolbar_rect().get_y() < overlay.get_start_top_y());
+    assert!(overlay.get_toolbar_rect().get_x() >= 0.0);
+    assert!(overlay.get_toolbar_rect().right() <= viewport.get_width());
+    let mut dl: DisplayList = DisplayList::default();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, viewport, 2.0, COLOR_WHITE, &mut dl);
+        },
+        (),
+    );
+    let has_copy_label: bool = dl.get_commands().iter().any(
+        |cmd: &DrawCommand| matches!(cmd, DrawCommand::TextRun { text, .. } if text == "Copy"),
+    );
+    let has_select_all_label: bool = dl.get_commands().iter().any(|cmd: &DrawCommand| {
+        matches!(cmd, DrawCommand::TextRun { text, .. } if text == "Select All")
+    });
+    let handle_circles: usize = dl
+        .get_commands()
+        .iter()
+        .filter(|cmd: &&DrawCommand| matches!(cmd, DrawCommand::Circle { .. }))
+        .count();
+    assert!(has_copy_label);
+    assert!(has_select_all_label);
+    assert!(handle_circles >= 2);
+    let end_grab: Point = overlay.get_end_handle_center();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Touch,
+            end_grab,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("grab end handle");
+    let during_drag: TouchSelectionOverlayGeometry = app
+        .get_scene()
+        .touch_selection_overlay(viewport)
+        .expect("drag overlay");
+    assert!(!during_drag.get_toolbar_visible());
+    let drag_end_target: Point = Point::new(text_rect.get_x() + 102.0, text_rect.get_y() + 12.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Touch,
+            drag_end_target,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("drag end handle move");
+    let expanded_text: String = app
+        .get_scene()
+        .get_selected_text()
+        .expect("expanded selection");
+    assert!(expanded_text.starts_with("Hello"));
+    assert!(expanded_text.contains("世界"));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Touch,
+            drag_end_target,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("release end handle");
+    let after_end_drag: TouchSelectionOverlayGeometry = app
+        .get_scene()
+        .touch_selection_overlay(viewport)
+        .expect("overlay after end drag");
+    assert!(after_end_drag.get_toolbar_visible());
+    let start_grab: Point = after_end_drag.get_start_handle_center();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Touch,
+            start_grab,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    let cross_target: Point = Point::new(text_rect.right() + 24.0, text_rect.get_y() + 12.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Touch,
+            cross_target,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Touch,
+            cross_target,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("post crossing frame");
+    let crossed_text: String = app
+        .get_scene()
+        .get_selected_text()
+        .expect("crossed selection");
+    assert!(crossed_text.contains("world") || crossed_text.ends_with('!'));
+    let post_cross_ov: TouchSelectionOverlayGeometry = app
+        .get_scene()
+        .touch_selection_overlay(viewport)
+        .expect("post cross overlay");
+    assert!(post_cross_ov.get_start_x() < post_cross_ov.get_end_x());
+    let select_all_rect: Rect = post_cross_ov.get_select_all_rect();
+    let select_all_pt: Point = Point::new(
+        select_all_rect.get_x() + select_all_rect.get_width() * 0.5,
+        select_all_rect.get_y() + select_all_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            4,
+            PointerDevice::Touch,
+            select_all_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            4,
+            PointerDevice::Touch,
+            select_all_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("select all frame");
+    assert_eq!(
+        app.get_scene().get_selected_text(),
+        Some("Hello 世界🚀 world!".to_string())
+    );
+    assert!(app.get_scene().is_touch_selection_active());
+    let copy_ov: TouchSelectionOverlayGeometry = app
+        .get_scene()
+        .touch_selection_overlay(viewport)
+        .expect("copy overlay");
+    let copy_rect: Rect = copy_ov.get_copy_rect();
+    let copy_pt: Point = Point::new(
+        copy_rect.get_x() + copy_rect.get_width() * 0.5,
+        copy_rect.get_y() + copy_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            5,
+            PointerDevice::Touch,
+            copy_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            5,
+            PointerDevice::Touch,
+            copy_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("copy frame");
+    assert_eq!(
+        app.read_clipboard(),
+        Some("Hello 世界🚀 world!".to_string())
+    );
+    assert!(!app.get_scene().is_touch_selection_active());
+    assert_eq!(app.get_scene().get_selected_text(), None);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            6,
+            PointerDevice::Touch,
+            press_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    for _ in 0..32 {
+        let _: FrameStats = app.step_frame().expect("reselect hold frame");
+    }
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            6,
+            PointerDevice::Touch,
+            press_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    assert!(app.get_scene().is_touch_selection_active());
+    let outside_pt: Point = Point::new(380.0, 580.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            7,
+            PointerDevice::Touch,
+            outside_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            7,
+            PointerDevice::Touch,
+            outside_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("dismiss outside frame");
+    assert!(!app.get_scene().is_touch_selection_active());
+    assert_eq!(app.get_scene().get_selected_text(), None);
+    let mouse_start: Point = Point::new(text_rect.get_x() + 2.0, text_rect.get_y() + 12.0);
+    let mouse_end: Point = Point::new(text_rect.get_x() + 50.0, text_rect.get_y() + 12.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            8,
+            PointerDevice::Mouse,
+            mouse_start,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            8,
+            PointerDevice::Mouse,
+            mouse_end,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            8,
+            PointerDevice::Mouse,
+            mouse_end,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("mouse selection frame");
+    assert!(app.get_scene().get_selected_text().is_some());
+    assert!(!app.get_scene().is_touch_selection_active());
+    assert!(app.get_scene().touch_selection_overlay(viewport).is_none());
+}
+
+#[test]
+fn mobile_touch_selection_cross_node_paragraphs_and_toolbar_auto_flip() {
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg.get_mut_window().set_width(360).set_height(480);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let p1_cell: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let p2_cell: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let p1_mount: Rc<Cell<Option<NodeId>>> = Rc::clone(&p1_cell);
+    let p2_mount: Rc<Cell<Option<NodeId>>> = Rc::clone(&p2_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let container: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(360.0))
+                .height(Length::Number(480.0))
+                .direction(FlexDirection::Column)
+                .gap(12.0)
+                .padding(Edges::new(8.0, 16.0, 16.0, 16.0))
+                .text_select(TextSelectMode::SelectAndCopy),
+        );
+        let p1: NodeId = ctx.text("Alpha Beta".to_string(), Style::default().font_size(16.0));
+        let p2: NodeId = ctx.text("Gamma Delta".to_string(), Style::default().font_size(16.0));
+        ctx.append(container, p1);
+        ctx.append(container, p2);
+        p1_mount.set(Some(p1));
+        p2_mount.set(Some(p2));
+        container
+    });
+    let _: FrameStats = app.step_frame().expect("initial layout");
+    let p1_id: NodeId = p1_cell.get().expect("p1");
+    let p2_id: NodeId = p2_cell.get().expect("p2");
+    let p1_rect: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| tree.text_node_screen_content_rect(p1_id),
+            None,
+        )
+        .expect("p1 rect");
+    let p2_rect: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| tree.text_node_screen_content_rect(p2_id),
+            None,
+        )
+        .expect("p2 rect");
+    let press_pt: Point = Point::new(p1_rect.get_x() + 14.0, p1_rect.get_y() + 10.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Stylus,
+            press_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    for _ in 0..32 {
+        let _: FrameStats = app.step_frame().expect("stylus hold");
+    }
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Stylus,
+            press_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("post stylus release");
+    assert_eq!(
+        app.get_scene().get_selected_text(),
+        Some("Alpha".to_string())
+    );
+    let viewport: Size = app.get_window_state().logical_size();
+    let ov: TouchSelectionOverlayGeometry = app
+        .get_scene()
+        .touch_selection_overlay(viewport)
+        .expect("top-flipped overlay");
+    assert!(ov.get_toolbar_visible());
+    assert!(ov.get_toolbar_rect().get_y() > ov.get_end_bottom_y());
+    let end_grab: Point = ov.get_end_handle_center();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Touch,
+            end_grab,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    let p2_target: Point = Point::new(p2_rect.get_x() + 55.0, p2_rect.get_y() + 10.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Touch,
+            p2_target,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Touch,
+            p2_target,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("cross-node drag end");
+    let cross_selected: String = app
+        .get_scene()
+        .get_selected_text()
+        .expect("cross-node selection");
+    assert!(cross_selected.contains("Alpha"));
+    assert!(cross_selected.contains('\n'));
+    assert!(cross_selected.contains("Gamma"));
+    let copy_ov: TouchSelectionOverlayGeometry = app
+        .get_scene()
+        .touch_selection_overlay(viewport)
+        .expect("cross copy overlay");
+    let copy_rect: Rect = copy_ov.get_copy_rect();
+    let copy_pt: Point = Point::new(
+        copy_rect.get_x() + copy_rect.get_width() * 0.5,
+        copy_rect.get_y() + copy_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Touch,
+            copy_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Touch,
+            copy_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("cross copy frame");
+    assert_eq!(app.read_clipboard(), Some(cross_selected));
+    assert!(!app.get_scene().is_touch_selection_active());
+}
+
+#[test]
+fn mobile_touch_selection_input_word_drag_select_all_and_copy() {
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg.get_mut_window().set_width(400).set_height(480);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let input_cell: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let input_mount: Rc<Cell<Option<NodeId>>> = Rc::clone(&input_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root_node: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(400.0))
+                .height(Length::Number(480.0))
+                .padding(Edges::new(120.0, 20.0, 20.0, 20.0)),
+        );
+        let input_id: NodeId = ctx.input(
+            InputNodeState::text("alpha beta gamma").with_placeholder("Type here"),
+            Style::default()
+                .width(Length::Number(320.0))
+                .height(Length::Number(40.0))
+                .padding(Edges::all(8.0))
+                .font_size(16.0),
+        );
+        ctx.append(root_node, input_id);
+        input_mount.set(Some(input_id));
+        root_node
+    });
+    let _: FrameStats = app.step_frame().expect("initial input frame");
+    let input_id: NodeId = input_cell.get().expect("input id");
+    let input_rect: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| tree.text_node_screen_content_rect(input_id),
+            None,
+        )
+        .expect("input rect");
+    let press_pt: Point = Point::new(input_rect.get_x() + 68.0, input_rect.get_y() + 12.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Touch,
+            press_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    for _ in 0..32 {
+        let _: FrameStats = app.step_frame().expect("input hold frame");
+    }
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Touch,
+            press_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("post input release");
+    assert!(app.get_scene().is_touch_selection_active());
+    assert_eq!(
+        app.get_scene().get_selected_text(),
+        Some("beta".to_string())
+    );
+    let viewport: Size = app.get_window_state().logical_size();
+    let ov: TouchSelectionOverlayGeometry = app
+        .get_scene()
+        .touch_selection_overlay(viewport)
+        .expect("input touch overlay");
+    let end_grab: Point = ov.get_end_handle_center();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Touch,
+            end_grab,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    let extend_pt: Point = Point::new(input_rect.get_x() + 180.0, input_rect.get_y() + 12.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Touch,
+            extend_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            2,
+            PointerDevice::Touch,
+            extend_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("input drag end");
+    let extended_input: String = app
+        .get_scene()
+        .get_selected_text()
+        .expect("extended input selection");
+    assert!(extended_input.starts_with("beta"));
+    assert!(extended_input.contains("gamma"));
+    let ov_after: TouchSelectionOverlayGeometry = app
+        .get_scene()
+        .touch_selection_overlay(viewport)
+        .expect("input overlay after drag");
+    let all_rect: Rect = ov_after.get_select_all_rect();
+    let all_pt: Point = Point::new(
+        all_rect.get_x() + all_rect.get_width() * 0.5,
+        all_rect.get_y() + all_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Touch,
+            all_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            3,
+            PointerDevice::Touch,
+            all_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("input select all");
+    assert_eq!(
+        app.get_scene().get_selected_text(),
+        Some("alpha beta gamma".to_string())
+    );
+    let copy_ov: TouchSelectionOverlayGeometry = app
+        .get_scene()
+        .touch_selection_overlay(viewport)
+        .expect("input copy overlay");
+    let copy_rect: Rect = copy_ov.get_copy_rect();
+    let copy_pt: Point = Point::new(
+        copy_rect.get_x() + copy_rect.get_width() * 0.5,
+        copy_rect.get_y() + copy_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            4,
+            PointerDevice::Touch,
+            copy_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            4,
+            PointerDevice::Touch,
+            copy_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("input copy");
+    assert_eq!(app.read_clipboard(), Some("alpha beta gamma".to_string()));
+    assert!(!app.get_scene().is_touch_selection_active());
+    assert_eq!(app.get_scene().get_selected_text(), None);
+}
+
+#[test]
+fn mobile_touch_selection_edge_branches_and_overlay_invariants() {
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg.get_mut_window().set_width(420).set_height(640);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let viewport: Size = Size::new(420.0, 640.0);
+    let ids: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+    let ids_mount: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&ids);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root_node: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(420.0))
+                .height(Length::Number(640.0))
+                .direction(FlexDirection::Column)
+                .gap(8.0)
+                .padding(Edges::all(16.0)),
+        );
+        let text_box: NodeId = ctx.view(
+            Style::default()
+                .direction(FlexDirection::Column)
+                .gap(8.0)
+                .text_select(TextSelectMode::SelectAndCopy),
+        );
+        let p1: NodeId = ctx.text(
+            "First paragraph".to_string(),
+            Style::default().font_size(16.0),
+        );
+        let p2: NodeId = ctx.text(
+            "Second paragraph".to_string(),
+            Style::default().font_size(16.0),
+        );
+        let non_sel: NodeId = ctx.text(
+            "Locked text".to_string(),
+            Style::default()
+                .font_size(16.0)
+                .text_select(TextSelectMode::None),
+        );
+        let empty_input: NodeId = ctx.input(
+            InputNodeState::text(""),
+            Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(36.0))
+                .font_size(16.0),
+        );
+        let disabled_input: NodeId = ctx.input(
+            InputNodeState::text("Disabled value").with_disabled(true),
+            Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(36.0))
+                .font_size(16.0),
+        );
+        let secret_narrow_input: NodeId = ctx.input(
+            InputNodeState::text("secret_pw_1234567890").with_password(true),
+            Style::default()
+                .width(Length::Number(4.0))
+                .height(Length::Number(32.0))
+                .font_size(16.0),
+        );
+        let multiline_input: NodeId = ctx.input(
+            InputNodeState::text("line one\nline two").with_multiline(true),
+            Style::default()
+                .width(Length::Number(220.0))
+                .height(Length::Number(64.0))
+                .font_size(16.0),
+        );
+        let long_pan_input: NodeId = ctx.input(
+            InputNodeState::text(
+                "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+            ),
+            Style::default()
+                .width(Length::Number(96.0))
+                .height(Length::Number(36.0))
+                .padding(Edges::all(4.0))
+                .font_size(16.0),
+        );
+        ctx.append(text_box, p1);
+        ctx.append(text_box, p2);
+        ctx.append(root_node, text_box);
+        ctx.append(root_node, non_sel);
+        ctx.append(root_node, empty_input);
+        ctx.append(root_node, disabled_input);
+        ctx.append(root_node, secret_narrow_input);
+        ctx.append(root_node, multiline_input);
+        ctx.append(root_node, long_pan_input);
+        *ids_mount.borrow_mut() = vec![
+            root_node,
+            p1,
+            p2,
+            non_sel,
+            empty_input,
+            disabled_input,
+            secret_narrow_input,
+            multiline_input,
+            long_pan_input,
+        ];
+        root_node
+    });
+    let _: FrameStats = app.step_frame().expect("initial layout");
+    let captured: Vec<NodeId> = ids.borrow().clone();
+    let root_node: NodeId = captured[0];
+    let p1: NodeId = captured[1];
+    let p2: NodeId = captured[2];
+    let non_sel: NodeId = captured[3];
+    let empty_input: NodeId = captured[4];
+    let disabled_input: NodeId = captured[5];
+    let secret_narrow_input: NodeId = captured[6];
+    let multiline_input: NodeId = captured[7];
+    let long_pan_input: NodeId = captured[8];
+
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            assert!(tree.compute_touch_selection_overlay(viewport).is_none());
+            tree.dismiss_touch_selection();
+            let _: &mut SceneTree = tree.set_touch_selection_active(true);
+            assert!(tree.compute_touch_selection_overlay(viewport).is_none());
+            tree.set_touch_selection_input_node(Some(p1));
+            assert!(tree.compute_touch_selection_overlay(viewport).is_none());
+            tree.set_text_selection(None);
+            assert!(tree.is_touch_selection_active());
+            tree.dismiss_touch_selection();
+            assert!(!tree.is_touch_selection_active());
+
+            tree.set_text_selection(Some(SelectionState::single(p1, 2, 2)));
+            assert!(tree.ordered_text_selection_endpoints().is_none());
+            tree.set_text_selection(Some(SelectionState::new(p1, 0, p2, 6)));
+            assert_eq!(
+                tree.ordered_text_selection_endpoints(),
+                Some((p1, 0, p2, 6))
+            );
+            tree.set_text_selection(Some(SelectionState::new(p2, 6, p1, 0)));
+            assert_eq!(
+                tree.ordered_text_selection_endpoints(),
+                Some((p1, 0, p2, 6))
+            );
+
+            assert_eq!(tree.compare_text_positions(p1, (p1, 1), (p1, 4)), -1);
+            assert_eq!(tree.compare_text_positions(p1, (p1, 4), (p1, 1)), 1);
+            assert_eq!(tree.compare_text_positions(p1, (p1, 2), (p1, 2)), 0);
+            assert_eq!(tree.compare_text_positions(p1, (p1, 0), (p2, 0)), -1);
+            assert_eq!(tree.compare_text_positions(p1, (p2, 0), (p1, 0)), 1);
+            assert_eq!(tree.compare_text_positions(p1, (root_node, 0), (p2, 0)), 0);
+
+            assert!(tree.input_node_text_layout_rect(p1).is_none());
+            assert!(tree.input_node_text_layout_rect(empty_input).is_none());
+            let secret_layout: Option<(Rect, Rect, TextStyle, String)> =
+                tree.input_node_text_layout_rect(secret_narrow_input);
+            assert!(secret_layout.is_some());
+            if let Some((_, _, _, masked)) = secret_layout {
+                assert!(masked.chars().all(|ch: char| ch == '*'));
+            }
+            assert!(tree.input_node_text_layout_rect(multiline_input).is_some());
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(long_pan_input));
+            let pan_layout: Option<(Rect, Rect, TextStyle, String)> =
+                tree.input_node_text_layout_rect(long_pan_input);
+            assert!(pan_layout.is_some());
+            if let Some(node) = tree.get_node_mut(multiline_input)
+                && let NodeKind::Input(state) = node.get_mut_kind()
+            {
+                state.select_all();
+            }
+            let _: &mut SceneTree = tree.set_touch_selection_active(true);
+            tree.set_touch_selection_input_node(Some(multiline_input));
+            let ov: TouchSelectionOverlayGeometry = tree
+                .compute_touch_selection_overlay(viewport)
+                .expect("input overlay");
+            assert!(tree.is_point_inside_active_selection(Point::new(
+                (ov.get_start_x() + ov.get_end_x()) * 0.5,
+                (ov.get_start_top_y() + ov.get_start_bottom_y()) * 0.5,
+            )));
+            assert!(!tree.is_point_inside_active_selection(Point::new(400.0, 620.0)));
+            tree.dismiss_touch_selection();
+
+            tree.set_text_selection(Some(SelectionState::single(p1, 0, 5)));
+            let _: &mut SceneTree = tree.set_touch_selection_active(true);
+            let p1_rect: Rect = tree.text_node_screen_content_rect(p1).expect("p1 rect");
+            assert!(tree.is_point_inside_active_selection(Point::new(
+                p1_rect.get_x() + 8.0,
+                p1_rect.get_y() + p1_rect.get_height() * 0.5,
+            )));
+            assert!(!tree.is_point_inside_active_selection(Point::new(400.0, 620.0)));
+            tree.dismiss_touch_selection();
+        },
+        (),
+    );
+
+    for (idx, target_id) in [non_sel, empty_input, disabled_input]
+        .into_iter()
+        .enumerate()
+    {
+        let rect: Rect = app
+            .get_scene()
+            .with_read(
+                |tree: &SceneTree| tree.text_node_screen_content_rect(target_id),
+                None,
+            )
+            .expect("target rect");
+        let pt: Point = Point::new(rect.get_x() + 12.0, rect.get_y() + rect.get_height() * 0.5);
+        let pid: u64 = 100 + idx as u64;
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::new(
+                pid,
+                PointerDevice::Touch,
+                pt,
+                PointerButton::Primary,
+                1.0,
+                Modifiers::default(),
+            ),
+        ));
+        for _ in 0..32 {
+            let _: FrameStats = app.step_frame().expect("hold tick");
+        }
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::new(
+                pid,
+                PointerDevice::Touch,
+                pt,
+                PointerButton::Primary,
+                0.0,
+                Modifiers::default(),
+            ),
+        ));
+        let _: FrameStats = app.step_frame().expect("release tick");
+        assert!(!app.get_scene().is_touch_selection_active());
+    }
+
+    let p1_rect: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| tree.text_node_screen_content_rect(p1),
+            None,
+        )
+        .expect("p1 rect");
+    let p1_pt: Point = Point::new(
+        p1_rect.get_x() + 14.0,
+        p1_rect.get_y() + p1_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            200,
+            PointerDevice::Touch,
+            p1_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    for _ in 0..32 {
+        let _: FrameStats = app.step_frame().expect("p1 long press");
+    }
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            200,
+            PointerDevice::Touch,
+            p1_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("p1 release");
+    assert!(app.get_scene().is_touch_selection_active());
+
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            201,
+            PointerDevice::Touch,
+            p1_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            201,
+            PointerDevice::Touch,
+            p1_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app
+        .step_frame()
+        .expect("tap inside selection keeps touch mode");
+    assert!(app.get_scene().is_touch_selection_active());
+
+    let outside_pt: Point = Point::new(380.0, 580.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            202,
+            PointerDevice::Mouse,
+            outside_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            202,
+            PointerDevice::Mouse,
+            outside_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("mouse down dismisses touch mode");
+    assert!(!app.get_scene().is_touch_selection_active());
 }

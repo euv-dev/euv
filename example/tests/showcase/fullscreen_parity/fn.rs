@@ -86,12 +86,12 @@ fn assert_unified_fullscreen_button_nodes(
                 let st: &Style = node.style_ref();
                 assert_eq!(
                     st.get_layout().get_width(),
-                    Length::Px(geometry.get_control_sm()),
+                    Length::Number(geometry.get_control_sm()),
                     "{route_desc}: fullscreen button width mismatch"
                 );
                 assert_eq!(
                     st.get_layout().get_height(),
-                    Length::Px(geometry.get_control_sm()),
+                    Length::Number(geometry.get_control_sm()),
                     "{route_desc}: fullscreen button height mismatch"
                 );
                 assert_eq!(
@@ -113,12 +113,12 @@ fn assert_unified_fullscreen_button_nodes(
                 let canvas_node: &SceneNode = tree.get_node(canvas_id).expect("canvas node");
                 assert_eq!(
                     canvas_node.style_ref().get_layout().get_width(),
-                    Length::Px(FULLSCREEN_BTN_ICON_SIZE),
+                    Length::Number(FULLSCREEN_BTN_ICON_SIZE),
                     "{route_desc}: icon canvas width mismatch"
                 );
                 assert_eq!(
                     canvas_node.style_ref().get_layout().get_height(),
-                    Length::Px(FULLSCREEN_BTN_ICON_SIZE),
+                    Length::Number(FULLSCREEN_BTN_ICON_SIZE),
                     "{route_desc}: icon canvas height mismatch"
                 );
             }

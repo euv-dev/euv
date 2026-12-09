@@ -21,7 +21,7 @@ pub struct EuvEChart {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides controlling chart width/height and container appearance (defaults to `width: Length::Percent(100.0)` and `height: Length::Px(340.0)`).
+    /// Optional style overrides controlling chart width/height and container appearance (defaults to `width: Length::Percent(100.0)` and `height: Length::Number(340.0)`).
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
     /// Whether hover tooltip, legend toggle, data-zoom, and click interaction are active (defaults to `true`).

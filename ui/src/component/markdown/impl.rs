@@ -824,7 +824,7 @@ impl EuvCodeBlock {
         let modal_copy_icon_cb: Rc<Cell<NodeId>> = Rc::clone(&modal_copy_icon_cell);
         let modal_code_col_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
         let modal_code_col_cb: Rc<Cell<NodeId>> = Rc::clone(&modal_code_col_cell);
-        let on_modal_copy = move |_: &UiEvent| {
+        let on_modal_copy = move |_: &Event| {
             let selected_opt: Option<String> = m_ctx
                 .get_scene()
                 .get_selected_text_within(modal_code_col_cb.get());
@@ -909,7 +909,7 @@ impl EuvCodeBlock {
             on_modal_copy,
             paint_modal_copy_icon,
         );
-        let on_close_btn = move |_: &UiEvent| {
+        let on_close_btn = move |_: &Event| {
             let _: bool = fs_open.set_if_changed(false);
         };
         let close_fs_btn: NodeId = EuvFullscreenButton::exit(tokens)
@@ -937,106 +937,106 @@ impl EuvCodeBlock {
         let mut modal_div_node: NodeId = NodeId::default();
         let mut body_scroll_node: NodeId = NodeId::default();
         let column_sixth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            FlexGrow::new(1.0)
-            Padding::new(Edges::all(0.0))
-            Margin::new(Edges::all(0.0))
-            Background::new(live_eva.get_background())
-            Border::new(0.0, COLOR_TRANSPARENT)
-            Radius::new(0.0)
-            Overflow::Hidden
-            TextSelectMode::None
-            StopEventPropagation::new(true)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Flex::Grow(1.0)
+            Space::Padding(Edges::all(0.0))
+            Space::Margin(Edges::all(0.0))
+            Paint::Background(live_eva.get_background())
+            Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))
+            Paint::Radius(0.0)
+            Layout::Overflow(Hidden)
+            Text::SelectMode(None)
+            Interact::StopEvent(true)
         };
         let row_eighth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexShrink::new(0.0)
-            Padding::new(init_fs.get_header_padding())
-            JustifyContent::SpaceBetween
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Background::new(header_surface.get_bg())
-            Overflow::Hidden
-            TextSelectMode::None
+            Size::Width(Length::Percent(100.0))
+            Flex::Shrink(0.0)
+            Space::Padding(init_fs.get_header_padding())
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Paint::Background(header_surface.get_bg())
+            Layout::Overflow(Hidden)
+            Text::SelectMode(None)
         };
         let row_ninth_style: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Overflow::Hidden
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Layout::Overflow(Hidden)
         };
         let row_tenth_style: Style = style! {
-            FlexShrink::new(0.0)
-            Gap::new(SPACE_XS)
-            AlignItems::Center
+            Flex::Shrink(0.0)
+            Space::Gap(SPACE_XS)
+            Flex::AlignItems(Center)
         };
         let view_quaternary_style: Style = style! {
-            Width::new(Length::Px(9.0))
-            Height::new(Length::Px(9.0))
-            Radius::new(RADIUS_PILL)
-            Background::new(Color::hex(CODE_DOT_RED))
+            Size::Width(Length::Number(9.0))
+            Size::Height(Length::Number(9.0))
+            Paint::Radius(RADIUS_PILL)
+            Paint::Background(Color::hex(CODE_DOT_RED))
         };
         let view_fifth_style: Style = style! {
-            Width::new(Length::Px(9.0))
-            Height::new(Length::Px(9.0))
-            Radius::new(RADIUS_PILL)
-            Background::new(Color::hex(CODE_DOT_YELLOW))
+            Size::Width(Length::Number(9.0))
+            Size::Height(Length::Number(9.0))
+            Paint::Radius(RADIUS_PILL)
+            Paint::Background(Color::hex(CODE_DOT_YELLOW))
         };
         let view_sixth_style: Style = style! {
-            Width::new(Length::Px(9.0))
-            Height::new(Length::Px(9.0))
-            Radius::new(RADIUS_PILL)
-            Background::new(Color::hex(CODE_DOT_GREEN))
+            Size::Width(Length::Number(9.0))
+            Size::Height(Length::Number(9.0))
+            Paint::Radius(RADIUS_PILL)
+            Paint::Background(Color::hex(CODE_DOT_GREEN))
         };
         let text_fifth_style: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            Overflow::Hidden
-            TextOverflow::Ellipsis
-            FontSize::new(13.0)
-            FontWeight::SemiBold
-            TextColor::new(header_surface.get_fg())
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Layout::Overflow(Hidden)
+            Text::Overflow(Ellipsis)
+            Text::Size(13.0)
+            Text::Weight(SemiBold)
+            Text::Color(header_surface.get_fg())
         };
         let row_eleventh_style: Style = style! {
-            FlexShrink::new(0.0)
-            AlignItems::Center
-            Gap::new(SPACE_XS)
+            Flex::Shrink(0.0)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_XS)
         };
         let row_twelfth_style: Style = toolbar_action_badge_style(live_tok);
         let text_sixth_style: Style = style! {
-            FontSize::new(10.5)
-            FontWeight::Bold
-            TextColor::new(action_surface.get_fg())
-            TextOverflow::Clip
+            Text::Size(10.5)
+            Text::Weight(Bold)
+            Text::Color(action_surface.get_fg())
+            Text::Overflow(Clip)
         };
         let text_seventh_style: Style = style! {
-            FontSize::new(10.5)
-            FontFamily::Monospace
-            TextColor::new(action_surface.get_fg())
-            TextOverflow::Clip
+            Text::Size(10.5)
+            Text::Family(Monospace)
+            Text::Color(action_surface.get_fg())
+            Text::Overflow(Clip)
         };
         let view_seventh_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(1.0))
-            Background::new(live_palette.get_border())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(1.0))
+            Paint::Background(live_palette.get_border())
         };
         let scroll_secondary_style: Style = style! {
             modal_scroll_st
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinHeight::new(Length::Px(0.0))
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::new(
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinHeight(Length::Number(0.0))
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::new(
                 0.0,
                 init_fs.get_body_padding().get_right(),
                 SPACE_MD + init_fs.get_body_padding().get_bottom(),
                 init_fs.get_body_padding().get_left()
             ))
-            StopScrollPropagation::new(true)
+            Interact::StopScroll(true)
         };
         let card: NodeId = view! {
             column {
@@ -1334,14 +1334,14 @@ impl EuvCodeBlock {
         let card_border: Border = Border::new(border_w, palette.get_border());
         let expanded_w: f32 = (natural_w + border_w * 2.0).max(240.0);
         let mut root_st: Style = style! {
-            TextSelectMode::None
+            Text::SelectMode(None)
         };
         if expand_width_unbounded {
             root_st
                 .get_mut_layout()
                 .set_flex_direction(FlexDirection::Column)
-                .set_width(Length::Px(expanded_w))
-                .set_min_width(Length::Px(expanded_w))
+                .set_width(Length::Number(expanded_w))
+                .set_min_width(Length::Number(expanded_w))
                 .set_flex_shrink(0.0)
                 .set_overflow(Overflow::Hidden);
         } else {
@@ -1350,14 +1350,14 @@ impl EuvCodeBlock {
                 .set_flex_direction(FlexDirection::Column)
                 .set_width(Length::Percent(100.0))
                 .set_max_width(Length::Percent(100.0))
-                .set_min_width(Length::Px(0.0))
+                .set_min_width(Length::Number(0.0))
                 .set_overflow(Overflow::Hidden);
             if fill_parent_height && !init_collapsed {
                 root_st
                     .get_mut_layout()
                     .set_height(Length::Percent(100.0))
                     .set_flex_grow(1.0)
-                    .set_min_height(Length::Px(0.0));
+                    .set_min_height(Length::Number(0.0));
             }
         }
         root_st
@@ -1367,7 +1367,7 @@ impl EuvCodeBlock {
             .set_radius(radius_md);
         let root: NodeId = tree.create_view(root_st);
         let mut header_st: Style = style! {
-            TextSelectMode::None
+            Text::SelectMode(None)
         };
         header_st
             .get_mut_layout()
@@ -1391,7 +1391,7 @@ impl EuvCodeBlock {
             .set_flex_direction(FlexDirection::Row)
             .set_flex_grow(1.0)
             .set_flex_shrink(1.0)
-            .set_min_width(Length::Px(0.0))
+            .set_min_width(Length::Number(0.0))
             .set_align_items(AlignItems::Center)
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM)
@@ -1401,7 +1401,7 @@ impl EuvCodeBlock {
         title_st
             .get_mut_layout()
             .set_flex_shrink(1.0)
-            .set_min_width(Length::Px(0.0))
+            .set_min_width(Length::Number(0.0))
             .set_overflow(Overflow::Hidden);
         title_st
             .get_mut_text()
@@ -1477,7 +1477,7 @@ impl EuvCodeBlock {
                 .set_overflow(TextOverflow::Clip);
             let p_lbl: NodeId = tree.create_text(init_preview_label.to_string(), p_lbl_st);
             tree.append_child(p_btn, p_lbl);
-            let on_preview_click: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+            let on_preview_click: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
                 let next_preview: bool = !preview_sig.get_untracked();
                 if next_preview && collapsed_sig.get_untracked() {
                     let _: bool = collapsed_sig.set_if_changed(false);
@@ -1503,7 +1503,7 @@ impl EuvCodeBlock {
             .get_mut_layout()
             .set_display(body_display_init)
             .set_width(Length::Percent(100.0))
-            .set_height(Length::Px(1.0))
+            .set_height(Length::Number(1.0))
             .set_flex_shrink(0.0);
         div_st
             .get_mut_paint()
@@ -1527,13 +1527,13 @@ impl EuvCodeBlock {
             scroll_st
                 .get_mut_layout()
                 .set_flex_grow(1.0)
-                .set_min_height(Length::Px(0.0))
+                .set_min_height(Length::Number(0.0))
                 .set_height(Length::Percent(100.0));
             tree.create_scroll_view(scroll_st)
         } else if constrain_height {
             scroll_st
                 .get_mut_layout()
-                .set_max_height(Length::Px(inline_max_h));
+                .set_max_height(Length::Number(inline_max_h));
             tree.create_scroll_view(scroll_st)
         } else {
             scroll_st.get_mut_layout().set_overflow(Overflow::Hidden);
@@ -1576,13 +1576,13 @@ impl EuvCodeBlock {
                 p_host_st
                     .get_mut_layout()
                     .set_flex_grow(1.0)
-                    .set_min_height(Length::Px(0.0))
+                    .set_min_height(Length::Number(0.0))
                     .set_height(Length::Percent(100.0));
                 tree.create_scroll_view(p_host_st)
             } else if constrain_height {
                 p_host_st
                     .get_mut_layout()
-                    .set_max_height(Length::Px(inline_max_h));
+                    .set_max_height(Length::Number(inline_max_h));
                 tree.create_scroll_view(p_host_st)
             } else {
                 p_host_st.get_mut_layout().set_overflow(Overflow::Hidden);
@@ -1645,7 +1645,7 @@ impl EuvCodeBlock {
         let copied_for_copy: Rc<Cell<bool>> = Rc::clone(&copied_cell);
         let timer_for_copy: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
         let modal_slot_for_copy: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&modal_copy_slot);
-        let on_copy_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let on_copy_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let selected_opt: Option<String> =
                 ctx_copy.get_scene().get_selected_text_within(code_col);
             let payload: String = selected_opt.unwrap_or_else(|| code_for_copy.to_string());
@@ -1819,7 +1819,7 @@ impl EuvCodeBlock {
         let modal_code_rc: Rc<str> = code_rc;
         let modal_on_copy: Option<MarkdownStrCallback> = on_copy.clone();
         let ctx_fs: Context = ctx.clone();
-        let on_open_fs_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let on_open_fs_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             bind_fullscreen_context(&ctx_fs);
             if let Some(sig) = fs_open_slot.get() {
                 if sig.get_untracked() {
@@ -1845,10 +1845,10 @@ impl EuvCodeBlock {
             let copied_build: Rc<Cell<bool>> = Rc::clone(&copied_cell);
             let copy_timer_build: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
             let modal_copy_build: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&modal_copy_slot);
-            let on_fs_key: UiEventHandler = Rc::new(RefCell::new(move |ui_event: &UiEvent| {
+            let on_fs_key: EventHandler = Rc::new(RefCell::new(move |ui_event: &Event| {
                 if matches!(
                     ui_event.get_kind(),
-                    UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
                 ) && fs_open.get_untracked()
                 {
                     let _: bool = fs_open.set_if_changed(false);
@@ -1887,8 +1887,8 @@ impl EuvCodeBlock {
                                 node_entry
                                     .get_mut_style()
                                     .get_mut_layout()
-                                    .set_width(Length::Px(vw))
-                                    .set_height(Length::Px(vh));
+                                    .set_width(Length::Number(vw))
+                                    .set_height(Length::Number(vh));
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 blend_factor.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                                 notify_frame_needed();
@@ -1988,15 +1988,15 @@ impl EuvCodeBlock {
                                         computed_style
                                             .get_mut_layout()
                                             .set_display(Display::Flex)
-                                            .set_width(Length::Px(vw))
-                                            .set_height(Length::Px(vh));
+                                            .set_width(Length::Number(vw))
+                                            .set_height(Length::Number(vh));
                                         computed_style
                                             .get_mut_paint()
                                             .set_background(Some(live_eva.get_background()))
                                             .set_pointer_events(PointerEvents::Auto);
                                     }
                                     animate_fullscreen_portal_enter(time_step, fs_portal);
-                                    let _: Vec<(UiEventHandler, UiEvent)> =
+                                    let _: Vec<(EventHandler, Event)> =
                                         time_step.update_focus(Some(fs_portal));
                                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                     time_step.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
@@ -2036,7 +2036,7 @@ impl EuvCodeBlock {
                 (),
             );
         }));
-        let on_toggle_btn: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let on_toggle_btn: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let next: bool = !collapsed_sig.get_untracked();
             let _: bool = collapsed_sig.set_if_changed(next);
         }));
@@ -2194,7 +2194,7 @@ impl EuvCodeBlock {
                                 let _: &mut LayoutStyle = lay
                                     .set_height(Length::Percent(100.0))
                                     .set_flex_grow(1.0)
-                                    .set_min_height(Length::Px(0.0));
+                                    .set_min_height(Length::Number(0.0));
                             }
                         }
                         scene_tree.mark_dirty(root, dirty_all);
@@ -2424,7 +2424,7 @@ impl EuvMarkdownHeading {
                     .get_mut_layout()
                     .set_flex_grow(1.0)
                     .set_flex_shrink(1.0)
-                    .set_min_width(Length::Px(0.0));
+                    .set_min_width(Length::Number(0.0));
                 txt_st
                     .get_mut_text()
                     .set_font_size(size)
@@ -2449,7 +2449,7 @@ impl EuvMarkdownHeading {
                     .set_flex_direction(FlexDirection::Row)
                     .set_flex_grow(1.0)
                     .set_flex_shrink(1.0)
-                    .set_min_width(Length::Px(0.0))
+                    .set_min_width(Length::Number(0.0))
                     .set_flex_wrap(FlexWrap::Wrap)
                     .set_align_items(AlignItems::Center)
                     .set_row_gap(4.0)
@@ -2645,8 +2645,8 @@ impl EuvMarkdownHeading {
                             let mut computed_style_primary: Style = Style::default();
                             computed_style_primary
                                 .get_mut_layout()
-                                .set_width(Length::Px(0.0))
-                                .set_height(Length::Px(0.0));
+                                .set_width(Length::Number(0.0))
+                                .set_height(Length::Number(0.0));
                             tree.create_view(computed_style_primary)
                         }
                     };
@@ -2666,7 +2666,7 @@ impl EuvMarkdownHeading {
                 .get_mut_layout()
                 .set_flex_grow(1.0)
                 .set_flex_shrink(1.0)
-                .set_min_width(Length::Px(0.0));
+                .set_min_width(Length::Number(0.0));
             txt_st
                 .get_mut_text()
                 .set_font_size(size)
@@ -2678,8 +2678,8 @@ impl EuvMarkdownHeading {
             let mut bar_st: Style = Style::default();
             bar_st
                 .get_mut_layout()
-                .set_width(Length::Px(4.0))
-                .set_min_height(Length::Px(22.0))
+                .set_width(Length::Number(4.0))
+                .set_min_height(Length::Number(22.0))
                 .set_align_self(AlignSelf::Stretch)
                 .set_flex_shrink(0.0);
             bar_st
@@ -2699,7 +2699,7 @@ impl EuvMarkdownHeading {
             rule_st
                 .get_mut_layout()
                 .set_width(Length::Percent(100.0))
-                .set_height(Length::Px(1.0));
+                .set_height(Length::Number(1.0));
             rule_st
                 .get_mut_paint()
                 .set_background(Some(palette.get_border()));
@@ -2885,13 +2885,13 @@ impl EuvMarkdownMath {
             formatted_lines
         };
         let mut line_base_st: Style = style! {
-            FontSize::new(16.0)
-            FontFamily::Monospace
-            FontWeight::Medium
-            TextColor::new(palette.get_foreground())
-            TextAlign::Center
-            TextOverflow::Clip
-            FlexShrink::new(0.0)
+            Text::Size(16.0)
+            Text::Family(Monospace)
+            Text::Weight(Medium)
+            Text::Color(palette.get_foreground())
+            Text::Align(Center)
+            Text::Overflow(Clip)
+            Flex::Shrink(0.0)
         };
         if let Some(mode) = math_select {
             line_base_st = line_base_st.text_select(mode);
@@ -2908,43 +2908,43 @@ impl EuvMarkdownMath {
             })
             .collect();
         let column_fifth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::symmetric(SPACE_MD, SPACE_MD))
-            Gap::new(SPACE_XS)
-            Background::new(eva.get_header_bg())
-            Border::new(1.0, eva.get_border())
-            Radius::new(geometry.get_radius_md())
-            Overflow::Hidden
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::symmetric(SPACE_MD, SPACE_MD))
+            Space::Gap(SPACE_XS)
+            Paint::Background(eva.get_header_bg())
+            Paint::Border(Border::new(1.0, eva.get_border()))
+            Paint::Radius(geometry.get_radius_md())
+            Layout::Overflow(Hidden)
         };
         let math_scroll_style: Style = style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            AlignItems::Start
-            Padding::new(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Flex::AlignItems(Start)
+            Space::Padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
         };
         let math_inner_style: Style = style! {
-            MinWidth::new(Length::Percent(100.0))
-            AlignItems::Center
-            Gap::new(SPACE_XS)
-            FlexShrink::new(0.0)
+            Size::MinWidth(Length::Percent(100.0))
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_XS)
+            Flex::Shrink(0.0)
         };
         let row_sixth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            JustifyContent::End
-            TextSelectMode::None
+            Size::Width(Length::Percent(100.0))
+            Flex::JustifyContent(End)
+            Text::SelectMode(None)
         };
         let row_seventh_style: Style = style! {
-            FlexShrink::new(0.0)
-            Padding::new(Edges::symmetric(2.0, 6.0))
-            Radius::new(geometry.get_radius_sm())
-            Background::new(eva.get_background())
-            Border::new(1.0, eva.get_border())
+            Flex::Shrink(0.0)
+            Space::Padding(Edges::symmetric(2.0, 6.0))
+            Paint::Radius(geometry.get_radius_sm())
+            Paint::Background(eva.get_background())
+            Paint::Border(Border::new(1.0, eva.get_border()))
         };
         let text_quaternary_style: Style = style! {
-            FontSize::new(9.5)
-            FontWeight::Bold
-            TextColor::new(eva.get_keyword())
-            TextOverflow::Clip
+            Text::Size(9.5)
+            Text::Weight(Bold)
+            Text::Color(eva.get_keyword())
+            Text::Overflow(Clip)
         };
         view! {
             column {
@@ -3172,7 +3172,7 @@ impl EuvMarkdownParagraph {
         if is_badge_hint {
             host_st
                 .get_mut_layout()
-                .set_height(Length::Px(MD_BADGE_HEIGHT));
+                .set_height(Length::Number(MD_BADGE_HEIGHT));
         }
         let host_id: NodeId = tree.create_view(host_st);
         let lb_portal_opt: Option<NodeId> = if enable_lightbox {
@@ -3190,8 +3190,8 @@ impl EuvMarkdownParagraph {
             let mut img_st: Style = Style::default();
             img_st
                 .get_mut_layout()
-                .set_width(Length::Px(dw))
-                .set_height(Length::Px(dh))
+                .set_width(Length::Number(dw))
+                .set_height(Length::Number(dh))
                 .set_flex_shrink(0.0)
                 .set_max_width(Length::Percent(100.0));
             img_st
@@ -3235,8 +3235,8 @@ impl EuvMarkdownParagraph {
             let mut skel_st: Style = Style::default();
             skel_st
                 .get_mut_layout()
-                .set_width(Length::Px(MD_BADGE_MIN_WIDTH))
-                .set_height(Length::Px(if is_badge_hint {
+                .set_width(Length::Number(MD_BADGE_MIN_WIDTH))
+                .set_height(Length::Number(if is_badge_hint {
                     MD_BADGE_HEIGHT
                 } else {
                     18.0
@@ -3280,8 +3280,8 @@ impl EuvMarkdownParagraph {
                             let mut img_st: Style = Style::default();
                             img_st
                                 .get_mut_layout()
-                                .set_width(Length::Px(dw))
-                                .set_height(Length::Px(dh))
+                                .set_width(Length::Number(dw))
+                                .set_height(Length::Number(dh))
                                 .set_flex_shrink(0.0)
                                 .set_max_width(Length::Percent(100.0));
                             img_st
@@ -3407,7 +3407,7 @@ impl EuvMarkdownParagraph {
         let (hl_bg, hl_fg): (Color, Color) = hl_colors;
         let base_sel_st: Style = match text_select {
             Some(mode) => style! {
-                mode
+                Text::SelectMode(mode)
             },
             None => Style::default(),
         };
@@ -3644,7 +3644,7 @@ impl EuvMarkdownParagraph {
             } => {
                 let cb_opt: Option<MarkdownStrCallback> = on_link.cloned();
                 let url_owned: String = link_url.clone();
-                let click_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+                let click_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
                     if let Some(callback_fn) = cb_opt.as_ref() {
                         callback_fn(&url_owned);
                     } else {
@@ -3719,7 +3719,7 @@ impl EuvMarkdownParagraph {
             EuvMarkdownInline::Link { label, url } => {
                 let cb_opt: Option<MarkdownStrCallback> = on_link.cloned();
                 let url_owned: String = url.clone();
-                let click_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+                let click_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
                     if let Some(handler_cb) = cb_opt.as_ref() {
                         handler_cb(&url_owned);
                     } else {
@@ -3874,8 +3874,8 @@ impl EuvMarkdownParagraph {
                 let mut state_val: Style = Style::default();
                 state_val
                     .get_mut_layout()
-                    .set_width(Length::Px(0.0))
-                    .set_height(Length::Px(0.0));
+                    .set_width(Length::Number(0.0))
+                    .set_height(Length::Number(0.0));
                 tree.create_view(state_val)
             }
         }
@@ -3910,7 +3910,7 @@ impl EuvMarkdownParagraph {
         }
         let cb_opt: Option<MarkdownStrCallback> = on_link.cloned();
         let url_owned: String = url.to_string();
-        let click_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let click_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             if let Some(handler_cb) = cb_opt.as_ref() {
                 handler_cb(&url_owned);
             } else {
@@ -3919,7 +3919,7 @@ impl EuvMarkdownParagraph {
         }));
         let base_sel_st: Style = match text_select {
             Some(mode) => style! {
-                mode
+                Text::SelectMode(mode)
             },
             None => Style::default(),
         };
@@ -3992,7 +3992,7 @@ impl EuvMarkdownParagraph {
                 let ids_enter: Rc<Vec<NodeId>> = Rc::clone(&shared_ids);
                 let cnt_enter: Rc<Cell<u32>> = Rc::clone(&hover_count);
                 let scene_enter: SceneHandle = scene_handle.clone();
-                let enter_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+                let enter_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
                     let next_cnt: u32 = cnt_enter.get().saturating_add(1);
                     cnt_enter.set(next_cnt);
                     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -4022,7 +4022,7 @@ impl EuvMarkdownParagraph {
                 let ids_leave: Rc<Vec<NodeId>> = Rc::clone(&shared_ids);
                 let cnt_leave: Rc<Cell<u32>> = Rc::clone(&hover_count);
                 let scene_leave: SceneHandle = scene_handle.clone();
-                let leave_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+                let leave_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
                     let next_cnt: u32 = cnt_leave.get().saturating_sub(1);
                     cnt_leave.set(next_cnt);
                     if next_cnt == 0 {
@@ -4076,7 +4076,7 @@ impl EuvMarkdownParagraph {
         }
         let base_sel_st: Style = match text_select {
             Some(mode) => style! {
-                mode
+                Text::SelectMode(mode)
             },
             None => Style::default(),
         };
@@ -4256,7 +4256,7 @@ impl EuvMarkdownParagraph {
         });
         let mut wrap_row_st: Style = match para_select {
             Some(mode) => style! {
-                mode
+                Text::SelectMode(mode)
             },
             None => Style::default(),
         };
@@ -4264,7 +4264,7 @@ impl EuvMarkdownParagraph {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
-            .set_min_width(Length::Px(0.0))
+            .set_min_width(Length::Number(0.0))
             .set_flex_wrap(FlexWrap::Wrap)
             .set_align_items(AlignItems::Center)
             .set_overflow(Overflow::Hidden)
@@ -4335,7 +4335,7 @@ impl EuvMarkdownParagraph {
         }
         let mut col_st: Style = match para_select {
             Some(mode) => style! {
-                mode
+                Text::SelectMode(mode)
             },
             None => Style::default(),
         };
@@ -4479,8 +4479,8 @@ impl EuvMarkdownQuote {
             let mut dot_st: Style = Style::default();
             dot_st
                 .get_mut_layout()
-                .set_width(Length::Px(7.0))
-                .set_height(Length::Px(7.0))
+                .set_width(Length::Number(7.0))
+                .set_height(Length::Number(7.0))
                 .set_flex_shrink(0.0);
             dot_st
                 .get_mut_paint()
@@ -4558,7 +4558,7 @@ impl EuvMarkdownQuote {
         let bar_inset_v: f32 = (card_radius - 1.0).max(SPACE_XS);
         let mut root_st: Style = match quote_select {
             Some(mode) => style! {
-                mode
+                Text::SelectMode(mode)
             },
             None => Style::default(),
         };
@@ -4575,7 +4575,7 @@ impl EuvMarkdownQuote {
         let mut bar_st: Style = Style::default();
         bar_st
             .get_mut_layout()
-            .set_width(Length::Px(4.0))
+            .set_width(Length::Number(4.0))
             .set_flex_shrink(0.0)
             .set_margin(Edges::new(bar_inset_v, 0.0, bar_inset_v, SPACE_XS));
         bar_st
@@ -4588,7 +4588,7 @@ impl EuvMarkdownQuote {
             .set_flex_direction(FlexDirection::Column)
             .set_flex_grow(1.0)
             .set_flex_shrink(1.0)
-            .set_min_width(Length::Px(0.0))
+            .set_min_width(Length::Number(0.0))
             .set_padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_SM))
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM)
@@ -4701,8 +4701,8 @@ impl EuvMarkdownQuote {
                     let mut dot_st: Style = Style::default();
                     dot_st
                         .get_mut_layout()
-                        .set_width(Length::Px(7.0))
-                        .set_height(Length::Px(7.0))
+                        .set_width(Length::Number(7.0))
+                        .set_height(Length::Number(7.0))
                         .set_flex_shrink(0.0);
                     dot_st
                         .get_mut_paint()
@@ -4742,7 +4742,7 @@ impl EuvMarkdownQuote {
                 let bar_inset_v: f32 = (card_radius - 1.0).max(SPACE_XS);
                 let mut root_st: Style = match quote_select {
                     Some(mode) => style! {
-                        mode
+                        Text::SelectMode(mode)
                     },
                     None => Style::default(),
                 };
@@ -4759,7 +4759,7 @@ impl EuvMarkdownQuote {
                 let mut bar_st: Style = Style::default();
                 bar_st
                     .get_mut_layout()
-                    .set_width(Length::Px(4.0))
+                    .set_width(Length::Number(4.0))
                     .set_flex_shrink(0.0)
                     .set_margin(Edges::new(bar_inset_v, 0.0, bar_inset_v, SPACE_XS));
                 bar_st
@@ -4772,7 +4772,7 @@ impl EuvMarkdownQuote {
                     .set_flex_direction(FlexDirection::Column)
                     .set_flex_grow(1.0)
                     .set_flex_shrink(1.0)
-                    .set_min_width(Length::Px(0.0))
+                    .set_min_width(Length::Number(0.0))
                     .set_padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_SM))
                     .set_row_gap(SPACE_SM)
                     .set_column_gap(SPACE_SM)
@@ -4916,17 +4916,17 @@ impl EuvMarkdownList {
             .set_flex_direction(FlexDirection::Column)
             .set_flex_grow(1.0)
             .set_flex_shrink(1.0)
-            .set_min_width(Length::Px(0.0))
+            .set_min_width(Length::Number(0.0))
             .set_overflow(Overflow::Hidden);
         let mut chk_box_st: Style = style! {
-            TextSelectMode::None
+            Text::SelectMode(None)
         };
         chk_box_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_flex_shrink(0.0)
-            .set_width(Length::Px(28.0))
-            .set_height(Length::Px(22.0))
+            .set_width(Length::Number(28.0))
+            .set_height(Length::Number(22.0))
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
             .set_overflow(Overflow::Hidden);
@@ -4945,7 +4945,7 @@ impl EuvMarkdownList {
             .set_align(TextAlign::Center)
             .set_overflow(TextOverflow::Clip);
         let mut marker_st: Style = style! {
-            TextSelectMode::None
+            Text::SelectMode(None)
         };
         marker_st.get_mut_layout().set_flex_shrink(0.0);
         marker_st
@@ -5002,7 +5002,7 @@ impl EuvMarkdownList {
                 let chk_cell: Rc<Cell<bool>> = Rc::new(Cell::new(initial_checked));
                 let cb_opt: Option<Rc<dyn Fn(usize, bool)>> = on_toggle_task.clone();
                 let scene_toggle: SceneHandle = scene.clone();
-                let toggle_handler: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+                let toggle_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
                     let next: bool = !chk_cell.get();
                     chk_cell.set(next);
                     let next_label: &'static str = if next {
@@ -5252,7 +5252,7 @@ impl EuvMarkdownTable {
                 .get_mut_layout()
                 .set_flex_direction(FlexDirection::Row)
                 .set_width(Length::Percent(pct))
-                .set_min_width(Length::Px(cw))
+                .set_min_width(Length::Number(cw))
                 .set_flex_shrink(0.0)
                 .set_align_items(AlignItems::Center)
                 .set_padding(Edges::symmetric(SPACE_SM, SPACE_MD))
@@ -5261,7 +5261,7 @@ impl EuvMarkdownTable {
         }
         let base_sel_st: Style = match text_select {
             Some(mode) => style! {
-                mode
+                Text::SelectMode(mode)
             },
             None => Style::default(),
         };
@@ -5283,7 +5283,7 @@ impl EuvMarkdownTable {
         row_div_st
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
-            .set_height(Length::Px(1.0));
+            .set_height(Length::Number(1.0));
         row_div_st
             .get_mut_paint()
             .set_background(Some(palette.get_border()));
@@ -5299,7 +5299,7 @@ impl EuvMarkdownTable {
         inner_col_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
-            .set_min_width(Length::Px(safe_total_w))
+            .set_min_width(Length::Number(safe_total_w))
             .set_width(Length::Percent(100.0))
             .set_flex_shrink(0.0);
         let inner_col: NodeId = tree.create_view(inner_col_st);
@@ -5475,7 +5475,7 @@ impl EuvMarkdownTable {
             },
             NodeId::default(),
         );
-        let on_close_click = move |_: &UiEvent| {
+        let on_close_click = move |_: &Event| {
             let _: bool = fs_open.set_if_changed(false);
         };
         let close_fs_btn: NodeId = EuvFullscreenButton::exit(tokens)
@@ -5485,54 +5485,54 @@ impl EuvMarkdownTable {
         let mut top_bar_node: NodeId = NodeId::default();
         let mut body_scroll_node: NodeId = NodeId::default();
         let column_quaternary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Margin::new(Edges::all(0.0))
-            Padding::new(Edges::all(0.0))
-            Background::new(live_p.get_card())
-            Radius::new(0.0)
-            Overflow::Hidden
-            StopScrollPropagation::new(true)
-            StopEventPropagation::new(true)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Margin(Edges::all(0.0))
+            Space::Padding(Edges::all(0.0))
+            Paint::Background(live_p.get_card())
+            Paint::Radius(0.0)
+            Layout::Overflow(Hidden)
+            Interact::StopScroll(true)
+            Interact::StopEvent(true)
         };
         let row_quaternary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(init_fs.get_header_padding())
-            JustifyContent::SpaceBetween
-            AlignItems::Center
-            Gap::new(SPACE_SM)
-            Background::new(header_surface.get_bg())
-            Overflow::Hidden
-            TextSelectMode::None
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(init_fs.get_header_padding())
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
+            Paint::Background(header_surface.get_bg())
+            Layout::Overflow(Hidden)
+            Text::SelectMode(None)
         };
         let text_tertiary_style: Style = style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(13.0)
-            FontWeight::SemiBold
-            TextColor::new(header_surface.get_fg())
-            TextOverflow::Ellipsis
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Text::Size(13.0)
+            Text::Weight(SemiBold)
+            Text::Color(header_surface.get_fg())
+            Text::Overflow(Ellipsis)
         };
         let view_tertiary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(1.0))
-            Background::new(live_p.get_border())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(1.0))
+            Paint::Background(live_p.get_border())
         };
         let scroll_style: Style = style! {
-            FlexDirection::Column
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinHeight::new(Length::Px(0.0))
-            Width::new(Length::Percent(100.0))
-            AlignItems::Start
-            Padding::new(Edges::new(
+            Flex::Direction(Column)
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinHeight(Length::Number(0.0))
+            Size::Width(Length::Percent(100.0))
+            Flex::AlignItems(Start)
+            Space::Padding(Edges::new(
                 SPACE_MD,
                 SPACE_MD + init_body.get_right(),
                 SPACE_MD + init_body.get_bottom(),
                 SPACE_MD + init_body.get_left()
             ))
-            StopScrollPropagation::new(true)
+            Interact::StopScroll(true)
         };
         let card: NodeId = view! {
             column {
@@ -5645,7 +5645,7 @@ impl EuvMarkdownTable {
             .set_radius(radius_md);
         let root: NodeId = tree.create_view(root_st);
         let mut toolbar_st: Style = style! {
-            TextSelectMode::None
+            Text::SelectMode(None)
         };
         toolbar_st
             .get_mut_layout()
@@ -5666,7 +5666,7 @@ impl EuvMarkdownTable {
             .get_mut_layout()
             .set_flex_grow(1.0)
             .set_flex_shrink(1.0)
-            .set_min_width(Length::Px(0.0));
+            .set_min_width(Length::Number(0.0));
         title_st
             .get_mut_text()
             .set_font_size(11.5)
@@ -5678,7 +5678,7 @@ impl EuvMarkdownTable {
         div_st
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
-            .set_height(Length::Px(1.0));
+            .set_height(Length::Number(1.0));
         div_st
             .get_mut_paint()
             .set_background(Some(palette.get_border()));
@@ -5734,7 +5734,7 @@ impl EuvMarkdownTable {
         let widths_rc: Rc<[f32]> = Rc::from(col_widths.as_slice());
         let on_link_rc: Option<MarkdownStrCallback> = on_link.clone();
         let ctx_fs: Context = ctx.clone();
-        let on_open_fs: UiEventHandler = Rc::new(RefCell::new(move |_: &UiEvent| {
+        let on_open_fs: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             bind_fullscreen_context(&ctx_fs);
             if let Some(sig) = fs_open_slot.get() {
                 if sig.get_untracked() {
@@ -5757,10 +5757,10 @@ impl EuvMarkdownTable {
             let rows_build: Rc<[Vec<String>]> = Rc::clone(&rows_rc);
             let widths_build: Rc<[f32]> = Rc::clone(&widths_rc);
             let link_build: Option<MarkdownStrCallback> = on_link_rc.clone();
-            let on_fs_key: UiEventHandler = Rc::new(RefCell::new(move |ui_event: &UiEvent| {
+            let on_fs_key: EventHandler = Rc::new(RefCell::new(move |ui_event: &Event| {
                 if matches!(
                     ui_event.get_kind(),
-                    UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
                 ) && fs_open.get_untracked()
                 {
                     let _: bool = fs_open.set_if_changed(false);
@@ -5799,8 +5799,8 @@ impl EuvMarkdownTable {
                                 item_count
                                     .get_mut_style()
                                     .get_mut_layout()
-                                    .set_width(Length::Px(vw))
-                                    .set_height(Length::Px(vh));
+                                    .set_width(Length::Number(vw))
+                                    .set_height(Length::Number(vh));
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree_ref.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                                 notify_frame_needed();
@@ -5885,15 +5885,15 @@ impl EuvMarkdownTable {
                                         computed_style
                                             .get_mut_layout()
                                             .set_display(Display::Flex)
-                                            .set_width(Length::Px(vw))
-                                            .set_height(Length::Px(vh));
+                                            .set_width(Length::Number(vw))
+                                            .set_height(Length::Number(vh));
                                         computed_style
                                             .get_mut_paint()
                                             .set_background(Some(live_bg))
                                             .set_pointer_events(PointerEvents::Auto);
                                     }
                                     animate_fullscreen_portal_enter(blend_factor, fs_portal);
-                                    let _: Vec<(UiEventHandler, UiEvent)> =
+                                    let _: Vec<(EventHandler, Event)> =
                                         blend_factor.update_focus(Some(fs_portal));
                                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                     blend_factor.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
@@ -6044,10 +6044,10 @@ impl EuvMarkdownDefList {
         } = self;
         let def_select: Option<TextSelectMode> = *text_select;
         let mut term_base_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(14.0)
-            FontWeight::Bold
-            TextColor::new(palette.get_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(14.0)
+            Text::Weight(Bold)
+            Text::Color(palette.get_foreground())
         };
         if let Some(mode) = def_select {
             term_base_st = term_base_st.text_select(mode);
@@ -6096,24 +6096,24 @@ impl EuvMarkdownDefList {
                     })
                     .collect();
                 let column_secondary_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Gap::new(SPACE_XS)
+                    Size::Width(Length::Percent(100.0))
+                    Space::Gap(SPACE_XS)
                 };
                 let row_tertiary_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Padding::new(Edges::new(0.0, 0.0, 0.0, SPACE_SM))
-                    Gap::new(SPACE_SM)
+                    Size::Width(Length::Percent(100.0))
+                    Space::Padding(Edges::new(0.0, 0.0, 0.0, SPACE_SM))
+                    Space::Gap(SPACE_SM)
                 };
                 let view_secondary_style: Style = style! {
-                    Width::new(Length::Px(2.0))
-                    FlexShrink::new(0.0)
-                    Background::new(eva.get_border())
+                    Size::Width(Length::Number(2.0))
+                    Flex::Shrink(0.0)
+                    Paint::Background(eva.get_border())
                 };
                 let column_tertiary_style: Style = style! {
-                    FlexGrow::new(1.0)
-                    FlexShrink::new(1.0)
-                    MinWidth::new(Length::Px(0.0))
-                    Gap::new(SPACE_XS)
+                    Flex::Grow(1.0)
+                    Flex::Shrink(1.0)
+                    Size::MinWidth(Length::Number(0.0))
+                    Space::Gap(SPACE_XS)
                 };
                 view! {
                     column {
@@ -6134,9 +6134,9 @@ impl EuvMarkdownDefList {
             })
             .collect();
         let mut root_st: Style = style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_MD)
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_MD)
         };
         if let Some(mode) = def_select {
             root_st = root_st.text_select(mode);
@@ -6254,32 +6254,32 @@ impl EuvMarkdownFootnotes {
                     para.mount()
                 };
                 let row_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    AlignItems::Start
-                    Gap::new(SPACE_SM)
+                    Size::Width(Length::Percent(100.0))
+                    Flex::AlignItems(Start)
+                    Space::Gap(SPACE_SM)
                 };
                 let row_secondary_style: Style = style! {
-                    JustifyContent::Center
-                    AlignItems::Center
-                    Padding::new(Edges::symmetric(2.0, SPACE_XS))
-                    Radius::new(geometry.get_radius_sm())
-                    Overflow::Hidden
-                    Background::new(fn_badge_bg)
-                    FlexShrink::new(0.0)
+                    Flex::JustifyContent(Center)
+                    Flex::AlignItems(Center)
+                    Space::Padding(Edges::symmetric(2.0, SPACE_XS))
+                    Paint::Radius(geometry.get_radius_sm())
+                    Layout::Overflow(Hidden)
+                    Paint::Background(fn_badge_bg)
+                    Flex::Shrink(0.0)
                 };
                 let text_secondary_style: Style = style! {
-                    FontSize::new(11.0)
-                    FontFamily::Monospace
-                    FontWeight::Bold
-                    TextAlign::Center
-                    TextOverflow::Clip
-                    TextColor::new(fn_badge_fg)
+                    Text::Size(11.0)
+                    Text::Family(Monospace)
+                    Text::Weight(Bold)
+                    Text::Align(Center)
+                    Text::Overflow(Clip)
+                    Text::Color(fn_badge_fg)
                 };
                 let column_style: Style = style! {
-                    FlexGrow::new(1.0)
-                    FlexShrink::new(1.0)
-                    MinWidth::new(Length::Px(0.0))
-                    Overflow::Hidden
+                    Flex::Grow(1.0)
+                    Flex::Shrink(1.0)
+                    Size::MinWidth(Length::Number(0.0))
+                    Layout::Overflow(Hidden)
                 };
                 view! {
                     row {
@@ -6300,23 +6300,23 @@ impl EuvMarkdownFootnotes {
             })
             .collect();
         let mut root_st: Style = style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
-            Padding::new(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
+            Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
         };
         if let Some(mode) = fn_select {
             root_st = root_st.text_select(mode);
         }
         let view_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(1.0))
-            Background::new(palette.get_border())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(1.0))
+            Paint::Background(palette.get_border())
         };
         let text_style: Style = style! {
-            FontSize::new(12.0)
-            FontWeight::Bold
-            TextColor::new(palette.get_muted_foreground())
+            Text::Size(12.0)
+            Text::Weight(Bold)
+            Text::Color(palette.get_muted_foreground())
         };
         view! {
             column {
@@ -6352,7 +6352,7 @@ impl EuvMarkdownDivider {
         computed_style
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
-            .set_height(Length::Px(1.0))
+            .set_height(Length::Number(1.0))
             .set_margin(Edges::symmetric(SPACE_XS, 0.0));
         computed_style
             .get_mut_paint()
@@ -6435,8 +6435,8 @@ impl EuvMarkdownImage {
         let mut img_st: Style = Style::default();
         img_st
             .get_mut_layout()
-            .set_width(Length::Px(dw))
-            .set_height(Length::Px(dh))
+            .set_width(Length::Number(dw))
+            .set_height(Length::Number(dh))
             .set_max_width(Length::Percent(100.0));
         img_st
             .get_mut_paint()
@@ -6532,8 +6532,8 @@ impl EuvMarkdownImage {
                     .get_mut_layout()
                     .set_flex_direction(FlexDirection::Row)
                     .set_width(Length::Percent(100.0))
-                    .set_max_width(Length::Px(MD_IMAGE_MAX_DISPLAY_WIDTH))
-                    .set_height(Length::Px(MD_IMAGE_LOADING_PLACEHOLDER_HEIGHT))
+                    .set_max_width(Length::Number(MD_IMAGE_MAX_DISPLAY_WIDTH))
+                    .set_height(Length::Number(MD_IMAGE_LOADING_PLACEHOLDER_HEIGHT))
                     .set_justify_content(JustifyContent::Center)
                     .set_align_items(AlignItems::Center)
                     .set_overflow(Overflow::Hidden);
@@ -7045,7 +7045,7 @@ impl EuvMarkdown {
         });
         let mut col_st: Style = match md_select {
             Some(mode) => style! {
-                mode
+                Text::SelectMode(mode)
             },
             None => Style::default(),
         };
@@ -7277,7 +7277,7 @@ impl EuvMarkdown {
                     let opt: EuvChartOption = parse_markdown_echart_option(&chart_src);
                     EuvEChart::new(opt, tokens)
                         .style(style! {
-                            Height::new(Length::Px(MD_ECHART_HEIGHT))
+                            Size::Height(Length::Number(MD_ECHART_HEIGHT))
                         })
                         .mount()
                 }

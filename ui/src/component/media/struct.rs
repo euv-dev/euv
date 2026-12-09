@@ -14,7 +14,7 @@ pub struct EuvImage {
     /// Resolved theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides controlling viewport height (`height: Length::Px(...)`) and container appearance.
+    /// Optional style overrides controlling viewport height (`height: Length::Number(...)`) and container appearance.
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
 }
@@ -30,7 +30,7 @@ pub struct EuvSvgView {
     /// Resolved theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides controlling viewport height (`height: Length::Px(...)`) and container appearance.
+    /// Optional style overrides controlling viewport height (`height: Length::Number(...)`) and container appearance.
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
 }
@@ -45,7 +45,7 @@ pub struct EuvGifPlayer {
     /// Resolved theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides controlling viewport height (`height: Length::Px(...)`) and container appearance.
+    /// Optional style overrides controlling viewport height (`height: Length::Number(...)`) and container appearance.
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
 }
@@ -60,7 +60,7 @@ pub struct EuvLivePhoto {
     /// Resolved theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides controlling viewport height (`height: Length::Px(...)`) and container appearance.
+    /// Optional style overrides controlling viewport height (`height: Length::Number(...)`) and container appearance.
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
 }
@@ -75,7 +75,7 @@ pub struct EuvVideoPlayer {
     /// Resolved theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides controlling viewport height (`height: Length::Px(...)`) and container appearance.
+    /// Optional style overrides controlling viewport height (`height: Length::Number(...)`) and container appearance.
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
 }

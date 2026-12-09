@@ -238,22 +238,22 @@ pub(crate) fn build_toolbox_icon_button<CallbackFn>(
     on_click: CallbackFn,
 ) -> NodeId
 where
-    CallbackFn: FnMut(&UiEvent) + 'static,
+    CallbackFn: FnMut(&Event) + 'static,
 {
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
     let hovered_sig: Signal<bool> = Signal::new(false);
     let pressed_sig: Signal<bool> = Signal::new(false);
-    let on_enter = move |_: &UiEvent| {
+    let on_enter = move |_: &Event| {
         let _: bool = hovered_sig.set_if_changed(true);
     };
-    let on_leave = move |_: &UiEvent| {
+    let on_leave = move |_: &Event| {
         let _: bool = hovered_sig.set_if_changed(false);
         let _: bool = pressed_sig.set_if_changed(false);
     };
-    let on_down = move |_: &UiEvent| {
+    let on_down = move |_: &Event| {
         let _: bool = pressed_sig.set_if_changed(true);
     };
-    let on_up = move |_: &UiEvent| {
+    let on_up = move |_: &Event| {
         let _: bool = pressed_sig.set_if_changed(false);
     };
     let paint_icon = move |bounds: Rect, display_list: &mut DisplayList| {
@@ -266,9 +266,9 @@ where
     let row_style: Style =
         fullscreen_button_base_style(init_tok, EuvFullscreenButtonMode::Enter, false, false);
     let canvas_style: Style = style! {
-        Width::new(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
-        Height::new(Length::Px(FULLSCREEN_BTN_ICON_SIZE))
-        FlexShrink::new(0.0)
+        Size::Width(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
+        Size::Height(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
+        Flex::Shrink(0.0)
     };
     let node_id: NodeId = view! {
         row {
@@ -326,8 +326,8 @@ where
                             let btn_sz: f32 = live_g.get_control_sm();
                             let _: &mut LayoutStyle = st
                                 .get_mut_layout()
-                                .set_width(Length::Px(btn_sz))
-                                .set_height(Length::Px(btn_sz));
+                                .set_width(Length::Number(btn_sz))
+                                .set_height(Length::Number(btn_sz));
                         }
                         let dirty: u16 = if theme_changed {
                             DIRTY_LAYOUT | DIRTY_PAINT
@@ -566,8 +566,8 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
             Rc::clone(width_val.get_drag_state());
         let opt_down: Rc<LazyChartOption> = Rc::clone(width_val.get_static_opt());
         let z_cb_down: Option<Rc<dyn Fn(f32, f32)>> = width_val.try_get_on_zoom_change().clone();
-        ctx.on_pointer_down(canvas_node, move |ui_event: &UiEvent| {
-            let UiEventKind::PointerDown(raw_pt) = ui_event.get_kind() else {
+        ctx.on_pointer_down(canvas_node, move |ui_event: &Event| {
+            let EventKind::PointerDown(raw_pt) = ui_event.get_kind() else {
                 return;
             };
             let Some(sample_point) = to_canvas_point(&scene_down, canvas_node, *raw_pt, &b_down)
@@ -714,8 +714,8 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
         Rc::clone(width_val.get_drag_state());
     let opt_move: Rc<LazyChartOption> = Rc::clone(width_val.get_static_opt());
     let z_cb_move: Option<Rc<dyn Fn(f32, f32)>> = width_val.try_get_on_zoom_change().clone();
-    ctx.on_pointer_move(canvas_node, move |interaction_event: &UiEvent| {
-        let UiEventKind::PointerMove(raw_pt) = interaction_event.get_kind() else {
+    ctx.on_pointer_move(canvas_node, move |interaction_event: &Event| {
+        let EventKind::PointerMove(raw_pt) = interaction_event.get_kind() else {
             return;
         };
         let Some(target_point) = to_canvas_point(&scene_move, canvas_node, *raw_pt, &b_move) else {
@@ -824,13 +824,13 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
         }
     });
     let drag_up: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> = Rc::clone(width_val.get_drag_state());
-    ctx.on_pointer_up(canvas_node, move |_: &UiEvent| {
+    ctx.on_pointer_up(canvas_node, move |_: &Event| {
         drag_up.set((ChartDragTarget::None, 0.0, 0.0, 100.0));
     });
     let drag_cancel: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> =
         Rc::clone(width_val.get_drag_state());
     let scene_cancel: SceneHandle = ctx.get_scene().clone();
-    ctx.on_pointer_cancel(canvas_node, move |_: &UiEvent| {
+    ctx.on_pointer_cancel(canvas_node, move |_: &Event| {
         drag_cancel.set((ChartDragTarget::None, 0.0, 0.0, 100.0));
         if hover_pos_sig.set_if_changed(None) {
             scene_cancel.mark_dirty(canvas_node, DIRTY_PAINT);
@@ -839,7 +839,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
     let drag_leave: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> =
         Rc::clone(width_val.get_drag_state());
     let scene_leave: SceneHandle = ctx.get_scene().clone();
-    ctx.on_pointer_leave(canvas_node, move |_: &UiEvent| {
+    ctx.on_pointer_leave(canvas_node, move |_: &Event| {
         if drag_leave.get().0 == ChartDragTarget::None && hover_pos_sig.set_if_changed(None) {
             scene_leave.mark_dirty(canvas_node, DIRTY_PAINT);
         }
@@ -850,8 +850,8 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
     let opt_click: Rc<LazyChartOption> = Rc::clone(width_val.get_static_opt());
     let click_cb: Option<EuvChartHitCallback> = width_val.try_get_on_point_click().clone();
     let legend_cb: Option<EuvChartLegendCallback> = width_val.try_get_on_legend_change().clone();
-    ctx.on_click(canvas_node, move |event_payload: &UiEvent| {
-        let UiEventKind::Click(raw_pt) = event_payload.get_kind() else {
+    ctx.on_click(canvas_node, move |event_payload: &Event| {
+        let EventKind::Click(raw_pt) = event_payload.get_kind() else {
             return;
         };
         let Some(vertex_point) = to_canvas_point(&scene_click, canvas_node, *raw_pt, &b_click)
@@ -919,8 +919,8 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
     let res_scroll: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(width_val.get_last_render());
     let scene_scroll: SceneHandle = ctx.get_scene().clone();
     let z_cb_scroll: Option<Rc<dyn Fn(f32, f32)>> = width_val.try_get_on_zoom_change().clone();
-    ctx.on_scroll(canvas_node, move |dispatched_event: &UiEvent| {
-        let UiEventKind::Scroll(delta) = dispatched_event.get_kind() else {
+    ctx.on_scroll(canvas_node, move |dispatched_event: &Event| {
+        let EventKind::Scroll(delta) = dispatched_event.get_kind() else {
             return;
         };
         if delta.get_x().abs() <= delta.get_y().abs() || delta.get_x().abs() < 1e-4 {

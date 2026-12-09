@@ -3,6 +3,7 @@
 #import <CoreMotion/CoreMotion.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
+#import <Security/Security.h>
 #import <UserNotifications/UserNotifications.h>
 #import <WebKit/WebKit.h>
 #include <stdint.h>
@@ -1622,6 +1623,85 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     }
 }
 
+static NSString *euvKeychainPrefsService(void) {
+    NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier];
+    if (!bundleId || bundleId.length == 0) {
+        bundleId = @"dev.euv.app";
+    }
+    return [bundleId stringByAppendingString:@".euv.prefs"];
+}
+
+static void euvKeychainMirrorSet(NSString *key, NSString *value) {
+    if (!key || key.length == 0 || !value) return;
+    NSData *payload = [value dataUsingEncoding:NSUTF8StringEncoding];
+    if (!payload) return;
+    NSString *service = euvKeychainPrefsService();
+    NSDictionary *query = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: service,
+        (__bridge id)kSecAttrAccount: key,
+    };
+    NSDictionary *update = @{
+        (__bridge id)kSecValueData: payload,
+        (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlock,
+    };
+    OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)update);
+    if (status == errSecItemNotFound) {
+        NSMutableDictionary *addItem = [query mutableCopy];
+        addItem[(__bridge id)kSecValueData] = payload;
+        addItem[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;
+        SecItemAdd((__bridge CFDictionaryRef)addItem, NULL);
+    }
+}
+
+static void euvKeychainMirrorDelete(NSString *key) {
+    if (!key || key.length == 0) return;
+    NSDictionary *query = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: euvKeychainPrefsService(),
+        (__bridge id)kSecAttrAccount: key,
+    };
+    SecItemDelete((__bridge CFDictionaryRef)query);
+}
+
+static void euvRehydrateUserDefaultsFromKeychainIfEmpty(void) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSString *sentinelKey = @"euv_prefs_rehydrated_v1";
+    if ([defaults boolForKey:sentinelKey]) {
+        return;
+    }
+    NSDictionary *query = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: euvKeychainPrefsService(),
+        (__bridge id)kSecReturnAttributes: @YES,
+        (__bridge id)kSecReturnData: @YES,
+        (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitAll,
+    };
+    CFTypeRef resultRef = NULL;
+    OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &resultRef);
+    if (status == errSecSuccess && resultRef != NULL) {
+        NSArray *items = CFBridgingRelease(resultRef);
+        if ([items isKindOfClass:[NSArray class]]) {
+            for (id entry in items) {
+                if (![entry isKindOfClass:[NSDictionary class]]) continue;
+                NSDictionary *dict = (NSDictionary *)entry;
+                NSString *account = dict[(__bridge id)kSecAttrAccount];
+                NSData *data = dict[(__bridge id)kSecValueData];
+                if ([account isKindOfClass:[NSString class]] && account.length > 0 &&
+                    [data isKindOfClass:[NSData class]] &&
+                    [defaults objectForKey:account] == nil) {
+                    NSString *val = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+                    if (val) {
+                        [defaults setObject:val forKey:account];
+                    }
+                }
+            }
+        }
+    }
+    [defaults setBool:YES forKey:sentinelKey];
+    [defaults synchronize];
+}
+
 static void euvSyncHotUpdateEnvKey(const char *envKey, NSString *defaultsKey) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     const char *cur = getenv(envKey);
@@ -1629,6 +1709,7 @@ static void euvSyncHotUpdateEnvKey(const char *envKey, NSString *defaultsKey) {
         NSString *val = [NSString stringWithUTF8String:cur];
         if (val.length > 0) {
             [defaults setObject:val forKey:defaultsKey];
+            euvKeychainMirrorSet(defaultsKey, val);
         }
     } else {
         NSString *saved = [defaults stringForKey:defaultsKey];
@@ -1664,21 +1745,26 @@ static void euvPersistHotUpdateDeepLinkConfig(NSURL *url) {
         if ([name isEqualToString:@"server"]) {
             if (val.length > 0) {
                 [defaults setObject:val forKey:@"euv_ota_server_url"];
+                euvKeychainMirrorSet(@"euv_ota_server_url", val);
                 setenv("EUV_UPDATE_URL", [val UTF8String], 1);
             } else {
                 [defaults removeObjectForKey:@"euv_ota_server_url"];
+                euvKeychainMirrorDelete(@"euv_ota_server_url");
                 unsetenv("EUV_UPDATE_URL");
             }
         } else if ([name isEqualToString:@"proxy"]) {
             if (val.length > 0) {
                 [defaults setObject:val forKey:@"euv_ota_proxy_url"];
+                euvKeychainMirrorSet(@"euv_ota_proxy_url", val);
                 setenv("EUV_PROXY_URL", [val UTF8String], 1);
             } else {
                 [defaults removeObjectForKey:@"euv_ota_proxy_url"];
+                euvKeychainMirrorDelete(@"euv_ota_proxy_url");
                 unsetenv("EUV_PROXY_URL");
             }
         } else if ([name isEqualToString:@"channel"] && val.length > 0) {
             [defaults setObject:val forKey:@"euv_ota_channel"];
+            euvKeychainMirrorSet(@"euv_ota_channel", val);
             setenv("EUV_UPDATE_CHANNEL", [val UTF8String], 1);
         }
     }
@@ -1687,6 +1773,7 @@ static void euvPersistHotUpdateDeepLinkConfig(NSURL *url) {
 
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions {
     if (![scene isKindOfClass:[UIWindowScene class]]) return;
+    euvRehydrateUserDefaultsFromKeychainIfEmpty();
     euvApplyHotUpdateBootstrapConfig();
     if (connectionOptions && connectionOptions.URLContexts.count > 0) {
         for (UIOpenURLContext *ctx in connectionOptions.URLContexts) {

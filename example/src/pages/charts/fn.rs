@@ -878,8 +878,8 @@ fn build_static_chart_card(
         let _: bool = zoom_log.set_if_changed(msg);
     });
     let euv_e_chart_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Px(height))
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Number(height))
     };
     view! {
         EuvCard {
@@ -942,12 +942,12 @@ where
     let build_toggle_bar = move || -> Vec<NodeId> {
         let cur: usize = active_idx.get();
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-        let on_first = move |_: &UiEvent| {
+        let on_first = move |_: &Event| {
             let _: bool = active_idx.set_if_changed(0);
             let _: bool = opt_sig.set(build_a());
             let _: bool = event_log.set_if_changed(label_a.to_string());
         };
-        let on_second = move |_: &UiEvent| {
+        let on_second = move |_: &Event| {
             let _: bool = active_idx.set_if_changed(1);
             let _: bool = opt_sig.set(build_b());
             let _: bool = event_log.set_if_changed(label_b.to_string());
@@ -982,11 +982,11 @@ where
         }]
     };
     let toggle_col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
+        Size::Width(Length::Percent(100.0))
     };
     let chart_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Px(CHART_CARD_TALL_HEIGHT))
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Number(CHART_CARD_TALL_HEIGHT))
     };
     view! {
         EuvCard {
@@ -1071,7 +1071,7 @@ fn build_category_filter_row(cat_sig: Signal<usize>, tokens: ThemeTokens) -> Nod
     ];
     let mut row: EuvActionRow = EuvActionRow::default();
     for (idx, label) in cats.into_iter() {
-        let on_pick = move |_: &UiEvent| {
+        let on_pick = move |_: &Event| {
             let _: bool = cat_sig.set_if_changed(idx);
         };
         let node_id: NodeId = if active_idx == idx {
@@ -1324,10 +1324,10 @@ pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let status_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.5)
-            FontWeight::Medium
-            TextColor::new(live.get_palette().get_primary())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.5)
+            Text::Weight(Medium)
+            Text::Color(live.get_palette().get_primary())
         }
     };
     let build_gallery = move || -> Vec<NodeId> {
@@ -1337,11 +1337,11 @@ pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         vec![mount_responsive_grid(cards, CHARTS_GRID_MAX_COLS)]
     };
     let column_style: Style = style! {
-        Width::new(Length::Percent(100.0))
+        Size::Width(Length::Percent(100.0))
     };
     let column_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     view! {
         EuvPage {

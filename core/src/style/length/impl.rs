@@ -18,7 +18,7 @@ impl Length {
     pub fn resolve(&self, parent_extent: f32, viewport: Size) -> Option<f32> {
         match *self {
             Self::Auto | Self::FitContent | Self::Fraction(_) => None,
-            Self::Px(px) => Some(px),
+            Self::Number(px) => Some(px),
             Self::Percent(pct) => Some(parent_extent * (pct * 0.01)),
             Self::ViewportWidth(vw) => Some(viewport.get_width() * (vw * 0.01)),
             Self::ViewportHeight(vh) => Some(viewport.get_height() * (vh * 0.01)),

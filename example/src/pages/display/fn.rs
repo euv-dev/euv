@@ -64,8 +64,8 @@ pub(crate) fn mount_display_identity_card(state: &ShowcaseState, tokens: ThemeTo
         })
         .collect();
     let column_seventh_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     view! {
         EuvCard {
@@ -113,8 +113,8 @@ pub(crate) fn mount_display_identity_card(state: &ShowcaseState, tokens: ThemeTo
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_display_alerts_card(tokens: ThemeTokens) -> NodeId {
     let column_sixth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     view! {
         EuvCard {
@@ -177,9 +177,9 @@ pub(crate) fn mount_display_disclosure_card(state: &ShowcaseState, tokens: Theme
         ),
     ];
     let text_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.0)
+        Text::Color(palette.get_muted_foreground())
     };
     let collapsible_body: NodeId = view! {
         text {
@@ -188,8 +188,8 @@ pub(crate) fn mount_display_disclosure_card(state: &ShowcaseState, tokens: Theme
         }
     };
     let column_fifth_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     view! {
         EuvCard {
@@ -274,13 +274,13 @@ pub(crate) fn mount_display_carousel_card(state: &ShowcaseState, tokens: ThemeTo
     ];
     let slide_readout = move || -> String { format!("Active Slide: {} / 3", slide_sig.get() + 1) };
     let column_quaternary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let text_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -328,13 +328,13 @@ pub(crate) fn mount_display_calendar_card(state: &ShowcaseState, tokens: ThemeTo
         format!("Selected Date: {LABEL_CALENDAR_MONTH} {day}")
     };
     let column_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let text_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -369,20 +369,20 @@ pub(crate) fn mount_display_calendar_card(state: &ShowcaseState, tokens: ThemeTo
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_display_placeholder_card(tokens: ThemeTokens) -> NodeId {
     let column_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let column_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_SM)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_SM)
     };
     let euv_skeleton_style: Style = style! {
-        Width::new(Length::Percent(72.0))
-        Height::new(Length::Px(16.0))
+        Size::Width(Length::Percent(72.0))
+        Size::Height(Length::Number(16.0))
     };
     let euv_skeleton_secondary_style: Style = style! {
-        Width::new(Length::Percent(52.0))
-        Height::new(Length::Px(12.0))
+        Size::Width(Length::Percent(52.0))
+        Size::Height(Length::Number(12.0))
     };
     view! {
         EuvCard {

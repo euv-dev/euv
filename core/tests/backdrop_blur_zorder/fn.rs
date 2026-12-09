@@ -274,8 +274,8 @@ fn canvas_node_architectural_clip_barrier_blocks_overflow_and_unbalanced_clips()
     root_style
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Column)
-        .set_width(Length::Px(320.0))
-        .set_height(Length::Px(200.0));
+        .set_width(Length::Number(320.0))
+        .set_height(Length::Number(200.0));
     root_style
         .get_mut_paint()
         .set_background(Some(Color::rgb(255, 255, 255)));
@@ -283,8 +283,8 @@ fn canvas_node_architectural_clip_barrier_blocks_overflow_and_unbalanced_clips()
     let mut canvas_style: Style = Style::default();
     canvas_style
         .get_mut_layout()
-        .set_width(Length::Px(320.0))
-        .set_height(Length::Px(80.0));
+        .set_width(Length::Number(320.0))
+        .set_height(Length::Number(80.0));
     let canvas_id: NodeId = tree.create_node(
         NodeKind::Canvas(CanvasCaching::DynamicPerFrame),
         canvas_style,
@@ -312,8 +312,8 @@ fn canvas_node_architectural_clip_barrier_blocks_overflow_and_unbalanced_clips()
     let mut label_style: Style = Style::default();
     label_style
         .get_mut_layout()
-        .set_width(Length::Px(320.0))
-        .set_height(Length::Px(80.0));
+        .set_width(Length::Number(320.0))
+        .set_height(Length::Number(80.0));
     label_style
         .get_mut_paint()
         .set_background(Some(Color::rgb(240, 253, 244)));

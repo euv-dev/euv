@@ -64,6 +64,79 @@ unsafe extern "C" {
     ///
     /// - `*const c_void` - CoreFoundation object pointer.
     fn CFRelease(cf: *const c_void);
+    /// CoreFoundation singleton boolean `true` value (`kCFBooleanTrue`).
+    static kCFBooleanTrue: *const c_void;
+}
+
+#[link(name = "Security", kind = "framework")]
+unsafe extern "C" {
+    /// Adds one or more items to the iOS Keychain.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Keychain attributes dictionary (`CFDictionaryRef`).
+    /// - `*mut *const c_void` - Optional output result pointer.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Security framework `OSStatus` code.
+    fn SecItemAdd(attributes: *const c_void, result: *mut *const c_void) -> i32;
+    /// Updates existing iOS Keychain items matching `query`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Query dictionary (`CFDictionaryRef`).
+    /// - `*const c_void` - Attributes-to-update dictionary (`CFDictionaryRef`).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Security framework `OSStatus` code.
+    fn SecItemUpdate(query: *const c_void, attributes_to_update: *const c_void) -> i32;
+    /// Queries iOS Keychain items matching `query`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Query dictionary (`CFDictionaryRef`).
+    /// - `*mut *const c_void` - Output matched result pointer (`CFTypeRef`).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Security framework `OSStatus` code.
+    fn SecItemCopyMatching(query: *const c_void, result: *mut *const c_void) -> i32;
+    /// Deletes iOS Keychain items matching `query`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Query dictionary (`CFDictionaryRef`).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Security framework `OSStatus` code.
+    fn SecItemDelete(query: *const c_void) -> i32;
+    /// Keychain dictionary key selecting item class (`kSecClass`).
+    static kSecClass: *const c_void;
+    /// Generic password Keychain item class (`kSecClassGenericPassword`).
+    static kSecClassGenericPassword: *const c_void;
+    /// Keychain service identifier attribute (`kSecAttrService`).
+    static kSecAttrService: *const c_void;
+    /// Keychain account identifier attribute (`kSecAttrAccount`).
+    static kSecAttrAccount: *const c_void;
+    /// Keychain payload data attribute (`kSecValueData`).
+    static kSecValueData: *const c_void;
+    /// Keychain accessibility policy attribute (`kSecAttrAccessible`).
+    static kSecAttrAccessible: *const c_void;
+    /// Keychain accessibility value permitting reads after first unlock (`kSecAttrAccessibleAfterFirstUnlock`).
+    static kSecAttrAccessibleAfterFirstUnlock: *const c_void;
+    /// Keychain query key requesting item payload bytes (`kSecReturnData`).
+    static kSecReturnData: *const c_void;
+    /// Keychain query key requesting item metadata dictionary (`kSecReturnAttributes`).
+    static kSecReturnAttributes: *const c_void;
+    /// Keychain query key controlling maximum returned match count (`kSecMatchLimit`).
+    static kSecMatchLimit: *const c_void;
+    /// Keychain query value returning at most one matching item (`kSecMatchLimitOne`).
+    static kSecMatchLimitOne: *const c_void;
+    /// Keychain query value returning all matching items (`kSecMatchLimitAll`).
+    static kSecMatchLimitAll: *const c_void;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -710,7 +783,136 @@ pub(crate) fn ios_ns_string(text: &str) -> *mut c_void {
     }
 }
 
-/// Reads a UTF-8 string preference from `NSUserDefaults.standardUserDefaults`.
+/// Configures whether iOS preferences mirror into the OS Keychain for uninstall/reinstall retention.
+///
+/// # Arguments
+///
+/// - `bool` - `true` to mirror preferences into iOS Keychain, `false` to use `NSUserDefaults` only.
+pub(crate) fn ios_set_retain_data_on_uninstall(retain: bool) {
+    IOS_RETAIN_DATA_ON_UNINSTALL.store(retain, Ordering::Relaxed);
+}
+
+/// Returns whether iOS preferences currently mirror into the OS Keychain across uninstall/reinstall.
+///
+/// # Returns
+///
+/// - `bool` - `true` when Keychain retention is active.
+#[must_use]
+pub(crate) fn ios_retain_data_on_uninstall() -> bool {
+    IOS_RETAIN_DATA_ON_UNINSTALL.load(Ordering::Relaxed)
+}
+
+/// Resolves the iOS Keychain service identifier `<bundleIdentifier>.euv.prefs` for preference mirroring.
+///
+/// # Returns
+///
+/// - `String` - App-scoped Keychain service name.
+#[must_use]
+fn ios_keychain_service_name() -> String {
+    // SAFETY: Queries `[[NSBundle mainBundle] bundleIdentifier]` UTF-8 bytes when available.
+    let bundle_id: Option<String> = unsafe {
+        let cls: *mut c_void = objc_getClass(UIKIT_CLS_NS_BUNDLE.as_ptr().cast::<c_char>());
+        let sel_main: *mut c_void =
+            sel_registerName(UIKIT_SEL_MAIN_BUNDLE.as_ptr().cast::<c_char>());
+        let bundle: *mut c_void = uikit_send_ptr0(cls, sel_main);
+        if bundle.is_null() {
+            None
+        } else {
+            let sel_id: *mut c_void =
+                sel_registerName(UIKIT_SEL_BUNDLE_IDENTIFIER.as_ptr().cast::<c_char>());
+            let id_ns: *mut c_void = uikit_send_ptr0(bundle, sel_id);
+            if id_ns.is_null() {
+                None
+            } else {
+                let sel_utf8: *mut c_void =
+                    sel_registerName(UIKIT_SEL_UTF8_STRING.as_ptr().cast::<c_char>());
+                let utf8_ptr: *const c_char = uikit_send_ptr0(id_ns, sel_utf8).cast::<c_char>();
+                if utf8_ptr.is_null() {
+                    None
+                } else {
+                    CStr::from_ptr(utf8_ptr)
+                        .to_str()
+                        .ok()
+                        .filter(|val: &&str| !val.is_empty())
+                        .map(str::to_string)
+                }
+            }
+        }
+    };
+    let prefix: &str = bundle_id.as_deref().unwrap_or(IOS_KEYCHAIN_FALLBACK_BUNDLE);
+    format!("{prefix}{IOS_KEYCHAIN_SERVICE_SUFFIX}")
+}
+
+/// Creates a new autoreleased `NSMutableDictionary` instance.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Pointer to a fresh `NSMutableDictionary`, or null on failure.
+unsafe fn ios_new_mutable_dict() -> *mut c_void {
+    // SAFETY: Caller invokes inside an active Objective-C runtime context.
+    unsafe {
+        let cls: *mut c_void =
+            objc_getClass(UIKIT_CLS_NS_MUTABLE_DICTIONARY.as_ptr().cast::<c_char>());
+        let sel_dict: *mut c_void =
+            sel_registerName(UIKIT_SEL_DICTIONARY.as_ptr().cast::<c_char>());
+        uikit_send_ptr0(cls, sel_dict)
+    }
+}
+
+/// Inserts an object-key pair into an `NSMutableDictionary` when both pointers are non-null.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Target `NSMutableDictionary` pointer.
+/// - `*const c_void` - Objective-C/CoreFoundation key pointer.
+/// - `*const c_void` - Objective-C/CoreFoundation value pointer.
+unsafe fn ios_dict_set_object(dict: *mut c_void, key: *const c_void, val: *const c_void) {
+    if dict.is_null() || key.is_null() || val.is_null() {
+        return;
+    }
+    // SAFETY: Caller guarantees valid Objective-C dictionary, key, and value pointers.
+    unsafe {
+        let sel_set: *mut c_void =
+            sel_registerName(UIKIT_SEL_SET_OBJECT_FOR_KEY.as_ptr().cast::<c_char>());
+        let set_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void, *const c_void) =
+            transmute(objc_msgSend as *const ());
+        set_fn(dict, sel_set, val, key);
+    }
+}
+
+/// Converts an `NSData` object pointer into a UTF-8 `String` when valid.
+///
+/// # Arguments
+///
+/// - `*const c_void` - `NSData` pointer.
+///
+/// # Returns
+///
+/// - `Option<String>` - Decoded UTF-8 string when valid.
+unsafe fn ios_ns_data_to_string(data: *const c_void) -> Option<String> {
+    if data.is_null() {
+        return None;
+    }
+    // SAFETY: Caller guarantees `data` is a live `NSData` instance for the duration of this call.
+    unsafe {
+        let sel_len: *mut c_void = sel_registerName(UIKIT_SEL_LENGTH.as_ptr().cast::<c_char>());
+        let len_fn: unsafe extern "C" fn(*mut c_void, *mut c_void) -> usize =
+            transmute(objc_msgSend as *const ());
+        let byte_len: usize = len_fn(data as *mut c_void, sel_len);
+        if byte_len == 0 {
+            return Some(String::new());
+        }
+        let sel_bytes: *mut c_void = sel_registerName(UIKIT_SEL_BYTES.as_ptr().cast::<c_char>());
+        let bytes_ptr: *const u8 = uikit_send_ptr0(data as *mut c_void, sel_bytes).cast::<u8>();
+        if bytes_ptr.is_null() {
+            return None;
+        }
+        let slice: &[u8] = from_raw_parts(bytes_ptr, byte_len);
+        from_utf8(slice).ok().map(str::to_string)
+    }
+}
+
+/// Reads a single UTF-8 preference from the iOS Keychain (`kSecClassGenericPassword`).
 ///
 /// # Arguments
 ///
@@ -718,9 +920,234 @@ pub(crate) fn ios_ns_string(text: &str) -> *mut c_void {
 ///
 /// # Returns
 ///
-/// - `Option<String>` - Stored preference value when present.
+/// - `Option<String>` - Stored preference value when present in Keychain.
 #[must_use]
-pub(crate) fn ios_user_defaults_get(key: &str) -> Option<String> {
+pub(crate) fn ios_keychain_get(key: &str) -> Option<String> {
+    let service: String = ios_keychain_service_name();
+    let service_ns: *mut c_void = ios_ns_string(service.as_str());
+    let key_ns: *mut c_void = ios_ns_string(key);
+    if service_ns.is_null() || key_ns.is_null() {
+        return None;
+    }
+    // SAFETY: Builds an autoreleased Keychain query dictionary and releases the retained CFData result.
+    unsafe {
+        let query: *mut c_void = ios_new_mutable_dict();
+        if query.is_null() {
+            return None;
+        }
+        ios_dict_set_object(query, kSecClass, kSecClassGenericPassword);
+        ios_dict_set_object(query, kSecAttrService, service_ns);
+        ios_dict_set_object(query, kSecAttrAccount, key_ns);
+        ios_dict_set_object(query, kSecReturnData, kCFBooleanTrue);
+        ios_dict_set_object(query, kSecMatchLimit, kSecMatchLimitOne);
+        let mut out_ref: *const c_void = null();
+        let status: i32 = SecItemCopyMatching(query, &mut out_ref);
+        if status != IOS_ERR_SEC_SUCCESS || out_ref.is_null() {
+            return None;
+        }
+        let decoded: Option<String> = ios_ns_data_to_string(out_ref);
+        CFRelease(out_ref);
+        decoded
+    }
+}
+
+/// Mirrors a UTF-8 preference into the iOS Keychain (`kSecClassGenericPassword`, `kSecAttrAccessibleAfterFirstUnlock`).
+///
+/// # Arguments
+///
+/// - `&str` - Preference key.
+/// - `&str` - Preference value.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the Keychain item was added or updated successfully.
+#[must_use]
+pub(crate) fn ios_keychain_set(key: &str, value: &str) -> bool {
+    let service: String = ios_keychain_service_name();
+    let service_ns: *mut c_void = ios_ns_string(service.as_str());
+    let key_ns: *mut c_void = ios_ns_string(key);
+    if service_ns.is_null() || key_ns.is_null() {
+        return false;
+    }
+    // SAFETY: Creates autoreleased NSData and Keychain dictionaries, calling SecItemUpdate/SecItemAdd.
+    unsafe {
+        let data_cls: *mut c_void = objc_getClass(UIKIT_CLS_NS_DATA.as_ptr().cast::<c_char>());
+        let sel_data: *mut c_void =
+            sel_registerName(UIKIT_SEL_DATA_WITH_BYTES_LENGTH.as_ptr().cast::<c_char>());
+        let data_fn: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *const u8,
+            usize,
+        ) -> *mut c_void = transmute(objc_msgSend as *const ());
+        let payload: *mut c_void = data_fn(data_cls, sel_data, value.as_ptr(), value.len());
+        if payload.is_null() {
+            return false;
+        }
+        let query: *mut c_void = ios_new_mutable_dict();
+        let update: *mut c_void = ios_new_mutable_dict();
+        if query.is_null() || update.is_null() {
+            return false;
+        }
+        ios_dict_set_object(query, kSecClass, kSecClassGenericPassword);
+        ios_dict_set_object(query, kSecAttrService, service_ns);
+        ios_dict_set_object(query, kSecAttrAccount, key_ns);
+        ios_dict_set_object(update, kSecValueData, payload);
+        ios_dict_set_object(
+            update,
+            kSecAttrAccessible,
+            kSecAttrAccessibleAfterFirstUnlock,
+        );
+        let status: i32 = SecItemUpdate(query, update);
+        if status == IOS_ERR_SEC_SUCCESS {
+            return true;
+        }
+        if status != IOS_ERR_SEC_ITEM_NOT_FOUND {
+            return false;
+        }
+        ios_dict_set_object(query, kSecValueData, payload);
+        ios_dict_set_object(
+            query,
+            kSecAttrAccessible,
+            kSecAttrAccessibleAfterFirstUnlock,
+        );
+        SecItemAdd(query, null_mut()) == IOS_ERR_SEC_SUCCESS
+    }
+}
+
+/// Deletes a mirrored preference key from the iOS Keychain.
+///
+/// # Arguments
+///
+/// - `&str` - Preference key.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the item was removed or absent.
+#[must_use]
+pub(crate) fn ios_keychain_remove(key: &str) -> bool {
+    let service: String = ios_keychain_service_name();
+    let service_ns: *mut c_void = ios_ns_string(service.as_str());
+    let key_ns: *mut c_void = ios_ns_string(key);
+    if service_ns.is_null() || key_ns.is_null() {
+        return false;
+    }
+    // SAFETY: Deletes matching generic password Keychain entry.
+    unsafe {
+        let query: *mut c_void = ios_new_mutable_dict();
+        if query.is_null() {
+            return false;
+        }
+        ios_dict_set_object(query, kSecClass, kSecClassGenericPassword);
+        ios_dict_set_object(query, kSecAttrService, service_ns);
+        ios_dict_set_object(query, kSecAttrAccount, key_ns);
+        let status: i32 = SecItemDelete(query);
+        status == IOS_ERR_SEC_SUCCESS || status == IOS_ERR_SEC_ITEM_NOT_FOUND
+    }
+}
+
+/// Rehydrates `NSUserDefaults.standardUserDefaults` from iOS Keychain on reinstall when defaults are empty.
+///
+/// # Returns
+///
+/// - `bool` - `true` when rehydration ran or was already completed for this installation.
+#[must_use]
+pub(crate) fn ios_rehydrate_user_defaults_from_keychain() -> bool {
+    if !ios_retain_data_on_uninstall() {
+        return false;
+    }
+    if ios_user_defaults_get_raw(IOS_KEYCHAIN_HYDRATED_KEY).is_some() {
+        return true;
+    }
+    let service: String = ios_keychain_service_name();
+    let service_ns: *mut c_void = ios_ns_string(service.as_str());
+    if service_ns.is_null() {
+        return false;
+    }
+    // SAFETY: Queries all generic password items for this app's Keychain service and restores missing defaults.
+    unsafe {
+        let query: *mut c_void = ios_new_mutable_dict();
+        if query.is_null() {
+            return false;
+        }
+        ios_dict_set_object(query, kSecClass, kSecClassGenericPassword);
+        ios_dict_set_object(query, kSecAttrService, service_ns);
+        ios_dict_set_object(query, kSecReturnAttributes, kCFBooleanTrue);
+        ios_dict_set_object(query, kSecReturnData, kCFBooleanTrue);
+        ios_dict_set_object(query, kSecMatchLimit, kSecMatchLimitAll);
+        let mut out_ref: *const c_void = null();
+        let status: i32 = SecItemCopyMatching(query, &mut out_ref);
+        if status == IOS_ERR_SEC_SUCCESS && !out_ref.is_null() {
+            let sel_count: *mut c_void =
+                sel_registerName(UIKIT_SEL_COUNT.as_ptr().cast::<c_char>());
+            let sel_at: *mut c_void =
+                sel_registerName(UIKIT_SEL_OBJECT_AT_INDEX.as_ptr().cast::<c_char>());
+            let sel_obj_for_key: *mut c_void =
+                sel_registerName(UIKIT_SEL_OBJECT_FOR_KEY.as_ptr().cast::<c_char>());
+            let sel_utf8: *mut c_void =
+                sel_registerName(UIKIT_SEL_UTF8_STRING.as_ptr().cast::<c_char>());
+            let count_fn: unsafe extern "C" fn(*mut c_void, *mut c_void) -> usize =
+                transmute(objc_msgSend as *const ());
+            let at_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void =
+                transmute(objc_msgSend as *const ());
+            let get_fn: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *const c_void,
+            ) -> *mut c_void = transmute(objc_msgSend as *const ());
+            let count: usize = count_fn(out_ref as *mut c_void, sel_count);
+            for idx in 0..count {
+                let entry: *mut c_void = at_fn(out_ref as *mut c_void, sel_at, idx);
+                if entry.is_null() {
+                    continue;
+                }
+                let acct_ns: *mut c_void = get_fn(entry, sel_obj_for_key, kSecAttrAccount);
+                let data_ns: *mut c_void = get_fn(entry, sel_obj_for_key, kSecValueData);
+                if acct_ns.is_null() || data_ns.is_null() {
+                    continue;
+                }
+                let acct_ptr: *const c_char = uikit_send_ptr0(acct_ns, sel_utf8).cast::<c_char>();
+                if acct_ptr.is_null() {
+                    continue;
+                }
+                if let Ok(acct_str) = CStr::from_ptr(acct_ptr).to_str()
+                    && !acct_str.is_empty()
+                    && ios_user_defaults_get_raw(acct_str).is_none()
+                    && let Some(val_str) = ios_ns_data_to_string(data_ns)
+                {
+                    let _: bool = ios_user_defaults_set_raw(acct_str, val_str.as_str());
+                }
+            }
+            CFRelease(out_ref);
+        }
+        let _: bool =
+            ios_user_defaults_set_raw(IOS_KEYCHAIN_HYDRATED_KEY, IOS_KEYCHAIN_HYDRATED_VALUE);
+        let cls: *mut c_void = objc_getClass(UIKIT_CLS_NS_USER_DEFAULTS.as_ptr().cast::<c_char>());
+        let sel_std: *mut c_void =
+            sel_registerName(UIKIT_SEL_STANDARD_USER_DEFAULTS.as_ptr().cast::<c_char>());
+        let defaults: *mut c_void = uikit_send_ptr0(cls, sel_std);
+        if !defaults.is_null() {
+            let sel_sync: *mut c_void =
+                sel_registerName(UIKIT_SEL_SYNCHRONIZE.as_ptr().cast::<c_char>());
+            let sync_fn: unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool =
+                transmute(objc_msgSend as *const ());
+            let _: bool = sync_fn(defaults, sel_sync);
+        }
+    }
+    true
+}
+
+/// Reads a UTF-8 string preference directly from `NSUserDefaults.standardUserDefaults` without Keychain fallback.
+///
+/// # Arguments
+///
+/// - `&str` - Preference key.
+///
+/// # Returns
+///
+/// - `Option<String>` - Stored preference value when present in `NSUserDefaults`.
+#[must_use]
+fn ios_user_defaults_get_raw(key: &str) -> Option<String> {
     let key_ns: *mut c_void = ios_ns_string(key);
     if key_ns.is_null() {
         return None;
@@ -752,7 +1179,7 @@ pub(crate) fn ios_user_defaults_get(key: &str) -> Option<String> {
     }
 }
 
-/// Persists a UTF-8 string preference into `NSUserDefaults.standardUserDefaults`.
+/// Writes a UTF-8 string preference directly to `NSUserDefaults.standardUserDefaults`.
 ///
 /// # Arguments
 ///
@@ -763,7 +1190,7 @@ pub(crate) fn ios_user_defaults_get(key: &str) -> Option<String> {
 ///
 /// - `bool` - `true` when `NSUserDefaults` was available and updated.
 #[must_use]
-pub(crate) fn ios_user_defaults_set(key: &str, value: &str) -> bool {
+fn ios_user_defaults_set_raw(key: &str, value: &str) -> bool {
     let key_ns: *mut c_void = ios_ns_string(key);
     let val_ns: *mut c_void = ios_ns_string(value);
     if key_ns.is_null() || val_ns.is_null() {
@@ -787,7 +1214,49 @@ pub(crate) fn ios_user_defaults_set(key: &str, value: &str) -> bool {
     }
 }
 
-/// Removes a preference key from `NSUserDefaults.standardUserDefaults`.
+/// Reads a UTF-8 string preference from `NSUserDefaults.standardUserDefaults`, automatically rehydrating from iOS Keychain on reinstall miss.
+///
+/// # Arguments
+///
+/// - `&str` - Preference key.
+///
+/// # Returns
+///
+/// - `Option<String>` - Stored preference value when present.
+#[must_use]
+pub(crate) fn ios_user_defaults_get(key: &str) -> Option<String> {
+    if let Some(val) = ios_user_defaults_get_raw(key) {
+        return Some(val);
+    }
+    if ios_retain_data_on_uninstall()
+        && let Some(restored) = ios_keychain_get(key)
+    {
+        let _: bool = ios_user_defaults_set_raw(key, restored.as_str());
+        return Some(restored);
+    }
+    None
+}
+
+/// Persists a UTF-8 string preference into `NSUserDefaults.standardUserDefaults` and mirrors to iOS Keychain when data retention is enabled.
+///
+/// # Arguments
+///
+/// - `&str` - Preference key.
+/// - `&str` - Preference value.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `NSUserDefaults` was available and updated.
+#[must_use]
+pub(crate) fn ios_user_defaults_set(key: &str, value: &str) -> bool {
+    let ok: bool = ios_user_defaults_set_raw(key, value);
+    if ios_retain_data_on_uninstall() {
+        let _: bool = ios_keychain_set(key, value);
+    }
+    ok
+}
+
+/// Removes a preference key from `NSUserDefaults.standardUserDefaults` and its iOS Keychain mirror.
 ///
 /// # Arguments
 ///
@@ -798,6 +1267,7 @@ pub(crate) fn ios_user_defaults_set(key: &str, value: &str) -> bool {
 /// - `bool` - `true` when `NSUserDefaults` was available and updated.
 #[must_use]
 pub(crate) fn ios_user_defaults_remove(key: &str) -> bool {
+    let _: bool = ios_keychain_remove(key);
     let key_ns: *mut c_void = ios_ns_string(key);
     if key_ns.is_null() {
         return false;

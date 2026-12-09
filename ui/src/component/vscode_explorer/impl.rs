@@ -1020,13 +1020,13 @@ impl EuvFileExplorer {
             let live_pal: ThemePalette = live_tok.get_palette();
             let live_geom: ThemeGeometry = live_tok.get_geometry();
             style! {
-                Width::new(Length::Percent(100.0))
-                MinWidth::new(Length::Px(0.0))
-                FlexDirection::Column
-                Background::new(live_pal.get_card())
-                Border::new(live_geom.get_border_width(), live_pal.get_border())
-                Radius::new(live_geom.get_radius_md())
-                Overflow::Hidden
+                Size::Width(Length::Percent(100.0))
+                Size::MinWidth(Length::Number(0.0))
+                Flex::Direction(Column)
+                Paint::Background(live_pal.get_card())
+                Paint::Border(Border::new(live_geom.get_border_width(), live_pal.get_border()))
+                Paint::Radius(live_geom.get_radius_md())
+                Layout::Overflow(Hidden)
             }
             .with_overrides(user_style)
         };
@@ -1035,55 +1035,55 @@ impl EuvFileExplorer {
             let hdr_style = move || -> Style {
                 let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
                 style! {
-                    Width::new(Length::Percent(100.0))
-                    MinWidth::new(Length::Px(0.0))
-                    FlexDirection::Row
-                    FlexWrap::Wrap
-                    AlignItems::Center
-                    JustifyContent::SpaceBetween
-                    Gap::new(SPACE_SM)
-                    Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
-                    Background::new(live_pal.get_muted())
+                    Size::Width(Length::Percent(100.0))
+                    Size::MinWidth(Length::Number(0.0))
+                    Flex::Direction(Row)
+                    Flex::Wrap(Wrap)
+                    Flex::AlignItems(Center)
+                    Flex::JustifyContent(SpaceBetween)
+                    Space::Gap(SPACE_SM)
+                    Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+                    Paint::Background(live_pal.get_muted())
                 }
             };
             let title_group_style: Style = style! {
-                FlexDirection::Row
-                FlexWrap::Wrap
-                AlignItems::Center
-                Gap::new(SPACE_SM)
-                MinWidth::new(Length::Px(0.0))
+                Flex::Direction(Row)
+                Flex::Wrap(Wrap)
+                Flex::AlignItems(Center)
+                Space::Gap(SPACE_SM)
+                Size::MinWidth(Length::Number(0.0))
             };
             let title_text_style = move || -> Style {
                 let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
                 style! {
-                    FontSize::new(VSCODE_EXPLORER_HEADER_FONT_SIZE)
-                    FontWeight::SemiBold
-                    TextColor::new(live_pal.get_foreground())
-                    TextSelectMode::None
+                    Text::Size(VSCODE_EXPLORER_HEADER_FONT_SIZE)
+                    Text::Weight(SemiBold)
+                    Text::Color(live_pal.get_foreground())
+                    Text::SelectMode(None)
                 }
             };
             let count_text_style = move || -> Style {
                 let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
                 style! {
-                    FontSize::new(VSCODE_EXPLORER_HEADER_FONT_SIZE)
-                    FontWeight::Normal
-                    TextColor::new(live_pal.get_muted_foreground())
-                    TextSelectMode::None
+                    Text::Size(VSCODE_EXPLORER_HEADER_FONT_SIZE)
+                    Text::Weight(Normal)
+                    Text::Color(live_pal.get_muted_foreground())
+                    Text::SelectMode(None)
                 }
             };
             let header_node: NodeId = if show_toolbar {
                 let dirs_for_expand: BTreeSet<String> = all_dir_paths.clone();
-                let on_expand_all = move |_: &UiEvent| {
+                let on_expand_all = move |_: &Event| {
                     let _: bool = expanded_sig.set_if_changed(dirs_for_expand.clone());
                 };
-                let on_collapse_all = move |_: &UiEvent| {
+                let on_collapse_all = move |_: &Event| {
                     let _: bool = expanded_sig.set_if_changed(BTreeSet::new());
                 };
                 let actions_style: Style = style! {
-                    FlexDirection::Row
-                    FlexWrap::Wrap
-                    AlignItems::Center
-                    Gap::new(SPACE_XS)
+                    Flex::Direction(Row)
+                    Flex::Wrap(Wrap)
+                    Flex::AlignItems(Center)
+                    Space::Gap(SPACE_XS)
                 };
                 view! {
                     row {
@@ -1139,10 +1139,10 @@ impl EuvFileExplorer {
             let divider_style = move || -> Style {
                 let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
                 style! {
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Px(1.0))
-                    Background::new(live_pal.get_border())
-                    FlexShrink::new(0.0)
+                    Size::Width(Length::Percent(100.0))
+                    Size::Height(Length::Number(1.0))
+                    Paint::Background(live_pal.get_border())
+                    Flex::Shrink(0.0)
                 }
             };
             let divider_node: NodeId = view! {
@@ -1157,10 +1157,10 @@ impl EuvFileExplorer {
             let filter_wrap_style = move || -> Style {
                 let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
                 style! {
-                    Width::new(Length::Percent(100.0))
-                    MinWidth::new(Length::Px(0.0))
-                    Padding::new(Edges::symmetric(SPACE_SM, SPACE_SM))
-                    Background::new(live_pal.get_card())
+                    Size::Width(Length::Percent(100.0))
+                    Size::MinWidth(Length::Number(0.0))
+                    Space::Padding(Edges::symmetric(SPACE_SM, SPACE_SM))
+                    Paint::Background(live_pal.get_card())
                 }
             };
             let filter_node: NodeId = view! {
@@ -1176,10 +1176,10 @@ impl EuvFileExplorer {
             let filter_div_style = move || -> Style {
                 let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
                 style! {
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Px(1.0))
-                    Background::new(live_pal.get_border())
-                    FlexShrink::new(0.0)
+                    Size::Width(Length::Percent(100.0))
+                    Size::Height(Length::Number(1.0))
+                    Paint::Background(live_pal.get_border())
+                    Flex::Shrink(0.0)
                 }
             };
             let filter_div: NodeId = view! {
@@ -1193,14 +1193,14 @@ impl EuvFileExplorer {
         let scroll_style = move || -> Style {
             let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
             style! {
-                Width::new(Length::Percent(100.0))
-                MinWidth::new(Length::Px(0.0))
-                Height::new(Length::Px(viewport_h))
-                FlexDirection::Column
-                Padding::new(Edges::all(SPACE_XS))
-                Gap::new(1.0)
-                Background::new(live_pal.get_card())
-                Overflow::Scroll
+                Size::Width(Length::Percent(100.0))
+                Size::MinWidth(Length::Number(0.0))
+                Size::Height(Length::Number(viewport_h))
+                Flex::Direction(Column)
+                Space::Padding(Edges::all(SPACE_XS))
+                Space::Gap(1.0)
+                Paint::Background(live_pal.get_card())
+                Layout::Overflow(Scroll)
             }
         };
         let nodes_for_tree: Vec<EuvFileTreeNode> = nodes;
@@ -1216,16 +1216,16 @@ impl EuvFileExplorer {
                 flatten_file_tree_nodes(&nodes_for_tree, &expanded_set, &query_str);
             if rows.is_empty() {
                 let empty_wrap_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Padding::new(Edges::symmetric(SPACE_LG, SPACE_MD))
-                    AlignItems::Center
-                    JustifyContent::Center
+                    Size::Width(Length::Percent(100.0))
+                    Space::Padding(Edges::symmetric(SPACE_LG, SPACE_MD))
+                    Flex::AlignItems(Center)
+                    Flex::JustifyContent(Center)
                 };
                 let empty_text_style: Style = style! {
-                    FontSize::new(VSCODE_EXPLORER_FONT_SIZE)
-                    TextColor::new(live_pal.get_muted_foreground())
-                    TextAlign::Center
-                    TextSelectMode::None
+                    Text::Size(VSCODE_EXPLORER_FONT_SIZE)
+                    Text::Color(live_pal.get_muted_foreground())
+                    Text::Align(Center)
+                    Text::SelectMode(None)
                 };
                 return vec![view! {
                     column {

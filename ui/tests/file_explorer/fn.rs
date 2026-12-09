@@ -37,8 +37,8 @@ fn build_sample_tree() -> Vec<EuvFileTreeNode> {
 }
 
 fn fire_explorer_click(app: &App, target: NodeId) -> bool {
-    let event: UiEvent = UiEvent::new(target, UiEventKind::Click(Point::default()));
-    let handler_opt: Option<UiEventHandler> = app.get_scene().with_read(
+    let event: Event = Event::new(target, EventKind::Click(Point::default()));
+    let handler_opt: Option<EventHandler> = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(target)
                 .and_then(|node: &SceneNode| node.get_handlers().handler_for(event.get_kind()))
@@ -69,7 +69,7 @@ fn find_clickable_in_subtree(
     target_text: &str,
 ) -> Option<NodeId> {
     let node: &SceneNode = tree.get_node(node_id)?;
-    let click_kind: UiEventKind = UiEventKind::Click(Point::default());
+    let click_kind: EventKind = EventKind::Click(Point::default());
     let next_clickable: Option<NodeId> = if node.get_handlers().handler_for(&click_kind).is_some() {
         Some(node_id)
     } else {

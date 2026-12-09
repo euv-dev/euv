@@ -914,9 +914,10 @@ pub fn euv_web_boot() {
         on_win_cancel.as_ref().unchecked_ref(),
     ));
     on_win_cancel.forget();
-    let on_touch_cancel: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        web_queue_pointer_cancel(0);
-    }) as Box<dyn FnMut(Event)>);
+    let on_touch_cancel: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            web_queue_pointer_cancel(0);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(canvas.add_event_listener_with_callback(
         WEB_EVENT_TOUCH_CANCEL,
         on_touch_cancel.as_ref().unchecked_ref(),
@@ -926,10 +927,11 @@ pub fn euv_web_boot() {
         on_touch_cancel.as_ref().unchecked_ref(),
     ));
     on_touch_cancel.forget();
-    let on_blur: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        web_queue_pointer_cancel(0);
-        web_dispatch_system_event(SystemEvent::FocusChanged(false));
-    }) as Box<dyn FnMut(Event)>);
+    let on_blur: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            web_queue_pointer_cancel(0);
+            web_dispatch_system_event(SystemEvent::FocusChanged(false));
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_BLUR, on_blur.as_ref().unchecked_ref()));
     on_blur.forget();
     web_attach_system_event_listeners(&win, &doc, &canvas);
@@ -1035,33 +1037,36 @@ pub fn euv_web_boot() {
         win.add_event_listener_with_callback(WEB_EVENT_KEY_UP, on_key_up.as_ref().unchecked_ref()),
     );
     on_key_up.forget();
-    let on_paste: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ui_event_alt: Event| {
-        if let Some(pasted) = web_extract_paste_text(&ui_event_alt)
-            && !pasted.is_empty()
-        {
-            ui_event_alt.prevent_default();
-            web_queue_text_input(pasted);
-        }
-    }) as Box<dyn FnMut(Event)>);
+    let on_paste: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |ui_event_alt: web_sys::Event| {
+            if let Some(pasted) = web_extract_paste_text(&ui_event_alt)
+                && !pasted.is_empty()
+            {
+                ui_event_alt.prevent_default();
+                web_queue_text_input(pasted);
+            }
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_PASTE, on_paste.as_ref().unchecked_ref()));
     on_paste.forget();
-    let on_copy: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ui_event_inner: Event| {
-        if web_is_copy_proxy_event(&ui_event_inner) {
-            return;
-        }
-        if let Some(selected) = web_selected_text_snapshot()
-            && web_write_copy_event_text(&ui_event_inner, &selected)
-        {
-            ui_event_inner.prevent_default();
-        }
-    }) as Box<dyn FnMut(Event)>);
+    let on_copy: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |ui_event_inner: web_sys::Event| {
+            if web_is_copy_proxy_event(&ui_event_inner) {
+                return;
+            }
+            if let Some(selected) = web_selected_text_snapshot()
+                && web_write_copy_event_text(&ui_event_inner, &selected)
+            {
+                ui_event_inner.prevent_default();
+            }
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(doc.add_event_listener_with_callback(WEB_EVENT_COPY, on_copy.as_ref().unchecked_ref()));
     on_copy.forget();
     let win_resize: Window = win.clone();
-    let on_resize: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        WEB_OBSERVER_HAS_RECT.with(|flag: &Cell<bool>| flag.set(false));
-        web_schedule_viewport_resize(&win_resize);
-    }) as Box<dyn FnMut(Event)>);
+    let on_resize: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            WEB_OBSERVER_HAS_RECT.with(|flag: &Cell<bool>| flag.set(false));
+            web_schedule_viewport_resize(&win_resize);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(
         win.add_event_listener_with_callback(WEB_EVENT_RESIZE, on_resize.as_ref().unchecked_ref()),
     );
@@ -1690,11 +1695,12 @@ fn web_arm_dpr_media_watcher(win: &Window) {
         return;
     };
     let win_next: Window = win.clone();
-    let on_change: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
-        web_schedule_viewport_resize(&win_next);
-        web_arm_dpr_media_watcher(&win_next);
-    }) as Box<dyn FnMut(Event)>);
+    let on_change: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            WEB_OBSERVED_PHYS_SIZE.with(|cell: &Cell<(u32, u32)>| cell.set((0, 0)));
+            web_schedule_viewport_resize(&win_next);
+            web_arm_dpr_media_watcher(&win_next);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     if mql
         .add_event_listener_with_callback(WEB_EVENT_CHANGE, on_change.as_ref().unchecked_ref())
         .is_ok()
@@ -1817,13 +1823,13 @@ fn web_dispatch_system_event(event: SystemEvent) {
 ///
 /// # Arguments
 ///
-/// - `&Event` - Browser DOM `paste` event.
+/// - `&web_sys::Event` - Browser DOM `paste` event.
 ///
 /// # Returns
 ///
 /// - `Option<String>` - Plain text payload when available and non-empty.
 #[cfg(target_arch = "wasm32")]
-fn web_extract_paste_text(ui_event: &Event) -> Option<String> {
+fn web_extract_paste_text(ui_event: &web_sys::Event) -> Option<String> {
     let data: JsValue = Reflect::get(
         ui_event.as_ref(),
         &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA),
@@ -1846,13 +1852,13 @@ fn web_extract_paste_text(ui_event: &Event) -> Option<String> {
 ///
 /// # Arguments
 ///
-/// - `&Event` - Browser DOM `copy` event.
+/// - `&web_sys::Event` - Browser DOM `copy` event.
 ///
 /// # Returns
 ///
 /// - `bool` - `true` when the event target carries `data-euv-copy-proxy="1"`.
 #[cfg(target_arch = "wasm32")]
-fn web_is_copy_proxy_event(ui_event: &Event) -> bool {
+fn web_is_copy_proxy_event(ui_event: &web_sys::Event) -> bool {
     let Some(target) = ui_event.target() else {
         return false;
     };
@@ -1884,14 +1890,14 @@ fn web_selected_text_snapshot() -> Option<String> {
 ///
 /// # Arguments
 ///
-/// - `&Event` - Browser DOM `copy` event.
+/// - `&web_sys::Event` - Browser DOM `copy` event.
 /// - `&str` - Plain UTF-8 text to place on the OS clipboard.
 ///
 /// # Returns
 ///
 /// - `bool` - `true` when `clipboardData.setData` succeeded.
 #[cfg(target_arch = "wasm32")]
-fn web_write_copy_event_text(ui_event: &Event, text: &str) -> bool {
+fn web_write_copy_event_text(ui_event: &web_sys::Event, text: &str) -> bool {
     let Ok(data) = Reflect::get(
         ui_event.as_ref(),
         &JsValue::from_str(WEB_PROP_CLIPBOARD_DATA),
@@ -2128,16 +2134,17 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
     let doc_vis: Document = doc.clone();
     let win_vis: Window = win.clone();
     let canvas_vis: HtmlCanvasElement = canvas.clone();
-    let on_vis: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        if doc_vis.hidden() {
-            web_queue_pointer_cancel(0);
-            web_dispatch_system_event(SystemEvent::Background);
-        } else {
-            let _: bool = web_refresh_cached_viewport(&win_vis, &canvas_vis);
-            let _: bool = web_sync_safe_area();
-            web_dispatch_system_event(SystemEvent::Foreground);
-        }
-    }) as Box<dyn FnMut(Event)>);
+    let on_vis: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            if doc_vis.hidden() {
+                web_queue_pointer_cancel(0);
+                web_dispatch_system_event(SystemEvent::Background);
+            } else {
+                let _: bool = web_refresh_cached_viewport(&win_vis, &canvas_vis);
+                let _: bool = web_sync_safe_area();
+                web_dispatch_system_event(SystemEvent::Foreground);
+            }
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(doc.add_event_listener_with_callback(
         WEB_EVENT_VISIBILITY_CHANGE,
         on_vis.as_ref().unchecked_ref(),
@@ -2145,54 +2152,60 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
     on_vis.forget();
     let win_focus: Window = win.clone();
     let canvas_focus: HtmlCanvasElement = canvas.clone();
-    let on_focus: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        let _: bool = web_refresh_cached_viewport(&win_focus, &canvas_focus);
-        let _: bool = web_sync_safe_area();
-        web_dispatch_system_event(SystemEvent::Foreground);
-        web_dispatch_system_event(SystemEvent::FocusChanged(true));
-    }) as Box<dyn FnMut(Event)>);
+    let on_focus: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            let _: bool = web_refresh_cached_viewport(&win_focus, &canvas_focus);
+            let _: bool = web_sync_safe_area();
+            web_dispatch_system_event(SystemEvent::Foreground);
+            web_dispatch_system_event(SystemEvent::FocusChanged(true));
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(win.add_event_listener_with_callback(WEB_EVENT_FOCUS, on_focus.as_ref().unchecked_ref()));
     on_focus.forget();
     let win_ps: Window = win.clone();
     let canvas_ps: HtmlCanvasElement = canvas.clone();
-    let on_pageshow: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        let _: bool = web_refresh_cached_viewport(&win_ps, &canvas_ps);
-        let _: bool = web_sync_safe_area();
-        web_sync_route_from_browser_history(&win_ps);
-        web_dispatch_system_event(SystemEvent::Foreground);
-    }) as Box<dyn FnMut(Event)>);
+    let on_pageshow: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            let _: bool = web_refresh_cached_viewport(&win_ps, &canvas_ps);
+            let _: bool = web_sync_safe_area();
+            web_sync_route_from_browser_history(&win_ps);
+            web_dispatch_system_event(SystemEvent::Foreground);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(win.add_event_listener_with_callback(
         WEB_EVENT_PAGE_SHOW,
         on_pageshow.as_ref().unchecked_ref(),
     ));
     on_pageshow.forget();
-    let on_pagehide: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        web_queue_pointer_cancel(0);
-        web_dispatch_system_event(SystemEvent::Background);
-    }) as Box<dyn FnMut(Event)>);
+    let on_pagehide: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            web_queue_pointer_cancel(0);
+            web_dispatch_system_event(SystemEvent::Background);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(win.add_event_listener_with_callback(
         WEB_EVENT_PAGE_HIDE,
         on_pagehide.as_ref().unchecked_ref(),
     ));
     on_pagehide.forget();
-    let on_unload: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        web_dispatch_system_event(SystemEvent::Terminate);
-    }) as Box<dyn FnMut(Event)>);
+    let on_unload: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            web_dispatch_system_event(SystemEvent::Terminate);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(win.add_event_listener_with_callback(
         WEB_EVENT_BEFORE_UNLOAD,
         on_unload.as_ref().unchecked_ref(),
     ));
     on_unload.forget();
-    let on_online: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        web_dispatch_system_event(SystemEvent::NetworkStatusChanged(NetworkStatus::Online));
-    }) as Box<dyn FnMut(Event)>);
+    let on_online: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            web_dispatch_system_event(SystemEvent::NetworkStatusChanged(NetworkStatus::Online));
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(
         win.add_event_listener_with_callback(WEB_EVENT_ONLINE, on_online.as_ref().unchecked_ref()),
     );
     on_online.forget();
-    let on_offline: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        web_dispatch_system_event(SystemEvent::NetworkStatusChanged(NetworkStatus::Offline));
-    }) as Box<dyn FnMut(Event)>);
+    let on_offline: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            web_dispatch_system_event(SystemEvent::NetworkStatusChanged(NetworkStatus::Offline));
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(
         win.add_event_listener_with_callback(
             WEB_EVENT_OFFLINE,
@@ -2202,15 +2215,15 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
     on_offline.forget();
     if let Ok(Some(mql)) = win.match_media(WEB_MEDIA_PREFERS_DARK) {
         let mql_cb: MediaQueryList = mql.clone();
-        let on_theme: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-            let next_theme: ThemeMode = if mql_cb.matches() {
-                ThemeMode::Dark
-            } else {
-                ThemeMode::Light
-            };
-            web_dispatch_theme_changed(next_theme);
-        })
-            as Box<dyn FnMut(Event)>);
+        let on_theme: Closure<dyn FnMut(web_sys::Event)> =
+            Closure::wrap(Box::new(move |_: web_sys::Event| {
+                let next_theme: ThemeMode = if mql_cb.matches() {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                };
+                web_dispatch_theme_changed(next_theme);
+            }) as Box<dyn FnMut(web_sys::Event)>);
         drop(
             mql.add_event_listener_with_callback(
                 WEB_EVENT_CHANGE,
@@ -2220,9 +2233,10 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
         on_theme.forget();
     }
     let win_hist: Window = win.clone();
-    let on_history: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        web_sync_route_from_browser_history(&win_hist);
-    }) as Box<dyn FnMut(Event)>);
+    let on_history: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            web_sync_route_from_browser_history(&win_hist);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(win.add_event_listener_with_callback(
         WEB_EVENT_HASH_CHANGE,
         on_history.as_ref().unchecked_ref(),
@@ -2235,9 +2249,10 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
     let win_fs: Window = win.clone();
     let doc_fs: Document = doc.clone();
     let canvas_fs: HtmlCanvasElement = canvas.clone();
-    let on_fs_change: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        web_sync_fullscreen_from_dom(&win_fs, &doc_fs, &canvas_fs);
-    }) as Box<dyn FnMut(Event)>);
+    let on_fs_change: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            web_sync_fullscreen_from_dom(&win_fs, &doc_fs, &canvas_fs);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(doc.add_event_listener_with_callback(
         WEB_EVENT_FULLSCREEN_CHANGE,
         on_fs_change.as_ref().unchecked_ref(),
@@ -2249,9 +2264,10 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
     on_fs_change.forget();
     let win_orient: Window = win.clone();
     let canvas_orient: HtmlCanvasElement = canvas.clone();
-    let on_orient: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        web_handle_orientation_change(&win_orient, &canvas_orient);
-    }) as Box<dyn FnMut(Event)>);
+    let on_orient: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            web_handle_orientation_change(&win_orient, &canvas_orient);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(win.add_event_listener_with_callback(
         WEB_EVENT_ORIENTATION_CHANGE,
         on_orient.as_ref().unchecked_ref(),
@@ -2274,47 +2290,52 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
     {
         let win_vv: Window = win.clone();
         let vv_obj: JsValue = vv_val;
-        let on_vv_resize: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-            let inner_h: f32 = win_vv
-                .inner_height()
-                .ok()
-                .and_then(|item_val: JsValue| item_val.as_f64())
-                .unwrap_or(0.0) as f32;
-            let h_key: JsValue = JsValue::from_str(WEB_PROP_HEIGHT);
-            let vv_h: f32 = Reflect::get(&vv_obj, &h_key)
-                .ok()
-                .and_then(|tex_v: JsValue| tex_v.as_f64())
-                .unwrap_or(inner_h as f64) as f32;
-            let kb_delta: f32 = (inner_h - vv_h).max(0.0);
-            let visible: bool = kb_delta >= WEB_KEYBOARD_MIN_DELTA_PX;
-            let height: f32 = if visible { kb_delta } else { 0.0 };
-            web_dispatch_system_event(SystemEvent::KeyboardVisibilityChanged { visible, height });
-            if web_sync_safe_area() {
-                web_mark_needs_frame();
-            }
-        })
-            as Box<dyn FnMut(Event)>);
+        let on_vv_resize: Closure<dyn FnMut(web_sys::Event)> =
+            Closure::wrap(Box::new(move |_: web_sys::Event| {
+                let inner_h: f32 = win_vv
+                    .inner_height()
+                    .ok()
+                    .and_then(|item_val: JsValue| item_val.as_f64())
+                    .unwrap_or(0.0) as f32;
+                let h_key: JsValue = JsValue::from_str(WEB_PROP_HEIGHT);
+                let vv_h: f32 = Reflect::get(&vv_obj, &h_key)
+                    .ok()
+                    .and_then(|tex_v: JsValue| tex_v.as_f64())
+                    .unwrap_or(inner_h as f64) as f32;
+                let kb_delta: f32 = (inner_h - vv_h).max(0.0);
+                let visible: bool = kb_delta >= WEB_KEYBOARD_MIN_DELTA_PX;
+                let height: f32 = if visible { kb_delta } else { 0.0 };
+                web_dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+                    visible,
+                    height,
+                });
+                if web_sync_safe_area() {
+                    web_mark_needs_frame();
+                }
+            }) as Box<dyn FnMut(web_sys::Event)>);
         drop(vv_target.add_event_listener_with_callback(
             WEB_EVENT_RESIZE,
             on_vv_resize.as_ref().unchecked_ref(),
         ));
         on_vv_resize.forget();
     }
-    let on_gl_lost: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ev: Event| {
-        ev.prevent_default();
-    }) as Box<dyn FnMut(Event)>);
+    let on_gl_lost: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |ev: web_sys::Event| {
+            ev.prevent_default();
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(canvas.add_event_listener_with_callback(
         WEB_EVENT_GL_CONTEXT_LOST,
         on_gl_lost.as_ref().unchecked_ref(),
     ));
     on_gl_lost.forget();
     let win_gl_restore: Window = win.clone();
-    let on_gl_restored: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        web_mark_needs_frame();
-        if web_should_pump_frames() {
-            web_start_raf_pump(&win_gl_restore);
-        }
-    }) as Box<dyn FnMut(Event)>);
+    let on_gl_restored: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            web_mark_needs_frame();
+            if web_should_pump_frames() {
+                web_start_raf_pump(&win_gl_restore);
+            }
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(canvas.add_event_listener_with_callback(
         WEB_EVENT_GL_CONTEXT_RESTORED,
         on_gl_restored.as_ref().unchecked_ref(),
@@ -2890,13 +2911,13 @@ fn web_flush_ime_element(el: &HtmlElement, fallback: Option<String>) {
 ///
 /// # Arguments
 ///
-/// - `&Event` - Browser DOM `input` event.
+/// - `&web_sys::Event` - Browser DOM `input` event.
 ///
 /// # Returns
 ///
 /// - `bool` - `true` while an OS/browser IME composition is still in progress.
 #[cfg(target_arch = "wasm32")]
-fn web_event_is_composing(ui_event: &Event) -> bool {
+fn web_event_is_composing(ui_event: &web_sys::Event) -> bool {
     Reflect::get(ui_event.as_ref(), &JsValue::from_str(WEB_PROP_IS_COMPOSING))
         .ok()
         .and_then(|val: JsValue| val.as_bool())
@@ -2907,13 +2928,13 @@ fn web_event_is_composing(ui_event: &Event) -> bool {
 ///
 /// # Arguments
 ///
-/// - `&Event` - Browser DOM `compositionend` event.
+/// - `&web_sys::Event` - Browser DOM `compositionend` event.
 ///
 /// # Returns
 ///
 /// - `Option<String>` - Committed composition string if present and non-empty.
 #[cfg(target_arch = "wasm32")]
-fn web_event_data_string(ui_event: &Event) -> Option<String> {
+fn web_event_data_string(ui_event: &web_sys::Event) -> Option<String> {
     Reflect::get(ui_event.as_ref(), &JsValue::from_str(WEB_PROP_DATA))
         .ok()
         .and_then(|val: JsValue| val.as_string())
@@ -2945,9 +2966,10 @@ fn web_attach_ime_proxy(doc: &Document) {
     if let Some(body) = doc.body() {
         drop(body.append_child(&html_el));
     }
-    let on_ime_focus: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        WEB_IME_ACTIVE.with(|alpha_val: &Cell<bool>| alpha_val.set(true));
-    }) as Box<dyn FnMut(Event)>);
+    let on_ime_focus: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            WEB_IME_ACTIVE.with(|alpha_val: &Cell<bool>| alpha_val.set(true));
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(
         html_el.add_event_listener_with_callback(
             WEB_EVENT_FOCUS,
@@ -2955,57 +2977,61 @@ fn web_attach_ime_proxy(doc: &Document) {
         ),
     );
     on_ime_focus.forget();
-    let comp_start: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        WEB_IME_COMPOSING.with(|char_item: &Cell<bool>| char_item.set(true));
-    }) as Box<dyn FnMut(Event)>);
+    let comp_start: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            WEB_IME_COMPOSING.with(|char_item: &Cell<bool>| char_item.set(true));
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(html_el.add_event_listener_with_callback(
         WEB_EVENT_COMPOSITION_START,
         comp_start.as_ref().unchecked_ref(),
     ));
     comp_start.forget();
-    let comp_update: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        WEB_IME_COMPOSING.with(|color_item: &Cell<bool>| color_item.set(true));
-    }) as Box<dyn FnMut(Event)>);
+    let comp_update: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            WEB_IME_COMPOSING.with(|color_item: &Cell<bool>| color_item.set(true));
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(html_el.add_event_listener_with_callback(
         WEB_EVENT_COMPOSITION_UPDATE,
         comp_update.as_ref().unchecked_ref(),
     ));
     comp_update.forget();
     let comp_el: HtmlElement = html_el.clone();
-    let comp_end: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |ui_event: Event| {
-        WEB_IME_COMPOSING.with(|cell_item: &Cell<bool>| cell_item.set(false));
-        let fallback: Option<String> = web_event_data_string(&ui_event);
-        web_flush_ime_element(&comp_el, fallback);
-    }) as Box<dyn FnMut(Event)>);
+    let comp_end: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |ui_event: web_sys::Event| {
+            WEB_IME_COMPOSING.with(|cell_item: &Cell<bool>| cell_item.set(false));
+            let fallback: Option<String> = web_event_data_string(&ui_event);
+            web_flush_ime_element(&comp_el, fallback);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(html_el.add_event_listener_with_callback(
         WEB_EVENT_COMPOSITION_END,
         comp_end.as_ref().unchecked_ref(),
     ));
     comp_end.forget();
     let inp_el: HtmlElement = html_el.clone();
-    let on_input: Closure<dyn FnMut(Event)> =
-        Closure::wrap(Box::new(move |dispatched_event: Event| {
+    let on_input: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |dispatched_event: web_sys::Event| {
             if !WEB_IME_COMPOSING.with(Cell::get) && !web_event_is_composing(&dispatched_event) {
                 web_flush_ime_element(&inp_el, None);
             }
-        }) as Box<dyn FnMut(Event)>);
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(
         html_el
             .add_event_listener_with_callback(WEB_EVENT_INPUT, on_input.as_ref().unchecked_ref()),
     );
     on_input.forget();
-    let on_ime_blur: Closure<dyn FnMut(Event)> = Closure::wrap(Box::new(move |_: Event| {
-        WEB_IME_ACTIVE.with(|first_val: &Cell<bool>| first_val.set(false));
-        WEB_IME_COMPOSING.with(|component_val: &Cell<bool>| component_val.set(false));
-        WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
-            if let Ok(mut borrow) = slot.try_borrow_mut()
-                && let Some((app, _)) = borrow.as_mut()
-            {
-                let wid: WindowId = app.get_window_state().get_id();
-                app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Disabled));
-            }
-        });
-    }) as Box<dyn FnMut(Event)>);
+    let on_ime_blur: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(move |_: web_sys::Event| {
+            WEB_IME_ACTIVE.with(|first_val: &Cell<bool>| first_val.set(false));
+            WEB_IME_COMPOSING.with(|component_val: &Cell<bool>| component_val.set(false));
+            WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+                if let Ok(mut borrow) = slot.try_borrow_mut()
+                    && let Some((app, _)) = borrow.as_mut()
+                {
+                    let wid: WindowId = app.get_window_state().get_id();
+                    app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Disabled));
+                }
+            });
+        }) as Box<dyn FnMut(web_sys::Event)>);
     drop(
         html_el
             .add_event_listener_with_callback(WEB_EVENT_BLUR, on_ime_blur.as_ref().unchecked_ref()),

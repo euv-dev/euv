@@ -38,5 +38,5 @@ pub struct EuvButton {
     #[debug(skip)]
     #[get(skip)]
     #[prop(custom)]
-    pub(crate) on_click: Option<UiEventHandler>,
+    pub(crate) on_click: Option<EventHandler>,
 }

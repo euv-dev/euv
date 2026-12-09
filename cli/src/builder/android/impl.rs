@@ -206,6 +206,7 @@ impl Default for AndroidBuildConfig {
             api_level: None,
             build_tools: None,
             avd_name: None,
+            retain_data_on_uninstall: true,
         }
     }
 }

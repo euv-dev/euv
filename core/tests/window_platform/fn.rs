@@ -35,27 +35,27 @@ fn pointer_click_input_typing_window_commands_and_router_work_end_to_end() {
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(400.0))
-                .height(Length::Px(300.0))
+                .width(Length::Number(400.0))
+                .height(Length::Number(300.0))
                 .gap(8.0),
         );
         let node_id: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(40.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(40.0))
                 .background(Color::hex(0x111827)),
         );
-        ctx.on_click(node_id, move |_: &UiEvent| {
+        ctx.on_click(node_id, move |_: &Event| {
             let _: bool = clicked.set(clicked.get_untracked() + 1);
         });
         let input: NodeId = ctx.input(
             InputNodeState::new(String::new(), "Type...".to_string(), 0, false, false, false),
             Style::default()
-                .width(Length::Px(200.0))
-                .height(Length::Px(36.0)),
+                .width(Length::Number(200.0))
+                .height(Length::Number(36.0)),
         );
-        ctx.on_change(input, move |ui_event: &UiEvent| {
-            if let UiEventKind::Change(val) = ui_event.get_kind() {
+        ctx.on_change(input, move |ui_event: &Event| {
+            if let EventKind::Change(val) = ui_event.get_kind() {
                 let _: bool = typed.set(val.clone());
             }
         });
@@ -455,12 +455,12 @@ fn input_chinese_utf8_navigation_selection_delete_copy_cut_and_multiline_keys() 
         let mut computed_style: Style = Style::default();
         computed_style
             .get_mut_layout()
-            .set_width(Length::Px(320.0))
-            .set_height(Length::Px(36.0));
+            .set_width(Length::Number(320.0))
+            .set_height(Length::Number(36.0));
         let id: NodeId = tree_handle.with_write(
             |tree: &mut SceneTree| {
                 let id: NodeId = tree.create_input(InputNodeState::text(""), computed_style);
-                let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(id));
+                let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(id));
                 id
             },
             NodeId::default(),
@@ -594,13 +594,13 @@ fn input_text_caret_prefix_and_selection_rects_update_on_arrow_left() {
         let mut computed_style: Style = Style::default();
         computed_style
             .get_mut_layout()
-            .set_width(Length::Px(320.0))
-            .set_height(Length::Px(36.0));
+            .set_width(Length::Number(320.0))
+            .set_height(Length::Number(36.0));
         tree_handle.with_write(
             |tree: &mut SceneTree| {
                 let id: NodeId =
                     tree.create_input(InputNodeState::text("你好世界"), computed_style);
-                let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(id));
+                let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(id));
                 id
             },
             NodeId::default(),

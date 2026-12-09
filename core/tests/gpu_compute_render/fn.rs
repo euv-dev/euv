@@ -291,8 +291,8 @@ fn subtree_partition_planner_mixed_cpu_and_gpu_predicates() {
     let grid_root: NodeId = tree.create_view(grid_style);
     tree.append_child(root, grid_root);
     let mut cell_style: Style = Style::default();
-    cell_style.get_mut_layout().set_width(Length::Px(40.0));
-    cell_style.get_mut_layout().set_height(Length::Px(24.0));
+    cell_style.get_mut_layout().set_width(Length::Number(40.0));
+    cell_style.get_mut_layout().set_height(Length::Number(24.0));
     cell_style
         .get_mut_paint()
         .set_background(Some(Color::rgb(30, 64, 175)));
@@ -634,8 +634,12 @@ fn runner_idle_has_pending_work_and_passive_hover_zero_dirty_paint() {
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
             let mut passive_style: Style = Style::default();
-            passive_style.get_mut_layout().set_width(Length::Px(150.0));
-            passive_style.get_mut_layout().set_height(Length::Px(80.0));
+            passive_style
+                .get_mut_layout()
+                .set_width(Length::Number(150.0));
+            passive_style
+                .get_mut_layout()
+                .set_height(Length::Number(80.0));
             passive_style
                 .get_mut_layout()
                 .set_overflow(Overflow::Scroll);
@@ -645,8 +649,12 @@ fn runner_idle_has_pending_work_and_passive_hover_zero_dirty_paint() {
             let passive_node: NodeId = tree.create_view(passive_style);
             tree.append_child(root, passive_node);
             let mut hover_style: Style = Style::default();
-            hover_style.get_mut_layout().set_width(Length::Px(150.0));
-            hover_style.get_mut_layout().set_height(Length::Px(80.0));
+            hover_style
+                .get_mut_layout()
+                .set_width(Length::Number(150.0));
+            hover_style
+                .get_mut_layout()
+                .set_height(Length::Number(80.0));
             hover_style
                 .get_mut_paint()
                 .set_background(Some(Color::rgb(51, 65, 85)));
@@ -725,15 +733,21 @@ fn clipped_scroll_fast_path_ignores_non_intersecting_and_hidden_portals() {
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
             let mut root_style: Style = Style::default().column();
-            root_style.get_mut_layout().set_width(Length::Px(400.0));
-            root_style.get_mut_layout().set_height(Length::Px(400.0));
+            root_style.get_mut_layout().set_width(Length::Number(400.0));
+            root_style
+                .get_mut_layout()
+                .set_height(Length::Number(400.0));
             tree.set_style(root, root_style);
             let mut portal_style: Style = Style::default();
             portal_style.get_mut_layout().set_position(Position::Fixed);
             portal_style.get_mut_layout().set_top(Some(0.0));
             portal_style.get_mut_layout().set_left(Some(0.0));
-            portal_style.get_mut_layout().set_width(Length::Px(400.0));
-            portal_style.get_mut_layout().set_height(Length::Px(40.0));
+            portal_style
+                .get_mut_layout()
+                .set_width(Length::Number(400.0));
+            portal_style
+                .get_mut_layout()
+                .set_height(Length::Number(40.0));
             portal_style
                 .get_mut_paint()
                 .set_background(Some(Color::rgb(15, 23, 42)));
@@ -745,10 +759,10 @@ fn clipped_scroll_fast_path_ignores_non_intersecting_and_hidden_portals() {
                 .set_position(Position::Fixed);
             hidden_portal_style
                 .get_mut_layout()
-                .set_width(Length::Px(400.0));
+                .set_width(Length::Number(400.0));
             hidden_portal_style
                 .get_mut_layout()
-                .set_height(Length::Px(400.0));
+                .set_height(Length::Number(400.0));
             hidden_portal_style.get_mut_paint().set_opacity(0.0);
             let hidden_portal: NodeId = tree.create_portal(hidden_portal_style);
             tree.append_child(root, hidden_portal);
@@ -758,14 +772,18 @@ fn clipped_scroll_fast_path_ignores_non_intersecting_and_hidden_portals() {
                 .set_position(Position::Absolute);
             scroll_style.get_mut_layout().set_top(Some(50.0));
             scroll_style.get_mut_layout().set_left(Some(0.0));
-            scroll_style.get_mut_layout().set_width(Length::Px(400.0));
-            scroll_style.get_mut_layout().set_height(Length::Px(300.0));
+            scroll_style
+                .get_mut_layout()
+                .set_width(Length::Number(400.0));
+            scroll_style
+                .get_mut_layout()
+                .set_height(Length::Number(300.0));
             scroll_style.get_mut_layout().set_overflow(Overflow::Scroll);
             let scroll_node: NodeId = tree.create_view(scroll_style);
             tree.append_child(root, scroll_node);
             let mut item_style: Style = Style::default();
-            item_style.get_mut_layout().set_width(Length::Px(380.0));
-            item_style.get_mut_layout().set_height(Length::Px(48.0));
+            item_style.get_mut_layout().set_width(Length::Number(380.0));
+            item_style.get_mut_layout().set_height(Length::Number(48.0));
             item_style
                 .get_mut_paint()
                 .set_background(Some(Color::rgb(37, 99, 235)));
@@ -814,8 +832,10 @@ fn set_direct_gpu_present_post_init_enables_per_glyph_atlas_and_emits_glyphs() {
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
             let mut root_style: Style = Style::default().column();
-            root_style.get_mut_layout().set_width(Length::Px(400.0));
-            root_style.get_mut_layout().set_height(Length::Px(240.0));
+            root_style.get_mut_layout().set_width(Length::Number(400.0));
+            root_style
+                .get_mut_layout()
+                .set_height(Length::Number(240.0));
             tree.set_style(root, root_style);
             let mut text_style: Style = Style::default();
             text_style.get_mut_text().set_font_size(16.0);

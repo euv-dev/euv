@@ -269,15 +269,15 @@ fn run_stress_vlist_100k(entry: &mut StressCaseResult) {
                 EuvVirtualList::new(100_000, 36.0, scroll_y, tokens).viewport_height(600.0);
             vlist.mount_with(move |idx: usize| {
                 let row_sixth_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Height::new(Length::Px(36.0))
-                    Padding::new(Edges::symmetric(SPACE_XS, SPACE_MD))
-                    AlignItems::Center
-                    Border::new(geometry.get_border_width(), palette.get_border())
+                    Size::Width(Length::Percent(100.0))
+                    Size::Height(Length::Number(36.0))
+                    Space::Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+                    Flex::AlignItems(Center)
+                    Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
                 };
                 let text_thirteenth_style: Style = style! {
-                    FontSize::new(13.0)
-                    TextColor::new(palette.get_foreground())
+                    Text::Size(13.0)
+                    Text::Color(palette.get_foreground())
                 };
                 view! {
                     row {
@@ -331,24 +331,24 @@ fn run_stress_layout_2000(entry: &mut StressCaseResult) {
         for section_idx in 0..50usize {
             let mut first_title: NodeId = NodeId::default();
             let grid_style: Style = style! {
-                GridColumns::new(4)
-                Width::new(Length::Percent(100.0))
-                Gap::new(SPACE_SM)
+                Layout::GridColumns(4)
+                Size::Width(Length::Percent(100.0))
+                Space::Gap(SPACE_SM)
             };
             let column_seventh_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Padding::new(Edges::all(SPACE_SM))
-                Gap::new(SPACE_XS)
+                Size::Width(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_SM))
+                Space::Gap(SPACE_XS)
             };
             let row_fifth_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                JustifyContent::SpaceBetween
+                Size::Width(Length::Percent(100.0))
+                Flex::JustifyContent(SpaceBetween)
             };
             let text_eleventh_style: Style = style! {
-                FontSize::new(13.0)
+                Text::Size(13.0)
             };
             let text_twelfth_style: Style = style! {
-                FontSize::new(11.0)
+                Text::Size(11.0)
             };
             let grid_node: NodeId = view! {
                 grid {
@@ -383,9 +383,9 @@ fn run_stress_layout_2000(entry: &mut StressCaseResult) {
             sections.push(grid_node);
         }
         let column_sixth_style: Style = style! {
-            Width::new(Length::Px(1280.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Number(1280.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
         };
         let p_node: NodeId = view! {
             column {
@@ -469,13 +469,13 @@ fn run_stress_reactive_1000(entry: &mut StressCaseResult) {
                 })
                 .collect();
             let scroll_tertiary_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Percent(100.0))
-                Gap::new(2.0)
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Percent(100.0))
+                Space::Gap(2.0)
             };
             let text_tenth_style: Style = style! {
-                FontSize::new(12.0)
-                TextColor::new(palette.get_foreground())
+                Text::Size(12.0)
+                Text::Color(palette.get_foreground())
             };
             view! {
                 scroll {
@@ -550,7 +550,7 @@ fn run_stress_wasm_hotswap(entry: &mut StressCaseResult) {
         let hub_slot: DynamicUpdateHub = hub;
         let _: NodeId = app.mount(move || {
             let text_ninth_style: Style = style! {
-                FontSize::new(14.0)
+                Text::Size(14.0)
             };
             view! {
                 slot {
@@ -621,12 +621,12 @@ fn run_stress_drawer_anim(entry: &mut StressCaseResult) {
         let drawer_open: Signal<bool> = Signal::new(false);
         let _: NodeId = app.mount(|| {
             let column_fifth_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Gap::new(SPACE_SM)
+                Size::Width(Length::Percent(100.0))
+                Space::Gap(SPACE_SM)
             };
             let text_eighth_style: Style = style! {
-                FontSize::new(14.0)
-                TextColor::new(palette.get_foreground())
+                Text::Size(14.0)
+                Text::Color(palette.get_foreground())
             };
             let drawer_body: NodeId = view! {
                 column {
@@ -640,14 +640,14 @@ fn run_stress_drawer_anim(entry: &mut StressCaseResult) {
                 }
             };
             let column_quaternary_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Percent(100.0))
-                Padding::new(Edges::all(SPACE_MD))
-                Gap::new(SPACE_MD)
-                Background::new(palette.get_background())
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_MD))
+                Space::Gap(SPACE_MD)
+                Paint::Background(palette.get_background())
             };
             let badge_row_style: Style = style! {
-                AlignItems::Center
+                Flex::AlignItems(Center)
             };
             view! {
                 column {
@@ -718,27 +718,27 @@ fn run_stress_touch_hittest(entry: &mut StressCaseResult) {
         let mut scroll_id: NodeId = NodeId::default();
         let _: NodeId = app.mount(|| {
             let scroll_secondary_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Percent(100.0))
-                Gap::new(SPACE_XS)
-                Padding::new(Edges::all(SPACE_SM))
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Percent(100.0))
+                Space::Gap(SPACE_XS)
+                Space::Padding(Edges::all(SPACE_SM))
             };
             let row_quaternary_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Px(32.0))
-                Gap::new(SPACE_XS)
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Number(32.0))
+                Space::Gap(SPACE_XS)
             };
             let text_fifth_style: Style = style! {
-                FontSize::new(12.0)
-                TextColor::new(palette.get_foreground())
+                Text::Size(12.0)
+                Text::Color(palette.get_foreground())
             };
             let text_sixth_style: Style = style! {
-                FontSize::new(11.0)
-                TextColor::new(palette.get_muted_foreground())
+                Text::Size(11.0)
+                Text::Color(palette.get_muted_foreground())
             };
             let text_seventh_style: Style = style! {
-                FontSize::new(11.0)
-                TextColor::new(palette.get_primary())
+                Text::Size(11.0)
+                Text::Color(palette.get_primary())
             };
             view! {
                 scroll {
@@ -832,14 +832,14 @@ fn run_stress_hidpi_shadow(entry: &mut StressCaseResult) {
         let mut scroll_id: NodeId = NodeId::default();
         let _: NodeId = app.mount(|| {
             let scroll_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Percent(100.0))
-                Padding::new(Edges::all(SPACE_MD))
-                Gap::new(SPACE_MD)
-                Background::new(tokens.get_palette().get_background())
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_MD))
+                Space::Gap(SPACE_MD)
+                Paint::Background(tokens.get_palette().get_background())
             };
             let badge_row_style: Style = style! {
-                AlignItems::Center
+                Flex::AlignItems(Center)
             };
             view! {
                 scroll {
@@ -1006,19 +1006,19 @@ fn run_stress_macro_mount(entry: &mut StressCaseResult) {
             let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
             let tree_root: NodeId = with_context(ctx, || {
                 let column_tertiary_style: Style = style! {
-                    Width::new(Length::Px(1000.0))
-                    Gap::new(SPACE_XS)
+                    Size::Width(Length::Number(1000.0))
+                    Space::Gap(SPACE_XS)
                 };
                 let row_tertiary_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    JustifyContent::SpaceBetween
-                    AlignItems::Center
-                    Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
-                    Background::new(palette.get_card())
+                    Size::Width(Length::Percent(100.0))
+                    Flex::JustifyContent(SpaceBetween)
+                    Flex::AlignItems(Center)
+                    Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+                    Paint::Background(palette.get_card())
                 };
                 let text_quaternary_style: Style = style! {
-                    FontSize::new(13.0)
-                    TextColor::new(palette.get_foreground())
+                    Text::Size(13.0)
+                    Text::Color(palette.get_foreground())
                 };
                 view! {
                     column {
@@ -1712,22 +1712,22 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         };
         vec![kpi_grid]
     };
-    let on_run_all = move |_: &UiEvent| {
+    let on_run_all = move |_: &Event| {
         let _: usize = enqueue_stress_cases(&st_all, &STRESS_ALL_IDS);
     };
-    let on_run_core = move |_: &UiEvent| {
+    let on_run_core = move |_: &Event| {
         let _: usize = enqueue_stress_cases(&st_core, &STRESS_CORE_IDS);
     };
-    let on_reset = move |_: &UiEvent| {
+    let on_reset = move |_: &Event| {
         reset_stress_telemetry(&st_reset);
     };
     let summary_text = move || -> String { summary_sig.get() };
     let summary_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(13.0)
-            TextColor::new(live.get_palette().get_primary())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(13.0)
+            Text::Color(live.get_palette().get_primary())
         }
     };
     let init_tok: ThemeTokens = live_tokens_untracked(tokens);
@@ -1743,7 +1743,7 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         let default_desc: String = item.get_description().clone();
         let default_budget: f64 = item.get_budget_ms();
         let btn_label: String = item.get_button_label().clone();
-        let on_run_case = move |_: &UiEvent| {
+        let on_run_case = move |_: &Event| {
             let _: usize = enqueue_stress_cases(&st_run, &[sid.as_str()]);
         };
         let status_text = move || -> String {
@@ -1770,12 +1770,12 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             };
             let surf: SurfaceColors = live_p.surface(role);
             style! {
-                Padding::new(Edges::symmetric(2.0, SPACE_SM))
-                AlignItems::Center
-                JustifyContent::Center
-                Background::new(surf.get_bg())
-                Border::new(live_g.get_border_width(), surf.get_border())
-                Radius::new(live_g.get_radius_sm())
+                Space::Padding(Edges::symmetric(2.0, SPACE_SM))
+                Flex::AlignItems(Center)
+                Flex::JustifyContent(Center)
+                Paint::Background(surf.get_bg())
+                Paint::Border(Border::new(live_g.get_border_width(), surf.get_border()))
+                Paint::Radius(live_g.get_radius_sm())
             }
         };
         let status_label_style = move || -> Style {
@@ -1794,9 +1794,9 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             };
             let surf: SurfaceColors = live_p.surface(role);
             style! {
-                FontSize::new(11.0)
-                FontWeight::SemiBold
-                TextColor::new(surf.get_fg())
+                Text::Size(11.0)
+                Text::Weight(SemiBold)
+                Text::Color(surf.get_fg())
             }
         };
         let detail_text = move || -> String {
@@ -1842,42 +1842,42 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             }
         };
         let column_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
-            Overflow::Hidden
-            Background::new(init_p.get_card())
-            Border::new(init_g.get_border_width(), init_p.get_border())
-            Radius::new(init_g.get_radius_md())
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
+            Layout::Overflow(Hidden)
+            Paint::Background(init_p.get_card())
+            Paint::Border(Border::new(init_g.get_border_width(), init_p.get_border()))
+            Paint::Radius(init_g.get_radius_md())
         };
         let row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexWrap::Wrap
-            JustifyContent::SpaceBetween
-            AlignItems::Center
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Flex::Wrap(Wrap)
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
         };
         let text_style: Style = style! {
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(14.0)
-            FontWeight::Bold
-            TextColor::new(init_p.get_card_foreground())
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Text::Size(14.0)
+            Text::Weight(Bold)
+            Text::Color(init_p.get_card_foreground())
         };
         let row_secondary_style: Style = style! {
-            Gap::new(SPACE_XS)
-            AlignItems::Center
+            Space::Gap(SPACE_XS)
+            Flex::AlignItems(Center)
         };
         let text_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.5)
-            TextColor::new(init_p.get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.5)
+            Text::Color(init_p.get_muted_foreground())
         };
         let text_tertiary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.5)
-            FontWeight::SemiBold
-            TextColor::new(init_p.get_card_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.5)
+            Text::Weight(SemiBold)
+            Text::Color(init_p.get_card_foreground())
         };
         let item_card: NodeId = view! {
             column {
@@ -1927,7 +1927,7 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     }
     let scenario_grid: NodeId = mount_responsive_grid(cards, 3);
     let column_style: Style = style! {
-        Width::new(Length::Percent(100.0))
+        Size::Width(Length::Percent(100.0))
     };
     view! {
         EuvPage {

@@ -58,7 +58,7 @@ fn build_mermaid_family_row(
         let Some(&label) = MERMAID_FAMILY_LABELS.get(idx) else {
             continue;
         };
-        let on_pick = move |_: &UiEvent| {
+        let on_pick = move |_: &Event| {
             let _: bool = family_sig.set_if_changed(idx);
         };
         let node_id: NodeId = if active_fam == idx {
@@ -101,7 +101,7 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let family_sig: Signal<usize> = Signal::new(0);
     let copy_log: Signal<String> = Signal::new(MERMAID_COPY_READY.to_string());
     let ctx: Context = current_context();
-    let on_prev = move |_: &UiEvent| {
+    let on_prev = move |_: &Event| {
         let cur_cat: usize = cat_sig.get_untracked();
         let list: &'static [usize] = mermaid_category_indices(cur_cat);
         if list.is_empty() {
@@ -117,7 +117,7 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             let _: bool = family_sig.set_if_changed(target_fam);
         }
     };
-    let on_next = move |_: &UiEvent| {
+    let on_next = move |_: &Event| {
         let cur_cat: usize = cat_sig.get_untracked();
         let list: &'static [usize] = mermaid_category_indices(cur_cat);
         if list.is_empty() {
@@ -159,18 +159,18 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let summary_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.5)
-            TextColor::new(live.get_palette().get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.5)
+            Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     let telemetry_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            FontFamily::Monospace
-            TextColor::new(live.get_palette().get_primary())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Family(Monospace)
+            Text::Color(live.get_palette().get_primary())
         }
     };
     let build_family_bar = move || -> Vec<NodeId> {
@@ -186,7 +186,7 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let cb_log: Signal<String> = copy_log;
         let diagram_node: NodeId = EuvMermaid::new(src.to_string(), live_tok)
             .style(style! {
-                MaxHeight::new(Length::Px(MERMAID_INLINE_MAX_HEIGHT))
+                Size::MaxHeight(Length::Number(MERMAID_INLINE_MAX_HEIGHT))
             })
             .on_copy(move |raw: &str| {
                 let _: bool = cb_log.set(format!("Copied {} bytes ({label})", raw.len()));
@@ -215,7 +215,7 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         vec![code_node]
     };
     let column_quaternary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
+        Size::Width(Length::Percent(100.0))
     };
     let main_col: NodeId = view! {
         EuvCard {
@@ -233,11 +233,11 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let column_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let column_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
+        Size::Width(Length::Percent(100.0))
     };
     let rail_col: NodeId = view! {
         column {
@@ -264,7 +264,7 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     };
     let studio_node: NodeId = mount_studio_layout(main_col, rail_col);
     let column_style: Style = style! {
-        Width::new(Length::Percent(100.0))
+        Size::Width(Length::Percent(100.0))
     };
     let page_node: NodeId = view! {
         EuvPage {

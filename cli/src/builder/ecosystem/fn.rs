@@ -417,7 +417,7 @@ pub fn generate_harmony_project(
         &workspace_root,
         &out_dir,
         &build_dir,
-        device_kind,
+        config,
         &version,
         version_code,
         icon_writer,
@@ -1002,6 +1002,16 @@ pub fn build_wearable_targets(
     ))
 }
 
+/// Serde default returning `true` for `HarmonyBuildConfig::retain_data_on_uninstall`.
+///
+/// # Returns
+///
+/// - `bool` - Always `true` so HarmonyOS builds enable `allowBackup` metadata by default.
+#[must_use]
+pub(crate) fn harmony_default_retain_data() -> bool {
+    true
+}
+
 /// Writes all HarmonyOS Stage-Model manifests, ArkTS sources, C++ N-API bridge, and Rust staticlib host files.
 ///
 /// # Arguments
@@ -1009,7 +1019,7 @@ pub fn build_wearable_targets(
 /// - `&Path` - Absolute workspace root path.
 /// - `&Path` - Destination HarmonyOS project output directory.
 /// - `&Path` - Rust host crate staging directory.
-/// - `HarmonyDeviceKind` - Target HarmonyOS form factor.
+/// - `&HarmonyBuildConfig` - HarmonyOS build configuration supplying form factor and retention policy.
 /// - `&str` - Resolved semantic version string.
 /// - `u32` - Computed HarmonyOS numeric `versionCode`.
 /// - `Option<&MobileIconWriter<'_>>` - Optional icon writer callback.
@@ -1021,11 +1031,13 @@ fn write_harmony_stage_model_files(
     workspace_root: &Path,
     out_dir: &Path,
     build_dir: &Path,
-    device_kind: HarmonyDeviceKind,
+    config: &HarmonyBuildConfig,
     version: &str,
     version_code: u32,
     icon_writer: Option<&MobileIconWriter<'_>>,
 ) -> io::Result<()> {
+    let device_kind: HarmonyDeviceKind = config.get_device_kind();
+    let retain_data_on_uninstall: bool = config.get_retain_data_on_uninstall();
     let root_oh_pkg: String = format!(
         "{{\n\
   \"modelVersion\": \"5.0.0\",\n\
@@ -1054,6 +1066,11 @@ fn write_harmony_stage_model_files(
   \"description\": \"Euv Native Rust XComponent & N-API Host Bridge\"\n\
 }}\n"
     );
+    let allow_backup_val: &str = if retain_data_on_uninstall {
+        HARMONY_ALLOW_BACKUP_TRUE
+    } else {
+        HARMONY_ALLOW_BACKUP_FALSE
+    };
     let app_json5: String = format!(
         "{{\n\
   \"app\": {{\n\
@@ -1062,7 +1079,8 @@ fn write_harmony_stage_model_files(
     \"versionCode\": {version_code},\n\
     \"versionName\": \"{version}\",\n\
     \"icon\": \"$media:app_icon\",\n\
-    \"label\": \"$string:app_name\"\n\
+    \"label\": \"$string:app_name\",\n\
+    \"allowBackup\": {allow_backup_val}\n\
   }}\n\
 }}\n"
     );
@@ -1082,6 +1100,12 @@ fn write_harmony_stage_model_files(
     \"deliveryWithInstall\": true,\n\
     \"installationFree\": false,\n\
     \"pages\": \"$profile:main_pages\",\n\
+    \"metadata\": [\n\
+      {{\n\
+        \"name\": \"allowBackup\",\n\
+        \"value\": \"{allow_backup_val}\"\n\
+      }}\n\
+    ],\n\
     \"abilities\": [\n\
       {{\n\
         \"name\": \"{HARMONY_ENTRY_ABILITY_NAME}\",\n\

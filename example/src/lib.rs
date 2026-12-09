@@ -63,8 +63,8 @@ use {
     wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen},
     wasm_bindgen_futures::{JsFuture, spawn_local},
     web_sys::{
-        Document, DomRect, Element, Event, EventSource, EventTarget, HtmlCanvasElement,
-        HtmlElement, KeyboardEvent, MediaQueryList, MessageEvent, Performance, RequestInit,
-        RequestMode, Response, Storage, WheelEvent, Window, window,
+        self, Document, DomRect, Element, EventSource, EventTarget, HtmlCanvasElement, HtmlElement,
+        KeyboardEvent, MediaQueryList, MessageEvent, Performance, RequestInit, RequestMode,
+        Response, Storage, WheelEvent, Window, window,
     },
 };

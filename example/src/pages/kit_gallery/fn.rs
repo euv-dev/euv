@@ -199,7 +199,7 @@ pub fn mount_kit_gallery_page(_state: &ShowcaseState, tokens: ThemeTokens) -> No
             label: KIT_BTN_VALIDATE.to_string()
             tokens: tokens
             small()
-            on_click: move |_: &UiEvent| {
+            on_click: move |_: &Event| {
                 let _: bool = validator_click.validate_all();
             }
         }
@@ -462,7 +462,7 @@ pub fn mount_kit_gallery_page(_state: &ShowcaseState, tokens: ThemeTokens) -> No
         .opacity(0.14)
         .mount();
     let watermark_card_style: Style = style! {
-        Position::Relative
+        Layout::Position(Relative)
     };
     let watermark_card: NodeId = view! {
         EuvCard {
@@ -622,7 +622,7 @@ pub fn mount_kit_gallery_page(_state: &ShowcaseState, tokens: ThemeTokens) -> No
             tokens: tokens
             outline()
             small()
-            on_click: move |_: &UiEvent| {
+            on_click: move |_: &Event| {
                 let _: bool = tour_step.set_if_changed(0);
                 let _: bool = tour_open.set_if_changed(true);
             }

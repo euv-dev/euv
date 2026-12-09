@@ -17,8 +17,8 @@ fn cross_platform_pixel_parity_across_all_seven_platforms_and_render_modes() {
             let root: NodeId = ctx.view(
                 Style::default()
                     .column()
-                    .width(Length::Px(240.0))
-                    .height(Length::Px(140.0))
+                    .width(Length::Number(240.0))
+                    .height(Length::Number(140.0))
                     .padding(Edges::all(12.0))
                     .gap(8.0)
                     .background(Color::hex(0xF8FAFC)),
@@ -63,15 +63,15 @@ fn hardware_renderer_batches_primitives_and_selects_native_shaders() {
     let root: NodeId = tree.get_root();
     let box_a: NodeId = tree.create_view(
         Style::default()
-            .width(Length::Px(80.0))
-            .height(Length::Px(40.0))
+            .width(Length::Number(80.0))
+            .height(Length::Number(40.0))
             .background(Color::hex(0x2563EB))
             .radius(6.0),
     );
     let box_b: NodeId = tree.create_view(
         Style::default()
-            .width(Length::Px(80.0))
-            .height(Length::Px(40.0))
+            .width(Length::Number(80.0))
+            .height(Length::Number(40.0))
             .gradient(LinearGradient::new(
                 90.0,
                 Color::hex(0x10B981),
@@ -205,14 +205,14 @@ fn transparent_canvas_hover_skips_gray_box_and_hardware_has_readback_framebuffer
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(240.0))
-                .height(Length::Px(120.0))
+                .width(Length::Number(240.0))
+                .height(Length::Number(120.0))
                 .background(COLOR_WHITE),
         );
         let canvas_node: NodeId = ctx.canvas(
             Style::default()
-                .width(Length::Px(180.0))
-                .height(Length::Px(32.0))
+                .width(Length::Number(180.0))
+                .height(Length::Number(32.0))
                 .cursor(CursorIcon::Pointer),
             |bounds: Rect, display_list: &mut DisplayList| {
                 display_list.push(DrawCommand::FillRoundedRect {
@@ -278,8 +278,8 @@ fn lossless_multi_dpi_viewport_gaussian_shadow_and_supersampled_edges() {
         );
         let card: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(220.0))
-                .height(Length::Px(96.0))
+                .width(Length::Number(220.0))
+                .height(Length::Number(96.0))
                 .background(Color::hex(0xFFFFFF))
                 .border(1.0, Color::hex(0xE2E8F0))
                 .radius(12.0)
@@ -403,23 +403,23 @@ fn translucent_rounded_rect_has_uniform_interior_and_no_nested_hover_tint() {
                 .height(Length::Percent(100.0))
                 .background(Color::rgba(0, 0, 0, 120)),
         );
-        ctx.on_click(scrim, |_: &UiEvent| {});
+        ctx.on_click(scrim, |_: &Event| {});
         let outer: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(220.0))
-                .height(Length::Px(120.0))
+                .width(Length::Number(220.0))
+                .height(Length::Number(120.0))
                 .padding(Edges::all(16.0))
                 .background(COLOR_WHITE),
         );
-        ctx.on_click(outer, |_: &UiEvent| {});
+        ctx.on_click(outer, |_: &Event| {});
         let inner: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(160.0))
-                .height(Length::Px(40.0))
+                .width(Length::Number(160.0))
+                .height(Length::Number(40.0))
                 .radius(6.0)
                 .background(COLOR_TRANSPARENT),
         );
-        ctx.on_click(inner, |_: &UiEvent| {});
+        ctx.on_click(inner, |_: &Event| {});
         ctx.append(outer, inner);
         ctx.append(scrim, outer);
         ctx.append(root, scrim);
@@ -475,11 +475,11 @@ fn portal_dismiss_wrapper_and_dialog_barrier_never_tint_backdrop_on_tab_hover() 
                 .justify(JustifyContent::Center)
                 .align(AlignItems::Center),
         );
-        ctx.on_click(dismiss_wrap, |_: &UiEvent| {});
+        ctx.on_click(dismiss_wrap, |_: &Event| {});
         let dialog: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(220.0))
-                .height(Length::Px(140.0))
+                .width(Length::Number(220.0))
+                .height(Length::Number(140.0))
                 .padding(Edges::all(16.0))
                 .background(COLOR_WHITE),
         );
@@ -494,12 +494,12 @@ fn portal_dismiss_wrapper_and_dialog_barrier_never_tint_backdrop_on_tab_hover() 
         );
         let tab: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(90.0))
-                .height(Length::Px(32.0))
+                .width(Length::Number(90.0))
+                .height(Length::Number(32.0))
                 .radius(6.0)
                 .background(COLOR_WHITE),
         );
-        ctx.on_click(tab, |_: &UiEvent| {});
+        ctx.on_click(tab, |_: &Event| {});
         ctx.append(dialog, tab);
         ctx.append(dismiss_wrap, dialog);
         ctx.append(scrim, dismiss_wrap);
@@ -555,7 +555,7 @@ fn touch_scroll_thumb_lift_reversal_never_flings_backward() {
             let item: NodeId = ctx.view(
                 Style::default()
                     .width(Length::Percent(100.0))
-                    .height(Length::Px(56.0))
+                    .height(Length::Number(56.0))
                     .background(Color::hex(0xF1F5F9)),
             );
             ctx.append(node_id, item);
@@ -634,20 +634,20 @@ fn keyboard_tab_cycling_and_enter_activation_drive_focus_and_scroll() {
         );
         let btn_a: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(36.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(36.0))
                 .cursor(CursorIcon::Pointer),
         );
-        ctx.on_click(btn_a, move |_: &UiEvent| {
+        ctx.on_click(btn_a, move |_: &Event| {
             let _: bool = clicks_a.set(clicks_a.get_untracked() + 1);
         });
         let btn_b: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(36.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(36.0))
                 .cursor(CursorIcon::Pointer),
         );
-        ctx.on_click(btn_b, move |_: &UiEvent| {
+        ctx.on_click(btn_b, move |_: &Event| {
             let _: bool = clicks_b.set(clicks_b.get_untracked() + 1);
         });
         ctx.append(node_id, btn_a);
@@ -656,7 +656,7 @@ fn keyboard_tab_cycling_and_enter_activation_drive_focus_and_scroll() {
             let filler: NodeId = ctx.view(
                 Style::default()
                     .width(Length::Percent(100.0))
-                    .height(Length::Px(48.0)),
+                    .height(Length::Number(48.0)),
             );
             ctx.append(node_id, filler);
         }
@@ -709,7 +709,7 @@ fn layout_single_pass_and_translation_cache_skip_clean_sibling_subtrees() {
     let page: NodeId = ctx.view(
         Style::default()
             .column()
-            .width(Length::Px(960.0))
+            .width(Length::Number(960.0))
             .padding(Edges::all(12.0))
             .gap(8.0),
     );
@@ -774,7 +774,7 @@ fn aspect_ratio_and_auto_height_centered_column_keep_children_visible_inside_bou
     let page: NodeId = ctx.view(
         Style::default()
             .column()
-            .width(Length::Px(360.0))
+            .width(Length::Number(360.0))
             .padding(Edges::all(16.0))
             .gap(12.0),
     );
@@ -878,16 +878,16 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
             ),
             Style::default()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(40.0)),
+                .height(Length::Number(40.0)),
         );
         let element_id: NodeId = ctx.view(
             Style::default()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(44.0))
+                .height(Length::Number(44.0))
                 .cursor(CursorIcon::Pointer)
                 .background(Color::hex(0x2563EB)),
         );
-        ctx.on_click(element_id, move |_: &UiEvent| {
+        ctx.on_click(element_id, move |_: &Event| {
             let _: bool = clicks.set(clicks.get_untracked() + 1);
         });
         ctx.append(node_id, target_node_id);
@@ -896,7 +896,7 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
             let row: NodeId = ctx.view(
                 Style::default()
                     .width(Length::Percent(100.0))
-                    .height(Length::Px(56.0))
+                    .height(Length::Number(56.0))
                     .background(Color::hex(0xF1F5F9)),
             );
             ctx.append(node_id, row);
@@ -1047,7 +1047,7 @@ fn portal_base_scene_cache_matches_uncached_full_redraw_bit_identically() {
                 Style::default()
                     .column()
                     .width(Length::Percent(100.0))
-                    .height(Length::Px(72.0))
+                    .height(Length::Number(72.0))
                     .padding(Edges::all(12.0))
                     .background(COLOR_WHITE)
                     .radius(12.0)
@@ -1078,7 +1078,7 @@ fn portal_base_scene_cache_matches_uncached_full_redraw_bit_identically() {
         let panel: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(220.0))
+                .width(Length::Number(220.0))
                 .height(Length::Percent(100.0))
                 .background(COLOR_WHITE)
                 .shadow(Shadow::new(
@@ -1173,14 +1173,14 @@ fn focused_input_retap_reopens_ime_after_keyboard_dismissal_without_blurring() {
             ),
             Style::default()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(42.0)),
+                .height(Length::Number(42.0)),
         );
         ctx.append(node_id, target_node_id);
         for _ in 0..20 {
             let filler: NodeId = ctx.view(
                 Style::default()
                     .width(Length::Percent(100.0))
-                    .height(Length::Px(48.0)),
+                    .height(Length::Number(48.0)),
             );
             ctx.append(node_id, filler);
         }
@@ -1258,16 +1258,16 @@ fn rounded_overflow_hidden_clips_child_corners_inside_parent_border() {
         let root: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(200.0))
-                .height(Length::Px(120.0))
+                .width(Length::Number(200.0))
+                .height(Length::Number(120.0))
                 .padding(Edges::all(20.0))
                 .background(bg_blue),
         );
         let card: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(160.0))
-                .height(Length::Px(80.0))
+                .width(Length::Number(160.0))
+                .height(Length::Number(80.0))
                 .background(COLOR_WHITE)
                 .border(2.0, border_dark)
                 .radius(20.0)
@@ -1347,8 +1347,8 @@ fn fractional_scroll_keeps_card_height_and_text_offset_strictly_invariant_across
     let node_id: NodeId = ctx.scroll_view(
         Style::default()
             .column()
-            .width(Length::Px(360.0))
-            .height(Length::Px(420.0))
+            .width(Length::Number(360.0))
+            .height(Length::Number(420.0))
             .padding(Edges::all(13.0))
             .gap(11.0)
             .background(COLOR_WHITE),
@@ -1358,7 +1358,7 @@ fn fractional_scroll_keeps_card_height_and_text_offset_strictly_invariant_across
         Style::default()
             .column()
             .width(Length::Percent(100.0))
-            .height(Length::Px(63.4))
+            .height(Length::Number(63.4))
             .padding(Edges::symmetric(9.3, 12.0))
             .background(card_bg)
             .border(1.0, Color::hex(0x94A3B8))
@@ -1374,7 +1374,7 @@ fn fractional_scroll_keeps_card_height_and_text_offset_strictly_invariant_across
         let row: NodeId = ctx.view(
             Style::default()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(54.0))
+                .height(Length::Number(54.0))
                 .background(Color::hex(0xF8FAFC)),
         );
         let target_node_id: NodeId = ctx.text(
@@ -1484,15 +1484,15 @@ fn hierarchical_transform_propagates_to_children_and_hit_test_in_pixel_lockstep(
     let panel: NodeId = ctx.view(
         Style::default()
             .column()
-            .width(Length::Px(220.0))
-            .height(Length::Px(140.0))
+            .width(Length::Number(220.0))
+            .height(Length::Number(140.0))
             .padding(Edges::all(16.0))
             .background(panel_bg),
     );
     let node_id: NodeId = ctx.view(
         Style::default()
-            .width(Length::Px(120.0))
-            .height(Length::Px(40.0))
+            .width(Length::Number(120.0))
+            .height(Length::Number(40.0))
             .background(btn_bg),
     );
     let btn_txt: NodeId = ctx.text(
@@ -1600,28 +1600,28 @@ fn scroll_transitions_and_fixed_size_text_updates_trigger_zero_layout_recomputat
     let root_col: NodeId = ctx.view(
         Style::default()
             .column()
-            .width(Length::Px(400.0))
-            .height(Length::Px(400.0))
+            .width(Length::Number(400.0))
+            .height(Length::Number(400.0))
             .background(COLOR_WHITE),
     );
     let fps_txt: NodeId = ctx.text(
         "60 FPS".to_string(),
         Style::default()
-            .width(Length::Px(50.0))
-            .height(Length::Px(14.0))
+            .width(Length::Number(50.0))
+            .height(Length::Number(14.0))
             .font_size(11.0),
     );
     let node_id: NodeId = ctx.scroll_view(
         Style::default()
             .column()
             .width(Length::Percent(100.0))
-            .height(Length::Px(320.0)),
+            .height(Length::Number(320.0)),
     );
     for _ in 0..20 {
         let item: NodeId = ctx.view(
             Style::default()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(48.0)),
+                .height(Length::Number(48.0)),
         );
         ctx.append(node_id, item);
     }
@@ -1675,8 +1675,8 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
             let id: NodeId = tree.create_node(
                 NodeKind::Input(inp_state),
                 Style::default()
-                    .width(Length::Px(240.0))
-                    .height(Length::Px(38.0))
+                    .width(Length::Number(240.0))
+                    .height(Length::Number(38.0))
                     .padding(Edges::symmetric(8.0, 12.0))
                     .background(COLOR_WHITE)
                     .color(text_color)
@@ -1748,7 +1748,7 @@ fn focused_empty_input_caret_precedes_placeholder_without_overlap_across_dpis() 
             .expect("unfocused placeholder run per scale");
         unfocused_rects.push(rect_u);
     }
-    let _: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
+    let _: Vec<(EventHandler, Event)> = scene.with_write(
         |tree: &mut SceneTree| {
             tree.set_caret_visible(true);
             tree.update_focus(Some(input_id))
@@ -1979,8 +1979,8 @@ fn multiline_and_narrow_input_placeholder_stays_stationary_on_focus() {
             let mid: NodeId = tree.create_node(
                 NodeKind::Input(multi_state),
                 Style::default()
-                    .width(Length::Px(220.0))
-                    .height(Length::Px(88.0))
+                    .width(Length::Number(220.0))
+                    .height(Length::Number(88.0))
                     .padding(Edges::symmetric(8.0, 12.0))
                     .background(COLOR_WHITE)
                     .color(COLOR_BLACK)
@@ -1989,8 +1989,8 @@ fn multiline_and_narrow_input_placeholder_stays_stationary_on_focus() {
             let nid: NodeId = tree.create_node(
                 NodeKind::Input(narrow_state),
                 Style::default()
-                    .width(Length::Px(6.0))
-                    .height(Length::Px(24.0))
+                    .width(Length::Number(6.0))
+                    .height(Length::Number(24.0))
                     .background(COLOR_WHITE)
                     .color(COLOR_BLACK)
                     .font_size(12.0),
@@ -2049,7 +2049,7 @@ fn multiline_and_narrow_input_placeholder_stays_stationary_on_focus() {
         (narrow_unfocused.get_x() - narrow_content.get_x()).abs() < 0.01,
         "ultra-narrow input must skip leading clearance to avoid starving text width"
     );
-    let _: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
+    let _: Vec<(EventHandler, Event)> = scene.with_write(
         |tree: &mut SceneTree| {
             tree.set_caret_visible(true);
             tree.update_focus(Some(multi_id))
@@ -2179,8 +2179,8 @@ fn input_pointer_hit_test_respects_leading_caret_clearance() {
             let nid: NodeId = tree.create_input(
                 st,
                 Style::default()
-                    .width(Length::Px(220.0))
-                    .height(Length::Px(38.0))
+                    .width(Length::Number(220.0))
+                    .height(Length::Number(38.0))
                     .padding(Edges::symmetric(8.0, 12.0))
                     .font_size(14.0),
             );
@@ -2189,8 +2189,8 @@ fn input_pointer_hit_test_respects_leading_caret_clearance() {
             let mid: NodeId = tree.create_input(
                 mst,
                 Style::default()
-                    .width(Length::Px(220.0))
-                    .height(Length::Px(72.0))
+                    .width(Length::Number(220.0))
+                    .height(Length::Number(72.0))
                     .padding(Edges::symmetric(8.0, 12.0))
                     .font_size(14.0),
             );
@@ -2198,8 +2198,8 @@ fn input_pointer_hit_test_respects_leading_caret_clearance() {
             let tid: NodeId = tree.create_input(
                 nst,
                 Style::default()
-                    .width(Length::Px(6.0))
-                    .height(Length::Px(24.0))
+                    .width(Length::Number(6.0))
+                    .height(Length::Number(24.0))
                     .font_size(12.0),
             );
             tree.append_child(col, nid);
@@ -2331,7 +2331,7 @@ fn selectable_text_drag_double_triple_click_highlight_and_clipboard_copy() {
             let col: NodeId = tree.create_view(
                 Style::default()
                     .column()
-                    .width(Length::Px(440.0))
+                    .width(Length::Number(440.0))
                     .padding(Edges::all(16.0))
                     .gap(12.0),
             );
@@ -2663,15 +2663,15 @@ fn viewport_and_scroll_clip_culling_preserves_bit_exact_parity_and_emits_zero_of
     let root_col: NodeId = ctx.view(
         Style::default()
             .column()
-            .width(Length::Px(360.0))
-            .height(Length::Px(640.0))
+            .width(Length::Number(360.0))
+            .height(Length::Number(640.0))
             .background(Color::hex(0xF8FAFC)),
     );
     let scroll: NodeId = ctx.scroll_view(
         Style::default()
             .column()
-            .width(Length::Px(360.0))
-            .height(Length::Px(560.0))
+            .width(Length::Number(360.0))
+            .height(Length::Number(560.0))
             .padding(Edges::all(12.0))
             .gap(12.0),
     );
@@ -2681,7 +2681,7 @@ fn viewport_and_scroll_clip_culling_preserves_bit_exact_parity_and_emits_zero_of
         let mut card_style: Style = Style::default()
             .column()
             .width(Length::Percent(100.0))
-            .height(Length::Px(100.0))
+            .height(Length::Number(100.0))
             .padding(Edges::all(12.0))
             .gap(6.0)
             .background(COLOR_WHITE)
@@ -2727,8 +2727,8 @@ fn viewport_and_scroll_clip_culling_preserves_bit_exact_parity_and_emits_zero_of
                     .row()
                     .position(Position::Fixed)
                     .inset(None, Some(0.0), Some(0.0), Some(0.0))
-                    .width(Length::Px(360.0))
-                    .height(Length::Px(52.0))
+                    .width(Length::Number(360.0))
+                    .height(Length::Number(52.0))
                     .padding(Edges::all(10.0))
                     .background(Color::hex(0x1E293B)),
             );
@@ -2744,8 +2744,8 @@ fn viewport_and_scroll_clip_culling_preserves_bit_exact_parity_and_emits_zero_of
                 Style::default()
                     .position(Position::Fixed)
                     .inset(Some(16.0), Some(16.0), None, None)
-                    .width(Length::Px(120.0))
-                    .height(Length::Px(32.0))
+                    .width(Length::Number(120.0))
+                    .height(Length::Number(32.0))
                     .padding(Edges::all(6.0))
                     .z_index(20)
                     .background(Color::hex(0x2563EB))
@@ -2997,8 +2997,8 @@ fn flex_wrap_row_distributes_flex_grow_per_wrapped_line_without_trailing_gap() {
         let node_id: NodeId = ctx.view(
             Style::default()
                 .flex_grow(1.0)
-                .min_width(Length::Px(110.0))
-                .height(Length::Px(36.0))
+                .min_width(Length::Number(110.0))
+                .height(Length::Number(36.0))
                 .background(COLOR_WHITE),
         );
         let target_node_id: NodeId = ctx.text(
@@ -3065,8 +3065,8 @@ fn gpu_direct_draw_skips_steady_state_cpu_rgba_mirror_and_supports_on_demand_rea
     let mut ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let card: NodeId = ctx.view(
         Style::default()
-            .width(Length::Px(180.0))
-            .height(Length::Px(96.0))
+            .width(Length::Number(180.0))
+            .height(Length::Number(96.0))
             .radius(12.0)
             .background(Color::rgb(37, 99, 235))
             .shadow(Shadow::new(
@@ -3293,16 +3293,16 @@ fn backdrop_blur_effect_damage_propagation_fallback_and_order_preserving_occlusi
         Style::default()
             .position(Position::Absolute)
             .inset(Some(20.0), None, None, Some(20.0))
-            .width(Length::Px(120.0))
-            .height(Length::Px(80.0))
+            .width(Length::Number(120.0))
+            .height(Length::Number(80.0))
             .background(Color::rgb(239, 68, 68)),
     );
     let blur_node: NodeId = tree.create_view(
         Style::default()
             .position(Position::Absolute)
             .inset(Some(40.0), None, None, Some(60.0))
-            .width(Length::Px(120.0))
-            .height(Length::Px(80.0))
+            .width(Length::Number(120.0))
+            .height(Length::Number(80.0))
             .radius(8.0)
             .background(Color::rgba(255, 255, 255, 64)),
     );
@@ -3310,8 +3310,8 @@ fn backdrop_blur_effect_damage_propagation_fallback_and_order_preserving_occlusi
         Style::default()
             .position(Position::Absolute)
             .inset(Some(20.0), None, None, Some(320.0))
-            .width(Length::Px(60.0))
-            .height(Length::Px(40.0))
+            .width(Length::Number(60.0))
+            .height(Length::Number(40.0))
             .background(Color::rgb(34, 197, 94)),
     );
     tree.append_children(root, &[bg_node, blur_node, far_node]);
@@ -3666,8 +3666,8 @@ fn renderer_single_backend_lazy_fallback_zero_cpu_fb_and_software_reference_conf
     let card: NodeId = tree.create_node(
         NodeKind::View,
         Style::default()
-            .width(Length::Px(200.0))
-            .height(Length::Px(120.0))
+            .width(Length::Number(200.0))
+            .height(Length::Number(120.0))
             .background(Color::hex(0x2563EB))
             .radius(12.0),
     );
@@ -5106,8 +5106,8 @@ fn renderer_adaptive_config_alignment_and_truthful_frame_metrics() {
     let root: NodeId = tree.get_root();
     let box_node: NodeId = tree.create_view(
         Style::default()
-            .width(Length::Px(120.0))
-            .height(Length::Px(60.0))
+            .width(Length::Number(120.0))
+            .height(Length::Number(60.0))
             .background(Color::hex(0x2563EB)),
     );
     tree.append_child(root, box_node);
@@ -5473,21 +5473,21 @@ fn gpu_line_primitive_pads_quad_symmetrically_and_canvas_attenuates_ancestor_opa
         .unwrap()
         .get_mut_style()
         .get_mut_layout()
-        .set_width(Length::Px(120.0))
-        .set_height(Length::Px(80.0));
+        .set_width(Length::Number(120.0))
+        .set_height(Length::Number(80.0));
     let mut wrap_style: Style = Style::default();
     wrap_style
         .get_mut_layout()
-        .set_width(Length::Px(100.0))
-        .set_height(Length::Px(60.0));
+        .set_width(Length::Number(100.0))
+        .set_height(Length::Number(60.0));
     wrap_style.get_mut_paint().set_opacity(0.25);
     let wrapper: NodeId = tree.create_view(wrap_style);
     tree.append_child(root, wrapper);
     let mut canvas_style: Style = Style::default();
     canvas_style
         .get_mut_layout()
-        .set_width(Length::Px(100.0))
-        .set_height(Length::Px(60.0));
+        .set_width(Length::Number(100.0))
+        .set_height(Length::Number(60.0));
     let paint_opaque: CanvasDrawCallback =
         Rc::new(RefCell::new(move |bounds: Rect, out: &mut DisplayList| {
             out.push(DrawCommand::FillRoundedRect {
@@ -5532,14 +5532,14 @@ fn flex_row_min_height_and_boxed_text_and_direct_gpu_tight_line_height_verticall
         .get_mut_style()
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Column)
-        .set_width(Length::Px(320.0))
-        .set_height(Length::Px(240.0));
+        .set_width(Length::Number(320.0))
+        .set_height(Length::Number(240.0));
     let mut row_st: Style = Style::default();
     row_st
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
         .set_width(Length::Percent(100.0))
-        .set_min_height(Length::Px(36.0))
+        .set_min_height(Length::Number(36.0))
         .set_align_items(AlignItems::Center)
         .set_padding(Edges::symmetric(4.0, 8.0));
     row_st
@@ -5556,8 +5556,8 @@ fn flex_row_min_height_and_boxed_text_and_direct_gpu_tight_line_height_verticall
     let mut boxed_txt_st: Style = Style::default();
     boxed_txt_st
         .get_mut_layout()
-        .set_width(Length::Px(140.0))
-        .set_height(Length::Px(36.0));
+        .set_width(Length::Number(140.0))
+        .set_height(Length::Number(36.0));
     boxed_txt_st
         .get_mut_paint()
         .set_background(Some(Color::rgb(37, 99, 235)));
@@ -5633,10 +5633,10 @@ fn text_selection_rects_are_continuous_flush_and_square_across_lines_and_spans()
         .get_mut_style()
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Column)
-        .set_width(Length::Px(220.0))
-        .set_height(Length::Px(240.0));
+        .set_width(Length::Number(220.0))
+        .set_height(Length::Number(240.0));
     let mut para_st: Style = Style::default().text_select(TextSelectMode::SelectAndCopy);
-    para_st.get_mut_layout().set_width(Length::Px(180.0));
+    para_st.get_mut_layout().set_width(Length::Number(180.0));
     para_st
         .get_mut_text()
         .set_font_size(14.0)
@@ -5649,7 +5649,7 @@ fn text_selection_rects_are_continuous_flush_and_square_across_lines_and_spans()
     span_row_st
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
-        .set_width(Length::Px(220.0));
+        .set_width(Length::Number(220.0));
     let span_row: NodeId = tree.create_view(span_row_st);
     let mut tok_st: Style = Style::default();
     tok_st
@@ -5777,8 +5777,8 @@ fn paint_pass_emits_single_border_and_gpu_encodes_per_corner_rounded_clip() {
     root_style
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Column)
-        .set_width(Length::Px(200.0))
-        .set_height(Length::Px(120.0))
+        .set_width(Length::Number(200.0))
+        .set_height(Length::Number(120.0))
         .set_padding(Edges::all(16.0));
     root_style.get_mut_paint().set_background(Some(COLOR_WHITE));
     tree.set_style(root, root_style);
@@ -5786,8 +5786,8 @@ fn paint_pass_emits_single_border_and_gpu_encodes_per_corner_rounded_clip() {
     box_style
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Column)
-        .set_width(Length::Px(160.0))
-        .set_height(Length::Px(80.0))
+        .set_width(Length::Number(160.0))
+        .set_height(Length::Number(80.0))
         .set_overflow(Overflow::Hidden);
     box_style
         .get_mut_paint()
@@ -5799,7 +5799,7 @@ fn paint_pass_emits_single_border_and_gpu_encodes_per_corner_rounded_clip() {
     header_style
         .get_mut_layout()
         .set_width(Length::Percent(100.0))
-        .set_height(Length::Px(28.0));
+        .set_height(Length::Number(28.0));
     header_style
         .get_mut_paint()
         .set_background(Some(Color::rgb(33, 37, 43)));
@@ -5814,7 +5814,7 @@ fn paint_pass_emits_single_border_and_gpu_encodes_per_corner_rounded_clip() {
     body_style
         .get_mut_layout()
         .set_width(Length::Percent(100.0))
-        .set_height(Length::Px(50.0));
+        .set_height(Length::Number(50.0));
     body_style
         .get_mut_paint()
         .set_background(Some(Color::rgb(50, 56, 66)));
@@ -6173,17 +6173,17 @@ fn translucent_portal_lightbox_pointer_sweep_zero_drift_and_zero_spurious_invali
             let top_band: NodeId = ctx.view(
                 Style::default()
                     .width(Length::Percent(100.0))
-                    .height(Length::Px(80.0))
+                    .height(Length::Number(80.0))
                     .background(Color::rgb(16, 185, 129)),
             );
             let parent_card: NodeId = ctx.view(
                 Style::default()
                     .width(Length::Percent(100.0))
-                    .height(Length::Px(140.0))
+                    .height(Length::Number(140.0))
                     .background(Color::rgb(245, 158, 11))
                     .cursor(CursorIcon::Pointer),
             );
-            ctx.on_click(parent_card, |_: &UiEvent| {});
+            ctx.on_click(parent_card, |_: &Event| {});
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     if let Some(node) = tree.get_node_mut(parent_card) {
@@ -6214,7 +6214,7 @@ fn translucent_portal_lightbox_pointer_sweep_zero_drift_and_zero_spurious_invali
                 .set_stop_scroll_propagation(true)
                 .set_stop_event_propagation(true);
             let portal: NodeId = ctx.portal(portal_st);
-            ctx.on_click(portal, |_: &UiEvent| {});
+            ctx.on_click(portal, |_: &Event| {});
             let mut stage_st: Style = Style::default();
             let _: &mut LayoutStyle = stage_st
                 .get_mut_layout()
@@ -6228,12 +6228,12 @@ fn translucent_portal_lightbox_pointer_sweep_zero_drift_and_zero_spurious_invali
                 .set_justify_content(JustifyContent::Center)
                 .set_align_items(AlignItems::Center);
             let stage: NodeId = ctx.view(stage_st);
-            ctx.on_click(stage, |_: &UiEvent| {});
+            ctx.on_click(stage, |_: &Event| {});
             let mut preview_st: Style = Style::default();
             let _: &mut LayoutStyle = preview_st
                 .get_mut_layout()
-                .set_width(Length::Px(320.0))
-                .set_height(Length::Px(100.0));
+                .set_width(Length::Number(320.0))
+                .set_height(Length::Number(100.0));
             let _: &mut PaintStyle = preview_st
                 .get_mut_paint()
                 .set_radius(CornerRadius::all(8.0))
@@ -6243,7 +6243,7 @@ fn translucent_portal_lightbox_pointer_sweep_zero_drift_and_zero_spurious_invali
                 |tree: &mut SceneTree| tree.create_image(img_mount, preview_st),
                 NodeId::default(),
             );
-            ctx.on_click(preview_img, |_: &UiEvent| {});
+            ctx.on_click(preview_img, |_: &Event| {});
             ctx.append(stage, preview_img);
             let mut chrome_st: Style = Style::default();
             let _: &mut LayoutStyle = chrome_st
@@ -6257,7 +6257,7 @@ fn translucent_portal_lightbox_pointer_sweep_zero_drift_and_zero_spurious_invali
                 .set_align_items(AlignItems::Center)
                 .set_row_gap(8.0);
             let chrome: NodeId = ctx.view(chrome_st);
-            ctx.on_click(chrome, |_: &UiEvent| {});
+            ctx.on_click(chrome, |_: &Event| {});
             let mut pill_st: Style = Style::default();
             let _: &mut LayoutStyle = pill_st
                 .get_mut_layout()
@@ -6274,8 +6274,8 @@ fn translucent_portal_lightbox_pointer_sweep_zero_drift_and_zero_spurious_invali
             let mut btn_st: Style = Style::default();
             let _: &mut LayoutStyle = btn_st
                 .get_mut_layout()
-                .set_width(Length::Px(32.0))
-                .set_height(Length::Px(32.0));
+                .set_width(Length::Number(32.0))
+                .set_height(Length::Number(32.0));
             let _: &mut PaintStyle = btn_st
                 .get_mut_paint()
                 .set_background(Some(Color::rgb(39, 39, 42)))
@@ -6284,13 +6284,13 @@ fn translucent_portal_lightbox_pointer_sweep_zero_drift_and_zero_spurious_invali
                 .set_stop_event_propagation(true);
             let btn_a: NodeId = ctx.view(btn_st);
             let btn_b: NodeId = ctx.view(btn_st);
-            ctx.on_click(btn_a, |_: &UiEvent| {});
-            ctx.on_click(btn_b, |_: &UiEvent| {});
+            ctx.on_click(btn_a, |_: &Event| {});
+            ctx.on_click(btn_b, |_: &Event| {});
             let mut cap_st: Style = Style::default();
             let _: &mut LayoutStyle = cap_st
                 .get_mut_layout()
-                .set_width(Length::Px(180.0))
-                .set_height(Length::Px(24.0));
+                .set_width(Length::Number(180.0))
+                .set_height(Length::Number(24.0));
             let _: &mut PaintStyle = cap_st
                 .get_mut_paint()
                 .set_background(Some(Color::rgba(24, 24, 27, 214)))
@@ -6581,8 +6581,8 @@ fn app_live_resize_renders_synchronously_updates_reactive_layout_and_wakes_idle(
         );
         let child: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(vp_sig.get_untracked().get_width()))
-                .height(Length::Px(48.0))
+                .width(Length::Number(vp_sig.get_untracked().get_width()))
+                .height(Length::Number(48.0))
                 .background(Color::hex(0x2563EB)),
         );
         box_node_c.set(child);
@@ -6595,8 +6595,8 @@ fn app_live_resize_renders_synchronously_updates_reactive_layout_and_wakes_idle(
                     if let Some(node) = tree.get_node_mut(child) {
                         node.set_style(
                             Style::default()
-                                .width(Length::Px(sz.get_width()))
-                                .height(Length::Px(48.0))
+                                .width(Length::Number(sz.get_width()))
+                                .height(Length::Number(48.0))
                                 .background(Color::hex(0x2563EB)),
                         );
                     }
@@ -7412,13 +7412,13 @@ fn hover_style_without_radius_inherits_base_corner_radius() {
         );
         btn_id = ctx.view(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(44.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(44.0))
                 .radius(14.0)
                 .background(idle_color)
                 .cursor(CursorIcon::Pointer),
         );
-        ctx.on_click(btn_id, |_: &UiEvent| {});
+        ctx.on_click(btn_id, |_: &Event| {});
         let mut hover_paint: PaintStyle = PaintStyle::default();
         let _: &mut PaintStyle = hover_paint.set_background(Some(hover_color));
         ctx.get_scene().with_write(
@@ -7480,14 +7480,18 @@ fn paint_pass_retained_scroll_index_matches_uncached_display_list_bit_exactly() 
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     let mut scroll_style: Style = Style::default().column();
-    scroll_style.get_mut_layout().set_width(Length::Px(640.0));
-    scroll_style.get_mut_layout().set_height(Length::Px(320.0));
+    scroll_style
+        .get_mut_layout()
+        .set_width(Length::Number(640.0));
+    scroll_style
+        .get_mut_layout()
+        .set_height(Length::Number(320.0));
     scroll_style.get_mut_layout().set_overflow(Overflow::Scroll);
     let scroll_id: NodeId = tree.create_scroll_view(scroll_style);
     tree.append_child(root, scroll_id);
     let mut row_style: Style = Style::default().row();
     row_style.get_mut_layout().set_width(Length::Percent(100.0));
-    row_style.get_mut_layout().set_height(Length::Px(28.0));
+    row_style.get_mut_layout().set_height(Length::Number(28.0));
     row_style
         .get_mut_paint()
         .set_background(Some(Color::rgb(28, 34, 48)));
@@ -8189,14 +8193,14 @@ fn app_runner_pointer_leave_ime_preedit_input_shortcuts_and_clipped_hscroll() {
             let col: NodeId = tree.create_view(
                 Style::default()
                     .column()
-                    .width(Length::Px(480.0))
-                    .height(Length::Px(360.0))
+                    .width(Length::Number(480.0))
+                    .height(Length::Number(360.0))
                     .gap(4.0),
             );
             let hover_btn: NodeId = tree.create_view(
                 Style::default()
-                    .width(Length::Px(120.0))
-                    .height(Length::Px(28.0))
+                    .width(Length::Number(120.0))
+                    .height(Length::Number(28.0))
                     .cursor(CursorIcon::Pointer)
                     .background(Color::rgb(30, 40, 60)),
             );
@@ -8205,44 +8209,44 @@ fn app_runner_pointer_leave_ime_preedit_input_shortcuts_and_clipped_hscroll() {
             let multi_in: NodeId = tree.create_input(
                 multi_st,
                 Style::default()
-                    .width(Length::Px(300.0))
-                    .height(Length::Px(64.0))
+                    .width(Length::Number(300.0))
+                    .height(Length::Number(64.0))
                     .font_size(14.0),
             );
             let single_st: InputNodeState = InputNodeState::text("single");
             let single_in: NodeId = tree.create_input(
                 single_st,
                 Style::default()
-                    .width(Length::Px(240.0))
-                    .height(Length::Px(28.0))
+                    .width(Length::Number(240.0))
+                    .height(Length::Number(28.0))
                     .font_size(14.0),
             );
             let sel_txt: NodeId = tree.create_text(
                 "Selectable copy text line".to_string(),
                 Style::default()
-                    .width(Length::Px(240.0))
-                    .height(Length::Px(24.0))
+                    .width(Length::Number(240.0))
+                    .height(Length::Number(24.0))
                     .font_size(14.0)
                     .selectable(true),
             );
             let clip_outer: NodeId = tree.create_view(
                 Style::default()
-                    .width(Length::Px(240.0))
-                    .height(Length::Px(100.0))
+                    .width(Length::Number(240.0))
+                    .height(Length::Number(100.0))
                     .overflow(Overflow::Hidden)
                     .border(1.0, Color::rgb(80, 90, 100)),
             );
             let scroller: NodeId = tree.create_scroll_view(
                 Style::default()
                     .column()
-                    .width(Length::Px(240.0))
-                    .height(Length::Px(140.0))
+                    .width(Length::Number(240.0))
+                    .height(Length::Number(140.0))
                     .overflow(Overflow::Scroll),
             );
             let wide_tall: NodeId = tree.create_view(
                 Style::default()
-                    .width(Length::Px(900.0))
-                    .height(Length::Px(600.0)),
+                    .width(Length::Number(900.0))
+                    .height(Length::Number(600.0)),
             );
             tree.append_child(scroller, wide_tall);
             tree.append_child(clip_outer, scroller);
@@ -8264,8 +8268,8 @@ fn app_runner_pointer_leave_ime_preedit_input_shortcuts_and_clipped_hscroll() {
     );
     scene.with_write(
         |tree: &mut SceneTree| {
-            let noop_a: UiEventHandler = Rc::new(RefCell::new(|_: &UiEvent| {}));
-            let noop_b: UiEventHandler = Rc::new(RefCell::new(|_: &UiEvent| {}));
+            let noop_a: EventHandler = Rc::new(RefCell::new(|_: &Event| {}));
+            let noop_b: EventHandler = Rc::new(RefCell::new(|_: &Event| {}));
             if let Some(node) = tree.get_node_mut(multi_input_id) {
                 let _: &mut EventHandlers = node.get_mut_handlers().set_on_change(Some(noop_a));
             }
@@ -8403,7 +8407,7 @@ fn app_runner_pointer_leave_ime_preedit_input_shortcuts_and_clipped_hscroll() {
     send_key(&mut app, KeyCode::Delete, no_mods);
     send_key(&mut app, KeyCode::Delete, alt_mod);
     send_key(&mut app, KeyCode::Delete, meta_mod);
-    let _: Vec<(UiEventHandler, UiEvent)> = scene.with_write(
+    let _: Vec<(EventHandler, Event)> = scene.with_write(
         |tree: &mut SceneTree| tree.update_focus(Some(single_input_id)),
         Vec::new(),
     );
@@ -8444,8 +8448,8 @@ fn input_emoji_grapheme_editing_color_render_and_caret_alignment_parity() {
     let root: NodeId = tree.get_root();
     let input_state: InputNodeState = InputNodeState::text(sample);
     let input_style: Style = Style::default()
-        .width(Length::Px(360.0))
-        .height(Length::Px(36.0))
+        .width(Length::Number(360.0))
+        .height(Length::Number(36.0))
         .padding(Edges::symmetric(8.0, 12.0))
         .background(COLOR_WHITE)
         .color(Color::rgb(15, 23, 42))
@@ -8456,7 +8460,7 @@ fn input_emoji_grapheme_editing_color_render_and_caret_alignment_parity() {
     let viewport: Size = Size::new(400.0, 80.0);
     let _: LayoutStats = layout.compute(&mut tree, viewport);
     tree.set_caret_visible(true);
-    let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(input_id));
+    let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_id));
     let content_b: Rect = tree
         .get_node(input_id)
         .unwrap()
@@ -8587,8 +8591,8 @@ fn input_emoji_grapheme_editing_color_render_and_caret_alignment_parity() {
         let full_val: &str = "Hello中文😀👨‍👩‍👧‍👦";
         let p_state: InputNodeState = InputNodeState::text(full_val);
         let p_style: Style = Style::default()
-            .width(Length::Px(340.0))
-            .height(Length::Px(24.0))
+            .width(Length::Number(340.0))
+            .height(Length::Number(24.0))
             .padding(Edges::symmetric(4.0, 10.0))
             .background(COLOR_WHITE)
             .color(Color::rgb(15, 23, 42))
@@ -8599,7 +8603,7 @@ fn input_emoji_grapheme_editing_color_render_and_caret_alignment_parity() {
         let p_vp: Size = Size::new(380.0, 60.0);
         let _: LayoutStats = p_layout.compute(&mut prefix_tree, p_vp);
         prefix_tree.set_caret_visible(true);
-        let _: Vec<(UiEventHandler, UiEvent)> = prefix_tree.update_focus(Some(p_id));
+        let _: Vec<(EventHandler, Event)> = prefix_tree.update_focus(Some(p_id));
         let p_content: Rect = prefix_tree
             .get_node(p_id)
             .unwrap()
@@ -8783,16 +8787,16 @@ fn input_scene_software_and_hardware_emoji_complex_paths_coverage() {
     let container: NodeId = tree.create_view(
         Style::default()
             .column()
-            .width(Length::Px(420.0))
-            .height(Length::Px(280.0))
+            .width(Length::Number(420.0))
+            .height(Length::Number(280.0))
             .gap(4.0)
             .background(COLOR_WHITE),
     );
     let pwd_id: NodeId = tree.create_node(
         NodeKind::Input(pwd_st),
         Style::default()
-            .width(Length::Px(220.0))
-            .height(Length::Px(28.0))
+            .width(Length::Number(220.0))
+            .height(Length::Number(28.0))
             .padding(Edges::symmetric(4.0, 8.0))
             .font_size(14.0)
             .color(COLOR_BLACK),
@@ -8802,8 +8806,8 @@ fn input_scene_software_and_hardware_emoji_complex_paths_coverage() {
     let ime_id: NodeId = tree.create_node(
         NodeKind::Input(ime_st),
         Style::default()
-            .width(Length::Px(220.0))
-            .height(Length::Px(28.0))
+            .width(Length::Number(220.0))
+            .height(Length::Number(28.0))
             .padding(Edges::symmetric(4.0, 8.0))
             .font_size(14.0)
             .color(COLOR_BLACK),
@@ -8811,8 +8815,8 @@ fn input_scene_software_and_hardware_emoji_complex_paths_coverage() {
     let tight_id: NodeId = tree.create_node(
         NodeKind::Input(InputNodeState::text("x😀")),
         Style::default()
-            .width(Length::Px(140.0))
-            .height(Length::Px(14.0))
+            .width(Length::Number(140.0))
+            .height(Length::Number(14.0))
             .padding(Edges::all(2.0))
             .font_size(14.0)
             .color(COLOR_BLACK),
@@ -8834,7 +8838,7 @@ fn input_scene_software_and_hardware_emoji_complex_paths_coverage() {
     let mono_non_ascii: NodeId = tree.create_text(
         "code 😀 中文 e\u{0301}".to_string(),
         Style::default()
-            .width(Length::Px(320.0))
+            .width(Length::Number(320.0))
             .font_family(FontFamily::Monospace)
             .text_align(TextAlign::Center)
             .font_size(14.0)
@@ -8843,7 +8847,7 @@ fn input_scene_software_and_hardware_emoji_complex_paths_coverage() {
     let multi_non_ascii: NodeId = tree.create_text(
         "第一行 😀 e\u{0301}\n第二行 🚀 🇨🇳".to_string(),
         Style::default()
-            .width(Length::Px(320.0))
+            .width(Length::Number(320.0))
             .text_align(TextAlign::Right)
             .font_size(14.0)
             .color(COLOR_BLACK),
@@ -8868,7 +8872,7 @@ fn input_scene_software_and_hardware_emoji_complex_paths_coverage() {
         SoftwareRenderer::with_config(420, 280, RenderConfig::software());
     sw.set_font_provider(NativeSystemFont::system());
     for focus_id in [pwd_id, ime_id, tight_id] {
-        let _: Vec<(UiEventHandler, UiEvent)> = tree.update_focus(Some(focus_id));
+        let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(focus_id));
         let mut dl: DisplayList = DisplayList::default();
         PaintPass::build(&tree, vp, 1.0, COLOR_WHITE, &mut dl);
         let _: (usize, usize) = sw.render(&dl, DamageRegion::full());
@@ -8976,12 +8980,12 @@ fn renderer_invalidate_gpu_surface_resources_forces_full_atlas_reupload_and_scal
     let root: NodeId = tree.get_root();
     let root_style: Style = Style::default()
         .column()
-        .width(Length::Px(320.0))
-        .height(Length::Px(240.0));
+        .width(Length::Number(320.0))
+        .height(Length::Number(240.0));
     tree.set_style(root, root_style);
     let mut text_style: Style = Style::default()
-        .width(Length::Px(200.0))
-        .height(Length::Px(32.0));
+        .width(Length::Number(200.0))
+        .height(Length::Number(32.0));
     let _: &mut TextStyle = text_style
         .get_mut_text()
         .set_font_size(16.0)
@@ -8992,8 +8996,8 @@ fn renderer_invalidate_gpu_surface_resources_forces_full_atlas_reupload_and_scal
     let img_px: Vec<u8> = [40_u8, 120, 220, 255].repeat(16 * 16);
     let img_buf: ImageBuffer = ImageBuffer::new(16, 16, img_px);
     let img_style: Style = Style::default()
-        .width(Length::Px(16.0))
-        .height(Length::Px(16.0));
+        .width(Length::Number(16.0))
+        .height(Length::Number(16.0));
     let img_id: NodeId = tree.create_node(NodeKind::Image(img_buf), img_style);
     tree.append_child(root, img_id);
     let mut layout: LayoutEngine = LayoutEngine::default();
@@ -9105,8 +9109,8 @@ fn renderer_render_with_and_software_honor_authoritative_physical_size() {
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
     let root_style: Style = Style::default()
-        .width(Length::Px(393.0))
-        .height(Length::Px(851.0))
+        .width(Length::Number(393.0))
+        .height(Length::Number(851.0))
         .background(Color::rgba(30, 64, 175, 255));
     tree.set_style(root, root_style);
     let mut layout: LayoutEngine = LayoutEngine::default();
@@ -9130,8 +9134,8 @@ fn renderer_render_with_and_software_honor_authoritative_physical_size() {
     assert_eq!((fb_p.get_width(), fb_p.get_height()), (1080, 2400));
     let landscape_vp: Size = Size::new(851.0, 393.0);
     let root_style_l: Style = Style::default()
-        .width(Length::Px(851.0))
-        .height(Length::Px(393.0))
+        .width(Length::Number(851.0))
+        .height(Length::Number(393.0))
         .background(Color::rgba(30, 64, 175, 255));
     tree.set_style(root, root_style_l);
     let lstats_l: LayoutStats = layout.compute(&mut tree, landscape_vp);
@@ -9247,8 +9251,8 @@ fn render_boundary_sanitizes_nan_inf_zero_and_oversized_dimensions_across_all_ba
     let inp_id: NodeId = tree.create_input(
         inp,
         Style::default()
-            .width(Length::Px(120.0))
-            .height(Length::Px(32.0)),
+            .width(Length::Number(120.0))
+            .height(Length::Number(32.0)),
     );
     tree.append_child(root, inp_id);
     let mut layout_eng: LayoutEngine = LayoutEngine::default();
@@ -9332,8 +9336,8 @@ fn mixed_cjk_latin_symbols_hardware_and_software_renderers_zero_glyph_overlap_an
         let root: NodeId = tree.get_root();
         let row_style: Style = Style::default()
             .row()
-            .width(Length::Px(940.0))
-            .height(Length::Px(64.0))
+            .width(Length::Number(940.0))
+            .height(Length::Number(64.0))
             .background(COLOR_WHITE);
         let row_id: NodeId = tree.create_view(row_style);
         tree.append_child(root, row_id);
@@ -9505,14 +9509,14 @@ fn paint_pass_and_renderers_clip_text_overflow_clip_without_sibling_bleed() {
         let root: NodeId = tree.get_root();
         let row_style: Style = Style::default()
             .row()
-            .width(Length::Px(300.0))
-            .height(Length::Px(40.0))
+            .width(Length::Number(300.0))
+            .height(Length::Number(40.0))
             .background(COLOR_WHITE);
         let row_id: NodeId = tree.create_view(row_style);
         tree.append_child(root, row_id);
         let mut left_style: Style = Style::default()
-            .width(Length::Px(48.0))
-            .height(Length::Px(32.0));
+            .width(Length::Number(48.0))
+            .height(Length::Number(32.0));
         let _: &mut TextStyle = left_style
             .get_mut_text()
             .set_font_size(16.0)
@@ -9524,8 +9528,8 @@ fn paint_pass_and_renderers_clip_text_overflow_clip_without_sibling_bleed() {
         );
         let right_box: NodeId = tree.create_view(
             Style::default()
-                .width(Length::Px(200.0))
-                .height(Length::Px(32.0))
+                .width(Length::Number(200.0))
+                .height(Length::Number(32.0))
                 .background(COLOR_WHITE),
         );
         tree.append_child(row_id, left_id);

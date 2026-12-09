@@ -10,7 +10,7 @@ pub struct EuvPageContainer {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides controlling `max_width`, `padding`, `gap`, and container appearance (defaults to `max_width: Length::Px(1120.0)`).
+    /// Optional style overrides controlling `max_width`, `padding`, `gap`, and container appearance (defaults to `max_width: Length::Number(1120.0)`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
@@ -69,7 +69,7 @@ pub struct EuvScrollArea {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides controlling viewport `height` and scroll container appearance (defaults to `height: Length::Px(240.0)`).
+    /// Optional style overrides controlling viewport `height` and scroll container appearance (defaults to `height: Length::Number(240.0)`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,

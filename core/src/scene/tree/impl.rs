@@ -133,6 +133,9 @@ impl Default for SceneTree {
             extra_logical_damage: Vec::new(),
             text_selection: None,
             text_selection_spans: Vec::new(),
+            touch_selection_active: false,
+            touch_selection_dragging: false,
+            touch_selection_input_node: None,
             backdrop_blur_nodes: Vec::new(),
             layout_invalidations: 1,
             last_collect_composite_only: false,
@@ -2055,13 +2058,13 @@ impl SceneTree {
     fn has_definite_text_box(layout: &LayoutStyle) -> bool {
         matches!(
             layout.get_width(),
-            Length::Px(_)
+            Length::Number(_)
                 | Length::Percent(_)
                 | Length::ViewportWidth(_)
                 | Length::ViewportHeight(_)
         ) && matches!(
             layout.get_height(),
-            Length::Px(_)
+            Length::Number(_)
                 | Length::Percent(_)
                 | Length::ViewportWidth(_)
                 | Length::ViewportHeight(_)
@@ -3327,13 +3330,13 @@ impl SceneTree {
             let mut walk: Option<NodeId> = Some(hovered_id);
             while let Some(cur) = walk {
                 let mut dirty_paint: bool = false;
-                let mut leave_handler: Option<UiEventHandler> = None;
+                let mut leave_handler: Option<EventHandler> = None;
                 let next_parent: Option<NodeId> = if let Some(node) = self.get_node_mut(cur) {
                     if node.get_interaction().get_hovered() {
                         node.get_mut_interaction().set_hovered(false);
                         dirty_paint = node.hover_paint().is_some()
                             || node.style_ref().layout_ref().get_overflow() == Overflow::Scroll;
-                        leave_handler = node.get_handlers().handler_for(&UiEventKind::PointerLeave);
+                        leave_handler = node.get_handlers().handler_for(&EventKind::PointerLeave);
                         cleared_leave_nodes.push(cur);
                     }
                     node.parent_id()
@@ -3346,7 +3349,7 @@ impl SceneTree {
                         ..
                     } = self;
                     pending_interaction_events
-                        .push((handler, UiEvent::new(cur, UiEventKind::PointerLeave)));
+                        .push((handler, Event::new(cur, EventKind::PointerLeave)));
                 }
                 if dirty_paint {
                     self.mark_dirty(cur, DIRTY_PAINT);
@@ -3362,21 +3365,16 @@ impl SceneTree {
             && self.is_in_subtree(pressed_id, root)
         {
             self.get_mut_focus().set_pressed(None);
-            let mut cancel_event: Option<(UiEventHandler, UiEvent)> = None;
+            let mut cancel_event: Option<(EventHandler, Event)> = None;
             if let Some(node) = self.get_node_mut(pressed_id) {
                 node.get_mut_interaction().set_pressed(false);
-                if let Some(handler) = node.get_handlers().handler_for(&UiEventKind::PointerCancel)
-                {
-                    cancel_event = Some((
-                        handler,
-                        UiEvent::new(pressed_id, UiEventKind::PointerCancel),
-                    ));
-                } else if !cleared_leave_nodes.contains(&pressed_id)
-                    && let Some(handler) =
-                        node.get_handlers().handler_for(&UiEventKind::PointerLeave)
-                {
+                if let Some(handler) = node.get_handlers().handler_for(&EventKind::PointerCancel) {
                     cancel_event =
-                        Some((handler, UiEvent::new(pressed_id, UiEventKind::PointerLeave)));
+                        Some((handler, Event::new(pressed_id, EventKind::PointerCancel)));
+                } else if !cleared_leave_nodes.contains(&pressed_id)
+                    && let Some(handler) = node.get_handlers().handler_for(&EventKind::PointerLeave)
+                {
+                    cancel_event = Some((handler, Event::new(pressed_id, EventKind::PointerLeave)));
                 }
             }
             if let Some(ev) = cancel_event {
@@ -3393,11 +3391,11 @@ impl SceneTree {
             && self.is_in_subtree(focused_id, root)
         {
             self.get_mut_focus().set_focused(None);
-            let mut blur_event: Option<(UiEventHandler, UiEvent)> = None;
+            let mut blur_event: Option<(EventHandler, Event)> = None;
             if let Some(node) = self.get_node_mut(focused_id) {
                 node.get_mut_interaction().set_focused(false);
-                if let Some(handler) = node.get_handlers().handler_for(&UiEventKind::Blur) {
-                    blur_event = Some((handler, UiEvent::new(focused_id, UiEventKind::Blur)));
+                if let Some(handler) = node.get_handlers().handler_for(&EventKind::Blur) {
+                    blur_event = Some((handler, Event::new(focused_id, EventKind::Blur)));
                 }
             }
             if let Some(ev) = blur_event {
@@ -3419,8 +3417,8 @@ impl SceneTree {
     ///
     /// # Returns
     ///
-    /// - `Vec<(UiEventHandler, UiEvent)>` - Ordered callbacks ready to invoke outside any tree borrow.
-    pub(crate) fn take_pending_interaction_events(&mut self) -> Vec<(UiEventHandler, UiEvent)> {
+    /// - `Vec<(EventHandler, Event)>` - Ordered callbacks ready to invoke outside any tree borrow.
+    pub(crate) fn take_pending_interaction_events(&mut self) -> Vec<(EventHandler, Event)> {
         let Self {
             pending_interaction_events,
             ..
@@ -4733,21 +4731,21 @@ impl SceneTree {
     ///
     /// # Returns
     ///
-    /// - `Vec<(UiEventHandler, UiEvent)>` - Callbacks to invoke outside the tree borrow.
-    pub fn update_focus(&mut self, target: Option<NodeId>) -> Vec<(UiEventHandler, UiEvent)> {
+    /// - `Vec<(EventHandler, Event)>` - Callbacks to invoke outside the tree borrow.
+    pub fn update_focus(&mut self, target: Option<NodeId>) -> Vec<(EventHandler, Event)> {
         let prev: Option<NodeId> = self.get_focus().focused_node();
         if prev == target {
             return Vec::new();
         }
-        let mut callbacks: Vec<(UiEventHandler, UiEvent)> = Vec::new();
+        let mut callbacks: Vec<(EventHandler, Event)> = Vec::new();
         if let Some(old_id) = prev {
             if let Some(old_node) = self.get_node_mut(old_id) {
                 old_node.get_mut_interaction().set_focused(false);
                 if let NodeKind::Input(input_state) = old_node.get_mut_kind() {
                     let _: &mut InputNodeState = input_state.set_preedit(String::new());
                 }
-                if let Some(handler) = old_node.get_handlers().handler_for(&UiEventKind::Blur) {
-                    callbacks.push((handler, UiEvent::new(old_id, UiEventKind::Blur)));
+                if let Some(handler) = old_node.get_handlers().handler_for(&EventKind::Blur) {
+                    callbacks.push((handler, Event::new(old_id, EventKind::Blur)));
                 }
             }
             self.mark_dirty(old_id, DIRTY_PAINT);
@@ -4756,8 +4754,8 @@ impl SceneTree {
         if let Some(new_id) = target {
             if let Some(new_node) = self.get_node_mut(new_id) {
                 new_node.get_mut_interaction().set_focused(true);
-                if let Some(handler) = new_node.get_handlers().handler_for(&UiEventKind::Focus) {
-                    callbacks.push((handler, UiEvent::new(new_id, UiEventKind::Focus)));
+                if let Some(handler) = new_node.get_handlers().handler_for(&EventKind::Focus) {
+                    callbacks.push((handler, Event::new(new_id, EventKind::Focus)));
                 }
             }
             self.mark_dirty(new_id, DIRTY_PAINT);
@@ -5177,13 +5175,414 @@ impl SceneTree {
         let Self {
             text_selection,
             text_selection_spans,
+            touch_selection_active,
+            touch_selection_dragging,
+            touch_selection_input_node,
             ..
         } = self;
         *text_selection = selection;
         *text_selection_spans = next_spans;
+        if selection.is_none() && touch_selection_input_node.is_none() {
+            *touch_selection_active = false;
+            *touch_selection_dragging = false;
+        }
         for nid in dirty_ids.into_iter() {
             self.mark_dirty(nid, DIRTY_PAINT);
         }
+    }
+
+    /// Returns the `NodeKind::Input` handle currently targeted by mobile touch selection, if any.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Active touch-selected input node handle.
+    #[must_use]
+    pub fn touch_selection_input_node(&self) -> Option<NodeId> {
+        let Self {
+            touch_selection_input_node,
+            ..
+        } = self;
+        *touch_selection_input_node
+    }
+
+    /// Assigns the `NodeKind::Input` handle targeted by mobile touch selection.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<NodeId>` - Input node handle (`None` for `NodeKind::Text` or inactive touch selection).
+    pub fn set_touch_selection_input_node(&mut self, node_id: Option<NodeId>) {
+        let Self {
+            touch_selection_input_node,
+            ..
+        } = self;
+        *touch_selection_input_node = node_id;
+    }
+
+    /// Returns `true` when mobile touch-selection handles and floating action toolbar mode are active.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether mobile touch selection overlay mode is active.
+    #[must_use]
+    pub fn is_touch_selection_active(&self) -> bool {
+        self.get_touch_selection_active()
+    }
+
+    /// Dismisses mobile touch-selection handles, floating toolbar, and any active text or input selection.
+    pub fn dismiss_touch_selection(&mut self) {
+        let input_node: Option<NodeId> = self.touch_selection_input_node();
+        let was_active: bool = self.get_touch_selection_active();
+        let _: &mut Self = self.set_touch_selection_active(false);
+        let _: &mut Self = self.set_touch_selection_dragging(false);
+        self.set_touch_selection_input_node(None);
+        if let Some(input_id) = input_node {
+            let cleared: bool = self
+                .get_node_mut(input_id)
+                .and_then(|node: &mut SceneNode| match node.get_mut_kind() {
+                    NodeKind::Input(state) => Some(state.clear_selection()),
+                    _ => None,
+                })
+                .unwrap_or(false);
+            if cleared || was_active {
+                self.mark_dirty(input_id, DIRTY_PAINT | DIRTY_TEXT);
+            }
+        }
+        self.clear_text_selection();
+        if was_active {
+            let next_paint_rev: u64 = self.get_paint_only_revision().wrapping_add(1);
+            let _: &mut Self = self.set_paint_only_revision(next_paint_rev);
+            let _: &mut Self = self.set_full_damage_pending(true);
+        }
+    }
+
+    /// Returns normalized document-order `(start_node, start_char, end_node, end_char)` endpoints for the active `NodeKind::Text` selection.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(NodeId, usize, NodeId, usize)>` - Ordered leading and trailing selection endpoints.
+    #[must_use]
+    pub(crate) fn ordered_text_selection_endpoints(
+        &self,
+    ) -> Option<(NodeId, usize, NodeId, usize)> {
+        let sel: SelectionState = self.text_selection()?;
+        if sel.is_empty() {
+            return None;
+        }
+        if sel.is_single_node() {
+            let (s, e): (usize, usize) = sel.ordered_range();
+            let nid: NodeId = sel.get_anchor_node();
+            return Some((nid, s, nid, e));
+        }
+        let anchor_id: NodeId = sel.get_anchor_node();
+        let focus_id: NodeId = sel.get_focus_node();
+        let nodes: Vec<NodeId> = self.selectable_scope_text_nodes(anchor_id);
+        let a_pos: usize = nodes.iter().position(|id: &NodeId| *id == anchor_id)?;
+        let f_pos: usize = nodes.iter().position(|id: &NodeId| *id == focus_id)?;
+        if a_pos <= f_pos {
+            Some((
+                anchor_id,
+                sel.get_anchor_char(),
+                focus_id,
+                sel.get_focus_char(),
+            ))
+        } else {
+            Some((
+                focus_id,
+                sel.get_focus_char(),
+                anchor_id,
+                sel.get_anchor_char(),
+            ))
+        }
+    }
+
+    /// Compares two `(NodeId, usize)` text positions in document order within `scope_anchor`'s selectable scope (`-1`, `0`, or `1`).
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Scope anchor node handle.
+    /// - `(NodeId, usize)` - First `(node_id, char_index)` position.
+    /// - `(NodeId, usize)` - Second `(node_id, char_index)` position.
+    ///
+    /// # Returns
+    ///
+    /// - `i8` - `-1` if `lhs < rhs`, `0` if equal, `1` if `lhs > rhs`.
+    #[must_use]
+    pub(crate) fn compare_text_positions(
+        &self,
+        scope_anchor: NodeId,
+        lhs: (NodeId, usize),
+        rhs: (NodeId, usize),
+    ) -> i8 {
+        if lhs.0 == rhs.0 {
+            if lhs.1 < rhs.1 {
+                return -1;
+            }
+            if lhs.1 > rhs.1 {
+                return 1;
+            }
+            return 0;
+        }
+        let nodes: Vec<NodeId> = self.selectable_scope_text_nodes(scope_anchor);
+        let lhs_pos: Option<usize> = nodes.iter().position(|id: &NodeId| *id == lhs.0);
+        let rhs_pos: Option<usize> = nodes.iter().position(|id: &NodeId| *id == rhs.0);
+        match (lhs_pos, rhs_pos) {
+            (Some(a), Some(b)) if a < b => -1,
+            (Some(a), Some(b)) if a > b => 1,
+            _ => 0,
+        }
+    }
+
+    /// Computes screen-space content rect, laid-out text run rect, typography style, and display text for a `NodeKind::Input`.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target `NodeKind::Input` node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Rect, Rect, TextStyle, String)>` - `(screen_content, run_rect, text_style, rendered_text)` when valid.
+    #[must_use]
+    pub(crate) fn input_node_text_layout_rect(
+        &self,
+        node_id: NodeId,
+    ) -> Option<(Rect, Rect, TextStyle, String)> {
+        let node: &SceneNode = self.get_node(node_id)?;
+        let NodeKind::Input(input_state) = node.get_kind() else {
+            return None;
+        };
+        if input_state.get_value().is_empty() {
+            return None;
+        }
+        let screen_content: Rect = self.text_node_screen_content_rect(node_id)?;
+        let mut text_style: TextStyle = node.get_style().get_text();
+        let line_h: f32 = (text_style.get_font_size() * text_style.get_line_height()).max(1.0);
+        let rendered_text: String = if input_state.get_password() {
+            "*".repeat(input_state.get_value().chars().count())
+        } else {
+            input_state.get_value().to_string()
+        };
+        let clearance: f32 = if screen_content.get_width() > INPUT_LEADING_CARET_CLEARANCE_PX * 2.0
+        {
+            INPUT_LEADING_CARET_CLEARANCE_PX
+        } else {
+            0.0
+        };
+        let text_origin_x: f32 = screen_content.get_x() + clearance;
+        let text_avail_w: f32 = (screen_content.get_width() - clearance).max(0.0);
+        let is_focused: bool = self.get_focus().focused_node() == Some(node_id);
+        let single_line_pan_offset: f32 =
+            if !input_state.get_multiline() && is_focused && text_avail_w > 8.0 {
+                let caret_prefix: &str =
+                    input_state.caret_prefix_for_display(rendered_text.as_str());
+                let caret_width: f32 = DeterministicTextMeasurer
+                    .measure_size(caret_prefix, text_style, None)
+                    .get_width();
+                let visible_limit: f32 = (text_avail_w - 6.0).max(1.0);
+                if caret_width > visible_limit {
+                    caret_width - visible_limit
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+        let run_rect: Rect = if input_state.get_multiline() {
+            Rect::new(
+                text_origin_x,
+                screen_content.get_y(),
+                text_avail_w,
+                screen_content.get_height(),
+            )
+        } else {
+            text_style.set_overflow(TextOverflow::Clip);
+            let v_off: f32 = ((screen_content.get_height() - line_h) * 0.5).max(0.0);
+            Rect::new(
+                text_origin_x - single_line_pan_offset,
+                screen_content.get_y() + v_off,
+                text_avail_w,
+                line_h,
+            )
+        };
+        Some((screen_content, run_rect, text_style, rendered_text))
+    }
+
+    /// Computes logical screen-space start/end handle and floating toolbar geometry for an active mobile touch selection.
+    ///
+    /// # Arguments
+    ///
+    /// - `Size` - Active logical viewport size.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<TouchSelectionOverlayGeometry>` - Resolved overlay geometry when touch selection mode is active with a non-empty span.
+    #[must_use]
+    pub fn compute_touch_selection_overlay(
+        &self,
+        viewport: Size,
+    ) -> Option<TouchSelectionOverlayGeometry> {
+        if !self.get_touch_selection_active() {
+            return None;
+        }
+        let toolbar_visible: bool = !self.get_touch_selection_dragging();
+        if let Some(input_id) = self.touch_selection_input_node() {
+            let node: &SceneNode = self.get_node(input_id)?;
+            let NodeKind::Input(input_state) = node.get_kind() else {
+                return None;
+            };
+            let sel_range: (usize, usize) = input_state.selection_char_range()?;
+            let (screen_content, run_rect, text_style, rendered_text): (
+                Rect,
+                Rect,
+                TextStyle,
+                String,
+            ) = self.input_node_text_layout_rect(input_id)?;
+            let rects: Vec<Rect> = compute_text_selection_rects(
+                rendered_text.as_str(),
+                text_style,
+                run_rect,
+                sel_range,
+            );
+            let first_raw: Rect = *rects.first()?;
+            let last_raw: Rect = *rects.last()?;
+            let min_x: f32 = screen_content.get_x();
+            let max_x: f32 = screen_content.right().max(min_x);
+            let clamped_first_x: f32 = first_raw.get_x().clamp(min_x, max_x);
+            let clamped_first_r: f32 = first_raw.right().clamp(clamped_first_x, max_x);
+            let clamped_last_x: f32 = last_raw.get_x().clamp(min_x, max_x);
+            let clamped_last_r: f32 = last_raw.right().clamp(clamped_last_x, max_x);
+            let first_rect: Rect = Rect::new(
+                clamped_first_x,
+                first_raw.get_y(),
+                (clamped_first_r - clamped_first_x).max(1.0),
+                first_raw.get_height(),
+            );
+            let last_rect: Rect = Rect::new(
+                clamped_last_x,
+                last_raw.get_y(),
+                (clamped_last_r - clamped_last_x).max(1.0),
+                last_raw.get_height(),
+            );
+            let accent: Color =
+                selection_accent_from_highlight(self.effective_selection_color(input_id));
+            return Some(build_touch_selection_overlay_geometry(
+                first_rect,
+                last_rect,
+                accent,
+                viewport,
+                toolbar_visible,
+            ));
+        }
+        let spans: &[(NodeId, usize, usize)] = self.text_selection_spans_ref();
+        if spans.is_empty() {
+            return None;
+        }
+        let mut first_rect: Option<Rect> = None;
+        let mut last_rect: Option<Rect> = None;
+        let mut accent_node: Option<NodeId> = None;
+        for &(nid, s, e) in spans.iter() {
+            if s >= e {
+                continue;
+            }
+            let Some(node) = self.get_node(nid) else {
+                continue;
+            };
+            let NodeKind::Text(content) = node.get_kind() else {
+                continue;
+            };
+            let Some(screen_rect) = self.text_node_screen_content_rect(nid) else {
+                continue;
+            };
+            let tstyle: TextStyle = node.get_style().get_text();
+            let rects: Vec<Rect> =
+                compute_text_selection_rects(content.as_str(), tstyle, screen_rect, (s, e));
+            if let Some(&first_r) = rects.first() {
+                if first_rect.is_none() {
+                    first_rect = Some(first_r);
+                    accent_node = Some(nid);
+                }
+                if let Some(&last_r) = rects.last() {
+                    last_rect = Some(last_r);
+                }
+            }
+        }
+        let f_rect: Rect = first_rect?;
+        let l_rect: Rect = last_rect?;
+        let accent: Color = selection_accent_from_highlight(
+            self.effective_selection_color(accent_node.unwrap_or(self.get_root())),
+        );
+        Some(build_touch_selection_overlay_geometry(
+            f_rect,
+            l_rect,
+            accent,
+            viewport,
+            toolbar_visible,
+        ))
+    }
+
+    /// Returns `true` when `pos` falls inside any currently highlighted selection rectangle (text or input).
+    ///
+    /// # Arguments
+    ///
+    /// - `Point` - Logical pointer coordinates.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `pos` lies over the active selection highlight.
+    #[must_use]
+    pub(crate) fn is_point_inside_active_selection(&self, pos: Point) -> bool {
+        let pad: f32 = 4.0;
+        if let Some(input_id) = self.touch_selection_input_node() {
+            if let Some(node) = self.get_node(input_id)
+                && let NodeKind::Input(input_state) = node.get_kind()
+                && let Some(sel_range) = input_state.selection_char_range()
+                && let Some((_, run_rect, text_style, rendered_text)) =
+                    self.input_node_text_layout_rect(input_id)
+            {
+                let rects: Vec<Rect> = compute_text_selection_rects(
+                    rendered_text.as_str(),
+                    text_style,
+                    run_rect,
+                    sel_range,
+                );
+                for rect in rects.iter() {
+                    if pos.get_x() >= rect.get_x() - pad
+                        && pos.get_x() <= rect.right() + pad
+                        && pos.get_y() >= rect.get_y() - pad
+                        && pos.get_y() <= rect.bottom() + pad
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        for &(nid, s, e) in self.text_selection_spans_ref().iter() {
+            if s >= e {
+                continue;
+            }
+            let Some(node) = self.get_node(nid) else {
+                continue;
+            };
+            let NodeKind::Text(content) = node.get_kind() else {
+                continue;
+            };
+            let Some(screen_rect) = self.text_node_screen_content_rect(nid) else {
+                continue;
+            };
+            let tstyle: TextStyle = node.get_style().get_text();
+            let rects: Vec<Rect> =
+                compute_text_selection_rects(content.as_str(), tstyle, screen_rect, (s, e));
+            for rect in rects.iter() {
+                if pos.get_x() >= rect.get_x() - pad
+                    && pos.get_x() <= rect.right() + pad
+                    && pos.get_y() >= rect.get_y() - pad
+                    && pos.get_y() <= rect.bottom() + pad
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Clears any active text selection and repaints all previously selected nodes.
@@ -5737,8 +6136,8 @@ impl SceneHandle {
     ///
     /// # Returns
     ///
-    /// - `Vec<(UiEventHandler, UiEvent)>` - Ordered callbacks ready to invoke outside any tree borrow.
-    pub(crate) fn take_pending_interaction_events(&self) -> Vec<(UiEventHandler, UiEvent)> {
+    /// - `Vec<(EventHandler, Event)>` - Ordered callbacks ready to invoke outside any tree borrow.
+    pub(crate) fn take_pending_interaction_events(&self) -> Vec<(EventHandler, Event)> {
         self.with_write(SceneTree::take_pending_interaction_events, Vec::new())
     }
 
@@ -6168,6 +6567,38 @@ impl SceneHandle {
     /// - `&Self` - Scene handle reference.
     pub fn clear_text_selection(&self) {
         self.mutate(SceneTree::clear_text_selection);
+    }
+
+    /// Returns `true` when mobile touch-selection handles and floating action toolbar mode are active.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether mobile touch selection mode is active.
+    #[must_use]
+    pub fn is_touch_selection_active(&self) -> bool {
+        self.with_read(SceneTree::is_touch_selection_active, false)
+    }
+
+    /// Computes logical screen-space handle and toolbar geometry for an active mobile touch selection.
+    ///
+    /// # Arguments
+    ///
+    /// - `Size` - Active logical viewport size.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<TouchSelectionOverlayGeometry>` - Resolved overlay geometry when active.
+    #[must_use]
+    pub fn touch_selection_overlay(&self, viewport: Size) -> Option<TouchSelectionOverlayGeometry> {
+        self.with_read(
+            |tree: &SceneTree| tree.compute_touch_selection_overlay(viewport),
+            None,
+        )
+    }
+
+    /// Dismisses mobile touch-selection handles, floating toolbar, and any active text or input selection.
+    pub fn dismiss_touch_selection(&self) {
+        self.mutate(SceneTree::dismiss_touch_selection);
     }
 
     /// Executes `operation` with immutable access to the underlying `SceneTree`.
@@ -7149,9 +7580,9 @@ impl Context {
     /// - `CallbackFn` - Pointer-enter callback closure.
     pub fn on_pointer_enter<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
-        let handler: UiEventHandler = Rc::new(RefCell::new(callback));
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {
@@ -7171,9 +7602,9 @@ impl Context {
     /// - `CallbackFn` - Pointer-leave callback closure.
     pub fn on_pointer_leave<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
-        let handler: UiEventHandler = Rc::new(RefCell::new(callback));
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {
@@ -7190,12 +7621,12 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `CallbackFn` - Focus callback closure receiving `UiEventKind::Focus`.
+    /// - `CallbackFn` - Focus callback closure receiving `EventKind::Focus`.
     pub fn on_focus<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
-        let handler: UiEventHandler = Rc::new(RefCell::new(callback));
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {
@@ -7213,12 +7644,12 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `CallbackFn` - Blur callback closure receiving `UiEventKind::Blur`.
+    /// - `CallbackFn` - Blur callback closure receiving `EventKind::Blur`.
     pub fn on_blur<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
-        let handler: UiEventHandler = Rc::new(RefCell::new(callback));
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {
@@ -7256,9 +7687,9 @@ impl Context {
     /// - `CallbackFn` - Click callback closure.
     pub fn on_click<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
-        let handler: UiEventHandler = Rc::new(RefCell::new(callback));
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {
@@ -7283,9 +7714,9 @@ impl Context {
     /// - `CallbackFn` - Change callback closure.
     pub fn on_change<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
-        let handler: UiEventHandler = Rc::new(RefCell::new(callback));
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {
@@ -7320,12 +7751,12 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target scroll container node.
-    /// - `CallbackFn` - Scroll callback closure receiving `UiEventKind::Scroll(delta)`.
+    /// - `CallbackFn` - Scroll callback closure receiving `EventKind::Scroll(delta)`.
     pub fn on_scroll<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
-        let handler: UiEventHandler = Rc::new(RefCell::new(callback));
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {
@@ -7345,9 +7776,9 @@ impl Context {
     /// - `CallbackFn` - Pointer-down callback closure.
     pub fn on_pointer_down<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
-        let handler: UiEventHandler = Rc::new(RefCell::new(callback));
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {
@@ -7371,9 +7802,9 @@ impl Context {
     /// - `CallbackFn` - Pointer-move callback closure.
     pub fn on_pointer_move<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
-        let handler: UiEventHandler = Rc::new(RefCell::new(callback));
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {
@@ -7393,9 +7824,9 @@ impl Context {
     /// - `CallbackFn` - Pointer-up callback closure.
     pub fn on_pointer_up<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
-        let handler: UiEventHandler = Rc::new(RefCell::new(callback));
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {
@@ -7412,12 +7843,12 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `CallbackFn` - Pointer-cancel callback closure receiving `UiEventKind::PointerCancel`.
+    /// - `CallbackFn` - Pointer-cancel callback closure receiving `EventKind::PointerCancel`.
     pub fn on_pointer_cancel<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
-        let handler: UiEventHandler = Rc::new(RefCell::new(callback));
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {
@@ -7434,13 +7865,13 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `CallbackFn` - Hover callback closure receiving `UiEventKind::PointerEnter` or `PointerLeave`.
+    /// - `CallbackFn` - Hover callback closure receiving `EventKind::PointerEnter` or `PointerLeave`.
     pub fn on_hover<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
-        let handler: UiEventHandler = Rc::new(RefCell::new(callback));
-        let leave_handler: UiEventHandler = handler.clone();
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        let leave_handler: EventHandler = handler.clone();
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {
@@ -7459,12 +7890,12 @@ impl Context {
     ///
     /// - `&Self` - Build context.
     /// - `NodeId` - Target node handle.
-    /// - `CallbackFn` - Key-down callback closure receiving `UiEventKind::KeyDown`.
+    /// - `CallbackFn` - Key-down callback closure receiving `EventKind::KeyDown`.
     pub fn on_key<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
     where
-        CallbackFn: FnMut(&UiEvent) + 'static,
+        CallbackFn: FnMut(&Event) + 'static,
     {
-        let handler: UiEventHandler = Rc::new(RefCell::new(callback));
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 if let Some(node) = tree.get_node_mut(node_id) {

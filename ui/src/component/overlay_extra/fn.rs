@@ -20,30 +20,30 @@ pub(crate) fn mount_floating_portal_backdrop(
     init_open: bool,
 ) -> NodeId {
     let backdrop_style: Style = style! {
-        if init_open { Display::Flex } else { Display::None }
-        Position::Fixed
-        Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        Width::new(Length::Percent(100.0))
-        Height::new(Length::Percent(100.0))
-        Background::new(COLOR_TRANSPARENT)
-        if init_open { PointerEvents::Auto } else { PointerEvents::None }
-        StopScrollPropagation::new(true)
-        ZIndex::new(z_index.saturating_sub(1))
+        Layout::Display(if init_open { Display::Flex } else { Display::None })
+        Layout::Position(Fixed)
+        Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Percent(100.0))
+        Paint::Background(COLOR_TRANSPARENT)
+        Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
+        Interact::StopScroll(true)
+        Layout::ZIndex(z_index.saturating_sub(1))
     };
     let backdrop: NodeId = view! {
         portal {
             style: backdrop_style
         }
     };
-    ctx.on_click(backdrop, move |ui_event: &UiEvent| {
+    ctx.on_click(backdrop, move |ui_event: &Event| {
         if ui_event.get_target() == backdrop && open.get_untracked() {
             let _: bool = open.set_if_changed(false);
         }
     });
-    ctx.on_key(backdrop, move |ui_event: &UiEvent| {
+    ctx.on_key(backdrop, move |ui_event: &Event| {
         if matches!(
             ui_event.get_kind(),
-            UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+            EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
         ) && open.get_untracked()
         {
             let _: bool = open.set_if_changed(false);
@@ -65,10 +65,10 @@ pub(crate) fn attach_floating_portal_close_keys(
     targets: &[NodeId],
 ) {
     for &target_id in targets.iter() {
-        ctx.on_key(target_id, move |ui_event: &UiEvent| {
+        ctx.on_key(target_id, move |ui_event: &Event| {
             if matches!(
                 ui_event.get_kind(),
-                UiEventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+                EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
             ) && open.get_untracked()
             {
                 let _: bool = open.set_if_changed(false);
@@ -177,18 +177,18 @@ pub(crate) fn position_floating_portal(
             .set_right(None)
             .set_bottom(None);
         if anchor.get_match_trigger_width() {
-            let _: &mut LayoutStyle = lay.set_width(Length::Px(clamp_w));
+            let _: &mut LayoutStyle = lay.set_width(Length::Number(clamp_w));
         } else {
             let _: &mut LayoutStyle = lay
                 .set_width(Length::Auto)
-                .set_min_width(Length::Px(trigger_rect.get_width().min(max_allowed_w)))
-                .set_max_width(Length::Px(
+                .set_min_width(Length::Number(trigger_rect.get_width().min(max_allowed_w)))
+                .set_max_width(Length::Number(
                     FLOATING_PORTAL_MAX_AUTO_WIDTH.min(max_allowed_w),
                 ));
         }
         if max_h_cap > 0.0 {
             let eff_max_h: f32 = max_h_cap.min(avail_h).max(FLOATING_PORTAL_MIN_HEIGHT);
-            let _: &mut LayoutStyle = lay.set_max_height(Length::Px(eff_max_h));
+            let _: &mut LayoutStyle = lay.set_max_height(Length::Number(eff_max_h));
         }
     }
     slide_y

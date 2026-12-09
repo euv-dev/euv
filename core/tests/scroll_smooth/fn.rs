@@ -26,13 +26,13 @@ fn mount_scroll_app(
         let sc: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(box_size.0))
-                .height(Length::Px(box_size.1)),
+                .width(Length::Number(box_size.0))
+                .height(Length::Number(box_size.1)),
         );
         let body: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(content_size.0))
-                .height(Length::Px(content_size.1))
+                .width(Length::Number(content_size.0))
+                .height(Length::Number(content_size.1))
                 .flex_shrink(0.0),
         );
         ctx.append(sc, body);
@@ -465,20 +465,20 @@ fn scrollbar_track_click_outside_thumb_glides_smoothly_on_both_axes_and_virtual_
         let sc_v: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
-                .width(Length::Px(500.0))
-                .height(Length::Px(400.0)),
+                .width(Length::Number(500.0))
+                .height(Length::Number(400.0)),
         );
         let placeholder: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(500.0))
-                .height(Length::Px(400.0))
+                .width(Length::Number(500.0))
+                .height(Length::Number(400.0))
                 .flex_shrink(0.0),
         );
         ctx.append(sc_v, placeholder);
         ctx.set_virtual_scroll(sc_v, 600.0, 4000.0);
         let scene_h: SceneHandle = ctx.get_scene().clone();
-        ctx.on_scroll(sc_v, move |ev: &UiEvent| {
-            if let UiEventKind::Scroll(delta) = ev.get_kind() {
+        ctx.on_scroll(sc_v, move |ev: &Event| {
+            if let EventKind::Scroll(delta) = ev.get_kind() {
                 let next_y: f32 = (vscroll_cb.get() + delta.get_y()).clamp(0.0, 3600.0);
                 vscroll_cb.set(next_y);
                 scene_h.set_virtual_scroll(sc_v, next_y, 4000.0);

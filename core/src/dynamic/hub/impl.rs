@@ -214,10 +214,12 @@ impl DynamicStyleSpec {
             style.get_mut_layout().set_width(Length::Percent(100.0));
         }
         if let Some(width_val) = self.width_px() {
-            style.get_mut_layout().set_width(Length::Px(width_val));
+            style.get_mut_layout().set_width(Length::Number(width_val));
         }
         if let Some(height_val) = self.height_px() {
-            style.get_mut_layout().set_height(Length::Px(height_val));
+            style
+                .get_mut_layout()
+                .set_height(Length::Number(height_val));
         }
         if let Some(point_val) = self.padding_px() {
             style.get_mut_layout().set_padding(Edges::all(point_val));
@@ -1995,7 +1997,7 @@ impl Component for DynamicComponentSlot {
                     Style::default()
                         .column()
                         .width(Length::Percent(100.0))
-                        .max_width(Length::Px(1040.0)),
+                        .max_width(Length::Number(1040.0)),
                 );
                 ui_context.append(container, mounted);
                 ui_context.append(scroller, container);

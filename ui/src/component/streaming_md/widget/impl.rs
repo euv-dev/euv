@@ -163,85 +163,85 @@ impl EuvStreamingMarkdown {
         let use_inner_scroll: bool = max_height > 0.0;
         let root_st: Style = if use_inner_scroll {
             style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap::new(SPACE_SM)
+                Size::Width(Length::Percent(100.0))
+                Flex::Direction(Column)
+                Space::Gap(SPACE_SM)
             }
             .with_overrides(*style)
         } else {
             style! {
-                MaxWidth::new(Length::Percent(100.0))
-                FlexDirection::Column
-                AlignItems::Start
-                Gap::new(SPACE_SM)
-                FlexShrink::new(0.0)
+                Size::MaxWidth(Length::Percent(100.0))
+                Flex::Direction(Column)
+                Flex::AlignItems(Start)
+                Space::Gap(SPACE_SM)
+                Flex::Shrink(0.0)
             }
             .with_overrides(*style)
         };
         let mut scroll_st: Style = if use_inner_scroll {
             style! {
-                Width::new(Length::Percent(100.0))
-                FlexDirection::Column
-                Gap::new(SPACE_SM)
-                Overflow::Scroll
+                Size::Width(Length::Percent(100.0))
+                Flex::Direction(Column)
+                Space::Gap(SPACE_SM)
+                Layout::Overflow(Scroll)
             }
         } else {
             style! {
-                MaxWidth::new(Length::Percent(100.0))
-                FlexDirection::Column
-                AlignItems::Start
-                Gap::new(SPACE_SM)
-                Overflow::Visible
-                FlexShrink::new(0.0)
+                Size::MaxWidth(Length::Percent(100.0))
+                Flex::Direction(Column)
+                Flex::AlignItems(Start)
+                Space::Gap(SPACE_SM)
+                Layout::Overflow(Visible)
+                Flex::Shrink(0.0)
             }
         };
         if use_inner_scroll {
             let _: &mut LayoutStyle = scroll_st
                 .get_mut_layout()
-                .set_max_height(Length::Px(max_height));
+                .set_max_height(Length::Number(max_height));
         }
         let host_col_st: Style = if use_inner_scroll {
             style! {
-                Width::new(Length::Percent(100.0))
-                Display::None
-                FlexDirection::Column
-                Gap::new(SPACE_SM)
+                Size::Width(Length::Percent(100.0))
+                Layout::Display(None)
+                Flex::Direction(Column)
+                Space::Gap(SPACE_SM)
             }
         } else {
             style! {
-                MaxWidth::new(Length::Percent(100.0))
-                Display::None
-                FlexDirection::Column
-                AlignItems::Start
-                Gap::new(SPACE_SM)
-                FlexShrink::new(0.0)
+                Size::MaxWidth(Length::Percent(100.0))
+                Layout::Display(None)
+                Flex::Direction(Column)
+                Flex::AlignItems(Start)
+                Space::Gap(SPACE_SM)
+                Flex::Shrink(0.0)
             }
         };
         let anchor_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(1.0))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(1.0))
         };
         let popover_host_st: Style = if use_inner_scroll {
             style! {
-                Width::new(Length::Percent(100.0))
-                Display::None
-                FlexDirection::Column
+                Size::Width(Length::Percent(100.0))
+                Layout::Display(None)
+                Flex::Direction(Column)
             }
         } else {
             style! {
-                MaxWidth::new(Length::Percent(100.0))
-                Display::None
-                FlexDirection::Column
-                AlignItems::Start
-                FlexShrink::new(0.0)
+                Size::MaxWidth(Length::Percent(100.0))
+                Layout::Display(None)
+                Flex::Direction(Column)
+                Flex::AlignItems(Start)
+                Flex::Shrink(0.0)
             }
         };
         let jump_row_st: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Display::None
-            FlexDirection::Row
-            JustifyContent::End
-            Padding::new(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+            Size::Width(Length::Percent(100.0))
+            Layout::Display(None)
+            Flex::Direction(Row)
+            Flex::JustifyContent(End)
+            Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
         };
         let mut scroll_node: NodeId = NodeId::default();
         let mut committed_host: NodeId = NodeId::default();
@@ -253,7 +253,7 @@ impl EuvStreamingMarkdown {
             let handle_jump: SceneHandle = ctx.get_scene().clone();
             let jump_btn: NodeId = EuvButton::new(SMD_BTN_JUMP_LATEST.to_string(), base_tokens)
                 .small()
-                .on_click(move |_: &UiEvent| {
+                .on_click(move |_: &Event| {
                     let _: bool = sticky_bottom.set_if_changed(true);
                     let _: bool = show_jump_pill.set_if_changed(false);
                     handle_jump.with_write(
@@ -322,8 +322,8 @@ impl EuvStreamingMarkdown {
             }
         };
         if use_inner_scroll {
-            ctx.on_scroll(scroll_node, move |ui_event: &UiEvent| {
-                if let UiEventKind::Scroll(delta) = ui_event.get_kind()
+            ctx.on_scroll(scroll_node, move |ui_event: &Event| {
+                if let EventKind::Scroll(delta) = ui_event.get_kind()
                     && delta.get_y() < SMD_SCROLL_UNPIN_THRESHOLD
                 {
                     let _: bool = sticky_bottom.set_if_changed(false);

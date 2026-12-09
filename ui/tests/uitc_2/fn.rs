@@ -191,9 +191,9 @@ fn all_34_themes_fresh_mount_overlay_contrast_radii_and_symmetric_insets() {
                 let mut no_id: NodeId = NodeId::default();
                 let mut lo_id: NodeId = NodeId::default();
                 let column_quaternary_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    Padding::new(Edges::all(SPACE_MD))
-                    Gap::new(SPACE_MD)
+                    Size::Width(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Space::Gap(SPACE_MD)
                 };
                 let root: NodeId = view! {
                     column {
@@ -509,9 +509,9 @@ fn live_theme_switch_and_interaction_have_zero_stale_colors() {
         let mut no_id: NodeId = NodeId::default();
         let mut lo_id: NodeId = NodeId::default();
         let column_tertiary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_MD)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_MD)
         };
         let root: NodeId = view! {
             column {
@@ -788,9 +788,9 @@ fn overlays_symmetric_animated_close_mid_exit_reopen_and_dismissal() {
         let mut no_id: NodeId = NodeId::default();
         let mut lo_id: NodeId = NodeId::default();
         let column_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
         };
         let root: NodeId = view! {
             column {
@@ -985,8 +985,8 @@ fn drawer_and_sheet_drag_to_close_animates_from_live_offset_zero_overshoot() {
         let mut dr_id: NodeId = NodeId::default();
         let mut sh_id: NodeId = NodeId::default();
         let column_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
         };
         let root: NodeId = view! {
             column {
@@ -1130,14 +1130,14 @@ fn text_select_mode_defaults_disabled_on_components_and_code_block_supports_part
             *copied_c.borrow_mut() = text_value.to_string();
         };
         let scroll_style: Style = style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
         };
         let euv_card_style: Style = style! {
-            TextSelectMode::SelectAndCopy
+            Text::SelectMode(SelectAndCopy)
         };
         view! {
             scroll {

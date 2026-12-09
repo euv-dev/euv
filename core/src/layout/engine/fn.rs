@@ -1209,7 +1209,10 @@ pub(crate) fn prepare_flex_item_meta(
     let width_len: Length = child_layout.get_width();
     let height_len: Length = child_layout.get_height();
     let basis_len: Length = child_layout.get_flex_basis();
-    let has_px_main: bool = matches!(if is_row { width_len } else { height_len }, Length::Px(_));
+    let has_px_main: bool = matches!(
+        if is_row { width_len } else { height_len },
+        Length::Number(_)
+    );
     let min_main_len: Length = if is_row {
         child_layout.get_min_width()
     } else {
@@ -1507,7 +1510,7 @@ fn encode_layout_length_sig(len: Length) -> u64 {
     match len {
         Length::Auto => 1,
         Length::FitContent => 2,
-        Length::Px(val) => (3u64 << 32) | (val.to_bits() as u64),
+        Length::Number(val) => (3u64 << 32) | (val.to_bits() as u64),
         Length::Percent(val) => (4u64 << 32) | (val.to_bits() as u64),
         Length::ViewportWidth(val) => (5u64 << 32) | (val.to_bits() as u64),
         Length::ViewportHeight(val) => (6u64 << 32) | (val.to_bits() as u64),

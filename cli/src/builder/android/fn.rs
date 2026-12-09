@@ -406,6 +406,16 @@ pub fn detect_android_toolchain(
     })
 }
 
+/// Serde default returning `true` for `AndroidBuildConfig::retain_data_on_uninstall`.
+///
+/// # Returns
+///
+/// - `bool` - Always `true` so Android builds preserve user preferences across uninstall by default.
+#[must_use]
+pub(crate) fn android_default_retain_data() -> bool {
+    true
+}
+
 /// Renders the complete `AndroidManifest.xml` for an Android phone or Wear OS build.
 ///
 /// # Arguments
@@ -443,6 +453,11 @@ pub fn render_android_manifest_xml(
     } else {
         ""
     };
+    let retention_attrs: &str = if config.get_retain_data_on_uninstall() {
+        ANDROID_RETENTION_ENABLED_ATTRS
+    } else {
+        ANDROID_RETENTION_DISABLED_ATTRS
+    };
     format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
 <manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n\
@@ -467,6 +482,7 @@ pub fn render_android_manifest_xml(
     <application\n\
         android:label=\"{app_label}\"\n\
         android:usesCleartextTraffic=\"true\"\n\
+{retention_attrs}\
         android:icon=\"@mipmap/ic_launcher\"\n\
         android:roundIcon=\"@mipmap/ic_launcher_round\"\n\
         android:theme=\"@style/EuvLaunchTheme\"\n\
@@ -560,7 +576,7 @@ pub fn generate_android_host_project(
     )?;
     let manifest_xml: String = render_android_manifest_xml(config, &version, version_code);
     fs::write(build_dir.join(ANDROID_MANIFEST_FILE), manifest_xml)?;
-    write_android_resources(&res_dir, icon_writer)?;
+    write_android_resources(&res_dir, icon_writer, config.get_retain_data_on_uninstall())?;
     let abis: Vec<String> = resolved_android_abis(config)
         .iter()
         .map(|abi_item: &AndroidAbi| abi_item.as_abi_dir().to_string())
@@ -974,6 +990,7 @@ strip = \"symbols\"\n"
 ///
 /// - `&Path` - Target Android `res/` staging directory.
 /// - `Option<&MobileIconWriter<'_>>` - Optional icon writer callback.
+/// - `bool` - Whether to generate `res/xml/backup_rules.xml` and `res/xml/data_extraction_rules.xml`.
 ///
 /// # Returns
 ///
@@ -981,6 +998,7 @@ strip = \"symbols\"\n"
 fn write_android_resources(
     res_dir: &Path,
     icon_writer: Option<&MobileIconWriter<'_>>,
+    retain_data_on_uninstall: bool,
 ) -> io::Result<()> {
     if res_dir.exists() {
         fs::remove_dir_all(res_dir)?;
@@ -1026,6 +1044,18 @@ fn write_android_resources(
             .join(ANDROID_LAUNCHER_FOREGROUND_FILE);
         write_icon_or_fallback(icon_writer, &fg_path, layer_px)?;
         convert_png_file_to_android_adaptive_foreground(&fg_path, layer_px)?;
+    }
+    if retain_data_on_uninstall {
+        let xml_dir: PathBuf = res_dir.join(DIR_XML);
+        fs::create_dir_all(&xml_dir)?;
+        fs::write(
+            xml_dir.join(FILE_BACKUP_RULES_XML),
+            ANDROID_BACKUP_RULES_XML,
+        )?;
+        fs::write(
+            xml_dir.join(FILE_DATA_EXTRACTION_RULES_XML),
+            ANDROID_DATA_EXTRACTION_RULES_XML,
+        )?;
     }
     Ok(())
 }

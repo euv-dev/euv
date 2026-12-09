@@ -62,20 +62,20 @@ fn reentrant_signal_write_during_scene_read_and_write_updates_scene_and_pixels()
         );
         let swatch: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(80.0))
-                .height(Length::Px(40.0))
+                .width(Length::Number(80.0))
+                .height(Length::Number(40.0))
                 .background(Color::hex(0xFF0000)),
         );
         let label: NodeId = ctx.reactive_text(
             Style::default()
-                .width(Length::Px(120.0))
-                .height(Length::Px(24.0)),
+                .width(Length::Number(120.0))
+                .height(Length::Number(24.0)),
             move || label_sig.get(),
         );
         ctx.bind_style(swatch, move || {
             Style::default()
-                .width(Length::Px(80.0))
-                .height(Length::Px(40.0))
+                .width(Length::Number(80.0))
+                .height(Length::Number(40.0))
                 .background(color_sig.get())
         });
         ctx.append(root, swatch);
@@ -159,8 +159,8 @@ fn retained_static_canvas_mark_dirty_invalidates_paint_fragment_cache_and_update
         let card: NodeId = ctx.view(
             Style::default()
                 .row()
-                .width(Length::Px(180.0))
-                .height(Length::Px(60.0))
+                .width(Length::Number(180.0))
+                .height(Length::Number(60.0))
                 .padding(Edges::all(8.0))
                 .gap(8.0)
                 .overflow(Overflow::Hidden)
@@ -168,8 +168,8 @@ fn retained_static_canvas_mark_dirty_invalidates_paint_fragment_cache_and_update
         );
         let canvas_id: NodeId = ctx.canvas_with_caching(
             Style::default()
-                .width(Length::Px(40.0))
-                .height(Length::Px(40.0)),
+                .width(Length::Number(40.0))
+                .height(Length::Number(40.0)),
             CanvasCaching::RetainedStatic,
             move |bounds: Rect, display_list: &mut DisplayList| {
                 display_list.push(DrawCommand::FillRoundedRect {
@@ -183,8 +183,8 @@ fn retained_static_canvas_mark_dirty_invalidates_paint_fragment_cache_and_update
         let label: NodeId = ctx.text(
             "Static".to_string(),
             Style::default()
-                .width(Length::Px(80.0))
-                .height(Length::Px(24.0)),
+                .width(Length::Number(80.0))
+                .height(Length::Number(24.0)),
         );
         ctx.append(card, canvas_id);
         ctx.append(card, label);
@@ -239,22 +239,22 @@ fn switch_justify_toggle_inside_scrolled_view_and_stashed_scroll_updates_pixels_
             Style::default()
                 .column()
                 .width(Length::Percent(100.0))
-                .height(Length::Px(220.0))
+                .height(Length::Number(220.0))
                 .padding(Edges::all(12.0))
                 .gap(8.0),
         );
         let top_spacer: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(200.0))
-                .height(Length::Px(240.0))
+                .width(Length::Number(200.0))
+                .height(Length::Number(240.0))
                 .flex_shrink(0.0)
                 .background(Color::hex(0xF1F5F9)),
         );
         let track: NodeId = ctx.view(
             Style::default()
                 .row()
-                .width(Length::Px(40.0))
-                .height(Length::Px(22.0))
+                .width(Length::Number(40.0))
+                .height(Length::Number(22.0))
                 .flex_shrink(0.0)
                 .padding(Edges::all(2.0))
                 .align(AlignItems::Center)
@@ -264,15 +264,15 @@ fn switch_justify_toggle_inside_scrolled_view_and_stashed_scroll_updates_pixels_
         );
         let thumb: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(18.0))
-                .height(Length::Px(18.0))
+                .width(Length::Number(18.0))
+                .height(Length::Number(18.0))
                 .radius(999.0)
                 .background(Color::hex(0xFFFFFF)),
         );
         let bottom_spacer: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(200.0))
-                .height(Length::Px(400.0))
+                .width(Length::Number(200.0))
+                .height(Length::Number(400.0))
                 .flex_shrink(0.0)
                 .background(Color::hex(0xE2E8F0)),
         );
@@ -412,27 +412,27 @@ fn hidden_ancestor_with_stale_dirty_bits_still_propagates_layout_and_paint_to_ro
         let wrapper: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(120.0))
-                .height(Length::Px(60.0))
+                .width(Length::Number(120.0))
+                .height(Length::Number(60.0))
                 .display(Display::None),
         );
         let mid: NodeId = ctx.view(
             Style::default()
                 .column()
-                .width(Length::Px(120.0))
-                .height(Length::Px(60.0)),
+                .width(Length::Number(120.0))
+                .height(Length::Number(60.0)),
         );
         let inner: NodeId = ctx.view(
             Style::default()
                 .row()
-                .width(Length::Px(100.0))
-                .height(Length::Px(40.0))
+                .width(Length::Number(100.0))
+                .height(Length::Number(40.0))
                 .justify(JustifyContent::Start),
         );
         let leaf: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(20.0))
-                .height(Length::Px(20.0))
+                .width(Length::Number(20.0))
+                .height(Length::Number(20.0))
                 .background(Color::hex(0xEF4444)),
         );
         ctx.append(inner, leaf);
@@ -509,14 +509,14 @@ fn lingering_dirty_paint_bit_not_in_queue_still_repaints_pixels_when_marked_dirt
         );
         let box_node: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(60.0))
-                .height(Length::Px(40.0))
+                .width(Length::Number(60.0))
+                .height(Length::Number(40.0))
                 .background(Color::hex(0xFF0000)),
         );
         let sibling_node: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(60.0))
-                .height(Length::Px(40.0))
+                .width(Length::Number(60.0))
+                .height(Length::Number(40.0))
                 .background(Color::hex(0x222222)),
         );
         ctx.append(root, box_node);
@@ -623,8 +623,8 @@ fn direct_reentrant_scene_mutate_drains_on_borrow_exit_in_fifo_order() {
         );
         let target: NodeId = ctx.view(
             Style::default()
-                .width(Length::Px(80.0))
-                .height(Length::Px(60.0))
+                .width(Length::Number(80.0))
+                .height(Length::Number(60.0))
                 .background(Color::hex(0x111111)),
         );
         ctx.append(root, target);

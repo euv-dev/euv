@@ -31,8 +31,8 @@ fn euv_badge_short_label_remains_compact_without_ellipsis() {
         let badge_id: NodeId = EuvBadge::new(label.to_string(), EuvTone::Success, tokens).mount();
         badge_writer.set(badge_id);
         let col_style: Style = style! {
-            Width::new(Length::Px(240.0))
-            Padding::new(Edges::all(SPACE_SM))
+            Size::Width(Length::Number(240.0))
+            Space::Padding(Edges::all(SPACE_SM))
         };
         let col_id: NodeId = view! {
             column {
@@ -105,8 +105,8 @@ fn euv_badge_long_label_in_narrow_column_clamps_to_parent_and_renders_ellipsis()
         let badge_id: NodeId = EuvBadge::new(label.to_string(), EuvTone::Primary, tokens).mount();
         badge_writer.set(badge_id);
         let col_style: Style = style! {
-            Width::new(Length::Px(140.0))
-            Padding::new(Edges::all(SPACE_SM))
+            Size::Width(Length::Number(140.0))
+            Space::Padding(Edges::all(SPACE_SM))
         };
         let col_id: NodeId = view! {
             column {
@@ -204,9 +204,9 @@ fn euv_badge_long_label_in_narrow_row_with_sibling_shrinks_and_renders_ellipsis(
     let badge_writer: Rc<Cell<NodeId>> = Rc::clone(&badge_slot);
     let _: NodeId = app.mount(move || {
         let sibling_style: Style = style! {
-            Width::new(Length::Px(96.0))
-            Height::new(Length::Px(24.0))
-            FlexShrink::new(0.0)
+            Size::Width(Length::Number(96.0))
+            Size::Height(Length::Number(24.0))
+            Flex::Shrink(0.0)
         };
         let sibling_id: NodeId = view! {
             view {
@@ -217,10 +217,10 @@ fn euv_badge_long_label_in_narrow_row_with_sibling_shrinks_and_renders_ellipsis(
         let badge_id: NodeId = EuvBadge::new(label.to_string(), EuvTone::Warning, tokens).mount();
         badge_writer.set(badge_id);
         let row_style: Style = style! {
-            Width::new(Length::Px(200.0))
-            Padding::new(Edges::symmetric(0.0, SPACE_SM))
-            Gap::new(SPACE_SM)
-            AlignItems::Center
+            Size::Width(Length::Number(200.0))
+            Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+            Space::Gap(SPACE_SM)
+            Flex::AlignItems(Center)
         };
         let row_id: NodeId = view! {
             row {

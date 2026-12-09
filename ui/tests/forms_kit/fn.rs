@@ -510,7 +510,7 @@ fn all_forms_kit_components_mount_interact_and_switch_light_dark_themes_cleanly(
             .hint("Enter your legal name")
             .error(Some(name_err))
             .child(input_child)
-            .style(style! { Padding::new(Edges::all(SPACE_XS)) })
+            .style(style! { Space::Padding(Edges::all(SPACE_XS)) })
             .mount();
         let date_node: NodeId = view! {
             EuvDateRangePicker {
@@ -621,9 +621,9 @@ fn all_forms_kit_components_mount_interact_and_switch_light_dark_themes_cleanly(
             }
         };
         let container_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
         };
         view! {
             column {
@@ -708,30 +708,30 @@ fn find_node_by_a11y_label(app: &App, label: &str) -> NodeId {
 }
 
 fn trigger_click_on(app: &App, node_id: NodeId) {
-    let kind: UiEventKind = UiEventKind::Click(Point::new(0.0, 0.0));
-    let handler: Option<UiEventHandler> = app.get_scene().with_read(
+    let kind: EventKind = EventKind::Click(Point::new(0.0, 0.0));
+    let handler: Option<EventHandler> = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(node_id)
                 .and_then(|node: &SceneNode| node.get_handlers().handler_for(&kind))
         },
         None,
     );
-    let callback: UiEventHandler = handler.expect("expected click handler on target node");
-    let ev: UiEvent = UiEvent::new(node_id, kind);
+    let callback: EventHandler = handler.expect("expected click handler on target node");
+    let ev: Event = Event::new(node_id, kind);
     callback.borrow_mut()(&ev);
 }
 
 fn trigger_key_on(app: &App, node_id: NodeId, code: KeyCode) {
-    let kind: UiEventKind = UiEventKind::KeyDown(code, Modifiers::default());
-    let handler: Option<UiEventHandler> = app.get_scene().with_read(
+    let kind: EventKind = EventKind::KeyDown(code, Modifiers::default());
+    let handler: Option<EventHandler> = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(node_id)
                 .and_then(|node: &SceneNode| node.get_handlers().handler_for(&kind))
         },
         None,
     );
-    let callback: UiEventHandler = handler.expect("expected key_down handler on target node");
-    let ev: UiEvent = UiEvent::new(node_id, kind);
+    let callback: EventHandler = handler.expect("expected key_down handler on target node");
+    let ev: Event = Event::new(node_id, kind);
     callback.borrow_mut()(&ev);
 }
 
@@ -787,8 +787,8 @@ fn rich_select_cascader_and_date_range_picker_interactive_handlers_work() {
             }
         };
         let wrap_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         };
         view! {
             column {
@@ -866,7 +866,7 @@ fn search_bar_autocomplete_and_mention_input_interactive_handlers_work() {
             .on_submit(move |val: &str| {
                 *submitted_c.borrow_mut() = val.to_string();
             })
-            .on_clear(move |_: &UiEvent| {
+            .on_clear(move |_: &Event| {
                 cleared_c.set(cleared_c.get() + 1);
             })
             .mount();
@@ -894,8 +894,8 @@ fn search_bar_autocomplete_and_mention_input_interactive_handlers_work() {
         })
         .mount();
         let wrap_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         };
         view! {
             column {
@@ -961,8 +961,8 @@ fn range_slider_keyboard_step_and_file_upload_actions_work() {
             })
             .mount();
         let wrap_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         };
         view! {
             column {
@@ -996,16 +996,16 @@ fn range_slider_keyboard_step_and_file_upload_actions_work() {
     assert!(files_sig.get_untracked().is_empty());
 }
 
-fn dispatch_pointer_on(app: &App, node_id: NodeId, kind: UiEventKind) {
-    let handler: Option<UiEventHandler> = app.get_scene().with_read(
+fn dispatch_pointer_on(app: &App, node_id: NodeId, kind: EventKind) {
+    let handler: Option<EventHandler> = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_node(node_id)
                 .and_then(|node: &SceneNode| node.get_handlers().handler_for(&kind))
         },
         None,
     );
-    let callback: UiEventHandler = handler.expect("expected pointer handler on target node");
-    let ev: UiEvent = UiEvent::new(node_id, kind);
+    let callback: EventHandler = handler.expect("expected pointer handler on target node");
+    let ev: Event = Event::new(node_id, kind);
     (callback.borrow_mut())(&ev);
 }
 
@@ -1221,7 +1221,7 @@ fn range_slider_overlap_pointer_and_keyboard_disambiguation_at_min_mid_max() {
         };
         root_c.set(slider_node);
         let wrap_style: Style = style! {
-            Width::new(Length::Px(360.0))
+            Size::Width(Length::Number(360.0))
         };
         view! {
             column {
@@ -1249,17 +1249,17 @@ fn range_slider_overlap_pointer_and_keyboard_disambiguation_at_min_mid_max() {
     dispatch_pointer_on(
         &app,
         slider_track,
-        UiEventKind::PointerDown(Point::new(track_x, mid_y)),
+        EventKind::PointerDown(Point::new(track_x, mid_y)),
     );
     dispatch_pointer_on(
         &app,
         slider_track,
-        UiEventKind::PointerMove(Point::new(track_x + track_w * 0.35, mid_y)),
+        EventKind::PointerMove(Point::new(track_x + track_w * 0.35, mid_y)),
     );
     dispatch_pointer_on(
         &app,
         slider_track,
-        UiEventKind::PointerUp(Point::new(track_x + track_w * 0.35, mid_y)),
+        EventKind::PointerUp(Point::new(track_x + track_w * 0.35, mid_y)),
     );
     let (lo_min, hi_min): (f32, f32) = range_sig.get_untracked();
     assert_eq!(lo_min, 0.0);
@@ -1269,17 +1269,17 @@ fn range_slider_overlap_pointer_and_keyboard_disambiguation_at_min_mid_max() {
     dispatch_pointer_on(
         &app,
         slider_track,
-        UiEventKind::PointerDown(Point::new(track_x + track_w, mid_y)),
+        EventKind::PointerDown(Point::new(track_x + track_w, mid_y)),
     );
     dispatch_pointer_on(
         &app,
         slider_track,
-        UiEventKind::PointerMove(Point::new(track_x + track_w * 0.65, mid_y)),
+        EventKind::PointerMove(Point::new(track_x + track_w * 0.65, mid_y)),
     );
     dispatch_pointer_on(
         &app,
         slider_track,
-        UiEventKind::PointerUp(Point::new(track_x + track_w * 0.65, mid_y)),
+        EventKind::PointerUp(Point::new(track_x + track_w * 0.65, mid_y)),
     );
     let (lo_max, hi_max): (f32, f32) = range_sig.get_untracked();
     assert!((lo_max - 65.0).abs() <= 1.0);
@@ -1290,18 +1290,18 @@ fn range_slider_overlap_pointer_and_keyboard_disambiguation_at_min_mid_max() {
     dispatch_pointer_on(
         &app,
         slider_track,
-        UiEventKind::PointerDown(Point::new(mid_x, mid_y)),
+        EventKind::PointerDown(Point::new(mid_x, mid_y)),
     );
     assert_eq!(range_sig.get_untracked(), (50.0, 50.0));
     dispatch_pointer_on(
         &app,
         slider_track,
-        UiEventKind::PointerMove(Point::new(mid_x + track_w * 0.2, mid_y)),
+        EventKind::PointerMove(Point::new(mid_x + track_w * 0.2, mid_y)),
     );
     dispatch_pointer_on(
         &app,
         slider_track,
-        UiEventKind::PointerUp(Point::new(mid_x + track_w * 0.2, mid_y)),
+        EventKind::PointerUp(Point::new(mid_x + track_w * 0.2, mid_y)),
     );
     let (lo_r, hi_r): (f32, f32) = range_sig.get_untracked();
     assert_eq!(lo_r, 50.0);
@@ -1311,18 +1311,18 @@ fn range_slider_overlap_pointer_and_keyboard_disambiguation_at_min_mid_max() {
     dispatch_pointer_on(
         &app,
         slider_track,
-        UiEventKind::PointerDown(Point::new(mid_x, mid_y)),
+        EventKind::PointerDown(Point::new(mid_x, mid_y)),
     );
     assert_eq!(range_sig.get_untracked(), (50.0, 50.0));
     dispatch_pointer_on(
         &app,
         slider_track,
-        UiEventKind::PointerMove(Point::new(mid_x - track_w * 0.2, mid_y)),
+        EventKind::PointerMove(Point::new(mid_x - track_w * 0.2, mid_y)),
     );
     dispatch_pointer_on(
         &app,
         slider_track,
-        UiEventKind::PointerUp(Point::new(mid_x - track_w * 0.2, mid_y)),
+        EventKind::PointerUp(Point::new(mid_x - track_w * 0.2, mid_y)),
     );
     let (lo_l, hi_l): (f32, f32) = range_sig.get_untracked();
     assert!((lo_l - 30.0).abs() <= 1.0);

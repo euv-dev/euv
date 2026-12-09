@@ -1587,15 +1587,15 @@ impl GameEngineHost {
         let host_move: Self = self.clone();
         let host_up: Self = self.clone();
         let host_cancel: Self = self.clone();
-        ctx.on_pointer_down(node, move |ui_event: &UiEvent| {
-            if let UiEventKind::PointerDown(sample_point) = ui_event.get_kind()
+        ctx.on_pointer_down(node, move |ui_event: &Event| {
+            if let EventKind::PointerDown(sample_point) = ui_event.get_kind()
                 && let Ok(mut guard) = origin_down.try_borrow_mut()
             {
                 *guard = Some(*sample_point);
             }
         });
-        ctx.on_pointer_move(node, move |interaction_event: &UiEvent| {
-            if let UiEventKind::PointerMove(target_point) = interaction_event.get_kind()
+        ctx.on_pointer_move(node, move |interaction_event: &Event| {
+            if let EventKind::PointerMove(target_point) = interaction_event.get_kind()
                 && let Ok(guard) = origin_move.try_borrow()
                 && let Some(orig) = *guard
             {
@@ -1604,13 +1604,13 @@ impl GameEngineHost {
                 host_move.set_virtual_stick(dx, dy);
             }
         });
-        ctx.on_pointer_up(node, move |_: &UiEvent| {
+        ctx.on_pointer_up(node, move |_: &Event| {
             if let Ok(mut guard) = origin_up.try_borrow_mut() {
                 *guard = None;
             }
             host_up.set_virtual_stick(0.0, 0.0);
         });
-        ctx.on_pointer_cancel(node, move |_: &UiEvent| {
+        ctx.on_pointer_cancel(node, move |_: &Event| {
             if let Ok(mut guard) = origin_cancel.try_borrow_mut() {
                 *guard = None;
             }

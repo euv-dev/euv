@@ -3225,7 +3225,7 @@ impl UiAnomalyAuditor {
             || matches!(node.get_kind(), NodeKind::Input(_))
             || node
                 .get_handlers()
-                .handler_for(&UiEventKind::Click(Point::default()))
+                .handler_for(&EventKind::Click(Point::default()))
                 .is_some()
     }
 

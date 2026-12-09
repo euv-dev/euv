@@ -80,13 +80,13 @@ pub fn bench_layout_cache(iterations: usize) -> BenchMetric {
     let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
     let container: NodeId = with_context(ctx, || {
         let column_thirteenth_style: Style = style! {
-            Width::new(Length::Px(800.0))
-            Height::new(Length::Px(600.0))
-            Gap::new(SPACE_XS)
+            Size::Width(Length::Number(800.0))
+            Size::Height(Length::Number(600.0))
+            Space::Gap(SPACE_XS)
         };
         let row_eighth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(24.0))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(24.0))
         };
         view! {
             column {
@@ -216,9 +216,9 @@ pub fn bench_software_full_redraw(iterations: usize) -> BenchMetric {
     };
     let _: NodeId = app.mount(|| {
         let column_twelfth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_LG))
-            Gap::new(SPACE_MD)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_LG))
+            Space::Gap(SPACE_MD)
         };
         view! {
             column {
@@ -724,15 +724,15 @@ pub fn bench_stress_long_list_100k(iterations: usize) -> BenchMetric {
             EuvVirtualList::new(100_000, 36.0, scroll_y, tokens).viewport_height(680.0);
         vlist.mount_with(move |idx: usize| {
             let row_seventh_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Height::new(Length::Px(36.0))
-                Padding::new(Edges::symmetric(SPACE_XS, SPACE_MD))
-                AlignItems::Center
-                Border::new(geometry.get_border_width(), palette.get_border())
+                Size::Width(Length::Percent(100.0))
+                Size::Height(Length::Number(36.0))
+                Space::Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+                Flex::AlignItems(Center)
+                Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
             };
             let text_eleventh_style: Style = style! {
-                FontSize::new(13.0)
-                TextColor::new(palette.get_foreground())
+                Text::Size(13.0)
+                Text::Color(palette.get_foreground())
             };
             view! {
                 row {
@@ -795,24 +795,24 @@ pub fn bench_stress_complex_layout_2000(iterations: usize) -> BenchMetric {
         for section_idx in 0..50usize {
             let mut first_title: NodeId = NodeId::default();
             let grid_fifth_style: Style = style! {
-                GridColumns::new(4)
-                Width::new(Length::Percent(100.0))
-                Gap::new(SPACE_SM)
+                Layout::GridColumns(4)
+                Size::Width(Length::Percent(100.0))
+                Space::Gap(SPACE_SM)
             };
             let column_eleventh_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                Padding::new(Edges::all(SPACE_SM))
-                Gap::new(SPACE_XS)
+                Size::Width(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_SM))
+                Space::Gap(SPACE_XS)
             };
             let row_sixth_style: Style = style! {
-                Width::new(Length::Percent(100.0))
-                JustifyContent::SpaceBetween
+                Size::Width(Length::Percent(100.0))
+                Flex::JustifyContent(SpaceBetween)
             };
             let text_ninth_style: Style = style! {
-                FontSize::new(13.0)
+                Text::Size(13.0)
             };
             let text_tenth_style: Style = style! {
-                FontSize::new(11.0)
+                Text::Size(11.0)
             };
             let grid_node: NodeId = view! {
                 grid {
@@ -847,9 +847,9 @@ pub fn bench_stress_complex_layout_2000(iterations: usize) -> BenchMetric {
             sections.push(grid_node);
         }
         let column_tenth_style: Style = style! {
-            Width::new(Length::Px(1280.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Number(1280.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
         };
         let p_node: NodeId = view! {
             column {
@@ -938,13 +938,13 @@ pub fn bench_stress_bulk_reactive_1000(iterations: usize) -> BenchMetric {
             .map(|sig: Signal<u32>| Memo::new(move || sig.get().wrapping_mul(3).wrapping_add(1)))
             .collect();
         let scroll_fifth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Gap::new(2.0)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Gap(2.0)
         };
         let text_eighth_style: Style = style! {
-            FontSize::new(12.0)
-            TextColor::new(palette.get_foreground())
+            Text::Size(12.0)
+            Text::Color(palette.get_foreground())
         };
         view! {
             scroll {
@@ -1028,7 +1028,7 @@ pub fn bench_stress_wasm_dynamic_hotswap(iterations: usize) -> BenchMetric {
     let hub_slot: DynamicUpdateHub = hub;
     let _: NodeId = app.mount(move || {
         let text_seventh_style: Style = style! {
-            FontSize::new(14.0)
+            Text::Size(14.0)
         };
         view! {
             slot {
@@ -1107,11 +1107,11 @@ pub fn bench_stress_hidpi_4x_1440x3168(iterations: usize) -> BenchMetric {
     let mut scroll_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let scroll_quaternary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_MD)
-            Background::new(tokens.get_palette().get_background())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_MD)
+            Paint::Background(tokens.get_palette().get_background())
         };
         view! {
             scroll {
@@ -1197,14 +1197,14 @@ pub fn bench_stress_scroll_physics_and_hittest(iterations: usize) -> BenchMetric
     };
     let _: NodeId = app.mount(|| {
         let scroll_tertiary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Gap::new(4.0)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Gap(4.0)
         };
         let row_fifth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(32.0))
-            CursorIcon::Pointer
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(32.0))
+            Interact::Cursor(Pointer)
         };
         view! {
             scroll {
@@ -1297,39 +1297,39 @@ pub fn bench_software_rounded_clip_cards(iterations: usize) -> BenchMetric {
     };
     let _: NodeId = app.mount(|| {
         let grid_quaternary_style: Style = style! {
-            GridColumns::new(3)
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_SM))
-            Gap::new(SPACE_SM)
-            Background::new(palette.get_background())
+            Layout::GridColumns(3)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_SM))
+            Space::Gap(SPACE_SM)
+            Paint::Background(palette.get_background())
         };
         let column_ninth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_SM))
-            Gap::new(SPACE_XS)
-            Background::new(palette.get_card())
-            Border::new(geometry.get_border_width(), palette.get_border())
-            Radius::new(16.0)
-            geometry.get_shadow_md()
-            Overflow::Hidden
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_SM))
+            Space::Gap(SPACE_XS)
+            Paint::Background(palette.get_card())
+            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+            Paint::Radius(16.0)
+            Paint::Shadow(geometry.get_shadow_md())
+            Layout::Overflow(Hidden)
         };
         let row_quaternary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            JustifyContent::SpaceBetween
-            AlignItems::Center
+            Size::Width(Length::Percent(100.0))
+            Flex::JustifyContent(SpaceBetween)
+            Flex::AlignItems(Center)
         };
         let text_fifth_style: Style = style! {
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            FontSize::new(13.0)
-            FontWeight::SemiBold
-            TextColor::new(palette.get_card_foreground())
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Text::Size(13.0)
+            Text::Weight(SemiBold)
+            Text::Color(palette.get_card_foreground())
         };
         let text_sixth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(11.0)
-            TextColor::new(palette.get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(11.0)
+            Text::Color(palette.get_muted_foreground())
         };
         view! {
             grid {
@@ -1507,49 +1507,49 @@ pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
             }
         };
         let column_eighth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_SM))
-            Gap::new(SPACE_SM)
-            Background::new(Color::rgb(15, 23, 42))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_SM))
+            Space::Gap(SPACE_SM)
+            Paint::Background(Color::rgb(15, 23, 42))
         };
         let row_tertiary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(104.0))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(104.0))
+            Space::Gap(SPACE_SM)
         };
         let view_tertiary_style: Style = style! {
-            FlexGrow::new(1.0)
-            Height::new(Length::Percent(100.0))
-            LinearGradient::new(
+            Flex::Grow(1.0)
+            Size::Height(Length::Percent(100.0))
+            Paint::Gradient(LinearGradient::new(
                 0.0,
                 Color::rgb(30, 64, 175),
                 Color::rgb(15, 23, 42),
-            )
-            Radius::new(12.0)
+            ))
+            Paint::Radius(12.0)
         };
         let view_quaternary_style: Style = style! {
-            FlexGrow::new(1.0)
-            Height::new(Length::Percent(100.0))
-            LinearGradient::new(
+            Flex::Grow(1.0)
+            Size::Height(Length::Percent(100.0))
+            Paint::Gradient(LinearGradient::new(
                 135.0,
                 Color::rgb(168, 85, 247),
                 Color::rgb(236, 72, 153),
-            )
-            Radius::new(12.0)
+            ))
+            Paint::Radius(12.0)
         };
         let image_style: Style = style! {
-            Width::new(Length::Px(96.0))
-            Height::new(Length::Px(96.0))
+            Size::Width(Length::Number(96.0))
+            Size::Height(Length::Number(96.0))
         };
         let image_secondary_style: Style = style! {
-            Width::new(Length::Px(132.0))
-            Height::new(Length::Px(96.0))
-            Radius::new(14.0)
+            Size::Width(Length::Number(132.0))
+            Size::Height(Length::Number(96.0))
+            Paint::Radius(14.0)
         };
         let canvas_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FlexGrow::new(1.0)
+            Size::Width(Length::Percent(100.0))
+            Flex::Grow(1.0)
         };
         view! {
             column {
@@ -1628,13 +1628,13 @@ pub fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetric {
     let drawer_open: Signal<bool> = Signal::new(false);
     let _: NodeId = app.mount(move || {
         let column_seventh_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         };
         let text_quaternary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(13.0)
-            TextColor::new(palette.get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(13.0)
+            Text::Color(palette.get_muted_foreground())
         };
         let drawer_body: NodeId = view! {
             column {
@@ -1655,16 +1655,16 @@ pub fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetric {
             }
         };
         let column_sixth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_SM))
-            Gap::new(SPACE_SM)
-            Background::new(palette.get_background())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_SM))
+            Space::Gap(SPACE_SM)
+            Paint::Background(palette.get_background())
         };
         let grid_tertiary_style: Style = style! {
-            GridColumns::new(2)
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Layout::GridColumns(2)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         };
         view! {
             column {
@@ -1761,22 +1761,22 @@ pub fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
     let mut accent_node: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let column_fifth_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
-            Background::new(palette.get_background())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
+            Paint::Background(palette.get_background())
         };
         let view_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(12.0))
-            Radius::new(6.0)
-            Background::new(palette.get_primary())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(12.0))
+            Paint::Radius(6.0)
+            Paint::Background(palette.get_primary())
         };
         let grid_secondary_style: Style = style! {
-            GridColumns::new(2)
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Layout::GridColumns(2)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         };
         view! {
             column {
@@ -1924,14 +1924,14 @@ pub fn bench_app_smooth_scroll_fractional(iterations: usize) -> BenchMetric {
     };
     let _: NodeId = app.mount(|| {
         let scroll_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Gap::new(4.0)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Gap(4.0)
         };
         let row_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(32.0))
-            CursorIcon::Pointer
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(32.0))
+            Interact::Cursor(Pointer)
         };
         view! {
             scroll {
@@ -2051,21 +2051,21 @@ pub fn bench_ui_view_macro_mount_500_nodes(iterations: usize) -> BenchMetric {
         let (scope, root_node): (Scope, NodeId) = with_context(ctx.clone(), || {
             Scope::run(|_: Scope| {
                 let shell_style: Style = style! {
-                    FlexDirection::Column
-                    Overflow::Hidden
-                    Width::new(Length::Px(1200.0))
-                    Padding::new(Edges::all(SPACE_MD))
-                    Gap::new(SPACE_SM)
-                    Background::new(palette.get_background())
+                    Flex::Direction(Column)
+                    Layout::Overflow(Hidden)
+                    Size::Width(Length::Number(1200.0))
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Space::Gap(SPACE_SM)
+                    Paint::Background(palette.get_background())
                 };
                 let strip_style: Style = style! {
-                    FlexDirection::Row
-                    AlignItems::Center
-                    Gap::new(SPACE_XS)
-                    Width::new(Length::Percent(100.0))
-                    Border::new(geometry.get_border_width(), palette.get_border())
-                    Radius::new(geometry.get_radius_sm())
-                    Padding::new(Edges::all(SPACE_XS))
+                    Flex::Direction(Row)
+                    Flex::AlignItems(Center)
+                    Space::Gap(SPACE_XS)
+                    Size::Width(Length::Percent(100.0))
+                    Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                    Paint::Radius(geometry.get_radius_sm())
+                    Space::Padding(Edges::all(SPACE_XS))
                 };
                 view! {
                     view {
@@ -2160,8 +2160,8 @@ pub fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
                 let label_text: Box<dyn Fn() -> String> =
                     Box::new(move || format!("{route_label} active={}", counter.get()));
                 let text_tertiary_style: Style = style! {
-                    Width::new(Length::Percent(100.0))
-                    FontSize::new(13.0)
+                    Size::Width(Length::Percent(100.0))
+                    Text::Size(13.0)
                 };
                 view! {
                     EuvCard {
@@ -2204,17 +2204,17 @@ pub fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
         });
         let outlet_node: NodeId = outlet.mount();
         let row_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_SM))
-            Gap::new(SPACE_MD)
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_SM))
+            Space::Gap(SPACE_MD)
         };
         let column_tertiary_style: Style = style! {
-            Width::new(Length::Px(180.0))
+            Size::Width(Length::Number(180.0))
         };
         let column_quaternary_style: Style = style! {
-            FlexGrow::new(1.0)
-            Gap::new(SPACE_SM)
+            Flex::Grow(1.0)
+            Space::Gap(SPACE_SM)
         };
         view! {
             row {
@@ -2305,9 +2305,9 @@ pub fn bench_ui_datatable_filter_select(iterations: usize) -> BenchMetric {
     let selected_sig: Signal<Option<usize>> = Signal::new(None);
     let _: NodeId = app.mount(move || {
         let scroll_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_SM))
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_SM))
         };
         view! {
             scroll {
@@ -2594,45 +2594,45 @@ fn bench_render_pipeline(name: &str, render: RenderConfig, iterations: usize) ->
     let mut accent_node: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let column_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_SM)
-            Overflow::Hidden
-            Background::new(palette.get_background())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_SM)
+            Layout::Overflow(Hidden)
+            Paint::Background(palette.get_background())
         };
         let view_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Height::new(Length::Px(10.0))
-            Radius::new(5.0)
-            Background::new(palette.get_primary())
-            Border::new(geometry.get_border_width(), palette.get_border())
+            Size::Width(Length::Percent(100.0))
+            Size::Height(Length::Number(10.0))
+            Paint::Radius(5.0)
+            Paint::Background(palette.get_primary())
+            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
         };
         let grid_style: Style = style! {
-            GridColumns::new(2)
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Layout::GridColumns(2)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         };
         let column_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_SM))
-            Gap::new(SPACE_XS)
-            Overflow::Hidden
-            Background::new(palette.get_card())
-            Border::new(geometry.get_border_width(), palette.get_border())
-            Radius::new(geometry.get_radius_md())
-            geometry.get_shadow_md()
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_SM))
+            Space::Gap(SPACE_XS)
+            Layout::Overflow(Hidden)
+            Paint::Background(palette.get_card())
+            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+            Paint::Radius(geometry.get_radius_md())
+            Paint::Shadow(geometry.get_shadow_md())
         };
         let text_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(13.0)
-            FontWeight::SemiBold
-            TextColor::new(palette.get_card_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(13.0)
+            Text::Weight(SemiBold)
+            Text::Color(palette.get_card_foreground())
         };
         let text_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(11.0)
-            TextColor::new(palette.get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(11.0)
+            Text::Color(palette.get_muted_foreground())
         };
         view! {
             column {

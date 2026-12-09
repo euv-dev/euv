@@ -98,21 +98,21 @@ fn build_lazy_overlay_body(
     tokens: ThemeTokens,
 ) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
-    let on_close = move |_: &UiEvent| {
+    let on_close = move |_: &Event| {
         let _: bool = open_sig.set_if_changed(false);
     };
     let col_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let body_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(13.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(13.0)
+        Text::Color(palette.get_muted_foreground())
     };
     let action_row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        JustifyContent::End
+        Size::Width(Length::Percent(100.0))
+        Flex::JustifyContent(End)
     };
     view! {
         column {
@@ -231,7 +231,7 @@ pub(crate) fn mount_overlays_anchored_card(state: &ShowcaseState, tokens: ThemeT
     let popover_open: Signal<bool> = state.get_popover_open();
     let dropdown_sel: Signal<Option<usize>> = state.get_dropdown_selected();
     let ctx_sel: Signal<Option<usize>> = Signal::new(None);
-    let on_toggle_popover = move |_: &UiEvent| {
+    let on_toggle_popover = move |_: &Event| {
         let _: bool = popover_open.set(!popover_open.get_untracked());
     };
     let pop_trigger: NodeId = view! {
@@ -244,9 +244,9 @@ pub(crate) fn mount_overlays_anchored_card(state: &ShowcaseState, tokens: ThemeT
         }
     };
     let text_tertiary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.5)
-        TextColor::new(palette.get_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.5)
+        Text::Color(palette.get_foreground())
     };
     let pop_content: NodeId = view! {
         text {
@@ -287,13 +287,13 @@ pub(crate) fn mount_overlays_anchored_card(state: &ShowcaseState, tokens: ThemeT
         )
     };
     let column_quaternary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let text_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Color(palette.get_muted_foreground())
     };
     view! {
         EuvCard {
@@ -363,9 +363,9 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let sonner_msgs: Signal<Vec<(String, String)>> = Signal::new(Vec::new());
     let sonner_seq: Signal<u32> = Signal::new(0);
     let column_tertiary_style: Style = style! {
-        Position::Absolute
-        Width::new(Length::Px(0.0))
-        Height::new(Length::Px(0.0))
+        Layout::Position(Absolute)
+        Size::Width(Length::Number(0.0))
+        Size::Height(Length::Number(0.0))
     };
     let portal_slot: NodeId = view! {
         column {
@@ -452,34 +452,34 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             }
         },
     );
-    let on_open_modal = move |_: &UiEvent| {
+    let on_open_modal = move |_: &Event| {
         ensure_modal();
         let _: bool = modal_open.set_if_changed(true);
     };
-    let on_open_alert = move |_: &UiEvent| {
+    let on_open_alert = move |_: &Event| {
         ensure_alert();
         let _: bool = alert_open.set_if_changed(true);
     };
-    let on_toggle_drawer = move |_: &UiEvent| {
+    let on_toggle_drawer = move |_: &Event| {
         ensure_drawer();
         let _: bool = drawer_open.set(!drawer_open.get_untracked());
     };
-    let on_toggle_sheet = move |_: &UiEvent| {
+    let on_toggle_sheet = move |_: &Event| {
         ensure_sheet();
         let _: bool = sheet_open.set(!sheet_open.get_untracked());
     };
-    let on_open_cmd = move |_: &UiEvent| {
+    let on_open_cmd = move |_: &Event| {
         let _: bool = cmd_open.set_if_changed(true);
     };
-    let on_toggle_toast = move |_: &UiEvent| {
+    let on_toggle_toast = move |_: &Event| {
         ensure_toast();
         let _: bool = toast_visible.set(!toast_visible.get_untracked());
     };
-    let on_toggle_notif = move |_: &UiEvent| {
+    let on_toggle_notif = move |_: &Event| {
         ensure_notif();
         let _: bool = notif_visible.set(!notif_visible.get_untracked());
     };
-    let on_push_sonner = move |_: &UiEvent| {
+    let on_push_sonner = move |_: &Event| {
         let next_n: u32 = sonner_seq.get_untracked().saturating_add(1);
         let _: bool = sonner_seq.set(next_n);
         let entry: (String, String) = (
@@ -501,10 +501,10 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             }
         };
     };
-    let on_clear_sonner = move |_: &UiEvent| {
+    let on_clear_sonner = move |_: &Event| {
         let _: bool = sonner_msgs.set_if_changed(Vec::new());
     };
-    let on_toggle_loading = move |_: &UiEvent| {
+    let on_toggle_loading = move |_: &Event| {
         ensure_loading();
         let _: bool = loading_active.set(!loading_active.get_untracked());
     };
@@ -518,13 +518,13 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         )
     };
     let column_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let text_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FontSize::new(12.0)
-        TextColor::new(palette.get_muted_foreground())
+        Size::Width(Length::Percent(100.0))
+        Text::Size(12.0)
+        Text::Color(palette.get_muted_foreground())
     };
     let portals_card: NodeId = view! {
         EuvCard {
@@ -577,8 +577,8 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let column_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_MD)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_MD)
     };
     let feedback_card: NodeId = view! {
         EuvCard {

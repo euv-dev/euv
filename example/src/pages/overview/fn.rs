@@ -23,20 +23,20 @@ pub(crate) fn mount_overview_route_tile(
     let tile_a11y: String = format!("{title_txt} — {desc_txt}");
     let hovered_sig: Signal<bool> = Signal::new(false);
     let pressed_sig: Signal<bool> = Signal::new(false);
-    let on_tile_enter = move |_: &UiEvent| {
+    let on_tile_enter = move |_: &Event| {
         let _: bool = hovered_sig.set_if_changed(true);
     };
-    let on_tile_leave = move |_: &UiEvent| {
+    let on_tile_leave = move |_: &Event| {
         let _: bool = hovered_sig.set_if_changed(false);
         let _: bool = pressed_sig.set_if_changed(false);
     };
-    let on_tile_down = move |_: &UiEvent| {
+    let on_tile_down = move |_: &Event| {
         let _: bool = pressed_sig.set_if_changed(true);
     };
-    let on_tile_up = move |_: &UiEvent| {
+    let on_tile_up = move |_: &Event| {
         let _: bool = pressed_sig.set_if_changed(false);
     };
-    let on_dir_click = move |_: &UiEvent| {
+    let on_dir_click = move |_: &Event| {
         let _: bool = route_sig.set_if_changed(target.clone());
     };
     let tile_style = move || -> Style {
@@ -53,93 +53,93 @@ pub(crate) fn mount_overview_route_tile(
             live_p.get_background()
         };
         style! {
-            FlexDirection::Row
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::symmetric(SPACE_SM, SPACE_MD))
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            Gap::new(SPACE_SM)
-            Overflow::Hidden
-            Radius::new(live_g.get_radius_md())
-            Background::new(tile_bg)
-            Border::new(live_g.get_border_width(), surface.get_border())
-            CursorIcon::Pointer
+            Flex::Direction(Row)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+            Flex::AlignItems(Center)
+            Flex::JustifyContent(SpaceBetween)
+            Space::Gap(SPACE_SM)
+            Layout::Overflow(Hidden)
+            Paint::Radius(live_g.get_radius_md())
+            Paint::Background(tile_bg)
+            Paint::Border(Border::new(live_g.get_border_width(), surface.get_border()))
+            Interact::Cursor(Pointer)
         }
     };
     let badge_box_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
-            FlexDirection::Row
-            Width::new(Length::Px(OVERVIEW_TAG_BADGE_SIZE))
-            Height::new(Length::Px(OVERVIEW_TAG_BADGE_SIZE))
-            FlexShrink::new(0.0)
-            Radius::new(OVERVIEW_PILL_RADIUS)
-            Background::new(live_p.get_primary())
-            JustifyContent::Center
-            AlignItems::Center
+            Flex::Direction(Row)
+            Size::Width(Length::Number(OVERVIEW_TAG_BADGE_SIZE))
+            Size::Height(Length::Number(OVERVIEW_TAG_BADGE_SIZE))
+            Flex::Shrink(0.0)
+            Paint::Radius(OVERVIEW_PILL_RADIUS)
+            Paint::Background(live_p.get_primary())
+            Flex::JustifyContent(Center)
+            Flex::AlignItems(Center)
         }
     };
     let badge_text_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
-            FontSize::new(11.5)
-            FontFamily::Monospace
-            FontWeight::Bold
-            TextColor::new(live_p.get_primary_foreground())
-            TextAlign::Center
-            TextOverflow::Clip
+            Text::Size(11.5)
+            Text::Family(Monospace)
+            Text::Weight(Bold)
+            Text::Color(live_p.get_primary_foreground())
+            Text::Align(Center)
+            Text::Overflow(Clip)
         }
     };
     let title_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(14.0)
-            FontWeight::SemiBold
-            TextColor::new(live_p.get_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
+            Size::Width(Length::Percent(100.0))
+            Text::Size(14.0)
+            Text::Weight(SemiBold)
+            Text::Color(live_p.get_foreground())
+            Layout::Overflow(Hidden)
+            Text::Overflow(Ellipsis)
         }
     };
     let desc_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            TextColor::new(live_p.get_muted_foreground())
-            Overflow::Hidden
-            TextOverflow::Ellipsis
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Color(live_p.get_muted_foreground())
+            Layout::Overflow(Hidden)
+            Text::Overflow(Ellipsis)
         }
     };
     let arrow_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
-            FlexShrink::new(0.0)
-            FontSize::new(14.0)
-            FontWeight::Bold
-            TextColor::new(live_p.get_muted_foreground())
-            TextOverflow::Clip
+            Flex::Shrink(0.0)
+            Text::Size(14.0)
+            Text::Weight(Bold)
+            Text::Color(live_p.get_muted_foreground())
+            Text::Overflow(Clip)
         }
     };
     let row_tertiary_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        AlignItems::Center
-        Gap::new(SPACE_SM)
-        Overflow::Hidden
+        Flex::Grow(1.0)
+        Flex::Shrink(1.0)
+        Size::MinWidth(Length::Number(0.0))
+        Flex::AlignItems(Center)
+        Space::Gap(SPACE_SM)
+        Layout::Overflow(Hidden)
     };
     let column_quaternary_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        Gap::new(SPACE_XS)
-        Overflow::Hidden
+        Flex::Grow(1.0)
+        Flex::Shrink(1.0)
+        Size::MinWidth(Length::Number(0.0))
+        Space::Gap(SPACE_XS)
+        Layout::Overflow(Hidden)
     };
     let tile_node: NodeId = view! {
         row {
@@ -179,7 +179,7 @@ pub(crate) fn mount_overview_route_tile(
         }
     };
     let mut ctx: Context = current_context();
-    ctx.on_pointer_cancel(tile_node, move |_: &UiEvent| {
+    ctx.on_pointer_cancel(tile_node, move |_: &Event| {
         let _: bool = hovered_sig.set_if_changed(false);
         let _: bool = pressed_sig.set_if_changed(false);
     });
@@ -217,20 +217,20 @@ pub(crate) fn mount_overview_section_block(
     let header_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            FontSize::new(11.5)
-            FontWeight::Bold
-            TextColor::new(live.get_palette().get_muted_foreground())
+            Text::Size(11.5)
+            Text::Weight(Bold)
+            Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     Some({
         let column_tertiary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Space::Gap(SPACE_SM)
         };
         let row_secondary_style: Style = style! {
-            Width::new(Length::Percent(100.0))
-            AlignItems::Center
-            Gap::new(SPACE_SM)
+            Size::Width(Length::Percent(100.0))
+            Flex::AlignItems(Center)
+            Space::Gap(SPACE_SM)
         };
         view! {
             column {
@@ -277,31 +277,31 @@ pub(crate) fn mount_overview_kpi_card(
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         style! {
-            FlexDirection::Column
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_MD))
-            Gap::new(SPACE_XS)
-            Overflow::Hidden
-            Background::new(live_p.get_card())
-            Border::new(live_g.get_border_width(), live_p.get_border())
-            Radius::new(live_g.get_radius_lg())
+            Flex::Direction(Column)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(SPACE_XS)
+            Layout::Overflow(Hidden)
+            Paint::Background(live_p.get_card())
+            Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
+            Paint::Radius(live_g.get_radius_lg())
         }
     };
     let label_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            FontWeight::Medium
-            TextColor::new(live.get_palette().get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Weight(Medium)
+            Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     let cap_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(12.0)
-            TextColor::new(live.get_palette().get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(12.0)
+            Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     view! {
@@ -339,10 +339,10 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let box_size: Size = vp_sig.get();
         let is_compact: bool = box_size.get_width() < 640.0;
         style! {
-            FlexDirection::Row
-            Width::new(Length::Percent(100.0))
-            AlignItems::Start
-            Gap::new(if is_compact { SPACE_SM } else { SPACE_MD })
+            Flex::Direction(Row)
+            Size::Width(Length::Percent(100.0))
+            Flex::AlignItems(Start)
+            Space::Gap(if is_compact { SPACE_SM } else { SPACE_MD })
         }
     };
     let hero_logo_style = move || -> Style {
@@ -353,9 +353,9 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             OVERVIEW_LOGO_SIZE
         };
         style! {
-            Width::new(Length::Px(size))
-            Height::new(Length::Px(size))
-            FlexShrink::new(0.0)
+            Size::Width(Length::Number(size))
+            Size::Height(Length::Number(size))
+            Flex::Shrink(0.0)
         }
     };
     let hero_style = move || -> Style {
@@ -363,41 +363,41 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         style! {
-            FlexDirection::Column
-            Overflow::Hidden
-            Width::new(Length::Percent(100.0))
-            Padding::new(Edges::all(SPACE_XL))
-            Gap::new(SPACE_MD)
-            Background::new(live_p.get_card())
-            Border::new(live_g.get_border_width().max(1.0), live_p.get_primary().with_alpha(96))
-            Radius::new(live_g.get_radius_xl())
-            live_g.get_shadow_sm()
+            Flex::Direction(Column)
+            Layout::Overflow(Hidden)
+            Size::Width(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_XL))
+            Space::Gap(SPACE_MD)
+            Paint::Background(live_p.get_card())
+            Paint::Border(Border::new(live_g.get_border_width().max(1.0), live_p.get_primary().with_alpha(96)))
+            Paint::Radius(live_g.get_radius_xl())
+            Paint::Shadow(live_g.get_shadow_sm())
         }
     };
     let headline_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(20.0)
-            FontWeight::Bold
-            TextColor::new(live.get_palette().get_card_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(20.0)
+            Text::Weight(Bold)
+            Text::Color(live.get_palette().get_card_foreground())
         }
     };
     let hero_desc_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(13.5)
-            TextColor::new(live.get_palette().get_muted_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(13.5)
+            Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     let kpi_val_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Width::new(Length::Percent(100.0))
-            FontSize::new(17.0)
-            FontWeight::Bold
-            TextColor::new(live.get_palette().get_card_foreground())
+            Size::Width(Length::Percent(100.0))
+            Text::Size(17.0)
+            Text::Weight(Bold)
+            Text::Color(live.get_palette().get_card_foreground())
         }
     };
     let theme_kpi_text = move || -> String {
@@ -477,9 +477,9 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             let body_style = move || -> Style {
                 let live: ThemeTokens = use_live_tokens(tokens);
                 style! {
-                    Width::new(Length::Percent(100.0))
-                    FontSize::new(13.0)
-                    TextColor::new(live.get_palette().get_muted_foreground())
+                    Size::Width(Length::Percent(100.0))
+                    Text::Size(13.0)
+                    Text::Color(live.get_palette().get_muted_foreground())
                 }
             };
             view! {
@@ -495,35 +495,35 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         })
         .collect();
     let highlight_grid: NodeId = mount_responsive_grid(highlight_cards, 3);
-    let on_open_charts = move |_: &UiEvent| {
+    let on_open_charts = move |_: &Event| {
         let _: bool = route_sig.set_if_changed(ROUTE_CHARTS.to_string());
     };
-    let on_open_markdown = move |_: &UiEvent| {
+    let on_open_markdown = move |_: &Event| {
         let _: bool = route_sig.set_if_changed(ROUTE_MARKDOWN.to_string());
     };
-    let on_open_3d = move |_: &UiEvent| {
+    let on_open_3d = move |_: &Event| {
         let _: bool = route_sig.set_if_changed(ROUTE_GAME_3D.to_string());
     };
-    let on_open_water = move |_: &UiEvent| {
+    let on_open_water = move |_: &Event| {
         let _: bool = route_sig.set_if_changed(ROUTE_WATER.to_string());
     };
-    let on_open_stress = move |_: &UiEvent| {
+    let on_open_stress = move |_: &Event| {
         let _: bool = route_sig.set_if_changed(ROUTE_STRESS.to_string());
     };
-    let on_open_themes = move |_: &UiEvent| {
+    let on_open_themes = move |_: &Event| {
         let _: bool = route_sig.set_if_changed(ROUTE_THEMES.to_string());
     };
-    let on_open_github = move |_: &UiEvent| {
+    let on_open_github = move |_: &Event| {
         let _: bool = open_external_url(PROJECT_GITHUB_URL);
     };
-    let on_open_github_link = move |_: &UiEvent| {
+    let on_open_github_link = move |_: &Event| {
         let _: bool = open_external_url(PROJECT_GITHUB_URL);
     };
     let github_hovered: Signal<bool> = Signal::new(false);
-    let on_github_enter = move |_: &UiEvent| {
+    let on_github_enter = move |_: &Event| {
         let _: bool = github_hovered.set_if_changed(true);
     };
-    let on_github_leave = move |_: &UiEvent| {
+    let on_github_leave = move |_: &Event| {
         let _: bool = github_hovered.set_if_changed(false);
     };
     let github_bar_style = move || -> Style {
@@ -534,17 +534,17 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let surf: SurfaceColors =
             live_palette.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, false);
         style! {
-            FlexDirection::Row
-            Width::new(Length::Percent(100.0))
-            AlignItems::Center
-            JustifyContent::SpaceBetween
-            Gap::new(SPACE_SM)
-            Padding::new(Edges::symmetric(SPACE_XS, SPACE_SM))
-            Background::new(surf.get_bg())
-            Border::new(live_geometry.get_border_width(), surf.get_border())
-            Radius::new(live_geometry.get_radius_md())
-            CursorIcon::Pointer
-            Overflow::Hidden
+            Flex::Direction(Row)
+            Size::Width(Length::Percent(100.0))
+            Flex::AlignItems(Center)
+            Flex::JustifyContent(SpaceBetween)
+            Space::Gap(SPACE_SM)
+            Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Paint::Background(surf.get_bg())
+            Paint::Border(Border::new(live_geometry.get_border_width(), surf.get_border()))
+            Paint::Radius(live_geometry.get_radius_md())
+            Interact::Cursor(Pointer)
+            Layout::Overflow(Hidden)
         }
     };
     let github_url_style = move || -> Style {
@@ -553,55 +553,55 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let link_fg: Color = live_palette
             .readable_foreground_with(live_palette.get_primary(), live_palette.get_card());
         style! {
-            FlexGrow::new(1.0)
-            FlexShrink::new(1.0)
-            MinWidth::new(Length::Px(0.0))
-            AlignSelf::Center
-            FontFamily::Monospace
-            FontSize::new(12.5)
-            FontWeight::Medium
-            TextColor::new(link_fg)
-            Overflow::Hidden
-            TextOverflow::Ellipsis
+            Flex::Grow(1.0)
+            Flex::Shrink(1.0)
+            Size::MinWidth(Length::Number(0.0))
+            Flex::AlignSelf(Center)
+            Text::Family(Monospace)
+            Text::Size(12.5)
+            Text::Weight(Medium)
+            Text::Color(link_fg)
+            Layout::Overflow(Hidden)
+            Text::Overflow(Ellipsis)
         }
     };
     let github_arrow_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            FlexShrink::new(0.0)
-            AlignSelf::Center
-            FontSize::new(12.5)
-            FontWeight::SemiBold
-            TextColor::new(live.get_palette().get_muted_foreground())
-            TextOverflow::Clip
+            Flex::Shrink(0.0)
+            Flex::AlignSelf(Center)
+            Text::Size(12.5)
+            Text::Weight(SemiBold)
+            Text::Color(live.get_palette().get_muted_foreground())
+            Text::Overflow(Clip)
         }
     };
     let github_left_style: Style = style! {
-        FlexDirection::Row
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        AlignItems::Center
-        Gap::new(SPACE_SM)
-        Overflow::Hidden
+        Flex::Direction(Row)
+        Flex::Grow(1.0)
+        Flex::Shrink(1.0)
+        Size::MinWidth(Length::Number(0.0))
+        Flex::AlignItems(Center)
+        Space::Gap(SPACE_SM)
+        Layout::Overflow(Hidden)
     };
     let hero_brand_logo: ImageBuffer = euv_brand_logo_image();
     let column_style: Style = style! {
-        FlexGrow::new(1.0)
-        FlexShrink::new(1.0)
-        MinWidth::new(Length::Px(0.0))
-        Gap::new(SPACE_XS)
-        Overflow::Hidden
+        Flex::Grow(1.0)
+        Flex::Shrink(1.0)
+        Size::MinWidth(Length::Number(0.0))
+        Space::Gap(SPACE_XS)
+        Layout::Overflow(Hidden)
     };
     let row_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        FlexWrap::Wrap
-        AlignItems::Center
-        Gap::new(SPACE_XS)
+        Size::Width(Length::Percent(100.0))
+        Flex::Wrap(Wrap)
+        Flex::AlignItems(Center)
+        Space::Gap(SPACE_XS)
     };
     let column_secondary_style: Style = style! {
-        Width::new(Length::Percent(100.0))
-        Gap::new(SPACE_LG)
+        Size::Width(Length::Percent(100.0))
+        Space::Gap(SPACE_LG)
     };
     view! {
         EuvPage {

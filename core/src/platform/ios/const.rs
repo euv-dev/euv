@@ -129,3 +129,60 @@ pub(crate) const UIKIT_SEL_REMOVE_OBJECT_FOR_KEY: &str = "removeObjectForKey:\0"
 
 /// Objective-C selector for `UTF8String`.
 pub(crate) const UIKIT_SEL_UTF8_STRING: &str = "UTF8String\0";
+
+/// Objective-C class name for `NSBundle`.
+pub(crate) const UIKIT_CLS_NS_BUNDLE: &str = "NSBundle\0";
+
+/// Objective-C class name for `NSMutableDictionary`.
+pub(crate) const UIKIT_CLS_NS_MUTABLE_DICTIONARY: &str = "NSMutableDictionary\0";
+
+/// Objective-C class name for `NSData`.
+pub(crate) const UIKIT_CLS_NS_DATA: &str = "NSData\0";
+
+/// Objective-C selector for `mainBundle`.
+pub(crate) const UIKIT_SEL_MAIN_BUNDLE: &str = "mainBundle\0";
+
+/// Objective-C selector for `bundleIdentifier`.
+pub(crate) const UIKIT_SEL_BUNDLE_IDENTIFIER: &str = "bundleIdentifier\0";
+
+/// Objective-C selector for `dictionary`.
+pub(crate) const UIKIT_SEL_DICTIONARY: &str = "dictionary\0";
+
+/// Objective-C selector for `dataWithBytes:length:`.
+pub(crate) const UIKIT_SEL_DATA_WITH_BYTES_LENGTH: &str = "dataWithBytes:length:\0";
+
+/// Objective-C selector for `bytes`.
+pub(crate) const UIKIT_SEL_BYTES: &str = "bytes\0";
+
+/// Objective-C selector for `length`.
+pub(crate) const UIKIT_SEL_LENGTH: &str = "length\0";
+
+/// Objective-C selector for `count`.
+pub(crate) const UIKIT_SEL_COUNT: &str = "count\0";
+
+/// Objective-C selector for `objectAtIndex:`.
+pub(crate) const UIKIT_SEL_OBJECT_AT_INDEX: &str = "objectAtIndex:\0";
+
+/// Objective-C selector for `objectForKey:`.
+pub(crate) const UIKIT_SEL_OBJECT_FOR_KEY: &str = "objectForKey:\0";
+
+/// Objective-C selector for `synchronize`.
+pub(crate) const UIKIT_SEL_SYNCHRONIZE: &str = "synchronize\0";
+
+/// Default fallback bundle identifier prefix for iOS Keychain preference storage.
+pub(crate) const IOS_KEYCHAIN_FALLBACK_BUNDLE: &str = "dev.euv.app";
+
+/// Service suffix appended to the bundle identifier for iOS Keychain preference items.
+pub(crate) const IOS_KEYCHAIN_SERVICE_SUFFIX: &str = ".euv.prefs";
+
+/// Sentinel key stored in `NSUserDefaults` indicating Keychain rehydration already ran for this install.
+pub(crate) const IOS_KEYCHAIN_HYDRATED_KEY: &str = "euv_prefs_rehydrated_v1";
+
+/// Sentinel value written into `NSUserDefaults` once Keychain rehydration completes.
+pub(crate) const IOS_KEYCHAIN_HYDRATED_VALUE: &str = "1";
+
+/// Apple Security framework `errSecSuccess` status code.
+pub(crate) const IOS_ERR_SEC_SUCCESS: i32 = 0;
+
+/// Apple Security framework `errSecItemNotFound` status code.
+pub(crate) const IOS_ERR_SEC_ITEM_NOT_FOUND: i32 = -25_300;
