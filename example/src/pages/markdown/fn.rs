@@ -450,6 +450,12 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             1 => (MD_SAMPLE_TS, EuvCodeLanguage::TypeScript, MD_FILE_TS),
             2 => (MD_SAMPLE_JSON, EuvCodeLanguage::Json, MD_FILE_JSON),
             3 => (MD_SAMPLE_DIFF, EuvCodeLanguage::Diff, MD_FILE_DIFF),
+            4 => (
+                MD_SAMPLE_MARKDOWN,
+                EuvCodeLanguage::Markdown,
+                MD_FILE_MARKDOWN,
+            ),
+            5 => (MD_SAMPLE_HTML, EuvCodeLanguage::Html, MD_FILE_HTML),
             _ => (MD_SAMPLE_RUST, EuvCodeLanguage::Rust, MD_FILE_RUST),
         };
         let lang_name: String = lang.as_str().to_string();
@@ -605,6 +611,8 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     MD_TAB_TS.to_string(),
                     MD_TAB_JSON.to_string(),
                     MD_TAB_DIFF.to_string(),
+                    MD_TAB_MARKDOWN.to_string(),
+                    MD_TAB_HTML.to_string(),
                 ]
                 selected: lang_tab
                 tokens: tokens

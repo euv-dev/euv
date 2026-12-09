@@ -8722,7 +8722,7 @@ fn input_emoji_grapheme_editing_color_render_and_caret_alignment_parity() {
                 } else {
                     atlas_ref.get_or_rasterize_cluster_with(cl, phys_sz, c_style, &sys_p)
                 };
-                expected_w_phys += (glyph_ref.get_advance() as f32).max(1.0);
+                expected_w_phys += glyph_ref.advance_px().max(1.0);
             }
             let expected_x_logical: f32 =
                 ((ct_rect.get_x() * scale).round() + expected_w_phys) / scale;
@@ -9298,4 +9298,350 @@ fn direct_gpu_image_atlas_caps_extreme_tall_sheets_without_oom() {
     assert!(upload.get_width() <= 8_192);
     assert!(upload.get_height() <= 8_192);
     assert!(upload.get_pixels().len() <= 67_108_864);
+}
+
+#[test]
+fn mixed_cjk_latin_symbols_hardware_and_software_renderers_zero_glyph_overlap_and_zero_fit_crush() {
+    let scale: f32 = 2.0;
+    let viewport: Size = Size::new(960.0, 240.0);
+    let phys_w: u32 = 1920;
+    let phys_h: u32 = 480;
+    let segments: [(&str, FontWeight, bool, FontFamily); 4] = [
+        (
+            "中英文(Mix)与符号：—…【测试】",
+            FontWeight::Normal,
+            false,
+            FontFamily::Sans,
+        ),
+        ("Bold粗体→100%!", FontWeight::Bold, false, FontFamily::Sans),
+        (
+            "Italic斜体/v2.0",
+            FontWeight::Normal,
+            true,
+            FontFamily::Sans,
+        ),
+        (
+            "code_fn(中文)🚀℃№™",
+            FontWeight::Normal,
+            false,
+            FontFamily::Monospace,
+        ),
+    ];
+    with_native_text_metrics(true, scale, || {
+        let mut tree: SceneTree = SceneTree::default();
+        let root: NodeId = tree.get_root();
+        let row_style: Style = Style::default()
+            .row()
+            .width(Length::Px(940.0))
+            .height(Length::Px(64.0))
+            .background(COLOR_WHITE);
+        let row_id: NodeId = tree.create_view(row_style);
+        tree.append_child(root, row_id);
+        let mut seg_ids: Vec<NodeId> = Vec::with_capacity(segments.len());
+        for &(seg_text, weight, italic, family) in segments.iter() {
+            let mut st: Style = Style::default();
+            let _: &mut TextStyle = st
+                .get_mut_text()
+                .set_font_size(16.0)
+                .set_weight(weight)
+                .set_italic(italic)
+                .set_family(family)
+                .set_overflow(TextOverflow::Wrap)
+                .set_color(Color::rgb(20, 24, 34));
+            let node_id: NodeId = tree.create_text(seg_text.to_string(), st);
+            tree.append_child(row_id, node_id);
+            seg_ids.push(node_id);
+        }
+        let mut engine: LayoutEngine = LayoutEngine::default();
+        let _: LayoutStats = engine.compute(&mut tree, viewport);
+        let mut dl: DisplayList = DisplayList::default();
+        PaintPass::build(&tree, viewport, scale, COLOR_WHITE, &mut dl);
+        let mut hw_cfg: RenderConfig = RenderConfig::hardware();
+        let _: &mut RenderConfig = hw_cfg.set_direct_gpu_present(true);
+        let mut hw: HardwareRenderer = HardwareRenderer::with_backend_and_font(
+            GraphicsBackend::Metal,
+            phys_w,
+            phys_h,
+            hw_cfg,
+            false,
+            NativeSystemFont::system(),
+        );
+        let _: (usize, usize) = hw
+            .render_with_physical_size(&dl, DamageRegion::full(), Some((phys_w, phys_h)))
+            .unwrap();
+        let hw_glyphs: Vec<(i32, u16)> = hw
+            .active_batches_slice()
+            .iter()
+            .flat_map(|batch: &GpuBatch| batch.get_primitives().iter())
+            .filter(|prim: &&GpuPrimitiveInstance| {
+                matches!(
+                    prim.prim_kind(),
+                    PrimKind::GlyphAlpha8 | PrimKind::ImageTexture
+                )
+            })
+            .map(|prim: &GpuPrimitiveInstance| {
+                let rect_arr: [f32; 4] = prim.get_rect();
+                (rect_arr[0].round() as i32, rect_arr[2].round() as u16)
+            })
+            .collect();
+        let mut sw: SoftwareRenderer = SoftwareRenderer::with_font_provider(
+            phys_w,
+            phys_h,
+            RenderConfig::software(),
+            NativeSystemFont::system(),
+        );
+        let _: (usize, usize) =
+            sw.render_with_physical_size(&dl, DamageRegion::full(), Some((phys_w, phys_h)));
+        let sw_glyphs: Vec<(i32, u16)> = sw
+            .get_positioned_glyphs_scratch()
+            .iter()
+            .map(|glyph: &PositionedGlyph| (glyph.get_x(), glyph.get_width()))
+            .collect();
+        assert!(!hw_glyphs.is_empty());
+        assert_eq!(hw_glyphs, sw_glyphs);
+
+        let mut prev_right_phys: f32 = 0.0;
+        for (idx, &seg_id) in seg_ids.iter().enumerate() {
+            let bounds: Rect = tree
+                .get_node(seg_id)
+                .expect("segment node")
+                .get_layout_box()
+                .get_content_bounds();
+            if idx > 0 {
+                assert!(
+                    bounds.get_x() * scale >= prev_right_phys - 1.0,
+                    "adjacent mixed-script sibling boxes overlapped at index {idx}"
+                );
+            }
+            let seg_left: f32 = bounds.get_x() * scale;
+            let seg_right: f32 = bounds.right() * scale;
+            let seg_run_glyphs: Vec<i32> = hw_glyphs
+                .iter()
+                .filter(|&&(gx, _)| (gx as f32) >= seg_left - 4.0 && (gx as f32) <= seg_right + 4.0)
+                .map(|&(gx, _)| gx)
+                .collect();
+            assert!(!seg_run_glyphs.is_empty());
+            for pair in seg_run_glyphs.windows(2) {
+                assert!(
+                    pair[1] > pair[0],
+                    "intra-line glyphs collided or reversed: {} -> {}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            prev_right_phys = seg_right;
+        }
+
+        let probe_text: &str = "Mix(API)_v2.0_100%";
+        let probe_style: TextStyle = *TextStyle::default()
+            .set_font_size(16.0)
+            .set_overflow(TextOverflow::Clip)
+            .set_color(Color::rgb(20, 24, 34));
+        let mut wide_dl: DisplayList = DisplayList::default();
+        wide_dl.reset(viewport, scale);
+        wide_dl.push(DrawCommand::Clear(COLOR_WHITE));
+        wide_dl.push(DrawCommand::TextRun {
+            rect: Rect::new(10.0, 10.0, 600.0, 32.0),
+            text: probe_text.to_string(),
+            style: probe_style,
+        });
+        let mut tight_dl: DisplayList = DisplayList::default();
+        tight_dl.reset(viewport, scale);
+        tight_dl.push(DrawCommand::Clear(COLOR_WHITE));
+        tight_dl.push(DrawCommand::TextRun {
+            rect: Rect::new(10.0, 10.0, 100.0, 32.0),
+            text: probe_text.to_string(),
+            style: probe_style,
+        });
+        let _: (usize, usize) = hw
+            .render_with_physical_size(&wide_dl, DamageRegion::full(), Some((phys_w, phys_h)))
+            .unwrap();
+        let wide_hw_xs: Vec<i32> = hw
+            .active_batches_slice()
+            .iter()
+            .flat_map(|batch: &GpuBatch| batch.get_primitives().iter())
+            .filter(|prim: &&GpuPrimitiveInstance| prim.prim_kind() == PrimKind::GlyphAlpha8)
+            .map(|prim: &GpuPrimitiveInstance| prim.get_rect()[0].round() as i32)
+            .collect();
+        let _: (usize, usize) = hw
+            .render_with_physical_size(&tight_dl, DamageRegion::full(), Some((phys_w, phys_h)))
+            .unwrap();
+        let tight_hw_xs: Vec<i32> = hw
+            .active_batches_slice()
+            .iter()
+            .flat_map(|batch: &GpuBatch| batch.get_primitives().iter())
+            .filter(|prim: &&GpuPrimitiveInstance| prim.prim_kind() == PrimKind::GlyphAlpha8)
+            .map(|prim: &GpuPrimitiveInstance| prim.get_rect()[0].round() as i32)
+            .collect();
+        assert_eq!(wide_hw_xs, tight_hw_xs);
+
+        let _: (usize, usize) =
+            sw.render_with_physical_size(&wide_dl, DamageRegion::full(), Some((phys_w, phys_h)));
+        let wide_sw_xs: Vec<i32> = sw
+            .get_positioned_glyphs_scratch()
+            .iter()
+            .map(|glyph: &PositionedGlyph| glyph.get_x())
+            .collect();
+        let _: (usize, usize) =
+            sw.render_with_physical_size(&tight_dl, DamageRegion::full(), Some((phys_w, phys_h)));
+        let tight_sw_xs: Vec<i32> = sw
+            .get_positioned_glyphs_scratch()
+            .iter()
+            .map(|glyph: &PositionedGlyph| glyph.get_x())
+            .collect();
+        assert_eq!(wide_sw_xs, tight_sw_xs);
+        assert_eq!(wide_hw_xs, wide_sw_xs);
+    });
+}
+
+#[test]
+fn paint_pass_and_renderers_clip_text_overflow_clip_without_sibling_bleed() {
+    let scale: f32 = 2.0;
+    let viewport: Size = Size::new(320.0, 80.0);
+    let phys_w: u32 = 640;
+    let phys_h: u32 = 160;
+    with_native_text_metrics(true, scale, || {
+        let mut tree: SceneTree = SceneTree::default();
+        let root: NodeId = tree.get_root();
+        let row_style: Style = Style::default()
+            .row()
+            .width(Length::Px(300.0))
+            .height(Length::Px(40.0))
+            .background(COLOR_WHITE);
+        let row_id: NodeId = tree.create_view(row_style);
+        tree.append_child(root, row_id);
+        let mut left_style: Style = Style::default()
+            .width(Length::Px(48.0))
+            .height(Length::Px(32.0));
+        let _: &mut TextStyle = left_style
+            .get_mut_text()
+            .set_font_size(16.0)
+            .set_overflow(TextOverflow::Clip)
+            .set_color(COLOR_BLACK);
+        let left_id: NodeId = tree.create_text(
+            "超长混合文本(Overflow)——测试裁剪→100%".to_string(),
+            left_style,
+        );
+        let right_box: NodeId = tree.create_view(
+            Style::default()
+                .width(Length::Px(200.0))
+                .height(Length::Px(32.0))
+                .background(COLOR_WHITE),
+        );
+        tree.append_child(row_id, left_id);
+        tree.append_child(row_id, right_box);
+        let mut engine: LayoutEngine = LayoutEngine::default();
+        let _: LayoutStats = engine.compute(&mut tree, viewport);
+        let mut dl: DisplayList = DisplayList::default();
+        PaintPass::build(&tree, viewport, scale, COLOR_WHITE, &mut dl);
+        let push_clip_w: Option<f32> = dl.get_commands().iter().find_map(|cmd: &DrawCommand| {
+            if let DrawCommand::PushClip(clip_rect) = cmd {
+                Some(clip_rect.get_width())
+            } else {
+                None
+            }
+        });
+        assert!(push_clip_w.is_some_and(|w_val: f32| w_val <= 49.0));
+
+        let mut hw_cfg: RenderConfig = RenderConfig::hardware();
+        let _: &mut RenderConfig = hw_cfg.set_direct_gpu_present(true);
+        let mut hw: HardwareRenderer = HardwareRenderer::with_backend_and_font(
+            GraphicsBackend::Metal,
+            phys_w,
+            phys_h,
+            hw_cfg,
+            false,
+            NativeSystemFont::system(),
+        );
+        let _: (usize, usize) = hw
+            .render_with_physical_size(&dl, DamageRegion::full(), Some((phys_w, phys_h)))
+            .unwrap();
+        let max_glyph_clip_right: f32 = hw
+            .active_batches_slice()
+            .iter()
+            .flat_map(|batch: &GpuBatch| batch.get_primitives().iter())
+            .filter(|prim: &&GpuPrimitiveInstance| prim.prim_kind() == PrimKind::GlyphAlpha8)
+            .map(|prim: &GpuPrimitiveInstance| prim.get_clip_rect()[2])
+            .fold(0.0_f32, f32::max);
+        assert!(max_glyph_clip_right > 0.0);
+        assert!(max_glyph_clip_right <= 49.0 * scale + 1.0);
+
+        let mut sw: SoftwareRenderer = SoftwareRenderer::with_font_provider(
+            phys_w,
+            phys_h,
+            RenderConfig::software(),
+            NativeSystemFont::system(),
+        );
+        let _: (usize, usize) =
+            sw.render_with_physical_size(&dl, DamageRegion::full(), Some((phys_w, phys_h)));
+        let fb: &Framebuffer = sw.get_framebuffer();
+        for py in 0..phys_h {
+            for px in 104..phys_w {
+                assert_eq!(fb.get_pixel(px, py), Some(COLOR_WHITE));
+            }
+        }
+    });
+}
+
+#[test]
+fn software_and_hardware_renderers_tab_advance_parity_on_mixed_non_ascii_text() {
+    let scale: f32 = 2.0;
+    let viewport: Size = Size::new(640.0, 120.0);
+    let phys_w: u32 = 1280;
+    let phys_h: u32 = 240;
+    let style: TextStyle = *TextStyle::default()
+        .set_font_size(16.0)
+        .set_overflow(TextOverflow::Wrap)
+        .set_color(COLOR_BLACK);
+    with_native_text_metrics(true, scale, || {
+        let mut dl: DisplayList = DisplayList::default();
+        dl.reset(viewport, scale);
+        dl.push(DrawCommand::Clear(COLOR_WHITE));
+        dl.push(DrawCommand::TextRun {
+            rect: Rect::new(12.0, 16.0, 600.0, 32.0),
+            text: "中文\tMix(符号)\t100%".to_string(),
+            style,
+        });
+        let mut hw_cfg: RenderConfig = RenderConfig::hardware();
+        let _: &mut RenderConfig = hw_cfg.set_direct_gpu_present(true);
+        let mut hw: HardwareRenderer = HardwareRenderer::with_backend_and_font(
+            GraphicsBackend::Metal,
+            phys_w,
+            phys_h,
+            hw_cfg,
+            false,
+            NativeSystemFont::system(),
+        );
+        let _: (usize, usize) = hw
+            .render_with_physical_size(&dl, DamageRegion::full(), Some((phys_w, phys_h)))
+            .unwrap();
+        let hw_xs: Vec<i32> = hw
+            .active_batches_slice()
+            .iter()
+            .flat_map(|batch: &GpuBatch| batch.get_primitives().iter())
+            .filter(|prim: &&GpuPrimitiveInstance| prim.prim_kind() == PrimKind::GlyphAlpha8)
+            .map(|prim: &GpuPrimitiveInstance| prim.get_rect()[0].round() as i32)
+            .collect();
+        let mut sw: SoftwareRenderer = SoftwareRenderer::with_font_provider(
+            phys_w,
+            phys_h,
+            RenderConfig::software(),
+            NativeSystemFont::system(),
+        );
+        let _: (usize, usize) =
+            sw.render_with_physical_size(&dl, DamageRegion::full(), Some((phys_w, phys_h)));
+        let sw_xs: Vec<i32> = sw
+            .get_positioned_glyphs_scratch()
+            .iter()
+            .map(|glyph: &PositionedGlyph| glyph.get_x())
+            .collect();
+        assert_eq!(hw_xs.len(), 13);
+        assert_eq!(hw_xs, sw_xs);
+        let tab_phys: f32 = measure_effective_glyph_advance_phys('\t', style, scale);
+        assert!(
+            ((hw_xs[2] - hw_xs[1]) as f32) > tab_phys,
+            "expected tab gap > {tab_phys}px, got {}",
+            hw_xs[2] - hw_xs[1]
+        );
+    });
 }

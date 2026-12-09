@@ -192,10 +192,52 @@ pub(crate) const MD_TAB_RUST: &str = "Rust";
 pub(crate) const MD_TAB_TS: &str = "TypeScript";
 pub(crate) const MD_TAB_JSON: &str = "JSON";
 pub(crate) const MD_TAB_DIFF: &str = "Diff";
+pub(crate) const MD_TAB_MARKDOWN: &str = "Markdown";
+pub(crate) const MD_TAB_HTML: &str = "HTML";
 pub(crate) const MD_FILE_RUST: &str = "src/pages/markdown.rs";
 pub(crate) const MD_FILE_TS: &str = "src/pipeline.ts";
 pub(crate) const MD_FILE_JSON: &str = "eva-theme.json";
 pub(crate) const MD_FILE_DIFF: &str = "refactor.patch";
+pub(crate) const MD_FILE_MARKDOWN: &str = "README.md";
+pub(crate) const MD_FILE_HTML: &str = "preview.html";
+pub(crate) const MD_SAMPLE_MARKDOWN: &str = r##"# Euv Live Markdown Preview
+
+Click **Preview / Code** in the header to toggle live native rendering!
+
+- Supports **中英文混合 (Mixed CJK + English)** 与符号：—…【测试】→ 🚀
+- Inline `EuvCodeBlock`, *italic*, ~~strike~~, and [Euv Docs](https://euv-dev.github.io/euv/)
+
+| Engine | Renderer | Zero WebView |
+| :--- | :---: | ---: |
+| **euv-core** | Metal / Vulkan / WebGL2 | ✅ 100% |
+"##;
+pub(crate) const MD_SAMPLE_HTML: &str = r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>Euv Native HTML5 Preview</title>
+  <style>
+    .hero { padding: 12px; border-radius: 8px; background: #1e293b; color: #f8fafc; }
+    .badge { padding: 4px 8px; border-radius: 6px; background: #2563eb; color: #ffffff; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <div class="hero">
+    <h2>Euv Native HTML5 Preview</h2>
+    <p>Zero-WebView <strong>HTML</strong> rendering with <span class="badge">CSS Styles</span> &amp; 中英文混合支持。</p>
+  </div>
+  <ul>
+    <li>Headings, paragraphs, lists, blockquotes &amp; tables</li>
+    <li>Safe script/style stripping &amp; Light/Dark contrast</li>
+  </ul>
+  <table>
+    <thead><tr><th>Feature</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>HTML5 Parser</td><td>Native Rust</td></tr>
+      <tr><td>Inline CSS</td><td>Supported</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>"##;
 pub(crate) const MD_CODE_MAX_HEIGHT: f32 = 220.0;
 
 pub(crate) const MD_LINK_BENCH_TITLE: &str = "Hyperlink & WebView Test Bench";

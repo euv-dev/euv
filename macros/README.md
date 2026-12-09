@@ -31,7 +31,7 @@ cargo add euv-macros
 ## Usage
 
 ```rust
-use euv::{Length, NodeId, Padding, Edges, Style, Width, style, view};
+use euv::{Edges, Length, NodeId, Padding, Style, Width, style, view};
 
 fn card_view() -> NodeId {
     let card_style: Style = style! {

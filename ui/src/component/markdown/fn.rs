@@ -2567,6 +2567,74 @@ fn make_inline_text_variant(tag: u8, text_value: String) -> EuvMarkdownInline {
 }
 
 /// Splits a styled text span into word and CJK cluster tokens for flex-wrap inline flow.
+/// Returns whether an extended grapheme cluster should break individually inside wrapped inline rows (CJK, wide symbols, or emoji clusters).
+///
+/// # Arguments
+///
+/// - `&str` - Single extended grapheme cluster slice.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the cluster is a CJK/fullwidth/emoji/wide typographic symbol break unit.
+#[must_use]
+fn is_breakable_wide_cluster(cluster: &str) -> bool {
+    if is_emoji_presentation_cluster(cluster) {
+        return true;
+    }
+    let Some(first_ch) = cluster.chars().next() else {
+        return false;
+    };
+    let cp: u32 = first_ch as u32;
+    is_wide_unicode(first_ch)
+        || cp >= 0x2E80
+        || matches!(
+            first_ch,
+            '—' | '–'
+                | '…'
+                | '“'
+                | '”'
+                | '‘'
+                | '’'
+                | '→'
+                | '←'
+                | '↔'
+                | '⇒'
+                | '⇐'
+                | '•'
+                | '·'
+        )
+}
+
+/// Returns whether a single-scalar cluster is closing CJK/typographic punctuation that should remain attached to the preceding cluster.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate trailing grapheme cluster.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the cluster should stay glued to the preceding wide unit.
+#[must_use]
+fn is_closing_inline_punct(cluster: &str) -> bool {
+    matches!(
+        cluster,
+        "，" | "。"
+            | "；"
+            | "："
+            | "！"
+            | "？"
+            | "）"
+            | "】"
+            | "》"
+            | "」"
+            | "』"
+            | "、"
+            | "”"
+            | "’"
+    )
+}
+
+/// Splits a text slice into grapheme-safe word/CJK/emoji segments while preserving spaces and preventing mid-cluster splits.
 ///
 /// # Arguments
 ///
@@ -2588,38 +2656,33 @@ fn push_word_split_inline(text_value: &str, tag: u8, out: &mut Vec<EuvMarkdownIn
     }
     while pos < len {
         let start: usize = pos;
-        let first_ch: char = text_value[pos..].chars().next().unwrap_or(' ');
-        pos += first_ch.len_utf8();
-        if (first_ch as u32) >= 0x2E80 {
+        let first_end: usize = next_grapheme_boundary(text_value, pos)
+            .max(pos + 1)
+            .min(len);
+        let first_cluster: &str = &text_value[pos..first_end];
+        pos = first_end;
+        if is_breakable_wide_cluster(first_cluster) {
             while pos < len {
-                let next_ch: char = text_value[pos..].chars().next().unwrap_or(' ');
-                let is_closing_cjk: bool = matches!(
-                    next_ch,
-                    '，' | '。'
-                        | '；'
-                        | '：'
-                        | '！'
-                        | '？'
-                        | '）'
-                        | '】'
-                        | '》'
-                        | '」'
-                        | '』'
-                        | '、'
-                );
-                if is_closing_cjk || next_ch == ' ' {
-                    pos += next_ch.len_utf8();
+                let next_end: usize = next_grapheme_boundary(text_value, pos)
+                    .max(pos + 1)
+                    .min(len);
+                let next_cluster: &str = &text_value[pos..next_end];
+                if is_closing_inline_punct(next_cluster) || next_cluster == " " {
+                    pos = next_end;
                 } else {
                     break;
                 }
             }
         } else {
             while pos < len {
-                let next_ch: char = text_value[pos..].chars().next().unwrap_or(' ');
-                if next_ch == ' ' || (next_ch as u32) >= 0x2E80 {
+                let next_end: usize = next_grapheme_boundary(text_value, pos)
+                    .max(pos + 1)
+                    .min(len);
+                let next_cluster: &str = &text_value[pos..next_end];
+                if next_cluster == " " || is_breakable_wide_cluster(next_cluster) {
                     break;
                 }
-                pos += next_ch.len_utf8();
+                pos = next_end;
             }
             while pos < len && bytes[pos] == CODE_BYTE_SPACE {
                 pos += 1;

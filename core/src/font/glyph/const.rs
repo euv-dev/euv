@@ -34,7 +34,7 @@ pub(crate) const BOLD_PROPORTIONAL_FACTOR: f32 = 1.08;
 pub(crate) const WIDE_CJK_ADVANCE_RATIO: f32 = 1.00;
 
 /// Horizontal advance ratio relative to font size for pictographic emoji and symbol characters.
-pub(crate) const WIDE_EMOJI_ADVANCE_RATIO: f32 = 1.15;
+pub(crate) const WIDE_EMOJI_ADVANCE_RATIO: f32 = 1.42;
 
 /// Horizontal advance ratio relative to font size for proportional non-ASCII Latin/Greek/symbol glyphs.
 pub(crate) const NON_ASCII_ADVANCE_RATIO: f32 = 0.64;
@@ -42,15 +42,23 @@ pub(crate) const NON_ASCII_ADVANCE_RATIO: f32 = 0.64;
 /// Sentinel squared distance used when initializing the 1D Euclidean distance transform.
 pub(crate) const GLYPH_EDT_INF: f32 = 1.0e12;
 
+/// Fixed-point scale factor (`16 = 2^4`) converting physical pixel advances into Q28.4 subpixel units.
+pub(crate) const GLYPH_ADVANCE_Q4_SCALE: f32 = 16.0;
+
+/// Reciprocal of `GLYPH_ADVANCE_Q4_SCALE` converting Q28.4 fixed-point advances back into physical pixels.
+pub(crate) const GLYPH_ADVANCE_Q4_INV: f32 = 1.0 / 16.0;
+
 /// Proportional width ratio groups for printable ASCII bytes used to populate `ASCII_ADVANCE_LUT`.
-pub(crate) const ASCII_ADVANCE_GROUPS: [(&[u8], f32); 17] = [
+pub(crate) const ASCII_ADVANCE_GROUPS: [(&[u8], f32); 19] = [
     (b"ijl|", 0.26),
-    (b"I ", 0.27),
-    (b"'.,:;!", 0.29),
+    (b" ", 0.27),
+    (b"I", 0.29),
+    (b"'.,:;!", 0.31),
     (b"/\\", 0.30),
     (b"ft", 0.36),
     (b"r()[]{}", 0.38),
-    (b"1*-\"", 0.46),
+    (b"1*-", 0.46),
+    (b"\"", 0.50),
     (b"`?sxJzvky", 0.53),
     (b"acLeF", 0.56),
     (b"gpqbd", 0.60),

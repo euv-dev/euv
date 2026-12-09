@@ -575,3 +575,53 @@ pub(crate) struct WebFontScratch {
     /// Cumulative zero-readback GPU strip batches prepared for WebGL2/WebGPU upload.
     pub(crate) total_gpu_strip_batches: u64,
 }
+
+/// One cached style face slot inside the thread-local native glyph advance cache.
+pub(crate) struct NativeAdvanceFaceSlot {
+    /// Packed `(size_tenths | bold<<16 | monospace<<17 | italic<<18)` signature (`0` when vacant).
+    pub(crate) style_sig: u32,
+    /// Active DPI scale factor bits (`f32::to_bits`) for which `ascii_adv` and `non_ascii` were measured.
+    pub(crate) scale_bits: u32,
+    /// Second-chance Clock-LRU reference bit stamped on every lookup hit.
+    pub(crate) referenced: bool,
+    /// Whether printable ASCII advances (`0x20..=0x7E`) have been populated into `ascii_adv`.
+    pub(crate) ascii_ready: bool,
+    /// Exact logical advances in pixels (without `letter_spacing`) for ASCII bytes `0..128` (`< 0.0` when unmeasured).
+    pub(crate) ascii_adv: [f32; 128],
+    /// Direct-mapped 256-entry cache of `(codepoint, logical_advance_px)` for non-ASCII scalars (`codepoint == 0` when vacant).
+    pub(crate) non_ascii: [(u32, f32); NATIVE_NON_ASCII_CACHE_CAP],
+}
+
+/// One cached multi-codepoint grapheme cluster logical advance entry.
+pub(crate) struct NativeClusterAdvanceEntry {
+    /// Packed `(style_sig, scale_bits)` key matching the owning face slot.
+    pub(crate) face_key: u64,
+    /// Cluster UTF-8 string.
+    pub(crate) cluster: String,
+    /// Exact logical advance in pixels (without `letter_spacing`).
+    pub(crate) logical_adv: f32,
+}
+
+/// Thread-local O(1) cache of exact native OS glyph advances shared by layout, wrapping, and rendering.
+pub(crate) struct NativeAdvanceCache {
+    /// Number of initialized face slots (`0..=NATIVE_ADVANCE_CACHE_SLOTS`).
+    pub(crate) count: usize,
+    /// Clock eviction cursor cycling through `slots`.
+    pub(crate) clock_hand: usize,
+    /// Last hit slot index for O(1) repeat-style fast path.
+    pub(crate) last_slot: usize,
+    /// Fixed table of cached face advance tables.
+    pub(crate) slots: Vec<NativeAdvanceFaceSlot>,
+    /// Bounded ring cache of multi-codepoint cluster advances (ZWJ emoji, flags, combining sequences).
+    pub(crate) clusters: Vec<NativeClusterAdvanceEntry>,
+    /// Ring replacement cursor for `clusters`.
+    pub(crate) cluster_cursor: usize,
+}
+
+/// Unwind-safe RAII guard restoring the previous thread-local text metrics mode and DPI scale on drop.
+pub(crate) struct NativeTextMetricsGuard {
+    /// Previous thread-local mode override (`TEXT_METRICS_MODE_*`).
+    pub(crate) prev_mode: u8,
+    /// Previous thread-local scale bits (`0` when inheriting global scale).
+    pub(crate) prev_scale_bits: u32,
+}

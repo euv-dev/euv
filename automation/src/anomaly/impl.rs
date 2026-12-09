@@ -24,6 +24,7 @@ impl UiAnomalyRule {
             Self::ReactiveRenderCoherency => RULE_CODE_REACTIVE_RENDER_COHERENCY,
             Self::DisplayListZOrder => RULE_CODE_DISPLAY_LIST_Z_ORDER,
             Self::DualScrollRegion => RULE_CODE_DUAL_SCROLL_REGION,
+            Self::PaintedTextOverlap => RULE_CODE_PAINTED_TEXT_OVERLAP,
         }
     }
 }
@@ -186,6 +187,7 @@ impl Default for UiAnomalyAuditConfig {
             clip_overflow_tolerance: ANOMALY_DEFAULT_CLIP_OVERFLOW_TOLERANCE,
             safe_area_tolerance: ANOMALY_DEFAULT_SAFE_AREA_TOLERANCE,
             sibling_overlap_tolerance: ANOMALY_DEFAULT_SIBLING_OVERLAP_TOLERANCE,
+            painted_text_overlap_tolerance: ANOMALY_DEFAULT_PAINTED_TEXT_OVERLAP_TOLERANCE,
             min_contrast_error: ANOMALY_DEFAULT_MIN_CONTRAST_ERROR,
             min_contrast_normal_text: ANOMALY_DEFAULT_MIN_CONTRAST_NORMAL_TEXT,
             max_control_height_delta: ANOMALY_DEFAULT_MAX_CONTROL_HEIGHT_DELTA,
@@ -198,6 +200,7 @@ impl Default for UiAnomalyAuditConfig {
             check_scroll_trap_without_chaining: true,
             check_display_list_z_order: true,
             check_dual_scroll_region: true,
+            check_painted_text_overlap: true,
             fail_on_warnings: false,
         }
     }
@@ -278,6 +281,22 @@ impl UiAnomalyAuditConfig {
     #[must_use]
     pub fn with_display_list_z_order(mut self, enabled: bool) -> Self {
         self.set_check_display_list_z_order(enabled);
+        self
+    }
+
+    /// Enables or disables automatic `PaintedTextOverlap` display-list auditing during `audit_app`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `bool` - Whether to audit native-painted `TextRun` overlaps.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_painted_text_overlap(mut self, enabled: bool) -> Self {
+        self.set_check_painted_text_overlap(enabled);
         self
     }
 }
@@ -565,38 +584,58 @@ impl UiAnomalyAuditor {
         );
         let clear_color: Color = app.get_config().get_clear_color();
         let frame_id: u64 = app.get_renderer().get_frame_index();
+        let use_native: bool = app.platform_kind() != PlatformKind::Headless;
+        let window_scale: f32 = ws.get_scale_factor();
         let (scene_rev, nodes_scanned, mut findings): (u64, usize, Vec<UiAnomalyFinding>) =
-            app.get_scene().with_read(
-                |tree: &SceneTree| {
-                    let mut scanned: usize = 0;
-                    let mut out: Vec<UiAnomalyFinding> = Vec::new();
-                    Self::audit_tree_into(
-                        tree,
-                        viewport,
-                        safe_area,
-                        clear_color,
-                        config,
-                        &mut scanned,
-                        &mut out,
-                    );
-                    (tree.get_revision(), scanned, out)
-                },
-                (app.get_last_rendered_revision(), 0, Vec::new()),
-            );
-        if config.get_check_display_list_z_order() {
+            with_native_text_metrics(use_native, window_scale, || {
+                app.get_scene().with_read(
+                    |tree: &SceneTree| {
+                        let mut scanned: usize = 0;
+                        let mut out: Vec<UiAnomalyFinding> = Vec::new();
+                        Self::audit_tree_into(
+                            tree,
+                            viewport,
+                            safe_area,
+                            clear_color,
+                            config,
+                            &mut scanned,
+                            &mut out,
+                        );
+                        (tree.get_revision(), scanned, out)
+                    },
+                    (app.get_last_rendered_revision(), 0, Vec::new()),
+                )
+            });
+        if config.get_check_display_list_z_order() || config.get_check_painted_text_overlap() {
             let draw_commands: &DisplayList = app.get_renderer().get_display_list();
             if !draw_commands.is_empty() {
+                let dl_scale: f32 = draw_commands.get_scale_factor();
                 let region: Rect = Rect::new(0.0, 0.0, viewport.get_width(), viewport.get_height());
-                let z_findings: Vec<UiAnomalyFinding> =
-                    Self::audit_text_not_occluded_by_later_fills(draw_commands, region);
-                findings.extend(z_findings);
-                let blur_findings: Vec<UiAnomalyFinding> = app.get_scene().with_read(
-                    |tree: &SceneTree| {
-                        Self::audit_backdrop_blur_layering(tree, draw_commands, viewport)
-                    },
-                    Vec::new(),
-                );
-                findings.extend(blur_findings);
+                with_native_text_metrics(use_native, dl_scale, || {
+                    if config.get_check_display_list_z_order() {
+                        let z_findings: Vec<UiAnomalyFinding> =
+                            Self::audit_text_not_occluded_by_later_fills(draw_commands, region);
+                        findings.extend(z_findings);
+                        let blur_findings: Vec<UiAnomalyFinding> = app.get_scene().with_read(
+                            |tree: &SceneTree| {
+                                Self::audit_backdrop_blur_layering(tree, draw_commands, viewport)
+                            },
+                            Vec::new(),
+                        );
+                        findings.extend(blur_findings);
+                    }
+                    if config.get_check_painted_text_overlap() {
+                        let text_findings: Vec<UiAnomalyFinding> =
+                            Self::audit_painted_text_overlaps_with_mode(
+                                draw_commands,
+                                region,
+                                dl_scale,
+                                config.get_painted_text_overlap_tolerance(),
+                                use_native,
+                            );
+                        findings.extend(text_findings);
+                    }
+                });
             }
         }
         UiAnomalyReport::from_findings(frame_id, scene_rev, viewport, nodes_scanned, findings)
@@ -909,6 +948,441 @@ impl UiAnomalyAuditor {
             hit_bounds,
             msg,
         )])
+    }
+
+    /// Verifies that no two unshielded `DrawCommand::TextRun` painted lines collide visually in the same display-list layer using real native OS font glyph advances.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DisplayList` - Compiled frame display list.
+    /// - `Rect` - Logical audit region in viewport coordinates.
+    /// - `f32` - Physical DPI scale factor used for native glyph rasterization.
+    /// - `f32` - Overlap intersection tolerance in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - All `PaintedTextOverlap` findings within `region`.
+    #[must_use]
+    pub fn audit_painted_text_overlaps(
+        display_list: &DisplayList,
+        region: Rect,
+        scale: f32,
+        tolerance: f32,
+    ) -> Vec<UiAnomalyFinding> {
+        Self::audit_painted_text_overlaps_with_mode(display_list, region, scale, tolerance, true)
+    }
+
+    /// Verifies that no two unshielded `DrawCommand::TextRun` painted lines collide visually in the same display-list layer using the active native or deterministic font metrics.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DisplayList` - Compiled frame display list.
+    /// - `Rect` - Logical audit region in viewport coordinates.
+    /// - `f32` - Physical DPI scale factor used for glyph rasterization.
+    /// - `f32` - Overlap intersection tolerance in logical pixels.
+    /// - `bool` - `true` to measure with native OS font advances, `false` to match deterministic headless rendering.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - All `PaintedTextOverlap` findings within `region`.
+    #[must_use]
+    pub fn audit_painted_text_overlaps_with_mode(
+        display_list: &DisplayList,
+        region: Rect,
+        scale: f32,
+        tolerance: f32,
+        use_native: bool,
+    ) -> Vec<UiAnomalyFinding> {
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        let safe_scale: f32 = if scale.is_finite() && scale > 0.25 {
+            scale
+        } else {
+            1.0
+        };
+        let safe_tol: f32 = if tolerance.is_finite() && tolerance >= 0.0 {
+            tolerance
+        } else {
+            ANOMALY_DEFAULT_PAINTED_TEXT_OVERLAP_TOLERANCE
+        };
+        let font_provider: NativeSystemFont = if use_native {
+            NativeSystemFont::system()
+        } else {
+            NativeSystemFont::deterministic()
+        };
+        let mut advance_cache: HashMap<(char, u16, bool, bool, bool), f32> = HashMap::new();
+        let mut clip_stack: Vec<Rect> = Vec::new();
+        let mut lines: Vec<PaintedTextLineRecord> = Vec::new();
+        let mut shields: Vec<(usize, usize, Rect)> = Vec::new();
+        let portal_split: usize = display_list.get_portal_split_index();
+        for (idx, cmd) in display_list.get_commands().iter().enumerate() {
+            let layer: usize = if portal_split > 0 && idx >= portal_split {
+                1
+            } else {
+                0
+            };
+            match cmd {
+                DrawCommand::PushClip(clip_rect) => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some(top) => top.intersect(*clip_rect).unwrap_or_default(),
+                        None => *clip_rect,
+                    };
+                    clip_stack.push(next_clip);
+                }
+                DrawCommand::PushRoundedClip { rect, .. } => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some(top) => top.intersect(*rect).unwrap_or_default(),
+                        None => *rect,
+                    };
+                    clip_stack.push(next_clip);
+                }
+                DrawCommand::PopClip => {
+                    let _: Option<Rect> = clip_stack.pop();
+                }
+                DrawCommand::TextRun { rect, text, style } => {
+                    if text.trim().is_empty() || style.get_color().get_alpha() == 0 {
+                        continue;
+                    }
+                    let max_w: Option<f32> = match style.get_overflow() {
+                        TextOverflow::Wrap | TextOverflow::Ellipsis => {
+                            Some(rect.get_width().max(1.0))
+                        }
+                        TextOverflow::Clip => None,
+                    };
+                    let layout: TextLayoutResult =
+                        with_native_text_metrics(use_native, safe_scale, || {
+                            DeterministicTextMeasurer.measure(text, *style, max_w)
+                        });
+                    let line_h: f32 = layout.get_line_height_px().max(1.0);
+                    let effective_clip: Option<Rect> = if matches!(
+                        style.get_overflow(),
+                        TextOverflow::Clip | TextOverflow::Ellipsis
+                    ) {
+                        match clip_stack.last().copied() {
+                            Some(top) => Some(top.intersect(*rect).unwrap_or_default()),
+                            None => Some(*rect),
+                        }
+                    } else {
+                        clip_stack.last().copied()
+                    };
+                    for (line_idx, line) in layout.get_lines().iter().enumerate() {
+                        let line_text: &str = line.get_text().as_str();
+                        if line_text.trim().is_empty() {
+                            continue;
+                        }
+                        let native_w: f32 = Self::measure_line_painted_width(
+                            line_text,
+                            *style,
+                            safe_scale,
+                            use_native,
+                            &font_provider,
+                            &mut advance_cache,
+                        );
+                        let align_x: f32 = match style.get_align() {
+                            TextAlign::Left => 0.0,
+                            TextAlign::Center => ((rect.get_width() - native_w) * 0.5).max(0.0),
+                            TextAlign::Right => (rect.get_width() - native_w).max(0.0),
+                        };
+                        let line_rect: Rect = Rect::new(
+                            rect.get_x() + align_x,
+                            rect.get_y() + (line_idx as f32) * line_h,
+                            native_w.max(1.0),
+                            line_h,
+                        );
+                        if let Some(vis) =
+                            Self::clip_rect_with_region(line_rect, effective_clip, region)
+                            && vis.get_width() > safe_tol
+                            && vis.get_height() > safe_tol
+                        {
+                            lines.push(PaintedTextLineRecord {
+                                layer,
+                                cmd_index: idx,
+                                visible_rect: vis,
+                                text_preview: Self::truncate_preview(line_text),
+                                native_width: native_w,
+                                box_width: rect.get_width(),
+                                flagged: false,
+                            });
+                        }
+                    }
+                }
+                other => {
+                    if let Some((fill_rect, _)) = Self::opaque_occluder_bounds(other)
+                        && let Some(fill_vis) = Self::clip_rect_with_region(
+                            fill_rect,
+                            clip_stack.last().copied(),
+                            region,
+                        )
+                    {
+                        shields.push((layer, idx, fill_vis));
+                    }
+                }
+            }
+        }
+        let line_count: usize = lines.len();
+        for first_idx in 0..line_count {
+            for second_idx in (first_idx + 1)..line_count {
+                if lines[first_idx].flagged && lines[second_idx].flagged {
+                    continue;
+                }
+                if lines[first_idx].layer != lines[second_idx].layer
+                    || lines[first_idx].cmd_index == lines[second_idx].cmd_index
+                {
+                    continue;
+                }
+                let Some(inter) = lines[first_idx]
+                    .visible_rect
+                    .intersect(lines[second_idx].visible_rect)
+                else {
+                    continue;
+                };
+                if inter.get_width() <= safe_tol || inter.get_height() <= safe_tol {
+                    continue;
+                }
+                let cmd_a: usize = lines[first_idx].cmd_index;
+                let cmd_b: usize = lines[second_idx].cmd_index;
+                let active_layer: usize = lines[first_idx].layer;
+                let shielded: bool = shields.iter().any(|&(s_layer, s_idx, s_rect)| {
+                    if s_layer != active_layer || s_idx <= cmd_a || s_idx >= cmd_b {
+                        return false;
+                    }
+                    match s_rect.intersect(inter) {
+                        Some(cov) => {
+                            cov.get_width() >= inter.get_width() * 0.75
+                                && cov.get_height() >= inter.get_height() * 0.75
+                        }
+                        None => false,
+                    }
+                });
+                if shielded {
+                    continue;
+                }
+                lines[first_idx].flagged = true;
+                lines[second_idx].flagged = true;
+                findings.push(UiAnomalyFinding::new(
+                    UiAnomalyRule::PaintedTextOverlap,
+                    UiAnomalySeverity::Error,
+                    Some(cmd_a as u32),
+                    Some(cmd_b as u32),
+                    AiRect::from_rect(inter),
+                    format!(
+                        "Painted TextRun #{} ({:?}, native_w={:.1}px/box_w={:.1}px) overlaps TextRun #{} ({:?}, native_w={:.1}px/box_w={:.1}px) by {:.1}x{:.1}px",
+                        cmd_a,
+                        lines[first_idx].text_preview,
+                        lines[first_idx].native_width,
+                        lines[first_idx].box_width,
+                        cmd_b,
+                        lines[second_idx].text_preview,
+                        lines[second_idx].native_width,
+                        lines[second_idx].box_width,
+                        inter.get_width(),
+                        inter.get_height()
+                    ),
+                ));
+            }
+        }
+        findings
+    }
+
+    /// Checks whether any unclipped `DrawCommand::TextRun` line overflows its declared layout box width when measured with real native OS font glyph advances.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DisplayList` - Compiled frame display list.
+    /// - `Rect` - Logical audit region in viewport coordinates.
+    /// - `f32` - Physical DPI scale factor used for native glyph rasterization.
+    /// - `f32` - Maximum permitted logical pixel overflow beyond `rect.get_width()`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - All `PaintedTextOverlap` findings where native painted text exceeds its layout box.
+    #[must_use]
+    pub fn audit_text_native_box_fit(
+        display_list: &DisplayList,
+        region: Rect,
+        scale: f32,
+        max_overflow_px: f32,
+    ) -> Vec<UiAnomalyFinding> {
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        let safe_scale: f32 = if scale.is_finite() && scale > 0.25 {
+            scale
+        } else {
+            1.0
+        };
+        let safe_tol: f32 = if max_overflow_px.is_finite() && max_overflow_px >= 0.0 {
+            max_overflow_px
+        } else {
+            ANOMALY_DEFAULT_PAINTED_TEXT_OVERLAP_TOLERANCE
+        };
+        let font_provider: NativeSystemFont = NativeSystemFont::system();
+        let mut advance_cache: HashMap<(char, u16, bool, bool, bool), f32> = HashMap::new();
+        let mut clip_stack: Vec<Rect> = Vec::new();
+        for (idx, cmd) in display_list.get_commands().iter().enumerate() {
+            match cmd {
+                DrawCommand::PushClip(clip_rect) => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some(top) => top.intersect(*clip_rect).unwrap_or_default(),
+                        None => *clip_rect,
+                    };
+                    clip_stack.push(next_clip);
+                }
+                DrawCommand::PushRoundedClip { rect, .. } => {
+                    let next_clip: Rect = match clip_stack.last().copied() {
+                        Some(top) => top.intersect(*rect).unwrap_or_default(),
+                        None => *rect,
+                    };
+                    clip_stack.push(next_clip);
+                }
+                DrawCommand::PopClip => {
+                    let _: Option<Rect> = clip_stack.pop();
+                }
+                DrawCommand::TextRun { rect, text, style } => {
+                    if text.trim().is_empty()
+                        || style.get_color().get_alpha() == 0
+                        || matches!(
+                            style.get_overflow(),
+                            TextOverflow::Clip | TextOverflow::Ellipsis
+                        )
+                    {
+                        continue;
+                    }
+                    if Self::clip_rect_with_region(*rect, clip_stack.last().copied(), region)
+                        .is_none()
+                    {
+                        continue;
+                    }
+                    let max_w: Option<f32> = match style.get_overflow() {
+                        TextOverflow::Wrap | TextOverflow::Ellipsis => {
+                            Some(rect.get_width().max(1.0))
+                        }
+                        TextOverflow::Clip => None,
+                    };
+                    let layout: TextLayoutResult =
+                        with_native_text_metrics(true, safe_scale, || {
+                            DeterministicTextMeasurer.measure(text, *style, max_w)
+                        });
+                    let mut worst_native_w: f32 = 0.0;
+                    for line in layout.get_lines().iter() {
+                        let line_text: &str = line.get_text().as_str();
+                        if line_text.trim().is_empty() {
+                            continue;
+                        }
+                        let native_w: f32 = Self::measure_line_painted_width(
+                            line_text,
+                            *style,
+                            safe_scale,
+                            true,
+                            &font_provider,
+                            &mut advance_cache,
+                        );
+                        worst_native_w = worst_native_w.max(native_w);
+                    }
+                    if worst_native_w > rect.get_width() + safe_tol {
+                        findings.push(UiAnomalyFinding::new(
+                            UiAnomalyRule::PaintedTextOverlap,
+                            UiAnomalySeverity::Error,
+                            Some(idx as u32),
+                            None,
+                            AiRect::from_rect(*rect),
+                            format!(
+                                "TextRun #{} ({:?}) native painted width {:.1}px overflows layout box {:.1}px by +{:.1}px",
+                                idx,
+                                Self::truncate_preview(text),
+                                worst_native_w,
+                                rect.get_width(),
+                                worst_native_w - rect.get_width()
+                            ),
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        findings
+    }
+
+    /// Measures a single wrapped line's logical width using active native or deterministic glyph advances matching renderer pen progression.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Wrapped single-line text slice.
+    /// - `TextStyle` - Active typography style.
+    /// - `f32` - Physical DPI scale factor.
+    /// - `bool` - Whether native OS font metrics are active (`false` uses deterministic metrics).
+    /// - `&NativeSystemFont` - Active font provider.
+    /// - `&mut HashMap<(char, u16, bool, bool, bool), f32>` - Reusable per-audit single-scalar advance cache.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Total logical painted line width in pixels.
+    #[must_use]
+    fn measure_line_painted_width(
+        line_text: &str,
+        style: TextStyle,
+        scale: f32,
+        use_native: bool,
+        font_provider: &NativeSystemFont,
+        advance_cache: &mut HashMap<(char, u16, bool, bool, bool), f32>,
+    ) -> f32 {
+        let phys_fs: f32 = style.get_font_size() * scale;
+        let size_tenths: u16 = (phys_fs.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
+        let bold: bool = style.get_weight().is_bold();
+        let monospace: bool = style.get_family() == FontFamily::Monospace;
+        let italic: bool = style.get_italic();
+        let letter_sp: f32 = style.get_letter_spacing() * scale;
+        let space_step: f32 = with_native_text_metrics(use_native, scale, || {
+            measure_effective_glyph_advance_phys(' ', style, scale)
+        });
+        let tab_step: f32 = with_native_text_metrics(use_native, scale, || {
+            measure_effective_glyph_advance_phys('\t', style, scale)
+        });
+        let mut line_w_phys: f32 = 0.0;
+        let mut byte_idx: usize = 0;
+        let total_len: usize = line_text.len();
+        while byte_idx < total_len {
+            let next_idx: usize = next_grapheme_boundary(line_text, byte_idx);
+            let cluster: &str = &line_text[byte_idx..next_idx];
+            byte_idx = next_idx;
+            if cluster == " " || cluster == "\t" {
+                let step: f32 = if cluster == "\t" {
+                    tab_step
+                } else {
+                    space_step
+                };
+                line_w_phys += step;
+                continue;
+            }
+            let Some(first_ch) = cluster.chars().next() else {
+                continue;
+            };
+            let is_single: bool = cluster.len() == first_ch.len_utf8();
+            if is_single && is_zero_width_or_combining(first_ch) {
+                continue;
+            }
+            let adv_phys: f32 = if is_single {
+                let cache_key: (char, u16, bool, bool, bool) =
+                    (first_ch, size_tenths, bold, monospace, italic);
+                if let Some(&cached_adv) = advance_cache.get(&cache_key) {
+                    cached_adv
+                } else {
+                    let glyph_key: GlyphKey = GlyphKey::from_text_style(first_ch, phys_fs, style);
+                    let measured: f32 = font_provider
+                        .rasterize(glyph_key)
+                        .map(|glyph: RasterizedGlyph| glyph.advance_px().max(1.0))
+                        .unwrap_or_else(|| {
+                            (measure_char_advance(first_ch, style) * scale).max(1.0)
+                        });
+                    let _: Option<f32> = advance_cache.insert(cache_key, measured);
+                    measured
+                }
+            } else {
+                font_provider
+                    .rasterize_cluster(cluster, phys_fs, style)
+                    .map(|glyph: RasterizedGlyph| glyph.advance_px().max(1.0))
+                    .unwrap_or_else(|| (measure_grapheme_advance(cluster, style) * scale).max(1.0))
+            };
+            line_w_phys += adv_phys + letter_sp;
+        }
+        line_w_phys / scale
     }
 
     /// Rule 9 display-list verifier: detects any `DrawCommand::TextRun` inside `region` occluded by a subsequent opaque fill primitive in the same display-list layer.

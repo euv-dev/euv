@@ -239,6 +239,16 @@ pub struct EuvCodeBlock {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) collapsed_by_default: bool,
+    /// When `true`, mounts previewable Markdown/HTML code blocks directly in live Preview mode instead of Code mode (`false` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) default_preview: bool,
+    /// When `true`, suppresses the header Preview/Code toggle even for Markdown or HTML blocks (used as a recursion guard inside Markdown previews).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) preview_disabled: bool,
     /// Optional text selection and copy mode for code lines (`None` defaults to `TextSelectMode::SelectAndCopy`).
     #[new(skip)]
     #[get(skip)]
@@ -355,6 +365,11 @@ pub struct EuvMarkdownQuote {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) code_blocks_collapsed_by_default: bool,
+    /// When `true`, disables Preview toggles on nested `EuvCodeBlock` blocks inside the callout.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_preview_disabled: bool,
     /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
@@ -411,6 +426,11 @@ pub struct EuvMarkdownList {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) code_blocks_collapsed_by_default: bool,
+    /// When `true`, disables Preview toggles on nested `EuvCodeBlock` blocks inside list items.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_preview_disabled: bool,
     /// Optional explicit text selection and copy mode (`None` inherits from ancestors, defaulting to `TextSelectMode::None`).
     #[new(skip)]
     #[get(skip)]
@@ -581,6 +601,11 @@ pub struct EuvMarkdownDetails {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) code_blocks_collapsed_by_default: bool,
+    /// When `true`, disables Preview toggles on fenced `EuvCodeBlock` blocks inside expanded details.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_preview_disabled: bool,
     /// Optional link-click handler inside expanded details.
     #[new(skip)]
     #[debug(skip)]
@@ -634,6 +659,11 @@ pub struct EuvMarkdown {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) code_blocks_collapsed_by_default: bool,
+    /// When `true`, disables Preview toggles on fenced `EuvCodeBlock` blocks inside this document (recursion guard for Markdown previews).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_preview_disabled: bool,
     /// Optional link-click handler receiving the destination URL.
     #[new(skip)]
     #[debug(skip)]

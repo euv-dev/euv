@@ -9,6 +9,7 @@ mod file_explorer;
 mod forms_kit;
 mod fullscreen_btn;
 mod hidpi_lossless;
+mod html_preview;
 mod layout_data_kit;
 mod markdown_fixes;
 mod mermaid_layout;

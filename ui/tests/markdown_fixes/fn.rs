@@ -4243,3 +4243,236 @@ fn markdown_code_tokenizer_covers_comments_inner_attrs_nested_params_diff_header
     assert!(joined.contains("@@ -1,2 +1,2 @@"));
     reset_reactive_runtime();
 }
+
+#[test]
+fn markdown_and_streaming_md_mixed_cjk_english_symbols_and_emoji_never_overlap() {
+    reset_reactive_runtime();
+    let probe: &str = "中英文(Mix)与符号：—…【测试】→ 🚀👨‍💻⚠️ 100%完成！";
+    let pieces: Vec<String> = split_inline_wrap_pieces(probe);
+    assert_eq!(pieces.concat(), probe);
+    assert!(pieces.iter().any(|p: &String| p.contains("👨‍💻")));
+    assert!(pieces.iter().any(|p: &String| p.contains("⚠️")));
+    assert!(pieces.iter().any(|p: &String| p.contains("🚀")));
+    let md_src: String = concat!(
+        "# 中英文(Mix)标题 — `EuvMarkdown` 与 🚀 符号\n\n",
+        "支持 **中英文加粗(Bold)**、*斜体Italic*、`inline_code()`、[中文链接 Mix—测试](https://euv.dev)、==高亮Highlight== 与符号：—…【测试】→ 🚀👨‍💻⚠️ 100%！\n\n",
+        "- 第一项：**CJK+English** 与 `code` 符号（测试）→ 100%\n",
+        "- [x] 第二项：完成 *Mixed* 渲染—无重叠\n\n",
+        "| 列名(Column) | 说明(Description) | 状态 |\n",
+        "| --- | --- | --- |\n",
+        "| **中英混合** | 支持 `CJK` + English — 符号… | ✅ 100% |\n"
+    )
+    .to_string();
+    let stream_src: String =
+        "支持 **中英文(Mix)** 与符号：—…【测试】→ $E = mc^2$ 并附带引用[1]和 `inline_code` 🚀👨‍💻！"
+            .to_string();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    for width in [390u32, 960u32] {
+        let mut wcfg: WindowConfig = WindowConfig::default();
+        wcfg.set_size(width, 900)
+            .set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        cfg.set_window(wcfg);
+        let mut app: App = App::headless(cfg).expect("headless app");
+        let md_clone: String = md_src.clone();
+        let stream_clone: String = stream_src.clone();
+        let _: NodeId = app.mount(move || {
+            let md_node: NodeId = EuvMarkdown::new(md_clone.clone(), tokens).mount();
+            let stream_sig: Signal<String> = Signal::new(stream_clone.clone());
+            let done_sig: Signal<bool> = Signal::new(true);
+            let stream_node: NodeId =
+                EuvStreamingMarkdown::new(stream_sig, done_sig, tokens).mount();
+            let col_st: Style = style! {
+                Width::new(Length::Percent(100.0))
+                Gap::new(SPACE_MD)
+                Padding::new(Edges::all(SPACE_SM))
+            };
+            view! {
+                column {
+                    style: col_st
+                    { md_node }
+                    { stream_node }
+                }
+            }
+        });
+        let stats: FrameStats = app.step_frame().expect("mixed cjk frame");
+        assert_ne!(stats.get_frame_hash(), 0);
+        let overlaps: Vec<(String, Rect, String, Rect)> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut text_boxes: Vec<(String, Rect)> = Vec::new();
+                let mut stack: Vec<NodeId> = vec![tree.get_root()];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if !node.get_alive()
+                            || node.style_ref().get_layout().get_display() == Display::None
+                        {
+                            continue;
+                        }
+                        if let NodeKind::Text(content) = node.get_kind()
+                            && !content.trim().is_empty()
+                        {
+                            let b: Rect = node.get_layout_box().get_bounds();
+                            if b.get_width() > 0.5 && b.get_height() > 0.5 {
+                                text_boxes.push((content.clone(), b));
+                            }
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                let mut found: Vec<(String, Rect, String, Rect)> = Vec::new();
+                for i in 0..text_boxes.len() {
+                    let (ref ta, ra): (String, Rect) = text_boxes[i];
+                    for (tb, rb) in text_boxes.iter().skip(i + 1) {
+                        let inter_w: f32 = ra.right().min(rb.right()) - ra.get_x().max(rb.get_x());
+                        let inter_h: f32 =
+                            ra.bottom().min(rb.bottom()) - ra.get_y().max(rb.get_y());
+                        if inter_w > 1.0 && inter_h > 1.0 {
+                            found.push((ta.clone(), ra, tb.clone(), *rb));
+                        }
+                    }
+                }
+                found
+            },
+            Vec::new(),
+        );
+        assert!(
+            overlaps.is_empty(),
+            "width={width}: detected {} overlapping text boxes: {overlaps:?}",
+            overlaps.len()
+        );
+    }
+    reset_reactive_runtime();
+}
+
+#[test]
+fn code_block_preview_toggle_supports_markdown_html_recursion_guard_and_hides_for_other_langs() {
+    fn collect_visible_texts(app: &App) -> Vec<String> {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut out: Vec<String> = Vec::new();
+                let mut stack: Vec<NodeId> = vec![tree.get_root()];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if !node.get_alive()
+                            || node.style_ref().get_layout().get_display() == Display::None
+                        {
+                            continue;
+                        }
+                        if let NodeKind::Text(content) = node.get_kind() {
+                            out.push(content.clone());
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                out
+            },
+            Vec::new(),
+        )
+    }
+    fn count_a11y_buttons(app: &App, label: &str) -> usize {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut count: usize = 0;
+                for node in tree.get_nodes().iter() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    if let Some(a11y) = node.a11y_props_ref()
+                        && a11y.get_role() == A11yRole::Button
+                        && a11y.get_label() == label
+                    {
+                        count += 1;
+                    }
+                }
+                count
+            },
+            0,
+        )
+    }
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg_rust: AppConfig = AppConfig::default();
+    cfg_rust.set_window(WindowConfig::default().set_size(840, 640).clone());
+    let mut app_rust: App = App::headless(cfg_rust).expect("rust app");
+    let _: NodeId = app_rust.mount(move || {
+        EuvCodeBlock::new("fn main() {}".to_string(), tokens)
+            .language(EuvCodeLanguage::Rust)
+            .mount()
+    });
+    let _: FrameStats = app_rust.step_frame().expect("rust frame");
+    assert_eq!(count_a11y_buttons(&app_rust, "Preview"), 0);
+    assert_eq!(count_a11y_buttons(&app_rust, "Code"), 0);
+    let md_with_nested: String = concat!(
+        "# Outer Preview Heading\n\n",
+        "Live **Markdown** preview body.\n\n",
+        "```markdown\n",
+        "## Nested Fenced Markdown\n",
+        "```\n"
+    )
+    .to_string();
+    let mut cfg_md: AppConfig = AppConfig::default();
+    cfg_md.set_window(WindowConfig::default().set_size(840, 720).clone());
+    let mut app_md: App = App::headless(cfg_md).expect("md app");
+    let md_src_mount: String = md_with_nested.clone();
+    let _: NodeId = app_md.mount(move || {
+        EuvCodeBlock::new(md_src_mount.clone(), tokens)
+            .language(EuvCodeLanguage::Markdown)
+            .filename("README.md")
+            .mount()
+    });
+    let _: FrameStats = app_md.step_frame().expect("md code frame");
+    assert_eq!(count_a11y_buttons(&app_md, "Preview"), 1);
+    let preview_pt: Point =
+        find_a11y_center_in_app(&app_md, A11yRole::Button, "Preview").expect("Preview button");
+    click_in_app(&mut app_md, preview_pt);
+    let _: FrameStats = app_md.step_frame().expect("md preview frame");
+    assert_eq!(count_a11y_buttons(&app_md, "Code"), 1);
+    assert_eq!(
+        count_a11y_buttons(&app_md, "Preview"),
+        0,
+        "Nested fenced markdown block inside Markdown preview must have preview disabled by recursion guard"
+    );
+    let md_preview_texts: String = collect_visible_texts(&app_md).join(" ");
+    assert!(md_preview_texts.contains("Outer Preview Heading"));
+    assert!(md_preview_texts.contains("Markdown"));
+    let code_pt: Point =
+        find_a11y_center_in_app(&app_md, A11yRole::Button, "Code").expect("Code button");
+    click_in_app(&mut app_md, code_pt);
+    let _: FrameStats = app_md.step_frame().expect("md back to code frame");
+    assert_eq!(count_a11y_buttons(&app_md, "Preview"), 1);
+    let html_src: String = concat!(
+        "<!DOCTYPE html><html><head><style>.h{color:#2563eb;}</style>",
+        "<script>alert('hidden')</script></head>",
+        "<body><h1 class=\"h\">Native HTML Title</h1><p>Rendered safely.</p></body></html>"
+    )
+    .to_string();
+    let mut cfg_html: AppConfig = AppConfig::default();
+    cfg_html.set_window(WindowConfig::default().set_size(840, 720).clone());
+    let mut app_html: App = App::headless(cfg_html).expect("html app");
+    let html_src_mount: String = html_src.clone();
+    let _: NodeId = app_html.mount(move || {
+        EuvCodeBlock::new(html_src_mount.clone(), tokens)
+            .language(EuvCodeLanguage::Html)
+            .default_preview(true)
+            .mount()
+    });
+    let _: FrameStats = app_html.step_frame().expect("html default preview frame");
+    assert_eq!(count_a11y_buttons(&app_html, "Code"), 1);
+    let html_texts: String = collect_visible_texts(&app_html).join(" ");
+    assert!(html_texts.contains("Native HTML Title"));
+    assert!(html_texts.contains("Rendered safely."));
+    assert!(!html_texts.contains("alert('hidden')"));
+    let mut cfg_disabled: AppConfig = AppConfig::default();
+    cfg_disabled.set_window(WindowConfig::default().set_size(840, 640).clone());
+    let mut app_disabled: App = App::headless(cfg_disabled).expect("disabled app");
+    let _: NodeId = app_disabled.mount(move || {
+        EuvCodeBlock::new(html_src.clone(), tokens)
+            .language(EuvCodeLanguage::Html)
+            .allow_preview(false)
+            .mount()
+    });
+    let _: FrameStats = app_disabled.step_frame().expect("disabled frame");
+    assert_eq!(count_a11y_buttons(&app_disabled, "Preview"), 0);
+    assert_eq!(count_a11y_buttons(&app_disabled, "Code"), 0);
+    reset_reactive_runtime();
+}

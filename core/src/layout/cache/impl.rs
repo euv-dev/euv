@@ -442,7 +442,7 @@ impl TextSizeCache {
                     entry.max_content_w = measured.get_width();
                     entry.single_line_h = measured.get_height();
                     entry.entry_flags |= TEXT_SIZE_ENTRY_HAS_UNWRAPPED;
-                    if measured.get_width() > limit {
+                    if measured.get_width() > limit.max(1.0) + WRAP_WIDTH_EPSILON + 0.05 {
                         entry.min_content_w = measured.get_width();
                         entry.entry_flags |= TEXT_SIZE_ENTRY_HAS_MIN_CONTENT;
                     }
@@ -667,11 +667,19 @@ impl TextSizeCache {
             TextOverflow::Ellipsis => 2,
         };
         let italic_bit: u16 = if style.get_italic() { 1 } else { 0 };
+        let native_bit: u16 = if native_text_metrics_enabled() { 1 } else { 0 };
+        let scale_tenths: u16 = if native_bit != 0 {
+            ((native_text_metrics_scale() * 10.0).round() as u16).min(0x3F)
+        } else {
+            0
+        };
         TEXT_SIZE_ENTRY_OCCUPIED
             | family_bits
             | (weight_bits << 2)
             | (overflow_bits << 5)
             | (italic_bit << 7)
+            | (native_bit << 8)
+            | (scale_tenths << 9)
     }
 }
 

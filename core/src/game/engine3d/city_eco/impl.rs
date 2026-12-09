@@ -229,12 +229,16 @@ impl InteractiveProp3D {
 
     /// Computes the world-space `OrientedBox3D` of any attached child object (e.g. boulevard `lamp_head_*`).
     ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Interactive prop reference.
+    ///
     /// # Returns
     ///
     /// - `Option<OrientedBox3D>` - Oriented bounding box of the attached child mesh when present.
     #[must_use]
     pub(crate) fn attached_world_obb(&self) -> Option<OrientedBox3D> {
-        let _: usize = self.get_attached_obj_index()?;
+        let _: usize = self.try_get_attached_obj_index()?;
         let rot: Quat = self.get_rotation();
         let att_pos: Vec3 = self
             .get_position()

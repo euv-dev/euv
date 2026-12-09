@@ -4040,6 +4040,7 @@ impl App {
         let mut webview_sync_rect: Option<(Rect, f32)> = None;
         let mut webview_sync_close: bool = false;
         let mut programmatic_scroll_moved: bool = false;
+        let use_native_text_metrics: bool = self.platform_kind() != PlatformKind::Headless;
         let (
             scene_rev,
             has_transitions_after,
@@ -4238,12 +4239,14 @@ impl App {
                     let track_layout_damage: bool =
                         allow_partial_layout && !damage.get_full_damage();
                     let (l_stats, l_report): (LayoutStats, LayoutDamageReport) =
-                        if track_layout_damage {
-                            layout_engine.compute_with_damage(tree, viewport, scale)
-                        } else {
-                            let node_style: LayoutStats = layout_engine.compute(tree, viewport);
-                            (node_style, LayoutDamageReport::default())
-                        };
+                        with_native_text_metrics(use_native_text_metrics, scale, || {
+                            if track_layout_damage {
+                                layout_engine.compute_with_damage(tree, viewport, scale)
+                            } else {
+                                let node_style: LayoutStats = layout_engine.compute(tree, viewport);
+                                (node_style, LayoutDamageReport::default())
+                            }
+                        });
                     let mut scroll_adjusted_after_layout: bool = false;
                     if !clamp_after_resize && !frame_arena.scroll_anchors.is_empty() {
                         scroll_adjusted_after_layout |=

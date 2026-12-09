@@ -1,0 +1,83 @@
+/// Maximum DOM element nesting depth allowed by the tolerant HTML preview parser.
+pub(crate) const HTML_PREVIEW_MAX_DEPTH: usize = 64;
+
+/// Maximum scene nodes emitted per HTML preview render to prevent pathological OOM or hangs.
+pub(crate) const HTML_PREVIEW_MAX_NODES: usize = 4096;
+
+/// Maximum parsed CSS style rules retained from `<style>` blocks in a single preview document.
+pub(crate) const HTML_PREVIEW_MAX_STYLE_RULES: usize = 256;
+
+/// Default body font size in logical pixels for rendered HTML preview text.
+pub(crate) const HTML_PREVIEW_BODY_FONT_SIZE: f32 = 14.0;
+
+/// Monospace font size in logical pixels for `<code>` and `<pre>` preview blocks.
+pub(crate) const HTML_PREVIEW_CODE_FONT_SIZE: f32 = 13.0;
+
+/// Default line-height multiplier for HTML preview text runs to prevent vertical line overlap.
+pub(crate) const HTML_PREVIEW_LINE_HEIGHT: f32 = 1.55;
+
+/// Heading line-height multiplier for `<h1>` through `<h6>`.
+pub(crate) const HTML_PREVIEW_HEADING_LINE_HEIGHT: f32 = 1.3;
+
+/// Vertical gap in logical pixels between wrapped inline span lines.
+pub(crate) const HTML_PREVIEW_INLINE_ROW_GAP: f32 = 6.0;
+
+/// Vertical gap in logical pixels between sibling block elements in HTML preview containers.
+pub(crate) const HTML_PREVIEW_BLOCK_GAP: f32 = 10.0;
+
+/// Font size scale in logical pixels for HTML headings `<h1>` through `<h6>`.
+pub(crate) const HTML_PREVIEW_HEADING_SIZES: [f32; 6] = [24.0, 20.0, 17.5, 15.5, 14.0, 13.0];
+
+/// Horizontal divider thickness in logical pixels for `<hr>` elements.
+pub(crate) const HTML_PREVIEW_HR_HEIGHT: f32 = 1.0;
+
+/// Left accent rail thickness in logical pixels for `<blockquote>` elements.
+pub(crate) const HTML_PREVIEW_QUOTE_BAR_WIDTH: f32 = 3.0;
+
+/// Minimum clamped CSS font size in logical pixels.
+pub(crate) const HTML_PREVIEW_MIN_FONT_SIZE: f32 = 10.0;
+
+/// Maximum clamped CSS font size in logical pixels.
+pub(crate) const HTML_PREVIEW_MAX_FONT_SIZE: f32 = 40.0;
+
+/// Maximum clamped CSS padding edge in logical pixels.
+pub(crate) const HTML_PREVIEW_MAX_PADDING: f32 = 48.0;
+
+/// Maximum clamped CSS corner radius in logical pixels.
+pub(crate) const HTML_PREVIEW_MAX_RADIUS: f32 = 32.0;
+
+/// Maximum clamped CSS flex gap in logical pixels.
+pub(crate) const HTML_PREVIEW_MAX_GAP: f32 = 48.0;
+
+/// Lowercase HTML tag literal for `<html>`.
+pub(crate) const HTML_TAG_HTML: &str = "html";
+
+/// Lowercase HTML tag literal for `<head>`.
+pub(crate) const HTML_TAG_HEAD: &str = "head";
+
+/// Lowercase HTML tag literal for `<body>`.
+pub(crate) const HTML_TAG_BODY: &str = "body";
+
+/// Lowercase HTML tag literal for `<style>`.
+pub(crate) const HTML_TAG_STYLE: &str = "style";
+
+/// Lowercase HTML tag literal for `<blockquote>`.
+pub(crate) const HTML_TAG_BLOCKQUOTE: &str = "blockquote";
+
+/// Lowercase HTML tag literal for `<tbody>`.
+pub(crate) const HTML_TAG_TBODY: &str = "tbody";
+
+/// Lowercase HTML tag literal for `<tfoot>`.
+pub(crate) const HTML_TAG_TFOOT: &str = "tfoot";
+
+/// Lowercase HTML tag literal for `<button>`.
+pub(crate) const HTML_TAG_BUTTON: &str = "button";
+
+/// Lowercase HTML tag literal for `<input>`.
+pub(crate) const HTML_TAG_INPUT: &str = "input";
+
+/// Lowercase HTML boolean attribute literal for `checked`.
+pub(crate) const HTML_ATTR_CHECKED: &str = "checked";
+
+/// Unicode bullet glyph used for unordered lists and `&bull;`.
+pub(crate) const HTML_BULLET_CHAR: &str = "\u{2022}";

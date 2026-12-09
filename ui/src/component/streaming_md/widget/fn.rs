@@ -388,7 +388,9 @@ pub(crate) fn mount_streaming_paragraph(
         FlexDirection::Row
         FlexWrap::Wrap
         AlignItems::Center
-        Gap::new(SPACE_XS)
+        Overflow::Hidden
+        RowGap::new(4.0)
+        ColumnGap::new(0.0)
     };
     let root: NodeId = view! {
         row {
@@ -396,102 +398,137 @@ pub(crate) fn mount_streaming_paragraph(
             role: A11yRole::Group
         }
     };
-    let mut child_nodes: Vec<NodeId> = Vec::with_capacity(inlines.len());
+    let mut child_nodes: Vec<NodeId> = Vec::with_capacity(inlines.len() * 2);
     for span in inlines.iter() {
-        let node: NodeId = match span {
+        match span {
             StreamingMdInline::Text(txt) => {
-                let st: Style = style! {
-                    MaxWidth::new(Length::Percent(100.0))
-                    FontSize::new(geom.get_font_body())
-                    LineHeight::new(1.45)
-                    TextColor::new(bg_surface.get_fg())
-                    TextOverflow::Wrap
-                    TextSelectMode::SelectAndCopy
-                };
-                view! {
-                    text {
-                        style: st
-                        { txt.clone() }
-                    }
+                for piece in split_inline_wrap_pieces(txt.as_str()).into_iter() {
+                    let st: Style = style! {
+                        FlexShrink::new(0.0)
+                        MaxWidth::new(Length::Percent(100.0))
+                        FontSize::new(geom.get_font_body())
+                        LineHeight::new(1.45)
+                        TextColor::new(bg_surface.get_fg())
+                        TextSelectMode::SelectAndCopy
+                    };
+                    let mut styled: Style = st;
+                    let _: &mut TextStyle = styled
+                        .get_mut_text()
+                        .set_overflow(inline_word_overflow(piece.as_str()));
+                    child_nodes.push(view! {
+                        text {
+                            style: styled
+                            { piece }
+                        }
+                    });
                 }
             }
             StreamingMdInline::Bold(txt) => {
-                let st: Style = style! {
-                    MaxWidth::new(Length::Percent(100.0))
-                    FontSize::new(geom.get_font_body())
-                    LineHeight::new(1.45)
-                    FontWeight::Bold
-                    TextColor::new(bg_surface.get_fg())
-                    TextOverflow::Wrap
-                    TextSelectMode::SelectAndCopy
-                };
-                view! {
-                    text {
-                        style: st
-                        { txt.clone() }
-                    }
+                for piece in split_inline_wrap_pieces(txt.as_str()).into_iter() {
+                    let st: Style = style! {
+                        FlexShrink::new(0.0)
+                        MaxWidth::new(Length::Percent(100.0))
+                        FontSize::new(geom.get_font_body())
+                        LineHeight::new(1.45)
+                        FontWeight::Bold
+                        TextColor::new(bg_surface.get_fg())
+                        TextSelectMode::SelectAndCopy
+                    };
+                    let mut styled: Style = st;
+                    let _: &mut TextStyle = styled
+                        .get_mut_text()
+                        .set_overflow(inline_word_overflow(piece.as_str()));
+                    child_nodes.push(view! {
+                        text {
+                            style: styled
+                            { piece }
+                        }
+                    });
                 }
             }
             StreamingMdInline::Italic(txt) => {
-                let st: Style = style! {
-                    MaxWidth::new(Length::Percent(100.0))
-                    FontSize::new(geom.get_font_body())
-                    LineHeight::new(1.45)
-                    TextColor::new(bg_surface.get_fg())
-                    TextOverflow::Wrap
-                    TextSelectMode::SelectAndCopy
-                };
-                let mut styled: Style = st;
-                let _: &mut TextStyle = styled.get_mut_text().set_italic(true);
-                view! {
-                    text {
-                        style: styled
-                        { txt.clone() }
-                    }
+                for piece in split_inline_wrap_pieces(txt.as_str()).into_iter() {
+                    let mut styled: Style = style! {
+                        FlexShrink::new(0.0)
+                        MaxWidth::new(Length::Percent(100.0))
+                        FontSize::new(geom.get_font_body())
+                        LineHeight::new(1.45)
+                        TextColor::new(bg_surface.get_fg())
+                        TextSelectMode::SelectAndCopy
+                    };
+                    let _: &mut TextStyle = styled
+                        .get_mut_text()
+                        .set_italic(true)
+                        .set_overflow(inline_word_overflow(piece.as_str()));
+                    child_nodes.push(view! {
+                        text {
+                            style: styled
+                            { piece }
+                        }
+                    });
                 }
             }
             StreamingMdInline::BoldItalic(txt) => {
-                let mut styled: Style = style! {
-                    MaxWidth::new(Length::Percent(100.0))
-                    FontSize::new(geom.get_font_body())
-                    LineHeight::new(1.45)
-                    FontWeight::Bold
-                    TextColor::new(bg_surface.get_fg())
-                    TextOverflow::Wrap
-                    TextSelectMode::SelectAndCopy
-                };
-                let _: &mut TextStyle = styled.get_mut_text().set_italic(true);
-                view! {
-                    text {
-                        style: styled
-                        { txt.clone() }
-                    }
+                for piece in split_inline_wrap_pieces(txt.as_str()).into_iter() {
+                    let mut styled: Style = style! {
+                        FlexShrink::new(0.0)
+                        MaxWidth::new(Length::Percent(100.0))
+                        FontSize::new(geom.get_font_body())
+                        LineHeight::new(1.45)
+                        FontWeight::Bold
+                        TextColor::new(bg_surface.get_fg())
+                        TextSelectMode::SelectAndCopy
+                    };
+                    let _: &mut TextStyle = styled
+                        .get_mut_text()
+                        .set_italic(true)
+                        .set_overflow(inline_word_overflow(piece.as_str()));
+                    child_nodes.push(view! {
+                        text {
+                            style: styled
+                            { piece }
+                        }
+                    });
                 }
             }
             StreamingMdInline::Strike(txt) => {
-                let mut styled: Style = style! {
-                    MaxWidth::new(Length::Percent(100.0))
-                    FontSize::new(geom.get_font_body())
-                    LineHeight::new(1.45)
-                    TextColor::new(palette.get_muted_foreground())
-                    TextOverflow::Wrap
-                    TextSelectMode::SelectAndCopy
-                };
-                let _: &mut TextStyle = styled.get_mut_text().set_strikethrough(true);
-                view! {
-                    text {
-                        style: styled
-                        { txt.clone() }
-                    }
+                for piece in split_inline_wrap_pieces(txt.as_str()).into_iter() {
+                    let mut styled: Style = style! {
+                        FlexShrink::new(0.0)
+                        MaxWidth::new(Length::Percent(100.0))
+                        FontSize::new(geom.get_font_body())
+                        LineHeight::new(1.45)
+                        TextColor::new(palette.get_muted_foreground())
+                        TextSelectMode::SelectAndCopy
+                    };
+                    let _: &mut TextStyle = styled
+                        .get_mut_text()
+                        .set_strikethrough(true)
+                        .set_overflow(inline_word_overflow(piece.as_str()));
+                    child_nodes.push(view! {
+                        text {
+                            style: styled
+                            { piece }
+                        }
+                    });
                 }
             }
             StreamingMdInline::Code(snippet) => {
-                EuvMarkdownInlineCode::new(snippet.clone(), tokens).mount()
+                child_nodes.push(EuvMarkdownInlineCode::new(snippet.clone(), tokens).mount());
             }
-            StreamingMdInline::InlineMath(expr) => EuvMathCanvas::new(expr.clone(), tokens)
-                .display_mode(false)
-                .font_size(13.0)
-                .mount(),
+            StreamingMdInline::InlineMath(expr) => {
+                let math_st: Style = style! {
+                    FlexShrink::new(0.0)
+                    Margin::new(Edges::symmetric(0.0, 2.0))
+                };
+                child_nodes.push(
+                    EuvMathCanvas::new(expr.clone(), tokens)
+                        .display_mode(false)
+                        .font_size(13.0)
+                        .style(math_st)
+                        .mount(),
+                );
+            }
             StreamingMdInline::Link { label, url } => {
                 let target_url: String = url.clone();
                 let link_cb_opt: Option<MarkdownStrCallback> = on_link_opt.as_ref().map(Rc::clone);
@@ -501,10 +538,10 @@ pub(crate) fn mount_streaming_paragraph(
                         cb(target_url.as_str());
                     }
                 });
-                btn.mount()
+                child_nodes.push(btn.mount());
             }
             StreamingMdInline::Image { alt, url } => {
-                EuvMarkdownImage::new(alt.clone(), url.clone(), tokens).mount()
+                child_nodes.push(EuvMarkdownImage::new(alt.clone(), url.clone(), tokens).mount());
             }
             StreamingMdInline::Citation(cit_idx) => {
                 let idx_val: usize = *cit_idx;
@@ -512,61 +549,66 @@ pub(crate) fn mount_streaming_paragraph(
                 let cite_cb_opt: Option<StreamingCitationCallback> =
                     on_citation_opt.as_ref().map(Rc::clone);
                 let chip_st: Style = style! {
+                    FlexShrink::new(0.0)
                     Height::new(Length::Px(22.0))
                     Padding::new(Edges::symmetric(0.0, 6.0))
+                    Margin::new(Edges::symmetric(0.0, 2.0))
                     Radius::new(RADIUS_PILL)
                 };
-                EuvButton::new(chip_lbl, tokens)
-                    .outline()
-                    .small()
-                    .style(chip_st)
-                    .on_click(move |_: &UiEvent| {
-                        let cur: Option<usize> = selected_citation.get_untracked();
-                        let next: Option<usize> = if cur == Some(idx_val) {
-                            None
-                        } else {
-                            Some(idx_val)
-                        };
-                        let _: bool = selected_citation.set_if_changed(next);
-                        if let Some(cb) = &cite_cb_opt {
-                            let found: Option<CitationSource> =
-                                citations.and_then(|sig: Signal<Vec<CitationSource>>| {
-                                    sig.get_untracked()
-                                        .into_iter()
-                                        .find(|src: &CitationSource| src.get_index() == idx_val)
-                                });
-                            cb(idx_val, found.as_ref());
-                        }
-                    })
-                    .mount()
+                child_nodes.push(
+                    EuvButton::new(chip_lbl, tokens)
+                        .outline()
+                        .small()
+                        .style(chip_st)
+                        .on_click(move |_: &UiEvent| {
+                            let cur: Option<usize> = selected_citation.get_untracked();
+                            let next: Option<usize> = if cur == Some(idx_val) {
+                                None
+                            } else {
+                                Some(idx_val)
+                            };
+                            let _: bool = selected_citation.set_if_changed(next);
+                            if let Some(cb) = &cite_cb_opt {
+                                let found: Option<CitationSource> =
+                                    citations.and_then(|sig: Signal<Vec<CitationSource>>| {
+                                        sig.get_untracked()
+                                            .into_iter()
+                                            .find(|src: &CitationSource| src.get_index() == idx_val)
+                                    });
+                                cb(idx_val, found.as_ref());
+                            }
+                        })
+                        .mount(),
+                );
             }
             StreamingMdInline::FootnoteRef(id) => {
                 let foot_st: Style = style! {
+                    FlexShrink::new(0.0)
+                    Margin::new(Edges::symmetric(0.0, 2.0))
                     FontSize::new(11.0)
                     FontWeight::Bold
                     TextColor::new(eva.get_link())
                 };
                 let label: String = format!("[^{id}]");
-                view! {
+                child_nodes.push(view! {
                     text {
                         style: foot_st
                         { label }
                     }
-                }
+                });
             }
             StreamingMdInline::HardBreak => {
                 let br_st: Style = style! {
                     Width::new(Length::Percent(100.0))
                     Height::new(Length::Px(2.0))
                 };
-                view! {
+                child_nodes.push(view! {
                     view {
                         style: br_st
                     }
-                }
+                });
             }
-        };
-        child_nodes.push(node);
+        }
     }
     if !child_nodes.is_empty() {
         ctx.append_many(root, child_nodes.as_slice());

@@ -152,8 +152,11 @@ pub(crate) fn measure_text_simd_or_fallback(
         || raw_bytes
             .last()
             .is_some_and(|byte: &u8| byte.is_ascii_whitespace());
-    let single_raw_line: bool =
-        is_ascii && !raw_bytes.is_empty() && !raw_bytes.contains(&b'\n') && !has_edge_space;
+    let single_raw_line: bool = !native_text_metrics_enabled()
+        && is_ascii
+        && !raw_bytes.is_empty()
+        && !raw_bytes.contains(&b'\n')
+        && !has_edge_space;
     if single_raw_line {
         let is_mono: bool = sample_style.get_family() == FontFamily::Monospace;
         let bold_factor: f32 = text_bold_advance_factor(sample_style);

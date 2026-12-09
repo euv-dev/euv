@@ -3,6 +3,12 @@ use super::*;
 /// Optional process-wide native glyph rasterizer hook registered by mobile/OS host bridges.
 pub(crate) static EXTERNAL_GLYPH_RASTERIZER: AtomicPtr<()> = AtomicPtr::new(null_mut());
 
+/// Process-wide toggle enabling native OS glyph advance metrics across layout, wrapping, and rendering.
+pub(crate) static NATIVE_TEXT_METRICS_ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Process-wide active DPI scale factor (`f32::to_bits`, defaults to `1.0`) for native text metric queries.
+pub(crate) static NATIVE_TEXT_METRICS_SCALE_BITS: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+
 /// Process-wide single persistent `OnceLock` FreeType 2 dynamic library handle initialized lazily on first glyph miss.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) static FREETYPE_LIB: OnceLock<Option<FreeTypeLib>> = OnceLock::new();
@@ -21,6 +27,12 @@ thread_local! {
     pub(crate) static THREAD_PRIMARY_FONT_BINDS: Cell<usize> = const { Cell::new(0) };
     /// Per-thread count of lazy native fallback font loads (CJK / symbol cascades) for telemetry and testing.
     pub(crate) static THREAD_FALLBACK_FONT_LOADS: Cell<usize> = const { Cell::new(0) };
+    /// Per-thread override for native text metrics mode (`0` = inherit global, `1` = force deterministic, `2` = force native).
+    pub(crate) static THREAD_TEXT_METRICS_MODE: Cell<u8> = const { Cell::new(TEXT_METRICS_MODE_INHERIT) };
+    /// Per-thread override for active DPI scale bits (`0` = inherit global scale).
+    pub(crate) static THREAD_TEXT_METRICS_SCALE_BITS: Cell<u32> = const { Cell::new(0) };
+    /// Per-thread O(1) native glyph advance cache eliminating repeated OS FFI queries during layout and wrapping.
+    pub(crate) static NATIVE_ADVANCE_CACHE: RefCell<NativeAdvanceCache> = const { RefCell::new(NativeAdvanceCache::new()) };
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]

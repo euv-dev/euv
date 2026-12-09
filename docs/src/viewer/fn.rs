@@ -3177,7 +3177,7 @@ fn mount_docs_toc_tree_branch(
     branch
 }
 
-/// Mounts the tree-structured document TOC widget (`On This Page` / `本页目录`) with nested heading branches and optional collapsible header for compact viewports.
+/// Mounts the tree-structured document TOC widget (`On This Page` localized heading) with nested heading branches and optional collapsible header for compact viewports.
 ///
 /// # Arguments
 ///

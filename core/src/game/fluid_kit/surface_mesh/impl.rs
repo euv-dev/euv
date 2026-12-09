@@ -4,6 +4,7 @@ use super::*;
 // SAFETY: `EngineWorkerPool::parallel_for_chunks` assigns disjoint row spans `[y0..y1)` to each worker.
 unsafe impl Sync for LiquidRgbaMutView {}
 
+/// Base pointer accessors for parallel liquid RGBA8 row views.
 #[cfg(not(target_arch = "wasm32"))]
 impl LiquidRgbaMutView {
     /// Returns the base mutable byte pointer while capturing the `Sync` wrapper by reference.

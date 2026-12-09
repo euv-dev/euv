@@ -24,6 +24,8 @@ pub enum UiAnomalyRule {
     DisplayListZOrder,
     /// Bounded widget or scroll subtree exposes two competing scroll regions simultaneously on the same axis or view.
     DualScrollRegion,
+    /// Two unshielded painted `DrawCommand::TextRun` lines intersect visually in the same display-list layer.
+    PaintedTextOverlap,
 }
 
 /// Severity classification assigned to each `UiAnomalyFinding`.

@@ -3468,44 +3468,41 @@ impl SoftwareRenderer {
                     let phys_scale_milli: u32 = (scale * 1000.0).round() as u32;
                     let base_x_phys: f32 = (rect.get_x() * scale).round();
                     let base_y_phys: f32 = (rect.get_y() * scale).round();
-                    let (glyph_run_start, glyph_run_len): (u32, u32) = if text.len()
-                        <= POSITIONED_RUN_MAX_TEXT_LEN
-                    {
-                        if let Some((cached_run, cached_glyphs)) = positioned_glyph_run_cache
-                            .lookup(key_hash, width_bits, phys_scale_milli)
-                        {
-                            if !cached_run.has_fractional_x || base_x_phys >= 0.0 {
-                                Self::emit_cached_glyph_run(
-                                    cached_glyphs,
-                                    (base_x_phys as i32, base_y_phys as i32),
-                                    (active_clip, phys_w, phys_h),
-                                    positioned_glyphs,
-                                )
-                            } else {
-                                let max_w: f32 = rect.get_width().max(1.0);
-                                if let Some((line_str, line_h)) =
-                                    measurer.try_single_line(text, *style, Some(max_w))
-                                {
-                                    Self::resolve_single_line_glyphs(
-                                        (line_str, line_h),
-                                        *rect,
-                                        *style,
-                                        (active_clip, phys_w, phys_h, scale),
-                                        (glyph_atlas, font_provider),
-                                        positioned_glyphs,
-                                        line_scratch,
-                                    )
-                                } else {
-                                    let width_key: u32 =
-                                        ((max_w * 10.0).round() as u32).min(u32::MAX - 1);
-                                    let layout_idx: u32 = text_layout_cache.get_or_insert_with(
+                    let use_native_metrics: bool = !font_provider.get_deterministic_only();
+                    let wrap_w: Option<f32> = if matches!(
+                        style.get_overflow(),
+                        TextOverflow::Wrap | TextOverflow::Ellipsis
+                    ) {
+                        Some(rect.get_width().max(1.0))
+                    } else {
+                        None
+                    };
+                    let width_key: u32 = match wrap_w {
+                        Some(max_w) => ((max_w * 10.0).round() as u32).min(u32::MAX - 1),
+                        None => u32::MAX,
+                    };
+                    let (glyph_run_start, glyph_run_len): (u32, u32) =
+                        with_native_text_metrics(use_native_metrics, scale, || {
+                            if text.len() <= POSITIONED_RUN_MAX_TEXT_LEN {
+                                if let Some((cached_run, cached_glyphs)) =
+                                    positioned_glyph_run_cache.lookup(
                                         key_hash,
-                                        width_key,
-                                        || measurer.measure(text, *style, Some(max_w)),
-                                    );
-                                    if let Some(layout) = text_layout_cache.get(layout_idx) {
-                                        Self::resolve_text_run_glyphs(
-                                            layout,
+                                        width_bits,
+                                        phys_scale_milli,
+                                    )
+                                {
+                                    if !cached_run.has_fractional_x || base_x_phys >= 0.0 {
+                                        Self::emit_cached_glyph_run(
+                                            cached_glyphs,
+                                            (base_x_phys as i32, base_y_phys as i32),
+                                            (active_clip, phys_w, phys_h),
+                                            positioned_glyphs,
+                                        )
+                                    } else if let Some((line_str, line_h)) =
+                                        measurer.try_single_line(text, *style, wrap_w)
+                                    {
+                                        Self::resolve_single_line_glyphs(
+                                            (line_str, line_h),
                                             *rect,
                                             *style,
                                             (active_clip, phys_w, phys_h, scale),
@@ -3514,104 +3511,136 @@ impl SoftwareRenderer {
                                             line_scratch,
                                         )
                                     } else {
-                                        (0, 0)
-                                    }
-                                }
-                            }
-                        } else {
-                            let max_w: f32 = rect.get_width().max(1.0);
-                            if let Some((line_str, line_h)) =
-                                measurer.try_single_line(text, *style, Some(max_w))
-                            {
-                                if style.get_align() == TextAlign::Left
-                                    && line_str.is_ascii()
-                                    && base_x_phys >= 0.0
-                                {
-                                    let run_start: u32 = positioned_glyphs.len() as u32;
-                                    let clip_x0_i: i32 = active_clip.get_x().ceil().max(0.0) as i32;
-                                    let clip_y0_i: i32 = (active_clip.get_y().ceil().max(0.0)
-                                        as i32)
-                                        .min(phys_h as i32);
-                                    let clip_x1_i: i32 = (active_clip.right().floor().max(0.0)
-                                        as i32)
-                                        .min(phys_w as i32);
-                                    let clip_y1_i: i32 = (active_clip.bottom().floor().max(0.0)
-                                        as i32)
-                                        .min(phys_h as i32);
-                                    let bx_i: i32 = base_x_phys as i32;
-                                    let by_i: i32 = base_y_phys as i32;
-                                    let phys_font_size: f32 = style.get_font_size() * scale;
-                                    let size_tenths: u16 =
-                                        (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
-                                    let bold: bool = style.get_weight().is_bold();
-                                    let monospace: bool =
-                                        style.get_family() == FontFamily::Monospace;
-                                    let italic: bool = style.get_italic();
-                                    let key_meta: (u16, bool, bool, bool) =
-                                        (size_tenths, bold, monospace, italic);
-                                    let ascii_table_idx: usize = glyph_atlas.ascii_table_index(
-                                        size_tenths,
-                                        bold,
-                                        monospace,
-                                        italic,
-                                    );
-                                    let line_h_phys: f32 = line_h * scale;
-                                    let letter_sp: f32 = style.get_letter_spacing() * scale;
-                                    let space_step: f32 = measure_char_advance(' ', *style) * scale;
-                                    let clip_ok: bool =
-                                        clip_x0_i < clip_x1_i && clip_y0_i < clip_y1_i;
-                                    if positioned_glyph_run_cache.is_streaming() {
-                                        positioned_glyph_run_cache.record_streaming_miss();
-                                        if clip_ok {
-                                            let mut pen_x: f32 = 0.0;
-                                            for &byte in line_str.as_bytes() {
-                                                if byte == b' ' {
-                                                    pen_x += space_step;
-                                                    continue;
-                                                }
-                                                let gx0: i32 = bx_i + (pen_x.round() as i32);
-                                                if gx0 >= clip_x1_i {
-                                                    break;
-                                                }
-                                                let slot: u32 = glyph_atlas
-                                                    .get_or_rasterize_ascii_slot_with(
-                                                        ascii_table_idx,
-                                                        byte,
-                                                        key_meta,
-                                                        font_provider,
-                                                    );
-                                                let glyph: &RasterizedGlyph =
-                                                    glyph_atlas.glyph_by_slot(slot);
-                                                let adv_phys: f32 = (glyph.get_advance() as f32)
-                                                    .max(1.0)
-                                                    + letter_sp;
-                                                let gw_u32: u32 = glyph.get_width();
-                                                let gh_u32: u32 = glyph.get_height();
-                                                let gw_u16: u16 =
-                                                    gw_u32.min(u16::MAX as u32) as u16;
-                                                let gh_u16: u16 =
-                                                    gh_u32.min(u16::MAX as u32) as u16;
-                                                if gx0 + (gw_u16 as i32) > clip_x0_i {
-                                                    let gy0: i32 = by_i
-                                                        + (((line_h_phys - (gh_u32 as f32)) * 0.5)
-                                                            .round()
-                                                            as i32);
-                                                    if gy0 < clip_y1_i
-                                                        && gy0 + (gh_u16 as i32) > clip_y0_i
-                                                    {
-                                                        positioned_glyphs.push(
-                                                            PositionedGlyph::new(
-                                                                slot, gx0, gy0, gw_u16, gh_u16,
-                                                            ),
-                                                        );
-                                                    }
-                                                }
-                                                pen_x += adv_phys;
-                                            }
+                                        let layout_idx: u32 = text_layout_cache.get_or_insert_with(
+                                            key_hash,
+                                            width_key,
+                                            || measurer.measure(text, *style, wrap_w),
+                                        );
+                                        if let Some(layout) = text_layout_cache.get(layout_idx) {
+                                            Self::resolve_text_run_glyphs(
+                                                layout,
+                                                *rect,
+                                                *style,
+                                                (active_clip, phys_w, phys_h, scale),
+                                                (glyph_atlas, font_provider),
+                                                positioned_glyphs,
+                                                line_scratch,
+                                            )
+                                        } else {
+                                            (0, 0)
                                         }
-                                    } else {
-                                        let (_, _): (CachedPositionedGlyphRun, &[PositionedGlyph]) =
-                                            positioned_glyph_run_cache.insert_with(
+                                    }
+                                } else if let Some((line_str, line_h)) =
+                                    measurer.try_single_line(text, *style, wrap_w)
+                                {
+                                    if style.get_align() == TextAlign::Left
+                                        && line_str.is_ascii()
+                                        && base_x_phys >= 0.0
+                                    {
+                                        let run_start: u32 = positioned_glyphs.len() as u32;
+                                        let clip_x0_i: i32 =
+                                            active_clip.get_x().ceil().max(0.0) as i32;
+                                        let clip_y0_i: i32 = (active_clip.get_y().ceil().max(0.0)
+                                            as i32)
+                                            .min(phys_h as i32);
+                                        let clip_x1_i: i32 = (active_clip.right().floor().max(0.0)
+                                            as i32)
+                                            .min(phys_w as i32);
+                                        let clip_y1_i: i32 = (active_clip.bottom().floor().max(0.0)
+                                            as i32)
+                                            .min(phys_h as i32);
+                                        let bx_i: i32 = base_x_phys as i32;
+                                        let by_i: i32 = base_y_phys as i32;
+                                        let phys_font_size: f32 = style.get_font_size() * scale;
+                                        let size_tenths: u16 =
+                                            (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
+                                        let bold: bool = style.get_weight().is_bold();
+                                        let monospace: bool =
+                                            style.get_family() == FontFamily::Monospace;
+                                        let italic: bool = style.get_italic();
+                                        let key_meta: (u16, bool, bool, bool) =
+                                            (size_tenths, bold, monospace, italic);
+                                        let ascii_table_idx: usize = glyph_atlas.ascii_table_index(
+                                            size_tenths,
+                                            bold,
+                                            monospace,
+                                            italic,
+                                        );
+                                        let line_h_phys: f32 = line_h * scale;
+                                        let letter_sp: f32 = style.get_letter_spacing() * scale;
+                                        let space_step: f32 = measure_effective_glyph_advance_phys(
+                                            ' ', *style, scale,
+                                        );
+                                        let tab_step: f32 = measure_effective_glyph_advance_phys(
+                                            '\t', *style, scale,
+                                        );
+                                        let clip_ok: bool =
+                                            clip_x0_i < clip_x1_i && clip_y0_i < clip_y1_i;
+                                        if positioned_glyph_run_cache.is_streaming() {
+                                            positioned_glyph_run_cache.record_streaming_miss();
+                                            if clip_ok {
+                                                let mut pen_x: f32 = 0.0;
+                                                for &byte in line_str.as_bytes() {
+                                                    if byte == b' ' {
+                                                        pen_x += space_step;
+                                                        continue;
+                                                    }
+                                                    if byte == b'\t' {
+                                                        pen_x += tab_step;
+                                                        continue;
+                                                    }
+                                                    if bx_i + (pen_x.round() as i32)
+                                                        >= clip_x1_i + 16
+                                                    {
+                                                        break;
+                                                    }
+                                                    let slot: u32 = glyph_atlas
+                                                        .get_or_rasterize_ascii_slot_with(
+                                                            ascii_table_idx,
+                                                            byte,
+                                                            key_meta,
+                                                            font_provider,
+                                                        );
+                                                    let glyph: &RasterizedGlyph =
+                                                        glyph_atlas.glyph_by_slot(slot);
+                                                    let adv_phys: f32 =
+                                                        glyph.advance_px().max(1.0) + letter_sp;
+                                                    let bearing_x: f32 =
+                                                        glyph.get_bearing_x() as f32;
+                                                    let gx0: i32 =
+                                                        bx_i + ((pen_x + bearing_x).round() as i32);
+                                                    let gw_u32: u32 = glyph.get_width();
+                                                    let gh_u32: u32 = glyph.get_height();
+                                                    let gw_u16: u16 =
+                                                        gw_u32.min(u16::MAX as u32) as u16;
+                                                    let gh_u16: u16 =
+                                                        gh_u32.min(u16::MAX as u32) as u16;
+                                                    if gx0 + (gw_u16 as i32) > clip_x0_i
+                                                        && gx0 < clip_x1_i
+                                                    {
+                                                        let gy0: i32 = by_i
+                                                            + (((line_h_phys - (gh_u32 as f32))
+                                                                * 0.5)
+                                                                .round()
+                                                                as i32);
+                                                        if gy0 < clip_y1_i
+                                                            && gy0 + (gh_u16 as i32) > clip_y0_i
+                                                        {
+                                                            positioned_glyphs.push(
+                                                                PositionedGlyph::new(
+                                                                    slot, gx0, gy0, gw_u16, gh_u16,
+                                                                ),
+                                                            );
+                                                        }
+                                                    }
+                                                    pen_x += adv_phys;
+                                                }
+                                            }
+                                        } else {
+                                            let (_, _): (
+                                                CachedPositionedGlyphRun,
+                                                &[PositionedGlyph],
+                                            ) = positioned_glyph_run_cache.insert_with(
                                                 (key_hash, width_bits, phys_scale_milli),
                                                 line_str.len(),
                                                 |out_slab: &mut Vec<PositionedGlyph>| {
@@ -3621,6 +3650,10 @@ impl SoftwareRenderer {
                                                     for &byte in line_str.as_bytes() {
                                                         if byte == b' ' {
                                                             pen_x += space_step;
+                                                            continue;
+                                                        }
+                                                        if byte == b'\t' {
+                                                            pen_x += tab_step;
                                                             continue;
                                                         }
                                                         let slot: u32 = glyph_atlas
@@ -3634,10 +3667,11 @@ impl SoftwareRenderer {
                                                         let glyph: &RasterizedGlyph =
                                                             glyph_atlas.glyph_by_slot(slot);
                                                         let adv_phys: f32 =
-                                                            (glyph.get_advance() as f32).max(1.0)
-                                                                + letter_sp;
-                                                        let pen_x_round: f32 = pen_x.round();
-                                                        if (pen_x - pen_x_round).abs() > 1e-4 {
+                                                            glyph.advance_px().max(1.0) + letter_sp;
+                                                        let draw_x: f32 =
+                                                            pen_x + (glyph.get_bearing_x() as f32);
+                                                        let draw_x_round: f32 = draw_x.round();
+                                                        if (draw_x - draw_x_round).abs() > 1e-4 {
                                                             has_frac = true;
                                                         }
                                                         let gw_u32: u32 = glyph.get_width();
@@ -3646,7 +3680,7 @@ impl SoftwareRenderer {
                                                             gw_u32.min(u16::MAX as u32) as u16;
                                                         let gh_u16: u16 =
                                                             gh_u32.min(u16::MAX as u32) as u16;
-                                                        let rx: i32 = pen_x_round as i32;
+                                                        let rx: i32 = draw_x_round as i32;
                                                         let ry: i32 =
                                                             ((line_h_phys - (gh_u32 as f32)) * 0.5)
                                                                 .round()
@@ -3675,119 +3709,116 @@ impl SoftwareRenderer {
                                                     (has_frac, max_slot)
                                                 },
                                             );
-                                    }
-                                    let run_len: u32 =
-                                        (positioned_glyphs.len() as u32).saturating_sub(run_start);
-                                    (run_start, run_len)
-                                } else {
-                                    let (cached_run, cached_glyphs): (
-                                        CachedPositionedGlyphRun,
-                                        &[PositionedGlyph],
-                                    ) = positioned_glyph_run_cache.insert_with(
-                                        (key_hash, width_bits, phys_scale_milli),
-                                        line_str.len(),
-                                        |out_slab: &mut Vec<PositionedGlyph>| {
-                                            Self::append_single_line_positioned_glyph_run(
+                                        }
+                                        let run_len: u32 = (positioned_glyphs.len() as u32)
+                                            .saturating_sub(run_start);
+                                        (run_start, run_len)
+                                    } else {
+                                        let (cached_run, cached_glyphs): (
+                                            CachedPositionedGlyphRun,
+                                            &[PositionedGlyph],
+                                        ) = positioned_glyph_run_cache.insert_with(
+                                            (key_hash, width_bits, phys_scale_milli),
+                                            line_str.len(),
+                                            |out_slab: &mut Vec<PositionedGlyph>| {
+                                                Self::append_single_line_positioned_glyph_run(
+                                                    (line_str, line_h),
+                                                    *rect,
+                                                    *style,
+                                                    scale,
+                                                    (glyph_atlas, font_provider),
+                                                    line_scratch,
+                                                    out_slab,
+                                                )
+                                            },
+                                        );
+                                        if !cached_run.has_fractional_x || base_x_phys >= 0.0 {
+                                            Self::emit_cached_glyph_run(
+                                                cached_glyphs,
+                                                (base_x_phys as i32, base_y_phys as i32),
+                                                (active_clip, phys_w, phys_h),
+                                                positioned_glyphs,
+                                            )
+                                        } else {
+                                            Self::resolve_single_line_glyphs(
                                                 (line_str, line_h),
                                                 *rect,
                                                 *style,
-                                                scale,
+                                                (active_clip, phys_w, phys_h, scale),
                                                 (glyph_atlas, font_provider),
+                                                positioned_glyphs,
                                                 line_scratch,
-                                                out_slab,
                                             )
-                                        },
-                                    );
-                                    if !cached_run.has_fractional_x || base_x_phys >= 0.0 {
-                                        Self::emit_cached_glyph_run(
-                                            cached_glyphs,
-                                            (base_x_phys as i32, base_y_phys as i32),
-                                            (active_clip, phys_w, phys_h),
-                                            positioned_glyphs,
-                                        )
-                                    } else {
-                                        Self::resolve_single_line_glyphs(
-                                            (line_str, line_h),
-                                            *rect,
-                                            *style,
-                                            (active_clip, phys_w, phys_h, scale),
-                                            (glyph_atlas, font_provider),
-                                            positioned_glyphs,
-                                            line_scratch,
-                                        )
+                                        }
                                     }
-                                }
-                            } else {
-                                let width_key: u32 =
-                                    ((max_w * 10.0).round() as u32).min(u32::MAX - 1);
-                                let layout_idx: u32 = text_layout_cache.get_or_insert_with(
-                                    key_hash,
-                                    width_key,
-                                    || measurer.measure(text, *style, Some(max_w)),
-                                );
-                                if let Some(layout) = text_layout_cache.get(layout_idx) {
-                                    let (cached_run, cached_glyphs): (
-                                        CachedPositionedGlyphRun,
-                                        &[PositionedGlyph],
-                                    ) = positioned_glyph_run_cache.insert_with(
-                                        (key_hash, width_bits, phys_scale_milli),
-                                        text.len(),
-                                        |out_slab: &mut Vec<PositionedGlyph>| {
-                                            Self::append_cached_positioned_glyph_run(
+                                } else {
+                                    let layout_idx: u32 = text_layout_cache.get_or_insert_with(
+                                        key_hash,
+                                        width_key,
+                                        || measurer.measure(text, *style, wrap_w),
+                                    );
+                                    if let Some(layout) = text_layout_cache.get(layout_idx) {
+                                        let (cached_run, cached_glyphs): (
+                                            CachedPositionedGlyphRun,
+                                            &[PositionedGlyph],
+                                        ) = positioned_glyph_run_cache.insert_with(
+                                            (key_hash, width_bits, phys_scale_milli),
+                                            text.len(),
+                                            |out_slab: &mut Vec<PositionedGlyph>| {
+                                                Self::append_cached_positioned_glyph_run(
+                                                    layout,
+                                                    *rect,
+                                                    *style,
+                                                    scale,
+                                                    (glyph_atlas, font_provider),
+                                                    line_scratch,
+                                                    out_slab,
+                                                )
+                                            },
+                                        );
+                                        if !cached_run.has_fractional_x || base_x_phys >= 0.0 {
+                                            Self::emit_cached_glyph_run(
+                                                cached_glyphs,
+                                                (base_x_phys as i32, base_y_phys as i32),
+                                                (active_clip, phys_w, phys_h),
+                                                positioned_glyphs,
+                                            )
+                                        } else {
+                                            Self::resolve_text_run_glyphs(
                                                 layout,
                                                 *rect,
                                                 *style,
-                                                scale,
+                                                (active_clip, phys_w, phys_h, scale),
                                                 (glyph_atlas, font_provider),
+                                                positioned_glyphs,
                                                 line_scratch,
-                                                out_slab,
                                             )
-                                        },
-                                    );
-                                    if !cached_run.has_fractional_x || base_x_phys >= 0.0 {
-                                        Self::emit_cached_glyph_run(
-                                            cached_glyphs,
-                                            (base_x_phys as i32, base_y_phys as i32),
-                                            (active_clip, phys_w, phys_h),
-                                            positioned_glyphs,
-                                        )
+                                        }
                                     } else {
-                                        Self::resolve_text_run_glyphs(
-                                            layout,
-                                            *rect,
-                                            *style,
-                                            (active_clip, phys_w, phys_h, scale),
-                                            (glyph_atlas, font_provider),
-                                            positioned_glyphs,
-                                            line_scratch,
-                                        )
+                                        (0, 0)
                                     }
+                                }
+                            } else {
+                                let layout_idx: u32 = text_layout_cache.get_or_insert_with(
+                                    key_hash,
+                                    width_key,
+                                    || measurer.measure(text, *style, wrap_w),
+                                );
+                                if let Some(layout) = text_layout_cache.get(layout_idx) {
+                                    Self::resolve_text_run_glyphs(
+                                        layout,
+                                        *rect,
+                                        *style,
+                                        (active_clip, phys_w, phys_h, scale),
+                                        (glyph_atlas, font_provider),
+                                        positioned_glyphs,
+                                        line_scratch,
+                                    )
                                 } else {
                                     (0, 0)
                                 }
                             }
-                        }
-                    } else {
-                        let max_w: f32 = rect.get_width().max(1.0);
-                        let width_key: u32 = ((max_w * 10.0).round() as u32).min(u32::MAX - 1);
-                        let layout_idx: u32 =
-                            text_layout_cache.get_or_insert_with(key_hash, width_key, || {
-                                measurer.measure(text, *style, Some(max_w))
-                            });
-                        if let Some(layout) = text_layout_cache.get(layout_idx) {
-                            Self::resolve_text_run_glyphs(
-                                layout,
-                                *rect,
-                                *style,
-                                (active_clip, phys_w, phys_h, scale),
-                                (glyph_atlas, font_provider),
-                                positioned_glyphs,
-                                line_scratch,
-                            )
-                        } else {
-                            (0, 0)
-                        }
-                    };
+                        });
                     if glyph_run_len == 0 {
                         continue;
                     }
@@ -3894,19 +3925,23 @@ impl SoftwareRenderer {
                     } else {
                         (None, u32::MAX)
                     };
+                    let use_native_metrics: bool = !font_provider.get_deterministic_only();
                     let key_hash: u64 = hash_text_layout_key(text, *style);
-                    let layout_idx: u32 =
-                        text_layout_cache.get_or_insert_with(key_hash, width_key, || {
-                            measurer.measure(text, *style, max_w)
+                    let caret_rect: Rect =
+                        with_native_text_metrics(use_native_metrics, scale, || {
+                            let layout_idx: u32 =
+                                text_layout_cache.get_or_insert_with(key_hash, width_key, || {
+                                    measurer.measure(text, *style, max_w)
+                                });
+                            Self::resolve_text_caret_rect(
+                                text_layout_cache.get(layout_idx),
+                                text,
+                                (*text_rect, *content_rect),
+                                *style,
+                                (*caret_height, scale, *multiline),
+                                (glyph_atlas, font_provider),
+                            )
                         });
-                    let caret_rect: Rect = Self::resolve_text_caret_rect(
-                        text_layout_cache.get(layout_idx),
-                        text,
-                        (*text_rect, *content_rect),
-                        *style,
-                        (*caret_height, scale, *multiline),
-                        (glyph_atlas, font_provider),
-                    );
                     let Some(caret_vis) = caret_rect.intersect(active_clip) else {
                         continue;
                     };
@@ -4501,29 +4536,26 @@ impl SoftwareRenderer {
     /// # Arguments
     ///
     /// - `(&str, f32)` - Tuple `(line_str, line_off_y)` of single line slice and physical vertical offset.
-    /// - `(f32, f32, f32, f32)` - Tuple `(line_h_phys, box_w_phys, letter_sp, space_step)`.
-    /// - `(TextAlign, TextOverflow, usize, (u16, bool, bool, bool))` - Tuple `(align, overflow, ascii_table_idx, key_meta)`.
+    /// - `(f32, f32, f32, f32, f32)` - Tuple `(line_h_phys, box_w_phys, letter_sp, space_step, tab_step)`.
+    /// - `(TextAlign, usize, (u16, bool, bool, bool))` - Tuple `(align, ascii_table_idx, key_meta)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
-    /// - `&mut Vec<(u32, f32, u16, u16)>` - Reusable single-line scratch buffer for `Center`/`Right` alignment.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Reusable single-line scratch buffer for alignment and bearing offsets.
     /// - `&mut Vec<PositionedGlyph>` - Destination flat glyph slab receiving relative glyphs.
     /// - `(&mut bool, &mut u32)` - Running `(has_fractional_x, max_glyph_slot)` accumulators.
     fn append_relative_line_glyphs(
         line_info: (&str, f32),
-        metrics: (f32, f32, f32, f32),
-        font_meta: (TextAlign, TextOverflow, usize, (u16, bool, bool, bool)),
+        metrics: (f32, f32, f32, f32, f32),
+        font_meta: (TextAlign, usize, (u16, bool, bool, bool)),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
-        line_scratch: &mut Vec<(u32, f32, u16, u16)>,
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
         out_glyphs: &mut Vec<PositionedGlyph>,
         state: (&mut bool, &mut u32),
     ) {
         let (line_str, line_off_y): (&str, f32) = line_info;
-        let (line_h_phys, box_w_phys, letter_sp, space_step): (f32, f32, f32, f32) = metrics;
-        let (align, overflow_mode, ascii_table_idx, key_meta): (
-            TextAlign,
-            TextOverflow,
-            usize,
-            (u16, bool, bool, bool),
-        ) = font_meta;
+        let (line_h_phys, box_w_phys, letter_sp, space_step, tab_step): (f32, f32, f32, f32, f32) =
+            metrics;
+        let (align, ascii_table_idx, key_meta): (TextAlign, usize, (u16, bool, bool, bool)) =
+            font_meta;
         let (size_tenths, bold, monospace, italic): (u16, bool, bool, bool) = key_meta;
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
         let (has_fractional_x, max_glyph_slot): (&mut bool, &mut u32) = state;
@@ -4533,7 +4565,10 @@ impl SoftwareRenderer {
             for &byte in line_str.as_bytes() {
                 if byte == b' ' {
                     line_w_phys += space_step;
-                    line_scratch.push((u32::MAX, space_step, 0, 0));
+                    line_scratch.push((u32::MAX, space_step, 0, 0, 0));
+                } else if byte == b'\t' {
+                    line_w_phys += tab_step;
+                    line_scratch.push((u32::MAX, tab_step, 0, 0, 0));
                 } else {
                     let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
                         ascii_table_idx,
@@ -4543,11 +4578,12 @@ impl SoftwareRenderer {
                     );
                     *max_glyph_slot = (*max_glyph_slot).max(slot);
                     let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
-                    let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+                    let adv_phys: f32 = glyph.advance_px().max(1.0) + letter_sp;
                     line_w_phys += adv_phys;
                     line_scratch.push((
                         slot,
                         adv_phys,
+                        glyph.get_bearing_x(),
                         glyph.get_width().min(u16::MAX as u32) as u16,
                         glyph.get_height().min(u16::MAX as u32) as u16,
                     ));
@@ -4571,46 +4607,38 @@ impl SoftwareRenderer {
                 .set_italic(italic);
             line_w_phys = Self::collect_non_ascii_line_clusters(
                 line_str,
-                (phys_font_size, letter_sp, space_step),
+                (phys_font_size, letter_sp, space_step, tab_step),
                 (ascii_table_idx, key_meta, cluster_style),
                 (glyph_atlas, font_provider),
                 line_scratch,
                 Some(max_glyph_slot),
             );
         }
-        let fit_scale: f32 = if overflow_mode != TextOverflow::Clip
-            && box_w_phys > 1.0
-            && line_w_phys > box_w_phys + 1.0
-        {
-            (box_w_phys / line_w_phys).clamp(0.94, 1.0)
-        } else {
-            1.0
-        };
-        let fitted_w_phys: f32 = line_w_phys * fit_scale;
         let align_x: f32 = match align {
             TextAlign::Left => 0.0,
-            TextAlign::Center => ((box_w_phys - fitted_w_phys) * 0.5).max(0.0),
-            TextAlign::Right => (box_w_phys - fitted_w_phys).max(0.0),
+            TextAlign::Center => ((box_w_phys - line_w_phys) * 0.5).max(0.0),
+            TextAlign::Right => (box_w_phys - line_w_phys).max(0.0),
         };
         let mut pen_x: f32 = align_x.round();
-        for &(slot, adv_phys, gw_u16, gh_u16) in line_scratch.iter() {
+        for &(slot, adv_phys, bearing_x, gw_u16, gh_u16) in line_scratch.iter() {
             if slot == u32::MAX {
-                pen_x += adv_phys * fit_scale;
+                pen_x += adv_phys;
                 continue;
             }
-            let pen_x_round: f32 = pen_x.round();
-            if (pen_x - pen_x_round).abs() > 1e-4 {
+            let draw_x: f32 = pen_x + (bearing_x as f32);
+            let draw_x_round: f32 = draw_x.round();
+            if (draw_x - draw_x_round).abs() > 1e-4 {
                 *has_fractional_x = true;
             }
             let glyph_v_off: f32 = ((line_h_phys - (gh_u16 as f32)) * 0.5).round();
             out_glyphs.push(PositionedGlyph::new(
                 slot,
-                pen_x_round as i32,
+                draw_x_round as i32,
                 (line_off_y + glyph_v_off) as i32,
                 gw_u16,
                 gh_u16,
             ));
-            pen_x += adv_phys * fit_scale;
+            pen_x += adv_phys;
         }
     }
 
@@ -4623,7 +4651,7 @@ impl SoftwareRenderer {
     /// - `TextStyle` - Typography style.
     /// - `f32` - Active DPI scale factor.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
-    /// - `&mut Vec<(u32, f32, u16, u16)>` - Reusable single-line scratch buffer.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Reusable single-line scratch buffer.
     /// - `&mut Vec<PositionedGlyph>` - Destination flat glyph slab.
     ///
     /// # Returns
@@ -4635,7 +4663,7 @@ impl SoftwareRenderer {
         style: TextStyle,
         scale: f32,
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
-        line_scratch: &mut Vec<(u32, f32, u16, u16)>,
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
         out_glyphs: &mut Vec<PositionedGlyph>,
     ) -> (bool, u32) {
         let (line_str, line_height_px): (&str, f32) = line_info;
@@ -4651,18 +4679,14 @@ impl SoftwareRenderer {
         let line_h_phys: f32 = line_height_px * scale;
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
-        let space_step: f32 = measure_char_advance(' ', style) * scale;
+        let space_step: f32 = measure_effective_glyph_advance_phys(' ', style, scale);
+        let tab_step: f32 = measure_effective_glyph_advance_phys('\t', style, scale);
         let mut has_fractional_x: bool = false;
         let mut max_glyph_slot: u32 = 0;
         Self::append_relative_line_glyphs(
             (line_str, 0.0),
-            (line_h_phys, box_w_phys, letter_sp, space_step),
-            (
-                style.get_align(),
-                style.get_overflow(),
-                ascii_table_idx,
-                key_meta,
-            ),
+            (line_h_phys, box_w_phys, letter_sp, space_step, tab_step),
+            (style.get_align(), ascii_table_idx, key_meta),
             (glyph_atlas, font_provider),
             line_scratch,
             out_glyphs,
@@ -4680,7 +4704,7 @@ impl SoftwareRenderer {
     /// - `TextStyle` - Typography style.
     /// - `f32` - Active DPI scale factor.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
-    /// - `&mut Vec<(u32, f32, u16, u16)>` - Reusable single-line scratch buffer.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Reusable single-line scratch buffer.
     /// - `&mut Vec<PositionedGlyph>` - Destination flat glyph slab.
     ///
     /// # Returns
@@ -4692,7 +4716,7 @@ impl SoftwareRenderer {
         style: TextStyle,
         scale: f32,
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
-        line_scratch: &mut Vec<(u32, f32, u16, u16)>,
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
         out_glyphs: &mut Vec<PositionedGlyph>,
     ) -> (bool, u32) {
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
@@ -4707,17 +4731,17 @@ impl SoftwareRenderer {
         let line_h_phys: f32 = layout.get_line_height_px() * scale;
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
-        let space_step: f32 = measure_char_advance(' ', style) * scale;
+        let space_step: f32 = measure_effective_glyph_advance_phys(' ', style, scale);
+        let tab_step: f32 = measure_effective_glyph_advance_phys('\t', style, scale);
         let align: TextAlign = style.get_align();
-        let overflow_mode: TextOverflow = style.get_overflow();
         let mut has_fractional_x: bool = false;
         let mut max_glyph_slot: u32 = 0;
         for (line_idx, line) in layout.get_lines().iter().enumerate() {
             let line_off_y: f32 = ((line_idx as f32) * line_h_phys).round();
             Self::append_relative_line_glyphs(
                 (line.get_text().as_str(), line_off_y),
-                (line_h_phys, box_w_phys, letter_sp, space_step),
-                (align, overflow_mode, ascii_table_idx, key_meta),
+                (line_h_phys, box_w_phys, letter_sp, space_step, tab_step),
+                (align, ascii_table_idx, key_meta),
                 (glyph_atlas, font_provider),
                 line_scratch,
                 out_glyphs,
@@ -4786,7 +4810,7 @@ impl SoftwareRenderer {
     /// - `(Rect, u32, u32, f32)` - Tuple `(active_clip, phys_w, phys_h, scale)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
     /// - `&mut Vec<PositionedGlyph>` - Frame-wide flat output buffer.
-    /// - `&mut Vec<(u32, f32, u16, u16)>` - Reusable single-line scratch buffer.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Reusable single-line scratch buffer.
     ///
     /// # Returns
     ///
@@ -4798,7 +4822,7 @@ impl SoftwareRenderer {
         clip_dims: (Rect, u32, u32, f32),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
         out_glyphs: &mut Vec<PositionedGlyph>,
-        line_scratch: &mut Vec<(u32, f32, u16, u16)>,
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
     ) -> (u32, u32) {
         let (line_str, line_height_px): (&str, f32) = line_info;
         let (clip, phys_w, phys_h, scale): (Rect, u32, u32, f32) = clip_dims;
@@ -4826,7 +4850,8 @@ impl SoftwareRenderer {
             glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
-        let space_step: f32 = measure_char_advance(' ', style) * scale;
+        let space_step: f32 = measure_effective_glyph_advance_phys(' ', style, scale);
+        let tab_step: f32 = measure_effective_glyph_advance_phys('\t', style, scale);
         let align: TextAlign = style.get_align();
         let run_start: u32 = out_glyphs.len() as u32;
         let clip_x1_f: f32 = clip_x1 as f32;
@@ -4836,7 +4861,10 @@ impl SoftwareRenderer {
             for &byte in line_str.as_bytes() {
                 if byte == b' ' {
                     acc_w += space_step;
-                    line_scratch.push((u32::MAX, space_step, 0, 0));
+                    line_scratch.push((u32::MAX, space_step, 0, 0, 0));
+                } else if byte == b'\t' {
+                    acc_w += tab_step;
+                    line_scratch.push((u32::MAX, tab_step, 0, 0, 0));
                 } else {
                     let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
                         ascii_table_idx,
@@ -4845,11 +4873,12 @@ impl SoftwareRenderer {
                         font_provider,
                     );
                     let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
-                    let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+                    let adv_phys: f32 = glyph.advance_px().max(1.0) + letter_sp;
                     acc_w += adv_phys;
                     line_scratch.push((
                         slot,
                         adv_phys,
+                        glyph.get_bearing_x(),
                         glyph.get_width().min(u16::MAX as u32) as u16,
                         glyph.get_height().min(u16::MAX as u32) as u16,
                     ));
@@ -4859,37 +4888,28 @@ impl SoftwareRenderer {
         } else {
             Self::collect_non_ascii_line_clusters(
                 line_str,
-                (phys_font_size, letter_sp, space_step),
+                (phys_font_size, letter_sp, space_step, tab_step),
                 (ascii_table_idx, key_meta, style),
                 (glyph_atlas, font_provider),
                 line_scratch,
                 None,
             )
         };
-        let fit_scale: f32 = if style.get_overflow() != TextOverflow::Clip
-            && box_w_phys > 1.0
-            && line_w_phys > box_w_phys + 1.0
-        {
-            (box_w_phys / line_w_phys).clamp(0.94, 1.0)
-        } else {
-            1.0
-        };
-        let fitted_w_phys: f32 = line_w_phys * fit_scale;
         let align_x: f32 = match align {
             TextAlign::Left => 0.0,
-            TextAlign::Center => ((box_w_phys - fitted_w_phys) * 0.5).max(0.0),
-            TextAlign::Right => (box_w_phys - fitted_w_phys).max(0.0),
+            TextAlign::Center => ((box_w_phys - line_w_phys) * 0.5).max(0.0),
+            TextAlign::Right => (box_w_phys - line_w_phys).max(0.0),
         };
         let mut pen_x: f32 = base_x_phys + align_x.round();
-        for &(slot, adv_phys, gw_u16, gh_u16) in line_scratch.iter() {
-            if pen_x > clip_x1_f {
+        for &(slot, adv_phys, bearing_x, gw_u16, gh_u16) in line_scratch.iter() {
+            if pen_x > clip_x1_f + 16.0 {
                 break;
             }
             if slot == u32::MAX {
-                pen_x += adv_phys * fit_scale;
+                pen_x += adv_phys;
                 continue;
             }
-            let gx0: i32 = pen_x.round() as i32;
+            let gx0: i32 = (pen_x + (bearing_x as f32)).round() as i32;
             let gw: i32 = gw_u16 as i32;
             if gx0 + gw > clip_x0 && gx0 < clip_x1 {
                 let gy0: i32 =
@@ -4898,7 +4918,7 @@ impl SoftwareRenderer {
                     out_glyphs.push(PositionedGlyph::new(slot, gx0, gy0, gw_u16, gh_u16));
                 }
             }
-            pen_x += adv_phys * fit_scale;
+            pen_x += adv_phys;
         }
         let run_len: u32 = (out_glyphs.len() as u32).saturating_sub(run_start);
         (run_start, run_len)
@@ -4914,7 +4934,7 @@ impl SoftwareRenderer {
     /// - `(Rect, u32, u32, f32)` - Tuple `(active_clip, phys_w, phys_h, scale)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
     /// - `&mut Vec<PositionedGlyph>` - Frame-wide flat output buffer for pre-positioned glyphs.
-    /// - `&mut Vec<(u32, f32, u16, u16)>` - Reusable single-line scratch buffer for `Center`/`Right` alignment.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Reusable single-line scratch buffer for alignment and bearing offsets.
     ///
     /// # Returns
     ///
@@ -4926,7 +4946,7 @@ impl SoftwareRenderer {
         clip_dims: (Rect, u32, u32, f32),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
         out_glyphs: &mut Vec<PositionedGlyph>,
-        line_scratch: &mut Vec<(u32, f32, u16, u16)>,
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
     ) -> (u32, u32) {
         let (clip, phys_w, phys_h, scale): (Rect, u32, u32, f32) = clip_dims;
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
@@ -4948,7 +4968,8 @@ impl SoftwareRenderer {
         let line_h_phys: f32 = layout.get_line_height_px() * scale;
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
-        let space_step: f32 = measure_char_advance(' ', style) * scale;
+        let space_step: f32 = measure_effective_glyph_advance_phys(' ', style, scale);
+        let tab_step: f32 = measure_effective_glyph_advance_phys('\t', style, scale);
         let base_x_phys: f32 = (rect.get_x() * scale).round();
         let base_y_phys: f32 = (rect.get_y() * scale).round();
         let clip_x1_f: f32 = clip_x1 as f32;
@@ -4969,7 +4990,10 @@ impl SoftwareRenderer {
                 for &byte in line_str.as_bytes() {
                     if byte == b' ' {
                         line_w_phys += space_step;
-                        line_scratch.push((u32::MAX, space_step, 0, 0));
+                        line_scratch.push((u32::MAX, space_step, 0, 0, 0));
+                    } else if byte == b'\t' {
+                        line_w_phys += tab_step;
+                        line_scratch.push((u32::MAX, tab_step, 0, 0, 0));
                     } else {
                         let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
                             ascii_table_idx,
@@ -4978,11 +5002,12 @@ impl SoftwareRenderer {
                             font_provider,
                         );
                         let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
-                        let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+                        let adv_phys: f32 = glyph.advance_px().max(1.0) + letter_sp;
                         line_w_phys += adv_phys;
                         line_scratch.push((
                             slot,
                             adv_phys,
+                            glyph.get_bearing_x(),
                             glyph.get_width().min(u16::MAX as u32) as u16,
                             glyph.get_height().min(u16::MAX as u32) as u16,
                         ));
@@ -4991,37 +5016,28 @@ impl SoftwareRenderer {
             } else {
                 line_w_phys = Self::collect_non_ascii_line_clusters(
                     line_str,
-                    (phys_font_size, letter_sp, space_step),
+                    (phys_font_size, letter_sp, space_step, tab_step),
                     (ascii_table_idx, key_meta, style),
                     (glyph_atlas, font_provider),
                     line_scratch,
                     None,
                 );
             }
-            let fit_scale: f32 = if style.get_overflow() != TextOverflow::Clip
-                && box_w_phys > 1.0
-                && line_w_phys > box_w_phys + 1.0
-            {
-                (box_w_phys / line_w_phys).clamp(0.94, 1.0)
-            } else {
-                1.0
-            };
-            let fitted_w_phys: f32 = line_w_phys * fit_scale;
             let align_x: f32 = match align {
                 TextAlign::Left => 0.0,
-                TextAlign::Center => ((box_w_phys - fitted_w_phys) * 0.5).max(0.0),
-                TextAlign::Right => (box_w_phys - fitted_w_phys).max(0.0),
+                TextAlign::Center => ((box_w_phys - line_w_phys) * 0.5).max(0.0),
+                TextAlign::Right => (box_w_phys - line_w_phys).max(0.0),
             };
             let mut pen_x: f32 = base_x_phys + align_x.round();
-            for &(slot, adv_phys, gw_u16, gh_u16) in line_scratch.iter() {
+            for &(slot, adv_phys, bearing_x, gw_u16, gh_u16) in line_scratch.iter() {
                 if slot == u32::MAX {
-                    pen_x += adv_phys * fit_scale;
+                    pen_x += adv_phys;
                     continue;
                 }
-                if pen_x > clip_x1_f {
+                if pen_x > clip_x1_f + 16.0 {
                     break;
                 }
-                let gx0: i32 = pen_x.round() as i32;
+                let gx0: i32 = (pen_x + (bearing_x as f32)).round() as i32;
                 let gw: i32 = gw_u16 as i32;
                 let gh: i32 = gh_u16 as i32;
                 if gx0 + gw > clip_x0 && gx0 < clip_x1 {
@@ -5031,7 +5047,7 @@ impl SoftwareRenderer {
                         out_glyphs.push(PositionedGlyph::new(slot, gx0, gy0, gw_u16, gh_u16));
                     }
                 }
-                pen_x += adv_phys * fit_scale;
+                pen_x += adv_phys;
             }
         }
         let run_len: u32 = (out_glyphs.len() as u32).saturating_sub(run_start);
@@ -5043,10 +5059,10 @@ impl SoftwareRenderer {
     /// # Arguments
     ///
     /// - `&str` - Non-ASCII line text slice.
-    /// - `(f32, f32, f32)` - Tuple `(phys_font_size, letter_sp, space_step)`.
+    /// - `(f32, f32, f32, f32)` - Tuple `(phys_font_size, letter_sp, space_step, tab_step)`.
     /// - `(usize, (u16, bool, bool, bool), TextStyle)` - Tuple `(ascii_table_idx, key_meta, style)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
-    /// - `&mut Vec<(u32, f32, u16, u16)>` - Destination per-line scratch buffer.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Destination per-line scratch buffer.
     /// - `Option<&mut u32>` - Optional running maximum non-cluster glyph slot tracker.
     ///
     /// # Returns
@@ -5054,13 +5070,13 @@ impl SoftwareRenderer {
     /// - `f32` - Total horizontal physical pixel advance width of `line_str`.
     fn collect_non_ascii_line_clusters(
         line_str: &str,
-        metrics: (f32, f32, f32),
+        metrics: (f32, f32, f32, f32),
         style_meta: (usize, (u16, bool, bool, bool), TextStyle),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
-        line_scratch: &mut Vec<(u32, f32, u16, u16)>,
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
         mut max_glyph_slot: Option<&mut u32>,
     ) -> f32 {
-        let (phys_font_size, letter_sp, space_step): (f32, f32, f32) = metrics;
+        let (phys_font_size, letter_sp, space_step, tab_step): (f32, f32, f32, f32) = metrics;
         let (ascii_table_idx, key_meta, style): (usize, (u16, bool, bool, bool), TextStyle) =
             style_meta;
         let (size_tenths, bold, monospace, italic): (u16, bool, bool, bool) = key_meta;
@@ -5074,7 +5090,12 @@ impl SoftwareRenderer {
             byte_idx = next_idx;
             if cluster == " " {
                 line_w_phys += space_step;
-                line_scratch.push((u32::MAX, space_step, 0, 0));
+                line_scratch.push((u32::MAX, space_step, 0, 0, 0));
+                continue;
+            }
+            if cluster == "\t" {
+                line_w_phys += tab_step;
+                line_scratch.push((u32::MAX, tab_step, 0, 0, 0));
                 continue;
             }
             if cluster.len() == 1 {
@@ -5089,11 +5110,12 @@ impl SoftwareRenderer {
                     *max_slot_ref = (*max_slot_ref).max(slot);
                 }
                 let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
-                let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+                let adv_phys: f32 = glyph.advance_px().max(1.0) + letter_sp;
                 line_w_phys += adv_phys;
                 line_scratch.push((
                     slot,
                     adv_phys,
+                    glyph.get_bearing_x(),
                     glyph.get_width().min(u16::MAX as u32) as u16,
                     glyph.get_height().min(u16::MAX as u32) as u16,
                 ));
@@ -5129,14 +5151,15 @@ impl SoftwareRenderer {
                 )
             };
             let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
-            if glyph.get_advance() == 0 && glyph.get_width() == 0 {
+            if glyph.advance_px() <= 0.0 && glyph.get_width() == 0 {
                 continue;
             }
-            let adv_phys: f32 = (glyph.get_advance() as f32).max(1.0) + letter_sp;
+            let adv_phys: f32 = glyph.advance_px().max(1.0) + letter_sp;
             line_w_phys += adv_phys;
             line_scratch.push((
                 slot,
                 adv_phys,
+                glyph.get_bearing_x(),
                 glyph.get_width().min(u16::MAX as u32) as u16,
                 glyph.get_height().min(u16::MAX as u32) as u16,
             ));
@@ -5177,71 +5200,74 @@ impl SoftwareRenderer {
         let italic: bool = style.get_italic();
         let key_meta: (u16, bool, bool, bool) = (size_tenths, bold, monospace, italic);
         let letter_sp: f32 = style.get_letter_spacing() * scale;
-        let space_step: f32 = measure_char_advance(' ', style) * scale;
-        let (last_w_phys, line_idx, line_h_phys): (f32, usize, f32) =
-            if let Some(layout) = layout_opt {
-                let lh: f32 = layout.get_line_height_px() * scale;
-                let idx: usize = layout.get_lines().len().saturating_sub(1);
-                let w_phys: f32 = if let Some(line) = layout.get_lines().last() {
-                    let ascii_table_idx: usize =
-                        glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
-                    let line_str: &str = line.get_text().as_str();
-                    let mut acc: f32 = if line_str.is_ascii() {
-                        let mut sum_w: f32 = 0.0;
-                        for &byte in line_str.as_bytes() {
-                            if byte == b' ' {
-                                sum_w += space_step;
-                            } else {
-                                let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
-                                    ascii_table_idx,
-                                    byte,
-                                    key_meta,
-                                    font_provider,
-                                );
-                                let adv: f32 =
-                                    (glyph_atlas.glyph_by_slot(slot).get_advance() as f32).max(1.0);
-                                sum_w += adv + letter_sp;
-                            }
+        let space_step: f32 = measure_effective_glyph_advance_phys(' ', style, scale);
+        let tab_step: f32 = measure_effective_glyph_advance_phys('\t', style, scale);
+        let (last_w_phys, line_idx, line_h_phys): (f32, usize, f32) = if let Some(layout) =
+            layout_opt
+        {
+            let lh: f32 = layout.get_line_height_px() * scale;
+            let idx: usize = layout.get_lines().len().saturating_sub(1);
+            let w_phys: f32 = if let Some(line) = layout.get_lines().last() {
+                let ascii_table_idx: usize =
+                    glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
+                let line_str: &str = line.get_text().as_str();
+                let mut acc: f32 = if line_str.is_ascii() {
+                    let mut sum_w: f32 = 0.0;
+                    for &byte in line_str.as_bytes() {
+                        if byte == b' ' {
+                            sum_w += space_step;
+                        } else if byte == b'\t' {
+                            sum_w += tab_step;
+                        } else {
+                            let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
+                                ascii_table_idx,
+                                byte,
+                                key_meta,
+                                font_provider,
+                            );
+                            let adv: f32 = glyph_atlas.glyph_by_slot(slot).advance_px().max(1.0);
+                            sum_w += adv + letter_sp;
                         }
-                        sum_w
-                    } else {
-                        let mut scratch: Vec<(u32, f32, u16, u16)> = Vec::new();
-                        Self::collect_non_ascii_line_clusters(
-                            line_str,
-                            (phys_font_size, letter_sp, space_step),
-                            (ascii_table_idx, key_meta, style),
-                            (glyph_atlas, font_provider),
-                            &mut scratch,
-                            None,
-                        )
-                    };
-                    let raw_tail: &str = raw_text.rsplit('\n').next().unwrap_or(raw_text);
-                    let raw_spaces: usize = raw_tail
-                        .bytes()
-                        .rev()
-                        .take_while(|b: &u8| *b == b' ')
-                        .count();
-                    let line_spaces: usize = line_str
-                        .bytes()
-                        .rev()
-                        .take_while(|b: &u8| *b == b' ')
-                        .count();
-                    let missing_spaces: usize = raw_spaces.saturating_sub(line_spaces);
-                    if missing_spaces > 0 {
-                        acc += (missing_spaces as f32) * space_step;
                     }
-                    acc
+                    sum_w
                 } else {
-                    0.0
+                    let mut scratch: Vec<(u32, f32, i16, u16, u16)> = Vec::new();
+                    Self::collect_non_ascii_line_clusters(
+                        line_str,
+                        (phys_font_size, letter_sp, space_step, tab_step),
+                        (ascii_table_idx, key_meta, style),
+                        (glyph_atlas, font_provider),
+                        &mut scratch,
+                        None,
+                    )
                 };
-                (w_phys, idx, lh)
+                let raw_tail: &str = raw_text.rsplit('\n').next().unwrap_or(raw_text);
+                let raw_spaces: usize = raw_tail
+                    .bytes()
+                    .rev()
+                    .take_while(|b: &u8| *b == b' ')
+                    .count();
+                let line_spaces: usize = line_str
+                    .bytes()
+                    .rev()
+                    .take_while(|b: &u8| *b == b' ')
+                    .count();
+                let missing_spaces: usize = raw_spaces.saturating_sub(line_spaces);
+                if missing_spaces > 0 {
+                    acc += (missing_spaces as f32) * space_step;
+                }
+                acc
             } else {
-                (
-                    0.0,
-                    0,
-                    (style.get_font_size() * style.get_line_height()).max(1.0) * scale,
-                )
+                0.0
             };
+            (w_phys, idx, lh)
+        } else {
+            (
+                0.0,
+                0,
+                (style.get_font_size() * style.get_line_height()).max(1.0) * scale,
+            )
+        };
         let caret_h_phys: f32 = (caret_height * scale).max(2.0);
         let caret_w_phys: f32 = (1.5 * scale).round().max(1.0);
         let min_x: f32 = (content_rect.get_x() * scale).round();

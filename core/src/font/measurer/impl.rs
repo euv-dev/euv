@@ -84,11 +84,12 @@ impl DeterministicTextMeasurer {
     /// - `f32` - Bold width multiplier.
     /// - `f32` - Letter spacing in logical pixels.
     /// - `f32` - Precomputed monospace advance width.
+    /// - `Option<&[f32; 128]>` - Optional cached native ASCII logical advance table.
     ///
     /// # Returns
     ///
     /// - `f32` - Exact advance width matching `measure_char_advance`.
-    #[inline(always)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[must_use]
     fn ascii_advance(
         byte: u8,
@@ -97,8 +98,11 @@ impl DeterministicTextMeasurer {
         bold_factor: f32,
         letter_spacing: f32,
         mono_w: f32,
+        native_ascii: Option<&[f32; 128]>,
     ) -> f32 {
-        if is_mono {
+        if let Some(table) = native_ascii {
+            table[byte as usize]
+        } else if is_mono {
             mono_w
         } else {
             font_size * ASCII_ADVANCE_LUT[byte as usize] * bold_factor + letter_spacing
@@ -113,17 +117,21 @@ impl DeterministicTextMeasurer {
     /// - `&[u8]` - Raw UTF-8 byte slice of `raw_line`.
     /// - `usize` - Starting UTF-8 byte offset (`< bytes.len()`).
     /// - `(bool, f32, f32, f32, f32, f32, f32, f32)` - Precomputed style metrics tuple.
+    /// - `TextStyle` - Active typography style for native non-ASCII queries.
+    /// - `Option<&[f32; 128]>` - Optional cached native ASCII logical advance table.
     ///
     /// # Returns
     ///
     /// - `(usize, f32, bool, bool)` - Tuple `(next_byte_idx, advance_width, is_space, is_wide)`.
-    #[inline(always)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[must_use]
     fn next_cluster_metrics(
         raw_line: &str,
         bytes: &[u8],
         byte_idx: usize,
         metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
+        style: TextStyle,
+        native_ascii: Option<&[f32; 128]>,
     ) -> (usize, f32, bool, bool) {
         let line_len: usize = bytes.len();
         let first_b: u8 = bytes[byte_idx];
@@ -147,11 +155,13 @@ impl DeterministicTextMeasurer {
                     bold_factor,
                     letter_spacing,
                     mono_w,
+                    native_ascii,
                 );
                 return (next_idx, adv, first_b == b' ', false);
             }
-        } else if (0xE5..=0xE9).contains(&first_b)
-            || (first_b == 0xE4 && byte_idx + 1 < line_len && bytes[byte_idx + 1] >= 0xB8)
+        } else if native_ascii.is_none()
+            && ((0xE5..=0xE9).contains(&first_b)
+                || (first_b == 0xE4 && byte_idx + 1 < line_len && bytes[byte_idx + 1] >= 0xB8))
         {
             let next_idx: usize = byte_idx + 3;
             if next_idx <= line_len {
@@ -179,10 +189,20 @@ impl DeterministicTextMeasurer {
                 bold_factor,
                 letter_spacing,
                 mono_w,
+                native_ascii,
             );
             return (ch_end, adv, is_space, false);
         }
         let is_emoji_cluster: bool = is_emoji_presentation_cluster(cluster);
+        if native_ascii.is_some() {
+            let adv: f32 = measure_effective_grapheme_advance(cluster, style);
+            let is_wide: bool = is_emoji_cluster
+                || cluster
+                    .chars()
+                    .find(|ch: &char| !is_zero_width_or_combining(*ch))
+                    .is_some_and(is_wide_unicode);
+            return (ch_end, adv, false, is_wide);
+        }
         if is_emoji_cluster {
             let adv: f32 = font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing;
             return (ch_end, adv, false, true);
@@ -200,6 +220,7 @@ impl DeterministicTextMeasurer {
                     bold_factor,
                     letter_spacing,
                     mono_w,
+                    native_ascii,
                 );
                 return (ch_end, adv, false, false);
             }
@@ -218,15 +239,19 @@ impl DeterministicTextMeasurer {
     ///
     /// - `&str` - Single line slice without `\n`.
     /// - `(bool, f32, f32, f32, f32, f32, f32, f32)` - Precomputed style metrics tuple.
+    /// - `TextStyle` - Active typography style.
+    /// - `Option<&[f32; 128]>` - Optional cached native ASCII logical advance table.
     ///
     /// # Returns
     ///
     /// - `(f32, usize)` - Total line advance width and character count.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     #[must_use]
     fn measure_raw_line_width(
         raw_line: &str,
         metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
+        style: TextStyle,
+        native_ascii: Option<&[f32; 128]>,
     ) -> (f32, usize) {
         let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, _): (
             bool,
@@ -242,6 +267,24 @@ impl DeterministicTextMeasurer {
         if raw_line.is_ascii() {
             let bytes: &[u8] = raw_line.as_bytes();
             let byte_len: usize = bytes.len();
+            if let Some(table) = native_ascii {
+                let (chunks, tail): (&[[u8; 4]], &[u8]) = bytes.as_chunks::<4>();
+                let mut sum0: f32 = 0.0;
+                let mut sum1: f32 = 0.0;
+                let mut sum2: f32 = 0.0;
+                let mut sum3: f32 = 0.0;
+                for blk in chunks.iter() {
+                    sum0 += table[blk[0] as usize];
+                    sum1 += table[blk[1] as usize];
+                    sum2 += table[blk[2] as usize];
+                    sum3 += table[blk[3] as usize];
+                }
+                let mut total: f32 = (sum0 + sum1) + (sum2 + sum3);
+                for &byte_val in tail.iter() {
+                    total += table[byte_val as usize];
+                }
+                return (total, byte_len);
+            }
             if is_mono {
                 return ((byte_len as f32) * mono_w, byte_len);
             }
@@ -270,7 +313,7 @@ impl DeterministicTextMeasurer {
         let line_len: usize = bytes.len();
         while byte_idx < line_len {
             let (next_idx, cluster_w, _, _): (usize, f32, bool, bool) =
-                Self::next_cluster_metrics(raw_line, bytes, byte_idx, metrics);
+                Self::next_cluster_metrics(raw_line, bytes, byte_idx, metrics, style, native_ascii);
             width += cluster_w;
             char_count += 1;
             byte_idx = next_idx;
@@ -288,11 +331,12 @@ impl DeterministicTextMeasurer {
     /// - `TextStyle` - Active typography style.
     /// - `Option<f32>` - Optional maximum width constraint.
     /// - `(bool, f32, f32, f32, f32, f32, f32, f32)` - Precomputed style metrics tuple.
+    /// - `Option<&[f32; 128]>` - Optional cached native ASCII logical advance table.
     ///
     /// # Returns
     ///
     /// - `f32` - Final line width after optional ellipsis truncation.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     #[must_use]
     fn ellipsis_line_width(
         raw_line: &str,
@@ -301,6 +345,7 @@ impl DeterministicTextMeasurer {
         style: TextStyle,
         max_width: Option<f32>,
         metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
+        native_ascii: Option<&[f32; 128]>,
     ) -> f32 {
         let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, _): (
             bool,
@@ -325,6 +370,7 @@ impl DeterministicTextMeasurer {
                 bold_factor,
                 letter_spacing,
                 mono_w,
+                native_ascii,
             );
             let ellipsis_w: f32 = dot_w * 3.0;
             if width <= ellipsis_w + 1.0 {
@@ -336,7 +382,14 @@ impl DeterministicTextMeasurer {
             let bytes: &[u8] = raw_line.as_bytes();
             while byte_idx < bytes.len() {
                 let (next_idx, char_width, _, _): (usize, f32, bool, bool) =
-                    Self::next_cluster_metrics(raw_line, bytes, byte_idx, metrics);
+                    Self::next_cluster_metrics(
+                        raw_line,
+                        bytes,
+                        byte_idx,
+                        metrics,
+                        style,
+                        native_ascii,
+                    );
                 if acc + char_width > target_w {
                     break;
                 }
@@ -513,14 +566,18 @@ impl DeterministicTextMeasurer {
     /// - `&str` - Single newline-free line slice.
     /// - `f32` - Effective wrap width limit including `WRAP_WIDTH_EPSILON`.
     /// - `(bool, f32, f32, f32, f32, f32, f32, f32)` - Precomputed style metrics tuple.
+    /// - `TextStyle` - Active typography style.
+    /// - `Option<&[f32; 128]>` - Optional cached native ASCII logical advance table.
     /// - `&mut Vec<TextLine>` - Output wrapped lines buffer.
     fn wrap_raw_line_into(
         raw_line: &str,
         limit: f32,
         metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
+        style: TextStyle,
+        native_ascii: Option<&[f32; 128]>,
         lines: &mut Vec<TextLine>,
     ) {
-        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, space_w): (
+        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, det_space_w): (
             bool,
             f32,
             f32,
@@ -530,6 +587,8 @@ impl DeterministicTextMeasurer {
             f32,
             f32,
         ) = metrics;
+        let space_w: f32 =
+            native_ascii.map_or(det_space_w, |table: &[f32; 128]| table[b' ' as usize]);
         let mut cur_state: (bool, usize, usize, Option<String>, f32, usize, bool) =
             (false, 0, 0, None, 0.0, 0, false);
         let mut word_has_chars: bool = false;
@@ -545,6 +604,7 @@ impl DeterministicTextMeasurer {
                     bold_factor,
                     letter_spacing,
                     mono_w,
+                    native_ascii,
                 );
                 let ch_end: usize = byte_idx + 1;
                 if blue_val == b' ' {
@@ -598,7 +658,14 @@ impl DeterministicTextMeasurer {
             let bytes: &[u8] = raw_line.as_bytes();
             while byte_idx < bytes.len() {
                 let (ch_end, char_width, is_space, wide): (usize, f32, bool, bool) =
-                    Self::next_cluster_metrics(raw_line, bytes, byte_idx, metrics);
+                    Self::next_cluster_metrics(
+                        raw_line,
+                        bytes,
+                        byte_idx,
+                        metrics,
+                        style,
+                        native_ascii,
+                    );
                 if is_space {
                     if cur_state.0 && cur_state.4 + word_w > limit {
                         Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, true);
@@ -700,16 +767,20 @@ impl DeterministicTextMeasurer {
     /// - `&str` - Single newline-free line slice.
     /// - `f32` - Effective wrap width limit including `WRAP_WIDTH_EPSILON`.
     /// - `(bool, f32, f32, f32, f32, f32, f32, f32)` - Precomputed style metrics tuple.
+    /// - `TextStyle` - Active typography style.
+    /// - `Option<&[f32; 128]>` - Optional cached native ASCII logical advance table.
     /// - `&mut usize` - Running wrapped line counter.
     /// - `&mut f32` - Running maximum line width accumulator.
     fn measure_wrapped_line_size(
         raw_line: &str,
         limit: f32,
         metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
+        style: TextStyle,
+        native_ascii: Option<&[f32; 128]>,
         line_count: &mut usize,
         max_line_w: &mut f32,
     ) {
-        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, space_w): (
+        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, det_space_w): (
             bool,
             f32,
             f32,
@@ -719,6 +790,8 @@ impl DeterministicTextMeasurer {
             f32,
             f32,
         ) = metrics;
+        let space_w: f32 =
+            native_ascii.map_or(det_space_w, |table: &[f32; 128]| table[b' ' as usize]);
         let mut cur_state: (bool, f32, usize) = (false, 0.0, 0);
         let mut word_has_chars: bool = false;
         let mut word_w: f32 = 0.0;
@@ -731,6 +804,7 @@ impl DeterministicTextMeasurer {
                     bold_factor,
                     letter_spacing,
                     mono_w,
+                    native_ascii,
                 );
                 if blue_val == b' ' {
                     if cur_state.0 && cur_state.1 + word_w > limit {
@@ -779,7 +853,14 @@ impl DeterministicTextMeasurer {
             let bytes: &[u8] = raw_line.as_bytes();
             while byte_idx < bytes.len() {
                 let (ch_end, char_width, is_space, wide): (usize, f32, bool, bool) =
-                    Self::next_cluster_metrics(raw_line, bytes, byte_idx, metrics);
+                    Self::next_cluster_metrics(
+                        raw_line,
+                        bytes,
+                        byte_idx,
+                        metrics,
+                        style,
+                        native_ascii,
+                    );
                 if is_space {
                     if cur_state.0 && cur_state.1 + word_w > limit {
                         Self::flush_wrapped_size(
@@ -875,15 +956,18 @@ impl DeterministicTextMeasurer {
     /// - `TextStyle` - Active typography style.
     /// - `Option<f32>` - Optional maximum width constraint.
     /// - `(bool, f32, f32, f32, f32, f32, f32, f32)` - Precomputed style metrics tuple.
+    /// - `Option<&[f32; 128]>` - Optional cached native ASCII logical advance table.
     /// - `&mut Vec<TextLine>` - Output lines buffer.
     fn push_unwrapped_line(
         raw_line: &str,
         style: TextStyle,
         max_width: Option<f32>,
         metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
+        native_ascii: Option<&[f32; 128]>,
         lines: &mut Vec<TextLine>,
     ) {
-        let (width, char_count): (f32, usize) = Self::measure_raw_line_width(raw_line, metrics);
+        let (width, char_count): (f32, usize) =
+            Self::measure_raw_line_width(raw_line, metrics, style, native_ascii);
         if style.get_overflow() == TextOverflow::Ellipsis
             && let Some(limit) = max_width
             && width > limit + 0.5
@@ -907,6 +991,7 @@ impl DeterministicTextMeasurer {
                 bold_factor,
                 letter_spacing,
                 mono_w,
+                native_ascii,
             );
             let ellipsis_w: f32 = dot_w * 3.0;
             if width <= ellipsis_w + 1.0 {
@@ -919,7 +1004,14 @@ impl DeterministicTextMeasurer {
                 let bytes: &[u8] = raw_line.as_bytes();
                 while byte_idx < bytes.len() {
                     let (next_idx, char_width, _, _): (usize, f32, bool, bool) =
-                        Self::next_cluster_metrics(raw_line, bytes, byte_idx, metrics);
+                        Self::next_cluster_metrics(
+                            raw_line,
+                            bytes,
+                            byte_idx,
+                            metrics,
+                            style,
+                            native_ascii,
+                        );
                     if acc + char_width > target_w {
                         break;
                     }
@@ -968,8 +1060,9 @@ impl DeterministicTextMeasurer {
                 {
                     let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) =
                         Self::style_metrics(style);
+                    let native_table: Option<[f32; 128]> = copy_effective_ascii_advances(style);
                     let (width, char_count): (f32, usize) =
-                        Self::measure_raw_line_width(text, metrics);
+                        Self::measure_raw_line_width(text, metrics, style, native_table.as_ref());
                     if width > limit + 0.5 && char_count > 2 {
                         return None;
                     }
@@ -983,7 +1076,9 @@ impl DeterministicTextMeasurer {
                     }
                     let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) =
                         Self::style_metrics(style);
-                    let (width, _): (f32, usize) = Self::measure_raw_line_width(text, metrics);
+                    let native_table: Option<[f32; 128]> = copy_effective_ascii_advances(style);
+                    let (width, _): (f32, usize) =
+                        Self::measure_raw_line_width(text, metrics, style, native_table.as_ref());
                     let limit: f32 = raw_limit.max(1.0) + WRAP_WIDTH_EPSILON;
                     if width + 1e-3 > limit {
                         return None;
@@ -1019,6 +1114,8 @@ impl TextMeasurer for DeterministicTextMeasurer {
             );
         }
         let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) = Self::style_metrics(style);
+        let native_table: Option<[f32; 128]> = copy_effective_ascii_advances(style);
+        let native_ref: Option<&[f32; 128]> = native_table.as_ref();
         let wrap_limit: Option<f32> = match style.get_overflow() {
             TextOverflow::Wrap => max_width.filter(|width_val: &f32| *width_val > 0.0),
             TextOverflow::Clip | TextOverflow::Ellipsis => None,
@@ -1026,7 +1123,7 @@ impl TextMeasurer for DeterministicTextMeasurer {
         let single_raw_line: bool = !text.as_bytes().contains(&b'\n');
         if single_raw_line && wrap_limit.is_none() {
             let mut lines: Vec<TextLine> = Vec::with_capacity(1);
-            Self::push_unwrapped_line(text, style, max_width, metrics, &mut lines);
+            Self::push_unwrapped_line(text, style, max_width, metrics, native_ref, &mut lines);
             let line_w: f32 = lines[0].get_width();
             return TextLayoutResult::new(lines, Size::new(line_w, line_height_px), line_height_px);
         }
@@ -1034,15 +1131,19 @@ impl TextMeasurer for DeterministicTextMeasurer {
         if let Some(raw_limit) = wrap_limit {
             let limit: f32 = raw_limit.max(1.0) + WRAP_WIDTH_EPSILON;
             if single_raw_line {
-                Self::wrap_raw_line_into(text, limit, metrics, &mut lines);
+                Self::wrap_raw_line_into(text, limit, metrics, style, native_ref, &mut lines);
             } else {
                 for raw_line in text.split('\n') {
-                    Self::wrap_raw_line_into(raw_line, limit, metrics, &mut lines);
+                    Self::wrap_raw_line_into(
+                        raw_line, limit, metrics, style, native_ref, &mut lines,
+                    );
                 }
             }
         } else {
             for raw_line in text.split('\n') {
-                Self::push_unwrapped_line(raw_line, style, max_width, metrics, &mut lines);
+                Self::push_unwrapped_line(
+                    raw_line, style, max_width, metrics, native_ref, &mut lines,
+                );
             }
         }
         let max_line_w: f32 = lines.iter().fold(0.0_f32, |acc: f32, line: &TextLine| {
@@ -1070,15 +1171,19 @@ impl TextMeasurer for DeterministicTextMeasurer {
             return Size::new(0.0, line_height_px);
         }
         let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) = Self::style_metrics(style);
+        let native_table: Option<[f32; 128]> = copy_effective_ascii_advances(style);
+        let native_ref: Option<&[f32; 128]> = native_table.as_ref();
         let wrap_limit: Option<f32> = match style.get_overflow() {
             TextOverflow::Wrap => max_width.filter(|width_val: &f32| *width_val > 0.0),
             TextOverflow::Clip | TextOverflow::Ellipsis => None,
         };
         let single_raw_line: bool = !text.as_bytes().contains(&b'\n');
         if single_raw_line && wrap_limit.is_none() {
-            let (width, char_count): (f32, usize) = Self::measure_raw_line_width(text, metrics);
-            let final_w: f32 =
-                Self::ellipsis_line_width(text, width, char_count, style, max_width, metrics);
+            let (width, char_count): (f32, usize) =
+                Self::measure_raw_line_width(text, metrics, style, native_ref);
+            let final_w: f32 = Self::ellipsis_line_width(
+                text, width, char_count, style, max_width, metrics, native_ref,
+            );
             return Size::new(final_w, line_height_px);
         }
         let mut line_count: usize = 0;
@@ -1090,6 +1195,8 @@ impl TextMeasurer for DeterministicTextMeasurer {
                     text,
                     limit,
                     metrics,
+                    style,
+                    native_ref,
                     &mut line_count,
                     &mut max_line_w,
                 );
@@ -1099,6 +1206,8 @@ impl TextMeasurer for DeterministicTextMeasurer {
                         raw_line,
                         limit,
                         metrics,
+                        style,
+                        native_ref,
                         &mut line_count,
                         &mut max_line_w,
                     );
@@ -1107,9 +1216,9 @@ impl TextMeasurer for DeterministicTextMeasurer {
         } else {
             for raw_line in text.split('\n') {
                 let (width, char_count): (f32, usize) =
-                    Self::measure_raw_line_width(raw_line, metrics);
+                    Self::measure_raw_line_width(raw_line, metrics, style, native_ref);
                 let final_w: f32 = Self::ellipsis_line_width(
-                    raw_line, width, char_count, style, max_width, metrics,
+                    raw_line, width, char_count, style, max_width, metrics, native_ref,
                 );
                 if final_w > max_line_w {
                     max_line_w = final_w;

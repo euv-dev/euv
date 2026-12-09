@@ -486,3 +486,12 @@ pub enum EuvMarkdownBlock {
         children: Vec<EuvMarkdownBlock>,
     },
 }
+
+/// Native live-preview renderer mode supported by `EuvCodeBlock` header toggles.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CodePreviewKind {
+    /// Render Markdown code natively via `EuvMarkdown` (with nested preview disabled to prevent recursion).
+    Markdown,
+    /// Render HTML5 markup natively via zero-WebView `render_html_preview`.
+    Html,
+}
