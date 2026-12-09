@@ -5783,3 +5783,325 @@ fn mobile_touch_selection_input_word_drag_select_all_and_copy() {
     assert!(!app.get_scene().is_touch_selection_active());
     assert_eq!(app.get_scene().get_selected_text(), None);
 }
+
+#[test]
+fn mobile_touch_selection_edge_branches_and_overlay_invariants() {
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg.get_mut_window().set_width(420).set_height(640);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let viewport: Size = Size::new(420.0, 640.0);
+    let ids: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+    let ids_mount: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&ids);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root_node: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(420.0))
+                .height(Length::Number(640.0))
+                .direction(FlexDirection::Column)
+                .gap(8.0)
+                .padding(Edges::all(16.0)),
+        );
+        let text_box: NodeId = ctx.view(
+            Style::default()
+                .direction(FlexDirection::Column)
+                .gap(8.0)
+                .text_select(TextSelectMode::SelectAndCopy),
+        );
+        let p1: NodeId = ctx.text(
+            "First paragraph".to_string(),
+            Style::default().font_size(16.0),
+        );
+        let p2: NodeId = ctx.text(
+            "Second paragraph".to_string(),
+            Style::default().font_size(16.0),
+        );
+        let non_sel: NodeId = ctx.text(
+            "Locked text".to_string(),
+            Style::default()
+                .font_size(16.0)
+                .text_select(TextSelectMode::None),
+        );
+        let empty_input: NodeId = ctx.input(
+            InputNodeState::text(""),
+            Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(36.0))
+                .font_size(16.0),
+        );
+        let disabled_input: NodeId = ctx.input(
+            InputNodeState::text("Disabled value").with_disabled(true),
+            Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(36.0))
+                .font_size(16.0),
+        );
+        let secret_narrow_input: NodeId = ctx.input(
+            InputNodeState::text("secret_pw_1234567890").with_password(true),
+            Style::default()
+                .width(Length::Number(4.0))
+                .height(Length::Number(32.0))
+                .font_size(16.0),
+        );
+        let multiline_input: NodeId = ctx.input(
+            InputNodeState::text("line one\nline two").with_multiline(true),
+            Style::default()
+                .width(Length::Number(220.0))
+                .height(Length::Number(64.0))
+                .font_size(16.0),
+        );
+        let long_pan_input: NodeId = ctx.input(
+            InputNodeState::text(
+                "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+            ),
+            Style::default()
+                .width(Length::Number(96.0))
+                .height(Length::Number(36.0))
+                .padding(Edges::all(4.0))
+                .font_size(16.0),
+        );
+        ctx.append(text_box, p1);
+        ctx.append(text_box, p2);
+        ctx.append(root_node, text_box);
+        ctx.append(root_node, non_sel);
+        ctx.append(root_node, empty_input);
+        ctx.append(root_node, disabled_input);
+        ctx.append(root_node, secret_narrow_input);
+        ctx.append(root_node, multiline_input);
+        ctx.append(root_node, long_pan_input);
+        *ids_mount.borrow_mut() = vec![
+            root_node,
+            p1,
+            p2,
+            non_sel,
+            empty_input,
+            disabled_input,
+            secret_narrow_input,
+            multiline_input,
+            long_pan_input,
+        ];
+        root_node
+    });
+    let _: FrameStats = app.step_frame().expect("initial layout");
+    let captured: Vec<NodeId> = ids.borrow().clone();
+    let root_node: NodeId = captured[0];
+    let p1: NodeId = captured[1];
+    let p2: NodeId = captured[2];
+    let non_sel: NodeId = captured[3];
+    let empty_input: NodeId = captured[4];
+    let disabled_input: NodeId = captured[5];
+    let secret_narrow_input: NodeId = captured[6];
+    let multiline_input: NodeId = captured[7];
+    let long_pan_input: NodeId = captured[8];
+
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            assert!(tree.compute_touch_selection_overlay(viewport).is_none());
+            tree.dismiss_touch_selection();
+            let _: &mut SceneTree = tree.set_touch_selection_active(true);
+            assert!(tree.compute_touch_selection_overlay(viewport).is_none());
+            tree.set_touch_selection_input_node(Some(p1));
+            assert!(tree.compute_touch_selection_overlay(viewport).is_none());
+            tree.set_text_selection(None);
+            assert!(tree.is_touch_selection_active());
+            tree.dismiss_touch_selection();
+            assert!(!tree.is_touch_selection_active());
+
+            tree.set_text_selection(Some(SelectionState::single(p1, 2, 2)));
+            assert!(tree.ordered_text_selection_endpoints().is_none());
+            tree.set_text_selection(Some(SelectionState::new(p1, 0, p2, 6)));
+            assert_eq!(
+                tree.ordered_text_selection_endpoints(),
+                Some((p1, 0, p2, 6))
+            );
+            tree.set_text_selection(Some(SelectionState::new(p2, 6, p1, 0)));
+            assert_eq!(
+                tree.ordered_text_selection_endpoints(),
+                Some((p1, 0, p2, 6))
+            );
+
+            assert_eq!(tree.compare_text_positions(p1, (p1, 1), (p1, 4)), -1);
+            assert_eq!(tree.compare_text_positions(p1, (p1, 4), (p1, 1)), 1);
+            assert_eq!(tree.compare_text_positions(p1, (p1, 2), (p1, 2)), 0);
+            assert_eq!(tree.compare_text_positions(p1, (p1, 0), (p2, 0)), -1);
+            assert_eq!(tree.compare_text_positions(p1, (p2, 0), (p1, 0)), 1);
+            assert_eq!(tree.compare_text_positions(p1, (root_node, 0), (p2, 0)), 0);
+
+            assert!(tree.input_node_text_layout_rect(p1).is_none());
+            assert!(tree.input_node_text_layout_rect(empty_input).is_none());
+            let secret_layout: Option<(Rect, Rect, TextStyle, String)> =
+                tree.input_node_text_layout_rect(secret_narrow_input);
+            assert!(secret_layout.is_some());
+            if let Some((_, _, _, masked)) = secret_layout {
+                assert!(masked.chars().all(|ch: char| ch == '*'));
+            }
+            assert!(tree.input_node_text_layout_rect(multiline_input).is_some());
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(long_pan_input));
+            let pan_layout: Option<(Rect, Rect, TextStyle, String)> =
+                tree.input_node_text_layout_rect(long_pan_input);
+            assert!(pan_layout.is_some());
+            if let Some(node) = tree.get_node_mut(multiline_input)
+                && let NodeKind::Input(state) = node.get_mut_kind()
+            {
+                state.select_all();
+            }
+            let _: &mut SceneTree = tree.set_touch_selection_active(true);
+            tree.set_touch_selection_input_node(Some(multiline_input));
+            let ov: TouchSelectionOverlayGeometry = tree
+                .compute_touch_selection_overlay(viewport)
+                .expect("input overlay");
+            assert!(tree.is_point_inside_active_selection(Point::new(
+                (ov.get_start_x() + ov.get_end_x()) * 0.5,
+                (ov.get_start_top_y() + ov.get_start_bottom_y()) * 0.5,
+            )));
+            assert!(!tree.is_point_inside_active_selection(Point::new(400.0, 620.0)));
+            tree.dismiss_touch_selection();
+
+            tree.set_text_selection(Some(SelectionState::single(p1, 0, 5)));
+            let _: &mut SceneTree = tree.set_touch_selection_active(true);
+            let p1_rect: Rect = tree.text_node_screen_content_rect(p1).expect("p1 rect");
+            assert!(tree.is_point_inside_active_selection(Point::new(
+                p1_rect.get_x() + 8.0,
+                p1_rect.get_y() + p1_rect.get_height() * 0.5,
+            )));
+            assert!(!tree.is_point_inside_active_selection(Point::new(400.0, 620.0)));
+            tree.dismiss_touch_selection();
+        },
+        (),
+    );
+
+    for (idx, target_id) in [non_sel, empty_input, disabled_input]
+        .into_iter()
+        .enumerate()
+    {
+        let rect: Rect = app
+            .get_scene()
+            .with_read(
+                |tree: &SceneTree| tree.text_node_screen_content_rect(target_id),
+                None,
+            )
+            .expect("target rect");
+        let pt: Point = Point::new(rect.get_x() + 12.0, rect.get_y() + rect.get_height() * 0.5);
+        let pid: u64 = 100 + idx as u64;
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::new(
+                pid,
+                PointerDevice::Touch,
+                pt,
+                PointerButton::Primary,
+                1.0,
+                Modifiers::default(),
+            ),
+        ));
+        for _ in 0..32 {
+            let _: FrameStats = app.step_frame().expect("hold tick");
+        }
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::new(
+                pid,
+                PointerDevice::Touch,
+                pt,
+                PointerButton::Primary,
+                0.0,
+                Modifiers::default(),
+            ),
+        ));
+        let _: FrameStats = app.step_frame().expect("release tick");
+        assert!(!app.get_scene().is_touch_selection_active());
+    }
+
+    let p1_rect: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| tree.text_node_screen_content_rect(p1),
+            None,
+        )
+        .expect("p1 rect");
+    let p1_pt: Point = Point::new(
+        p1_rect.get_x() + 14.0,
+        p1_rect.get_y() + p1_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            200,
+            PointerDevice::Touch,
+            p1_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    for _ in 0..32 {
+        let _: FrameStats = app.step_frame().expect("p1 long press");
+    }
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            200,
+            PointerDevice::Touch,
+            p1_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("p1 release");
+    assert!(app.get_scene().is_touch_selection_active());
+
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            201,
+            PointerDevice::Touch,
+            p1_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            201,
+            PointerDevice::Touch,
+            p1_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app
+        .step_frame()
+        .expect("tap inside selection keeps touch mode");
+    assert!(app.get_scene().is_touch_selection_active());
+
+    let outside_pt: Point = Point::new(380.0, 580.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            202,
+            PointerDevice::Mouse,
+            outside_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            202,
+            PointerDevice::Mouse,
+            outside_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().expect("mouse down dismisses touch mode");
+    assert!(!app.get_scene().is_touch_selection_active());
+}
