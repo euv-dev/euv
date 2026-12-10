@@ -364,3 +364,35 @@ pub struct ParallelLayoutSolver {
     /// Diagnostics captured from the most recent `compute_tree` invocation.
     pub(crate) last_stats: ParallelLayoutStats,
 }
+
+/// Raw disjoint pointer view enabling multi-core parallel writeback of `ParallelOutputArena` into `SceneTree`, `SceneLayoutSoa`, and `SplitLayoutCache`.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DisjointTreeCommitView {
+    /// Raw mutable pointer to `SceneLayoutSoa::layout_boxes`.
+    pub(crate) soa_boxes_ptr: *mut LayoutBox,
+    /// Raw mutable pointer to `SceneLayoutSoa::dirty_masks`.
+    pub(crate) soa_dirty_ptr: *mut u16,
+    /// Length of `soa_boxes` and `soa_dirty`.
+    pub(crate) soa_len: usize,
+    /// Raw mutable pointer to `SceneLayoutSoa::gpu_outputs`.
+    pub(crate) gpu_out_ptr: *mut GpuLayoutNodeOutput,
+    /// Length of `gpu_outputs`.
+    pub(crate) gpu_out_len: usize,
+    /// Raw mutable pointer to `SceneTree::nodes`.
+    pub(crate) tree_nodes_ptr: *mut SceneNode,
+    /// Length of `SceneTree::nodes`.
+    pub(crate) tree_nodes_len: usize,
+    /// Raw mutable pointer to `SceneTree::meta`.
+    pub(crate) tree_meta_ptr: *mut NodeMeta,
+    /// Length of `SceneTree::meta`.
+    pub(crate) tree_meta_len: usize,
+    /// Raw mutable pointer to `SceneTree::subtree_bounds`.
+    pub(crate) tree_sub_bounds_ptr: *mut Rect,
+    /// Raw mutable pointer to `SceneTree::subtree_bounds_gen`.
+    pub(crate) tree_sub_gen_ptr: *mut u32,
+    /// Guaranteed length of `SceneTree::subtree_bounds`.
+    pub(crate) tree_sub_len: usize,
+    /// Disjoint per-slot `SplitLayoutCache` writer view.
+    pub(crate) cache_view: DisjointSplitCacheView,
+}

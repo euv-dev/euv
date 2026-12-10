@@ -11,6 +11,10 @@ pub struct VerifyAllocGuard {
     pub(crate) start_allocs: u64,
 }
 
+/// Panic-safe atomic spin-lock guard serializing in-process headless verify runs without `std::sync::Mutex`.
+#[derive(Debug)]
+pub(crate) struct VerifyRunLockGuard;
+
 /// Structured machine-readable failure record emitted whenever a verification gate or baseline threshold fails.
 #[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct VerifyFailure {
@@ -284,6 +288,10 @@ pub struct VerifyRunConfig {
     /// Stop running remaining suites immediately after the first suite fails.
     #[get(type(copy))]
     pub(crate) fail_fast: bool,
+    /// Sweep all 7 canonical responsive viewports under strict zero-warning auditing.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) multi_viewport: bool,
     /// Optional versioned baseline checked against measured metrics.
     #[get(skip)]
     pub(crate) baseline: Option<VerifyBaselineV1>,

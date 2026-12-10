@@ -31,10 +31,11 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     env::consts::{ARCH, OS},
     fmt::{self, Formatter},
+    hint::spin_loop,
     rc::Rc,
     str::from_utf8,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
 };
@@ -52,7 +53,10 @@ use std::{
     ptr::null_mut,
     slice::from_raw_parts,
     str::{Lines, SplitWhitespace},
-    sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel},
+    sync::{
+        Mutex,
+        mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel},
+    },
     thread::{self, Builder, JoinHandle, sleep},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };

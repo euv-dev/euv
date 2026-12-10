@@ -420,12 +420,14 @@ fn count_fullscreen_buttons(app: &App) -> usize {
 ///
 /// # Arguments
 ///
+/// - `bool` - Whether to sweep all 7 canonical responsive viewports under strict zero-warning auditing.
 /// - `&mut Vec<VerifyFailure>` - Shared failure accumulator.
 ///
 /// # Returns
 ///
 /// - `(UiConsistencySuiteReport, f64)` - Populated UI suite report paired with the measured 34-theme WCAG contrast floor.
 fn probe_ui_consistency_suite(
+    multi_viewport: bool,
     failures: &mut Vec<VerifyFailure>,
 ) -> (UiConsistencySuiteReport, f64) {
     #[cfg(not(target_arch = "wasm32"))]
@@ -438,12 +440,30 @@ fn probe_ui_consistency_suite(
     let mut total_clipping: u64 = 0;
     let mut total_blur_violations: u64 = 0;
     let mut fullscreen_btn_violations: u64 = 0;
-    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
-    let probe_matrix: [(PlatformKind, u32, u32, ThemeMode); 2] = [
+    let audit_cfg: UiAnomalyAuditConfig = if multi_viewport {
+        UiAnomalyAuditConfig::strict()
+    } else {
+        UiAnomalyAuditConfig::default()
+    };
+    let full_matrix: [(PlatformKind, u32, u32, ThemeMode); 7] = [
+        (PlatformKind::Ios, 320, 568, ThemeMode::Dark),
+        (PlatformKind::Android, 360, 780, ThemeMode::Light),
+        (PlatformKind::Ios, 390, 844, ThemeMode::Dark),
+        (PlatformKind::Ios, 768, 1024, ThemeMode::Light),
+        (PlatformKind::MacOs, 1024, 768, ThemeMode::Dark),
+        (PlatformKind::MacOs, 1280, 800, ThemeMode::Light),
+        (PlatformKind::MacOs, 1440, 900, ThemeMode::Dark),
+    ];
+    let fast_matrix: [(PlatformKind, u32, u32, ThemeMode); 2] = [
         (PlatformKind::MacOs, 1280, 800, ThemeMode::Light),
         (PlatformKind::Ios, 390, 844, ThemeMode::Dark),
     ];
-    for (kind, width, height, mode) in probe_matrix.into_iter() {
+    let active_slice: &[(PlatformKind, u32, u32, ThemeMode)] = if multi_viewport {
+        &full_matrix
+    } else {
+        &fast_matrix
+    };
+    for &(kind, width, height, mode) in active_slice.iter() {
         reset_reactive_runtime();
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
         let palette: ThemePalette = tokens.get_palette();
@@ -645,6 +665,18 @@ fn probe_ui_consistency_suite(
             VerifySeverity::Error,
             VERIFY_EXPECTED_ZERO.to_string(),
             total_errors.to_string(),
+            VERIFY_ROUTE_UI.to_string(),
+            None,
+        ));
+    }
+    if multi_viewport && total_warnings > 0 {
+        suite_failed = true;
+        failures.push(VerifyFailure::new(
+            VERIFY_SUITE_KEY_UI.to_string(),
+            VERIFY_RULE_UI_ANOMALY_WARNING.to_string(),
+            VerifySeverity::Error,
+            VERIFY_EXPECTED_ZERO.to_string(),
+            total_warnings.to_string(),
             VERIFY_ROUTE_UI.to_string(),
             None,
         ));
@@ -2572,9 +2604,7 @@ pub fn validate_verify_report_structure(
 /// - `VerifyProtocolReportV1` - Complete machine-verifiable JSON protocol report.
 #[must_use]
 pub fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyProtocolReportV1 {
-    let _run_guard: MutexGuard<'_, ()> = VERIFY_PROTOCOL_RUN_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned: PoisonError<MutexGuard<'_, ()>>| poisoned.into_inner());
+    let _run_guard: VerifyRunLockGuard = VerifyRunLockGuard::acquire();
     install_panic_forensics_hook();
     #[cfg(not(target_arch = "wasm32"))]
     let started: Instant = Instant::now();
@@ -2582,13 +2612,14 @@ pub fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyProtocolR
     let started_ms: Option<f64> = wasm_now_ms();
     let filter: VerifySuiteFilter = config.get_suite_filter();
     let fail_fast: bool = config.get_fail_fast();
+    let multi_viewport: bool = config.get_multi_viewport();
     let only_3d: bool = filter == VerifySuiteFilter::ThreeD;
     let mut failures: Vec<VerifyFailure> = Vec::new();
     let mut cached_wcag_floor: Option<f64> = None;
     let mut aborted: bool = false;
     let ui_report: UiConsistencySuiteReport = if filter.includes_ui() {
         let (rep, wcag): (UiConsistencySuiteReport, f64) =
-            probe_ui_consistency_suite(&mut failures);
+            probe_ui_consistency_suite(multi_viewport, &mut failures);
         cached_wcag_floor = Some(wcag);
         if rep.get_status() == VerifySuiteStatus::Fail && fail_fast {
             aborted = true;
@@ -3204,6 +3235,12 @@ pub fn dispatch_ai_protocol_json(
                     }
                     if let Some(ff) = parsed.get(VERIFY_FAIL_FAST_KEY).and_then(Value::as_bool) {
                         let _: &mut VerifyRunConfig = cfg.set_fail_fast(ff);
+                    }
+                    if let Some(vp) = parsed
+                        .get(VERIFY_VIEWPORTS_ARG_KEY)
+                        .and_then(Value::as_bool)
+                    {
+                        let _: &mut VerifyRunConfig = cfg.set_multi_viewport(vp);
                     }
                     run_headless_verify_protocol(&cfg)
                 }

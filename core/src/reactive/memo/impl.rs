@@ -171,8 +171,9 @@ where
     pub fn with_ref<ReaderFn, ReturnValue>(&self, reader: ReaderFn) -> ReturnValue
     where
         ReaderFn: FnOnce(&ValueType) -> ReturnValue,
+        ReturnValue: Default,
     {
-        self.try_with_ref(reader).unwrap()
+        self.try_with_ref(reader).unwrap_or_default()
     }
 
     /// Disposes this memo, unlinks all its edges in O(deg), and drops its cached value outside the runtime borrow.

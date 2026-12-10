@@ -4356,6 +4356,39 @@ impl SceneTree {
         subtree_bounds_gen[idx] = node_gen;
     }
 
+    /// Pre-sizes `subtree_bounds` and `subtree_bounds_gen` to at least `arena_len` and returns raw mutable slice pointers for parallel writeback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `usize` - Minimum arena slot length to guarantee.
+    ///
+    /// # Returns
+    ///
+    /// - `(*mut Rect, *mut u32, usize)` - Raw `(subtree_bounds_ptr, subtree_bounds_gen_ptr, len)` tuple.
+    pub(crate) fn prepare_parallel_subtree_bounds(
+        &mut self,
+        arena_len: usize,
+    ) -> (*mut Rect, *mut u32, usize) {
+        let Self {
+            subtree_bounds,
+            subtree_bounds_gen,
+            ..
+        } = self;
+        if subtree_bounds.len() < arena_len {
+            subtree_bounds.resize(arena_len, Rect::default());
+        }
+        if subtree_bounds_gen.len() < arena_len {
+            subtree_bounds_gen.resize(arena_len, 0);
+        }
+        let len: usize = subtree_bounds.len().min(subtree_bounds_gen.len());
+        (
+            subtree_bounds.as_mut_ptr(),
+            subtree_bounds_gen.as_mut_ptr(),
+            len,
+        )
+    }
+
     /// Reads the cached `SceneTree`-owned `subtree_bounds` for `id`, valid across paint and scroll mutations.
     ///
     /// # Arguments

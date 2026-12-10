@@ -120,6 +120,37 @@ impl Drop for VerifyAllocGuard {
     }
 }
 
+/// Panic-safe spin acquisition for `VerifyRunLockGuard`.
+impl VerifyRunLockGuard {
+    /// Acquires exclusive in-process verification ownership without `std::sync::Mutex` poisoning risk.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Active run lock guard.
+    #[must_use]
+    pub(crate) fn acquire() -> Self {
+        while VERIFY_PROTOCOL_RUN_ACTIVE
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            spin_loop();
+        }
+        Self
+    }
+}
+
+/// Releases `VERIFY_PROTOCOL_RUN_ACTIVE` even across stack unwinding.
+impl Drop for VerifyRunLockGuard {
+    /// Clears the active run lock flag on scope exit.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Guard being dropped.
+    fn drop(&mut self) {
+        VERIFY_PROTOCOL_RUN_ACTIVE.store(false, Ordering::Release);
+    }
+}
+
 /// Constructors and accessors for `MeasuredValue<ValueType>`.
 impl<ValueType> MeasuredValue<ValueType> {
     /// Wraps a genuinely measured value.
@@ -461,6 +492,7 @@ impl Default for VerifyRunConfig {
             suite_filter: VerifySuiteFilter::All,
             commit_sha: VERIFY_DEFAULT_COMMIT.to_string(),
             fail_fast: false,
+            multi_viewport: false,
             baseline: None,
         }
     }

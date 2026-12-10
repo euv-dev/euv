@@ -1155,6 +1155,12 @@ pub enum Commands {
         /// Optional output file path where pretty `VerifyProtocolReportV1` JSON will be written.
         #[arg(long)]
         json_out: Option<PathBuf>,
+        /// Optional previous-round `VerifyProtocolReportV1` JSON file for hard observable metric comparison.
+        #[arg(long)]
+        compare: Option<PathBuf>,
+        /// Sweep all 7 canonical responsive viewports under strict zero-warning auditing.
+        #[arg(long, default_value_t = false)]
+        viewports: bool,
         /// Stop executing remaining suites immediately on the first suite failure.
         #[arg(long, default_value_t = false)]
         fail_fast: bool,

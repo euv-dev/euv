@@ -7119,13 +7119,33 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let breadcrumb_sig: Signal<String> = Signal::new(state.breadcrumb_for_route(&cur_route));
     let init_sidebar_visible: bool = state.has_scoped_sidebar(&cur_route);
     let sidebar_visible_sig: Signal<bool> = Signal::new(init_sidebar_visible);
-    let page_pad_sig: Signal<Edges> = Signal::new(Edges::all(SPACE_LG));
+    let vp_for_pad: Signal<Size> = rctx.get_viewport_size();
+    let init_vp_w: f32 = vp_for_pad.get_untracked().get_width();
+    let init_pad: f32 = if init_vp_w < 480.0 {
+        SPACE_SM
+    } else if init_vp_w < 768.0 {
+        SPACE_MD
+    } else {
+        SPACE_LG
+    };
+    let page_pad_sig: Signal<Edges> = Signal::new(Edges::all(init_pad));
     let swipe_routes: Vec<String> = state.swipe_routes_with_section_barriers();
     let state_sync: DocsViewerState = state.clone();
     let router_sync_in: EuvRouter = router.clone();
     let router_path_sig: Signal<String> = router.get_current_path();
     let prev_active_route: Rc<RefCell<String>> = Rc::new(RefCell::new(cur_route));
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let _: Effect = Effect::new(move || {
+            let live_w: f32 = vp_for_pad.get().get_width();
+            let target_pad: f32 = if live_w < 480.0 {
+                SPACE_SM
+            } else if live_w < 768.0 {
+                SPACE_MD
+            } else {
+                SPACE_LG
+            };
+            let _: bool = page_pad_sig.set_if_changed(Edges::all(target_pad));
+        });
         let _: Effect = Effect::new(move || {
             let target: String = active_route.get();
             let route_changed: bool = prev_active_route
@@ -7303,17 +7323,23 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             Text::Color(surface.get_fg())
         }
     };
+    let vp_for_search_pill: Signal<Size> = rctx.get_viewport_size();
     let search_pill_style = move || -> Style {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
         let is_hov: bool = search_pill_hov.get();
         let is_press: bool = search_pill_press.get();
+        let pill_min_w: f32 = if vp_for_search_pill.get().get_width() < 1024.0 {
+            108.0
+        } else {
+            144.0
+        };
         let surface: SurfaceColors =
             live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
         style! {
             Flex::Direction(Row)
-            Size::MinWidth(Length::Number(136.0))
+            Size::MinWidth(Length::Number(pill_min_w))
             Size::Height(Length::Number(SHELL_TOPBAR_CONTROL_HEIGHT))
             Flex::Shrink(0.0)
             Space::Padding(Edges::symmetric(0.0, SPACE_SM))

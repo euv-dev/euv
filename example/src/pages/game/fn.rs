@@ -22,14 +22,7 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let vp_frame_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let height_val: f32 = adaptive_viewport_height(vp_sig.get().get_height());
-        style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(height_val))
-            Layout::Overflow(Hidden)
-            Paint::Border(Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border()))
-            Paint::Radius(live.get_geometry().get_radius_md())
-        }
+        game_viewport_frame_style(live, height_val)
     };
     let viewport_frame: NodeId = view! {
         column {

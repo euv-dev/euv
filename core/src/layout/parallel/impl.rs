@@ -235,6 +235,14 @@ unsafe impl Send for DisjointOutputView {}
 /// Disjoint arena writer is `Sync` across parallel sibling subtree workers touching disjoint arena slots.
 unsafe impl Sync for DisjointOutputView {}
 
+/// Disjoint commit writer is `Send` across parallel BFS writeback chunks.
+#[cfg(not(target_arch = "wasm32"))]
+unsafe impl Send for DisjointTreeCommitView {}
+
+/// Disjoint commit writer is `Sync` across parallel BFS writeback chunks touching bijective arena slots.
+#[cfg(not(target_arch = "wasm32"))]
+unsafe impl Sync for DisjointTreeCommitView {}
+
 /// Disjoint per-node read/write helpers for `DisjointOutputView`.
 impl DisjointOutputView {
     /// Reads the current `LayoutBox` at `arena_index`.
@@ -702,10 +710,190 @@ impl ParallelLayoutSolver {
         let child_counts: &[u32] = topology.get_child_count().as_slice();
         let arena_len: usize = arena.active_len;
         let pass_epoch: u32 = arena.pass_epoch;
-        split_cache.ensure_len(arena_len);
         if gpu_outputs.len() != bfs_to_arena.len() {
             gpu_outputs.resize(bfs_to_arena.len(), GpuLayoutNodeOutput::default());
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let pool: &EngineWorkerPool = global_engine_worker_pool();
+            if pool.worker_count() > 0 && bfs_to_arena.len() >= 1_024 {
+                let cache_view: DisjointSplitCacheView =
+                    split_cache.as_disjoint_commit_view(arena_len);
+                let (tree_sub_bounds_ptr, tree_sub_gen_ptr, tree_sub_len): (
+                    *mut Rect,
+                    *mut u32,
+                    usize,
+                ) = tree.prepare_parallel_subtree_bounds(arena_len);
+                let tree_nodes_len: usize = tree.get_nodes().len();
+                let tree_nodes_ptr: *mut SceneNode = tree.get_mut_nodes().as_mut_ptr();
+                let tree_meta_len: usize = tree.get_meta().len();
+                let tree_meta_ptr: *mut NodeMeta = tree.get_mut_meta().as_mut_ptr();
+                let commit_view: DisjointTreeCommitView = DisjointTreeCommitView {
+                    soa_boxes_ptr: layout_boxes.as_mut_ptr(),
+                    soa_dirty_ptr: dirty_masks.as_mut_ptr(),
+                    soa_len: layout_boxes.len().min(dirty_masks.len()),
+                    gpu_out_ptr: gpu_outputs.as_mut_ptr(),
+                    gpu_out_len: gpu_outputs.len(),
+                    tree_nodes_ptr,
+                    tree_nodes_len,
+                    tree_meta_ptr,
+                    tree_meta_len,
+                    tree_sub_bounds_ptr,
+                    tree_sub_gen_ptr,
+                    tree_sub_len,
+                    cache_view,
+                };
+                let any_hidden_sub: AtomicBool = AtomicBool::new(false);
+                let node_ids_slice: &[NodeId] = node_ids.as_slice();
+                let total_threads: usize = pool.total_threads().max(1);
+                let grain: usize = (bfs_to_arena.len() / (total_threads * 4)).max(128);
+                pool.parallel_for_chunks(
+                    bfs_to_arena.len(),
+                    grain,
+                    |start: usize, end: usize, _: usize| {
+                        let view: DisjointTreeCommitView = commit_view;
+                        let mut local_hidden_sub: bool = false;
+                        for (offset, &arena_u32) in bfs_to_arena[start..end].iter().enumerate() {
+                            let bfs_idx: usize = start + offset;
+                            let slot_idx: usize = arena_u32 as usize;
+                            if slot_idx >= arena_len || slot_idx >= view.soa_len {
+                                continue;
+                            }
+                            let node_res: ParallelNodeResult = arena.results[slot_idx];
+                            // SAFETY: `bfs_to_arena` maps each `bfs_idx` bijectively to a unique `slot_idx`.
+                            unsafe {
+                                if node_res.written_epoch != pass_epoch {
+                                    let prev_box: LayoutBox = *view.soa_boxes_ptr.add(slot_idx);
+                                    let bounds: Rect = prev_box.get_bounds();
+                                    let content_bounds: Rect = prev_box.get_content_bounds();
+                                    if bfs_idx < view.gpu_out_len {
+                                        *view.gpu_out_ptr.add(bfs_idx) = GpuLayoutNodeOutput {
+                                            rect: [
+                                                bounds.get_x(),
+                                                bounds.get_y(),
+                                                bounds.get_width(),
+                                                bounds.get_height(),
+                                            ],
+                                            content_rect: [
+                                                content_bounds.get_x(),
+                                                content_bounds.get_y(),
+                                                content_bounds.get_width(),
+                                                content_bounds.get_height(),
+                                            ],
+                                        };
+                                    }
+                                    continue;
+                                }
+                                let out_box: LayoutBox = arena.boxes[slot_idx];
+                                let out_space_opt: Option<AvailableSpace> =
+                                    arena.constraints[slot_idx];
+                                let out_sub_bounds: Rect = arena.subtree_bounds[slot_idx];
+                                *view.soa_boxes_ptr.add(slot_idx) = out_box;
+                                *view.soa_dirty_ptr.add(slot_idx) &= !DIRTY_LAYOUT_PASS_MASK;
+                                let bounds: Rect = out_box.get_bounds();
+                                let content_bounds: Rect = out_box.get_content_bounds();
+                                if bfs_idx < view.gpu_out_len {
+                                    *view.gpu_out_ptr.add(bfs_idx) = GpuLayoutNodeOutput {
+                                        rect: [
+                                            bounds.get_x(),
+                                            bounds.get_y(),
+                                            bounds.get_width(),
+                                            bounds.get_height(),
+                                        ],
+                                        content_rect: [
+                                            content_bounds.get_x(),
+                                            content_bounds.get_y(),
+                                            content_bounds.get_width(),
+                                            content_bounds.get_height(),
+                                        ],
+                                    };
+                                }
+                                if slot_idx < view.tree_nodes_len {
+                                    let node: &mut SceneNode =
+                                        &mut *view.tree_nodes_ptr.add(slot_idx);
+                                    if node_res.hidden
+                                        && node.get_dirty().intersects(DIRTY_SUBTREE_LAYOUT)
+                                    {
+                                        local_hidden_sub = true;
+                                    }
+                                    let _: &mut LayoutBox = node
+                                        .get_mut_layout_box()
+                                        .set_bounds(bounds)
+                                        .set_content_bounds(content_bounds)
+                                        .set_content_size(out_box.get_content_size());
+                                    let _: &mut SceneNode = node.set_last_constraint(out_space_opt);
+                                    node.get_mut_dirty().remove(DIRTY_LAYOUT_PASS_MASK);
+                                }
+                                if slot_idx < view.tree_meta_len {
+                                    let meta: &mut NodeMeta =
+                                        &mut *view.tree_meta_ptr.add(slot_idx);
+                                    let next_dirty: u16 =
+                                        meta.get_dirty() & !DIRTY_LAYOUT_PASS_MASK;
+                                    let _: &mut NodeMeta = meta.set_dirty(next_dirty);
+                                }
+                                let node_id: NodeId = node_ids_slice[slot_idx];
+                                let slot_opt: Option<FinalLayoutSlot> =
+                                    out_space_opt.map(|space: AvailableSpace| FinalLayoutSlot {
+                                        space,
+                                        subtree_gen: 0,
+                                        size: node_res.size,
+                                        bounds: node_res.natural_bounds,
+                                        content_bounds: node_res.natural_content_bounds,
+                                        content_size: out_box.get_content_size(),
+                                        dep_flags: node_res.dep_flags,
+                                        min_avail_w: node_res.min_avail_w,
+                                        post_stretched: node_res.post_stretched,
+                                        hidden: node_res.hidden,
+                                        parent_facing_sig: node_res.parent_facing_sig,
+                                    });
+                                view.cache_view.commit_slot(
+                                    slot_idx,
+                                    node_id.get_generation(),
+                                    slot_opt,
+                                    out_sub_bounds,
+                                    node_res.has_nonzero_z,
+                                );
+                                if slot_idx < view.tree_sub_len {
+                                    *view.tree_sub_bounds_ptr.add(slot_idx) = out_sub_bounds;
+                                    *view.tree_sub_gen_ptr.add(slot_idx) = node_id.get_generation();
+                                }
+                            }
+                        }
+                        if local_hidden_sub {
+                            any_hidden_sub.store(true, Ordering::Relaxed);
+                        }
+                    },
+                );
+                if any_hidden_sub.load(Ordering::Relaxed) {
+                    tree.set_has_stale_hidden_dirty(true);
+                }
+                for (bfs_idx, &c_count_u32) in child_counts.iter().enumerate() {
+                    if (c_count_u32 as usize) < SPATIAL_INDEX_MIN_CHILDREN {
+                        continue;
+                    }
+                    let Some(&arena_u32) = bfs_to_arena.get(bfs_idx) else {
+                        continue;
+                    };
+                    let slot_idx: usize = arena_u32 as usize;
+                    if slot_idx >= arena_len {
+                        continue;
+                    }
+                    let node_res: ParallelNodeResult = arena.results[slot_idx];
+                    if node_res.written_epoch != pass_epoch {
+                        continue;
+                    }
+                    let node_id: NodeId = node_ids[slot_idx];
+                    if node_res.hidden {
+                        tree.remove_spatial_child_index(node_id);
+                    } else {
+                        tree.rebuild_spatial_child_index(node_id, node_res.has_nonzero_z);
+                    }
+                }
+                tree.clear_dirty_layout_queue();
+                return;
+            }
+        }
+        split_cache.ensure_len(arena_len);
         let soa_boxes: &mut [LayoutBox] = layout_boxes.as_mut_slice();
         let soa_dirty: &mut [u16] = dirty_masks.as_mut_slice();
         let gpu_out_slice: &mut [GpuLayoutNodeOutput] = gpu_outputs.as_mut_slice();
@@ -1284,21 +1472,39 @@ impl ParallelLayoutSolver {
         let output_view: DisjointOutputView = fork_ctx.output_view;
         let scratch_bank: &WorkerScratchBank = fork_ctx.scratch_bank;
         let pool: &EngineWorkerPool = fork_ctx.pool;
-        if pool.worker_count() > 0 && tasks.len() >= PARALLEL_LAYOUT_MIN_CHILDREN {
-            pool.parallel_work_steal(
-                tasks,
-                |_: usize, task: &ParallelShiftTask, worker_lane: usize| {
+        let subtree_weights: &[u32] = soa.get_topology().get_subtree_sizes().as_slice();
+        let total_shift_nodes: usize = tasks
+            .iter()
+            .map(|task: &ParallelShiftTask| {
+                subtree_weights
+                    .get(task.bfs_index as usize)
+                    .copied()
+                    .unwrap_or(1) as usize
+            })
+            .sum();
+        if pool.worker_count() > 0
+            && tasks.len() >= PARALLEL_LAYOUT_MIN_CHILDREN
+            && total_shift_nodes >= 16_384
+        {
+            let total_threads: usize = pool.total_threads().max(1);
+            let grain: usize = (tasks.len() / (total_threads * 4)).max(64);
+            pool.parallel_for_chunks(
+                tasks.len(),
+                grain,
+                |start: usize, end: usize, worker_lane: usize| {
                     // SAFETY: `EngineWorkerPool` guarantees unique `worker_lane` per active thread and each task owns a disjoint child subtree.
                     let scratch: &mut WorkerLayoutScratch =
                         unsafe { &mut *scratch_bank.lane_ptr(worker_lane) };
-                    Self::translate_subtree_bfs(
-                        soa,
-                        output_view,
-                        scratch,
-                        task.bfs_index,
-                        task.delta_x,
-                        task.delta_y,
-                    );
+                    for &task in &tasks[start..end] {
+                        Self::translate_subtree_bfs(
+                            soa,
+                            output_view,
+                            scratch,
+                            task.bfs_index,
+                            task.delta_x,
+                            task.delta_y,
+                        );
+                    }
                 },
             );
         } else {
@@ -1341,34 +1547,40 @@ impl ParallelLayoutSolver {
         *fork_ctx.dispatched_tasks = fork_ctx.dispatched_tasks.saturating_add(tasks.len());
         let native_metrics_on: bool = native_text_metrics_enabled();
         let native_metrics_scale: f32 = native_text_metrics_scale();
-        pool.parallel_work_steal(
-            tasks,
-            |task_idx: usize, task: &ParallelChildTask, worker_lane: usize| {
+        let total_threads: usize = pool.total_threads().max(1);
+        let grain: usize = (tasks.len() / (total_threads * 4)).clamp(1, 64);
+        pool.parallel_for_chunks(
+            tasks.len(),
+            grain,
+            |start: usize, end: usize, worker_lane: usize| {
                 // SAFETY: `EngineWorkerPool` guarantees unique `worker_lane` per active thread.
                 let scratch: &mut WorkerLayoutScratch =
                     unsafe { &mut *scratch_bank.lane_ptr(worker_lane) };
-                let (size, dep_flags, min_avail_w): (Size, u8, f32) =
-                    with_native_text_metrics(native_metrics_on, native_metrics_scale, || {
-                        Self::solve_node_serial(
-                            soa,
-                            output_view,
-                            scratch,
-                            task.bfs_index,
-                            task.space,
-                            task.mode,
-                        )
-                    });
-                // SAFETY: `task_idx` is claimed uniquely via atomic `fetch_add(1)`.
-                unsafe {
-                    outcome_view.write_outcome(
-                        task_idx,
-                        ParallelChildOutcome {
-                            size,
-                            dep_flags,
-                            min_avail_w,
-                        },
-                    );
-                }
+                with_native_text_metrics(native_metrics_on, native_metrics_scale, || {
+                    for (offset, task) in tasks[start..end].iter().enumerate() {
+                        let task_idx: usize = start + offset;
+                        let (size, dep_flags, min_avail_w): (Size, u8, f32) =
+                            Self::solve_node_serial(
+                                soa,
+                                output_view,
+                                scratch,
+                                task.bfs_index,
+                                task.space,
+                                task.mode,
+                            );
+                        // SAFETY: `[start..end)` is disjoint across chunks.
+                        unsafe {
+                            outcome_view.write_outcome(
+                                task_idx,
+                                ParallelChildOutcome {
+                                    size,
+                                    dep_flags,
+                                    min_avail_w,
+                                },
+                            );
+                        }
+                    }
+                });
             },
         );
     }

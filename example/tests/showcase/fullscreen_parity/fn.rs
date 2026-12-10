@@ -247,3 +247,86 @@ fn overview_home_page_exposes_clickable_github_repository_url_opening_browser() 
     assert_eq!(report.get_error_count(), 0);
     reset_reactive_runtime();
 }
+
+#[test]
+fn inline_game_routes_anchor_fullscreen_button_inside_viewport_and_clear_stale_input_focus() {
+    reset_reactive_runtime();
+    reset_fullscreen_state();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("showcase app");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let _: bool = state.get_route().set_if_changed(ROUTE_FORMS.to_string());
+    let _: FrameStats = step_parity_frames(&mut app, 4);
+    let first_input: Option<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .enumerate()
+                .find_map(|(idx, node): (usize, &SceneNode)| {
+                    if node.get_alive() && matches!(node.get_kind(), NodeKind::Input(_)) {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if tree.is_node_visible(nid) {
+                            return Some(nid);
+                        }
+                    }
+                    None
+                })
+        },
+        None,
+    );
+    if let Some(inp_id) = first_input {
+        let _: Vec<(EventHandler, Event)> = app.get_scene().with_write(
+            |tree: &mut SceneTree| tree.update_focus(Some(inp_id)),
+            Vec::new(),
+        );
+    }
+    let game_routes: [&str; 3] = [ROUTE_GAME, ROUTE_GAME_3D, ROUTE_WATER];
+    for &route in game_routes.iter() {
+        let _: bool = state.get_route().set_if_changed(route.to_string());
+        let _: FrameStats = step_parity_frames(&mut app, 8);
+        let focused_is_input: bool = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_focus()
+                    .focused_node()
+                    .and_then(|fid: NodeId| tree.get_node(fid))
+                    .is_some_and(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Input(_)))
+            },
+            false,
+        );
+        assert!(
+            !focused_is_input,
+            "route {route} must clear stale input focus on activation"
+        );
+        let enter_btns: Vec<NodeId> =
+            collect_visible_fullscreen_buttons(&app, FULLSCREEN_BTN_ENTER_LABEL);
+        assert!(!enter_btns.is_empty());
+        let all_abs_anchored: bool = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                enter_btns.iter().all(|&btn_id: &NodeId| {
+                    let is_abs: bool = tree.get_node(btn_id).is_some_and(|btn: &SceneNode| {
+                        btn.style_ref().get_layout().get_position() == Position::Absolute
+                    });
+                    if !is_abs {
+                        return true;
+                    }
+                    tree.get_node(btn_id)
+                        .and_then(|btn: &SceneNode| btn.parent_id())
+                        .and_then(|pid: NodeId| tree.get_node(pid))
+                        .is_some_and(|p: &SceneNode| {
+                            let pos: Position = p.style_ref().get_layout().get_position();
+                            pos == Position::Relative
+                                || pos == Position::Absolute
+                                || pos == Position::Fixed
+                        })
+                })
+            },
+            false,
+        );
+        assert!(
+            all_abs_anchored,
+            "route {route} absolute fullscreen enter buttons must be anchored inside a positioned viewport frame"
+        );
+    }
+    reset_reactive_runtime();
+}

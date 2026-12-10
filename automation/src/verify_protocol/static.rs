@@ -9,5 +9,5 @@ pub(crate) static VERIFY_ALLOC_ACTIVE_DEPTH: AtomicUsize = AtomicUsize::new(0);
 /// Monotonic count of heap allocations observed while `VERIFY_ALLOC_ACTIVE_DEPTH > 0`.
 pub(crate) static VERIFY_ALLOC_COUNT: AtomicU64 = AtomicU64::new(0);
 
-/// Serializes headless verify protocol runs so process-global reactive, overlay, and idle flags never race across parallel tests.
-pub(crate) static VERIFY_PROTOCOL_RUN_LOCK: Mutex<()> = Mutex::new(());
+/// Lock-free atomic flag serializing headless verify protocol runs across parallel test threads without `std::sync::Mutex`.
+pub(crate) static VERIFY_PROTOCOL_RUN_ACTIVE: AtomicBool = AtomicBool::new(false);

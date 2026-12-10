@@ -21,6 +21,32 @@ impl ShowcasePage {
             tokens,
         }
     }
+
+    /// Clears scene focus whenever an input node remained focused across a route switch onto an interactive game page.
+    fn blur_active_input_for_game_route() {
+        let ctx: Context = current_context();
+        let should_blur: bool = ctx.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_focus()
+                    .focused_node()
+                    .and_then(|fid: NodeId| tree.get_node(fid))
+                    .is_some_and(|focused_node: &SceneNode| {
+                        matches!(focused_node.get_kind(), NodeKind::Input(_))
+                    })
+            },
+            false,
+        );
+        if should_blur {
+            let blur_cbs: Vec<(EventHandler, Event)> = ctx
+                .get_scene()
+                .with_write(|tree: &mut SceneTree| tree.update_focus(None), Vec::new());
+            for (cb, ev) in blur_cbs.into_iter() {
+                if let Ok(mut handler_fn) = cb.try_borrow_mut() {
+                    handler_fn(&ev);
+                }
+            }
+        }
+    }
 }
 
 /// Lifecycle hooks (`PageRetention::Freeze` + game pause/resume) for [`ShowcasePage`].
@@ -62,6 +88,13 @@ impl Lifecycle for ShowcasePage {
             .get_lifecycle_last_event()
             .set_if_changed(format!("MOUNT {route} (PageRetention::Freeze)"));
         if !node_style.get_bg_frozen().get_untracked() {
+            let is_game_route: bool = route == ROUTE_GAME
+                || route == ROUTE_GAME_3D
+                || route == ROUTE_WATER
+                || route == ROUTE_BLENDER;
+            if is_game_route {
+                Self::blur_active_input_for_game_route();
+            }
             if route == ROUTE_GAME {
                 node_style.get_game_host().resume_clean();
             } else if route == ROUTE_GAME_3D {
@@ -84,6 +117,13 @@ impl Lifecycle for ShowcasePage {
         let route: &str = self.get_route();
         let node_style: &ShowcaseState = self.get_state();
         if !node_style.get_bg_frozen().get_untracked() {
+            let is_game_route: bool = route == ROUTE_GAME
+                || route == ROUTE_GAME_3D
+                || route == ROUTE_WATER
+                || route == ROUTE_BLENDER;
+            if is_game_route {
+                Self::blur_active_input_for_game_route();
+            }
             if route == ROUTE_GAME {
                 node_style.get_game_host().resume_clean();
             } else if route == ROUTE_GAME_3D {
@@ -158,6 +198,13 @@ impl Lifecycle for ShowcasePage {
             .get_lifecycle_last_event()
             .set_if_changed(format!("RESUME {route} (coalesced state synced)"));
         if !node_style.get_bg_frozen().get_untracked() {
+            let is_game_route: bool = route == ROUTE_GAME
+                || route == ROUTE_GAME_3D
+                || route == ROUTE_WATER
+                || route == ROUTE_BLENDER;
+            if is_game_route {
+                Self::blur_active_input_for_game_route();
+            }
             if route == ROUTE_GAME {
                 node_style.get_game_host().resume_clean();
             } else if route == ROUTE_GAME_3D {

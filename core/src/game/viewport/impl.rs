@@ -1543,13 +1543,17 @@ impl GameEngineHost {
     ///
     /// - `NodeId` - Mounted game viewport scene node.
     #[must_use]
-    pub fn mount_viewport(&self, style: Style) -> NodeId {
+    pub fn mount_viewport(&self, mut style: Style) -> NodeId {
         let Self {
             clock,
             scene,
             last_gpu_composite,
             ..
         } = self;
+        let is_interactive: bool = style.get_paint().get_pointer_events() != PointerEvents::None;
+        if is_interactive {
+            let _: &mut PaintStyle = style.get_mut_paint().set_stop_scroll_propagation(true);
+        }
         let clock_c: Rc<RefCell<FrameClock>> = clock.clone();
         let scene_c: Rc<RefCell<dyn GameScene>> = scene.clone();
         let gpu_out_c: Rc<RefCell<Option<GpuCompositeDescriptor>>> = last_gpu_composite.clone();
@@ -1573,6 +1577,17 @@ impl GameEngineHost {
                 }
             },
         );
+        if is_interactive {
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(scene_node) = tree.get_node_mut(node) {
+                        let _: &mut InteractionState =
+                            scene_node.get_mut_interaction().set_focusable(true);
+                    }
+                },
+                (),
+            );
+        }
         if let Ok(mut nodes) = self.get_viewport_nodes().try_borrow_mut() {
             nodes.retain(|(sh, nid): &(SceneHandle, NodeId)| {
                 sh.with_read(|tree: &SceneTree| tree.get_node(*nid).is_some(), false)
@@ -1584,10 +1599,22 @@ impl GameEngineHost {
         let origin_move: Rc<RefCell<Option<Point>>> = drag_origin.clone();
         let origin_up: Rc<RefCell<Option<Point>>> = drag_origin.clone();
         let origin_cancel: Rc<RefCell<Option<Point>>> = drag_origin;
+        let scene_down: SceneHandle = ctx.get_scene().clone();
         let host_move: Self = self.clone();
         let host_up: Self = self.clone();
         let host_cancel: Self = self.clone();
         ctx.on_pointer_down(node, move |ui_event: &Event| {
+            if is_interactive {
+                let focus_cbs: Vec<(EventHandler, Event)> = scene_down.with_write(
+                    |tree: &mut SceneTree| tree.update_focus(Some(node)),
+                    Vec::new(),
+                );
+                for (cb, ev) in focus_cbs.into_iter() {
+                    if let Ok(mut handler_fn) = cb.try_borrow_mut() {
+                        handler_fn(&ev);
+                    }
+                }
+            }
             if let EventKind::PointerDown(sample_point) = ui_event.get_kind()
                 && let Ok(mut guard) = origin_down.try_borrow_mut()
             {

@@ -3116,8 +3116,27 @@ impl App {
             }
         }
         self.get_mut_input_state().ingest(&event);
-        for host in self.get_game_hosts().iter() {
-            host.ingest_event(&event);
+        let skip_game_key_for_input: bool = matches!(
+            event,
+            WindowEvent::KeyDown(..)
+                | WindowEvent::KeyUp(..)
+                | WindowEvent::TextInput(..)
+                | WindowEvent::Ime(..)
+        ) && self.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_focus()
+                    .focused_node()
+                    .and_then(|fid: NodeId| tree.get_node(fid))
+                    .is_some_and(|focused_node: &SceneNode| {
+                        matches!(focused_node.get_kind(), NodeKind::Input(_))
+                    })
+            },
+            false,
+        );
+        if !skip_game_key_for_input {
+            for host in self.get_game_hosts().iter() {
+                host.ingest_event(&event);
+            }
         }
         if self.get_idle_badge_paint_pending() {
             let cancels_idle_badge: bool = match &event {
@@ -9847,7 +9866,21 @@ impl App {
         if matches!(key.get_code(), KeyCode::Back | KeyCode::Escape) {
             self.dispatch_system_event(SystemEvent::BackPressed);
         }
-        if !focused_is_input {
+        let focused_stops_key_scroll: bool = scene.with_read(
+            |tree: &SceneTree| {
+                tree.get_focus()
+                    .focused_node()
+                    .and_then(|fid: NodeId| tree.get_node(fid))
+                    .is_some_and(|focused_node: &SceneNode| {
+                        focused_node
+                            .get_style()
+                            .get_paint()
+                            .get_stop_scroll_propagation()
+                    })
+            },
+            false,
+        );
+        if !focused_is_input && !focused_stops_key_scroll && !self.has_active_game_viewport() {
             let is_unmodified: bool = key.get_modifiers() == Modifiers::default();
             let key_scroll_y: f32 = match key.get_code() {
                 KeyCode::ArrowDown => 48.0,

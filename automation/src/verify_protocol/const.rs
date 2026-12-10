@@ -94,6 +94,7 @@ pub(crate) const VERIFY_REASON_LIVE_NO_GPU_ERR: &str =
 pub(crate) const VERIFY_REASON_LIVE_NO_CONSOLE_ERR: &str =
     "live host did not register a console error hook";
 pub(crate) const VERIFY_RULE_UI_ANOMALY_ERROR: &str = "ui.anomaly_error_count";
+pub(crate) const VERIFY_RULE_UI_ANOMALY_WARNING: &str = "ui.anomaly_warning_count";
 pub(crate) const VERIFY_RULE_UI_OVERLAP: &str = "ui.overlap_count";
 pub(crate) const VERIFY_RULE_UI_CLIPPING: &str = "ui.clipping_overflow_count";
 pub(crate) const VERIFY_RULE_UI_BLUR_ZORDER: &str = "ui.blur_zorder_violation_count";
@@ -178,6 +179,7 @@ pub(crate) const VERIFY_ROLE_GENERIC: &str = "generic";
 pub(crate) const VERIFY_PROBE_BTN_LABEL: &str = "Fullscreen";
 pub(crate) const VERIFY_PROBE_ITEM_PREFIX: &str = "Verify Row";
 pub(crate) const VERIFY_PROBE_CARD_PREFIX: &str = "Metric Card";
+pub(crate) const VERIFY_VIEWPORTS_ARG_KEY: &str = "viewports";
 #[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
 pub(crate) const VERIFY_WASM_GLOBAL_BRIDGE: &str = "__euvAiProtocol";
 #[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]

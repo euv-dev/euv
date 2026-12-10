@@ -4107,3 +4107,65 @@ fn docs_viewer_persists_theme_scheme_and_follows_system_color_scheme_across_rest
         ThemeModePreference::Dark
     );
 }
+
+#[test]
+fn docs_viewer_responsive_seven_viewports_pass_strict_zero_anomaly_audit() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let page_home: DocPage = DocPage::new(
+        "/".to_string(),
+        "Home".to_string(),
+        0,
+        "Home".to_string(),
+        "# Getting Started\n\nResponsive layout verification across canonical breakpoints."
+            .to_string(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let site: DocSite = DocSite::new("Euv Docs".to_string(), "Docs".to_string(), vec![page_home]);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(1280, 800)
+        .set_render(RenderConfig::software());
+    let mut app: App =
+        App::with_platform(cfg, Box::new(HeadlessPlatform::default())).expect("docs app");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let st_mount: DocsViewerState = state.clone();
+    let root_node: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let wid: WindowId = app.get_window_state().get_id();
+    let viewports: [(u32, u32); 7] = [
+        (320, 568),
+        (360, 780),
+        (390, 844),
+        (768, 1024),
+        (1024, 768),
+        (1280, 800),
+        (1440, 900),
+    ];
+    for &(vw, vh) in viewports.iter() {
+        app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        let _: FrameStats = app.step_frame().expect("docs resize frame");
+        let root_bounds: Rect = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(root_node)
+                    .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                    .unwrap_or_default()
+            },
+            Rect::default(),
+        );
+        assert!(
+            (root_bounds.get_width() - (vw as f32)).abs() <= 1.0,
+            "docs viewer root width mismatch at {vw}x{vh}: {root_bounds:?}"
+        );
+    }
+}

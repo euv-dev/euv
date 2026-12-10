@@ -26,3 +26,16 @@ pub(crate) const VERIFY_ROW_UI: &str = "ui_consistency";
 pub(crate) const VERIFY_ROW_INTERACTION: &str = "interaction_logic";
 pub(crate) const VERIFY_ROW_PERF: &str = "perf_non_regression";
 pub(crate) const VERIFY_ROW_VISUAL: &str = "visual_quality";
+pub(crate) const VERIFY_ERR_INVALID_COMPARE: &str =
+    "Failed to parse previous verify report JSON for --compare";
+pub(crate) const VERIFY_DIFF_HEADER: &str = "observable_diff (prev -> curr):";
+pub(crate) const VERIFY_METRIC_UI_ERRORS: &str = "ui.anomaly_error_count";
+pub(crate) const VERIFY_METRIC_UI_WARNINGS: &str = "ui.anomaly_warning_count";
+pub(crate) const VERIFY_METRIC_UI_WCAG: &str = "ui.min_wcag_contrast_ratio";
+pub(crate) const VERIFY_METRIC_PERF_P50: &str = "perf.frame_latency_p50_ms";
+pub(crate) const VERIFY_METRIC_PERF_P95: &str = "perf.frame_latency_p95_ms";
+pub(crate) const VERIFY_METRIC_PERF_P99: &str = "perf.frame_latency_p99_ms";
+pub(crate) const VERIFY_METRIC_PERF_TTFF: &str = "perf.cold_ttff_ms";
+pub(crate) const VERIFY_METRIC_PERF_ALLOCS: &str = "perf.steady_state_alloc_count";
+pub(crate) const VERIFY_METRIC_VIS_SHARP: &str = "visual.hidpi_sharpness_score";
+pub(crate) const VERIFY_METRIC_VIS_FLICKER: &str = "visual.temporal_3d_flicker_variance";

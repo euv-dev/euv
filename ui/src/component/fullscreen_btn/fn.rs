@@ -1008,3 +1008,27 @@ pub fn schedule_copy_feedback_reset<ResetFn>(
     });
     timer_slot.set(next_id);
 }
+
+/// Builds a relative-positioned inline game or 3D viewport frame style that anchors overlaid corner `EuvFullscreenButton` controls inside the frame across all 34 themes.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Active design tokens supplying border and corner radius geometry.
+/// - `f32` - Desired logical viewport frame height in pixels.
+///
+/// # Returns
+///
+/// - `Style` - Relative-positioned clipped container style for inline game and 3D viewports.
+#[must_use]
+pub fn game_viewport_frame_style(tokens: ThemeTokens, height_px: f32) -> Style {
+    let safe_height: f32 = height_px.max(1.0);
+    style! {
+        Layout::Position(Relative)
+        Flex::Direction(Column)
+        Size::Width(Length::Percent(100.0))
+        Size::Height(Length::Number(safe_height))
+        Layout::Overflow(Hidden)
+        Paint::Border(Border::new(tokens.get_geometry().get_border_width(), tokens.get_palette().get_border()))
+        Paint::Radius(tokens.get_geometry().get_radius_md())
+    }
+}
