@@ -108,10 +108,10 @@ impl EuvPageScaffold {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let pad: Edges = scaffold_responsive_padding(bp_sig.get());
             let mut st: Style = style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
                 Space::Padding(pad)
-                Space::Gap(gap_val)
+                Space::Gap(Length::Number(gap_val))
                 Text::Color(live.get_palette().surface(SurfaceRole::Background).get_fg())
             };
             if max_width_val.is_finite() && max_width_val > 0.0 {
@@ -124,8 +124,8 @@ impl EuvPageScaffold {
         let header_wrap_style = move || -> Style {
             let compact: bool = bp_sig.get().is_compact();
             let mut st: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Space::Gap(SPACE_MD)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_MD))
                 Space::Padding(Edges::new(0.0, 0.0, SPACE_SM, 0.0))
             };
             let lay: &mut LayoutStyle = st.get_mut_layout();
@@ -144,9 +144,9 @@ impl EuvPageScaffold {
         let title_col_style = move || -> Style {
             let compact: bool = bp_sig.get().is_compact();
             let mut st: Style = style! {
-                Flex::Direction(Column)
-                Size::MinWidth(Length::Number(0.0))
-                Space::Gap(SPACE_XS)
+                Flex::Direction(FlexDirection::Column)
+                Width::Min(Length::Number(0.0))
+                Space::Gap(Length::Number(SPACE_XS))
             };
             let lay: &mut LayoutStyle = st.get_mut_layout();
             if compact {
@@ -162,72 +162,72 @@ impl EuvPageScaffold {
         let eyebrow_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Size::Width(Length::Percent(100.0))
-                Text::Size(11.5)
-                Text::Weight(SemiBold)
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(11.5))
+                Text::Weight(FontWeight::SemiBold)
                 Text::Color(live.get_palette().get_primary())
             }
         };
         let heading_row_style: Style = style! {
-            Flex::Direction(Row)
-            Size::Width(Length::Percent(100.0))
-            Size::MinWidth(Length::Number(0.0))
-            Flex::AlignItems(Stretch)
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Stretch)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let accent_bar_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Size::Width(Length::Number(SCAFFOLD_ACCENT_BAR_WIDTH))
-                Size::MinHeight(Length::Number(SCAFFOLD_HEADING_BAR_MIN_HEIGHT))
-                Flex::AlignSelf(Stretch)
-                Flex::Shrink(0.0)
-                Paint::Radius(RADIUS_PILL)
+                Width::Size(Length::Number(SCAFFOLD_ACCENT_BAR_WIDTH))
+                Height::Min(Length::Number(SCAFFOLD_HEADING_BAR_MIN_HEIGHT))
+                Flex::AlignSelf(AlignSelf::Stretch)
+                Flex::Shrink(FlexFactor::None)
+                Paint::Radius(Length::Number(RADIUS_PILL))
                 Paint::Background(live.get_palette().get_primary())
             }
         };
         let title_group_style: Style = style! {
-            Flex::Direction(Row)
-            Flex::Wrap(Wrap)
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let title_text_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let bg_s: SurfaceColors = live.get_palette().surface(SurfaceRole::Background);
             style! {
-                Flex::Shrink(1.0)
-                Size::MinWidth(Length::Number(0.0))
-                Size::MaxWidth(Length::Percent(100.0))
-                Text::Size(live.get_geometry().get_font_title())
-                Text::Weight(Bold)
-                Text::Overflow(Wrap)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Width::Max(Length::Percent(100.0))
+                Text::Size(Length::Number(live.get_geometry().get_font_title()))
+                Text::Weight(FontWeight::Bold)
+                Text::Overflow(TextOverflow::Wrap)
                 Text::Color(bg_s.get_fg())
             }
         };
         let subtitle_text_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Size::Width(Length::Percent(100.0))
-                Text::Size(live.get_geometry().get_font_body())
-                Text::Overflow(Wrap)
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(live.get_geometry().get_font_body()))
+                Text::Overflow(TextOverflow::Wrap)
                 Text::Color(live.get_palette().get_muted_foreground())
             }
         };
         let actions_row_style: Style = style! {
-            Flex::Direction(Row)
-            Flex::Wrap(Wrap)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
-            Flex::Shrink(0.0)
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+            Flex::Shrink(FlexFactor::None)
         };
         let body_col_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(gap_val)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(gap_val))
         };
         let a11y_title: String = title_owned.clone();
         let a11y_region: String = title_owned.clone();
@@ -420,77 +420,77 @@ impl EuvSection {
             let geo: ThemeGeometry = live.get_geometry();
             let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
             let st: Style = style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
                 Space::Padding(Edges::all(SPACE_LG))
-                Space::Gap(SPACE_MD)
+                Space::Gap(Length::Number(SPACE_MD))
                 Paint::Background(card_s.get_bg())
                 Paint::Border(Border::new(geo.get_border_width(), card_s.get_border()))
-                Paint::Radius(geo.get_radius_lg())
+                Paint::Radius(Length::Number(geo.get_radius_lg()))
                 Paint::Shadow(geo.get_shadow_sm())
             };
             st.with_overrides(opt_style)
         };
         let header_row_style: Style = style! {
-            Flex::Direction(Row)
-            Flex::Wrap(Wrap)
-            Size::Width(Length::Percent(100.0))
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Width::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let heading_lead_style: Style = style! {
-            Flex::Direction(Row)
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Flex::AlignItems(Stretch)
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Row)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Stretch)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let accent_bar_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Size::Width(Length::Number(SCAFFOLD_ACCENT_BAR_WIDTH))
-                Size::MinHeight(Length::Number(SECTION_HEADING_BAR_MIN_HEIGHT))
-                Flex::AlignSelf(Stretch)
-                Flex::Shrink(0.0)
-                Paint::Radius(RADIUS_PILL)
+                Width::Size(Length::Number(SCAFFOLD_ACCENT_BAR_WIDTH))
+                Height::Min(Length::Number(SECTION_HEADING_BAR_MIN_HEIGHT))
+                Flex::AlignSelf(AlignSelf::Stretch)
+                Flex::Shrink(FlexFactor::None)
+                Paint::Radius(Length::Number(RADIUS_PILL))
                 Paint::Background(live.get_palette().get_primary())
             }
         };
         let title_stack_style: Style = style! {
-            Flex::Direction(Column)
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Space::Gap(SPACE_XS)
+            Flex::Direction(FlexDirection::Column)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let title_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let card_s: SurfaceColors = live.get_palette().surface(SurfaceRole::Card);
             style! {
-                Size::Width(Length::Percent(100.0))
-                Text::Size(live.get_geometry().get_font_heading())
-                Text::Weight(SemiBold)
-                Text::Overflow(Wrap)
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(live.get_geometry().get_font_heading()))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Overflow(TextOverflow::Wrap)
                 Text::Color(card_s.get_fg())
             }
         };
         let subtitle_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Size::Width(Length::Percent(100.0))
-                Text::Size(13.0)
-                Text::Overflow(Wrap)
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(13.0))
+                Text::Overflow(TextOverflow::Wrap)
                 Text::Color(live.get_palette().get_muted_foreground())
             }
         };
         let trailing_style: Style = style! {
-            Flex::Direction(Row)
-            Flex::Wrap(Wrap)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
-            Flex::Shrink(0.0)
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+            Flex::Shrink(FlexFactor::None)
         };
         let toggle_btn_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -498,23 +498,23 @@ impl EuvSection {
             let surface: SurfaceColors =
                 Self::toggle_colors(live.get_palette(), hovered.get(), pressed.get());
             style! {
-                Flex::Direction(Row)
-                Size::Height(Length::Number(geo.get_control_sm()))
+                Flex::Direction(FlexDirection::Row)
+                Height::Size(Length::Number(geo.get_control_sm()))
                 Space::Padding(Edges::symmetric(0.0, SPACE_SM))
-                Flex::AlignItems(Center)
-                Flex::JustifyContent(Center)
-                Paint::Radius(geo.get_radius_sm())
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::Center)
+                Paint::Radius(Length::Number(geo.get_radius_sm()))
                 Paint::Background(surface.get_bg())
                 Paint::Border(Border::new(0.0, surface.get_border()))
-                Interact::Cursor(Pointer)
+                Interact::Cursor(CursorIcon::Pointer)
             }
         };
         let toggle_text_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let surface: SurfaceColors = Self::toggle_colors(live.get_palette(), false, false);
             style! {
-                Text::Size(12.0)
-                Text::Weight(Medium)
+                Text::Size(Length::Number(12.0))
+                Text::Weight(FontWeight::Medium)
                 Text::Color(surface.get_fg())
             }
         };
@@ -545,9 +545,9 @@ impl EuvSection {
         let body_style = move || -> Style {
             let visible: bool = !collapsible || open_sig.get();
             style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Percent(100.0))
-                Space::Gap(SPACE_MD)
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_MD))
                 Layout::Display(if visible { Display::Flex } else { Display::None })
             }
         };
@@ -679,9 +679,9 @@ impl EuvSettingRow {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let card_s: SurfaceColors = live.get_palette().surface(SurfaceRole::Card);
             let st: Style = style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Percent(100.0))
-                Space::Gap(SPACE_SM)
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_SM))
                 Text::Color(card_s.get_fg())
             };
             st.with_overrides(opt_style)
@@ -689,9 +689,9 @@ impl EuvSettingRow {
         let row_style = move || -> Style {
             let compact: bool = bp_sig.get().is_compact();
             let mut st: Style = style! {
-                Size::Width(Length::Percent(100.0))
+                Width::Size(Length::Percent(100.0))
                 Space::Padding(Edges::symmetric(SPACE_SM, 0.0))
-                Space::Gap(SPACE_MD)
+                Space::Gap(Length::Number(SPACE_MD))
             };
             let lay: &mut LayoutStyle = st.get_mut_layout();
             if compact {
@@ -709,9 +709,9 @@ impl EuvSettingRow {
         let copy_col_style = move || -> Style {
             let compact: bool = bp_sig.get().is_compact();
             let mut st: Style = style! {
-                Flex::Direction(Column)
-                Size::MinWidth(Length::Number(0.0))
-                Space::Gap(SPACE_XS)
+                Flex::Direction(FlexDirection::Column)
+                Width::Min(Length::Number(0.0))
+                Space::Gap(Length::Number(SPACE_XS))
             };
             let lay: &mut LayoutStyle = st.get_mut_layout();
             if compact {
@@ -728,28 +728,28 @@ impl EuvSettingRow {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let card_s: SurfaceColors = live.get_palette().surface(SurfaceRole::Card);
             style! {
-                Size::Width(Length::Percent(100.0))
-                Text::Size(live.get_geometry().get_font_body())
-                Text::Weight(Medium)
-                Text::Overflow(Wrap)
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(live.get_geometry().get_font_body()))
+                Text::Weight(FontWeight::Medium)
+                Text::Overflow(TextOverflow::Wrap)
                 Text::Color(card_s.get_fg())
             }
         };
         let desc_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Size::Width(Length::Percent(100.0))
-                Text::Size(12.5)
-                Text::Overflow(Wrap)
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(12.5))
+                Text::Overflow(TextOverflow::Wrap)
                 Text::Color(live.get_palette().get_muted_foreground())
             }
         };
         let control_wrap_style = move || -> Style {
             let compact: bool = bp_sig.get().is_compact();
             let mut st: Style = style! {
-                Flex::Direction(Row)
-                Flex::AlignItems(Center)
-                Flex::Shrink(0.0)
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::Shrink(FlexFactor::None)
             };
             let lay: &mut LayoutStyle = st.get_mut_layout();
             if compact {
@@ -767,8 +767,8 @@ impl EuvSettingRow {
         let divider_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(live.get_geometry().get_border_width().max(1.0)))
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(live.get_geometry().get_border_width().max(1.0)))
                 Paint::Background(live.get_palette().get_border())
             }
         };
@@ -936,13 +936,13 @@ impl EuvGameViewportFrame {
             let geo: ThemeGeometry = live.get_geometry();
             let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
             let st: Style = style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
                 Space::Padding(Edges::all(SPACE_MD))
-                Space::Gap(SPACE_SM)
+                Space::Gap(Length::Number(SPACE_SM))
                 Paint::Background(card_s.get_bg())
                 Paint::Border(Border::new(geo.get_border_width(), card_s.get_border()))
-                Paint::Radius(geo.get_radius_lg())
+                Paint::Radius(Length::Number(geo.get_radius_lg()))
                 Paint::Shadow(geo.get_shadow_sm())
             };
             st.with_overrides(opt_style)
@@ -953,55 +953,55 @@ impl EuvGameViewportFrame {
             let geo: ThemeGeometry = live.get_geometry();
             let stage_h: f32 = resolve_viewport_frame_height(vp_sig.get(), min_h_val, aspect_val);
             style! {
-                Flex::Direction(Column)
-                Layout::Position(Relative)
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(stage_h))
+                Flex::Direction(FlexDirection::Column)
+                Layout::Position(Position::Relative)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(stage_h))
                 Paint::Background(pal.get_media_surface())
                 Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-                Paint::Radius(geo.get_radius_md())
-                Layout::Overflow(Hidden)
+                Paint::Radius(Length::Number(geo.get_radius_md()))
+                Layout::Overflow(Overflow::Hidden)
             }
         };
         let inline_host_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
-            Layout::Overflow(Hidden)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::Overflow(Overflow::Hidden)
         };
         let enter_wrap_style: Style = style! {
-            Layout::Position(Absolute)
+            Layout::Position(Position::Absolute)
             Space::Inset(Inset::new(Some(SPACE_SM), Some(SPACE_SM), None, None))
-            Layout::ZIndex(2)
+            Layout::ZIndex(ZIndex::Layer(2))
         };
         let portal_style: Style = style! {
-            Flex::Direction(Column)
-            Layout::Display(None)
-            Layout::Position(Fixed)
+            Flex::Direction(FlexDirection::Column)
+            Layout::Display(Display::None)
+            Layout::Position(Position::Fixed)
             Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Paint::Background(init_dark_p.get_media_surface())
-            Layout::Overflow(Hidden)
-            Interact::PointerEvents(None)
-            Interact::StopScroll(true)
-            Interact::StopEvent(true)
-            Layout::ZIndex(Z_INDEX_FULLSCREEN)
+            Layout::Overflow(Overflow::Hidden)
+            Interact::PointerEvents(PointerEvents::None)
+            Interact::StopScroll(Toggle::On)
+            Interact::StopEvent(Toggle::On)
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
         };
         let fs_stage_host_style: Style = style! {
-            Flex::Direction(Column)
-            Layout::Position(Relative)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
-            Layout::Overflow(Hidden)
+            Flex::Direction(FlexDirection::Column)
+            Layout::Position(Position::Relative)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::Overflow(Overflow::Hidden)
         };
         let fs_exit_wrap_style = move || -> Style {
             let (top_inset, right_inset): (f32, f32) =
                 resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
             style! {
-                Layout::Position(Absolute)
+                Layout::Position(Position::Absolute)
                 Space::Inset(Inset::new(Some(top_inset), Some(right_inset), None, None))
-                Layout::ZIndex(10)
+                Layout::ZIndex(ZIndex::Layer(10))
             }
         };
         let mut inline_host: NodeId = NodeId::default();

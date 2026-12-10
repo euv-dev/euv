@@ -9,5 +9,12 @@ pub(crate) static VERIFY_ALLOC_ACTIVE_DEPTH: AtomicUsize = AtomicUsize::new(0);
 /// Monotonic count of heap allocations observed while `VERIFY_ALLOC_ACTIVE_DEPTH > 0`.
 pub(crate) static VERIFY_ALLOC_COUNT: AtomicU64 = AtomicU64::new(0);
 
-/// Lock-free atomic flag serializing headless verify protocol runs across parallel test threads without `std::sync::Mutex`.
+thread_local! {
+    /// Last live frame identifier and cumulative allocation counter used for delta telemetry.
+    pub(crate) static VERIFY_PREVIOUS_ALLOC_SAMPLE: Cell<Option<(u64, u64)>> = const { Cell::new(None) };
+    /// Prevents headless probes from resetting a live caller's reactive runtime on single-threaded targets.
+    pub(crate) static VERIFY_PRESERVE_REACTIVE_RUNTIME: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Lock-free atomic flag serializing headless verify protocol runs across parallel test threads without lock poisoning.
 pub(crate) static VERIFY_PROTOCOL_RUN_ACTIVE: AtomicBool = AtomicBool::new(false);

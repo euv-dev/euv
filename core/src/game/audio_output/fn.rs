@@ -515,7 +515,7 @@ pub(crate) fn synthesize_continuous_bed_sample(
 ///
 /// # Arguments
 ///
-/// - `*mut c_void` - Opaque pointer to boxed `Arc<Mutex<AudioMixerCore>>`.
+/// - `*mut c_void` - Opaque pointer to boxed `Arc<RwLock<AudioMixerCore>>`.
 /// - `*mut u32` - CoreAudio render action flags pointer.
 /// - `*const c_void` - CoreAudio audio timestamp pointer.
 /// - `u32` - Output bus number.
@@ -555,10 +555,10 @@ pub(crate) unsafe extern "C" fn coreaudio_render_callback(
         output_slice.fill(0.0);
         return 0;
     }
-    // SAFETY: `in_ref_con` points to the boxed `Arc<Mutex<AudioMixerCore>>` alive until after `AudioComponentInstanceDispose`.
-    let core_arc: &Arc<Mutex<AudioMixerCore>> =
-        unsafe { &*in_ref_con.cast::<Arc<Mutex<AudioMixerCore>>>() };
-    if let Ok(mut guard) = core_arc.try_lock() {
+    // SAFETY: `in_ref_con` points to the boxed `Arc<RwLock<AudioMixerCore>>` alive until after `AudioComponentInstanceDispose`.
+    let core_arc: &Arc<RwLock<AudioMixerCore>> =
+        unsafe { &*in_ref_con.cast::<Arc<RwLock<AudioMixerCore>>>() };
+    if let Ok(mut guard) = core_arc.try_write() {
         let _: usize = guard.pull_interleaved_stereo(output_slice);
     } else {
         output_slice.fill(0.0);
@@ -571,7 +571,7 @@ pub(crate) unsafe extern "C" fn coreaudio_render_callback(
 /// # Arguments
 ///
 /// - `AudioOutputConfig` - Sanitized stereo output configuration.
-/// - `Arc<Mutex<AudioMixerCore>>` - Shared mixer core pulled by the real-time render callback.
+/// - `Arc<RwLock<AudioMixerCore>>` - Shared mixer core pulled by the real-time render callback.
 ///
 /// # Returns
 ///
@@ -579,7 +579,7 @@ pub(crate) unsafe extern "C" fn coreaudio_render_callback(
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn open_coreaudio_auhal(
     config: AudioOutputConfig,
-    core: Arc<Mutex<AudioMixerCore>>,
+    core: Arc<RwLock<AudioMixerCore>>,
 ) -> Result<CoreAudioAuhalHandle, AudioOutputError> {
     let desc: AudioComponentDescriptionC = AudioComponentDescriptionC {
         component_type: COREAUDIO_UNIT_TYPE_OUTPUT,
@@ -646,8 +646,8 @@ pub(crate) fn open_coreaudio_auhal(
         // SAFETY: Disposing `unit` before reclaiming `ctx_ptr` guarantees callback is inactive.
         let _: i32 = unsafe { AudioComponentInstanceDispose(unit) };
         // SAFETY: `ctx_ptr` was allocated by `Box::into_raw` above and never started.
-        let _: Box<Arc<Mutex<AudioMixerCore>>> =
-            unsafe { Box::from_raw(ctx_ptr.cast::<Arc<Mutex<AudioMixerCore>>>()) };
+        let _: Box<Arc<RwLock<AudioMixerCore>>> =
+            unsafe { Box::from_raw(ctx_ptr.cast::<Arc<RwLock<AudioMixerCore>>>()) };
         return Err(AudioOutputError::InitializationFailed(cb_status));
     }
     // SAFETY: `unit` has valid stream format and render callback installed.
@@ -656,8 +656,8 @@ pub(crate) fn open_coreaudio_auhal(
         // SAFETY: `unit` failed initialization and is safely disposed before reclaiming `ctx_ptr`.
         let _: i32 = unsafe { AudioComponentInstanceDispose(unit) };
         // SAFETY: `ctx_ptr` is uniquely owned after `unit` disposal.
-        let _: Box<Arc<Mutex<AudioMixerCore>>> =
-            unsafe { Box::from_raw(ctx_ptr.cast::<Arc<Mutex<AudioMixerCore>>>()) };
+        let _: Box<Arc<RwLock<AudioMixerCore>>> =
+            unsafe { Box::from_raw(ctx_ptr.cast::<Arc<RwLock<AudioMixerCore>>>()) };
         return Err(AudioOutputError::InitializationFailed(init_status));
     }
     // SAFETY: `unit` is initialized and ready for real-time audio streaming.
@@ -667,8 +667,8 @@ pub(crate) fn open_coreaudio_auhal(
         let _: i32 = unsafe { AudioUnitUninitialize(unit) };
         let _: i32 = unsafe { AudioComponentInstanceDispose(unit) };
         // SAFETY: `ctx_ptr` is uniquely owned after `unit` disposal.
-        let _: Box<Arc<Mutex<AudioMixerCore>>> =
-            unsafe { Box::from_raw(ctx_ptr.cast::<Arc<Mutex<AudioMixerCore>>>()) };
+        let _: Box<Arc<RwLock<AudioMixerCore>>> =
+            unsafe { Box::from_raw(ctx_ptr.cast::<Arc<RwLock<AudioMixerCore>>>()) };
         return Err(AudioOutputError::StartFailed(start_status));
     }
     Ok(CoreAudioAuhalHandle {
@@ -700,8 +700,8 @@ pub(crate) fn dispose_coreaudio_auhal(handle: &mut CoreAudioAuhalHandle) {
     let ctx_ptr: *mut c_void = handle.get_callback_context();
     if !ctx_ptr.is_null() {
         // SAFETY: `AudioComponentInstanceDispose` has finished so the callback can no longer dereference `ctx_ptr`.
-        let _: Box<Arc<Mutex<AudioMixerCore>>> =
-            unsafe { Box::from_raw(ctx_ptr.cast::<Arc<Mutex<AudioMixerCore>>>()) };
+        let _: Box<Arc<RwLock<AudioMixerCore>>> =
+            unsafe { Box::from_raw(ctx_ptr.cast::<Arc<RwLock<AudioMixerCore>>>()) };
         handle.set_callback_context(null_mut());
     }
 }
@@ -1058,15 +1058,13 @@ pub(crate) fn web_audio_set_gain(gain: f32) {
 /// - `bool` - Whether native speaker startup should be skipped in favor of silent `PullMixer`.
 #[must_use]
 pub(crate) fn should_use_headless_audio() -> bool {
-    if cfg!(test) {
-        return true;
-    }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        env::var(AUDIO_ENV_HEADLESS).is_ok_and(|val: String| !val.is_empty() && val != "0")
+        cfg!(test)
+            || env::var(AUDIO_ENV_HEADLESS).is_ok_and(|val: String| !val.is_empty() && val != "0")
     }
     #[cfg(target_arch = "wasm32")]
     {
-        false
+        cfg!(test)
     }
 }

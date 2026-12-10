@@ -7146,7 +7146,7 @@ fn macos_headless_metal_layer_delegate_and_platform_live_resize_contracts() {
     let mut w_cfg: WindowConfig = WindowConfig::default();
     w_cfg.set_size(640, 480);
     let w_state: WindowState = WindowState::from_config(wid, &w_cfg, 1.0);
-    let mut metal_driver: Option<Arc<Mutex<NativeGpuDriver>>> = None;
+    let mut metal_driver: Option<Arc<RwLock<NativeGpuDriver>>> = None;
     if !metal_layer.is_null() {
         let mut drv: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
         if drv.get_device_handle() != 0 {
@@ -7157,7 +7157,7 @@ fn macos_headless_metal_layer_delegate_and_platform_live_resize_contracts() {
             drv.set_present_with_transaction(false);
             let _: Result<usize, PlatformError> =
                 drv.submit_batches(64, 64, Color::rgb(0, 0, 0), &[]);
-            metal_driver = Some(Arc::new(Mutex::new(drv)));
+            metal_driver = Some(Arc::new(RwLock::new(drv)));
         }
     }
     let mock_win_addr: usize = kept_mock_win as usize;
@@ -7350,7 +7350,7 @@ fn linux_headless_wayland_xdg_shm_and_present_mode_contracts() {
             presentation_mode: LinuxPresentationMode::WaylandShmSoftware,
             cpu_mirror_active: true,
             last_telemetry: LinuxPresentTelemetry::default(),
-            wayland_shm: Some(Arc::new(Mutex::new(WaylandShmSwapchain::with_ring_slots(
+            wayland_shm: Some(Arc::new(RwLock::new(WaylandShmSwapchain::with_ring_slots(
                 0, 3,
             )))),
             egl_gles: None,

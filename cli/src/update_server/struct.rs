@@ -190,7 +190,7 @@ pub struct UpdateServerState {
     /// Optional configured reverse-proxy base URL advertised to clients.
     pub(crate) proxy_base: String,
     /// Last release sequence dispatched per `(project, channel)` to ensure exactly-once SSE fan-out per sequence.
-    pub(crate) dispatched_seqs: Arc<Mutex<HashMap<(String, String), u64>>>,
+    pub(crate) dispatched_seqs: Arc<RwLock<HashMap<(String, String), u64>>>,
     /// Cooperative running flag shared with the background pointer watcher.
     pub(crate) running: Arc<AtomicBool>,
 }

@@ -778,8 +778,8 @@ fn split_frontmatter(raw: &str) -> (DocFrontmatter, &str) {
     for line in rest.split_inclusive('\n') {
         let clean: &str = line.trim_end_matches(['\r', '\n']);
         if clean.trim() == FRONTMATTER_DELIMITER {
-            let yaml_slice: &str = &rest[..offset];
-            let body_slice: &str = &rest[(offset + line.len())..];
+            let yaml_slice: &str = safe_utf8_prefix(rest, offset);
+            let body_slice: &str = rest.get(offset + line.len()..).unwrap_or_default();
             let parsed: DocFrontmatter = from_str::<DocFrontmatter>(yaml_slice)
                 .unwrap_or_else(|_| parse_frontmatter_fallback(yaml_slice));
             return (parsed, body_slice);

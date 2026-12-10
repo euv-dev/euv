@@ -867,27 +867,27 @@ impl EuvRouterOutlet {
         let mut ctx_local: Context = ctx.clone();
         let toast_node: NodeId = with_context(ctx.clone(), || {
             let portal_style: Style = style! {
-                Layout::Display(None)
-                Layout::Position(Fixed)
+                Layout::Display(Display::None)
+                Layout::Position(Position::Fixed)
                 Space::Inset(Inset::new(None, Some(0.0), Some(bottom_inset), Some(0.0)))
-                Size::Width(Length::Percent(100.0))
-                Flex::JustifyContent(Center)
-                Flex::AlignItems(Center)
-                Interact::PointerEvents(None)
-                Layout::ZIndex(Z_INDEX_EXIT_TOAST)
+                Width::Size(Length::Percent(100.0))
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::AlignItems(AlignItems::Center)
+                Interact::PointerEvents(PointerEvents::None)
+                Layout::ZIndex(ZIndex::Layer(Z_INDEX_EXIT_TOAST))
             };
             let row_style: Style = style! {
                 Space::Padding(Edges::symmetric(10.0, 20.0))
                 Paint::Background(Color::rgba(17, 24, 39, 236))
                 Paint::Border(Border::new(1.0, Color::rgba(255, 255, 255, 36)))
-                Paint::Radius(EXIT_TOAST_RADIUS)
+                Paint::Radius(Length::Number(EXIT_TOAST_RADIUS))
                 Paint::Shadow(Shadow::new(0.0, 8.0, 24.0, 0.0, Color::rgba(0, 0, 0, 84)))
             };
             let text_style: Style = style! {
-                Text::Size(13.5)
-                Text::Weight(Medium)
+                Text::Size(Length::Number(13.5))
+                Text::Weight(FontWeight::Medium)
                 Text::Color(Color::rgb(248, 250, 252))
-                Text::Align(Center)
+                Text::Align(TextAlign::Center)
             };
             view! {
                 portal {

@@ -26,8 +26,8 @@ pub(crate) const DEFER_REASON_BUDGET: &str = "remaining frame budget below atomi
 pub(crate) const ERR_INVALID_STABLE_ADDRESS: &str =
     "stable address requires at least route and slot segments";
 
-/// Error message when a `BusinessStateStore` mutex cannot be locked.
-pub(crate) const ERR_STATE_STORE_POISONED: &str = "business state store lock poisoned";
+/// Error message when a `BusinessStateStore` lock cannot be acquired.
+pub(crate) const ERR_STATE_STORE_UNAVAILABLE: &str = "business state store lock unavailable";
 
 /// Error message when an in-flight operation identifier is unknown or already completed.
 pub(crate) const ERR_UNKNOWN_OPERATION: &str = "operation id not found in active in-flight table";

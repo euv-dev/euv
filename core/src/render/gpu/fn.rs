@@ -6431,9 +6431,9 @@ pub fn precompile_shaders(backend: GraphicsBackend) -> ShaderPrecompileReport {
     #[cfg(any(all(unix, not(target_os = "watchos")), windows))]
     {
         let call_start: Instant = Instant::now();
-        let cache_mutex: &Mutex<HashMap<GraphicsBackend, ShaderPrecompileReport>> =
-            SHADER_PRECOMPILE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-        if let Ok(guard) = cache_mutex.lock()
+        let cache_lock: &RwLock<BTreeMap<GraphicsBackend, ShaderPrecompileReport>> =
+            &SHADER_PRECOMPILE_CACHE;
+        if let Some(guard) = safe_rwlock_read(cache_lock)
             && let Some(existing) = guard.get(&backend)
         {
             let mut hit_report: ShaderPrecompileReport = existing.clone();
@@ -6442,7 +6442,7 @@ pub fn precompile_shaders(backend: GraphicsBackend) -> ShaderPrecompileReport {
             return hit_report;
         }
         let fresh: ShaderPrecompileReport = run_shader_precompile_uncached(backend);
-        if let Ok(mut guard) = cache_mutex.lock() {
+        if let Some(mut guard) = safe_rwlock_write(cache_lock) {
             let _: Option<ShaderPrecompileReport> = guard.insert(backend, fresh.clone());
         }
         fresh
@@ -6461,9 +6461,9 @@ pub fn precompile_shaders(backend: GraphicsBackend) -> ShaderPrecompileReport {
 pub fn precompile_shaders_async(backend: GraphicsBackend) {
     #[cfg(any(all(unix, not(target_os = "watchos")), windows))]
     {
-        let cache_mutex: &Mutex<HashMap<GraphicsBackend, ShaderPrecompileReport>> =
-            SHADER_PRECOMPILE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-        if let Ok(guard) = cache_mutex.lock()
+        let cache_lock: &RwLock<BTreeMap<GraphicsBackend, ShaderPrecompileReport>> =
+            &SHADER_PRECOMPILE_CACHE;
+        if let Some(guard) = safe_rwlock_read(cache_lock)
             && guard.contains_key(&backend)
         {
             return;
@@ -6500,10 +6500,10 @@ pub fn precompile_shaders_async(backend: GraphicsBackend) {
 pub fn shader_precompile_status() -> Option<ShaderPrecompileReport> {
     #[cfg(any(all(unix, not(target_os = "watchos")), windows))]
     {
-        let cache_mutex: &Mutex<HashMap<GraphicsBackend, ShaderPrecompileReport>> =
-            SHADER_PRECOMPILE_CACHE.get()?;
-        let guard: MutexGuard<'_, HashMap<GraphicsBackend, ShaderPrecompileReport>> =
-            cache_mutex.lock().ok()?;
+        let cache_lock: &RwLock<BTreeMap<GraphicsBackend, ShaderPrecompileReport>> =
+            &SHADER_PRECOMPILE_CACHE;
+        let guard: RwLockReadGuard<'_, BTreeMap<GraphicsBackend, ShaderPrecompileReport>> =
+            safe_rwlock_read(cache_lock)?;
         let native_backend: GraphicsBackend = default_native_gpu_backend();
         if let Some(native_report) = guard.get(&native_backend) {
             return Some(native_report.clone());

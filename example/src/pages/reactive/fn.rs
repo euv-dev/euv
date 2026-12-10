@@ -71,25 +71,25 @@ pub(crate) fn mount_reactive_signal_card(state: &ShowcaseState, tokens: ThemeTok
         let _: bool = counter.set_if_changed(0);
     };
     let column_eighth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let text_tenth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(20.0)
-        Text::Weight(Bold)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(20.0))
+        Text::Weight(FontWeight::Bold)
         Text::Color(palette.get_foreground())
     };
     let text_eleventh_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(15.0)
-        Text::Weight(SemiBold)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(15.0))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(palette.get_primary())
     };
     let text_twelfth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.5)
-        Text::Family(Monospace)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.5))
+        Text::Family(FontFamily::Monospace)
         Text::Color(palette.get_muted_foreground())
     };
     view! {
@@ -173,13 +173,13 @@ pub(crate) fn mount_reactive_local_card(tokens: ThemeTokens) -> NodeId {
         let _: bool = local_note.set_if_changed(REACTIVE_LOCAL_DEFAULT_NOTE.to_string());
     };
     let column_seventh_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let text_ninth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(13.5)
-        Text::Weight(SemiBold)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(13.5))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(palette.get_primary())
     };
     view! {
@@ -278,19 +278,19 @@ pub(crate) fn mount_reactive_store_card(tokens: ThemeTokens) -> (NodeId, Scope) 
         });
     };
     let column_sixth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let text_seventh_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(13.5)
-        Text::Weight(SemiBold)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(13.5))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(palette.get_card_foreground())
     };
     let text_eighth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.5)
-        Text::Family(Monospace)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.5))
+        Text::Family(FontFamily::Monospace)
         Text::Color(palette.get_muted_foreground())
     };
     let card: NodeId = view! {
@@ -377,9 +377,9 @@ pub(crate) fn mount_reactive_watch_card(
         if items.is_empty() {
             return vec![{
                 let text_sixth_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Text::Size(12.0)
-                    Text::Family(Monospace)
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(12.0))
+                    Text::Family(FontFamily::Monospace)
                     Text::Color(live_p.get_muted_foreground())
                 };
                 view! {
@@ -394,9 +394,9 @@ pub(crate) fn mount_reactive_watch_card(
             .into_iter()
             .map(|entry: String| {
                 let text_fifth_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Text::Size(12.0)
-                    Text::Family(Monospace)
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(12.0))
+                    Text::Family(FontFamily::Monospace)
                     Text::Color(live_p.get_foreground())
                 };
                 view! {
@@ -409,23 +409,23 @@ pub(crate) fn mount_reactive_watch_card(
             .collect()
     };
     let column_quaternary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let text_quaternary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.5)
-        Text::Weight(Medium)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.5))
+        Text::Weight(FontWeight::Medium)
         Text::Color(palette.get_primary())
     };
     let column_fifth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
         Space::Padding(Edges::all(SPACE_SM))
-        Space::Gap(SPACE_XS)
+        Space::Gap(Length::Number(SPACE_XS))
         Paint::Background(palette.get_muted())
         Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-        Paint::Radius(geometry.get_radius_md())
-        Layout::Overflow(Hidden)
+        Paint::Radius(Length::Number(geometry.get_radius_md()))
+        Layout::Overflow(Overflow::Hidden)
     };
     let card: NodeId = view! {
         EuvCard {
@@ -478,10 +478,10 @@ pub(crate) fn mount_reactive_tokens_card(tokens: ThemeTokens) -> NodeId {
     let density_idx: Signal<usize> = Signal::new(1);
     let role_idx: Signal<usize> = Signal::new(0);
     let base_box: Style = style! {
-        Flex::Direction(Column)
-        Layout::Overflow(Hidden)
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_XS)
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Hidden)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let preview_box_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
@@ -497,9 +497,9 @@ pub(crate) fn mount_reactive_tokens_card(tokens: ThemeTokens) -> NodeId {
         let live: ThemeTokens = use_live_tokens(tokens);
         let (_, fg): (Color, Color) = reactive_preview_colors(&live.get_palette(), role_idx.get());
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(14.0)
-            Text::Weight(Bold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(14.0))
+            Text::Weight(FontWeight::Bold)
             Text::Color(fg)
         }
     };
@@ -507,9 +507,9 @@ pub(crate) fn mount_reactive_tokens_card(tokens: ThemeTokens) -> NodeId {
         let live: ThemeTokens = use_live_tokens(tokens);
         let (_, fg): (Color, Color) = reactive_preview_colors(&live.get_palette(), role_idx.get());
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(12.0)
-            Text::Family(Monospace)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
+            Text::Family(FontFamily::Monospace)
             Text::Color(fg)
         }
     };
@@ -540,8 +540,8 @@ pub(crate) fn mount_reactive_tokens_card(tokens: ThemeTokens) -> NodeId {
         format!("var! pad={pad:.0}px radius={rad:.0}px ({label}) | Role: {role_name}")
     };
     let column_tertiary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     view! {
         EuvCard {
@@ -713,8 +713,8 @@ pub(crate) fn mount_reactive_list_card(tokens: ThemeTokens) -> NodeId {
         if current.is_empty() {
             return vec![{
                 let text_tertiary_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Text::Size(12.5)
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(12.5))
                     Text::Color(live_p.get_muted_foreground())
                 };
                 view! {
@@ -732,20 +732,20 @@ pub(crate) fn mount_reactive_list_card(tokens: ThemeTokens) -> NodeId {
                 let badge_txt: String = format!("#{key_id}");
                 let row_label: String = format!("[{pos}] {label}");
                 let row_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
+                    Width::Size(Length::Percent(100.0))
                     Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-                    Flex::AlignItems(Center)
-                    Space::Gap(SPACE_SM)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_SM))
                     Paint::Background(live_p.get_muted())
                     Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-                    Paint::Radius(live_g.get_radius_sm())
-                    Layout::Overflow(Hidden)
+                    Paint::Radius(Length::Number(live_g.get_radius_sm()))
+                    Layout::Overflow(Overflow::Hidden)
                 };
                 let text_secondary_style: Style = style! {
-                    Flex::Grow(1.0)
-                    Flex::Shrink(1.0)
-                    Size::MinWidth(Length::Number(0.0))
-                    Text::Size(12.5)
+                    Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Text::Size(Length::Number(12.5))
                     Text::Color(live_p.get_foreground())
                 };
                 view! {
@@ -766,18 +766,18 @@ pub(crate) fn mount_reactive_list_card(tokens: ThemeTokens) -> NodeId {
             .collect()
     };
     let column_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let text_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.5)
-        Text::Weight(SemiBold)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.5))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(palette.get_primary())
     };
     let column_secondary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_XS))
     };
     view! {
         EuvCard {

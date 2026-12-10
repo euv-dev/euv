@@ -389,15 +389,15 @@ impl EuvPropertyInspector {
                 let surf: SurfaceColors =
                     Self::group_header_colors(live.get_palette(), hovered.get(), pressed.get());
                 style! {
-                    Flex::Direction(Row)
-                    Size::Width(Length::Percent(100.0))
-                    Flex::JustifyContent(SpaceBetween)
-                    Flex::AlignItems(Center)
+                    Flex::Direction(FlexDirection::Row)
+                    Width::Size(Length::Percent(100.0))
+                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                    Flex::AlignItems(AlignItems::Center)
                     Space::Padding(Edges::symmetric(SPACE_SM, SPACE_SM))
-                    Space::Gap(SPACE_SM)
-                    Paint::Radius(geo.get_radius_sm())
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Paint::Radius(Length::Number(geo.get_radius_sm()))
                     Paint::Background(surf.get_bg())
-                    Interact::Cursor(Pointer)
+                    Interact::Cursor(CursorIcon::Pointer)
                 }
             };
             let grp_mark_style = move || -> Style {
@@ -405,8 +405,8 @@ impl EuvPropertyInspector {
                 let surf: SurfaceColors =
                     Self::group_header_colors(live.get_palette(), false, false);
                 style! {
-                    Text::Size(13.0)
-                    Text::Weight(SemiBold)
+                    Text::Size(Length::Number(13.0))
+                    Text::Weight(FontWeight::SemiBold)
                     Text::Color(surf.get_fg())
                 }
             };
@@ -415,8 +415,8 @@ impl EuvPropertyInspector {
                 let surf: SurfaceColors =
                     Self::group_header_colors(live.get_palette(), false, false);
                 style! {
-                    Text::Size(13.0)
-                    Text::Weight(SemiBold)
+                    Text::Size(Length::Number(13.0))
+                    Text::Weight(FontWeight::SemiBold)
                     Text::Color(surf.get_fg())
                 }
             };
@@ -430,10 +430,10 @@ impl EuvPropertyInspector {
             let grp_body_style = move || -> Style {
                 let is_open: bool = open_sig.get();
                 style! {
-                    Flex::Direction(Column)
-                    Size::Width(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Size(Length::Percent(100.0))
                     Space::Padding(Edges::new(SPACE_XS, SPACE_SM, SPACE_SM, SPACE_SM))
-                    Space::Gap(SPACE_SM)
+                    Space::Gap(Length::Number(SPACE_SM))
                     Layout::Display(if is_open { Display::Flex } else { Display::None })
                 }
             };
@@ -443,15 +443,15 @@ impl EuvPropertyInspector {
                 let lbl_style = move || -> Style {
                     let live: ThemeTokens = use_live_tokens(base_tokens);
                     style! {
-                        Text::Size(12.5)
-                        Text::Weight(Medium)
+                        Text::Size(Length::Number(12.5))
+                        Text::Weight(FontWeight::Medium)
                         Text::Color(live.get_palette().get_muted_foreground())
                     }
                 };
                 let field_block_style: Style = style! {
-                    Flex::Direction(Column)
-                    Size::Width(Length::Percent(100.0))
-                    Space::Gap(SPACE_XS)
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(SPACE_XS))
                 };
                 let control_node: NodeId = match field {
                     EuvPropertyField::Bool { label, value } => view! {
@@ -499,21 +499,21 @@ impl EuvPropertyInspector {
                         let readout_style = move || -> Style {
                             let live: ThemeTokens = use_live_tokens(base_tokens);
                             style! {
-                                Text::Size(12.0)
-                                Text::Family(Monospace)
+                                Text::Size(Length::Number(12.0))
+                                Text::Family(FontFamily::Monospace)
                                 Text::Color(live.get_palette().surface(SurfaceRole::Card).get_fg())
                             }
                         };
                         let header_row_st: Style = style! {
-                            Flex::Direction(Row)
-                            Size::Width(Length::Percent(100.0))
-                            Flex::JustifyContent(SpaceBetween)
-                            Flex::AlignItems(Center)
+                            Flex::Direction(FlexDirection::Row)
+                            Width::Size(Length::Percent(100.0))
+                            Flex::JustifyContent(JustifyContent::SpaceBetween)
+                            Flex::AlignItems(AlignItems::Center)
                         };
                         let slider_wrap_st: Style = style! {
-                            Flex::Direction(Column)
-                            Size::Width(Length::Percent(100.0))
-                            Space::Gap(SPACE_XS)
+                            Flex::Direction(FlexDirection::Column)
+                            Width::Size(Length::Percent(100.0))
+                            Space::Gap(Length::Number(SPACE_XS))
                         };
                         let lbl_copy: String = field_label.clone();
                         view! {
@@ -584,12 +584,12 @@ impl EuvPropertyInspector {
                             let muted_s: SurfaceColors =
                                 live.get_palette().surface(SurfaceRole::Muted);
                             style! {
-                                Size::Width(Length::Percent(100.0))
+                                Width::Size(Length::Percent(100.0))
                                 Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-                                Paint::Radius(live.get_geometry().get_radius_sm())
+                                Paint::Radius(Length::Number(live.get_geometry().get_radius_sm()))
                                 Paint::Background(muted_s.get_bg())
-                                Text::Size(12.5)
-                                Text::Family(Monospace)
+                                Text::Size(Length::Number(12.5))
+                                Text::Family(FontFamily::Monospace)
                                 Text::Color(muted_s.get_fg())
                             }
                         };
@@ -627,17 +627,17 @@ impl EuvPropertyInspector {
                 let pal: ThemePalette = live.get_palette();
                 let geo: ThemeGeometry = live.get_geometry();
                 style! {
-                    Flex::Direction(Column)
-                    Size::Width(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Size(Length::Percent(100.0))
                     Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-                    Paint::Radius(geo.get_radius_md())
-                    Layout::Overflow(Hidden)
+                    Paint::Radius(Length::Number(geo.get_radius_md()))
+                    Layout::Overflow(Overflow::Hidden)
                 }
             };
             let grp_lead_style: Style = style! {
-                Flex::Direction(Row)
-                Flex::AlignItems(Center)
-                Space::Gap(SPACE_XS)
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
             };
             let grp_title_txt: String = group.get_title().clone();
             let field_count_txt: String = format!("{}", group.get_fields().len());
@@ -696,52 +696,52 @@ impl EuvPropertyInspector {
             let geo: ThemeGeometry = live.get_geometry();
             let card_s: SurfaceColors = pal.surface(SurfaceRole::Card);
             let st: Style = style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
                 Space::Padding(Edges::all(SPACE_MD))
-                Space::Gap(SPACE_MD)
+                Space::Gap(Length::Number(SPACE_MD))
                 Paint::Background(card_s.get_bg())
                 Paint::Border(Border::new(geo.get_border_width(), card_s.get_border()))
-                Paint::Radius(geo.get_radius_lg())
+                Paint::Radius(Length::Number(geo.get_radius_lg()))
             };
             st.with_overrides(opt_style)
         };
         let top_row_style: Style = style! {
-            Flex::Direction(Row)
-            Flex::Wrap(Wrap)
-            Size::Width(Length::Percent(100.0))
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Width::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let head_lead_style: Style = style! {
-            Flex::Direction(Row)
-            Flex::AlignItems(Stretch)
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Stretch)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let accent_bar_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Size::Width(Length::Number(4.0))
-                Size::MinHeight(Length::Number(18.0))
-                Flex::AlignSelf(Stretch)
-                Flex::Shrink(0.0)
-                Paint::Radius(RADIUS_PILL)
+                Width::Size(Length::Number(4.0))
+                Height::Min(Length::Number(18.0))
+                Flex::AlignSelf(AlignSelf::Stretch)
+                Flex::Shrink(FlexFactor::None)
+                Paint::Radius(Length::Number(RADIUS_PILL))
                 Paint::Background(live.get_palette().get_primary())
             }
         };
         let head_txt_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Text::Size(live.get_geometry().get_font_heading())
-                Text::Weight(SemiBold)
+                Text::Size(Length::Number(live.get_geometry().get_font_heading()))
+                Text::Weight(FontWeight::SemiBold)
                 Text::Color(live.get_palette().surface(SurfaceRole::Card).get_fg())
             }
         };
         let actions_row_style: Style = style! {
-            Flex::Direction(Row)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_XS)
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let a11y_region: String = heading.clone();
         view! {

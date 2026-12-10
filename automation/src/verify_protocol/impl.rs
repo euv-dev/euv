@@ -76,6 +76,32 @@ unsafe impl GlobalAlloc for VerifyCountingAllocator {
     }
 }
 
+/// Scoped preservation of the live reactive runtime on single-threaded targets.
+#[cfg(target_arch = "wasm32")]
+impl VerifyReactivePreserveGuard {
+    /// Suppresses reactive runtime resets performed by headless probes.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Active preservation guard.
+    #[must_use]
+    pub(crate) fn enter() -> Self {
+        let _: Result<(), _> =
+            VERIFY_PRESERVE_REACTIVE_RUNTIME.try_with(|preserve: &Cell<bool>| preserve.set(true));
+        Self
+    }
+}
+
+/// Restores normal probe reset behavior when live preservation ends.
+#[cfg(target_arch = "wasm32")]
+impl Drop for VerifyReactivePreserveGuard {
+    /// Re-enables reactive runtime resets for subsequent headless probes.
+    fn drop(&mut self) {
+        let _: Result<(), _> =
+            VERIFY_PRESERVE_REACTIVE_RUNTIME.try_with(|preserve: &Cell<bool>| preserve.set(false));
+    }
+}
+
 /// Scoped allocation measurement helpers for `VerifyAllocGuard`.
 impl VerifyAllocGuard {
     /// Enters an active allocation counting scope.
@@ -122,7 +148,7 @@ impl Drop for VerifyAllocGuard {
 
 /// Panic-safe spin acquisition for `VerifyRunLockGuard`.
 impl VerifyRunLockGuard {
-    /// Acquires exclusive in-process verification ownership without `std::sync::Mutex` poisoning risk.
+    /// Acquires exclusive in-process verification ownership without lock poisoning risk.
     ///
     /// # Returns
     ///

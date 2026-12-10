@@ -167,56 +167,122 @@ fn make_euv_enum_path(type_name: &str, variant_name: &str, span: Span) -> Path {
     }
 }
 
-/// Auto-qualifies a bare enum variant shorthand argument (e.g., `Column` -> `::euv::FlexDirection::Column`) when valid for `(resolved_domain, variant_name)`.
+/// Looks up the subject-first replacement for a removed `Size::*` / `StyleSize::*` variant.
 ///
 /// # Arguments
 ///
-/// - `&str` - Resolved domain enum name (`Flex`, `Layout`, `StyleSize`, `Space`, `Paint`, `Text`, `Interact`).
-/// - `&str` - Domain enum variant name (`Direction`, `Overflow`, `Weight`, etc.).
-/// - `Expr` - Argument expression inside `Domain::Variant(arg)`.
+/// - `&str` - Legacy `Size` / `StyleSize` variant name.
 ///
 /// # Returns
 ///
-/// - `Expr` - Auto-qualified enum variant path or the original expression unchanged.
-fn auto_qualify_domain_arg(resolved_domain: &str, variant_name: &str, arg: Expr) -> Expr {
-    let Expr::Path(ref expr_path) = arg else {
-        return arg;
-    };
-    if !expr_path.attrs.is_empty()
-        || expr_path.qself.is_some()
-        || expr_path.path.leading_colon.is_some()
-        || expr_path.path.segments.len() != 1
-    {
-        return arg;
-    }
-    let Some(first_seg) = expr_path.path.segments.first() else {
-        return arg;
-    };
-    if !matches!(first_seg.arguments, PathArguments::None) {
-        return arg;
-    }
-    let bare_name: String = first_seg.ident.to_string();
-    let target_enum: Option<&str> = DOMAIN_ENUM_ARG_SHORTHANDS.iter().find_map(
-        |(dom, var, enum_ty, variants): &(&str, &str, &str, &[&str])| {
-            if *dom == resolved_domain
-                && *var == variant_name
-                && variants.contains(&bare_name.as_str())
-            {
-                Some(*enum_ty)
+/// - `Option<&'static str>` - Subject-first replacement hint if recognized.
+fn lookup_legacy_size_domain_variant(variant_name: &str) -> Option<&'static str> {
+    LEGACY_SIZE_DOMAIN_HINTS
+        .iter()
+        .find_map(|(legacy_variant, replacement): &(&str, &str)| {
+            if *legacy_variant == variant_name {
+                Some(*replacement)
             } else {
                 None
             }
-        },
-    );
-    let Some(enum_ty) = target_enum else {
-        return arg;
-    };
-    let arg_span: Span = first_seg.ident.span();
-    Expr::Path(ExprPath {
-        attrs: Vec::new(),
-        qself: None,
-        path: make_euv_enum_path(enum_ty, bare_name.as_str(), arg_span),
-    })
+        })
+}
+
+/// Looks up the expected typed value enum hint when a raw literal is passed to a style domain rule.
+///
+/// # Arguments
+///
+/// - `&str` - Resolved domain enum name.
+/// - `&str` - Domain variant name.
+///
+/// # Returns
+///
+/// - `Option<&'static str>` - Typed enum wrapper hint when defined.
+fn lookup_domain_literal_hint(resolved_domain: &str, variant_name: &str) -> Option<&'static str> {
+    DOMAIN_LITERAL_ENUM_HINTS
+        .iter()
+        .find_map(|(dom, var, hint): &(&str, &str, &str)| {
+            if *dom == resolved_domain && *var == variant_name {
+                Some(*hint)
+            } else {
+                None
+            }
+        })
+}
+
+/// Validates that a style domain argument uses an explicit Rust enum instead of a bare magic word or raw primitive literal.
+///
+/// # Arguments
+///
+/// - `&str` - Resolved domain enum name (`Width`, `Height`, `Aspect`, `Flex`, `Layout`, `Space`, `Paint`, `Text`, `Interact`).
+/// - `&str` - Domain enum variant name (`Size`, `Direction`, `Weight`, etc.).
+/// - `&Expr` - Argument expression inside `Domain::Variant(arg)`.
+///
+/// # Returns
+///
+/// - `Result<()>` - `Ok(())` when the argument is explicit typed Rust, or a compile error with migration hint.
+fn validate_domain_arg(resolved_domain: &str, variant_name: &str, arg: &Expr) -> Result<()> {
+    match arg {
+        Expr::Path(expr_path)
+            if expr_path.attrs.is_empty()
+                && expr_path.qself.is_none()
+                && expr_path.path.leading_colon.is_none()
+                && expr_path.path.segments.len() == 1 =>
+        {
+            if let Some(first_seg) = expr_path.path.segments.first()
+                && matches!(first_seg.arguments, PathArguments::None)
+            {
+                let bare_name: String = first_seg.ident.to_string();
+                let forbidden_enum: Option<&str> = FORBIDDEN_BARE_VARIANT_ARGS.iter().find_map(
+                    |(dom, var, enum_ty, variants): &(&str, &str, &str, &[&str])| {
+                        if *dom == resolved_domain
+                            && *var == variant_name
+                            && variants.contains(&bare_name.as_str())
+                        {
+                            Some(*enum_ty)
+                        } else {
+                            None
+                        }
+                    },
+                );
+                if let Some(enum_ty) = forbidden_enum {
+                    return Err(Error::new(
+                        first_seg.ident.span(),
+                        format!(
+                            "bare variant `{bare_name}` is forbidden in `style!` — use the explicit Rust enum `{enum_ty}::{bare_name}`"
+                        ),
+                    ));
+                }
+            }
+            Ok(())
+        }
+        Expr::Lit(expr_lit) => {
+            if let Some(hint) = lookup_domain_literal_hint(resolved_domain, variant_name) {
+                return Err(Error::new(
+                    expr_lit.span(),
+                    format!(
+                        "raw literal is forbidden in `{resolved_domain}::{variant_name}(...)` — wrap values in a typed enum such as `{hint}`"
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        Expr::Unary(expr_unary)
+            if matches!(expr_unary.op, UnOp::Neg(_))
+                && matches!(&*expr_unary.expr, Expr::Lit(_)) =>
+        {
+            if let Some(hint) = lookup_domain_literal_hint(resolved_domain, variant_name) {
+                return Err(Error::new(
+                    expr_unary.span(),
+                    format!(
+                        "raw numeric literal is forbidden in `{resolved_domain}::{variant_name}(...)` — wrap values in a typed enum such as `{hint}`"
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Extracts `(type_name, member_name)` from the trailing two segments of a `Path` when present.
@@ -238,7 +304,7 @@ fn trailing_type_and_member(path: &Path) -> Option<(String, String)> {
     Some((type_seg.ident.to_string(), member_seg.ident.to_string()))
 }
 
-/// Validates and rewrites a `style!` expression, rejecting legacy bare enums/wrappers and resolving `Size::...` and bare variant shorthands.
+/// Validates and rewrites a `style!` expression, enforcing subject-first domain rules and explicit typed Rust enum arguments.
 ///
 /// # Arguments
 ///
@@ -255,7 +321,7 @@ fn rewrite_and_validate_style_expr(expr: Expr) -> Result<Expr> {
                     return Err(Error::new(
                         expr_path.span(),
                         format!(
-                            "legacy bare enum `{type_name}::{member_name}` is removed in `style!` — use `{replacement}({member_name})` instead"
+                            "legacy bare enum `{type_name}::{member_name}` is removed in `style!` — use `{replacement}({type_name}::{member_name})` instead"
                         ),
                     ));
                 }
@@ -263,7 +329,7 @@ fn rewrite_and_validate_style_expr(expr: Expr) -> Result<Expr> {
                     return Err(Error::new(
                         expr_path.span(),
                         format!(
-                            "style domain rule `{type_name}::{member_name}` requires a value argument — write `{type_name}::{member_name}(...)`"
+                            "style domain rule `{type_name}::{member_name}` requires a typed enum value argument — write `{type_name}::{member_name}(...)`"
                         ),
                     ));
                 }
@@ -294,21 +360,39 @@ fn rewrite_and_validate_style_expr(expr: Expr) -> Result<Expr> {
             let Some((type_name, member_name)) = trailing_type_and_member(&func_path) else {
                 return Ok(Expr::Call(expr_call));
             };
+            if LEGACY_SIZE_DOMAIN_NAMES.contains(&type_name.as_str()) {
+                let hint: &str = lookup_legacy_size_domain_variant(&member_name)
+                    .unwrap_or("Width::Size(...), Height::Size(...), or Aspect::Ratio(...)");
+                return Err(Error::new(
+                    call_span,
+                    format!(
+                        "inverted `{type_name}::{member_name}(...)` is removed in `style!` — use subject-first `{hint}` to stay consistent with `Text::Size(...)`"
+                    ),
+                ));
+            }
             if let Some(resolved_domain) = resolve_domain_enum_name(&type_name) {
+                if member_name == LEGACY_WRAPPER_NEW_METHOD
+                    && let Some(replacement) = lookup_legacy_wrapper(&type_name)
+                {
+                    return Err(Error::new(
+                        call_span,
+                        format!(
+                            "legacy `{type_name}::new(...)` is removed in `style!` — use `{replacement}` instead"
+                        ),
+                    ));
+                }
                 if expr_call.args.is_empty() {
                     return Err(Error::new(
                         call_span,
                         format!(
-                            "style domain rule `{type_name}::{member_name}()` requires a non-empty parameter"
+                            "style domain rule `{type_name}::{member_name}()` requires a typed argument"
                         ),
                     ));
                 }
                 if expr_call.args.len() == 1
-                    && let Some(arg) = expr_call.args.pop()
+                    && let Some(arg) = expr_call.args.first()
                 {
-                    let qualified_arg: Expr =
-                        auto_qualify_domain_arg(resolved_domain, &member_name, arg);
-                    expr_call.args.push(qualified_arg);
+                    validate_domain_arg(resolved_domain, &member_name, arg)?;
                 }
                 let seg_count: usize = func_path.segments.len();
                 let is_euv_prefixed: bool = seg_count == 2

@@ -355,6 +355,7 @@ pub(crate) struct FlexLineContext {
 }
 
 /// Raw disjoint per-slot writer view into `SplitLayoutCache` for parallel layout arena writeback.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DisjointSplitCacheView {
     /// Raw mutable pointer to `SplitLayoutCache::node_gens`.

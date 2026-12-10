@@ -7,21 +7,21 @@ var! {
 
 style! {
     c_card {
-        Flex::Direction(Column)
+        Flex::Direction(FlexDirection::Column)
         Space::Padding(Edges::all(12.0))
-        Space::Gap(8.0)
-        Paint::Radius(8.0)
-        Flex::AlignItems(Start)
-        Flex::JustifyContent(Start)
+        Space::Gap(Length::Number(8.0))
+        Paint::Radius(Length::Number(8.0))
+        Flex::AlignItems(AlignItems::Start)
+        Flex::JustifyContent(JustifyContent::Start)
         Paint::Background(TEST_BG)
         Paint::Border(Border::new(1.0, TEST_FG))
     }
     c_panel {
-        Flex::Direction(Column)
+        Flex::Direction(FlexDirection::Column)
         Space::Padding(Edges::all(12.0))
-        Space::Gap(8.0)
-        Paint::Radius(8.0)
-        Layout::Overflow(Hidden)
+        Space::Gap(Length::Number(8.0))
+        Paint::Radius(Length::Number(8.0))
+        Layout::Overflow(Overflow::Hidden)
         Paint::Background(TEST_BG)
         Paint::Border(Border::new(1.0, TEST_FG))
     }
@@ -31,7 +31,7 @@ fn demo_badge() -> NodeId {
     let row_secondary_style: Style = style! {
         Space::Padding(Edges::symmetric(4.0, 8.0))
         Paint::Background(TEST_BG)
-        Paint::Radius(6.0)
+        Paint::Radius(Length::Number(6.0))
     };
     let text_seventeenth_style: Style = style! {
         Text::Color(TEST_FG)
@@ -68,7 +68,7 @@ fn view_style_tokens_watch_and_computed_macros_work_end_to_end() {
     let _: NodeId = app.mount(|| {
         let column_tenth_style: Style = style! {
             c_card()
-            Size::Width(Length::Number(300.0))
+            Width::Size(Length::Number(300.0))
         };
         let text_sixteenth_style: Style = style! {
             Text::Color(TEST_FG)
@@ -103,7 +103,7 @@ fn style_macro_supports_full_layout_rules_and_matches_builder_api() {
     let _: NodeId = app_macro.mount(|| {
         let column_ninth_style: Style = style! {
             c_panel()
-            Size::Width(Length::Number(240.0))
+            Width::Size(Length::Number(240.0))
         };
         let text_fifteenth_style: Style = style! {
             Text::Color(TEST_FG)
@@ -155,8 +155,8 @@ fn view_slot_and_page_slot_macros_support_live_component_and_page_updates() {
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let _: NodeId = app.mount(|| {
         let column_eighth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(8.0)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(8.0))
         };
         let text_fourteenth_style: Style = style! {
             Text::Color(TEST_FG)
@@ -206,15 +206,15 @@ fn view_slot_and_page_slot_macros_support_live_component_and_page_updates() {
 
 style! {
     c_extended {
-        Flex::Direction(Row)
-        Size::MinWidth(Length::Number(120.0))
-        Size::MinHeight(Length::Number(40.0))
-        Size::MaxHeight(Length::Number(160.0))
-        Flex::Shrink(0.0)
-        Size::AspectRatio(2.0)
-        Interact::Cursor(Pointer)
-        Text::Align(Center)
-        Text::Family(Monospace)
+        Flex::Direction(FlexDirection::Row)
+        Width::Min(Length::Number(120.0))
+        Height::Min(Length::Number(40.0))
+        Height::Max(Length::Number(160.0))
+        Flex::Shrink(FlexFactor::None)
+        Aspect::Ratio(Ratio::Number(2.0))
+        Interact::Cursor(CursorIcon::Pointer)
+        Text::Align(TextAlign::Center)
+        Text::Family(FontFamily::Monospace)
         Paint::Gradient(LinearGradient::new(90.0, TEST_BG, TEST_FG))
         Paint::Shadow(Shadow::new(0.0, 2.0, 6.0, 0.0, Color::rgba(0, 0, 0, 40)))
     }
@@ -241,13 +241,13 @@ fn reactive_shorthand_and_extended_view_style_macros_work() {
     let _: NodeId = app.mount(|| {
         let column_seventh_style: Style = style! {
             c_extended()
-            Size::MinWidth(Length::Number(160.0))
-            Flex::Shrink(0.0)
-            Interact::Cursor(Pointer)
+            Width::Min(Length::Number(160.0))
+            Flex::Shrink(FlexFactor::None)
+            Interact::Cursor(CursorIcon::Pointer)
         };
         let text_thirteenth_style: Style = style! {
-            Text::Family(Monospace)
-            Text::Align(Center)
+            Text::Family(FontFamily::Monospace)
+            Text::Align(TextAlign::Center)
             Text::Color(TEST_FG)
         };
         view! {
@@ -268,13 +268,13 @@ fn reactive_shorthand_and_extended_view_style_macros_work() {
 
 style! {
     c_param_pill(bg: Color, radius: f32) {
-        Flex::Direction(Row)
+        Flex::Direction(FlexDirection::Row)
         Space::Padding(Edges::symmetric(6.0, 12.0))
         Paint::Background(bg)
-        Paint::Radius(radius)
-        Interact::PointerEvents(Auto)
-        Interact::StopScroll(true)
-        Interact::StopEvent(true)
+        Paint::Radius(Length::Number(radius))
+        Interact::PointerEvents(PointerEvents::Auto)
+        Interact::StopScroll(Toggle::On)
+        Interact::StopEvent(Toggle::On)
     }
 }
 
@@ -321,9 +321,9 @@ impl Component for MockCard {
         let children: Vec<NodeId> = self.children.clone();
         let column_sixth_style: Style = style! {
             Space::Padding(Edges::all(12.0))
-            Space::Gap(6.0)
+            Space::Gap(Length::Number(6.0))
             Paint::Background(TEST_BG)
-            Paint::Radius(if elevated { 12.0 } else { 6.0 })
+            Paint::Radius(Length::Number(if elevated { 12.0 } else { 6.0 }))
         };
         let text_twelfth_style: Style = style! {
             Text::Color(TEST_FG)
@@ -393,8 +393,8 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
         let mut local_input: NodeId = NodeId::default();
         let mut local_card: NodeId = NodeId::default();
         let column_fifth_style: Style = style! {
-            Size::Width(Length::Number(340.0))
-            Space::Gap(8.0)
+            Width::Size(Length::Number(340.0))
+            Space::Gap(Length::Number(8.0))
         };
         let text_ninth_style: Style = style! {
             Text::Color(TEST_FG)
@@ -506,7 +506,7 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
     let _: NodeId = app_in_ctx.mount(|| {
         let row_style: Style = style! {
             Space::Padding(Edges::all(8.0))
-            Space::Gap(6.0)
+            Space::Gap(Length::Number(6.0))
             Paint::Background(TEST_BG)
             Space::Inset(Inset::new(Some(0.0), None, None, Some(0.0)))
         };
@@ -586,10 +586,10 @@ impl Lifecycle for MacroFreezeCard {
 impl MacroFreezeCard {
     fn render(&self) -> NodeId {
         let card_style: Style = style! {
-            Flex::Direction(Column)
-            Flex::AlignItems(Center)
-            Layout::Overflow(Hidden)
-            Size::Width(Length::Number(180.0))
+            Flex::Direction(FlexDirection::Column)
+            Flex::AlignItems(AlignItems::Center)
+            Layout::Overflow(Overflow::Hidden)
+            Width::Size(Length::Number(180.0))
             Space::Padding(Edges::all(12.0))
             Paint::Background(TEST_BG)
         };
@@ -612,10 +612,10 @@ impl MacroFreezeCard {
 fn inline_style_event_global_local_state_and_component_macros_work_end_to_end() {
     reset_reactive_runtime();
     let inline_st: Style = style! {
-        Flex::AlignItems(Center)
-        Layout::Overflow(Hidden)
-        Flex::Direction(Row)
-        Size::Width(Length::Number(120.0))
+        Flex::AlignItems(AlignItems::Center)
+        Layout::Overflow(Overflow::Hidden)
+        Flex::Direction(FlexDirection::Row)
+        Width::Size(Length::Number(120.0))
     };
     assert_eq!(inline_st.get_layout().get_align_items(), AlignItems::Center);
     assert_eq!(inline_st.get_layout().get_overflow(), Overflow::Hidden);
@@ -682,7 +682,7 @@ fn selectable_and_selection_color_work_in_style_and_view_macros() {
     reset_reactive_runtime();
     let tint: Color = Color::rgba(37, 99, 235, 96);
     let styled: Style = style! {
-        Text::Selectable(true)
+        Text::Selectable(Toggle::On)
         Text::SelectionColor(tint)
     };
     assert!(styled.get_text().get_selectable());
@@ -697,7 +697,7 @@ fn selectable_and_selection_color_work_in_style_and_view_macros() {
     let _: NodeId = app.mount(move || {
         let mut txt_id: NodeId = NodeId::default();
         let column_quaternary_style: Style = style! {
-            Text::Selectable(true)
+            Text::Selectable(Toggle::On)
             Text::SelectionColor(tint)
         };
         let text_fifth_style: Style = style! {
@@ -734,13 +734,13 @@ fn selectable_and_selection_color_work_in_style_and_view_macros() {
             let mut all_id: NodeId = NodeId::default();
             let mut none_id: NodeId = NodeId::default();
             let column_tertiary_style: Style = style! {
-                Text::SelectMode(SelectAndCopy)
+                Text::SelectMode(TextSelectMode::SelectAndCopy)
             };
             let text_tertiary_style: Style = style! {
-                Text::SelectMode(All)
+                Text::SelectMode(TextSelectMode::All)
             };
             let text_quaternary_style: Style = style! {
-                Text::SelectMode(None)
+                Text::SelectMode(TextSelectMode::None)
             };
             let root: NodeId = view! {
                 column {
@@ -840,7 +840,7 @@ impl Lifecycle for MacroSystemLifecycleCard {
 impl MacroSystemLifecycleCard {
     fn render(&self) -> NodeId {
         let column_secondary_style: Style = style! {
-            Size::Width(Length::Number(200.0))
+            Width::Size(Length::Number(200.0))
         };
         let text_secondary_style: Style = style! {
             Text::Color(TEST_FG)
@@ -940,7 +940,7 @@ fn euv_attr_macro_and_dsl_schemas_work_end_to_end() {
         )]
         fn app() -> NodeId {
             let column_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
+                Width::Size(Length::Percent(100.0))
                 Space::Padding(Edges::all(8.0))
             };
             let text_style: Style = style! {
@@ -1032,8 +1032,8 @@ fn component_needs_lifecycle_fast_path_and_canvas_caching_dsl_work() {
         let draw_anim: fn(Rect, &mut DisplayList) =
             |_rect: Rect, _draw_commands: &mut DisplayList| {};
         let canvas_style: Style = style! {
-            Size::Width(Length::Number(24.0))
-            Size::Height(Length::Number(24.0))
+            Width::Size(Length::Number(24.0))
+            Height::Size(Length::Number(24.0))
         };
         let root: NodeId = view! {
             column {
@@ -1087,7 +1087,7 @@ impl MacroStyledCard {
     fn render(&self) -> NodeId {
         let Self { title, style } = self;
         let card_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(8.0))
         }
         .with_overrides(*style);
@@ -1121,13 +1121,13 @@ fn custom_component_accepts_inline_style_block_and_merges_overrides() {
         let mut expr_id: NodeId = NodeId::default();
         let mut none_id: NodeId = NodeId::default();
         let preset: Style = style! {
-            Size::MaxWidth(Length::Number(260.0))
-            Space::Gap(10.0)
+            Width::Max(Length::Number(260.0))
+            Space::Gap(Length::Number(10.0))
         };
         let macro_styled_card_style: Style = style! {
-            Size::Width(Length::Number(180.0))
+            Width::Size(Length::Number(180.0))
             Space::Padding(Edges::all(16.0))
-            Text::SelectMode(SelectAndCopy)
+            Text::SelectMode(TextSelectMode::SelectAndCopy)
         };
         let root: NodeId = view! {
             column {
@@ -1503,51 +1503,51 @@ fn style_macro_seven_domain_enums_shorthands_dynamic_exprs_and_size_coexistence(
     let tf: Transform2D = Transform2D::new(2.0, 4.0, 1.0, 1.0, 0.0);
     let macro_style: Style = style! {
         Flex::Direction(dyn_dir)
-        Flex::Wrap(Wrap)
-        Flex::AlignItems(Center)
-        Flex::AlignSelf(Stretch)
-        Flex::JustifyContent(SpaceBetween)
-        Flex::Grow(1.5)
-        Flex::Shrink(0.0)
-        Flex::Basis(Auto)
-        Layout::Display(Flex)
-        Layout::Position(Relative)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::AlignSelf(AlignSelf::Stretch)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Flex::Grow(FlexFactor::Number(1.5))
+        Flex::Shrink(FlexFactor::None)
+        Flex::Basis(Length::Auto)
+        Layout::Display(Display::Flex)
+        Layout::Position(Position::Relative)
         Layout::Overflow(dyn_overflow)
-        Layout::ZIndex(5)
+        Layout::ZIndex(ZIndex::Layer(5))
         Layout::Transform(tf)
-        if use_fixed { Size::Width(Length::Number(geometry_box.get_width())) } else { Size::Width(Auto) }
-        Size::Height(FitContent)
-        Size::MinWidth(Length::Number(120.0))
-        Size::MinHeight(Length::Number(40.0))
-        Size::MaxWidth(Length::Percent(100.0))
-        Size::MaxHeight(Length::Number(geometry_box.get_height()))
-        Size::AspectRatio(1.75)
+        if use_fixed { Width::Size(Length::Number(geometry_box.get_width())) } else { Width::Size(Length::Auto) }
+        Height::Size(Length::FitContent)
+        Width::Min(Length::Number(120.0))
+        Height::Min(Length::Number(40.0))
+        Width::Max(Length::Percent(100.0))
+        Height::Max(Length::Number(geometry_box.get_height()))
+        Aspect::Ratio(Ratio::Number(1.75))
         Space::Padding(Edges::all(12.0))
         Space::Margin(Edges::symmetric(4.0, 8.0))
-        Space::RowGap(6.0)
-        Space::ColumnGap(10.0)
+        Space::RowGap(Length::Number(6.0))
+        Space::ColumnGap(Length::Number(10.0))
         Space::Inset(Inset::new(Some(2.0), None, Some(4.0), None))
         Paint::Background(bg)
         Paint::Border(border)
         Paint::FocusRing(ring)
-        Paint::Radius(8.0)
-        Paint::Opacity(0.9)
+        Paint::Radius(Length::Number(8.0))
+        Paint::Opacity(Opacity::Number(0.9))
         Text::Color(fg)
-        Text::Size(14.0)
-        Text::Weight(Medium)
-        Text::Family(Monospace)
-        Text::Align(Center)
-        Text::Overflow(Ellipsis)
-        Text::LineHeight(1.5)
-        Text::LetterSpacing(0.25)
-        Text::Italic(true)
-        Text::Underline(true)
-        Text::Strikethrough(false)
-        Text::SelectMode(None)
-        Interact::Cursor(Pointer)
-        Interact::PointerEvents(None)
-        Interact::StopScroll(true)
-        Interact::StopEvent(true)
+        Text::Size(Length::Number(14.0))
+        Text::Weight(FontWeight::Medium)
+        Text::Family(FontFamily::Monospace)
+        Text::Align(TextAlign::Center)
+        Text::Overflow(TextOverflow::Ellipsis)
+        Text::LineHeight(LineHeight::Number(1.5))
+        Text::LetterSpacing(Length::Number(0.25))
+        Text::Italic(Toggle::On)
+        Text::Underline(Toggle::On)
+        Text::Strikethrough(Toggle::Off)
+        Text::SelectMode(TextSelectMode::None)
+        Interact::Cursor(CursorIcon::Pointer)
+        Interact::PointerEvents(PointerEvents::None)
+        Interact::StopScroll(Toggle::On)
+        Interact::StopEvent(Toggle::On)
     };
     let fluent_style: Style = Style::default()
         .direction(FlexDirection::Column)

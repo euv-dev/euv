@@ -21,6 +21,7 @@ devtools = []
 
 [dependencies]
 serde = { workspace = true }
+tokio = { workspace = true }
 serde_json = { workspace = true }
 lombok-macros = { workspace = true }
 
@@ -28,3 +29,6 @@ lombok-macros = { workspace = true }
 js-sys = { workspace = true }
 web-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
+
+[target.'cfg(not(target_arch="wasm32"))'.dependencies]
+tokio = { workspace = true, features = ["rt", "sync", "rt-multi-thread"] }

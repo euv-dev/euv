@@ -12,3 +12,6 @@ pub const DIRTY_RECT_OVERLAP_PAD_PX: f32 = 1.0;
 
 /// Multiplier applied to `blur_radius` when computing surgical backdrop/portal sampling halo (`ceil(2.0 * blur_radius)`).
 pub const EFFECT_BLUR_HALO_MULTIPLIER: f32 = 2.0;
+
+/// Maximum number of portal/backdrop regions tracked inline during effect-damage evaluation.
+pub(crate) const EFFECT_DAMAGE_INLINE_REGION_CAPACITY: usize = 64;

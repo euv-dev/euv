@@ -505,6 +505,35 @@ fn media_video_mp4_demux_hdr_bframes_sw_yuv_delta_avsync_and_worker_seek() {
     b_queue.clear_and_recycle(&temp_pool);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn video_frame_pool_recycle_and_acquire_wait_for_transient_write_contention() {
+    let pool: VideoFramePool = VideoFramePool::with_capacity(1);
+    let first: PooledVideoFrame = pool.acquire(1, 1).unwrap();
+    let guard: RwLockWriteGuard<'_, VideoFramePoolState> = pool.inner.blocking_write();
+    let (tx, rx): (
+        mpsc::Sender<Option<PooledVideoFrame>>,
+        mpsc::Receiver<Option<PooledVideoFrame>>,
+    ) = mpsc::channel();
+    let worker_pool: VideoFramePool = pool.clone();
+    let worker: JoinHandle<()> = thread::spawn(move || {
+        worker_pool.recycle(first);
+        let reacquired: Option<PooledVideoFrame> = worker_pool.acquire(2, 2);
+        let _: Result<(), mpsc::SendError<Option<PooledVideoFrame>>> = tx.send(reacquired);
+    });
+    sleep(Duration::from_millis(25));
+    drop(guard);
+    let reacquired: Option<PooledVideoFrame> = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    worker.join().unwrap();
+    assert!(reacquired.is_some());
+    if let Some(frame) = reacquired {
+        pool.recycle(frame);
+    }
+    let stats: VideoFramePoolStats = pool.stats();
+    assert_eq!(stats.get_in_use(), 0);
+    assert_eq!(stats.get_recycled_count(), 2);
+}
+
 #[test]
 fn image_buffer_zero_copy_arc_clone_and_monotonic_id() {
     let img_a: ImageBuffer = ImageBuffer::new(4, 2, vec![12_u8; 32]);

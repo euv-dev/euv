@@ -119,8 +119,8 @@ fn fullscreen_button_is_icon_only_with_zero_text_children_and_matches_echart_ico
         enter_ref.set(enter_btn);
         exit_ref.set(exit_btn);
         let row_st: Style = style! {
-            Flex::Direction(Row)
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Row)
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(SPACE_MD))
         };
         view! {
@@ -406,7 +406,7 @@ fn all_ui_fullscreen_components_share_identical_icon_only_enter_and_exit_buttons
             ));
         let chart_node: NodeId = EuvEChart::new(opt, tokens)
             .style(style! {
-                Size::Height(Length::Number(140.0))
+                Height::Size(Length::Number(140.0))
             })
             .mount();
         let mermaid_node: NodeId =
@@ -423,8 +423,8 @@ fn all_ui_fullscreen_components_share_identical_icon_only_enter_and_exit_buttons
         let md_table_node: NodeId =
             EuvMarkdown::new("| A | B |\n|---|---|\n| 1 | 2 |".to_string(), tokens).mount();
         let stage_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
         };
         let dummy_stage: NodeId = view! {
             view {
@@ -436,7 +436,7 @@ fn all_ui_fullscreen_components_share_identical_icon_only_enter_and_exit_buttons
             .fullscreen_sig(frame_fs)
             .mount();
         let vp3d_st: Style = style! {
-            Size::Height(Length::Number(140.0))
+            Height::Size(Length::Number(140.0))
         };
         let vp3d_node: NodeId = view! {
             EuvViewport3D {
@@ -448,9 +448,9 @@ fn all_ui_fullscreen_components_share_identical_icon_only_enter_and_exit_buttons
             }
         };
         let col_st: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(SPACE_SM))
         };
         view! {
@@ -636,9 +636,9 @@ fn toolbar_surfaces_fullscreen_transitions_and_copy_auto_reset_work_uniformly() 
         let mermaid_node: NodeId =
             EuvMermaid::new("flowchart LR\nA --> B".to_string(), tokens).mount();
         let col_st: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(SPACE_SM))
         };
         view! {
@@ -731,9 +731,9 @@ fn fullscreen_portal_reduced_motion_and_modal_copy_auto_reset_cover_all_paths() 
         let mermaid_node: NodeId =
             EuvMermaid::new("flowchart LR\nStart --> End".to_string(), tokens).mount();
         let col_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(SPACE_SM))
         };
         view! {
@@ -853,9 +853,9 @@ fn code_block_and_mermaid_top_right_buttons_share_radius_colors_icon_size_order_
         code_root_write.set(code_node);
         mermaid_root_write.set(mermaid_node);
         let col_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
             Space::Padding(Edges::all(SPACE_MD))
         };
         view! {
@@ -1307,9 +1307,9 @@ fn diff_viewer_json_tree_and_success_icon_align_with_code_block_toolbar_spec() {
         json_write.set(json_node);
         desc_write.set(desc_node);
         let col_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
             Space::Padding(Edges::all(SPACE_MD))
         };
         view! {

@@ -59,13 +59,19 @@ pub struct AllocationSnapshot {
 /// RAII scope guard enabling `CountingAllocator` tracking for the lifetime of a benchmark loop.
 #[derive(Debug)]
 pub struct AllocationScopeGuard {
-    /// Mutex guard held by the outermost active scope on this thread.
-    pub(crate) _lock_guard: Option<MutexGuard<'static, ()>>,
+    /// Atomic scope lock held by the outermost active scope on this thread.
+    pub(crate) _lock_guard: Option<AllocationScopeLockGuard>,
     /// Whether this guard owns the outermost scope entry on the current thread.
     pub(crate) owns_scope: bool,
     /// Raw counter baseline captured immediately after enabling tracking.
     pub(crate) start_counters: RawAllocCounters,
+    /// Prevents moving an active scope across threads so thread-local ownership remains valid.
+    pub(crate) _thread_bound: *const (),
 }
+
+/// RAII atomic spinlock guard serializing outermost allocation scopes without allocator or runtime dependencies.
+#[derive(Debug)]
+pub(crate) struct AllocationScopeLockGuard;
 
 /// Multi-cycle native heap lifecycle probe capturing baseline, post-drain live bytes, and per-cycle slope.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Getter, PartialEq, Serialize)]

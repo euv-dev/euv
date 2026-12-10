@@ -83,27 +83,27 @@ pub(crate) fn mount_streaming_heading(level: u8, text: &str, tokens: ThemeTokens
     let show_bar: bool = level <= 2;
     let heading_label: String = text.to_string();
     let row_st: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Flex::Direction(Row)
-        Flex::AlignItems(Stretch)
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Stretch)
+        Space::Gap(Length::Number(SPACE_SM))
         Space::Padding(Edges::new(SPACE_XS, 0.0, SPACE_XS, 0.0))
     };
     let bar_st: Style = style! {
-        Size::Width(Length::Number(SMD_HEADING_BAR_WIDTH))
-        Flex::AlignSelf(Stretch)
-        Flex::Shrink(0.0)
+        Width::Size(Length::Number(SMD_HEADING_BAR_WIDTH))
+        Flex::AlignSelf(AlignSelf::Stretch)
+        Flex::Shrink(FlexFactor::None)
         Paint::Background(palette.get_primary())
-        Paint::Radius(RADIUS_PILL)
+        Paint::Radius(Length::Number(RADIUS_PILL))
     };
     let text_st: Style = style! {
-        Flex::Grow(1.0)
-        Flex::Shrink(1.0)
-        Size::MinWidth(Length::Number(0.0))
-        Text::Size(font_size)
-        Text::Weight(Bold)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Text::Size(Length::Number(font_size))
+        Text::Weight(FontWeight::Bold)
         Text::Color(bg_surface.get_fg())
-        Text::Overflow(Wrap)
+        Text::Overflow(TextOverflow::Wrap)
     };
     view! {
         row {
@@ -155,54 +155,54 @@ pub(crate) fn mount_thinking_card(
         SMD_BTN_EXPAND.to_string()
     };
     let card_st: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Flex::Direction(Column)
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
         Space::Padding(Edges::all(SPACE_MD))
         Paint::Background(muted_surf.get_bg())
         Paint::Border(Border::new(geom.get_border_width(), muted_surf.get_border()))
-        Paint::Radius(geom.get_radius_md())
+        Paint::Radius(Length::Number(geom.get_radius_md()))
     };
     let head_row_st: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Flex::Direction(Row)
-        Flex::AlignItems(Stretch)
-        Flex::JustifyContent(SpaceBetween)
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Stretch)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let title_wrap_st: Style = style! {
-        Flex::Direction(Row)
-        Flex::AlignItems(Stretch)
-        Flex::Grow(1.0)
-        Size::MinWidth(Length::Number(0.0))
-        Space::Gap(SPACE_SM)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Stretch)
+        Flex::Grow(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let bar_st: Style = style! {
-        Size::Width(Length::Number(SMD_HEADING_BAR_WIDTH))
-        Flex::AlignSelf(Stretch)
-        Flex::Shrink(0.0)
+        Width::Size(Length::Number(SMD_HEADING_BAR_WIDTH))
+        Flex::AlignSelf(AlignSelf::Stretch)
+        Flex::Shrink(FlexFactor::None)
         Paint::Background(palette.get_primary())
-        Paint::Radius(RADIUS_PILL)
+        Paint::Radius(Length::Number(RADIUS_PILL))
     };
     let title_st: Style = style! {
-        Flex::Grow(1.0)
-        Size::MinWidth(Length::Number(0.0))
-        Flex::AlignSelf(Center)
-        Text::Size(13.0)
-        Text::Weight(SemiBold)
+        Flex::Grow(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Flex::AlignSelf(AlignSelf::Center)
+        Text::Size(Length::Number(13.0))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(muted_surf.get_fg())
     };
     let body_wrap_st: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Layout::Display(Flex)
-        Flex::Direction(Column)
+        Width::Size(Length::Percent(100.0))
+        Layout::Display(Display::Flex)
+        Flex::Direction(FlexDirection::Column)
         Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, SPACE_MD))
     };
     let body_st: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.5)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.5))
         Text::Color(palette.get_muted_foreground())
-        Text::Overflow(Wrap)
+        Text::Overflow(TextOverflow::Wrap)
     };
     let toggle_btn_node: NodeId = EuvButton::new(toggle_label, tokens)
         .ghost()
@@ -321,12 +321,12 @@ pub(crate) fn mount_streaming_paragraph(
             }
         }
         let plain_st: Style = style! {
-            Size::MaxWidth(Length::Percent(100.0))
-            Text::Size(geom.get_font_body())
-            Text::LineHeight(1.45)
+            Width::Max(Length::Percent(100.0))
+            Text::Size(Length::Number(geom.get_font_body()))
+            Text::LineHeight(LineHeight::Number(1.45))
             Text::Color(bg_surface.get_fg())
-            Text::Overflow(Wrap)
-            Text::SelectMode(SelectAndCopy)
+            Text::Overflow(TextOverflow::Wrap)
+            Text::SelectMode(TextSelectMode::SelectAndCopy)
         };
         return view! {
             text {
@@ -383,14 +383,14 @@ pub(crate) fn mount_streaming_paragraph(
     let mut ctx: Context = current_context();
     let eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
     let flow_st: Style = style! {
-        Size::MaxWidth(Length::Percent(100.0))
-        Size::MinWidth(Length::Number(0.0))
-        Flex::Direction(Row)
-        Flex::Wrap(Wrap)
-        Flex::AlignItems(Center)
-        Layout::Overflow(Hidden)
-        Space::RowGap(4.0)
-        Space::ColumnGap(0.0)
+        Width::Max(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Layout::Overflow(Overflow::Hidden)
+        Space::RowGap(Length::Number(4.0))
+        Space::ColumnGap(Length::Number(0.0))
     };
     let root: NodeId = view! {
         row {
@@ -404,12 +404,12 @@ pub(crate) fn mount_streaming_paragraph(
             StreamingMdInline::Text(txt) => {
                 for piece in split_inline_wrap_pieces(txt.as_str()).into_iter() {
                     let st: Style = style! {
-                        Flex::Shrink(0.0)
-                        Size::MaxWidth(Length::Percent(100.0))
-                        Text::Size(geom.get_font_body())
-                        Text::LineHeight(1.45)
+                        Flex::Shrink(FlexFactor::None)
+                        Width::Max(Length::Percent(100.0))
+                        Text::Size(Length::Number(geom.get_font_body()))
+                        Text::LineHeight(LineHeight::Number(1.45))
                         Text::Color(bg_surface.get_fg())
-                        Text::SelectMode(SelectAndCopy)
+                        Text::SelectMode(TextSelectMode::SelectAndCopy)
                     };
                     let mut styled: Style = st;
                     let _: &mut TextStyle = styled
@@ -426,13 +426,13 @@ pub(crate) fn mount_streaming_paragraph(
             StreamingMdInline::Bold(txt) => {
                 for piece in split_inline_wrap_pieces(txt.as_str()).into_iter() {
                     let st: Style = style! {
-                        Flex::Shrink(0.0)
-                        Size::MaxWidth(Length::Percent(100.0))
-                        Text::Size(geom.get_font_body())
-                        Text::LineHeight(1.45)
-                        Text::Weight(Bold)
+                        Flex::Shrink(FlexFactor::None)
+                        Width::Max(Length::Percent(100.0))
+                        Text::Size(Length::Number(geom.get_font_body()))
+                        Text::LineHeight(LineHeight::Number(1.45))
+                        Text::Weight(FontWeight::Bold)
                         Text::Color(bg_surface.get_fg())
-                        Text::SelectMode(SelectAndCopy)
+                        Text::SelectMode(TextSelectMode::SelectAndCopy)
                     };
                     let mut styled: Style = st;
                     let _: &mut TextStyle = styled
@@ -449,12 +449,12 @@ pub(crate) fn mount_streaming_paragraph(
             StreamingMdInline::Italic(txt) => {
                 for piece in split_inline_wrap_pieces(txt.as_str()).into_iter() {
                     let mut styled: Style = style! {
-                        Flex::Shrink(0.0)
-                        Size::MaxWidth(Length::Percent(100.0))
-                        Text::Size(geom.get_font_body())
-                        Text::LineHeight(1.45)
+                        Flex::Shrink(FlexFactor::None)
+                        Width::Max(Length::Percent(100.0))
+                        Text::Size(Length::Number(geom.get_font_body()))
+                        Text::LineHeight(LineHeight::Number(1.45))
                         Text::Color(bg_surface.get_fg())
-                        Text::SelectMode(SelectAndCopy)
+                        Text::SelectMode(TextSelectMode::SelectAndCopy)
                     };
                     let _: &mut TextStyle = styled
                         .get_mut_text()
@@ -471,13 +471,13 @@ pub(crate) fn mount_streaming_paragraph(
             StreamingMdInline::BoldItalic(txt) => {
                 for piece in split_inline_wrap_pieces(txt.as_str()).into_iter() {
                     let mut styled: Style = style! {
-                        Flex::Shrink(0.0)
-                        Size::MaxWidth(Length::Percent(100.0))
-                        Text::Size(geom.get_font_body())
-                        Text::LineHeight(1.45)
-                        Text::Weight(Bold)
+                        Flex::Shrink(FlexFactor::None)
+                        Width::Max(Length::Percent(100.0))
+                        Text::Size(Length::Number(geom.get_font_body()))
+                        Text::LineHeight(LineHeight::Number(1.45))
+                        Text::Weight(FontWeight::Bold)
                         Text::Color(bg_surface.get_fg())
-                        Text::SelectMode(SelectAndCopy)
+                        Text::SelectMode(TextSelectMode::SelectAndCopy)
                     };
                     let _: &mut TextStyle = styled
                         .get_mut_text()
@@ -494,12 +494,12 @@ pub(crate) fn mount_streaming_paragraph(
             StreamingMdInline::Strike(txt) => {
                 for piece in split_inline_wrap_pieces(txt.as_str()).into_iter() {
                     let mut styled: Style = style! {
-                        Flex::Shrink(0.0)
-                        Size::MaxWidth(Length::Percent(100.0))
-                        Text::Size(geom.get_font_body())
-                        Text::LineHeight(1.45)
+                        Flex::Shrink(FlexFactor::None)
+                        Width::Max(Length::Percent(100.0))
+                        Text::Size(Length::Number(geom.get_font_body()))
+                        Text::LineHeight(LineHeight::Number(1.45))
                         Text::Color(palette.get_muted_foreground())
-                        Text::SelectMode(SelectAndCopy)
+                        Text::SelectMode(TextSelectMode::SelectAndCopy)
                     };
                     let _: &mut TextStyle = styled
                         .get_mut_text()
@@ -518,7 +518,7 @@ pub(crate) fn mount_streaming_paragraph(
             }
             StreamingMdInline::InlineMath(expr) => {
                 let math_st: Style = style! {
-                    Flex::Shrink(0.0)
+                    Flex::Shrink(FlexFactor::None)
                     Space::Margin(Edges::symmetric(0.0, 2.0))
                 };
                 child_nodes.push(
@@ -549,11 +549,11 @@ pub(crate) fn mount_streaming_paragraph(
                 let cite_cb_opt: Option<StreamingCitationCallback> =
                     on_citation_opt.as_ref().map(Rc::clone);
                 let chip_st: Style = style! {
-                    Flex::Shrink(0.0)
-                    Size::Height(Length::Number(22.0))
+                    Flex::Shrink(FlexFactor::None)
+                    Height::Size(Length::Number(22.0))
                     Space::Padding(Edges::symmetric(0.0, 6.0))
                     Space::Margin(Edges::symmetric(0.0, 2.0))
-                    Paint::Radius(RADIUS_PILL)
+                    Paint::Radius(Length::Number(RADIUS_PILL))
                 };
                 child_nodes.push(
                     EuvButton::new(chip_lbl, tokens)
@@ -583,10 +583,10 @@ pub(crate) fn mount_streaming_paragraph(
             }
             StreamingMdInline::FootnoteRef(id) => {
                 let foot_st: Style = style! {
-                    Flex::Shrink(0.0)
+                    Flex::Shrink(FlexFactor::None)
                     Space::Margin(Edges::symmetric(0.0, 2.0))
-                    Text::Size(11.0)
-                    Text::Weight(Bold)
+                    Text::Size(Length::Number(11.0))
+                    Text::Weight(FontWeight::Bold)
                     Text::Color(eva.get_link())
                 };
                 let label: String = format!("[^{id}]");
@@ -599,8 +599,8 @@ pub(crate) fn mount_streaming_paragraph(
             }
             StreamingMdInline::HardBreak => {
                 let br_st: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Size::Height(Length::Number(2.0))
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(2.0))
                 };
                 child_nodes.push(view! {
                     view {
@@ -684,7 +684,7 @@ pub(crate) fn mount_streaming_block(
         StreamingMdBlockKind::EChart { source } => {
             let opt: EuvChartOption = parse_markdown_echart_option(source.as_str());
             let chart_st: Style = style! {
-                Size::Height(Length::Number(SMD_ECHART_HEIGHT))
+                Height::Size(Length::Number(SMD_ECHART_HEIGHT))
             };
             EuvEChart::new(opt, tokens).style(chart_st).mount()
         }
@@ -775,16 +775,16 @@ pub(crate) fn mount_streaming_caret(tokens: ThemeTokens) -> NodeId {
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let palette: ThemePalette = live_tok.get_palette();
     let row_st: Style = style! {
-        Flex::Direction(Row)
-        Flex::AlignItems(Center)
-        Space::Gap(SPACE_XS)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
         Space::Padding(Edges::new(2.0, 0.0, 2.0, 0.0))
     };
     let caret_st: Style = style! {
-        Size::Width(Length::Number(SMD_CARET_WIDTH))
-        Size::Height(Length::Number(SMD_CARET_HEIGHT))
+        Width::Size(Length::Number(SMD_CARET_WIDTH))
+        Height::Size(Length::Number(SMD_CARET_HEIGHT))
         Paint::Background(palette.get_primary())
-        Paint::Radius(2.0)
+        Paint::Radius(Length::Number(2.0))
     };
     view! {
         row {
@@ -837,44 +837,44 @@ pub(crate) fn mount_citation_popover_card(
     let has_url: bool = !url_str.is_empty();
     let has_snippet: bool = !snippet_str.is_empty();
     let card_st: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Flex::Direction(Column)
-        Space::Gap(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
         Space::Padding(Edges::all(SPACE_MD))
         Paint::Background(card_surf.get_bg())
         Paint::Border(Border::new(geom.get_border_width(), card_surf.get_border()))
-        Paint::Radius(geom.get_radius_md())
+        Paint::Radius(Length::Number(geom.get_radius_md()))
     };
     let head_st: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Flex::Direction(Row)
-        Flex::AlignItems(Center)
-        Flex::JustifyContent(SpaceBetween)
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let title_st: Style = style! {
-        Flex::Grow(1.0)
-        Size::MinWidth(Length::Number(0.0))
-        Text::Size(13.0)
-        Text::Weight(SemiBold)
+        Flex::Grow(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Text::Size(Length::Number(13.0))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(card_surf.get_fg())
     };
     let url_st: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(11.5)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
         Text::Color(palette.get_muted_foreground())
-        Text::Overflow(Ellipsis)
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let snippet_st: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.5)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.5))
         Text::Color(card_surf.get_fg())
-        Text::Overflow(Wrap)
+        Text::Overflow(TextOverflow::Wrap)
     };
     let actions_st: Style = style! {
-        Flex::Direction(Row)
-        Flex::AlignItems(Center)
-        Space::Gap(SPACE_SM)
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let close_btn: NodeId = EuvButton::new(SMD_BTN_CLOSE.to_string(), tokens)
         .ghost()

@@ -24,6 +24,7 @@ pub struct DocsBuildOptions {
     /// Optional source root directory whose static assets are copied into the build output.
     pub(crate) assets_root: Option<PathBuf>,
     /// When `true`, writes both `<route>/index.html` and `<route>.html` for universal static hosting.
+    /// When `false`, emits `.html` links that match the generated files exactly.
     #[get(type(copy))]
     pub(crate) clean_urls: bool,
 }
@@ -89,6 +90,8 @@ pub(crate) struct MarkdownRenderState<'a> {
     pub(crate) page: &'a DocPage,
     /// Normalized base URL prefix without trailing slash.
     pub(crate) base: &'a str,
+    /// Whether generated links use clean directory URLs.
+    pub(crate) clean_urls: bool,
     /// Per-page heading anchor slug counter for deduplication.
     pub(crate) seen_slugs: BTreeMap<String, usize>,
     /// Whether the leading H1 matching `page.title` has already been skipped.

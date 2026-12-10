@@ -847,7 +847,7 @@ pub struct BlenderLiveSyncState {
     /// Total accepted binary asset hot-swaps.
     pub(crate) asset_count: AtomicU64,
     /// Bounded ring buffer of recent serialized SSE events for `Last-Event-ID` replay.
-    pub(crate) event_log: Mutex<Vec<BlenderLiveEventRecord>>,
+    pub(crate) event_log: RwLock<Vec<BlenderLiveEventRecord>>,
     /// In-memory cache of latest hot-swapped `.glb` / `.euv3d` binaries keyed by asset ID.
     pub(crate) assets: RwLock<BTreeMap<String, BlenderStoredAsset>>,
     /// Most recent JSON delta payload received from Blender.

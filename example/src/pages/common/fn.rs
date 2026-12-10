@@ -2,16 +2,16 @@ use super::*;
 
 style! {
     pub(crate) c_full_col {
-        Flex::Direction(Column)
-        Size::Width(Length::Percent(100.0))
-        Size::Height(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
     }
     pub(crate) c_action_row {
-        Flex::Direction(Row)
-        Flex::Wrap(Wrap)
-        Flex::AlignItems(Center)
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_SM)
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
     }
 }
 
@@ -97,17 +97,17 @@ pub(crate) fn mount_studio_layout(main: NodeId, rail: NodeId) -> NodeId {
     let shell_style = move || -> Style {
         let wide: bool = vp_sig.get().get_width() >= GRID_BP_STUDIO_SPLIT;
         let base: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
-            Flex::AlignItems(Start)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
+            Flex::AlignItems(AlignItems::Start)
         };
         if wide { base.row() } else { base.column() }
     };
     let main_style = move || -> Style {
         let wide: bool = vp_sig.get().get_width() >= GRID_BP_STUDIO_SPLIT;
         let base: Style = style! {
-            Flex::Direction(Column)
-            Size::MinWidth(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Min(Length::Number(0.0))
         };
         if wide {
             base.flex_grow(1.0).flex_shrink(1.0)
@@ -118,8 +118,8 @@ pub(crate) fn mount_studio_layout(main: NodeId, rail: NodeId) -> NodeId {
     let rail_style = move || -> Style {
         let wide: bool = vp_sig.get().get_width() >= GRID_BP_STUDIO_SPLIT;
         let base: Style = style! {
-            Flex::Direction(Column)
-            Flex::Shrink(0.0)
+            Flex::Direction(FlexDirection::Column)
+            Flex::Shrink(FlexFactor::None)
         };
         if wide {
             base.width(Length::Number(STUDIO_RAIL_WIDTH))

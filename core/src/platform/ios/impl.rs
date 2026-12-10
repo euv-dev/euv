@@ -753,7 +753,7 @@ impl PlatformBackend for IosPlatform {
         if submission.get_width() == 0 || submission.get_height() == 0 {
             return Ok(GpuPresentReceipt::new(true, 0, 0, 0, 0, false));
         }
-        let driver_arc: Arc<Mutex<NativeGpuDriver>> = {
+        let driver_arc: Arc<RwLock<NativeGpuDriver>> = {
             let Self { metal_driver, .. } = self;
             if let Some(existing) = metal_driver.clone() {
                 existing
@@ -763,7 +763,7 @@ impl PlatformBackend for IosPlatform {
                     return Ok(GpuPresentReceipt::default());
                 }
                 drv.attach_metal_layer(layer_ptr);
-                let created: Arc<Mutex<NativeGpuDriver>> = Arc::new(Mutex::new(drv));
+                let created: Arc<RwLock<NativeGpuDriver>> = Arc::new(RwLock::new(drv));
                 *metal_driver = Some(created.clone());
                 created
             }
@@ -778,38 +778,35 @@ impl PlatformBackend for IosPlatform {
                     submission.get_height(),
                     submission.get_scale_factor(),
                 );
-                match driver_arc.lock() {
-                    Ok(mut drv) => {
-                        if drv.get_surface_layer_handle() != layer_ptr {
-                            drv.attach_metal_layer(layer_ptr);
-                        }
-                        upload_metal_submission_atlases(
-                            &mut drv,
-                            submission,
-                            &mut glyph_cache,
-                            &mut image_cache,
-                        );
-                        if submission.get_external_texture_handle() != 0 {
-                            drv.set_external_texture(submission.get_external_texture_handle());
-                        }
-                        let blur_draws: usize = submission.get_blur_passes().len();
-                        let ui_draws: usize = drv.submit_batches_with_scene_pass(
-                            submission.get_width().clamp(1, IOS_METAL_MAX_TEXTURE_DIM),
-                            submission.get_height().clamp(1, IOS_METAL_MAX_TEXTURE_DIM),
-                            submission.get_clear_color(),
-                            submission.get_batches().as_slice(),
-                            submission.gpu_scene_pass_ref(),
-                        )?;
-                        Ok((
-                            ui_draws.saturating_add(blur_draws.saturating_mul(2)),
-                            drv.get_last_presented_time_ns(),
-                            drv.get_last_gpu_exec_ns(),
-                        ))
-                    }
-                    Err(_) => Err(PlatformError::SurfaceError(
-                        ERR_SURFACE_UNAVAILABLE.to_string(),
-                    )),
+                let mut drv: RwLockWriteGuard<'_, NativeGpuDriver> = safe_rwlock_write(&driver_arc)
+                    .ok_or_else(|| {
+                        PlatformError::SurfaceError(ERR_SURFACE_LOCK_CONTENDED.to_string())
+                    })?;
+                if drv.get_surface_layer_handle() != layer_ptr {
+                    drv.attach_metal_layer(layer_ptr);
                 }
+                upload_metal_submission_atlases(
+                    &mut drv,
+                    submission,
+                    &mut glyph_cache,
+                    &mut image_cache,
+                );
+                if submission.get_external_texture_handle() != 0 {
+                    drv.set_external_texture(submission.get_external_texture_handle());
+                }
+                let blur_draws: usize = submission.get_blur_passes().len();
+                let ui_draws: usize = drv.submit_batches_with_scene_pass(
+                    submission.get_width().clamp(1, IOS_METAL_MAX_TEXTURE_DIM),
+                    submission.get_height().clamp(1, IOS_METAL_MAX_TEXTURE_DIM),
+                    submission.get_clear_color(),
+                    submission.get_batches().as_slice(),
+                    submission.gpu_scene_pass_ref(),
+                )?;
+                Ok((
+                    ui_draws.saturating_add(blur_draws.saturating_mul(2)),
+                    drv.get_last_presented_time_ns(),
+                    drv.get_last_gpu_exec_ns(),
+                ))
             })?;
         self.set_cached_glyph_atlas(glyph_cache);
         self.set_cached_image_atlas(image_cache);

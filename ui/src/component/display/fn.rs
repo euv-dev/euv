@@ -1,5 +1,51 @@
 use super::*;
 
+/// Disposes fully built virtual-list rows after an aborted synchronization attempt.
+///
+/// # Arguments
+///
+/// - `&SceneHandle` - Scene owning the row subtrees.
+/// - `&mut Vec<(usize, Scope, NodeId)>` - Scratch row entries to drain and dispose.
+pub(crate) fn dispose_virtual_list_rows(
+    scene: &SceneHandle,
+    rows: &mut Vec<(usize, Scope, NodeId)>,
+) {
+    for (_, row_scope, row_node) in rows.drain(..) {
+        row_scope.dispose();
+        scene.with_write(
+            |tree: &mut SceneTree| {
+                tree.dispose_subtree(row_node);
+            },
+            (),
+        );
+    }
+}
+
+/// Schedules one deferred virtual-list synchronization retry after transient borrow contention.
+///
+/// # Arguments
+///
+/// - `&Context` - Context owning the retry timer.
+/// - `&Rc<Cell<bool>>` - Guard preventing multiple pending retries.
+/// - `Signal<u64>` - Reactive retry trigger observed by the list synchronization effect.
+pub(crate) fn schedule_virtual_list_sync_retry(
+    ctx: &Context,
+    pending: &Rc<Cell<bool>>,
+    retry: Signal<u64>,
+) {
+    if pending.replace(true) {
+        return;
+    }
+    let retry_signal: Signal<u64> = retry;
+    let retry_context: Context = ctx.clone();
+    let pending_for_retry: Rc<Cell<bool>> = Rc::clone(pending);
+    let _: u64 = retry_context.schedule_timeout(1, move || {
+        pending_for_retry.set(false);
+        let next: u64 = retry_signal.get_untracked().wrapping_add(1);
+        let _: bool = retry_signal.set_if_changed(next);
+    });
+}
+
 /// Estimates the rendered horizontal width of `text` in logical pixels so table columns size dynamically without ellipsis truncation.
 ///
 /// # Arguments

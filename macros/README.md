@@ -35,7 +35,7 @@ use euv::{Edges, Length, NodeId, Space, Style, style, view};
 
 fn card_view() -> NodeId {
     let card_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
         Space::Padding(Edges::all(16.0))
     };
 

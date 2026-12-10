@@ -172,7 +172,7 @@ pub(crate) struct VideoFramePoolState {
 pub struct VideoFramePool {
     /// Synchronized internal pool state on native targets.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) inner: Arc<Mutex<VideoFramePoolState>>,
+    pub(crate) inner: Arc<RwLock<VideoFramePoolState>>,
     /// Interior-mutable internal pool state on WebAssembly targets.
     #[cfg(target_arch = "wasm32")]
     pub(crate) inner: Rc<RefCell<VideoFramePoolState>>,
@@ -514,10 +514,10 @@ pub struct VideoPlaybackPipeline {
     pub(crate) current_frame: Option<DecodedVideoFrame>,
     /// Active seek generation counter mirrored on the controller thread.
     pub(crate) active_generation: u64,
-    /// Shared synchronization tuple `(state, condvar, fast_hold_hint_pts_us)` coordinating the background decode worker on native targets.
+    /// Shared synchronization tuple `(state, fast_hold_hint_pts_us)` coordinating the background decode worker on native targets.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
-    pub(crate) worker_shared: Arc<(Mutex<VideoWorkerShared>, Condvar, AtomicU64)>,
+    pub(crate) worker_shared: Arc<(RwLock<VideoWorkerShared>, AtomicU64)>,
     /// Owned background decode thread handle joined cleanly on `Drop`.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]

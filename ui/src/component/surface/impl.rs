@@ -33,10 +33,10 @@ impl EuvPageContainer {
     pub fn render(&self) -> NodeId {
         let Self { children, .. } = self;
         let container_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::MaxWidth(Length::Number(1120.0))
+            Width::Size(Length::Percent(100.0))
+            Width::Max(Length::Number(1120.0))
             Space::Padding(Edges::all(SPACE_XL))
-            Space::Gap(SPACE_LG)
+            Space::Gap(Length::Number(SPACE_LG))
         }
         .with_overrides(self.get_style());
         let root: NodeId = view! {
@@ -91,18 +91,18 @@ impl EuvPanel {
             title, children, ..
         } = self;
         let column_tertiary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_SM)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
-            Paint::Radius(geometry.get_radius_md())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
+            Layout::Overflow(Overflow::Hidden)
         };
         let text_quaternary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(14.0)
-            Text::Weight(SemiBold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(14.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(surface.get_fg())
         };
         let root: NodeId = view! {
@@ -138,7 +138,7 @@ impl EuvSpace {
     #[must_use]
     pub fn row(gap: f32) -> Self {
         Self::new(false).style(style! {
-            Space::Gap(gap)
+            Space::Gap(Length::Number(gap))
         })
     }
     /// Creates a vertical `EuvSpace` with `gap`.
@@ -153,7 +153,7 @@ impl EuvSpace {
     #[must_use]
     pub fn column(gap: f32) -> Self {
         Self::new(true).style(style! {
-            Space::Gap(gap)
+            Space::Gap(Length::Number(gap))
         })
     }
     /// Appends a child node.
@@ -198,7 +198,7 @@ impl EuvSpace {
         let Self { children, .. } = self;
         let space_st: Style = style! {
             base
-            Space::Gap(SPACE_SM)
+            Space::Gap(Length::Number(SPACE_SM))
         }
         .with_overrides(self.get_style());
         let root: NodeId = view! {
@@ -247,9 +247,9 @@ impl EuvGrid {
     pub fn render(&self) -> NodeId {
         let Self { children, .. } = self;
         let grid_st: Style = style! {
-            Layout::GridColumns(2)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Layout::GridColumns(GridTracks::Count(2))
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         }
         .with_overrides(self.get_style());
         let root: NodeId = view! {
@@ -307,13 +307,13 @@ impl EuvScrollArea {
             .set_flex_direction(FlexDirection::Column);
         let area_st: Style = style! {
             scroll_st
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(240.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(240.0))
             Space::Padding(Edges::all(SPACE_SM))
-            Space::Gap(SPACE_SM)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
-            Paint::Radius(geometry.get_radius_md())
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
         }
         .with_overrides(self.get_style());
         let root: NodeId = view! {
@@ -361,24 +361,24 @@ impl EuvSplitter {
         let primary: NodeId = self.get_primary();
         let secondary: NodeId = self.get_secondary();
         let row_sixth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
         };
         let column_style: Style = style! {
-            Size::Width(Length::Percent(ratio))
+            Width::Size(Length::Percent(ratio))
             Space::Padding(Edges::all(SPACE_SM))
-            Layout::Overflow(Hidden)
+            Layout::Overflow(Overflow::Hidden)
         };
         let view_style: Style = style! {
-            Size::Width(Length::Number(4.0))
-            Flex::Shrink(0.0)
-            Paint::Radius(RADIUS_PILL)
+            Width::Size(Length::Number(4.0))
+            Flex::Shrink(FlexFactor::None)
+            Paint::Radius(Length::Number(RADIUS_PILL))
             Paint::Background(theme_palette.get_border())
         };
         let column_secondary_style: Style = style! {
-            Flex::Grow(1.0)
-            Size::MinWidth(Length::Number(0.0))
+            Flex::Grow(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
             Space::Padding(Edges::all(SPACE_SM))
-            Layout::Overflow(Hidden)
+            Layout::Overflow(Overflow::Hidden)
         };
         view! {
             row {
@@ -437,28 +437,28 @@ impl EuvNavbar {
         let Self { brand, actions, .. } = self;
         let mut actions_row: NodeId = NodeId::default();
         let row_quaternary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(MOBILE_HEADER_HEIGHT))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(MOBILE_HEADER_HEIGHT))
             Space::Padding(Edges::symmetric(0.0, SPACE_LG))
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
-            Layout::Overflow(Hidden)
+            Layout::Overflow(Overflow::Hidden)
         };
         let text_tertiary_style: Style = style! {
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Text::Size(16.0)
-            Text::Weight(Bold)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(16.0))
+            Text::Weight(FontWeight::Bold)
             Text::Color(surface.get_fg())
-            Text::Overflow(Ellipsis)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         let row_fifth_style: Style = style! {
-            Flex::Shrink(0.0)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Flex::Shrink(FlexFactor::None)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let root: NodeId = view! {
             row {
@@ -521,20 +521,20 @@ impl EuvFooter {
         let Self { text, .. } = self;
         let mut label_node: NodeId = NodeId::default();
         let row_tertiary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::MinHeight(Length::Number(geometry.get_control_md()))
+            Width::Size(Length::Percent(100.0))
+            Height::Min(Length::Number(geometry.get_control_md()))
             Space::Padding(Edges::symmetric(SPACE_MD, SPACE_LG))
-            Flex::JustifyContent(Center)
-            Flex::AlignItems(Center)
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
             Paint::Background(surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
-            Layout::Overflow(Hidden)
+            Layout::Overflow(Overflow::Hidden)
         };
         let text_secondary_style: Style = style! {
-            Size::MaxWidth(Length::Percent(100.0))
-            Text::Size(12.0)
+            Width::Max(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
             Text::Color(surface.get_fg())
-            Text::Align(Center)
+            Text::Align(TextAlign::Center)
         };
         let root: NodeId = view! {
             row {
@@ -636,15 +636,15 @@ impl EuvButtonGroup {
         let inner_radius: f32 = concentric_radius(outer_radius, CONTROL_INSET);
         let Self { children, .. } = self;
         let row_secondary_style: Style = style! {
-            Size::Width(if wrap_fill { Length::Percent(100.0) } else { Length::Auto })
-            Flex::Wrap(Wrap)
-            Flex::AlignItems(Center)
-            Space::Gap(CONTROL_INSET)
+            Width::Size(if wrap_fill { Length::Percent(100.0) } else { Length::Auto })
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(CONTROL_INSET))
             Space::Padding(Edges::all(CONTROL_INSET))
             Paint::Background(surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
-            Paint::Radius(outer_radius)
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(outer_radius))
+            Layout::Overflow(Overflow::Hidden)
         };
         let root: NodeId = view! {
             row {
@@ -776,22 +776,22 @@ impl EuvToggle {
             let _: bool = pressed.set(!pressed.get_untracked());
         };
         let row_style: Style = style! {
-            Size::Height(Length::Number(geometry.get_control_sm()))
-            Flex::JustifyContent(Center)
-            Flex::AlignItems(Center)
+            Height::Size(Length::Number(geometry.get_control_sm()))
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
             Space::Padding(Edges::symmetric(0.0, SPACE_MD))
             Paint::Background(init_surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width().max(0.0), init_surface.get_border()))
-            Paint::Radius(geometry.get_radius_sm())
-            Layout::Overflow(Hidden)
-            Interact::Cursor(Pointer)
+            Paint::Radius(Length::Number(geometry.get_radius_sm()))
+            Layout::Overflow(Overflow::Hidden)
+            Interact::Cursor(CursorIcon::Pointer)
         };
         let text_style: Style = style! {
-            Text::Size(13.0)
-            Text::Weight(Medium)
+            Text::Size(Length::Number(13.0))
+            Text::Weight(FontWeight::Medium)
             Text::Color(init_surface.get_fg())
-            Text::Align(Center)
-            Text::Overflow(Ellipsis)
+            Text::Align(TextAlign::Center)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         let root: NodeId = view! {
             row {

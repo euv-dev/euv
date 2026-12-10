@@ -225,23 +225,23 @@ where
     let pal: ThemePalette = init_tok.get_palette();
     let geo: ThemeGeometry = init_tok.get_geometry();
     let btn_st: Style = style! {
-        Size::Width(Length::Number(CHAT_ACTION_BTN_SIZE))
-        Size::Height(Length::Number(CHAT_ACTION_BTN_SIZE))
-        Flex::Direction(Row)
-        Flex::AlignItems(Center)
-        Flex::JustifyContent(Center)
-        Paint::Radius(geo.get_radius_sm())
+        Width::Size(Length::Number(CHAT_ACTION_BTN_SIZE))
+        Height::Size(Length::Number(CHAT_ACTION_BTN_SIZE))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::Center)
+        Paint::Radius(Length::Number(geo.get_radius_sm()))
         Paint::Background(COLOR_TRANSPARENT)
-        Interact::Cursor(Pointer)
-        Flex::Shrink(0.0)
+        Interact::Cursor(CursorIcon::Pointer)
+        Flex::Shrink(FlexFactor::None)
     };
     let hover_st: Style = style! {
         Paint::Background(pal.get_accent())
     };
     let icon_st: Style = style! {
-        Size::Width(Length::Number(14.0))
-        Size::Height(Length::Number(14.0))
-        Interact::PointerEvents(None)
+        Width::Size(Length::Number(14.0))
+        Height::Size(Length::Number(14.0))
+        Interact::PointerEvents(PointerEvents::None)
     };
     let painter = move |bounds: Rect, dl: &mut DisplayList| {
         let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);

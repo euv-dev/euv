@@ -647,9 +647,10 @@ impl EuvFluidViewport {
         let _: bool = active_status.set_if_changed(init_telemetry);
         let runtime: Rc<RefCell<FluidViewportRuntime>> = Rc::new(RefCell::new(runtime_init));
         let canvas_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
-            Interact::Cursor(Crosshair)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Interact::Cursor(CursorIcon::Crosshair)
+            Interact::StopScroll(Toggle::On)
         };
         let rt_paint: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
         let paint_fluid = move |bounds: Rect, display_list: &mut DisplayList| {
@@ -682,6 +683,7 @@ impl EuvFluidViewport {
             canvas {
                 node_ref: canvas_node
                 style: canvas_style
+                focusable: true
                 role: A11yRole::Canvas
                 a11y_label: FLUID_VP_CANVAS_A11Y.to_string()
                 painter: paint_fluid
@@ -690,6 +692,10 @@ impl EuvFluidViewport {
         let rt_down: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
         let scene_down: SceneHandle = ctx.get_scene().clone();
         ctx.on_pointer_down(canvas_node, move |ev: &Event| {
+            let _: Vec<(EventHandler, Event)> = scene_down.with_write(
+                |tree: &mut SceneTree| tree.update_focus(Some(canvas_node)),
+                Vec::new(),
+            );
             if let EventKind::PointerDown(pos) = ev.get_kind() {
                 let status_opt: Option<String> = rt_down.try_borrow_mut().ok().map(
                     |mut guard: RefMut<'_, FluidViewportRuntime>| {
@@ -755,6 +761,12 @@ impl EuvFluidViewport {
                 guard.set_dragging(false);
             }
         });
+        let rt_cancel: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
+        ctx.on_pointer_cancel(canvas_node, move |_: &Event| {
+            if let Ok(mut guard) = rt_cancel.try_borrow_mut() {
+                guard.set_dragging(false);
+            }
+        });
         let rt_key: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
         let scene_key: SceneHandle = ctx.get_scene().clone();
         ctx.on_key(canvas_node, move |ev: &Event| {
@@ -804,6 +816,9 @@ impl EuvFluidViewport {
                 KeyCode::Character('f') | KeyCode::Character('F') => {
                     let next_fs: bool = !active_fs.get_untracked();
                     let _: bool = active_fs.set_if_changed(next_fs);
+                }
+                KeyCode::Escape if active_fs.get_untracked() => {
+                    let _: bool = active_fs.set_if_changed(false);
                 }
                 _ => {}
             }

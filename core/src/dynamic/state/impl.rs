@@ -113,7 +113,7 @@ impl BusinessStateStore {
             subscriptions: BTreeMap::new(),
         };
         Self {
-            inner: Arc::new(Mutex::new(inner)),
+            inner: Arc::new(RwLock::new(inner)),
         }
     }
 
@@ -135,9 +135,10 @@ impl BusinessStateStore {
             ));
         }
         let Self { inner } = self;
-        let mut guard: MutexGuard<'_, BusinessStateStoreInner> = inner
-            .lock()
-            .map_err(|_| DynamicReleaseError::StorageError(ERR_STATE_STORE_POISONED.to_string()))?;
+        let mut guard: RwLockWriteGuard<'_, BusinessStateStoreInner> = safe_rwlock_write(inner)
+            .ok_or_else(|| {
+                DynamicReleaseError::StorageError(ERR_STATE_STORE_UNAVAILABLE.to_string())
+            })?;
         if let Some(existing) = guard.entities.get(trimmed) {
             return Ok(existing.revision);
         }
@@ -163,7 +164,7 @@ impl BusinessStateStore {
     #[must_use]
     pub fn read_entity(&self, entity_id: &str) -> Option<(u64, Value)> {
         let Self { inner } = self;
-        let guard: MutexGuard<'_, BusinessStateStoreInner> = inner.lock().ok()?;
+        let guard: RwLockReadGuard<'_, BusinessStateStoreInner> = safe_rwlock_read(inner)?;
         guard
             .entities
             .get(entity_id)
@@ -178,9 +179,8 @@ impl BusinessStateStore {
     #[must_use]
     pub fn global_revision(&self) -> u64 {
         let Self { inner } = self;
-        inner
-            .lock()
-            .map(|green_val: MutexGuard<'_, BusinessStateStoreInner>| green_val.global_revision)
+        safe_rwlock_read(inner)
+            .map(|guard: RwLockReadGuard<'_, BusinessStateStoreInner>| guard.global_revision)
             .unwrap_or(0)
     }
 
@@ -192,9 +192,10 @@ impl BusinessStateStore {
     #[must_use]
     pub fn capture_entity_snapshots(&self) -> (u64, BTreeMap<String, (u64, Value)>) {
         let Self { inner } = self;
-        let Ok(guard) = inner.lock() else {
+        let Some(guard) = safe_rwlock_read(inner) else {
             return (0, BTreeMap::new());
         };
+        let guard: RwLockReadGuard<'_, BusinessStateStoreInner> = guard;
         let mut snaps: BTreeMap<String, (u64, Value)> = BTreeMap::new();
         for (entity_id, rec) in guard.entities.iter() {
             let _: Option<(u64, Value)> =
@@ -221,9 +222,10 @@ impl BusinessStateStore {
         watched_fields: Vec<String>,
     ) -> Result<u64, DynamicReleaseError> {
         let Self { inner } = self;
-        let mut guard: MutexGuard<'_, BusinessStateStoreInner> = inner
-            .lock()
-            .map_err(|_| DynamicReleaseError::StorageError(ERR_STATE_STORE_POISONED.to_string()))?;
+        let mut guard: RwLockWriteGuard<'_, BusinessStateStoreInner> = safe_rwlock_write(inner)
+            .ok_or_else(|| {
+                DynamicReleaseError::StorageError(ERR_STATE_STORE_UNAVAILABLE.to_string())
+            })?;
         let sub_id: u64 = guard.next_sub_id;
         guard.next_sub_id = guard.next_sub_id.saturating_add(1);
         let mut sub: StateSubscription =
@@ -240,7 +242,7 @@ impl BusinessStateStore {
     /// - `u64` - Retired release generation identifier.
     pub fn cancel_generation_subscriptions(&self, generation_id: u64) {
         let Self { inner } = self;
-        if let Ok(mut guard) = inner.lock() {
+        if let Some(mut guard) = safe_rwlock_write(inner) {
             for sub in guard.subscriptions.values_mut() {
                 if sub.get_generation_id() == generation_id {
                     sub.set_active(false);
@@ -261,13 +263,14 @@ impl BusinessStateStore {
     #[must_use]
     pub fn delivered_revisions(&self, subscription_id: u64) -> Vec<u64> {
         let Self { inner } = self;
-        inner
-            .lock()
-            .ok()
-            .and_then(|green_val: MutexGuard<'_, BusinessStateStoreInner>| {
-                green_val.subscriptions.get(&subscription_id).map(
-                    |source_val: &StateSubscription| source_val.get_delivered_revisions().clone(),
-                )
+        safe_rwlock_read(inner)
+            .and_then(|guard: RwLockReadGuard<'_, BusinessStateStoreInner>| {
+                guard
+                    .subscriptions
+                    .get(&subscription_id)
+                    .map(|source_val: &StateSubscription| {
+                        source_val.get_delivered_revisions().clone()
+                    })
             })
             .unwrap_or_default()
     }
@@ -292,9 +295,10 @@ impl BusinessStateStore {
             ));
         }
         let Self { inner } = self;
-        let mut guard: MutexGuard<'_, BusinessStateStoreInner> = inner
-            .lock()
-            .map_err(|_| DynamicReleaseError::StorageError(ERR_STATE_STORE_POISONED.to_string()))?;
+        let mut guard: RwLockWriteGuard<'_, BusinessStateStoreInner> = safe_rwlock_write(inner)
+            .ok_or_else(|| {
+                DynamicReleaseError::StorageError(ERR_STATE_STORE_UNAVAILABLE.to_string())
+            })?;
         let idem: String = command.get_idempotency_key().clone();
         if !idem.is_empty()
             && let Some(cached) = guard
@@ -370,9 +374,10 @@ impl BusinessStateStore {
         changed_fields: Vec<String>,
     ) -> Result<CommandOutcome, DynamicReleaseError> {
         let Self { inner } = self;
-        let mut guard: MutexGuard<'_, BusinessStateStoreInner> = inner
-            .lock()
-            .map_err(|_| DynamicReleaseError::StorageError(ERR_STATE_STORE_POISONED.to_string()))?;
+        let mut guard: RwLockWriteGuard<'_, BusinessStateStoreInner> = safe_rwlock_write(inner)
+            .ok_or_else(|| {
+                DynamicReleaseError::StorageError(ERR_STATE_STORE_UNAVAILABLE.to_string())
+            })?;
         let Some(mut op) = guard.in_flight.remove(&operation_id) else {
             return Err(DynamicReleaseError::StorageError(format!(
                 "{ERR_UNKNOWN_OPERATION}: {}",
@@ -491,9 +496,10 @@ impl BusinessStateStore {
         base_revision: u64,
     ) -> Result<Vec<BusinessStateDelta>, DynamicReleaseError> {
         let Self { inner } = self;
-        let guard: MutexGuard<'_, BusinessStateStoreInner> = inner
-            .lock()
-            .map_err(|_| DynamicReleaseError::StorageError(ERR_STATE_STORE_POISONED.to_string()))?;
+        let guard: RwLockReadGuard<'_, BusinessStateStoreInner> = safe_rwlock_read(inner)
+            .ok_or_else(|| {
+                DynamicReleaseError::StorageError(ERR_STATE_STORE_UNAVAILABLE.to_string())
+            })?;
         let Some(rec) = guard.entities.get(entity_id) else {
             return Ok(Vec::new());
         };
@@ -534,9 +540,8 @@ impl BusinessStateStore {
     #[must_use]
     pub fn active_in_flight_count(&self) -> usize {
         let Self { inner } = self;
-        inner
-            .lock()
-            .map(|green_val: MutexGuard<'_, BusinessStateStoreInner>| green_val.in_flight.len())
+        safe_rwlock_read(inner)
+            .map(|guard: RwLockReadGuard<'_, BusinessStateStoreInner>| guard.in_flight.len())
             .unwrap_or(0)
     }
 }

@@ -149,8 +149,8 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
                     "Nested Scroll Row #{row_i} (scroll_lock={locked}, stop_bubble={stop_clk})"
                 );
                 let text_eighth_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Text::Size(12.0)
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(12.0))
                     Text::Color(live_p.get_foreground())
                 };
                 view! {
@@ -163,25 +163,25 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
             .collect();
         vec![{
             let column_eighth_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
+                Width::Size(Length::Percent(100.0))
                 Space::Padding(Edges::all(SPACE_MD))
-                Space::Gap(SPACE_SM)
+                Space::Gap(Length::Number(SPACE_SM))
                 Paint::Background(live_p.get_muted())
                 Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-                Paint::Radius(live_g.get_radius_md())
-                Layout::Overflow(Hidden)
-                Interact::Cursor(Pointer)
+                Paint::Radius(Length::Number(live_g.get_radius_md()))
+                Layout::Overflow(Overflow::Hidden)
+                Interact::Cursor(CursorIcon::Pointer)
             };
             let scroll_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(104.0))
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(104.0))
                 Space::Padding(Edges::all(SPACE_SM))
-                Space::Gap(SPACE_XS)
+                Space::Gap(Length::Number(SPACE_XS))
                 Paint::Background(live_p.get_card())
                 Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-                Paint::Radius(live_g.get_radius_sm())
-                Interact::StopScroll(locked)
-                Interact::StopEvent(stop_clk)
+                Paint::Radius(Length::Number(live_g.get_radius_sm()))
+                Interact::StopScroll(Toggle::from_bool(locked))
+                Interact::StopEvent(Toggle::from_bool(stop_clk))
             };
             view! {
                 column {
@@ -205,16 +205,16 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
         }]
     };
     let column_sixth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let text_seventh_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     let column_seventh_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
     };
     view! {
         EuvCard {
@@ -281,8 +281,8 @@ pub(crate) fn mount_lab_rtl_recipe_card(state: &ShowcaseState, tokens: ThemeToke
         let dir_label: String =
             format!("Direction preview ({dir:?}): Unified layout alignment across LTR & RTL");
         let text_sixth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(13.0)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(13.0))
             Text::Color(live_p.get_foreground())
         };
         let child_node: NodeId = view! {
@@ -300,15 +300,15 @@ pub(crate) fn mount_lab_rtl_recipe_card(state: &ShowcaseState, tokens: ThemeToke
         }]
     };
     let column_quaternary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let column_fifth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
     };
     let text_fifth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     view! {
@@ -368,13 +368,13 @@ pub(crate) fn mount_lab_settings_recipe_card(state: &ShowcaseState, tokens: Them
         )
     };
     let column_tertiary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let text_quaternary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(13.0)
-        Text::Weight(SemiBold)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(13.0))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(palette.get_foreground())
     };
     let left_pane: NodeId = view! {
@@ -397,23 +397,23 @@ pub(crate) fn mount_lab_settings_recipe_card(state: &ShowcaseState, tokens: Them
         }
     };
     let column_secondary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let text_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(13.0)
-        Text::Weight(SemiBold)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(13.0))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(palette.get_foreground())
     };
     let text_secondary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.5)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.5))
         Text::Color(palette.get_muted_foreground())
     };
     let text_tertiary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_primary())
     };
     let right_pane: NodeId = view! {
@@ -466,8 +466,8 @@ pub(crate) fn mount_lab_thread_recipe_card(tokens: ThemeTokens) -> NodeId {
         LAB_POLL_OPT_3.to_string(),
     ];
     let column_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     view! {
         EuvCard {

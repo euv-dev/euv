@@ -1,6 +1,6 @@
 use super::*;
 
-/// Queries a live `DevAutomationBridge` HTTP server for health, AI Schema snapshot, and 9-rule layout anomalies.
+/// Queries a live `DevAutomationBridge` HTTP server for health, AI Schema snapshot, and layout anomalies.
 ///
 /// # Arguments
 ///
@@ -190,7 +190,11 @@ pub fn format_live_inspect_report(report: &LiveInspectReport, anomalies_only: bo
             report.get_node_count()
         ));
     }
-    out.push_str(&format!("  anomalies: {}\n", report.get_anomaly_count()));
+    out.push_str(&format!(
+        "  anomaly rules: {} anomalies: {}\n",
+        INSPECT_ANOMALY_RULE_COUNT,
+        report.get_anomaly_count()
+    ));
     for item in report.get_anomalies().iter() {
         out.push_str(&format!("    - {item}\n"));
     }

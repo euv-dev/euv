@@ -1,6 +1,6 @@
 use super::*;
 
-/// Empty-reset `Clone` implementation for `CachedPackedRgbaAtlas` avoiding mutex locking during atlas clones.
+/// Empty-reset `Clone` implementation for `CachedPackedRgbaAtlas` avoiding lock acquisition during atlas clones.
 impl Clone for CachedPackedRgbaAtlas {
     /// Returns an empty `CachedPackedRgbaAtlas` so cloned atlases lazily rebuild on demand.
     ///
@@ -1586,7 +1586,7 @@ impl GlyphAtlas {
         let Self {
             packed_rgba_cache, ..
         } = self;
-        if let Ok(guard) = packed_rgba_cache.inner.lock()
+        if let Ok(guard) = packed_rgba_cache.inner.try_read()
             && let Some(cached) = guard.as_ref()
             && cached.get_revision() == rev
             && cached.get_regions().len() == glyph_count
@@ -1662,7 +1662,7 @@ impl GlyphAtlas {
         }
         let packed: PackedGlyphAtlas =
             PackedGlyphAtlas::new(atlas_w, atlas_h, Arc::new(pixels), Arc::new(regions), rev);
-        if let Ok(mut guard) = packed_rgba_cache.inner.lock() {
+        if let Ok(mut guard) = packed_rgba_cache.inner.try_write() {
             *guard = Some(packed.clone());
         }
         packed
@@ -1867,7 +1867,7 @@ impl GlyphAtlas {
             ..
         } = self;
         recent_dpi_slots.clear();
-        if let Ok(mut guard) = packed_rgba_cache.inner.lock() {
+        if let Ok(mut guard) = packed_rgba_cache.inner.try_write() {
             *guard = None;
         }
         self.clear_with_fence_deferral();

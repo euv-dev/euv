@@ -114,6 +114,13 @@ pub(crate) const VERIFY_RULE_PERF_P95: &str = "perf.frame_latency_p95_ms";
 pub(crate) const VERIFY_RULE_PERF_P99: &str = "perf.frame_latency_p99_ms";
 pub(crate) const VERIFY_RULE_PERF_TTFF: &str = "perf.cold_ttff_ms";
 pub(crate) const VERIFY_RULE_PERF_ALLOCS: &str = "perf.steady_state_alloc_count";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VERIFY_RULE_ISOLATED_WORKER: &str = "protocol.isolated_worker_failed";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VERIFY_REASON_ISOLATED_WORKER: &str =
+    "isolated headless verification worker failed before producing a report";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VERIFY_ISOLATED_WORKER_NAME: &str = "euv-verify-isolated";
 pub(crate) const VERIFY_RULE_PERF_IDLE_LIVE_FPS: &str = "perf.idle_live_fps";
 pub(crate) const VERIFY_RULE_PERF_IDLE_PRES_FPS: &str = "perf.idle_present_fps";
 pub(crate) const VERIFY_RULE_PERF_IDLE_REDRAWS: &str = "perf.idle_redraw_count";
@@ -125,6 +132,14 @@ pub(crate) const VERIFY_RULE_VIS_SSIM: &str = "visual.reference_ssim";
 pub(crate) const VERIFY_RULE_VIS_PSNR: &str = "visual.reference_psnr_db";
 pub(crate) const VERIFY_RULE_VIS_GPU_ERRORS: &str = "visual.gpu_validation_errors";
 pub(crate) const VERIFY_RULE_VIS_CONSOLE_ERRORS: &str = "visual.console_errors";
+#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
+pub(crate) const VERIFY_WASM_REQ_DISPLAY_SNAPSHOT: &str = "{\"op\":\"display_snapshot\"}";
+#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
+pub(crate) const VERIFY_WASM_REQ_EVENT_TRACE: &str = "{\"op\":\"event_trace\"}";
+#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
+pub(crate) const VERIFY_WASM_REQ_RUNTIME_TELEMETRY: &str = "{\"op\":\"runtime_telemetry\"}";
+#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
+pub(crate) const VERIFY_WASM_REQ_PANIC_FORENSICS: &str = "{\"op\":\"panic_forensics\"}";
 pub(crate) const VERIFY_CMD_KIND_FILL_RECT: &str = "fill_rect";
 pub(crate) const VERIFY_CMD_KIND_STROKE_RECT: &str = "stroke_rect";
 pub(crate) const VERIFY_CMD_KIND_TEXT_RUN: &str = "text_run";

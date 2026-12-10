@@ -204,7 +204,15 @@ pub(crate) const DOCS_BNAV_ICON_HOME: &str = "Home";
 pub(crate) const DOCS_BNAV_ICON_CATALOG: &str = "Docs";
 pub(crate) const DOCS_FOOTER_SEP: &str = "|";
 pub(crate) const DOCS_FOOTER_SEP_GAP: f32 = 10.0;
-pub(crate) const DOCS_WIDE_TOC_BREAKPOINT: f32 = 1024.0;
+pub(crate) const DOCS_WIDE_TOC_BREAKPOINT: f32 = 1180.0;
+pub(crate) const DOCS_COMPACT_SEARCH_BREAKPOINT: f32 = 560.0;
+pub(crate) const DOCS_PAGER_STACK_BREAKPOINT: f32 = 600.0;
+pub(crate) const DOCS_MOBILE_ACTION_FULL_WIDTH: f32 = 320.0;
+pub(crate) const DOCS_MOBILE_ACTION_COMPACT_WIDTH: f32 = 200.0;
+pub(crate) const DOCS_SEARCH_MODAL_MAX_WIDTH: f32 = 560.0;
+pub(crate) const DOCS_SEARCH_MODAL_MAX_HEIGHT: f32 = 640.0;
+pub(crate) const DOCS_SEARCH_MODAL_MAX_TOP: f32 = 96.0;
+pub(crate) const DOCS_SEARCH_MODAL_CHROME_HEIGHT: f32 = 112.0;
 pub(crate) const DOCS_RIGHT_TOC_WIDTH: f32 = 228.0;
 /// Ergonomic centered reading prose maximum width in logical pixels for PC and ultrawide documentation articles.
 pub(crate) const DOCS_ARTICLE_PROSE_MAX_WIDTH: f32 = 820.0;

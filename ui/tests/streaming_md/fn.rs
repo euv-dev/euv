@@ -558,9 +558,9 @@ fn ai_chat_thread_message_and_composer_mount_and_interact_cleanly() {
                 })
                 .mount();
             let wrap_st: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Flex::Direction(Column)
-                Space::Gap(SPACE_MD)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_MD))
             };
             view! {
                 column {
@@ -1168,9 +1168,9 @@ fn tree_and_json_tree_vertically_center_disclosure_chevron_with_text_and_row() {
         tree_ref.set(dir_tree);
         json_ref.set(json_tree);
         let col_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::Direction(Column)
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_MD))
             Space::Padding(Edges::all(SPACE_MD))
         };
         view! {
@@ -1657,9 +1657,9 @@ fn vscode_explorer_mounts_rows_and_dispatches_clicks_in_light_and_dark() {
                 },
             );
             let col_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Percent(100.0))
-                Flex::Direction(Column)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
                 Paint::Background(palette.get_sidebar_bg())
             };
             let container: NodeId = view! {
@@ -1751,9 +1751,9 @@ fn ai_chat_message_containers_auto_fit_text_width_height_and_streaming_growth() 
         *lane_nodes_mount.borrow_mut() =
             vec![user_short, asst_short, asst_rich, asst_long, stream_msg];
         let lane_st: Style = style! {
-            Size::Width(Length::Number(900.0))
-            Flex::Direction(Column)
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Number(900.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_MD))
             Space::Padding(Edges::all(SPACE_SM))
         };
         view! {

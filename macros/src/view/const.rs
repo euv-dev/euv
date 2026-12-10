@@ -253,7 +253,7 @@ pub(crate) const LOOSE_STYLE_ALIAS_PROPS: &[(&str, &str)] = &[
     ("bottom", "Space::Inset(Inset::new(...))"),
     ("left", "Space::Inset(Inset::new(...))"),
     ("box_shadow", "Paint::Shadow(Shadow::new(...))"),
-    ("height_px", "Size::Height(...)"),
+    ("height_px", "Height::Size(...)"),
     ("backdrop_blur", "Paint::Shadow(Shadow::new(...))"),
 ];
 

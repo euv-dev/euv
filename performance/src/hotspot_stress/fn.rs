@@ -653,13 +653,13 @@ pub fn hotspot_scene_pointer_move_5k(iterations: usize) -> HotspotStressEntry {
     };
     let _: NodeId = app.mount(|| {
         let scroll_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
         };
         let row_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(28.0))
-            Interact::Cursor(Pointer)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(28.0))
+            Interact::Cursor(CursorIcon::Pointer)
         };
         view! {
             scroll {
@@ -728,12 +728,12 @@ pub fn hotspot_scene_scroll_dispatch_10k(iterations: usize) -> HotspotStressEntr
     let mut scroll_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let scroll_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
         };
         let row_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(28.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(28.0))
         };
         view! {
             scroll {

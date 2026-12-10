@@ -6026,7 +6026,7 @@ impl App {
         let omega: f32 = SMOOTH_SCROLL_SPRING_OMEGA;
         let same_dir_vel: f32 = if remaining * safe_vel > 0.0 {
             let max_v: f32 = omega * remaining.abs();
-            safe_vel.clamp(-max_v, max_v)
+            safe_clamp_f32(safe_vel, -max_v, max_v)
         } else {
             0.0
         };
@@ -6034,9 +6034,9 @@ impl App {
         let coeff: f32 = omega * remaining - same_dir_vel;
         let next_remaining: f32 = (remaining + coeff * dt_secs) * decay;
         let clamped_next: f32 = if remaining > 0.0 {
-            next_remaining.clamp(0.0, remaining)
+            safe_clamp_f32(next_remaining, 0.0, remaining)
         } else {
-            next_remaining.clamp(remaining, 0.0)
+            safe_clamp_f32(next_remaining, remaining, 0.0)
         };
         let step: f32 = remaining - clamped_next;
         let next_vel: f32 = (same_dir_vel + omega * coeff * dt_secs) * decay;
@@ -6087,8 +6087,8 @@ impl App {
         } else {
             0.0
         };
-        let next_x: f32 = (base_x + dx).clamp(-limit, limit);
-        let next_y: f32 = (base_y + dy).clamp(-limit, limit);
+        let next_x: f32 = safe_clamp_f32(base_x + dx, -limit, limit);
+        let next_y: f32 = safe_clamp_f32(base_y + dy, -limit, limit);
         self.set_smooth_scroll_pending(Point::new(next_x, next_y));
         self.set_smooth_scroll_velocity(Point::new(keep_vx, keep_vy));
         self.set_smooth_scroll_pos(pos);
@@ -6145,7 +6145,8 @@ impl App {
             return;
         }
         let nominal_dt: f32 = 1.0 / self.display_refresh_rate_hz().max(30.0);
-        let effective_dt: f32 = dt_secs.clamp(
+        let effective_dt: f32 = safe_clamp_f32(
+            dt_secs,
             RUNNER_MIN_FRAME_DT_SECS,
             (nominal_dt * 1.5).min(SMOOTH_SCROLL_MAX_DT_SECS),
         );
@@ -7539,6 +7540,14 @@ impl App {
                                     let node: &SceneNode = tree.get_node(hit_id)?;
                                     let is_passive_canvas: bool =
                                         matches!(node.get_kind(), NodeKind::Canvas(_))
+                                            && !node
+                                                .get_style()
+                                                .get_paint()
+                                                .get_stop_scroll_propagation()
+                                            && self
+                                                .get_gesture_arena()
+                                                .direct_drag_node()
+                                                .is_none()
                                             && (pressed_opt.is_none()
                                                 || pressed_opt == Some(hit_id));
                                     let is_overlay_bg: bool = in_overlay
@@ -7682,7 +7691,8 @@ impl App {
                                 } else {
                                     20.0_f32.min(track_w)
                                 };
-                                let thumb_w: f32 = (track_w * ratio).clamp(min_thumb_w, track_w);
+                                let thumb_w: f32 =
+                                    safe_clamp_f32(track_w * ratio, min_thumb_w, track_w);
                                 let travel: f32 = (track_w - thumb_w).max(1.0);
                                 let clamped_grab: f32 = grab_offset.clamp(0.0, thumb_w);
                                 let frac: f32 = ((pos.get_x() - track_x - clamped_grab) / travel)
@@ -7718,8 +7728,11 @@ impl App {
                                 let max_y: f32 = (total_h - view_h).max(0.0);
                                 if max_y > 1.0 && track_h > 16.0 {
                                     let ratio: f32 = (view_h / total_h.max(view_h)).clamp(0.0, 1.0);
-                                    let thumb_h: f32 =
-                                        (track_h * ratio).clamp(20.0_f32.min(track_h), track_h);
+                                    let thumb_h: f32 = safe_clamp_f32(
+                                        track_h * ratio,
+                                        20.0_f32.min(track_h),
+                                        track_h,
+                                    );
                                     let travel: f32 = (track_h - thumb_h).max(1.0);
                                     let clamped_grab: f32 = grab_offset.clamp(0.0, thumb_h);
                                     let frac: f32 = ((pos.get_y() - track_y - clamped_grab)
@@ -7745,8 +7758,11 @@ impl App {
                                 let max_y: f32 = (total_h - view_h).max(0.0);
                                 if max_y > 1.0 && track_h > 16.0 {
                                     let ratio: f32 = (view_h / total_h.max(view_h)).clamp(0.0, 1.0);
-                                    let thumb_h: f32 =
-                                        (track_h * ratio).clamp(20.0_f32.min(track_h), track_h);
+                                    let thumb_h: f32 = safe_clamp_f32(
+                                        track_h * ratio,
+                                        20.0_f32.min(track_h),
+                                        track_h,
+                                    );
                                     let travel: f32 = (track_h - thumb_h).max(1.0);
                                     let clamped_grab: f32 = grab_offset.clamp(0.0, thumb_h);
                                     let frac: f32 = ((pos.get_y() - track_y - clamped_grab)
@@ -8184,8 +8200,11 @@ impl App {
                                 let track_h: f32 =
                                     (inner_h - track_margin * 2.0 - corner_inset).max(16.0);
                                 let ratio: f32 = (view_h / total_h.max(view_h)).clamp(0.0, 1.0);
-                                let thumb_h: f32 =
-                                    (track_h * ratio).clamp(20.0_f32.min(track_h), track_h);
+                                let thumb_h: f32 = safe_clamp_f32(
+                                    track_h * ratio,
+                                    20.0_f32.min(track_h),
+                                    track_h,
+                                );
                                 let travel: f32 = (track_h - thumb_h).max(1.0);
                                 let cur_frac: f32 = (cur_vy / max_y).clamp(0.0, 1.0);
                                 let thumb_start: f32 = track_y + (track_h - thumb_h) * cur_frac;
@@ -8247,7 +8266,7 @@ impl App {
                                 } else {
                                     20.0_f32.min(track_w)
                                 };
-                                let thumb_w: f32 = (track_w * ratio).clamp(min_thumb_w, track_w);
+                                let thumb_w: f32 = safe_clamp_f32(track_w * ratio, min_thumb_w, track_w);
                                 let travel: f32 = (track_w - thumb_w).max(1.0);
                                 let cur_hx: f32 = layout_box.get_scroll_offset().get_x();
                                 let cur_frac: f32 = (cur_hx / max_x).clamp(0.0, 1.0);
@@ -8474,8 +8493,9 @@ impl App {
                     tree.clear_text_selection();
                 }
                 let mut out: Vec<(EventHandler, Event)> = sb_callbacks;
-                let deferred_focus_active: bool =
-                    !arrested_fling && defer_focus_for_scroll_priority;
+                let deferred_focus_active: bool = !arrested_fling
+                    && defer_focus_for_scroll_priority
+                    && direct_drag_target.is_none();
                 if !arrested_fling && !deferred_focus_active {
                     out.extend(tree.update_focus(focus_target));
                     if hit_enabled_input && let Some(fid) = focus_target {

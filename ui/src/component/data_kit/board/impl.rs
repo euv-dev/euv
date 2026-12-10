@@ -348,8 +348,8 @@ impl EuvKanbanBoard {
         let scroll_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let st: Style = style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
                 Text::Color(live.get_palette().surface(SurfaceRole::Background).get_fg())
             };
             st.with_overrides(opt_style)
@@ -357,8 +357,8 @@ impl EuvKanbanBoard {
         let lanes_row_style = move || -> Style {
             let expanded: bool = matches!(bp_sig.get(), Breakpoint::Expanded);
             let mut st: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Space::Gap(SPACE_MD)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_MD))
                 Space::Padding(Edges::all(SPACE_XS))
             };
             let lay: &mut LayoutStyle = st.get_mut_layout();
@@ -397,9 +397,9 @@ impl EuvKanbanBoard {
                 let mut card_nodes: Vec<NodeId> = Vec::with_capacity(card_count.max(1));
                 if column.get_cards().is_empty() {
                     let empty_style: Style = style! {
-                        Size::Width(Length::Percent(100.0))
+                        Width::Size(Length::Percent(100.0))
                         Space::Padding(Edges::all(SPACE_MD))
-                        Text::Size(12.5)
+                        Text::Size(Length::Number(12.5))
                         Text::Color(pal.get_muted_foreground())
                     };
                     let empty_node: NodeId = view! {
@@ -473,50 +473,50 @@ impl EuvKanbanBoard {
                             }
                         };
                         let card_box_style: Style = style! {
-                            Flex::Direction(Column)
-                            Size::Width(Length::Percent(100.0))
+                            Flex::Direction(FlexDirection::Column)
+                            Width::Size(Length::Percent(100.0))
                             Space::Padding(Edges::all(SPACE_MD))
-                            Space::Gap(SPACE_SM)
+                            Space::Gap(Length::Number(SPACE_SM))
                             Paint::Background(card_surface.get_bg())
                             Paint::Border(Border::new(border_w, border_col))
-                            Paint::Radius(geo.get_radius_md())
+                            Paint::Radius(Length::Number(geo.get_radius_md()))
                             Paint::Shadow(geo.get_shadow_xs())
-                            Interact::Cursor(Pointer)
+                            Interact::Cursor(CursorIcon::Pointer)
                         };
                         let card_title_style: Style = style! {
-                            Size::Width(Length::Percent(100.0))
-                            Text::Size(13.5)
-                            Text::Weight(SemiBold)
-                            Text::Overflow(Wrap)
+                            Width::Size(Length::Percent(100.0))
+                            Text::Size(Length::Number(13.5))
+                            Text::Weight(FontWeight::SemiBold)
+                            Text::Overflow(TextOverflow::Wrap)
                             Text::Color(card_surface.get_fg())
                         };
                         let card_desc_style: Style = style! {
-                            Size::Width(Length::Percent(100.0))
-                            Text::Size(12.5)
-                            Text::Overflow(Wrap)
+                            Width::Size(Length::Percent(100.0))
+                            Text::Size(Length::Number(12.5))
+                            Text::Overflow(TextOverflow::Wrap)
                             Text::Color(pal.get_muted_foreground())
                         };
                         let meta_row_style: Style = style! {
-                            Flex::Direction(Row)
-                            Flex::Wrap(Wrap)
-                            Size::Width(Length::Percent(100.0))
-                            Flex::JustifyContent(SpaceBetween)
-                            Flex::AlignItems(Center)
-                            Space::Gap(SPACE_XS)
+                            Flex::Direction(FlexDirection::Row)
+                            Flex::Wrap(FlexWrap::Wrap)
+                            Width::Size(Length::Percent(100.0))
+                            Flex::JustifyContent(JustifyContent::SpaceBetween)
+                            Flex::AlignItems(AlignItems::Center)
+                            Space::Gap(Length::Number(SPACE_XS))
                         };
                         let tags_row_style: Style = style! {
-                            Flex::Direction(Row)
-                            Flex::Wrap(Wrap)
-                            Flex::AlignItems(Center)
-                            Space::Gap(SPACE_XS)
+                            Flex::Direction(FlexDirection::Row)
+                            Flex::Wrap(FlexWrap::Wrap)
+                            Flex::AlignItems(AlignItems::Center)
+                            Space::Gap(Length::Number(SPACE_XS))
                         };
                         let move_row_style: Style = style! {
-                            Flex::Direction(Row)
-                            Flex::Wrap(Wrap)
-                            Size::Width(Length::Percent(100.0))
-                            Flex::JustifyContent(SpaceBetween)
-                            Flex::AlignItems(Center)
-                            Space::Gap(SPACE_XS)
+                            Flex::Direction(FlexDirection::Row)
+                            Flex::Wrap(FlexWrap::Wrap)
+                            Width::Size(Length::Percent(100.0))
+                            Flex::JustifyContent(JustifyContent::SpaceBetween)
+                            Flex::AlignItems(AlignItems::Center)
+                            Space::Gap(Length::Number(SPACE_XS))
                         };
                         let mut tag_nodes: Vec<NodeId> = Vec::with_capacity(card.get_tags().len());
                         for tag_txt in card.get_tags().iter() {
@@ -600,14 +600,14 @@ impl EuvKanbanBoard {
                 }
                 let muted_surface: SurfaceColors = pal.surface(SurfaceRole::Muted);
                 let mut col_box_style: Style = style! {
-                    Flex::Direction(Column)
-                    Size::MinWidth(Length::Number(0.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Min(Length::Number(0.0))
                     Space::Padding(Edges::all(SPACE_MD))
-                    Space::Gap(SPACE_SM)
+                    Space::Gap(Length::Number(SPACE_SM))
                     Paint::Background(muted_surface.get_bg())
                     Paint::Border(Border::new(geo.get_border_width(), if over_wip { pal.get_destructive() } else { pal.get_border() }))
-                    Paint::Radius(geo.get_radius_lg())
-                    Layout::Overflow(Hidden)
+                    Paint::Radius(Length::Number(geo.get_radius_lg()))
+                    Layout::Overflow(Overflow::Hidden)
                 };
                 if expanded {
                     let _: &mut LayoutStyle = col_box_style
@@ -621,32 +621,32 @@ impl EuvKanbanBoard {
                         .set_width(Length::Percent(100.0));
                 }
                 let col_header_style: Style = style! {
-                    Flex::Direction(Row)
-                    Size::Width(Length::Percent(100.0))
-                    Flex::JustifyContent(SpaceBetween)
-                    Flex::AlignItems(Center)
-                    Space::Gap(SPACE_SM)
+                    Flex::Direction(FlexDirection::Row)
+                    Width::Size(Length::Percent(100.0))
+                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_SM))
                 };
                 let col_lead_style: Style = style! {
-                    Flex::Direction(Row)
-                    Flex::AlignItems(Center)
-                    Space::Gap(SPACE_SM)
-                    Flex::Grow(1.0)
-                    Size::MinWidth(Length::Number(0.0))
+                    Flex::Direction(FlexDirection::Row)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Flex::Grow(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
                 };
                 let col_bar_style: Style = style! {
-                    Size::Width(Length::Number(4.0))
-                    Size::MinHeight(Length::Number(18.0))
-                    Flex::AlignSelf(Stretch)
-                    Flex::Shrink(0.0)
-                    Paint::Radius(RADIUS_PILL)
+                    Width::Size(Length::Number(4.0))
+                    Height::Min(Length::Number(18.0))
+                    Flex::AlignSelf(AlignSelf::Stretch)
+                    Flex::Shrink(FlexFactor::None)
+                    Paint::Radius(Length::Number(RADIUS_PILL))
                     Paint::Background(if over_wip { pal.get_destructive() } else { pal.get_primary() })
                 };
                 let col_title_style: Style = style! {
-                    Text::Size(14.0)
-                    Text::Weight(SemiBold)
+                    Text::Size(Length::Number(14.0))
+                    Text::Weight(FontWeight::SemiBold)
                     Text::Color(muted_surface.get_fg())
-                    Text::Overflow(Ellipsis)
+                    Text::Overflow(TextOverflow::Ellipsis)
                 };
                 let col_title_txt: String = column.get_title().clone();
                 let a11y_col: String = col_title_txt.clone();

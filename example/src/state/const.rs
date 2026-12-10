@@ -158,12 +158,9 @@ pub(crate) const NAV_TITLE_AI_STUDIO: &str = "AI Studio";
 pub(crate) const NAV_TITLE_KIT_GALLERY: &str = "Kit Gallery";
 pub(crate) const WATER_PERM_DESKTOP_STATUS: &str =
     "Desktop / Native: Hardware IMU auto-bridged · Virtual Tilt ready";
-#[cfg(target_arch = "wasm32")]
-pub(crate) const WATER_PERM_WEB_GRANTED: &str =
-    "Browser motion sensors enabled — tilt or rotate device";
-#[cfg(target_arch = "wasm32")]
+pub(crate) const WATER_PERM_WEB_GRANTED: &str = "Motion sensors enabled — tilt or rotate device";
 pub(crate) const WATER_PERM_WEB_UNAVAILABLE: &str =
-    "Motion sensors unavailable in this browser — using Virtual Tilt";
+    "Motion sensors unavailable — using Virtual Tilt";
 pub(crate) const DEFAULT_USERNAME: &str = "euv-developer";
 pub(crate) const DEFAULT_TAG_RUST: &str = "Rust";
 pub(crate) const DEFAULT_TAG_NATIVE: &str = "Native";

@@ -1013,7 +1013,7 @@ impl PlatformBackend for WearablePlatform {
     ///
     /// - `PlatformStorageHandle` - Cloneable storage handle.
     fn persistent_storage(&self) -> PlatformStorageHandle {
-        PlatformStorageHandle::from_shared_map(Arc::new(Mutex::new(self.get_storage().clone())))
+        PlatformStorageHandle::from_shared_map(Arc::new(RwLock::new(self.get_storage().clone())))
     }
 
     /// Reads a key from wearable local sandbox storage.

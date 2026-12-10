@@ -550,19 +550,50 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
     assert_eq!(arena_2d.get_particles().get_capacity(), 4096);
     assert_eq!(arena_2d.get_shockwaves().len(), 16);
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
-    let cases: [(&str, &str); 3] = [
-        (ROUTE_GAME, FULLSCREEN_BTN_ENTER_LABEL),
-        (ROUTE_GAME_3D, FULLSCREEN_BTN_ENTER_LABEL),
-        (ROUTE_WATER, FULLSCREEN_BTN_ENTER_LABEL),
+    let cases: [(&str, &[&str]); 3] = [
+        (
+            ROUTE_GAME,
+            &[
+                FULLSCREEN_BTN_ENTER_LABEL,
+                "Sound: On",
+                "Fire",
+                "Dash",
+                "Pause",
+                "Reset",
+            ],
+        ),
+        (
+            ROUTE_GAME_3D,
+            &[
+                FULLSCREEN_BTN_ENTER_LABEL,
+                "Sound: On",
+                "Boost",
+                "Camera",
+                "Vehicle",
+            ],
+        ),
+        (
+            ROUTE_WATER,
+            &[
+                FULLSCREEN_BTN_ENTER_LABEL,
+                "Sound: On",
+                "Tilt L",
+                "Tilt R",
+                "Splash",
+            ],
+        ),
     ];
-    for &(route_path, fs_label) in cases.iter() {
+    for &(route_path, expected_labels) in cases.iter() {
         let _: bool = state.get_route().set_if_changed(route_path.to_string());
         let _: FrameStats = step_water_frames(&mut app, 24);
         let windowed_buttons: Vec<String> = visible_content_button_labels(&app);
+        let expected_buttons: Vec<String> = expected_labels
+            .iter()
+            .map(|label: &&str| label.to_string())
+            .collect();
         assert_eq!(
-            windowed_buttons,
-            vec![fs_label.to_string()],
-            "route {route_path} must show ONLY one fullscreen button in windowed mode, got {windowed_buttons:?}"
+            windowed_buttons, expected_buttons,
+            "route {route_path} must show one fullscreen button and inline quick actions in windowed mode, got {windowed_buttons:?}"
         );
         let audit_win: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
         let win_errors: Vec<String> = audit_win
@@ -577,7 +608,7 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
             win_errors.is_empty(),
             "route {route_path} windowed audit errors: {win_errors:?}"
         );
-        let fs_enter_pt: Point = find_a11y_center(&app, fs_label);
+        let fs_enter_pt: Point = find_a11y_center(&app, FULLSCREEN_BTN_ENTER_LABEL);
         let _: FrameStats = click_at(&mut app, fs_enter_pt);
         let _: FrameStats = step_water_frames(&mut app, 4);
         assert!(

@@ -1106,19 +1106,19 @@ fn all_26_pages_and_mixed_cjk_english_symbols_hidpi_2x_painted_text_zero_overlap
         let stream_sig: Signal<String> = Signal::new(mixed_md.to_string());
         let _: NodeId = w_app.mount(move || {
             let root_style: Style = style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
                 Space::Padding(Edges::all(16.0))
-                Space::Gap(12.0)
+                Space::Gap(Length::Number(12.0))
                 Paint::Background(tokens.get_palette().get_background())
             };
             let row_style: Style = style! {
-                Flex::Direction(Row)
-                Flex::Wrap(Wrap)
-                Size::Width(Length::Percent(100.0))
-                Space::Gap(8.0)
-                Flex::AlignItems(Center)
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(8.0))
+                Flex::AlignItems(AlignItems::Center)
             };
             view! {
                 column {

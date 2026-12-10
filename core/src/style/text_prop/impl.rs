@@ -63,7 +63,7 @@ impl TextStyle {
         }
     }
 
-    /// Returns whether this node locally enables text selection (`get_text_select() != TextSelectMode::None`).
+    /// Returns whether this node locally enables text selection (`text_select_mode()` is a selectable mode).
     ///
     /// # Arguments
     ///
@@ -75,7 +75,7 @@ impl TextStyle {
     #[must_use]
     #[inline(always)]
     pub const fn get_selectable(&self) -> bool {
-        !matches!(self.get_text_select(), TextSelectMode::None)
+        !matches!(self.text_select_mode(), None | Some(TextSelectMode::None))
     }
 
     /// Sets an explicit boolean selectability flag mapped onto `TextSelectMode`.

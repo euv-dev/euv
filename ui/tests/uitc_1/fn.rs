@@ -119,7 +119,7 @@ fn slider_end_caps_live_tokens_and_monochrome_thumb_ring_are_crisp() {
         };
         slider_c.set(node_id);
         let column_tertiary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
         };
         view! {
@@ -263,7 +263,7 @@ fn select_equal_inset_concentric_radius_1to1_width_and_animated_close() {
         .mount();
         sel_c.set(node);
         let column_secondary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
         };
         view! {
@@ -485,7 +485,7 @@ fn live_theme_switch_and_interactions_never_emit_stale_colors_across_slice() {
         let tags: NodeId = EuvTagInput::new(tags_sig, init_tok).mount();
         let area: NodeId = EuvTextarea::new(textarea_sig, "Notes".to_string(), init_tok)
             .style(style! {
-                Size::Height(Length::Number(64.0))
+                Height::Size(Length::Number(64.0))
             })
             .mount();
         let rating: NodeId = EuvRating::new(rating_sig, 5, init_tok).mount();
@@ -508,9 +508,9 @@ fn live_theme_switch_and_interactions_never_emit_stale_colors_across_slice() {
         header_c.set(header);
         stat_c.set(stat);
         let column_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_SM)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let root: NodeId = view! {
             column {

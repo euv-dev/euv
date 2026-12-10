@@ -338,81 +338,81 @@ impl EuvMermaid {
                 paint_modal_copy_icon,
             );
             let column_secondary_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Percent(100.0))
-                Flex::Grow(1.0)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Flex::Grow(FlexFactor::One)
                 Space::Padding(Edges::all(0.0))
                 Space::Margin(Edges::all(0.0))
                 Paint::Background(live_eva.get_background())
                 Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))
-                Paint::Radius(0.0)
-                Layout::Overflow(Hidden)
-                Interact::StopEvent(true)
+                Paint::Radius(Length::Number(0.0))
+                Layout::Overflow(Overflow::Hidden)
+                Interact::StopEvent(Toggle::On)
             };
             let row_sixth_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Flex::Shrink(0.0)
+                Width::Size(Length::Percent(100.0))
+                Flex::Shrink(FlexFactor::None)
                 Space::Padding(init_fs.get_header_padding())
-                Flex::JustifyContent(SpaceBetween)
-                Flex::AlignItems(Center)
-                Space::Gap(SPACE_SM)
-                Layout::Overflow(Hidden)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_SM))
+                Layout::Overflow(Overflow::Hidden)
                 Paint::Background(modal_header_surface.get_bg())
             };
             let row_seventh_style: Style = style! {
-                Flex::Grow(1.0)
-                Flex::Shrink(1.0)
-                Size::MinWidth(Length::Number(0.0))
-                Flex::AlignItems(Center)
-                Space::Gap(SPACE_SM)
-                Layout::Overflow(Hidden)
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_SM))
+                Layout::Overflow(Overflow::Hidden)
             };
             let row_eighth_style: Style = toolbar_action_badge_style(live_tok);
             let text_tertiary_style: Style = style! {
-                Text::Size(10.5)
-                Text::Weight(Bold)
+                Text::Size(Length::Number(10.5))
+                Text::Weight(FontWeight::Bold)
                 Text::Color(modal_action_surface.get_fg())
-                Text::Overflow(Clip)
+                Text::Overflow(TextOverflow::Clip)
             };
             let text_quaternary_style: Style = style! {
-                Flex::Shrink(1.0)
-                Size::MinWidth(Length::Number(0.0))
-                Layout::Overflow(Hidden)
-                Text::Overflow(Ellipsis)
-                Text::Size(13.0)
-                Text::Weight(SemiBold)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
+                Text::Size(Length::Number(13.0))
+                Text::Weight(FontWeight::SemiBold)
                 Text::Color(modal_header_surface.get_fg())
             };
             let row_ninth_style: Style = style! {
-                Flex::Shrink(0.0)
-                Flex::AlignItems(Center)
-                Space::Gap(SPACE_XS)
+                Flex::Shrink(FlexFactor::None)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
             };
             let view_secondary_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(1.0))
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(1.0))
                 Paint::Background(live_p.get_border())
             };
             let scroll_secondary_style: Style = style! {
                 modal_scroll_st
-                Flex::Grow(1.0)
-                Flex::Shrink(1.0)
-                Size::MinHeight(Length::Number(0.0))
-                Size::Width(Length::Percent(100.0))
-                Flex::AlignItems(Start)
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Height::Min(Length::Number(0.0))
+                Width::Size(Length::Percent(100.0))
+                Flex::AlignItems(AlignItems::Start)
                 Space::Padding(Edges::new(
                     SPACE_MD,
                     SPACE_MD + init_body.get_right(),
                     SPACE_MD + init_body.get_bottom(),
                     SPACE_MD + init_body.get_left()
                 ))
-                Interact::StopScroll(true)
+                Interact::StopScroll(Toggle::On)
             };
             let canvas_quaternary_style: Style = style! {
-                Size::Width(Length::Number(modal_base_w))
-                Size::Height(Length::Number(modal_base_h))
-                Flex::Shrink(0.0)
-                Interact::Cursor(Grab)
+                Width::Size(Length::Number(modal_base_w))
+                Height::Size(Length::Number(modal_base_h))
+                Flex::Shrink(FlexFactor::None)
+                Interact::Cursor(CursorIcon::Grab)
             };
             let modal_panel: NodeId = view! {
                 column {
@@ -561,86 +561,86 @@ impl EuvMermaid {
                 .set_max_height(Length::Number(max_h));
         }
         let column_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Paint::Background(eva.get_background())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(geometry.get_radius_lg())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(geometry.get_radius_lg()))
+            Layout::Overflow(Overflow::Hidden)
         };
         let row_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
-            Layout::Overflow(Hidden)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+            Layout::Overflow(Overflow::Hidden)
             Paint::Background(header_surface.get_bg())
         };
         let row_secondary_style: Style = style! {
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
-            Layout::Overflow(Hidden)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+            Layout::Overflow(Overflow::Hidden)
         };
         let row_tertiary_style: Style = toolbar_action_badge_style(tokens);
         let text_style: Style = style! {
-            Text::Size(10.5)
-            Text::Weight(Bold)
+            Text::Size(Length::Number(10.5))
+            Text::Weight(FontWeight::Bold)
             Text::Color(action_surface.get_fg())
-            Text::Overflow(Clip)
+            Text::Overflow(TextOverflow::Clip)
         };
         let text_secondary_style: Style = style! {
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Layout::Overflow(Hidden)
-            Text::Overflow(Ellipsis)
-            Text::Size(12.0)
-            Text::Weight(SemiBold)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(header_surface.get_fg())
         };
         let row_quaternary_style: Style = style! {
-            Flex::Shrink(0.0)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_XS)
+            Flex::Shrink(FlexFactor::None)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let view_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(1.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(1.0))
             Paint::Background(palette.get_border())
         };
         let scroll_style: Style = style! {
             inline_scroll_st
-            Size::Width(Length::Percent(100.0))
-            Flex::AlignItems(Start)
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Start)
         };
         let canvas_secondary_style: Style = style! {
-            Size::Width(Length::Number(nat_sz.get_width()))
-            Size::Height(Length::Number(nat_sz.get_height()))
-            Flex::Shrink(0.0)
-            Interact::Cursor(Grab)
+            Width::Size(Length::Number(nat_sz.get_width()))
+            Height::Size(Length::Number(nat_sz.get_height()))
+            Flex::Shrink(FlexFactor::None)
+            Interact::Cursor(CursorIcon::Grab)
         };
         let portal_style: Style = style! {
-            Flex::Direction(Column)
-            Layout::Display(None)
-            Layout::Position(Fixed)
+            Flex::Direction(FlexDirection::Column)
+            Layout::Display(Display::None)
+            Layout::Position(Position::Fixed)
             Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(0.0))
             Space::Margin(Edges::all(0.0))
-            Flex::JustifyContent(Start)
-            Flex::AlignItems(Stretch)
+            Flex::JustifyContent(JustifyContent::Start)
+            Flex::AlignItems(AlignItems::Stretch)
             Paint::Background(eva.get_background())
             Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))
-            Paint::Radius(0.0)
-            Layout::Overflow(Hidden)
-            Interact::PointerEvents(None)
-            Interact::StopScroll(true)
-            Interact::StopEvent(true)
-            Layout::ZIndex(Z_INDEX_FULLSCREEN)
+            Paint::Radius(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
+            Interact::PointerEvents(PointerEvents::None)
+            Interact::StopScroll(Toggle::On)
+            Interact::StopEvent(Toggle::On)
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
         };
         let inline_fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
             .a11y_label(MERMAID_BUTTON_FULLSCREEN)

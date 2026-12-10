@@ -236,9 +236,9 @@ pub struct HmrHub {
     /// Monotonically incremented rebuild revision counter.
     pub(crate) revision: AtomicU64,
     /// Latest broadcast `HmrEvent`.
-    pub(crate) last_event: Mutex<Option<HmrEvent>>,
+    pub(crate) last_event: RwLock<Option<HmrEvent>>,
     /// Latest signed Dynamic WASM OTA manifest and binary bytes.
-    pub(crate) ota_state: Mutex<OtaBundleState>,
+    pub(crate) ota_state: RwLock<OtaBundleState>,
     /// Flag indicating whether background HTTP and watcher loops should keep running.
     pub(crate) running: AtomicBool,
 }

@@ -55,7 +55,7 @@ fn parse_verify_http_url(base_url: &str) -> io::Result<(String, String)> {
     parse_http_url_authority(base_url, VERIFY_ERR_INVALID_URL)
 }
 
-/// Queries a live `DevAutomationBridge` at `live_url` via `GET /euv/verify-protocol?suite=...`.
+/// Queries a live `DevAutomationBridge` at `live_url` with viewport and fail-fast disabled.
 ///
 /// # Arguments
 ///
@@ -69,8 +69,42 @@ pub fn fetch_live_verify_report(
     live_url: &str,
     suite: VerifySuiteFilter,
 ) -> io::Result<VerifyProtocolReportV1> {
+    fetch_live_verify_report_with_flags(live_url, suite, false, false)
+}
+
+/// Queries a live `DevAutomationBridge` with explicit viewport and fail-fast flags.
+///
+/// # Arguments
+///
+/// - `&str` - Base HTTP URL of the live bridge.
+/// - `VerifySuiteFilter` - Suite filter forwarded in the query string.
+/// - `bool` - Whether the bridge should sweep all canonical responsive viewports.
+/// - `bool` - Whether the bridge should stop after the first failed suite.
+///
+/// # Returns
+///
+/// - `io::Result<VerifyProtocolReportV1>` - Parsed live protocol report or transport/parse error.
+pub fn fetch_live_verify_report_with_flags(
+    live_url: &str,
+    suite: VerifySuiteFilter,
+    viewports: bool,
+    fail_fast: bool,
+) -> io::Result<VerifyProtocolReportV1> {
     let (host_port, prefix): (String, String) = parse_verify_http_url(live_url)?;
-    let path: String = format!("{prefix}{VERIFY_HTTP_PATH}?suite={}", suite.as_str());
+    let viewports_value: &str = if viewports {
+        VERIFY_HTTP_QUERY_TRUE
+    } else {
+        VERIFY_HTTP_QUERY_FALSE
+    };
+    let fail_fast_value: &str = if fail_fast {
+        VERIFY_HTTP_QUERY_TRUE
+    } else {
+        VERIFY_HTTP_QUERY_FALSE
+    };
+    let path: String = format!(
+        "{prefix}{VERIFY_HTTP_PATH}?{VERIFY_HTTP_QUERY_SUITE}={}&{VERIFY_HTTP_QUERY_VIEWPORTS}={viewports_value}&{VERIFY_HTTP_QUERY_FAIL_FAST}={fail_fast_value}",
+        suite.as_str()
+    );
     let mut stream: TcpStream = TcpStream::connect(&host_port)?;
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -192,11 +226,12 @@ pub fn format_verify_report_table(report: &VerifyProtocolReportV1) -> String {
         report.get_elapsed_ms(),
     );
     out.push_str(&format!(
-        "  {:<22} {:<6} {:>6}ms  anomalies={} themes={} min_wcag={} blur_err={}\n",
+        "  {:<22} {:<6} {:>6}ms  anomalies={} warnings={} themes={} min_wcag={} blur_err={}\n",
         VERIFY_ROW_UI,
         suite_status_tag(ui.get_status()),
         ui.get_elapsed_ms(),
         fmt_measured_u64(ui.get_anomaly_error_count()),
+        fmt_measured_u64(ui.get_anomaly_warning_count()),
         fmt_measured_u64(ui.get_theme_pairs_checked()),
         fmt_measured_f64(ui.get_min_wcag_contrast_ratio()),
         fmt_measured_u64(ui.get_blur_zorder_violation_count()),
@@ -237,6 +272,28 @@ pub fn format_verify_report_table(report: &VerifyProtocolReportV1) -> String {
         fmt_measured_f64(vis.get_reference_ssim()),
         fmt_measured_f64(vis.get_reference_psnr_db()),
     ));
+    let skipped_suites: usize = [
+        ui.get_status(),
+        inter.get_status(),
+        perf.get_status(),
+        vis.get_status(),
+    ]
+    .iter()
+    .filter(|status: &&VerifySuiteStatus| matches!(status, VerifySuiteStatus::Skipped))
+    .count();
+    let diagnostics: String = format!(
+        "  diagnostics: suites=4 failures={} errors={} warnings={} skipped={} commit={} mode={}\n",
+        report.get_failures().len(),
+        fmt_measured_u64(ui.get_anomaly_error_count()),
+        fmt_measured_u64(ui.get_anomaly_warning_count()),
+        skipped_suites,
+        report.get_commit_sha(),
+        match report.get_execution_mode() {
+            VerifyExecutionMode::HeadlessCpu => VERIFY_MODE_HEADLESS_CPU,
+            VerifyExecutionMode::LiveBridge => VERIFY_MODE_LIVE_BRIDGE,
+        },
+    );
+    out.push_str(&diagnostics);
     if !report.get_failures().is_empty() {
         out.push_str("  failures:\n");
         for failure in report.get_failures().iter() {
@@ -439,7 +496,9 @@ pub fn execute_verify_command(options: &VerifyCliOptions) -> io::Result<String> 
         None => None,
     };
     let mut report: VerifyProtocolReportV1 = match live_url.as_deref() {
-        Some(url_str) => fetch_live_verify_report(url_str, *suite)?,
+        Some(url_str) => {
+            fetch_live_verify_report_with_flags(url_str, *suite, *viewports, *fail_fast)?
+        }
         None => {
             let mut run_cfg: VerifyRunConfig = VerifyRunConfig::default();
             let _: &mut VerifyRunConfig = run_cfg

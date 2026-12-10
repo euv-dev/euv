@@ -786,11 +786,11 @@ impl LinuxWindowRecord {
     ///
     /// # Returns
     ///
-    /// - `Arc<Mutex<WaylandShmSwapchain>>` - Shared Wayland shm swapchain handle.
-    pub(crate) fn wayland_shm_handle(&mut self) -> Arc<Mutex<WaylandShmSwapchain>> {
+    /// - `Arc<RwLock<WaylandShmSwapchain>>` - Shared Wayland shm swapchain handle.
+    pub(crate) fn wayland_shm_handle(&mut self) -> Arc<RwLock<WaylandShmSwapchain>> {
         let Self { wayland_shm, .. } = self;
         Arc::clone(wayland_shm.get_or_insert_with(|| {
-            Arc::new(Mutex::new(WaylandShmSwapchain::with_ring_slots(
+            Arc::new(RwLock::new(WaylandShmSwapchain::with_ring_slots(
                 WL_SHM_FORMAT_XRGB8888,
                 3,
             )))
@@ -896,8 +896,8 @@ impl LinuxPlatform {
     /// - `usize` - Released double-buffer slot index (`0` or `1`).
     pub fn on_wayland_buffer_release(&mut self, id: WindowId, slot: usize) {
         if let Some(rec) = self.get_mut_windows().get_mut(&id) {
-            let shm_arc: Arc<Mutex<WaylandShmSwapchain>> = rec.wayland_shm_handle();
-            if let Ok(mut guard) = shm_arc.lock() {
+            let shm_arc: Arc<RwLock<WaylandShmSwapchain>> = rec.wayland_shm_handle();
+            if let Ok(mut guard) = shm_arc.try_write() {
                 guard.release_slot(slot);
             }
         }
@@ -1021,7 +1021,7 @@ impl LinuxPlatform {
             usize,
             u64,
             bool,
-            Option<Arc<Mutex<LinuxEglGlesSurface>>>,
+            Option<Arc<RwLock<LinuxEglGlesSurface>>>,
         ) = {
             let rec: &LinuxWindowRecord = self
                 .get_windows()
@@ -1036,7 +1036,7 @@ impl LinuxPlatform {
                 egl_gles.clone(),
             )
         };
-        let egl_arc: Arc<Mutex<LinuxEglGlesSurface>> = match existing_egl {
+        let egl_arc: Arc<RwLock<LinuxEglGlesSurface>> = match existing_egl {
             Some(surf) => surf,
             None => {
                 let created: LinuxEglGlesSurface = linux_egl_create_surface(
@@ -1049,7 +1049,7 @@ impl LinuxPlatform {
                 .ok_or_else(|| {
                     PlatformError::SurfaceError(ERR_LINUX_EGL_UNAVAILABLE.to_string())
                 })?;
-                let wrapped: Arc<Mutex<LinuxEglGlesSurface>> = Arc::new(Mutex::new(created));
+                let wrapped: Arc<RwLock<LinuxEglGlesSurface>> = Arc::new(RwLock::new(created));
                 if let Some(rec) = self.get_mut_windows().get_mut(&id) {
                     let LinuxWindowRecord { egl_gles, .. } = rec;
                     *egl_gles = Some(wrapped.clone());
@@ -1059,9 +1059,10 @@ impl LinuxPlatform {
         };
         let wl_surface: usize = if is_wayland { window as usize } else { 0 };
         {
-            let mut guard: MutexGuard<'_, LinuxEglGlesSurface> = egl_arc
-                .lock()
-                .map_err(|_| PlatformError::SurfaceError(ERR_LINUX_EGL_UNAVAILABLE.to_string()))?;
+            let mut guard: RwLockWriteGuard<'_, LinuxEglGlesSurface> = safe_rwlock_write(&egl_arc)
+                .ok_or_else(|| {
+                    PlatformError::SurfaceError(ERR_SURFACE_LOCK_CONTENDED.to_string())
+                })?;
             linux_egl_present_batch(&mut guard, wl_surface, batch)?;
         }
         if should_map {
@@ -1157,7 +1158,7 @@ impl LinuxPlatform {
             usize,
             u64,
             bool,
-            Option<Arc<Mutex<LinuxEglGlesSurface>>>,
+            Option<Arc<RwLock<LinuxEglGlesSurface>>>,
         ) = {
             let rec: &LinuxWindowRecord = self
                 .get_windows()
@@ -1172,7 +1173,7 @@ impl LinuxPlatform {
                 egl_gles.clone(),
             )
         };
-        let egl_arc: Arc<Mutex<LinuxEglGlesSurface>> = match existing_egl {
+        let egl_arc: Arc<RwLock<LinuxEglGlesSurface>> = match existing_egl {
             Some(surf) => surf,
             None => {
                 let created: LinuxEglGlesSurface = linux_egl_create_surface(
@@ -1185,7 +1186,7 @@ impl LinuxPlatform {
                 .ok_or_else(|| {
                     PlatformError::SurfaceError(ERR_LINUX_EGL_UNAVAILABLE.to_string())
                 })?;
-                let wrapped: Arc<Mutex<LinuxEglGlesSurface>> = Arc::new(Mutex::new(created));
+                let wrapped: Arc<RwLock<LinuxEglGlesSurface>> = Arc::new(RwLock::new(created));
                 if let Some(rec) = self.get_mut_windows().get_mut(&id) {
                     let LinuxWindowRecord { egl_gles, .. } = rec;
                     *egl_gles = Some(wrapped.clone());
@@ -1195,9 +1196,10 @@ impl LinuxPlatform {
         };
         let wl_surface: usize = if is_wayland { window as usize } else { 0 };
         let (draw_calls, uploaded_instances): (usize, usize) = {
-            let mut guard: MutexGuard<'_, LinuxEglGlesSurface> = egl_arc
-                .lock()
-                .map_err(|_| PlatformError::SurfaceError(ERR_LINUX_EGL_UNAVAILABLE.to_string()))?;
+            let mut guard: RwLockWriteGuard<'_, LinuxEglGlesSurface> = safe_rwlock_write(&egl_arc)
+                .ok_or_else(|| {
+                    PlatformError::SurfaceError(ERR_SURFACE_LOCK_CONTENDED.to_string())
+                })?;
             linux_egl_present_submission(&mut guard, wl_surface, submission)?
         };
         if should_map {
@@ -1491,7 +1493,7 @@ impl PlatformBackend for LinuxPlatform {
                     failed_frames: 0,
                 },
                 wayland_shm: if native.get_is_wayland() {
-                    Some(Arc::new(Mutex::new(WaylandShmSwapchain::with_ring_slots(
+                    Some(Arc::new(RwLock::new(WaylandShmSwapchain::with_ring_slots(
                         WL_SHM_FORMAT_XRGB8888,
                         3,
                     ))))
@@ -1819,7 +1821,7 @@ impl PlatformBackend for LinuxPlatform {
         for rec in self.get_mut_windows().values_mut() {
             let LinuxWindowRecord { egl_gles, .. } = rec;
             if let Some(surf_arc) = egl_gles.as_ref()
-                && let Ok(surf) = surf_arc.lock()
+                && let Ok(surf) = surf_arc.try_write()
             {
                 linux_egl_set_swap_interval(&surf, interval);
             }

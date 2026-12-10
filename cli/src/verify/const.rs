@@ -3,6 +3,11 @@ pub const DEFAULT_VERIFY_BASELINE_PATH: &str = "performance/observability/baseli
 
 pub(crate) const VERIFY_HTTP_PATH: &str = "/euv/verify-protocol";
 pub(crate) const VERIFY_HTTP_HDR_SEP: &[u8] = b"\r\n\r\n";
+pub(crate) const VERIFY_HTTP_QUERY_SUITE: &str = "suite";
+pub(crate) const VERIFY_HTTP_QUERY_VIEWPORTS: &str = "viewports";
+pub(crate) const VERIFY_HTTP_QUERY_FAIL_FAST: &str = "fail_fast";
+pub(crate) const VERIFY_HTTP_QUERY_TRUE: &str = "true";
+pub(crate) const VERIFY_HTTP_QUERY_FALSE: &str = "false";
 pub(crate) const VERIFY_GIT_PROGRAM: &str = "git";
 pub(crate) const VERIFY_GIT_ARG_REV: &str = "rev-parse";
 pub(crate) const VERIFY_GIT_ARG_HEAD: &str = "HEAD";
@@ -22,6 +27,8 @@ pub(crate) const VERIFY_ERR_INVALID_REPORT: &str =
     "Verify protocol report failed strict validation";
 pub(crate) const VERIFY_ERR_INVALID_BASELINE: &str = "Failed to parse verify baseline JSON";
 pub(crate) const VERIFY_UNOBS_LABEL: &str = "unobservable";
+pub(crate) const VERIFY_MODE_HEADLESS_CPU: &str = "headless_cpu";
+pub(crate) const VERIFY_MODE_LIVE_BRIDGE: &str = "live_bridge";
 pub(crate) const VERIFY_ROW_UI: &str = "ui_consistency";
 pub(crate) const VERIFY_ROW_INTERACTION: &str = "interaction_logic";
 pub(crate) const VERIFY_ROW_PERF: &str = "perf_non_regression";

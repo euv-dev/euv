@@ -164,8 +164,8 @@ impl EuvIcon {
                 draw_euv_icon(icon_name, bounds, display_list, resolved_color);
             };
             let canvas_st: Style = style! {
-                Size::Width(Length::Number(sz))
-                Size::Height(Length::Number(sz))
+                Width::Size(Length::Number(sz))
+                Height::Size(Length::Number(sz))
             }
             .with_overrides(user_style);
             return view! {
@@ -336,30 +336,30 @@ impl EuvEmpty {
             title, description, ..
         } = self;
         let column_fifth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::AlignItems(Center)
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Center)
             Space::Padding(Edges::all(SPACE_2XL))
-            Space::Gap(SPACE_SM)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
-            Paint::Radius(geometry.get_radius_lg())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(geometry.get_radius_lg()))
+            Layout::Overflow(Overflow::Hidden)
         };
         let text_seventh_style: Style = style! {
-            Text::Size(20.0)
+            Text::Size(Length::Number(20.0))
             Text::Color(theme_palette.get_muted_foreground())
         };
         let text_eighth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(15.0)
-            Text::Weight(SemiBold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(15.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(theme_palette.get_foreground())
-            Text::Align(Center)
+            Text::Align(TextAlign::Center)
         };
         let text_ninth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(13.0)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(13.0))
             Text::Color(theme_palette.get_muted_foreground())
-            Text::Align(Center)
+            Text::Align(TextAlign::Center)
         };
         view! {
             column {
@@ -397,11 +397,11 @@ impl EuvSkeleton {
         let theme_palette: ThemePalette = live_tok.get_palette();
         let geometry: ThemeGeometry = live_tok.get_geometry();
         let box_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::MaxWidth(Length::Percent(100.0))
-            Size::Height(Length::Number(16.0))
+            Width::Size(Length::Percent(100.0))
+            Width::Max(Length::Percent(100.0))
+            Height::Size(Length::Number(16.0))
             Paint::Background(theme_palette.get_secondary())
-            Paint::Radius(geometry.get_radius_sm())
+            Paint::Radius(Length::Number(geometry.get_radius_sm()))
         }
         .with_overrides(self.get_style());
         view! {
@@ -445,9 +445,9 @@ impl EuvSpinner {
             }
         };
         let canvas_style: Style = style! {
-            Size::Width(Length::Number(sz))
-            Size::Height(Length::Number(sz))
-            Paint::Radius(RADIUS_PILL)
+            Width::Size(Length::Number(sz))
+            Height::Size(Length::Number(sz))
+            Paint::Radius(Length::Number(RADIUS_PILL))
         };
         view! {
             canvas {
@@ -473,43 +473,43 @@ impl EuvTimeline {
         let theme_palette: ThemePalette = live_tokens_untracked(self.get_tokens()).get_palette();
         let Self { items, .. } = self;
         let column_tertiary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let timeline_row_style: Style = style! {
-            Flex::Direction(Row)
-            Size::Width(Length::Percent(100.0))
-            Flex::AlignItems(Start)
-            Space::Gap(SPACE_MD)
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Start)
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let view_secondary_style: Style = style! {
-            Size::Width(Length::Number(10.0))
-            Size::Height(Length::Number(10.0))
+            Width::Size(Length::Number(10.0))
+            Height::Size(Length::Number(10.0))
             Space::Margin(Edges::new(5.0, 0.0, 0.0, 0.0))
-            Flex::Shrink(0.0)
+            Flex::Shrink(FlexFactor::None)
             Paint::Background(theme_palette.get_primary())
-            Paint::Radius(RADIUS_PILL)
+            Paint::Radius(Length::Number(RADIUS_PILL))
         };
         let column_quaternary_style: Style = style! {
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Space::Gap(2.0)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Space::Gap(Length::Number(2.0))
         };
         let text_quaternary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(14.0)
-            Text::Weight(SemiBold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(14.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(theme_palette.get_foreground())
         };
         let text_fifth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(11.0)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(11.0))
             Text::Color(theme_palette.get_muted_foreground())
         };
         let text_sixth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(13.0)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(13.0))
             Text::Color(theme_palette.get_muted_foreground())
         };
         view! {
@@ -560,25 +560,25 @@ impl EuvList {
         let geometry: ThemeGeometry = tokens.get_geometry();
         let Self { items, .. } = self;
         let column_secondary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Paint::Background(theme_palette.get_card())
             Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
-            Paint::Radius(geometry.get_radius_md())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
+            Layout::Overflow(Overflow::Hidden)
         };
         let view_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(geometry.get_border_width().max(1.0)))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(geometry.get_border_width().max(1.0)))
             Paint::Background(theme_palette.get_border())
         };
         let row_secondary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            Layout::Overflow(Hidden)
+            Layout::Overflow(Overflow::Hidden)
         };
         let text_tertiary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(13.0)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(13.0))
             Text::Color(theme_palette.get_foreground())
         };
         view! {
@@ -706,15 +706,15 @@ impl EuvTree {
                 FontWeight::Normal
             };
             let label_style: Style = style! {
-                Flex::Grow(1.0)
-                Flex::Shrink(1.0)
-                Size::MinWidth(Length::Number(0.0))
-                Flex::AlignSelf(Center)
-                Text::Size(13.0)
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Flex::AlignSelf(AlignSelf::Center)
+                Text::Size(Length::Number(13.0))
                 Text::Weight(label_weight)
                 Text::Color(init_fg)
-                Layout::Overflow(Hidden)
-                Text::Overflow(Ellipsis)
+                Layout::Overflow(Overflow::Hidden)
+                Text::Overflow(TextOverflow::Ellipsis)
             };
             let label_node: NodeId = view! {
                 text {
@@ -728,25 +728,25 @@ impl EuvTree {
                 SPACE_SM + indent + TREE_CHEVRON_SLOT_WIDTH
             };
             let row_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(TREE_ROW_HEIGHT))
-                Flex::Direction(Row)
-                Flex::AlignItems(Center)
-                Space::Gap(SPACE_XS)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(TREE_ROW_HEIGHT))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
                 Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, left_pad))
-                Paint::Radius(row_radius)
+                Paint::Radius(Length::Number(row_radius))
                 Paint::Background(init_bg)
-                Layout::Overflow(Hidden)
-                Interact::Cursor(Pointer)
+                Layout::Overflow(Overflow::Hidden)
+                Interact::Cursor(CursorIcon::Pointer)
             };
             let mut chevron_node_opt: Option<NodeId> = None;
             let row: NodeId = if has_children {
                 let lbl_for_paint: String = label_str.clone();
                 let chevron_style: Style = style! {
-                    Size::Width(Length::Number(TREE_CHEVRON_SIZE))
-                    Size::Height(Length::Number(TREE_CHEVRON_SIZE))
-                    Flex::Shrink(0.0)
-                    Flex::AlignSelf(Center)
+                    Width::Size(Length::Number(TREE_CHEVRON_SIZE))
+                    Height::Size(Length::Number(TREE_CHEVRON_SIZE))
+                    Flex::Shrink(FlexFactor::None)
+                    Flex::AlignSelf(AlignSelf::Center)
                 };
                 let paint_chevron = move |bounds: Rect, display_list: &mut DisplayList| {
                     let live_palette: ThemePalette =
@@ -819,9 +819,9 @@ impl EuvTree {
                 );
                 let guide_margin_left: f32 = SPACE_SM + indent + TREE_CHEVRON_SIZE * 0.5;
                 let guide_st: Style = style! {
-                    Size::Width(Length::Number(1.0))
-                    Flex::AlignSelf(Stretch)
-                    Flex::Shrink(0.0)
+                    Width::Size(Length::Number(1.0))
+                    Flex::AlignSelf(AlignSelf::Stretch)
+                    Flex::Shrink(FlexFactor::None)
                     Space::Margin(Edges::new(0.0, 0.0, 0.0, guide_margin_left))
                     Paint::Background(guide_color)
                 };
@@ -904,13 +904,13 @@ impl EuvTree {
             &mut bound_rows,
         );
         let column_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_XS))
-            Space::Gap(CONTROL_INSET)
+            Space::Gap(Length::Number(CONTROL_INSET))
             Paint::Background(theme_palette.get_card())
             Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
-            Paint::Radius(geometry.get_radius_md())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
+            Layout::Overflow(Overflow::Hidden)
         };
         let root: NodeId = view! {
             column {

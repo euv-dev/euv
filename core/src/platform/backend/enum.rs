@@ -94,14 +94,14 @@ pub enum NativeLiveResizeAction {
 #[derive(Clone, CustomDebug)]
 pub(crate) enum PlatformStorageBackend {
     /// Isolated thread-safe in-memory key-value map for headless, test, and host-mirrored runtimes.
-    InMemory(#[debug(skip)] Arc<Mutex<HashMap<String, String>>>),
+    InMemory(#[debug(skip)] Arc<RwLock<HashMap<String, String>>>),
     /// Atomic temp-file-and-rename JSON preference store on native desktop and CLI filesystems.
     #[cfg(not(target_arch = "wasm32"))]
     DiskJson(Option<PathBuf>),
     /// Browser `window.localStorage` with automatic in-memory fallback when restricted.
     #[cfg(target_arch = "wasm32")]
-    WebLocalStorage(#[debug(skip)] Arc<Mutex<HashMap<String, String>>>),
+    WebLocalStorage(#[debug(skip)] Arc<RwLock<HashMap<String, String>>>),
     /// Apple `NSUserDefaults.standardUserDefaults` with in-memory fallback on iOS.
     #[cfg(target_os = "ios")]
-    AppleUserDefaults(#[debug(skip)] Arc<Mutex<HashMap<String, String>>>),
+    AppleUserDefaults(#[debug(skip)] Arc<RwLock<HashMap<String, String>>>),
 }

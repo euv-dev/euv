@@ -67,7 +67,7 @@ pub(crate) struct ActiveStreamEntry {
     pub(crate) is_srgb: bool,
 }
 
-/// Mutex-protected 4-lane priority queues and O(1) active coalescing registry.
+/// RwLock-protected 4-lane priority queues and O(1) active coalescing registry.
 #[derive(Debug, Default)]
 pub(crate) struct PriorityQueueInner {
     /// Four FIFO work-stealing lanes ordered `0=Critical .. 3=BackgroundLow`.
@@ -80,8 +80,8 @@ pub(crate) struct PriorityQueueInner {
 #[derive(Debug)]
 pub struct PriorityStreamQueue {
     /// Synchronized 4-lane deques and coalescing map.
-    pub(crate) inner: Mutex<PriorityQueueInner>,
-    /// Lock-free 4-bit occupancy bitmask avoiding mutex acquisition on empty queues.
+    pub(crate) inner: RwLock<PriorityQueueInner>,
+    /// Lock-free 4-bit occupancy bitmask avoiding lock acquisition on empty queues.
     pub(crate) non_empty_mask: AtomicU8,
     /// Approximate count of queued lane entries for fast telemetry.
     pub(crate) queued_count: AtomicUsize,
@@ -89,7 +89,7 @@ pub struct PriorityStreamQueue {
     pub(crate) next_generation: AtomicU64,
     /// Atomic shutdown signal waking all parked background worker threads.
     pub(crate) shutdown: AtomicBool,
-    /// Native condition variable waking background workers when work arrives.
+    /// Monotonic wake generation polled by native workers without holding a lock while sleeping.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) wake_signal: Condvar,
+    pub(crate) wake_generation: AtomicU64,
 }

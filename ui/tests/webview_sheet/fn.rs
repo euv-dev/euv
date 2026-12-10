@@ -172,8 +172,8 @@ fn webview_sheet_repeated_open_close_cycles_across_180hz_app_state_and_route_vis
         router_mount
             .outlet(move |route_match: &EuvRouteMatch| {
                 let page_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Size::Height(Length::Percent(100.0))
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
                 };
                 if route_match.get_path() == "/docs" {
                     let sheet_node: NodeId = view! {

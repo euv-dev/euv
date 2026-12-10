@@ -18,11 +18,11 @@ let on_close = move |_: &Event| {
     let _: bool = drawer_open.set_if_changed(false);
 };
 let column_style: Style = style! {
-    Size::Width(Length::Percent(100.0))
-    Space::Gap(SPACE_MD)
+    Width::Size(Length::Percent(100.0))
+    Space::Gap(Length::Number(SPACE_MD))
 };
 let text_style: Style = style! {
-    Size::Width(Length::Percent(100.0))
+    Width::Size(Length::Percent(100.0))
 };
 let drawer_body: NodeId = view! {
     column {

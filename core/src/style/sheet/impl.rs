@@ -1440,6 +1440,277 @@ impl ResponsiveStyle {
     }
 }
 
+/// Scalar resolution helpers for `FlexFactor`.
+impl FlexFactor {
+    /// Resolves this typed flex factor into a finite non-negative `f32`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Typed flex grow/shrink factor.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Non-negative finite flex factor.
+    #[must_use]
+    #[inline(always)]
+    pub fn value(self) -> f32 {
+        match self {
+            Self::None => 0.0,
+            Self::One => 1.0,
+            Self::Number(raw) if raw.is_finite() => raw.max(0.0),
+            Self::Number(_) => 0.0,
+        }
+    }
+}
+
+/// Scalar resolution helpers for `Opacity`.
+impl Opacity {
+    /// Resolves this typed opacity into a finite alpha factor clamped to `[0.0, 1.0]`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Typed opacity specification.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Finite opacity in `[0.0, 1.0]`.
+    #[must_use]
+    #[inline(always)]
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Transparent => 0.0,
+            Self::Opaque => 1.0,
+            Self::Number(raw) => safe_clamp_f32(raw, 0.0, 1.0),
+            Self::Percent(pct) => safe_clamp_f32(pct * 0.01, 0.0, 1.0),
+        }
+    }
+}
+
+/// Scalar resolution helpers for `LineHeight`.
+impl LineHeight {
+    /// Resolves this typed line-height into a finite multiplier `>= 0.5`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Typed line-height specification.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Finite line-height multiplier.
+    #[must_use]
+    #[inline(always)]
+    pub fn multiplier(self) -> f32 {
+        match self {
+            Self::Normal => 1.4,
+            Self::Tight => 1.2,
+            Self::Relaxed => 1.6,
+            Self::Number(raw) if raw.is_finite() => raw.max(0.5),
+            Self::Number(_) => 1.4,
+        }
+    }
+}
+
+/// Scalar resolution helpers for `Ratio`.
+impl Ratio {
+    /// Resolves this typed aspect ratio into a positive finite `width / height` ratio if valid.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Typed aspect ratio specification.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Positive finite `width / height` ratio, or `None` for invalid inputs.
+    #[must_use]
+    #[inline(always)]
+    pub fn value(self) -> Option<f32> {
+        match self {
+            Self::Square => Some(1.0),
+            Self::Wide => Some(16.0 / 9.0),
+            Self::Classic => Some(4.0 / 3.0),
+            Self::Number(raw) if raw > 0.0 && raw.is_finite() => Some(raw),
+            Self::Fraction(width, height)
+                if width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite() =>
+            {
+                let ratio: f32 = width / height;
+                if ratio > 0.0 && ratio.is_finite() {
+                    Some(ratio)
+                } else {
+                    None
+                }
+            }
+            Self::Number(_) | Self::Fraction(_, _) => None,
+        }
+    }
+}
+
+/// Scalar resolution helpers for `ZIndex`.
+impl ZIndex {
+    /// Resolves this typed stacking layer into its integer `i32` level.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Typed z-index layer.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Integer stacking layer.
+    #[must_use]
+    #[inline(always)]
+    pub const fn level(self) -> i32 {
+        match self {
+            Self::Base => 0,
+            Self::Layer(value) => value,
+        }
+    }
+}
+
+/// Scalar resolution helpers for `GridTracks`.
+impl GridTracks {
+    /// Resolves this typed grid column track specification into a column count `>= 1`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Typed grid column tracks.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Column count clamped to at least `1`.
+    #[must_use]
+    #[inline(always)]
+    pub const fn count(self) -> u16 {
+        match self {
+            Self::Single => 1,
+            Self::Count(columns) => {
+                if columns < 1 {
+                    1
+                } else {
+                    columns
+                }
+            }
+        }
+    }
+}
+
+/// Conversion helpers for `Toggle`.
+impl Toggle {
+    /// Converts a boolean flag into `Toggle::On` or `Toggle::Off`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Source boolean flag.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Corresponding `Toggle` variant.
+    #[must_use]
+    #[inline(always)]
+    pub const fn from_bool(enabled: bool) -> Self {
+        if enabled { Self::On } else { Self::Off }
+    }
+
+    /// Returns `true` when `self` is `Toggle::On`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Toggle state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for `Toggle::On`, `false` for `Toggle::Off`.
+    #[must_use]
+    #[inline(always)]
+    pub const fn is_on(self) -> bool {
+        matches!(self, Self::On)
+    }
+}
+
+/// Infallible conversion from `bool` to `Toggle`.
+impl From<bool> for Toggle {
+    /// Converts `enabled` into `Toggle::On` or `Toggle::Off`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Source boolean flag.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Corresponding `Toggle` variant.
+    #[inline(always)]
+    fn from(enabled: bool) -> Self {
+        Self::from_bool(enabled)
+    }
+}
+
+/// `StyleApply` implementation for `Width` domain rules.
+impl StyleApply for Width {
+    /// Applies a `Width` dimension rule directly in place onto `style`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Width domain rule variant.
+    /// - `&mut Style` - Style accumulator mutated in place.
+    #[inline(always)]
+    fn apply_in_place(self, style: &mut Style) {
+        match self {
+            Self::Size(width) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_width(width);
+            }
+            Self::Min(min_width) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_min_width(min_width);
+            }
+            Self::Max(max_width) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_max_width(max_width);
+            }
+        }
+    }
+}
+
+/// `StyleApply` implementation for `Height` domain rules.
+impl StyleApply for Height {
+    /// Applies a `Height` dimension rule directly in place onto `style`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Height domain rule variant.
+    /// - `&mut Style` - Style accumulator mutated in place.
+    #[inline(always)]
+    fn apply_in_place(self, style: &mut Style) {
+        match self {
+            Self::Size(height) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_height(height);
+            }
+            Self::Min(min_height) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_min_height(min_height);
+            }
+            Self::Max(max_height) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_max_height(max_height);
+            }
+        }
+    }
+}
+
+/// `StyleApply` implementation for `Aspect` domain rules.
+impl StyleApply for Aspect {
+    /// Applies an `Aspect` ratio rule directly in place onto `style`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Aspect domain rule variant.
+    /// - `&mut Style` - Style accumulator mutated in place.
+    #[inline(always)]
+    fn apply_in_place(self, style: &mut Style) {
+        match self {
+            Self::Ratio(ratio) => {
+                if let Some(resolved) = ratio.value() {
+                    let _: &mut LayoutStyle =
+                        style.get_mut_layout().set_aspect_ratio(Some(resolved));
+                }
+            }
+        }
+    }
+}
+
 /// `StyleApply` implementation for `Flex` domain rules.
 impl StyleApply for Flex {
     /// Applies a `Flex` domain rule directly in place onto `style`.
@@ -1467,10 +1738,10 @@ impl StyleApply for Flex {
                 let _: &mut LayoutStyle = style.get_mut_layout().set_justify_content(justify);
             }
             Self::Grow(grow) => {
-                let _: &mut LayoutStyle = style.get_mut_layout().set_flex_grow(grow.max(0.0));
+                let _: &mut LayoutStyle = style.get_mut_layout().set_flex_grow(grow.value());
             }
             Self::Shrink(shrink) => {
-                let _: &mut LayoutStyle = style.get_mut_layout().set_flex_shrink(shrink.max(0.0));
+                let _: &mut LayoutStyle = style.get_mut_layout().set_flex_shrink(shrink.value());
             }
             Self::Basis(basis) => {
                 let _: &mut LayoutStyle = style.get_mut_layout().set_flex_basis(basis);
@@ -1500,51 +1771,13 @@ impl StyleApply for Layout {
                 let _: &mut LayoutStyle = style.get_mut_layout().set_overflow(overflow);
             }
             Self::ZIndex(z_index) => {
-                let _: &mut LayoutStyle = style.get_mut_layout().set_z_index(z_index);
+                let _: &mut LayoutStyle = style.get_mut_layout().set_z_index(z_index.level());
             }
             Self::GridColumns(columns) => {
-                let _: &mut Style = style.set_grid_in_place(columns);
+                let _: &mut Style = style.set_grid_in_place(columns.count());
             }
             Self::Transform(transform) => {
                 let _: &mut PaintStyle = style.get_mut_paint().set_transform(transform);
-            }
-        }
-    }
-}
-
-/// `StyleApply` implementation for `StyleSize` (`Size::...` inside `style!`) domain rules.
-impl StyleApply for StyleSize {
-    /// Applies a `StyleSize` dimension rule directly in place onto `style`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Box sizing domain rule variant.
-    /// - `&mut Style` - Style accumulator mutated in place.
-    #[inline(always)]
-    fn apply_in_place(self, style: &mut Style) {
-        match self {
-            Self::Width(width) => {
-                let _: &mut LayoutStyle = style.get_mut_layout().set_width(width);
-            }
-            Self::Height(height) => {
-                let _: &mut LayoutStyle = style.get_mut_layout().set_height(height);
-            }
-            Self::MinWidth(min_width) => {
-                let _: &mut LayoutStyle = style.get_mut_layout().set_min_width(min_width);
-            }
-            Self::MinHeight(min_height) => {
-                let _: &mut LayoutStyle = style.get_mut_layout().set_min_height(min_height);
-            }
-            Self::MaxWidth(max_width) => {
-                let _: &mut LayoutStyle = style.get_mut_layout().set_max_width(max_width);
-            }
-            Self::MaxHeight(max_height) => {
-                let _: &mut LayoutStyle = style.get_mut_layout().set_max_height(max_height);
-            }
-            Self::AspectRatio(ratio) => {
-                if ratio > 0.0 && ratio.is_finite() {
-                    let _: &mut LayoutStyle = style.get_mut_layout().set_aspect_ratio(Some(ratio));
-                }
             }
         }
     }
@@ -1568,13 +1801,17 @@ impl StyleApply for Space {
                 let _: &mut LayoutStyle = style.get_mut_layout().set_margin(margin);
             }
             Self::Gap(gap) => {
-                let _: &mut Style = style.set_gap_in_place(gap);
+                let _: &mut Style = style.set_gap_in_place(gap.to_px_or(0.0));
             }
             Self::RowGap(gap) => {
-                let _: &mut LayoutStyle = style.get_mut_layout().set_row_gap(gap.max(0.0));
+                let _: &mut LayoutStyle = style
+                    .get_mut_layout()
+                    .set_row_gap(gap.to_px_or(0.0).max(0.0));
             }
             Self::ColumnGap(gap) => {
-                let _: &mut LayoutStyle = style.get_mut_layout().set_column_gap(gap.max(0.0));
+                let _: &mut LayoutStyle = style
+                    .get_mut_layout()
+                    .set_column_gap(gap.to_px_or(0.0).max(0.0));
             }
             Self::Inset(inset) => {
                 let _: &mut LayoutStyle = style
@@ -1613,7 +1850,7 @@ impl StyleApply for Paint {
                 let _: &mut PaintStyle = style.get_mut_paint().set_focus_ring(Some(border));
             }
             Self::Radius(radius) => {
-                let _: &mut Style = style.set_radius_in_place(radius);
+                let _: &mut Style = style.set_radius_in_place(radius.to_px_or(0.0));
             }
             Self::CornerRadius(corner_radius) => {
                 let _: &mut PaintStyle = style.get_mut_paint().set_radius(corner_radius);
@@ -1622,7 +1859,7 @@ impl StyleApply for Paint {
                 let _: &mut PaintStyle = style.get_mut_paint().set_shadow(Some(shadow));
             }
             Self::Opacity(opacity) => {
-                let _: &mut Style = style.set_opacity_in_place(opacity);
+                let _: &mut Style = style.set_opacity_in_place(opacity.factor());
             }
         }
     }
@@ -1643,7 +1880,8 @@ impl StyleApply for Text {
                 let _: &mut Style = style.set_color_in_place(color);
             }
             Self::Size(size) => {
-                let _: &mut Style = style.set_font_size_in_place(size);
+                let fallback: f32 = style.text_ref().get_font_size();
+                let _: &mut Style = style.set_font_size_in_place(size.to_px_or(fallback));
             }
             Self::Weight(weight) => {
                 let _: &mut TextStyle = style.get_mut_text().set_weight(weight);
@@ -1658,22 +1896,28 @@ impl StyleApply for Text {
                 let _: &mut TextStyle = style.get_mut_text().set_overflow(overflow);
             }
             Self::LineHeight(line_height) => {
-                let _: &mut TextStyle = style.get_mut_text().set_line_height(line_height.max(0.5));
+                let _: &mut TextStyle = style
+                    .get_mut_text()
+                    .set_line_height(line_height.multiplier());
             }
             Self::LetterSpacing(letter_spacing) => {
-                let _: &mut TextStyle = style.get_mut_text().set_letter_spacing(letter_spacing);
+                let _: &mut TextStyle = style
+                    .get_mut_text()
+                    .set_letter_spacing(letter_spacing.to_px_or(0.0));
             }
             Self::Italic(italic) => {
-                let _: &mut TextStyle = style.get_mut_text().set_italic(italic);
+                let _: &mut TextStyle = style.get_mut_text().set_italic(italic.is_on());
             }
             Self::Underline(underline) => {
-                let _: &mut TextStyle = style.get_mut_text().set_underline(underline);
+                let _: &mut TextStyle = style.get_mut_text().set_underline(underline.is_on());
             }
             Self::Strikethrough(strikethrough) => {
-                let _: &mut TextStyle = style.get_mut_text().set_strikethrough(strikethrough);
+                let _: &mut TextStyle = style
+                    .get_mut_text()
+                    .set_strikethrough(strikethrough.is_on());
             }
             Self::Selectable(selectable) => {
-                let mode: TextSelectMode = if selectable {
+                let mode: TextSelectMode = if selectable.is_on() {
                     TextSelectMode::SelectAndCopy
                 } else {
                     TextSelectMode::None
@@ -1708,10 +1952,14 @@ impl StyleApply for Interact {
                 let _: &mut PaintStyle = style.get_mut_paint().set_pointer_events(pointer_events);
             }
             Self::StopScroll(stop) => {
-                let _: &mut PaintStyle = style.get_mut_paint().set_stop_scroll_propagation(stop);
+                let _: &mut PaintStyle = style
+                    .get_mut_paint()
+                    .set_stop_scroll_propagation(stop.is_on());
             }
             Self::StopEvent(stop) => {
-                let _: &mut PaintStyle = style.get_mut_paint().set_stop_event_propagation(stop);
+                let _: &mut PaintStyle = style
+                    .get_mut_paint()
+                    .set_stop_event_propagation(stop.is_on());
             }
         }
     }

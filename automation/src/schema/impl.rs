@@ -4585,8 +4585,18 @@ impl AiSchemaProtocol {
                     Err(err) => AiSchemaResponse::failure(err.to_string()),
                 }
             }
-            AiSchemaRequest::VerifyProtocol { suite } => {
-                let report: VerifyProtocolReportV1 = run_live_verify_protocol(app, suite, hooks);
+            AiSchemaRequest::VerifyProtocol {
+                suite,
+                fail_fast,
+                multi_viewport,
+            } => {
+                let mut config: VerifyRunConfig = VerifyRunConfig::default();
+                let _: &mut VerifyRunConfig = config
+                    .set_suite_filter(suite)
+                    .set_fail_fast(fail_fast)
+                    .set_multi_viewport(multi_viewport);
+                let report: VerifyProtocolReportV1 =
+                    run_live_verify_protocol_with_config(app, &config, hooks);
                 match to_value(report) {
                     Ok(item_val_3) => AiSchemaResponse::success_v2(item_val_3),
                     Err(err) => AiSchemaResponse::failure(err.to_string()),

@@ -64,7 +64,8 @@ pub fn generate_static_docs_with_options(
     let generated_at: String = Utc::now().to_rfc3339();
     #[cfg(target_arch = "wasm32")]
     let generated_at: String = String::new();
-    let entries: Vec<SearchIndexEntry> = site.search_entries();
+    let base: &str = options.get_base_url().trim_end_matches('/');
+    let entries: Vec<SearchIndexEntry> = search_entries_for_build(site, options.get_clean_urls());
     let search_json_compact: String = if entries.len() > 24 {
         "null".to_string()
     } else {
@@ -79,12 +80,14 @@ pub fn generate_static_docs_with_options(
     for &p in ordered_pages.iter() {
         let _: Option<&DocPage> = page_by_route.insert(p.get_route().as_str(), p);
     }
-    let base: &str = options.get_base_url().trim_end_matches('/');
-    let sidebar_entries: Vec<SidebarNavEntry<'_>> = build_sidebar_entries(&ordered_pages, base);
+    let sidebar_entries: Vec<SidebarNavEntry<'_>> =
+        build_sidebar_entries(&ordered_pages, base, options.get_clean_urls());
     let site_title_escaped: String = escape_html(site.get_title());
-    let home_href: String = href_for_route(base, ROOT_ROUTE_STR);
+    let home_href: String =
+        href_for_route_with_clean_urls(base, ROOT_ROUTE_STR, options.get_clean_urls());
     let home_href_escaped: String = escape_html(&home_href);
-    let dir_href: String = href_for_route(base, DOCS_DIRECTORY_ROUTE);
+    let dir_href: String =
+        href_for_route_with_clean_urls(base, DOCS_DIRECTORY_ROUTE, options.get_clean_urls());
     let directory_href_escaped: String = escape_html(&dir_href);
     let generated_at_escaped: String = escape_html(&generated_at);
     let base_json: String = to_string(base).unwrap_or_else(|_| EMPTY_JSON_STRING.to_string());
@@ -196,7 +199,11 @@ pub fn generate_static_docs_with_options(
         Err(err) => return Err(Error::other(err.to_string())),
     };
     fs::write(&index_path, json)?;
-    let sitemap_xml: String = build_sitemap_xml(&ordered_pages, options.get_base_url());
+    let sitemap_xml: String = build_sitemap_xml(
+        &ordered_pages,
+        options.get_base_url(),
+        options.get_clean_urls(),
+    );
     fs::write(out_dir.join(SITEMAP_XML_NAME), sitemap_xml)?;
     if let Some(assets_root) = options.try_get_assets_root() {
         copy_static_assets(assets_root, out_dir)?;
@@ -229,7 +236,8 @@ pub fn render_page_html(site: &DocSite, page: &DocPage, generated_at: &str) -> S
     let base: &str = opts.get_base_url().trim_end_matches('/');
     let catalog_tree: Vec<DocCatalogNode> = site.catalog_tree();
     let ordered_pages: Vec<&DocPage> = ordered_site_pages(site);
-    let sidebar_entries: Vec<SidebarNavEntry<'_>> = build_sidebar_entries(&ordered_pages, base);
+    let sidebar_entries: Vec<SidebarNavEntry<'_>> =
+        build_sidebar_entries(&ordered_pages, base, true);
     let site_title_escaped: String = escape_html(site.get_title());
     let home_href: String = href_for_route(base, ROOT_ROUTE_STR);
     let home_href_escaped: String = escape_html(&home_href);
@@ -260,11 +268,16 @@ pub fn render_page_html(site: &DocSite, page: &DocPage, generated_at: &str) -> S
 ///
 /// - `&[&'a DocPage]` - Site pages already sorted in canonical sidebar order.
 /// - `&str` - Normalized base URL without trailing slash.
+/// - `bool` - Whether generated links use clean directory URLs.
 ///
 /// # Returns
 ///
 /// - `Vec<SidebarNavEntry<'a>>` - Pre-escaped sidebar entries ready for direct HTML emission.
-fn build_sidebar_entries<'a>(ordered: &[&'a DocPage], base: &str) -> Vec<SidebarNavEntry<'a>> {
+fn build_sidebar_entries<'a>(
+    ordered: &[&'a DocPage],
+    base: &str,
+    clean_urls: bool,
+) -> Vec<SidebarNavEntry<'a>> {
     let mut entries: Vec<SidebarNavEntry<'a>> = Vec::with_capacity(ordered.len());
     let mut current_section: Option<&str> = None;
     for &nav_page in ordered.iter() {
@@ -280,7 +293,7 @@ fn build_sidebar_entries<'a>(ordered: &[&'a DocPage], base: &str) -> Vec<Sidebar
         } else {
             None
         };
-        let href: String = href_for_route(base, nav_page.get_route());
+        let href: String = href_for_route_with_clean_urls(base, nav_page.get_route(), clean_urls);
         let title: &str = nav_page.get_title().as_str();
         let mut tail: String = String::with_capacity(
             href.len() + HTML_LINK_MID.len() + title.len() + HTML_LINK_CLOSE.len(),
@@ -296,6 +309,63 @@ fn build_sidebar_entries<'a>(ordered: &[&'a DocPage], base: &str) -> Vec<Sidebar
         });
     }
     entries
+}
+
+/// Builds search records whose routes match the generated static URL mode.
+///
+/// # Arguments
+///
+/// - `&DocSite` - Documentation site supplying canonical search records.
+/// - `bool` - Whether generated links use clean directory URLs.
+///
+/// # Returns
+///
+/// - `Vec<SearchIndexEntry>` - Search records with root-relative generated routes.
+fn search_entries_for_build(site: &DocSite, clean_urls: bool) -> Vec<SearchIndexEntry> {
+    site.search_entries()
+        .into_iter()
+        .map(|entry: SearchIndexEntry| {
+            let route: String = if clean_urls {
+                entry.get_route().clone()
+            } else {
+                href_for_route_with_clean_urls("", entry.get_route(), false)
+            };
+            SearchIndexEntry::new(
+                route,
+                entry.get_title().clone(),
+                entry.get_section().clone(),
+                entry.get_summary().clone(),
+                entry.get_headings().clone(),
+                entry.get_excerpt().clone(),
+            )
+        })
+        .collect()
+}
+
+/// Emits the universal mobile navigation drawer shared by every static page.
+///
+/// # Arguments
+///
+/// - `&PageRenderContext<'_>` - Shared site and build options context.
+/// - `&str` - Canonical route of the currently active page.
+/// - `&[&SidebarNavEntry<'_>]` - Primary documentation entries for the active scope.
+/// - `&mut String` - HTML output buffer.
+fn render_mobile_nav(
+    ctx: &PageRenderContext<'_>,
+    active_route: &str,
+    entries: &[&SidebarNavEntry<'_>],
+    out: &mut String,
+) {
+    out.push_str(HTML_MOBILE_NAV_OPEN);
+    out.push_str(HTML_MOBILE_NAV_HOME_LINK_OPEN);
+    out.push_str(ctx.get_home_href_escaped());
+    out.push_str(HTML_MOBILE_NAV_HOME_LINK_CLOSE);
+    out.push_str(HTML_MOBILE_NAV_DIRECTORY_LINK_OPEN);
+    out.push_str(ctx.get_directory_href_escaped());
+    out.push_str(HTML_MOBILE_NAV_DIRECTORY_LINK_CLOSE);
+    out.push_str(HTML_MOBILE_NAV_SECTIONS_OPEN);
+    render_sidebar_nav_scoped(entries, active_route, out);
+    out.push_str(HTML_MOBILE_NAV_CLOSE);
 }
 
 /// Returns all site pages in canonical sidebar and pagination order.
@@ -363,6 +433,12 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
         filter_sidebar_entries_for_page(ctx.get_sidebar_entries(), page, ctx.get_catalog_tree())
     };
     let show_sidebar: bool = !hide_sidebar && !scoped_entries.is_empty();
+    let mobile_entries: Vec<&SidebarNavEntry<'_>> = if hide_sidebar {
+        primary_sidebar_entries(ctx.get_sidebar_entries())
+    } else {
+        scoped_entries.clone()
+    };
+    render_mobile_nav(ctx, page.get_route(), &mobile_entries, &mut out);
     if !show_sidebar {
         if has_toc {
             out.push_str(HTML_SHELL_NO_SIDEBAR_TOC_OPEN);
@@ -406,7 +482,8 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
             out.push_str("<div class=\"home-actions\">");
             for act in page.get_actions().iter() {
                 let raw_link: &str = act.get_link().trim();
-                let resolved_href: String = resolve_link_href(raw_link, page.get_route(), base);
+                let resolved_href: String =
+                    resolve_link_href(base, page.get_route(), raw_link, options.get_clean_urls());
                 let is_prim: bool = act
                     .get_kind()
                     .eq_ignore_ascii_case(DOCS_HOME_ACTION_PRIMARY);
@@ -451,7 +528,13 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
             let home_dir_open: bool = dir_nodes.len() <= 6 && site.get_pages().len() <= 40;
             out.push_str(HTML_DIR_GRID_OPEN);
             for node in dir_nodes.into_iter() {
-                render_directory_card_html(node, base, home_dir_open, &mut out);
+                render_directory_card_html(
+                    node,
+                    base,
+                    home_dir_open,
+                    options.get_clean_urls(),
+                    &mut out,
+                );
             }
             out.push_str(HTML_DIV_CLOSE);
         }
@@ -468,12 +551,18 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
         }
     }
     if !page.get_markdown_body().is_empty() {
-        render_markdown_body_html(page, base, &mut out);
+        render_markdown_body_html(page, base, options.get_clean_urls(), &mut out);
     } else {
         render_fallback_blocks_html(page, &mut out);
     }
     if !page.get_is_home() {
-        render_pager_nav(ctx.get_prev_page(), ctx.get_next_page(), base, &mut out);
+        render_pager_nav(
+            ctx.get_prev_page(),
+            ctx.get_next_page(),
+            base,
+            options.get_clean_urls(),
+            &mut out,
+        );
     }
     out.push_str(HTML_FOOTER_PREFIX);
     out.push_str(ctx.get_generated_at_escaped());
@@ -564,6 +653,26 @@ fn filter_sidebar_entries_for_page<'a>(
         .collect()
 }
 
+/// Selects the first documentation entry for each section for site-wide mobile navigation.
+///
+/// # Arguments
+///
+/// - `&'a [SidebarNavEntry<'a>]` - All pre-escaped site sidebar entries.
+///
+/// # Returns
+///
+/// - `Vec<&'a SidebarNavEntry<'a>>` - Primary section destination entries.
+fn primary_sidebar_entries<'a>(
+    sidebar_entries: &'a [SidebarNavEntry<'a>],
+) -> Vec<&'a SidebarNavEntry<'a>> {
+    sidebar_entries
+        .iter()
+        .filter(|entry: &&SidebarNavEntry<'a>| {
+            entry.get_route() != ROOT_ROUTE_STR && entry.try_get_section_header_html().is_some()
+        })
+        .collect()
+}
+
 /// Renders scoped sidebar links into `out`.
 ///
 /// # Arguments
@@ -615,11 +724,13 @@ fn count_static_catalog_pages(node: &DocCatalogNode) -> usize {
 /// - `&DocCatalogNode` - Catalog tree node to emit.
 /// - `usize` - Nesting depth beneath the project card.
 /// - `&str` - Normalized base URL prefix without trailing slash.
+/// - `bool` - Whether generated links use clean directory URLs.
 /// - `&mut String` - Destination HTML output buffer.
 fn render_directory_node_items_html(
     node: &DocCatalogNode,
     depth: usize,
     base: &str,
+    clean_urls: bool,
     out: &mut String,
 ) {
     let target_opt: Option<&str> =
@@ -633,7 +744,7 @@ fn render_directory_node_items_html(
                 .or_else(|| node.try_get_route().as_deref())
         };
     if let Some(target) = target_opt {
-        let href: String = href_for_route(base, target);
+        let href: String = href_for_route_with_clean_urls(base, target, clean_urls);
         if depth > 0 {
             out.push_str("<li class=\"dir-sub\">");
         } else {
@@ -647,7 +758,7 @@ fn render_directory_node_items_html(
         out.push_str(HTML_LI_CLOSE);
     }
     for child in node.get_children().iter() {
-        render_directory_node_items_html(child, depth + 1, base, out);
+        render_directory_node_items_html(child, depth + 1, base, clean_urls, out);
     }
 }
 
@@ -658,11 +769,13 @@ fn render_directory_node_items_html(
 /// - `&DocCatalogNode` - Top-level catalog directory or standalone node.
 /// - `&str` - Normalized base URL prefix without trailing slash.
 /// - `bool` - Whether the collapsible card starts expanded by default.
+/// - `bool` - Whether generated links use clean directory URLs.
 /// - `&mut String` - Destination HTML output buffer.
 fn render_directory_card_html(
     node: &DocCatalogNode,
     base: &str,
     default_open: bool,
+    clean_urls: bool,
     out: &mut String,
 ) {
     let target_opt: Option<&str> =
@@ -682,7 +795,7 @@ fn render_directory_card_html(
         HTML_DIR_CARD_COLLAPSED_OPEN
     });
     if let Some(target) = target_opt {
-        let href: String = href_for_route(base, target);
+        let href: String = href_for_route_with_clean_urls(base, target, clean_urls);
         out.push_str(HTML_A_HREF_OPEN);
         push_escaped_html(out, &href);
         out.push_str(HTML_LINK_MID);
@@ -698,10 +811,10 @@ fn render_directory_card_html(
     }
     out.push_str(HTML_DIR_CARD_LIST_OPEN);
     if node.get_children().is_empty() {
-        render_directory_node_items_html(node, 0, base, out);
+        render_directory_node_items_html(node, 0, base, clean_urls, out);
     } else {
         for child in node.get_children().iter() {
-            render_directory_node_items_html(child, 0, base, out);
+            render_directory_node_items_html(child, 0, base, clean_urls, out);
         }
     }
     out.push_str(HTML_DIR_CARD_CLOSE);
@@ -740,6 +853,9 @@ fn render_directory_page_html(ctx: &PageRenderContext<'_>) -> String {
     out.push_str(HTML_TOPBAR_DIR_OPEN);
     out.push_str(ctx.get_directory_href_escaped());
     out.push_str(HTML_TOPBAR_DIR_CLOSE);
+    let mobile_entries: Vec<&SidebarNavEntry<'_>> =
+        primary_sidebar_entries(ctx.get_sidebar_entries());
+    render_mobile_nav(ctx, DOCS_DIRECTORY_ROUTE, &mobile_entries, &mut out);
     out.push_str(HTML_SHELL_NO_SIDEBAR_OPEN);
     out.push_str(HTML_MAIN_OPEN);
     out.push_str(HTML_BADGE_OPEN);
@@ -762,7 +878,13 @@ fn render_directory_page_html(ctx: &PageRenderContext<'_>) -> String {
         if node.try_get_route().as_deref() == Some(ROOT_ROUTE_STR) && !node.get_is_dir() {
             continue;
         }
-        render_directory_card_html(node, base, dir_default_open, &mut out);
+        render_directory_card_html(
+            node,
+            base,
+            dir_default_open,
+            options.get_clean_urls(),
+            &mut out,
+        );
     }
     out.push_str(HTML_DIV_CLOSE);
     out.push_str(HTML_FOOTER_PREFIX);
@@ -790,11 +912,13 @@ fn render_directory_page_html(ctx: &PageRenderContext<'_>) -> String {
 /// - `Option<&DocPage>` - Previous page in reading order.
 /// - `Option<&DocPage>` - Next page in reading order.
 /// - `&str` - Normalized base URL without trailing slash.
+/// - `bool` - Whether generated links use clean directory URLs.
 /// - `&mut String` - HTML output buffer.
 fn render_pager_nav(
     prev_page: Option<&DocPage>,
     next_page: Option<&DocPage>,
     base: &str,
+    clean_urls: bool,
     out: &mut String,
 ) {
     if prev_page.is_none() && next_page.is_none() {
@@ -803,7 +927,7 @@ fn render_pager_nav(
     out.push_str(HTML_PAGER_OPEN);
     if let Some(prev) = prev_page {
         out.push_str(HTML_PAGER_PREV_OPEN);
-        let prev_href: String = href_for_route(base, prev.get_route());
+        let prev_href: String = href_for_route_with_clean_urls(base, prev.get_route(), clean_urls);
         push_escaped_html(out, &prev_href);
         out.push_str(HTML_PAGER_PREV_LABEL);
         push_escaped_html(out, prev.get_title());
@@ -813,7 +937,7 @@ fn render_pager_nav(
     }
     if let Some(next) = next_page {
         out.push_str(HTML_PAGER_NEXT_OPEN);
-        let next_href: String = href_for_route(base, next.get_route());
+        let next_href: String = href_for_route_with_clean_urls(base, next.get_route(), clean_urls);
         push_escaped_html(out, &next_href);
         out.push_str(HTML_PAGER_NEXT_LABEL);
         push_escaped_html(out, next.get_title());
@@ -873,12 +997,14 @@ fn brand_monogram(title: &str) -> char {
 ///
 /// - `&DocPage` - Parsed page carrying raw Markdown body text.
 /// - `&str` - Normalized base URL prefix.
+/// - `bool` - Whether generated links use clean directory URLs.
 /// - `&mut String` - HTML output buffer.
-fn render_markdown_body_html(page: &DocPage, base: &str, out: &mut String) {
+fn render_markdown_body_html(page: &DocPage, base: &str, clean_urls: bool, out: &mut String) {
     let body_raw: &str = page.get_markdown_body();
     let mut state: MarkdownRenderState<'_> = MarkdownRenderState {
         page,
         base,
+        clean_urls,
         seen_slugs: BTreeMap::new(),
         skipped_title_h1: false,
         out,
@@ -953,7 +1079,10 @@ fn split_custom_containers(body: &str) -> Vec<BodySegment> {
         if !in_fence && let Some(after) = trimmed.strip_prefix(CALLOUT_FENCE) {
             let spec: &str = after.trim();
             let (raw_kind, custom_title): (&str, &str) = match spec.find(char::is_whitespace) {
-                Some(pos) => (&spec[..pos], spec[pos..].trim()),
+                Some(pos) => (
+                    safe_utf8_prefix(spec, pos),
+                    spec.get(pos..).unwrap_or_default().trim(),
+                ),
                 None => (spec, ""),
             };
             let normalized: Option<(&str, &str)> =
@@ -1254,8 +1383,12 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
             pulldown_cmark::Event::Start(Tag::Link {
                 dest_url, title, ..
             }) => {
-                let resolved: String =
-                    resolve_link_href(state.base, state.page.get_route(), &dest_url);
+                let resolved: String = resolve_link_href(
+                    state.base,
+                    state.page.get_route(),
+                    &dest_url,
+                    state.clean_urls,
+                );
                 let external: bool = is_external_url(&resolved);
                 state.out.push_str(HTML_A_HREF_OPEN);
                 push_escaped_html(state.out, &resolved);
@@ -1481,7 +1614,10 @@ fn starts_with_ascii_ignore_case(haystack: &str, prefix: &str) -> bool {
     let height_val: &[u8] = haystack.as_bytes();
     let point_val: &[u8] = prefix.as_bytes();
     height_val.len() >= point_val.len()
-        && height_val[..point_val.len()].eq_ignore_ascii_case(point_val)
+        && height_val
+            .get(..point_val.len())
+            .unwrap_or_default()
+            .eq_ignore_ascii_case(point_val)
 }
 
 /// Returns `true` when `haystack` ends with `suffix` ignoring ASCII letter case without heap allocation.
@@ -1498,7 +1634,10 @@ fn ends_with_ascii_ignore_case(haystack: &str, suffix: &str) -> bool {
     let height_val: &[u8] = haystack.as_bytes();
     let source_val: &[u8] = suffix.as_bytes();
     height_val.len() >= source_val.len()
-        && height_val[height_val.len() - source_val.len()..].eq_ignore_ascii_case(source_val)
+        && height_val
+            .get(height_val.len() - source_val.len()..)
+            .unwrap_or_default()
+            .eq_ignore_ascii_case(source_val)
 }
 
 /// Returns `true` when `haystack` contains lowercase ASCII `needle` ignoring ASCII letter case without heap allocation.
@@ -1565,12 +1704,17 @@ fn is_safe_raw_html(raw: &str) -> bool {
             && bytes[item_index + 1].to_ascii_lowercase() == BYTE_LOWER_N
             && bytes[item_index + 2].is_ascii_alphabetic()
         {
-            let rest: &str = &raw[item_index + 2..];
+            let rest: &str = raw.get(item_index + 2..).unwrap_or_default();
             let attr_len: usize = rest
                 .bytes()
                 .take_while(|blue_val: &u8| blue_val.is_ascii_alphabetic())
                 .count();
-            if rest[attr_len..].trim_start().starts_with('=') {
+            if rest
+                .get(attr_len..)
+                .unwrap_or_default()
+                .trim_start()
+                .starts_with('=')
+            {
                 return false;
             }
         }
@@ -1578,18 +1722,19 @@ fn is_safe_raw_html(raw: &str) -> bool {
     true
 }
 
-/// Resolves Markdown link targets, rewriting relative `.md` links to clean URLs and blocking unsafe schemes.
+/// Resolves Markdown link targets, rewriting document routes to the active static URL mode and blocking unsafe schemes.
 ///
 /// # Arguments
 ///
 /// - `&str` - Normalized base URL prefix.
 /// - `&str` - Current page canonical route.
 /// - `&str` - Raw Markdown link destination.
+/// - `bool` - Whether generated links use clean directory URLs.
 ///
 /// # Returns
 ///
 /// - `String` - Safe navigable HTML `href` attribute value.
-fn resolve_link_href(base: &str, current_route: &str, raw_dest: &str) -> String {
+fn resolve_link_href(base: &str, current_route: &str, raw_dest: &str, clean_urls: bool) -> String {
     let dest: &str = raw_dest.trim();
     if starts_with_ascii_ignore_case(dest, SCHEME_JAVASCRIPT)
         || starts_with_ascii_ignore_case(dest, SCHEME_VBSCRIPT)
@@ -1600,6 +1745,7 @@ fn resolve_link_href(base: &str, current_route: &str, raw_dest: &str) -> String 
         || starts_with_ascii_ignore_case(dest, SCHEME_HTTP)
         || starts_with_ascii_ignore_case(dest, SCHEME_HTTPS)
         || starts_with_ascii_ignore_case(dest, SCHEME_MAILTO)
+        || starts_with_ascii_ignore_case(dest, SCHEME_DATA)
     {
         return dest.to_string();
     }
@@ -1607,40 +1753,20 @@ fn resolve_link_href(base: &str, current_route: &str, raw_dest: &str) -> String 
         Some((point_val, factor_val)) => (point_val, Some(factor_val)),
         None => (dest, None),
     };
-    if ends_with_ascii_ignore_case(path_part, MARKDOWN_EXT_SUFFIX) {
-        let joined: String = join_relative_route(current_route, path_part);
-        let stripped: &str = joined
-            .strip_suffix(MARKDOWN_EXT_SUFFIX)
-            .or_else(|| joined.strip_suffix(MARKDOWN_EXT_UPPER))
-            .unwrap_or(&joined);
-        let mut segs: Vec<String> = stripped
-            .split('/')
-            .filter(|source_val: &&str| !source_val.is_empty())
-            .map(|seg: &str| {
-                let cleaned: String = slugify(seg);
-                if cleaned.is_empty() {
-                    seg.to_ascii_lowercase()
-                } else {
-                    cleaned
-                }
-            })
-            .collect();
-        if let Some(last) = segs.last()
-            && (last.eq_ignore_ascii_case(STEM_README_LOWER)
-                || last.eq_ignore_ascii_case(STEM_INDEX_LOWER))
-        {
-            let _: Option<String> = segs.pop();
-        }
-        let route: String = if segs.is_empty() {
-            ROOT_ROUTE_STR.to_string()
-        } else {
-            format!("/{}", segs.join("/"))
-        };
-        let clean: String = href_for_route(base, &route);
-        return match fragment {
-            Some(frag) if !frag.is_empty() => format!("{clean}#{frag}"),
-            _ => clean,
-        };
+    let (path_part, query): (&str, Option<&str>) = match path_part.split_once('?') {
+        Some((point_val, factor_val)) => (point_val, Some(factor_val)),
+        None => (path_part, None),
+    };
+    if path_part.is_empty() {
+        return dest.to_string();
+    }
+    let markdown_link: bool = ends_with_ascii_ignore_case(path_part, MARKDOWN_EXT_SUFFIX);
+    let route_link: bool = !markdown_link && Path::new(path_part).extension().is_none();
+    if markdown_link || route_link {
+        let route: String = canonical_route_for_link_path(current_route, path_part);
+        let mut href: String = href_for_route_with_clean_urls(base, &route, clean_urls);
+        append_link_suffix(&mut href, query, fragment);
+        return href;
     }
     if dest.starts_with('/') {
         if base.is_empty() {
@@ -1650,6 +1776,69 @@ fn resolve_link_href(base: &str, current_route: &str, raw_dest: &str) -> String 
         }
     } else {
         dest.to_string()
+    }
+}
+
+/// Converts a Markdown or extensionless link path into its canonical documentation route.
+///
+/// # Arguments
+///
+/// - `&str` - Current page canonical route.
+/// - `&str` - Root-relative or page-relative link path.
+///
+/// # Returns
+///
+/// - `String` - Canonical route beginning with `/`.
+fn canonical_route_for_link_path(current_route: &str, path_part: &str) -> String {
+    let joined: String = if path_part.starts_with('/') {
+        path_part.to_string()
+    } else {
+        join_relative_route(current_route, path_part)
+    };
+    let stripped: &str = joined
+        .strip_suffix(MARKDOWN_EXT_SUFFIX)
+        .or_else(|| joined.strip_suffix(MARKDOWN_EXT_UPPER))
+        .unwrap_or(&joined);
+    let mut segs: Vec<String> = stripped
+        .split('/')
+        .filter(|source_val: &&str| !source_val.is_empty())
+        .map(|seg: &str| {
+            let cleaned: String = slugify(seg);
+            if cleaned.is_empty() {
+                seg.to_ascii_lowercase()
+            } else {
+                cleaned
+            }
+        })
+        .collect();
+    if let Some(last) = segs.last()
+        && (last.eq_ignore_ascii_case(STEM_README_LOWER)
+            || last.eq_ignore_ascii_case(STEM_INDEX_LOWER))
+    {
+        let _: Option<String> = segs.pop();
+    }
+    if segs.is_empty() {
+        ROOT_ROUTE_STR.to_string()
+    } else {
+        format!("/{}", segs.join("/"))
+    }
+}
+
+/// Appends optional query and fragment components to a resolved document href.
+///
+/// # Arguments
+///
+/// - `&mut String` - Resolved href buffer.
+/// - `Option<&str>` - Optional query string without the leading delimiter.
+/// - `Option<&str>` - Optional fragment without the leading delimiter.
+fn append_link_suffix(href: &mut String, query: Option<&str>, fragment: Option<&str>) {
+    if let Some(query) = query {
+        href.push('?');
+        href.push_str(query);
+    }
+    if let Some(fragment) = fragment {
+        href.push('#');
+        href.push_str(fragment);
     }
 }
 
@@ -1749,16 +1938,17 @@ fn is_external_url(href: &str) -> bool {
 ///
 /// - `&[&DocPage]` - Ordered site pages.
 /// - `&str` - Optional base URL prefix.
+/// - `bool` - Whether generated links use clean directory URLs.
 ///
 /// # Returns
 ///
 /// - `String` - Complete `sitemap.xml` document.
-fn build_sitemap_xml(pages: &[&DocPage], base_url: &str) -> String {
+fn build_sitemap_xml(pages: &[&DocPage], base_url: &str, clean_urls: bool) -> String {
     let base: &str = base_url.trim_end_matches('/');
     let mut xml: String = String::with_capacity(SITEMAP_HEADER.len() + pages.len() * 64 + 16);
     xml.push_str(SITEMAP_HEADER);
     for page in pages.iter() {
-        let loc: String = href_for_route(base, page.get_route());
+        let loc: String = href_for_route_with_clean_urls(base, page.get_route(), clean_urls);
         xml.push_str(SITEMAP_URL_OPEN);
         push_escaped_html(&mut xml, &loc);
         xml.push_str(SITEMAP_URL_CLOSE);
@@ -1892,17 +2082,39 @@ fn copy_colocated_media(
 ///
 /// - `String` - Clean navigable href string.
 fn href_for_route(base: &str, route: &str) -> String {
+    href_for_route_with_clean_urls(base, route, true)
+}
+
+/// Formats a link href using the requested static URL mode.
+///
+/// # Arguments
+///
+/// - `&str` - Normalized base URL without trailing slash.
+/// - `&str` - Canonical route path.
+/// - `bool` - Whether generated links use clean directory URLs.
+///
+/// # Returns
+///
+/// - `String` - Navigable href string matching the emitted HTML file path.
+fn href_for_route_with_clean_urls(base: &str, route: &str, clean_urls: bool) -> String {
     let trimmed: &str = route.trim_matches('/');
+    let suffix: &str = if clean_urls { "/" } else { HTML_EXT };
     if trimmed.is_empty() {
         if base.is_empty() {
-            ROOT_ROUTE_STR.to_string()
-        } else {
+            if clean_urls {
+                ROOT_ROUTE_STR.to_string()
+            } else {
+                format!("/{INDEX_HTML_NAME}")
+            }
+        } else if clean_urls {
             format!("{base}/")
+        } else {
+            format!("{base}/{INDEX_HTML_NAME}")
         }
     } else if base.is_empty() {
-        format!("/{trimmed}/")
+        format!("/{trimmed}{suffix}")
     } else {
-        format!("{base}/{trimmed}/")
+        format!("{base}/{trimmed}{suffix}")
     }
 }
 
@@ -2122,13 +2334,13 @@ fn push_escaped_html(out: &mut String, input: &str) {
             _ => continue,
         };
         if start < idx {
-            out.push_str(&input[start..idx]);
+            out.push_str(input.get(start..idx).unwrap_or_default());
         }
         out.push_str(esc);
         start = idx + 1;
     }
     if start < bytes.len() {
-        out.push_str(&input[start..]);
+        out.push_str(input.get(start..).unwrap_or_default());
     }
 }
 
@@ -2198,21 +2410,21 @@ fn render_extended_inline_text_html(raw: &str, out: &mut String) {
     while item_index < len {
         if item_index + 1 < len && bytes[item_index] == BYTE_EQ && bytes[item_index + 1] == BYTE_EQ
         {
-            let rest: &str = &raw[item_index + 2..];
+            let rest: &str = raw.get(item_index + 2..).unwrap_or_default();
             if let Some(close_rel) = rest.find("==")
-                && !rest[..close_rel].trim().is_empty()
+                && !safe_utf8_prefix(rest, close_rel).trim().is_empty()
             {
                 out.push_str(HTML_MARK_OPEN);
-                render_extended_inline_text_html(&rest[..close_rel], out);
+                render_extended_inline_text_html(safe_utf8_prefix(rest, close_rel), out);
                 out.push_str(HTML_MARK_CLOSE);
                 item_index += 2 + close_rel + 2;
                 continue;
             }
         }
         if bytes[item_index] == BYTE_CARET {
-            let rest: &str = &raw[item_index + 1..];
+            let rest: &str = raw.get(item_index + 1..).unwrap_or_default();
             if let Some(close_rel) = rest.find('^') {
-                let inner: &str = &rest[..close_rel];
+                let inner: &str = safe_utf8_prefix(rest, close_rel);
                 if !inner.is_empty() && !inner.chars().any(char::is_whitespace) {
                     out.push_str(HTML_SUP_OPEN);
                     push_escaped_html(out, inner);
@@ -2225,9 +2437,9 @@ fn render_extended_inline_text_html(raw: &str, out: &mut String) {
         if bytes[item_index] == BYTE_TILDE
             && !(item_index + 1 < len && bytes[item_index + 1] == BYTE_TILDE)
         {
-            let rest: &str = &raw[item_index + 1..];
+            let rest: &str = raw.get(item_index + 1..).unwrap_or_default();
             if let Some(close_rel) = rest.find('~') {
-                let inner: &str = &rest[..close_rel];
+                let inner: &str = safe_utf8_prefix(rest, close_rel);
                 if !inner.is_empty() && !inner.chars().any(char::is_whitespace) {
                     out.push_str(HTML_SUB_OPEN);
                     push_escaped_html(out, inner);
@@ -2238,9 +2450,9 @@ fn render_extended_inline_text_html(raw: &str, out: &mut String) {
             }
         }
         if bytes[item_index] == BYTE_COLON {
-            let rest: &str = &raw[item_index + 1..];
+            let rest: &str = raw.get(item_index + 1..).unwrap_or_default();
             if let Some(close_rel) = rest.find(':') {
-                let code: &str = &rest[..close_rel];
+                let code: &str = safe_utf8_prefix(rest, close_rel);
                 if !code.is_empty()
                     && code.len() <= 32
                     && code.bytes().all(|blue_val: u8| {
@@ -2256,7 +2468,7 @@ fn render_extended_inline_text_html(raw: &str, out: &mut String) {
                 }
             }
         }
-        if let Some(ch) = raw[item_index..].chars().next() {
+        if let Some(ch) = raw.get(item_index..).unwrap_or_default().chars().next() {
             push_escaped_html_char(ch, out);
             item_index += ch.len_utf8();
         } else {
@@ -2534,11 +2746,11 @@ fn render_mermaid_flow_svg(fc: &MermaidFlowchart, out: &mut String) {
                     }
                 }
                 MermaidNodeShape::Circle | MermaidNodeShape::DoubleCircle => {
-                    let delta_val: f32 = (chars * 7.6 + 28.0).clamp(54.0, 102.0);
+                    let delta_val: f32 = safe_clamp_f32(chars * 7.6 + 28.0, 54.0, 102.0);
                     (delta_val, delta_val)
                 }
                 MermaidNodeShape::Diamond => {
-                    let width_val: f32 = (chars * 8.0 + 48.0).clamp(112.0, 204.0);
+                    let width_val: f32 = safe_clamp_f32(chars * 8.0 + 48.0, 112.0, 204.0);
                     (width_val, 60.0)
                 }
                 MermaidNodeShape::Hexagon
@@ -2547,15 +2759,15 @@ fn render_mermaid_flow_svg(fc: &MermaidFlowchart, out: &mut String) {
                 | MermaidNodeShape::Trapezoid
                 | MermaidNodeShape::TrapezoidAlt
                 | MermaidNodeShape::Asymmetric => {
-                    let span_width: f32 = (chars * 7.8 + 46.0).clamp(112.0, 224.0);
+                    let span_width: f32 = safe_clamp_f32(chars * 7.8 + 46.0, 112.0, 224.0);
                     (span_width, 42.0)
                 }
                 MermaidNodeShape::Cylinder => {
-                    let weight_val: f32 = (chars * 7.6 + 38.0).clamp(104.0, 212.0);
+                    let weight_val: f32 = safe_clamp_f32(chars * 7.6 + 38.0, 104.0, 212.0);
                     (weight_val, 48.0)
                 }
                 _ => {
-                    let width_val_primary: f32 = (chars * 7.6 + 36.0).clamp(96.0, 216.0);
+                    let width_val_primary: f32 = safe_clamp_f32(chars * 7.6 + 36.0, 96.0, 216.0);
                     (width_val_primary, 40.0)
                 }
             }
@@ -3083,14 +3295,14 @@ fn render_mermaid_sequence_svg(seq: &MermaidSequence, out: &mut String) {
         let x1: f32 = centers.get(msg.get_from_idx()).copied().unwrap_or(pad);
         let x2: f32 = centers.get(msg.get_to_idx()).copied().unwrap_or(pad);
         if msg.get_is_note() {
-            let nw: f32 = ((msg.get_text().chars().count() as f32) * 7.2 + 28.0)
-                .max((x2 - x1).abs() + 72.0)
-                .clamp(112.0, svg_w - 24.0);
+            let note_width_raw: f32 =
+                ((msg.get_text().chars().count() as f32) * 7.2 + 28.0).max((x2 - x1).abs() + 72.0);
+            let nw: f32 = safe_clamp_f32(note_width_raw, 112.0, svg_w - 24.0);
             let nx: f32 = match msg.get_note_placement() {
                 MermaidSeqNotePlacement::LeftOf => (x1 - nw - 12.0).max(8.0),
                 MermaidSeqNotePlacement::RightOf => (x1 + 12.0).min(svg_w - nw - 8.0),
                 MermaidSeqNotePlacement::Over => {
-                    ((x1 + x2) * 0.5 - nw * 0.5).clamp(8.0, svg_w - nw - 8.0)
+                    safe_clamp_f32((x1 + x2) * 0.5 - nw * 0.5, 8.0, svg_w - nw - 8.0)
                 }
             };
             let _: fmt::Result = write!(
@@ -3658,7 +3870,11 @@ fn render_mermaid_mindmap_svg(mm: &MermaidMindmap, out: &mut String) {
         let delta_val: usize = node.get_depth();
         let nx: f32 = pad + (delta_val as f32) * indent_w;
         let ny: f32 = pad + (idx as f32) * row_h;
-        let nw: f32 = ((node.get_label().chars().count() as f32) * 7.4 + 28.0).clamp(84.0, 210.0);
+        let nw: f32 = safe_clamp_f32(
+            (node.get_label().chars().count() as f32) * 7.4 + 28.0,
+            84.0,
+            210.0,
+        );
         let nh: f32 = 26.0;
         let accent: &str = MERMAID_SVG_PALETTE[delta_val % MERMAID_SVG_PALETTE.len()];
         if delta_val > 0
@@ -3713,7 +3929,7 @@ fn render_mermaid_xychart_svg(xy: &MermaidXyChart, out: &mut String) {
     let left: f32 = 54.0;
     let right: f32 = 22.0;
     let bottom: f32 = 34.0;
-    let plot_w: f32 = ((x_count as f32) * 56.0).clamp(320.0, 620.0);
+    let plot_w: f32 = safe_clamp_f32((x_count as f32) * 56.0, 320.0, 620.0);
     let plot_h: f32 = 176.0;
     let svg_w: f32 = left + plot_w + right;
     let svg_h: f32 = top + plot_h + bottom;
@@ -3757,9 +3973,9 @@ fn render_mermaid_xychart_svg(xy: &MermaidXyChart, out: &mut String) {
     for (si, ser) in xy.get_series().iter().enumerate() {
         let accent: &str = MERMAID_SVG_PALETTE[si % MERMAID_SVG_PALETTE.len()];
         if ser.get_is_bar() {
-            let border_width: f32 = (slot_w * 0.54).clamp(12.0, 38.0);
+            let border_width: f32 = safe_clamp_f32(slot_w * 0.54, 12.0, 38.0);
             for (vi, &item_val) in ser.get_values().iter().enumerate() {
-                let norm: f32 = ((item_val - y_min) / span).clamp(0.0, 1.0);
+                let norm: f32 = safe_clamp_f32((item_val - y_min) / span, 0.0, 1.0);
                 let bh: f32 = (norm * plot_h).max(2.0);
                 let bx: f32 = left + (vi as f32) * slot_w + (slot_w - border_width) * 0.5;
                 let by: f32 = top + plot_h - bh;
@@ -3771,7 +3987,7 @@ fn render_mermaid_xychart_svg(xy: &MermaidXyChart, out: &mut String) {
         } else {
             let mut pts: String = String::new();
             for (vi, &tex_v) in ser.get_values().iter().enumerate() {
-                let norm: f32 = ((tex_v - y_min) / span).clamp(0.0, 1.0);
+                let norm: f32 = safe_clamp_f32((tex_v - y_min) / span, 0.0, 1.0);
                 let px: f32 = left + (vi as f32) * slot_w + slot_w * 0.5;
                 let py: f32 = top + plot_h - norm * plot_h;
                 if !pts.is_empty() {
@@ -3785,7 +4001,7 @@ fn render_mermaid_xychart_svg(xy: &MermaidXyChart, out: &mut String) {
                     "<polyline points=\"{pts}\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"2.2\"/>"
                 );
                 for (vi, &bary_v) in ser.get_values().iter().enumerate() {
-                    let norm: f32 = ((bary_v - y_min) / span).clamp(0.0, 1.0);
+                    let norm: f32 = safe_clamp_f32((bary_v - y_min) / span, 0.0, 1.0);
                     let px: f32 = left + (vi as f32) * slot_w + slot_w * 0.5;
                     let py: f32 = top + plot_h - norm * plot_h;
                     let _: fmt::Result = write!(

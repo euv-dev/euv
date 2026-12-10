@@ -206,6 +206,32 @@ impl RawAllocCounters {
     }
 }
 
+/// Atomic acquisition and release for the allocation scope serializer.
+impl AllocationScopeLockGuard {
+    /// Acquires the outer scope serializer using an allocator-free atomic compare-exchange loop.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - RAII guard releasing the serializer on drop.
+    pub(crate) fn acquire() -> Self {
+        while ALLOC_SCOPE_LOCK
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            spin_loop();
+        }
+        Self
+    }
+}
+
+/// Automatic serializer release for `AllocationScopeLockGuard`.
+impl Drop for AllocationScopeLockGuard {
+    /// Releases the outer scope serializer for the next waiting thread.
+    fn drop(&mut self) {
+        ALLOC_SCOPE_LOCK.store(false, Ordering::Release);
+    }
+}
+
 /// Scoped allocation tracking lifecycle for `AllocationScopeGuard`.
 impl AllocationScopeGuard {
     /// Enters a serialized allocation tracking scope, resetting live-delta and peak counters on outermost entry.
@@ -223,11 +249,10 @@ impl AllocationScopeGuard {
                 _lock_guard: None,
                 owns_scope: false,
                 start_counters,
+                _thread_bound: null(),
             };
         }
-        let lock_guard: MutexGuard<'static, ()> = ALLOC_SCOPE_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned: PoisonError<MutexGuard<'static, ()>>| poisoned.into_inner());
+        let lock_guard: AllocationScopeLockGuard = AllocationScopeLockGuard::acquire();
         ALLOC_THREAD_IN_SCOPE.with(|flag: &Cell<bool>| flag.set(true));
         LIVE_BYTES_DELTA.store(0, Ordering::Relaxed);
         LIVE_ALLOCS_DELTA.store(0, Ordering::Relaxed);
@@ -239,6 +264,7 @@ impl AllocationScopeGuard {
             _lock_guard: Some(lock_guard),
             owns_scope: true,
             start_counters,
+            _thread_bound: null(),
         }
     }
 

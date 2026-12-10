@@ -385,18 +385,18 @@ impl OrderWorkspaceFixture {
         let _: NodeId = app.mount(move || {
             let mut ctx: Context = current_context();
             let root: NodeId = ctx.view(style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
                 Space::Padding(Edges::all(16.0))
-                Space::Gap(10.0)
+                Space::Gap(Length::Number(10.0))
                 Paint::Background(COLOR_WHITE)
             });
             let route_host: NodeId = ctx.view(style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Percent(100.0))
-                Flex::Grow(1.0)
-                Space::Gap(10.0)
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Flex::Grow(FlexFactor::One)
+                Space::Gap(Length::Number(10.0))
             });
             let store_builder: Rc<RefCell<OrderStoreState>> = Rc::clone(&store_mount);
             let cfg_builder: OrderFixtureConfig = cfg_mount.clone();
@@ -411,8 +411,8 @@ impl OrderWorkspaceFixture {
                 }
             });
             let pulse: NodeId = ticker_host.mount_viewport(style! {
-                Size::Width(Length::Number(2.0))
-                Size::Height(Length::Number(2.0))
+                Width::Size(Length::Number(2.0))
+                Height::Size(Length::Number(2.0))
             });
             ctx.append(root, route_host);
             ctx.append(root, pulse);
@@ -449,8 +449,8 @@ impl OrderWorkspaceFixture {
         let heading: NodeId = ctx.text(
             heading_label,
             style! {
-                Size::Height(Length::Number(28.0))
-                Text::Size(18.0)
+                Height::Size(Length::Number(28.0))
+                Text::Size(Length::Number(18.0))
                 Text::Color(Color::hex(0x18181B))
             },
         );
@@ -476,8 +476,8 @@ impl OrderWorkspaceFixture {
                 false,
             ),
             style! {
-                Size::Width(Length::Number(260.0))
-                Size::Height(Length::Number(32.0))
+                Width::Size(Length::Number(260.0))
+                Height::Size(Length::Number(32.0))
                 Space::Padding(Edges::symmetric(4.0, 8.0))
                 Paint::Border(Border::new(1.0, Color::hex(0xD4D4D8)))
             },
@@ -500,10 +500,10 @@ impl OrderWorkspaceFixture {
             (),
         );
         let list: NodeId = ctx.scroll_view(style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(340.0))
-            Space::Gap(8.0)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(340.0))
+            Space::Gap(Length::Number(8.0))
             Space::Padding(Edges::all(8.0))
             Paint::Border(Border::new(1.0, Color::hex(0xE4E4E7)))
         });
@@ -529,7 +529,7 @@ impl OrderWorkspaceFixture {
             ctx.append(list, row);
         }
         let unmounted_row: NodeId = ctx.view(style! {
-            Layout::Display(None)
+            Layout::Display(Display::None)
         });
         let mut unmounted_a11y: A11yProps =
             A11yProps::new(A11yRole::ListItem, ORDER_LABEL_UNMOUNTED.to_string());
@@ -570,11 +570,11 @@ impl OrderWorkspaceFixture {
         let qty_test_id: String = format!("orders.row.{row_id}.qty");
         let open_test_id: String = format!("orders.row.{row_id}.open");
         let row: NodeId = ctx.view(style! {
-            Flex::Direction(Row)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(40.0))
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(40.0))
             Space::Padding(Edges::symmetric(6.0, 10.0))
-            Space::Gap(12.0)
+            Space::Gap(Length::Number(12.0))
             Paint::Background(Color::hex(0xF4F4F5))
         });
         let mut row_a11y: A11yProps = A11yProps::new(A11yRole::ListItem, row_test_id.clone());
@@ -588,7 +588,7 @@ impl OrderWorkspaceFixture {
         let title_node: NodeId = ctx.text(
             format!("{} — {}", rec.get_id(), rec.get_title()),
             style! {
-                Text::Size(14.0)
+                Text::Size(Length::Number(14.0))
                 Text::Color(Color::hex(0x18181B))
             },
         );
@@ -603,7 +603,7 @@ impl OrderWorkspaceFixture {
         let qty_node: NodeId = ctx.text(
             format!("Qty: {}", rec.get_quantity()),
             style! {
-                Text::Size(14.0)
+                Text::Size(Length::Number(14.0))
                 Text::Color(Color::hex(0x27272A))
             },
         );
@@ -616,15 +616,15 @@ impl OrderWorkspaceFixture {
         ));
         ctx.set_a11y(qty_node, qty_a11y);
         let open_btn: NodeId = ctx.view(style! {
-            Flex::Direction(Row)
+            Flex::Direction(FlexDirection::Row)
             Space::Padding(Edges::symmetric(4.0, 12.0))
             Paint::Background(Color::hex(0x18181B))
-            Interact::Cursor(Pointer)
+            Interact::Cursor(CursorIcon::Pointer)
         });
         let open_lbl: NodeId = ctx.text(
             ORDER_LABEL_EDIT.to_string(),
             style! {
-                Text::Size(13.0)
+                Text::Size(Length::Number(13.0))
                 Text::Color(COLOR_WHITE)
             },
         );
@@ -659,15 +659,15 @@ impl OrderWorkspaceFixture {
         ctx.append(row, open_btn);
         if duplicate_first_btn && row_id == ORDER_DEMO_KEY_001 {
             let dup_btn: NodeId = ctx.view(style! {
-                Flex::Direction(Row)
+                Flex::Direction(FlexDirection::Row)
                 Space::Padding(Edges::symmetric(4.0, 12.0))
                 Paint::Background(Color::hex(0x3F3F46))
-                Interact::Cursor(Pointer)
+                Interact::Cursor(CursorIcon::Pointer)
             });
             let dup_lbl: NodeId = ctx.text(
                 ORDER_LABEL_EDIT.to_string(),
                 style! {
-                    Text::Size(13.0)
+                    Text::Size(Length::Number(13.0))
                     Text::Color(COLOR_WHITE)
                 },
             );
@@ -708,8 +708,8 @@ impl OrderWorkspaceFixture {
         let heading: NodeId = ctx.text(
             format!("Edit Order {active_id}"),
             style! {
-                Size::Height(Length::Number(32.0))
-                Text::Size(18.0)
+                Height::Size(Length::Number(32.0))
+                Text::Size(Length::Number(18.0))
                 Text::Color(Color::hex(0x18181B))
             },
         );
@@ -732,8 +732,8 @@ impl OrderWorkspaceFixture {
                 false,
             ),
             style! {
-                Size::Width(Length::Number(240.0))
-                Size::Height(Length::Number(36.0))
+                Width::Size(Length::Number(240.0))
+                Height::Size(Length::Number(36.0))
                 Space::Padding(Edges::symmetric(6.0, 10.0))
                 Paint::Border(Border::new(1.0, Color::hex(0xD4D4D8)))
             },
@@ -753,17 +753,17 @@ impl OrderWorkspaceFixture {
             }
         });
         let save_btn: NodeId = ctx.view(style! {
-            Flex::Direction(Row)
-            Size::Width(Length::Number(180.0))
-            Size::Height(Length::Number(40.0))
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Number(180.0))
+            Height::Size(Length::Number(40.0))
             Space::Padding(Edges::symmetric(8.0, 14.0))
             Paint::Background(Color::hex(0x18181B))
-            Interact::Cursor(Pointer)
+            Interact::Cursor(CursorIcon::Pointer)
         });
         let save_lbl: NodeId = ctx.text(
             ORDER_LABEL_SAVE.to_string(),
             style! {
-                Text::Size(14.0)
+                Text::Size(Length::Number(14.0))
                 Text::Color(COLOR_WHITE)
             },
         );
@@ -834,17 +834,17 @@ impl OrderWorkspaceFixture {
             }
         });
         let back_btn: NodeId = ctx.view(style! {
-            Flex::Direction(Row)
-            Size::Width(Length::Number(180.0))
-            Size::Height(Length::Number(36.0))
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Number(180.0))
+            Height::Size(Length::Number(36.0))
             Space::Padding(Edges::symmetric(6.0, 12.0))
             Paint::Background(Color::hex(0x52525B))
-            Interact::Cursor(Pointer)
+            Interact::Cursor(CursorIcon::Pointer)
         });
         let back_lbl: NodeId = ctx.text(
             ORDER_LABEL_BACK.to_string(),
             style! {
-                Text::Size(14.0)
+                Text::Size(Length::Number(14.0))
                 Text::Color(COLOR_WHITE)
             },
         );
@@ -866,7 +866,7 @@ impl OrderWorkspaceFixture {
         let status_node: NodeId = ctx.text(
             signals.status.get_untracked(),
             style! {
-                Text::Size(14.0)
+                Text::Size(Length::Number(14.0))
                 Text::Color(Color::hex(0x0F766E))
             },
         );
@@ -892,17 +892,17 @@ impl OrderWorkspaceFixture {
         let mut out: Vec<NodeId> = vec![heading, qty_input, save_btn, back_btn, status_node];
         if config.get_occlude_save_button() {
             let blocker: NodeId = ctx.portal(style! {
-                Layout::Position(Absolute)
+                Layout::Position(Position::Absolute)
                 Space::Inset(Inset::new(Some(96.0), None, None, Some(0.0)))
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(56.0))
-                Layout::ZIndex(100)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(56.0))
+                Layout::ZIndex(ZIndex::Layer(100))
                 Paint::Background(Color::rgba(15, 23, 42, 180))
             });
             let blocker_lbl: NodeId = ctx.text(
                 ORDER_LABEL_BLOCKER.to_string(),
                 style! {
-                    Text::Size(13.0)
+                    Text::Size(Length::Number(13.0))
                     Text::Color(COLOR_WHITE)
                 },
             );

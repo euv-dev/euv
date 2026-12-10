@@ -25,6 +25,8 @@ pub use {
     serde_json::Value, verify_protocol::*,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::thread::{self, Builder};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::{BorrowMutError, Cell, RefCell, RefMut},
@@ -41,10 +43,8 @@ use std::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{env::temp_dir, fs, path::PathBuf, time::Instant};
-#[cfg(all(
-    any(debug_assertions, feature = "devtools"),
-    not(target_arch = "wasm32")
-))]
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 use std::{
     ffi::{CStr, CString, NulError, c_char},
     io::{self, ErrorKind, Read, Write},
@@ -53,13 +53,14 @@ use std::{
     ptr::null_mut,
     slice::from_raw_parts,
     str::{Lines, SplitWhitespace},
-    sync::{
-        Mutex,
-        mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel},
-    },
-    thread::{self, Builder, JoinHandle, sleep},
+    sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel},
+    thread::{JoinHandle, sleep},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(debug_assertions, feature = "devtools"))]
+use tokio::sync::{RwLock, RwLockWriteGuard};
 
 #[cfg(target_arch = "wasm32")]
 use euv::web_sys::{Performance, Window, window};

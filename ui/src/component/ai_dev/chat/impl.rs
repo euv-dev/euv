@@ -294,99 +294,99 @@ impl EuvChatMessage {
         let avatar_surf: SurfaceColors = palette.surface(avatar_role);
         let a11y_label: String = format!("{display_author} message");
         let root_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::Direction(Column)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
             Flex::AlignItems(if is_user { AlignItems::End } else { AlignItems::Start })
-            Space::Gap(4.0)
-            Flex::Shrink(0.0)
+            Space::Gap(Length::Number(4.0))
+            Flex::Shrink(FlexFactor::None)
             Paint::Background(COLOR_TRANSPARENT)
         }
         .with_overrides(*style);
         let header_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::Direction(Row)
-            Flex::AlignItems(Center)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(if is_user { JustifyContent::End } else { JustifyContent::Start })
-            Space::Gap(6.0)
+            Space::Gap(Length::Number(6.0))
             Space::Padding(Edges::new(0.0, 2.0, 0.0, 2.0))
         };
         let avatar_st: Style = style! {
-            Size::Width(Length::Number(CHAT_AVATAR_SIZE))
-            Size::Height(Length::Number(CHAT_AVATAR_SIZE))
-            Flex::Direction(Row)
-            Flex::JustifyContent(Center)
-            Flex::AlignItems(Center)
-            Flex::Shrink(0.0)
+            Width::Size(Length::Number(CHAT_AVATAR_SIZE))
+            Height::Size(Length::Number(CHAT_AVATAR_SIZE))
+            Flex::Direction(FlexDirection::Row)
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::Shrink(FlexFactor::None)
             Paint::Background(avatar_surf.get_bg())
-            Paint::Radius(RADIUS_PILL)
+            Paint::Radius(Length::Number(RADIUS_PILL))
         };
         let avatar_txt_st: Style = style! {
-            Text::Size(10.0)
-            Text::Weight(Bold)
+            Text::Size(Length::Number(10.0))
+            Text::Weight(FontWeight::Bold)
             Text::Color(avatar_surf.get_fg())
         };
         let author_txt_st: Style = style! {
-            Text::Size(12.5)
-            Text::Weight(SemiBold)
+            Text::Size(Length::Number(12.5))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(palette.get_foreground())
         };
         let ts_txt_st: Style = style! {
-            Text::Size(11.0)
+            Text::Size(Length::Number(11.0))
             Text::Color(palette.get_muted_foreground())
         };
         let bubble_st: Style = if is_user {
             style! {
-                Size::MaxWidth(Length::Percent(82.0))
-                Size::MinWidth(Length::Number(44.0))
-                Flex::Direction(Column)
-                Flex::AlignItems(Start)
-                Space::Gap(SPACE_XS)
+                Width::Max(Length::Percent(82.0))
+                Width::Min(Length::Number(44.0))
+                Flex::Direction(FlexDirection::Column)
+                Flex::AlignItems(AlignItems::Start)
+                Space::Gap(Length::Number(SPACE_XS))
                 Space::Padding(Edges::new(10.0, 14.0, 10.0, 14.0))
-                Flex::Shrink(0.0)
+                Flex::Shrink(FlexFactor::None)
                 Paint::Background(card_surf.get_bg())
                 Paint::Border(Border::new(geom.get_border_width(), card_surf.get_border()))
-                Paint::Radius(geom.get_radius_lg())
+                Paint::Radius(Length::Number(geom.get_radius_lg()))
             }
         } else {
             style! {
-                Size::MaxWidth(Length::Percent(92.0))
-                Size::MinWidth(Length::Number(44.0))
-                Flex::Direction(Column)
-                Flex::AlignItems(Start)
-                Space::Gap(SPACE_XS)
+                Width::Max(Length::Percent(92.0))
+                Width::Min(Length::Number(44.0))
+                Flex::Direction(FlexDirection::Column)
+                Flex::AlignItems(AlignItems::Start)
+                Space::Gap(Length::Number(SPACE_XS))
                 Space::Padding(Edges::new(10.0, 14.0, 10.0, 14.0))
-                Flex::Shrink(0.0)
+                Flex::Shrink(FlexFactor::None)
                 Paint::Background(card_surf.get_bg())
                 Paint::Border(Border::new(geom.get_border_width(), card_surf.get_border()))
-                Paint::Radius(geom.get_radius_lg())
+                Paint::Radius(Length::Number(geom.get_radius_lg()))
             }
         };
         let chips_row_st: Style = style! {
-            Size::MaxWidth(Length::Percent(100.0))
-            Flex::Direction(Row)
-            Flex::Wrap(Wrap)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_XS)
+            Width::Max(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let actions_row_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(CHAT_ACTION_BTN_SIZE))
-            Flex::Direction(Row)
-            Flex::AlignItems(Center)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(CHAT_ACTION_BTN_SIZE))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(if is_user { JustifyContent::End } else { JustifyContent::Start })
-            Space::Gap(2.0)
+            Space::Gap(Length::Number(2.0))
             Space::Padding(Edges::new(0.0, 2.0, 0.0, 2.0))
-            Paint::Opacity(0.0)
-            Interact::PointerEvents(None)
+            Paint::Opacity(Opacity::Transparent)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let body_node: NodeId = if is_user && citations_sig.is_none() {
             let user_txt_st: Style = style! {
-                Size::MaxWidth(Length::Percent(100.0))
-                Text::Size(14.0)
-                Text::LineHeight(1.45)
+                Width::Max(Length::Percent(100.0))
+                Text::Size(Length::Number(14.0))
+                Text::LineHeight(LineHeight::Number(1.45))
                 Text::Color(card_surf.get_fg())
-                Text::Overflow(Wrap)
-                Text::SelectMode(SelectAndCopy)
+                Text::Overflow(TextOverflow::Wrap)
+                Text::SelectMode(TextSelectMode::SelectAndCopy)
             };
             let initial_text: String = content_sig.get_untracked();
             let mut txt_node: NodeId = NodeId::default();
@@ -623,11 +623,11 @@ impl EuvChatMessage {
         };
         let has_token_usage: bool = !token_usage.trim().is_empty();
         let token_usage_txt_st: Style = style! {
-            Text::Family(Monospace)
-            Text::Size(11.0)
+            Text::Family(FontFamily::Monospace)
+            Text::Size(Length::Number(11.0))
             Text::Color(palette.get_muted_foreground())
             Space::Padding(Edges::new(0.0, 4.0, 0.0, 4.0))
-            Flex::Shrink(0.0)
+            Flex::Shrink(FlexFactor::None)
         };
         let mounted: NodeId = view! {
             column {
@@ -1039,40 +1039,40 @@ impl EuvChatThread {
         let sticky_bottom: Signal<bool> = Signal::new(true);
         let show_jump_pill: Signal<bool> = Signal::new(false);
         let root_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::Direction(Column)
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_SM))
         }
         .with_overrides(*style);
         let scroll_st: Style = if auto_h {
             style! {
-                Size::Width(Length::Percent(100.0))
-                Flex::Direction(Column)
-                Space::Gap(SPACE_SM)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_SM))
             }
         } else {
             style! {
-                Size::Width(Length::Percent(100.0))
-                Size::MaxHeight(Length::Number(max_h))
-                Flex::Direction(Column)
-                Space::Gap(SPACE_SM)
-                Layout::Overflow(Scroll)
+                Width::Size(Length::Percent(100.0))
+                Height::Max(Length::Number(max_h))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_SM))
+                Layout::Overflow(Overflow::Scroll)
             }
         };
         let host_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::Direction(Column)
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let anchor_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(1.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(1.0))
         };
         let jump_row_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Layout::Display(None)
-            Flex::Direction(Row)
-            Flex::JustifyContent(End)
+            Width::Size(Length::Percent(100.0))
+            Layout::Display(Display::None)
+            Flex::Direction(FlexDirection::Row)
+            Flex::JustifyContent(JustifyContent::End)
         };
         let mut scroll_node: NodeId = NodeId::default();
         let mut list_host: NodeId = NodeId::default();
@@ -1192,36 +1192,36 @@ impl EuvChatThread {
                         let gm: ThemeGeometry = tok.get_geometry();
                         let surf: SurfaceColors = pal.surface(SurfaceRole::Card);
                         let empty_st: Style = style! {
-                            Size::Width(Length::Percent(100.0))
-                            Flex::Direction(Column)
-                            Space::Gap(SPACE_XS)
+                            Width::Size(Length::Percent(100.0))
+                            Flex::Direction(FlexDirection::Column)
+                            Space::Gap(Length::Number(SPACE_XS))
                             Space::Padding(Edges::all(SPACE_LG))
                             Paint::Background(surf.get_bg())
                             Paint::Border(Border::new(gm.get_border_width(), surf.get_border()))
-                            Paint::Radius(gm.get_radius_lg())
+                            Paint::Radius(Length::Number(gm.get_radius_lg()))
                         };
                         let head_row_st: Style = style! {
-                            Size::Width(Length::Percent(100.0))
-                            Flex::Direction(Row)
-                            Flex::AlignItems(Stretch)
-                            Space::Gap(SPACE_SM)
+                            Width::Size(Length::Percent(100.0))
+                            Flex::Direction(FlexDirection::Row)
+                            Flex::AlignItems(AlignItems::Stretch)
+                            Space::Gap(Length::Number(SPACE_SM))
                         };
                         let bar_st: Style = style! {
-                            Size::Width(Length::Number(CHAT_ACCENT_BAR_WIDTH))
-                            Flex::AlignSelf(Stretch)
-                            Flex::Shrink(0.0)
+                            Width::Size(Length::Number(CHAT_ACCENT_BAR_WIDTH))
+                            Flex::AlignSelf(AlignSelf::Stretch)
+                            Flex::Shrink(FlexFactor::None)
                             Paint::Background(pal.get_primary())
-                            Paint::Radius(RADIUS_PILL)
+                            Paint::Radius(Length::Number(RADIUS_PILL))
                         };
                         let title_st: Style = style! {
-                            Text::Size(15.0)
-                            Text::Weight(SemiBold)
+                            Text::Size(Length::Number(15.0))
+                            Text::Weight(FontWeight::SemiBold)
                             Text::Color(surf.get_fg())
                         };
                         let sub_st: Style = style! {
-                            Text::Size(13.0)
+                            Text::Size(Length::Number(13.0))
                             Text::Color(pal.get_muted_foreground())
-                            Text::Overflow(Wrap)
+                            Text::Overflow(TextOverflow::Wrap)
                         };
                         let empty_node: NodeId = view! {
                             column {
@@ -1512,51 +1512,51 @@ impl EuvChatComposer {
         let initial_val: String = value_sig.get_untracked();
         let initial_h: f32 = compute_composer_height(initial_val.as_str());
         let root_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::Direction(Column)
-            Space::Gap(6.0)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(6.0))
             Space::Padding(Edges::new(10.0, 12.0, 8.0, 12.0))
             Paint::Background(card_surf.get_bg())
             Paint::Border(Border::new(geom.get_border_width(), card_surf.get_border()))
-            Paint::Radius(geom.get_radius_xl().max(16.0))
+            Paint::Radius(Length::Number(geom.get_radius_xl().max(16.0)))
             Paint::Shadow(geom.get_shadow_sm())
         }
         .with_overrides(*style);
         let input_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(initial_h))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(initial_h))
             Space::Padding(Edges::new(2.0, 2.0, 2.0, 2.0))
             Paint::Background(COLOR_TRANSPARENT)
             Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))
-            Layout::Overflow(Scroll)
+            Layout::Overflow(Overflow::Scroll)
             Text::Color(card_surf.get_fg())
-            Text::Size(geom.get_font_body())
+            Text::Size(Length::Number(geom.get_font_body()))
         };
         let footer_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::Direction(Row)
-            Flex::AlignItems(Center)
-            Flex::JustifyContent(SpaceBetween)
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::new(2.0, 0.0, 0.0, 0.0))
         };
         let left_tools_st: Style = style! {
-            Flex::Direction(Row)
-            Flex::AlignItems(Center)
-            Flex::Wrap(Wrap)
-            Space::Gap(SPACE_XS)
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::Wrap(FlexWrap::Wrap)
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let right_tools_st: Style = style! {
-            Flex::Direction(Row)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
-            Flex::Shrink(0.0)
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+            Flex::Shrink(FlexFactor::None)
         };
         let status_txt_st: Style = style! {
-            Text::Family(Monospace)
-            Text::Size(11.0)
+            Text::Family(FontFamily::Monospace)
+            Text::Size(Length::Number(11.0))
             Text::Color(palette.get_muted_foreground())
-            Flex::Shrink(0.0)
+            Flex::Shrink(FlexFactor::None)
         };
         let status_sig_opt: Option<Signal<String>> = *status_text;
         let init_status_text: String = status_sig_opt
@@ -1565,16 +1565,16 @@ impl EuvChatComposer {
         let has_status_sig: bool = status_sig_opt.is_some();
         let mut status_text_node: NodeId = NodeId::default();
         let action_host_st: Style = style! {
-            Flex::Direction(Row)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_XS)
-            Flex::Shrink(0.0)
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+            Flex::Shrink(FlexFactor::None)
         };
         let chips_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::Direction(Row)
-            Flex::Wrap(Wrap)
-            Space::Gap(SPACE_XS)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let on_change_cb = move |ui_event: &Event| {
             if let EventKind::Change(next_text) = ui_event.get_kind() {
@@ -1599,19 +1599,19 @@ impl EuvChatComposer {
         let model_list_click: Rc<Vec<String>> = Rc::clone(&model_list);
         let muted_surf: SurfaceColors = palette.surface(SurfaceRole::Muted);
         let model_pill_st: Style = style! {
-            Size::Height(Length::Number(26.0))
-            Flex::Direction(Row)
-            Flex::AlignItems(Center)
+            Height::Size(Length::Number(26.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
             Space::Padding(Edges::new(0.0, 10.0, 0.0, 10.0))
-            Paint::Radius(RADIUS_PILL)
+            Paint::Radius(Length::Number(RADIUS_PILL))
             Paint::Background(muted_surf.get_bg())
-            Interact::Cursor(Pointer)
+            Interact::Cursor(CursorIcon::Pointer)
         };
         let model_pill_txt_st: Style = style! {
-            Text::Size(12.0)
-            Text::Weight(Medium)
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::Medium)
             Text::Color(palette.get_muted_foreground())
-            Interact::PointerEvents(None)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let model_btn: NodeId = view! {
             row {
@@ -1845,23 +1845,23 @@ impl EuvChatComposer {
                 let btn_node: NodeId = with_context(ctx_btn.clone(), || {
                     let live_pal: ThemePalette = tok.get_palette();
                     let icon_st: Style = style! {
-                        Size::Width(Length::Number(15.0))
-                        Size::Height(Length::Number(15.0))
-                        Interact::PointerEvents(None)
+                        Width::Size(Length::Number(15.0))
+                        Height::Size(Length::Number(15.0))
+                        Interact::PointerEvents(PointerEvents::None)
                     };
                     if is_stream {
                         let stop_surf: SurfaceColors = live_pal.surface(SurfaceRole::Destructive);
                         let stop_fg: Color = stop_surf.get_fg();
                         let stop_st: Style = style! {
-                            Size::Width(Length::Number(CHAT_COMPOSER_SEND_SIZE))
-                            Size::Height(Length::Number(CHAT_COMPOSER_SEND_SIZE))
-                            Flex::Direction(Row)
-                            Flex::AlignItems(Center)
-                            Flex::JustifyContent(Center)
-                            Paint::Radius(RADIUS_PILL)
+                            Width::Size(Length::Number(CHAT_COMPOSER_SEND_SIZE))
+                            Height::Size(Length::Number(CHAT_COMPOSER_SEND_SIZE))
+                            Flex::Direction(FlexDirection::Row)
+                            Flex::AlignItems(AlignItems::Center)
+                            Flex::JustifyContent(JustifyContent::Center)
+                            Paint::Radius(Length::Number(RADIUS_PILL))
                             Paint::Background(stop_surf.get_bg())
-                            Interact::Cursor(Pointer)
-                            Flex::Shrink(0.0)
+                            Interact::Cursor(CursorIcon::Pointer)
+                            Flex::Shrink(FlexFactor::None)
                         };
                         view! {
                             row {
@@ -1885,16 +1885,16 @@ impl EuvChatComposer {
                         let send_surf: SurfaceColors = live_pal.surface(SurfaceRole::Primary);
                         let send_fg: Color = send_surf.get_fg();
                         let send_st: Style = style! {
-                            Size::Width(Length::Number(CHAT_COMPOSER_SEND_SIZE))
-                            Size::Height(Length::Number(CHAT_COMPOSER_SEND_SIZE))
-                            Flex::Direction(Row)
-                            Flex::AlignItems(Center)
-                            Flex::JustifyContent(Center)
-                            Paint::Radius(RADIUS_PILL)
+                            Width::Size(Length::Number(CHAT_COMPOSER_SEND_SIZE))
+                            Height::Size(Length::Number(CHAT_COMPOSER_SEND_SIZE))
+                            Flex::Direction(FlexDirection::Row)
+                            Flex::AlignItems(AlignItems::Center)
+                            Flex::JustifyContent(JustifyContent::Center)
+                            Paint::Radius(Length::Number(RADIUS_PILL))
                             Paint::Background(send_surf.get_bg())
-                            if disabled { Paint::Opacity(0.45) } else { Paint::Opacity(1.0) }
-                            Interact::Cursor(Pointer)
-                            Flex::Shrink(0.0)
+                            if disabled { Paint::Opacity(Opacity::Number(0.45)) } else { Paint::Opacity(Opacity::Opaque) }
+                            Interact::Cursor(CursorIcon::Pointer)
+                            Flex::Shrink(FlexFactor::None)
                         };
                         view! {
                             row {

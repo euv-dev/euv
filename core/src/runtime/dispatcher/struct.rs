@@ -55,8 +55,10 @@ pub(crate) struct UiDispatchTask {
     /// Sendable closure executed on the UI thread.
     pub(crate) callback: Box<dyn FnOnce() + Send + 'static>,
 }
+// SAFETY: Tasks are only accessed through exclusive `RwLockWriteGuard`s, moved out under that guard, and consumed on the UI thread; no shared references to callbacks escape.
+unsafe impl Sync for UiDispatchTask {}
 
-/// Priority-laned FIFO storage and optional OS event-loop wakeup hook guarded by the queue mutex.
+/// Priority-laned FIFO storage and optional OS event-loop wakeup hook guarded by the queue `RwLock`.
 #[derive(Data, Default)]
 pub(crate) struct UiDispatcherQueues {
     /// Highest-priority lane drained ahead of normal and background work.
@@ -83,7 +85,7 @@ pub(crate) struct UiDispatcherShared {
     #[get(type(copy))]
     pub(crate) policy: DispatchBackpressurePolicy,
     /// Synchronized priority lanes and wakeup callback slot.
-    pub(crate) queues: Mutex<UiDispatcherQueues>,
+    pub(crate) queues: RwLock<UiDispatcherQueues>,
     /// Atomic mirror of total queued task count enabling lock-free `has_pending()` checks.
     pub(crate) pending_count: AtomicUsize,
     /// Atomic peak queue depth observed across the dispatcher lifetime.

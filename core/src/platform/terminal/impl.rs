@@ -1545,7 +1545,7 @@ impl PlatformBackend for TerminalPlatform {
         if self.get_emit_os_streams() || env::var(ENV_EUV_PREFS_PATH).is_ok() {
             return PlatformStorageHandle::disk_json();
         }
-        PlatformStorageHandle::from_shared_map(Arc::new(Mutex::new(self.get_storage().clone())))
+        PlatformStorageHandle::from_shared_map(Arc::new(RwLock::new(self.get_storage().clone())))
     }
 
     /// Reads a key from terminal session storage via `PlatformStorage`.

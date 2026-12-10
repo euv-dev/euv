@@ -259,21 +259,21 @@ impl PlatformStorageHandle {
     #[must_use]
     pub fn in_memory() -> Self {
         Self {
-            backend: PlatformStorageBackend::InMemory(Arc::new(Mutex::new(HashMap::new()))),
+            backend: PlatformStorageBackend::InMemory(Arc::new(RwLock::new(HashMap::new()))),
         }
     }
 
-    /// Creates a storage handle sharing an existing `Arc<Mutex<HashMap<String, String>>>` mirror map.
+    /// Creates a storage handle sharing an existing `Arc<RwLock<HashMap<String, String>>>` mirror map.
     ///
     /// # Arguments
     ///
-    /// - `Arc<Mutex<HashMap<String, String>>>` - Shared backing key-value map.
+    /// - `Arc<RwLock<HashMap<String, String>>>` - Shared backing key-value map.
     ///
     /// # Returns
     ///
     /// - `Self` - Shared in-memory storage handle.
     #[must_use]
-    pub fn from_shared_map(map: Arc<Mutex<HashMap<String, String>>>) -> Self {
+    pub fn from_shared_map(map: Arc<RwLock<HashMap<String, String>>>) -> Self {
         Self {
             backend: PlatformStorageBackend::InMemory(map),
         }
@@ -318,7 +318,7 @@ impl PlatformStorageHandle {
     #[must_use]
     pub fn web_local_storage() -> Self {
         Self {
-            backend: PlatformStorageBackend::WebLocalStorage(Arc::new(Mutex::new(HashMap::new()))),
+            backend: PlatformStorageBackend::WebLocalStorage(Arc::new(RwLock::new(HashMap::new()))),
         }
     }
 
@@ -331,9 +331,9 @@ impl PlatformStorageHandle {
     #[must_use]
     pub fn apple_user_defaults() -> Self {
         Self {
-            backend: PlatformStorageBackend::AppleUserDefaults(Arc::new(
-                Mutex::new(HashMap::new()),
-            )),
+            backend: PlatformStorageBackend::AppleUserDefaults(Arc::new(RwLock::new(
+                HashMap::new(),
+            ))),
         }
     }
 
@@ -351,10 +351,9 @@ impl PlatformStorageHandle {
     pub fn get(&self, key: &str) -> Option<String> {
         let Self { backend } = self;
         match backend {
-            PlatformStorageBackend::InMemory(map) => map
-                .lock()
-                .ok()
-                .and_then(|guard: MutexGuard<'_, HashMap<String, String>>| guard.get(key).cloned()),
+            PlatformStorageBackend::InMemory(map) => safe_rwlock_read(map).and_then(
+                |guard: RwLockReadGuard<'_, HashMap<String, String>>| guard.get(key).cloned(),
+            ),
             #[cfg(not(target_arch = "wasm32"))]
             PlatformStorageBackend::DiskJson(custom_path) => {
                 disk_prefs_get(custom_path.as_deref(), key)
@@ -362,15 +361,19 @@ impl PlatformStorageHandle {
             #[cfg(target_arch = "wasm32")]
             PlatformStorageBackend::WebLocalStorage(fallback) => web_local_storage_get(key)
                 .or_else(|| {
-                    fallback.lock().ok().and_then(
-                        |guard: MutexGuard<'_, HashMap<String, String>>| guard.get(key).cloned(),
+                    safe_rwlock_read(fallback).and_then(
+                        |guard: RwLockReadGuard<'_, HashMap<String, String>>| {
+                            guard.get(key).cloned()
+                        },
                     )
                 }),
             #[cfg(target_os = "ios")]
             PlatformStorageBackend::AppleUserDefaults(fallback) => ios_user_defaults_get(key)
                 .or_else(|| {
-                    fallback.lock().ok().and_then(
-                        |guard: MutexGuard<'_, HashMap<String, String>>| guard.get(key).cloned(),
+                    safe_rwlock_read(fallback).and_then(
+                        |guard: RwLockReadGuard<'_, HashMap<String, String>>| {
+                            guard.get(key).cloned()
+                        },
                     )
                 }),
         }
@@ -391,7 +394,8 @@ impl PlatformStorageHandle {
         let Self { backend } = self;
         match backend {
             PlatformStorageBackend::InMemory(map) => {
-                if let Ok(mut guard) = map.lock() {
+                if let Some(guard) = safe_rwlock_write(map) {
+                    let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
                     let _: Option<String> = guard.insert(key.to_string(), value.to_string());
                 }
                 Ok(())
@@ -402,7 +406,8 @@ impl PlatformStorageHandle {
             }
             #[cfg(target_arch = "wasm32")]
             PlatformStorageBackend::WebLocalStorage(fallback) => {
-                if let Ok(mut guard) = fallback.lock() {
+                if let Some(guard) = safe_rwlock_write(fallback) {
+                    let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
                     let _: Option<String> = guard.insert(key.to_string(), value.to_string());
                 }
                 let _: bool = web_local_storage_set(key, value);
@@ -410,7 +415,8 @@ impl PlatformStorageHandle {
             }
             #[cfg(target_os = "ios")]
             PlatformStorageBackend::AppleUserDefaults(fallback) => {
-                if let Ok(mut guard) = fallback.lock() {
+                if let Some(guard) = safe_rwlock_write(fallback) {
+                    let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
                     let _: Option<String> = guard.insert(key.to_string(), value.to_string());
                 }
                 let _: bool = ios_user_defaults_set(key, value);
@@ -433,7 +439,8 @@ impl PlatformStorageHandle {
         let Self { backend } = self;
         match backend {
             PlatformStorageBackend::InMemory(map) => {
-                if let Ok(mut guard) = map.lock() {
+                if let Some(guard) = safe_rwlock_write(map) {
+                    let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
                     let _: Option<String> = guard.remove(key);
                 }
                 Ok(())
@@ -444,7 +451,8 @@ impl PlatformStorageHandle {
             }
             #[cfg(target_arch = "wasm32")]
             PlatformStorageBackend::WebLocalStorage(fallback) => {
-                if let Ok(mut guard) = fallback.lock() {
+                if let Some(guard) = safe_rwlock_write(fallback) {
+                    let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
                     let _: Option<String> = guard.remove(key);
                 }
                 let _: bool = web_local_storage_remove(key);
@@ -452,7 +460,8 @@ impl PlatformStorageHandle {
             }
             #[cfg(target_os = "ios")]
             PlatformStorageBackend::AppleUserDefaults(fallback) => {
-                if let Ok(mut guard) = fallback.lock() {
+                if let Some(guard) = safe_rwlock_write(fallback) {
+                    let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
                     let _: Option<String> = guard.remove(key);
                 }
                 let _: bool = ios_user_defaults_remove(key);
@@ -474,7 +483,8 @@ impl PlatformStorageHandle {
         let Self { backend } = self;
         match backend {
             PlatformStorageBackend::InMemory(map) => {
-                if let Ok(mut guard) = map.lock() {
+                if let Some(guard) = safe_rwlock_write(map) {
+                    let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
                     guard.clear();
                 }
                 Ok(())
@@ -485,7 +495,8 @@ impl PlatformStorageHandle {
             }
             #[cfg(target_arch = "wasm32")]
             PlatformStorageBackend::WebLocalStorage(fallback) => {
-                if let Ok(mut guard) = fallback.lock() {
+                if let Some(guard) = safe_rwlock_write(fallback) {
+                    let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
                     guard.clear();
                 }
                 let _: bool = web_local_storage_clear();
@@ -493,7 +504,8 @@ impl PlatformStorageHandle {
             }
             #[cfg(target_os = "ios")]
             PlatformStorageBackend::AppleUserDefaults(fallback) => {
-                if let Ok(mut guard) = fallback.lock() {
+                if let Some(guard) = safe_rwlock_write(fallback) {
+                    let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
                     guard.clear();
                 }
                 Ok(())

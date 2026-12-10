@@ -412,13 +412,13 @@ impl HmrHub {
     pub fn new(initial_ota: OtaBundleState) -> Self {
         Self {
             revision: AtomicU64::new(1),
-            last_event: Mutex::new(Some(HmrEvent::new(
+            last_event: RwLock::new(Some(HmrEvent::new(
                 1,
                 HmrEventKind::Reload,
                 MSG_INITIAL_BUILD_READY.to_string(),
                 Vec::new(),
             ))),
-            ota_state: Mutex::new(initial_ota),
+            ota_state: RwLock::new(initial_ota),
             running: AtomicBool::new(true),
         }
     }
@@ -458,9 +458,12 @@ impl HmrHub {
         } = self;
         let next_rev: u64 = revision.fetch_add(1, Ordering::AcqRel) + 1;
         let ui_event: HmrEvent = HmrEvent::new(next_rev, kind, message, changed_files);
-        if let Ok(mut guard) = last_event.lock() {
-            *guard = Some(ui_event);
-        }
+        let Some(mut guard): Option<RwLockWriteGuard<'_, Option<HmrEvent>>> =
+            safe_rwlock_write(last_event)
+        else {
+            return next_rev;
+        };
+        *guard = Some(ui_event);
         next_rev
     }
 
@@ -472,9 +475,12 @@ impl HmrHub {
     /// - `OtaBundleState` - Freshly compiled and signed OTA artifact.
     pub fn set_ota_state(&self, next_state: OtaBundleState) {
         let Self { ota_state, .. } = self;
-        if let Ok(mut guard) = ota_state.lock() {
-            *guard = next_state;
-        }
+        let Some(mut guard): Option<RwLockWriteGuard<'_, OtaBundleState>> =
+            safe_rwlock_write(ota_state)
+        else {
+            return;
+        };
+        *guard = next_state;
     }
 
     /// Returns a cloned copy of the latest published `HmrEvent`.
@@ -489,10 +495,8 @@ impl HmrHub {
     #[must_use]
     pub fn current_event(&self) -> Option<HmrEvent> {
         let Self { last_event, .. } = self;
-        last_event
-            .lock()
-            .ok()
-            .and_then(|event_guard: MutexGuard<'_, Option<HmrEvent>>| event_guard.clone())
+        let guard: RwLockReadGuard<'_, Option<HmrEvent>> = safe_rwlock_read(last_event)?;
+        guard.clone()
     }
 
     /// Returns a cloned snapshot of the active OTA manifest and `.wasm` bytes.
@@ -503,14 +507,12 @@ impl HmrHub {
     ///
     /// # Returns
     ///
-    /// - `Option<OtaBundleState>` - Active OTA artifact if lock is unpoisoned.
+    /// - `Option<OtaBundleState>` - Active OTA artifact snapshot.
     #[must_use]
     pub fn ota_snapshot(&self) -> Option<OtaBundleState> {
         let Self { ota_state, .. } = self;
-        ota_state
-            .lock()
-            .ok()
-            .map(|ota_guard: MutexGuard<'_, OtaBundleState>| ota_guard.clone())
+        let guard: RwLockReadGuard<'_, OtaBundleState> = safe_rwlock_read(ota_state)?;
+        Some(guard.clone())
     }
 
     /// Signals all background HTTP and watcher threads to exit cleanly.

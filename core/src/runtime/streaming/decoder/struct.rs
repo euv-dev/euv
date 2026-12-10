@@ -37,9 +37,9 @@ pub(crate) struct StreamWorkerContext {
     /// 4-lane priority work-stealing queue with coalescing and atomic cancellation.
     pub(crate) queue: Arc<PriorityStreamQueue>,
     /// Shared optional `.euvpak` archive backing zero-copy worker reads.
-    pub(crate) vfs: Mutex<Option<Arc<EuvPakArchive>>>,
+    pub(crate) vfs: RwLock<Option<Arc<EuvPakArchive>>>,
     /// Completed decoded jobs awaiting O(1) main-thread ingestion.
-    pub(crate) completed: Mutex<VecDeque<CompletedStreamJob>>,
+    pub(crate) completed: RwLock<VecDeque<CompletedStreamJob>>,
     /// Lock-free count of completed jobs pending main-thread ingestion.
     pub(crate) completed_count: AtomicUsize,
     /// Count of workers currently executing a popped decode job.

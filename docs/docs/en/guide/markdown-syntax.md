@@ -170,9 +170,9 @@ impl DemoPage {
     pub fn render(&self) -> NodeId {
         let count: LocalState<i32> = state!(42);
         let card_style: Style = style! {
-            Flex::AlignItems(Center)
-            Layout::Overflow(Hidden)
-            Size::Width(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Center)
+            Layout::Overflow(Overflow::Hidden)
+            Width::Size(Length::Percent(100.0))
         };
         let label_text = move || -> String { format!("Count: {}", count.get()) };
         view! {

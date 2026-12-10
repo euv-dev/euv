@@ -8,19 +8,17 @@ pub struct AlignedAtomicUsize {
     pub(crate) value: AtomicUsize,
 }
 
-/// Per-worker cache-line-isolated wake slot preventing N-way mutex convoys and cross-core invalidations.
+/// Per-worker atomic wake generation preventing N-way mutex convoys and cross-core invalidations.
 #[cfg(not(target_arch = "wasm32"))]
 #[repr(align(128))]
 #[derive(Debug, Default)]
 pub(crate) struct EngineWorkerSlot {
-    /// Monotonically incremented dispatch epoch signaling new work to this worker.
+    /// Monotonically incremented dispatch wake generation signaling new work to this worker.
     pub(crate) epoch: AtomicUsize,
-    /// Non-zero while this worker thread is parked inside its private condvar wait.
+    /// Non-zero while this worker thread is parked waiting for an `unpark()` futex wake.
     pub(crate) parked: AtomicUsize,
-    /// Private mutex synchronizing only this worker's park and wake transitions.
-    pub(crate) lock: Mutex<()>,
-    /// Private condition variable waking only this worker on new work or pool shutdown.
-    pub(crate) wake: Condvar,
+    /// Non-zero while this worker thread can accept dispatches; cleared before a panicking worker exits.
+    pub(crate) alive: AtomicUsize,
 }
 
 /// Shared 128-byte aligned job dispatch header coordinating the calling thread and persistent background workers.
@@ -30,18 +28,10 @@ pub(crate) struct EngineWorkerSlot {
 pub(crate) struct EnginePoolShared {
     /// Raw pointer address of the active stack-pinned `EngineDispatchJob` (`0` while idle).
     pub(crate) active_job: AtomicUsize,
-    /// Count of background workers woken for the active dispatch epoch.
-    pub(crate) active_workers: AtomicUsize,
     /// Adaptive spin iteration limit (`ENGINE_WORKER_SPIN_LIMIT_ACTIVE` vs `ENGINE_WORKER_SPIN_LIMIT_IDLE`).
     pub(crate) spin_limit: AtomicUsize,
     /// Non-zero once pool shutdown has been initiated by `Drop`.
     pub(crate) shutdown: AtomicUsize,
-    /// Cache-line-isolated flag set while the caller thread is parked awaiting worker completion.
-    pub(crate) caller_parked: AlignedAtomicUsize,
-    /// Mutex guarding caller parking transitions (never touched on the spin fast-path).
-    pub(crate) caller_lock: Mutex<()>,
-    /// Condition variable waking the caller thread when the final worker finishes an epoch.
-    pub(crate) wake_caller: Condvar,
     /// Contention-free per-worker wake slots indexed by worker ID `0..worker_count`.
     pub(crate) slots: Vec<EngineWorkerSlot>,
 }
@@ -54,6 +44,12 @@ pub(crate) struct EngineDispatchJob {
     pub(crate) payload_ptr: usize,
     /// Monomorphized trampoline invoking work for `(payload_ptr, worker_slot_index)`.
     pub(crate) invoke: unsafe fn(usize, usize),
+    /// Total background workers dispatched for this epoch (`1..=worker_count`).
+    pub(crate) dispatch_workers: usize,
+    /// Non-zero while the calling thread is parked waiting for the final worker to finish.
+    pub(crate) caller_parked: AtomicUsize,
+    /// Calling thread handle unparked by the final completing worker when `caller_parked != 0`.
+    pub(crate) caller_thread: Thread,
     /// Cache-line-isolated count of background workers that have completed this epoch.
     pub(crate) workers_done: AlignedAtomicUsize,
 }
@@ -98,7 +94,7 @@ pub struct EngineWorkerPool {
     pub(crate) worker_count: usize,
     /// Non-blocking re-entrancy guard ensuring nested dispatches run serially without deadlock.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) dispatch_guard: Mutex<()>,
+    pub(crate) dispatch_guard: RwLock<()>,
     /// Shared atomic epoch headers and per-worker wake slots.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) shared: Arc<EnginePoolShared>,

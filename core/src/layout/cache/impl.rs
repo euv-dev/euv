@@ -1442,6 +1442,7 @@ impl SplitLayoutCache {
     /// # Returns
     ///
     /// - `DisjointSplitCacheView` - Disjoint raw pointer view valid for the active commit wave.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn as_disjoint_commit_view(&mut self, arena_len: usize) -> DisjointSplitCacheView {
         self.ensure_len(arena_len);
         let Self {
@@ -1472,12 +1473,16 @@ impl SplitLayoutCache {
 }
 
 /// Disjoint per-slot cache writer is `Send` across parallel commit chunks.
+#[cfg(not(target_arch = "wasm32"))]
 unsafe impl Send for DisjointSplitCacheView {}
 
 /// Disjoint per-slot cache writer is `Sync` across parallel commit chunks touching bijective BFS arena indices.
+#[cfg(not(target_arch = "wasm32"))]
 unsafe impl Sync for DisjointSplitCacheView {}
 
 /// Lock-free disjoint per-slot writeback helper for `DisjointSplitCacheView`.
+#[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`DisjointSplitCacheView`].
 impl DisjointSplitCacheView {
     /// Commits a computed parallel layout slot exclusively into `idx`.
     ///
@@ -1489,6 +1494,7 @@ impl DisjointSplitCacheView {
     /// - `Option<FinalLayoutSlot>` - Computed final layout slot.
     /// - `Rect` - Conservative subtree bounding box.
     /// - `bool` - Whether subtree contains non-zero z-index children.
+    #[cfg(not(target_arch = "wasm32"))]
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub(crate) unsafe fn commit_slot(
         &self,

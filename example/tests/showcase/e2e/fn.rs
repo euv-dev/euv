@@ -4077,7 +4077,7 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
     let mut shrink_tree: SceneTree = SceneTree::default();
     let shrink_root: NodeId = shrink_tree.get_root();
     let mut modal_st: Style = style! {
-        Flex::Direction(Column)
+        Flex::Direction(FlexDirection::Column)
     };
     modal_st
         .get_mut_layout()
@@ -4091,7 +4091,7 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
         .set_height(Length::Number(48.0));
     let hdr_id: NodeId = shrink_tree.create_view(hdr_st);
     let mut sc_st: Style = style! {
-        Flex::Direction(Column)
+        Flex::Direction(FlexDirection::Column)
     };
     sc_st
         .get_mut_layout()
@@ -4120,7 +4120,7 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
         "max_height modal ScrollView must flex-shrink to 192px while keeping 600px scrollable content: {sc_box:?}"
     );
     let mut inner_sc_st: Style = style! {
-        Flex::Direction(Column)
+        Flex::Direction(FlexDirection::Column)
     };
     inner_sc_st
         .get_mut_layout()

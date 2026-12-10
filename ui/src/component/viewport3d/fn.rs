@@ -197,10 +197,10 @@ pub(crate) fn draw_viewport3d_selection_overlay(
     if !projected_any {
         return;
     }
-    let left: f32 = min_x.clamp(bounds.get_x(), bounds.get_x() + bounds.get_width());
-    let top: f32 = min_y.clamp(bounds.get_y(), bounds.get_y() + bounds.get_height());
-    let right: f32 = max_x.clamp(bounds.get_x(), bounds.get_x() + bounds.get_width());
-    let bottom: f32 = max_y.clamp(bounds.get_y(), bounds.get_y() + bounds.get_height());
+    let left: f32 = safe_clamp_f32(min_x, bounds.get_x(), bounds.get_x() + bounds.get_width());
+    let top: f32 = safe_clamp_f32(min_y, bounds.get_y(), bounds.get_y() + bounds.get_height());
+    let right: f32 = safe_clamp_f32(max_x, bounds.get_x(), bounds.get_x() + bounds.get_width());
+    let bottom: f32 = safe_clamp_f32(max_y, bounds.get_y(), bounds.get_y() + bounds.get_height());
     let sel_w: f32 = (right - left).max(12.0);
     let sel_h: f32 = (bottom - top).max(12.0);
     let accent: Color = tokens.get_palette().get_primary();
@@ -557,13 +557,21 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
         title: title_label,
         tokens: base_tokens,
     } = spec;
-    let ctx: Context = current_context();
+    let mut ctx: Context = current_context();
     let active_touches_sig: Signal<Vec<(u64, Point)>> = ctx.get_active_touches();
     let last_bounds_cell: Rc<Cell<Rect>> = Rc::new(Cell::new(Rect::new(0.0, 0.0, 640.0, 380.0)));
     let drag_cell: Rc<RefCell<EuvViewport3DDragState>> =
         Rc::new(RefCell::new(EuvViewport3DDragState::default()));
     let drag_down: Rc<RefCell<EuvViewport3DDragState>> = Rc::clone(&drag_cell);
+    let scene_down: SceneHandle = ctx.get_scene().clone();
+    let canvas_id_down: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let canvas_id_for_down: Rc<Cell<NodeId>> = Rc::clone(&canvas_id_down);
     let on_pointer_down = move |event: &Event| {
+        let focused_canvas: NodeId = canvas_id_for_down.get();
+        let _: Vec<(EventHandler, Event)> = scene_down.with_write(
+            |tree: &mut SceneTree| tree.update_focus(Some(focused_canvas)),
+            Vec::new(),
+        );
         if let EventKind::PointerDown(pos) = event.get_kind()
             && let Ok(mut guard) = drag_down.try_borrow_mut()
         {
@@ -700,6 +708,15 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
                 .set_pinch_distance(0.0);
         }
     };
+    let drag_cancel: Rc<RefCell<EuvViewport3DDragState>> = Rc::clone(&drag_cell);
+    let on_pointer_cancel = move |_: &Event| {
+        if let Ok(mut guard) = drag_cancel.try_borrow_mut() {
+            let _: &mut EuvViewport3DDragState = guard
+                .set_dragging(false)
+                .set_total_drag_px(0.0)
+                .set_pinch_distance(0.0);
+        }
+    };
     let on_scroll = move |event: &Event| {
         if let EventKind::Scroll(delta) = event.get_kind()
             && let Some(mut cam) = camera_sig.try_get_untracked()
@@ -713,7 +730,9 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
         let EventKind::KeyDown(code, mods) = event.get_kind() else {
             return;
         };
-        if *code == KeyCode::Character('f') || *code == KeyCode::Character('F') {
+        if *code == KeyCode::Escape && fs_sig.get_untracked() {
+            let _: bool = fs_sig.set_if_changed(false);
+        } else if *code == KeyCode::Character('f') || *code == KeyCode::Character('F') {
             let next_fs: bool = !fs_sig.get_untracked();
             let _: bool = fs_sig.set_if_changed(next_fs);
         } else if let Some(mut cam) = camera_sig.try_get_untracked()
@@ -793,11 +812,11 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
         draw_viewport3d_studio_grid(cam, bounds, display_list, live_tokens);
     };
     let canvas_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Size::Height(Length::Percent(100.0))
-        Flex::Grow(1.0)
-        Interact::Cursor(Grab)
-        Interact::StopScroll(true)
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Interact::Cursor(CursorIcon::Grab)
+        Interact::StopScroll(Toggle::On)
     };
     let mut canvas_id: NodeId = NodeId::default();
     let mounted: NodeId = view! {
@@ -817,6 +836,8 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
             painter: paint_canvas
         }
     };
+    canvas_id_down.set(canvas_id);
+    ctx.on_pointer_cancel(canvas_id, on_pointer_cancel);
     let scene_watch: SceneHandle = ctx.get_scene().clone();
     let (cam_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
@@ -877,39 +898,39 @@ pub(crate) fn mount_viewport3d_inspector_rail(spec: Viewport3DInspectorSpec) -> 
         let open: bool = inspector_open.get();
         let display_mode: Display = if open { Display::Flex } else { Display::None };
         style! {
-            Flex::Direction(Column)
+            Flex::Direction(FlexDirection::Column)
             Layout::Display(display_mode)
-            Size::Width(Length::Number(VIEWPORT3D_INSPECTOR_WIDTH))
-            Flex::Shrink(0.0)
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Number(VIEWPORT3D_INSPECTOR_WIDTH))
+            Flex::Shrink(FlexFactor::None)
+            Height::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_SM)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(live_p.get_card())
             Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-            Paint::Radius(live_g.get_radius_md())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(live_g.get_radius_md()))
+            Layout::Overflow(Overflow::Hidden)
         }
     };
     let header_row_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Flex::JustifyContent(SpaceBetween)
-        Flex::AlignItems(Center)
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let heading_style: Style = style! {
-        Text::Size(13.0)
-        Text::Weight(SemiBold)
+        Text::Size(Length::Number(13.0))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(palette.get_card_foreground())
-        Flex::Shrink(1.0)
-        Size::MinWidth(Length::Number(0.0))
-        Text::Overflow(Ellipsis)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Text::Overflow(TextOverflow::Ellipsis)
     };
     let on_hide = move |_: &Event| {
         let _: bool = inspector_open.set_if_changed(false);
     };
     let tab_bar_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let tab_scene_btn: NodeId = mount_viewport3d_tab_button(
         VIEWPORT3D_TAB_SCENE,
@@ -966,16 +987,16 @@ pub(crate) fn mount_viewport3d_inspector_rail(spec: Viewport3DInspectorSpec) -> 
         base_tokens,
     );
     let divider_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Size::Height(Length::Number(geometry.get_border_width()))
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(geometry.get_border_width()))
         Paint::Background(palette.get_border())
     };
     let body_scroll_style: Style = style! {
-        Flex::Direction(Column)
-        Size::Width(Length::Percent(100.0))
-        Flex::Grow(1.0)
-        Size::MinHeight(Length::Number(0.0))
-        Space::Gap(SPACE_SM)
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Flex::Grow(FlexFactor::One)
+        Height::Min(Length::Number(0.0))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     view! {
         column {
@@ -1068,19 +1089,19 @@ fn mount_viewport3d_tab_button(
             pressed_sig.get(),
         );
         style! {
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
             Flex::Basis(Length::Number(0.0))
-            Size::MinWidth(Length::Number(0.0))
-            Size::Height(Length::Number(28.0))
+            Width::Min(Length::Number(0.0))
+            Height::Size(Length::Number(28.0))
             Space::Padding(Edges::symmetric(0.0, SPACE_XS))
-            Flex::JustifyContent(Center)
-            Flex::AlignItems(Center)
-            Paint::Radius(geometry.get_radius_sm())
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
+            Paint::Radius(Length::Number(geometry.get_radius_sm()))
             Paint::Background(surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
-            Interact::Cursor(Pointer)
-            Layout::Overflow(Hidden)
+            Interact::Cursor(CursorIcon::Pointer)
+            Layout::Overflow(Overflow::Hidden)
         }
     };
     let text_style = move || -> Style {
@@ -1093,10 +1114,10 @@ fn mount_viewport3d_tab_button(
             pressed_sig.get(),
         );
         style! {
-            Text::Size(11.0)
-            Text::Weight(SemiBold)
+            Text::Size(Length::Number(11.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(surface.get_fg())
-            Text::Overflow(Ellipsis)
+            Text::Overflow(TextOverflow::Ellipsis)
         }
     };
     view! {
@@ -1146,10 +1167,10 @@ fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
             Display::None
         };
         style! {
-            Flex::Direction(Column)
+            Flex::Direction(FlexDirection::Column)
             Layout::Display(display_mode)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_XS)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_XS))
         }
     };
     let live: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1180,20 +1201,20 @@ fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
         }
     };
     let meta_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(11.5)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
         Text::Color(palette.get_muted_foreground())
     };
     let pick_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(11.5)
-        Text::Family(Monospace)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
+        Text::Family(FontFamily::Monospace)
         Text::Color(palette.get_primary())
     };
     let section_heading_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(11.0)
-        Text::Weight(SemiBold)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.0))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(palette.get_foreground())
     };
     let initial_collections: Vec<EuvViewport3DCollectionItem> = scene_summary
@@ -1247,14 +1268,14 @@ fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
                 false,
             );
             style! {
-                Flex::Direction(Row)
-                Size::Width(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Width::Size(Length::Percent(100.0))
                 Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
-                Paint::Radius(cur_tok.get_geometry().get_radius_sm())
+                Paint::Radius(Length::Number(cur_tok.get_geometry().get_radius_sm()))
                 Paint::Background(surface.get_bg())
                 Paint::Border(Border::new(cur_tok.get_geometry().get_border_width(), surface.get_border()))
-                Interact::Cursor(Pointer)
-                Layout::Overflow(Hidden)
+                Interact::Cursor(CursorIcon::Pointer)
+                Layout::Overflow(Overflow::Hidden)
             }
         };
         let col_label_style = move || -> Style {
@@ -1267,10 +1288,10 @@ fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
                 false,
             );
             style! {
-                Size::Width(Length::Percent(100.0))
-                Text::Size(11.5)
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(11.5))
                 Text::Color(surface.get_fg())
-                Text::Overflow(Ellipsis)
+                Text::Overflow(TextOverflow::Ellipsis)
             }
         };
         let name_label: String = col_name.clone();
@@ -1337,14 +1358,14 @@ fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
                 false,
             );
             style! {
-                Flex::Direction(Row)
-                Size::Width(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Width::Size(Length::Percent(100.0))
                 Space::Padding(Edges::new(SPACE_XS, SPACE_SM, SPACE_XS, indent_px))
-                Paint::Radius(cur_geo.get_radius_sm())
+                Paint::Radius(Length::Number(cur_geo.get_radius_sm()))
                 Paint::Background(surface.get_bg())
                 Paint::Border(Border::new(cur_geo.get_border_width(), surface.get_border()))
-                Interact::Cursor(Pointer)
-                Layout::Overflow(Hidden)
+                Interact::Cursor(CursorIcon::Pointer)
+                Layout::Overflow(Overflow::Hidden)
             }
         };
         let label_style = move || -> Style {
@@ -1357,10 +1378,10 @@ fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
                 false,
             );
             style! {
-                Size::Width(Length::Percent(100.0))
-                Text::Size(12.0)
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(12.0))
                 Text::Color(surface.get_fg())
-                Text::Overflow(Ellipsis)
+                Text::Overflow(TextOverflow::Ellipsis)
             }
         };
         let row_id: NodeId = view! {
@@ -1435,10 +1456,10 @@ fn mount_viewport3d_animation_pane(
             Display::None
         };
         style! {
-            Flex::Direction(Column)
+            Flex::Direction(FlexDirection::Column)
             Layout::Display(display_mode)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
         }
     };
     let live: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1467,15 +1488,15 @@ fn mount_viewport3d_animation_pane(
         )
     };
     let info_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(11.5)
-        Text::Family(Monospace)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
+        Text::Family(FontFamily::Monospace)
         Text::Color(palette.get_muted_foreground())
     };
     let heading_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(11.5)
-        Text::Weight(SemiBold)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(palette.get_foreground())
     };
     let cb_play: Option<Viewport3DAnimCallback> = on_animation_change.clone();
@@ -1701,10 +1722,10 @@ fn mount_viewport3d_materials_pane(
             Display::None
         };
         style! {
-            Flex::Direction(Column)
+            Flex::Direction(FlexDirection::Column)
             Layout::Display(display_mode)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
         }
     };
     let live: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1715,8 +1736,8 @@ fn mount_viewport3d_materials_pane(
         .map(|summary: EuvViewport3DSceneSummary| summary.get_materials().clone())
         .unwrap_or_default();
     let empty_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     if materials_list.is_empty() {
@@ -1862,25 +1883,25 @@ fn mount_viewport3d_materials_pane(
             }
         };
         let card_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_SM))
-            Space::Gap(SPACE_XS)
-            Paint::Radius(geometry.get_radius_sm())
+            Space::Gap(Length::Number(SPACE_XS))
+            Paint::Radius(Length::Number(geometry.get_radius_sm()))
             Paint::Background(palette.get_muted())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Layout::Overflow(Hidden)
+            Layout::Overflow(Overflow::Hidden)
         };
         let name_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(12.0)
-            Text::Weight(SemiBold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(palette.get_foreground())
-            Text::Overflow(Ellipsis)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         let metric_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(11.0)
-            Text::Family(Monospace)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(11.0))
+            Text::Family(FontFamily::Monospace)
             Text::Color(palette.get_muted_foreground())
         };
         let card_node: NodeId = view! {
@@ -1993,25 +2014,25 @@ fn mount_viewport3d_camera_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
             Display::None
         };
         style! {
-            Flex::Direction(Column)
+            Flex::Direction(FlexDirection::Column)
             Layout::Display(display_mode)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
         }
     };
     let live: ThemeTokens = live_tokens_untracked(base_tokens);
     let palette: ThemePalette = live.get_palette();
     let readout_text = move || -> String { format_viewport3d_camera_readout(camera_sig.get()) };
     let readout_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(11.5)
-        Text::Family(Monospace)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
+        Text::Family(FontFamily::Monospace)
         Text::Color(palette.get_muted_foreground())
     };
     let heading_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(11.5)
-        Text::Weight(SemiBold)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(palette.get_foreground())
     };
     let on_reset = move |_: &Event| {
@@ -2234,10 +2255,10 @@ fn mount_viewport3d_live_link_pane(
             Display::None
         };
         style! {
-            Flex::Direction(Column)
+            Flex::Direction(FlexDirection::Column)
             Layout::Display(display_mode)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
         }
     };
     let live: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -2256,9 +2277,9 @@ fn mount_viewport3d_live_link_pane(
         )
     };
     let info_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(11.5)
-        Text::Family(Monospace)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
+        Text::Family(FontFamily::Monospace)
         Text::Color(palette.get_muted_foreground())
     };
     let on_toggle = move |_: &Event| {

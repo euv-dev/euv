@@ -2,6 +2,20 @@ use super::*;
 
 /// Machine-readable rule codes for `UiAnomalyRule`.
 impl UiAnomalyRule {
+    /// Complete ordered catalog of all UI anomaly rules.
+    pub const ALL: [Self; 11] = [
+        Self::EdgeFlushInset,
+        Self::ClippedOrOverflowingContent,
+        Self::SafeAreaCollision,
+        Self::SiblingOverlap,
+        Self::ContrastFloor,
+        Self::SiblingControlHeightParity,
+        Self::ScrollTrapWithoutChaining,
+        Self::ReactiveRenderCoherency,
+        Self::DisplayListZOrder,
+        Self::DualScrollRegion,
+        Self::PaintedTextOverlap,
+    ];
     /// Returns the stable snake_case machine code for this anomaly rule.
     ///
     /// # Arguments
@@ -2987,7 +3001,7 @@ impl UiAnomalyAuditor {
             None
         };
         let measured: Size = DeterministicTextMeasurer.measure_size(text, style, max_w);
-        let ink_w: f32 = measured.get_width().clamp(1.0, rect.get_width());
+        let ink_w: f32 = safe_clamp_f32(measured.get_width(), 1.0, rect.get_width());
         let ink_h: f32 = if style.get_overflow() == TextOverflow::Wrap {
             measured.get_height().max(rect.get_height())
         } else {

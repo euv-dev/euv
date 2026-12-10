@@ -72,12 +72,12 @@ pub(crate) fn build_rich_leading_node(
     if let Some(swatch_color) = option.swatch_color() {
         let border_color: Color = tokens.get_palette().get_border();
         let swatch_style: Style = style! {
-            Size::Width(Length::Number(RICH_SELECT_SWATCH_SIZE))
-            Size::Height(Length::Number(RICH_SELECT_SWATCH_SIZE))
-            Flex::Shrink(0.0)
+            Width::Size(Length::Number(RICH_SELECT_SWATCH_SIZE))
+            Height::Size(Length::Number(RICH_SELECT_SWATCH_SIZE))
+            Flex::Shrink(FlexFactor::None)
             Paint::Background(swatch_color)
             Paint::Border(Border::new(1.0, border_color))
-            Paint::Radius(RADIUS_PILL)
+            Paint::Radius(Length::Number(RADIUS_PILL))
         };
         let swatch_node: NodeId = view! {
             view {
@@ -89,7 +89,7 @@ pub(crate) fn build_rich_leading_node(
     if let Some(icon_name) = option.icon_name() {
         let icon_override: Style = style! {
             Text::Color(icon_fg)
-            Flex::Shrink(0.0)
+            Flex::Shrink(FlexFactor::None)
         };
         let icon_node: NodeId = view! {
             EuvIcon {

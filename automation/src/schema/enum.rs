@@ -325,6 +325,12 @@ pub enum AiSchemaRequest {
         /// Optional suite selector (`all`, `ui`, `interaction`, `perf`, `visual`, `3d`).
         #[serde(default)]
         suite: VerifySuiteFilter,
+        /// Stop running remaining suites after the first failed suite.
+        #[serde(default)]
+        fail_fast: bool,
+        /// Sweep all canonical responsive viewports.
+        #[serde(default, rename = "viewports")]
+        multi_viewport: bool,
     },
     /// Captures a mathematical `VerifyDisplaySnapshotV1` (`SceneTree` + `DisplayList` digest).
     #[serde(alias = "display_snapshot")]

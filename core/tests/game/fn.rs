@@ -8387,6 +8387,7 @@ fn game_engine3d_photorealistic_simulation_color_saturation_and_hue_fidelity() {
 
 #[test]
 fn round1_inline_game_focus_isolation_virtual_tilt_and_parallel_soa_parity() {
+    let _guard: MutexGuard<'static, ()> = super::super::idle_settle::r#fn::lock_idle_settle_tests();
     reset_reactive_runtime();
     let host: GameEngineHost = GameEngineHost::new(
         TestBounceScene {
@@ -8402,9 +8403,8 @@ fn round1_inline_game_focus_isolation_virtual_tilt_and_parallel_soa_parity() {
     cfg.set_window(win).set_clear_color(COLOR_TRANSPARENT);
     let mut app: App =
         App::with_platform(cfg, Box::new(HeadlessPlatform::default())).expect("game app");
-    app.register_game_host(host.clone());
+    app.attach_game_host(host.clone());
     let host_mount: GameEngineHost = host.clone();
-    let input_val: Signal<String> = Signal::new(String::new());
     let scroll_holder: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
     let input_holder: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
     let vp_holder: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
@@ -8418,7 +8418,7 @@ fn round1_inline_game_focus_isolation_virtual_tilt_and_parallel_soa_parity() {
             .get_mut_layout()
             .set_width(Length::Number(200.0))
             .set_height(Length::Number(32.0));
-        let inp: NodeId = ctx.input(input_val, "search".to_string(), inp_style);
+        let inp: NodeId = ctx.input(InputNodeState::default(), inp_style);
         ih_c.set(Some(inp));
         let mut vp_style: Style = Style::default();
         let _: &mut LayoutStyle = vp_style
@@ -8472,21 +8472,11 @@ fn round1_inline_game_focus_isolation_virtual_tilt_and_parallel_soa_parity() {
     );
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
-        PointerEvent::mouse(
-            PointerButton::Primary,
-            vp_center.get_x(),
-            vp_center.get_y(),
-            Modifiers::default(),
-        ),
+        PointerEvent::mouse(vp_center.get_x(), vp_center.get_y()),
     ));
     app.dispatch_window_event(WindowEvent::PointerUp(
         wid,
-        PointerEvent::mouse(
-            PointerButton::Primary,
-            vp_center.get_x(),
-            vp_center.get_y(),
-            Modifiers::default(),
-        ),
+        PointerEvent::mouse(vp_center.get_x(), vp_center.get_y()),
     ));
     let focused_after_click: Option<NodeId> = app
         .get_scene()
@@ -8518,35 +8508,39 @@ fn round1_inline_game_focus_isolation_virtual_tilt_and_parallel_soa_parity() {
         water_scene.fixed_update(1.0 / 60.0, &drag_input);
     }
     assert!(water_scene.stats().get_tilt_angle_deg().abs() > 1.5);
-    let mut par_tree: SceneTree = SceneTree::default();
-    let root_id: NodeId = par_tree.get_root();
-    let mut root_style: Style = Style::default();
-    let _: &mut LayoutStyle = root_style
-        .get_mut_layout()
-        .set_flex_direction(FlexDirection::Column)
-        .set_width(Length::Number(800.0))
-        .set_height(Length::Number(600.0));
-    par_tree.set_style(root_id, root_style);
-    for row_i in 0..32usize {
-        let mut row_style: Style = Style::default();
-        let _: &mut LayoutStyle = row_style
+    let build_sample_tree: fn() -> SceneTree = || -> SceneTree {
+        let mut sample_tree: SceneTree = SceneTree::default();
+        let root_id: NodeId = sample_tree.get_root();
+        let mut root_style: Style = Style::default();
+        let _: &mut LayoutStyle = root_style
             .get_mut_layout()
-            .set_flex_direction(FlexDirection::Row)
-            .set_width(Length::Percent(100.0))
-            .set_height(Length::Number(16.0));
-        let row_id: NodeId = par_tree.create_node(NodeKind::View, row_style);
-        par_tree.append_child(root_id, row_id);
-        for _ in 0..16usize {
-            let mut cell_style: Style = Style::default();
-            let _: &mut LayoutStyle = cell_style
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Number(800.0))
+            .set_height(Length::Number(600.0));
+        sample_tree.set_style(root_id, root_style);
+        for row_i in 0..32usize {
+            let mut row_style: Style = Style::default();
+            let _: &mut LayoutStyle = row_style
                 .get_mut_layout()
-                .set_width(Length::Number(18.0 + (row_i % 3) as f32))
-                .set_height(Length::Number(14.0));
-            let cell_id: NodeId = par_tree.create_node(NodeKind::View, cell_style);
-            par_tree.append_child(row_id, cell_id);
+                .set_flex_direction(FlexDirection::Row)
+                .set_width(Length::Percent(100.0))
+                .set_height(Length::Number(16.0));
+            let row_id: NodeId = sample_tree.create_node(NodeKind::View, row_style);
+            sample_tree.append_child(root_id, row_id);
+            for _ in 0..16usize {
+                let mut cell_style: Style = Style::default();
+                let _: &mut LayoutStyle = cell_style
+                    .get_mut_layout()
+                    .set_width(Length::Number(18.0 + (row_i % 3) as f32))
+                    .set_height(Length::Number(14.0));
+                let cell_id: NodeId = sample_tree.create_node(NodeKind::View, cell_style);
+                sample_tree.append_child(row_id, cell_id);
+            }
         }
-    }
-    let mut ser_tree: SceneTree = par_tree.clone();
+        sample_tree
+    };
+    let mut par_tree: SceneTree = build_sample_tree();
+    let mut ser_tree: SceneTree = build_sample_tree();
     let mut ser_engine: LayoutEngine = LayoutEngine::default();
     let mut par_engine: LayoutEngine = LayoutEngine::default();
     let _: LayoutStats = ser_engine.compute(&mut ser_tree, Size::new(800.0, 600.0));
@@ -8563,4 +8557,6 @@ fn round1_inline_game_focus_isolation_virtual_tilt_and_parallel_soa_parity() {
         assert!((sb.get_width() - pb.get_width()).abs() < 1.0e-3);
         assert!((sb.get_height() - pb.get_height()).abs() < 1.0e-3);
     }
+    reset_reactive_runtime();
+    let _: bool = take_frame_needed();
 }

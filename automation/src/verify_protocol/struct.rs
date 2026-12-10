@@ -4,6 +4,10 @@ use super::*;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VerifyCountingAllocator;
 
+/// Panic-safe guard preserving a live single-threaded caller's reactive runtime.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct VerifyReactivePreserveGuard;
+
 /// RAII allocation counting scope measuring exact heap allocations performed on the hot path.
 #[derive(Debug)]
 pub struct VerifyAllocGuard {
@@ -11,7 +15,7 @@ pub struct VerifyAllocGuard {
     pub(crate) start_allocs: u64,
 }
 
-/// Panic-safe atomic spin-lock guard serializing in-process headless verify runs without `std::sync::Mutex`.
+/// Panic-safe atomic spin-lock guard serializing in-process headless verify runs without lock poisoning.
 #[derive(Debug)]
 pub(crate) struct VerifyRunLockGuard;
 
@@ -446,7 +450,7 @@ pub struct VerifyRuntimeTelemetryV1 {
     /// Whether the runtime is currently settled idle.
     #[get(type(copy))]
     pub(crate) is_idle: bool,
-    /// Steady-state allocation count when `VerifyCountingAllocator` is installed.
+    /// Steady-state allocation delta for the current live frame when `VerifyCountingAllocator` is installed.
     pub(crate) steady_state_alloc_count: MeasuredValue<u64>,
     /// Number of layout nodes processed on the last frame.
     #[get(type(copy))]

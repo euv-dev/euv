@@ -16,8 +16,8 @@ pub(crate) static MACOS_ACTIVE_WEBVIEW: AtomicPtr<c_void> = AtomicPtr::new(null_
 pub(crate) static MACOS_WEBVIEW_HOST_VIEW: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
 /// Cached frame geometry, host height, opacity, and visibility snapshot for `MACOS_ACTIVE_WEBVIEW`.
-pub(crate) static MACOS_WEBVIEW_FRAME_CACHE: Mutex<Option<MacOsWebViewFrameCache>> =
-    Mutex::new(None);
+pub(crate) static MACOS_WEBVIEW_FRAME_CACHE: RwLock<Option<MacOsWebViewFrameCache>> =
+    RwLock::const_new(None);
 
 /// Process-wide cached Objective-C `Class` pointer for the dynamically registered `EuvWindowDelegate`.
 pub(crate) static MACOS_WINDOW_DELEGATE_CLASS: OnceLock<usize> = OnceLock::new();
@@ -26,7 +26,7 @@ pub(crate) static MACOS_WINDOW_DELEGATE_CLASS: OnceLock<usize> = OnceLock::new()
 pub(crate) static MACOS_IME_VIEW_CLASS: OnceLock<usize> = OnceLock::new();
 
 /// Synchronized macOS `NSTextInputClient` composition state and pending IME event queue.
-pub(crate) static MACOS_IME_STATE: Mutex<MacOsImeState> = Mutex::new(MacOsImeState {
+pub(crate) static MACOS_IME_STATE: RwLock<MacOsImeState> = RwLock::const_new(MacOsImeState {
     active: false,
     active_window_ptr: 0,
     cursor_rect: Rect {

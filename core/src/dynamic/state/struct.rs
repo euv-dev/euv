@@ -120,7 +120,7 @@ pub(crate) struct EntityStateRecord {
     pub(crate) deltas: VecDeque<BusinessStateDelta>,
 }
 
-/// Interior mutex-protected state of `BusinessStateStore`.
+/// Interior RwLock-protected state of `BusinessStateStore`.
 #[derive(Debug)]
 pub(crate) struct BusinessStateStoreInner {
     /// Maximum delta entries kept per entity.
@@ -145,7 +145,7 @@ pub(crate) struct BusinessStateStoreInner {
 #[derive(Clone, Debug)]
 pub struct BusinessStateStore {
     /// Shared interior store state.
-    pub(crate) inner: Arc<Mutex<BusinessStateStoreInner>>,
+    pub(crate) inner: Arc<RwLock<BusinessStateStoreInner>>,
 }
 
 /// Stable nested instance identity (`route#tab/entity/slot[/child]`) immune to arena or render index changes.

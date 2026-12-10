@@ -588,3 +588,43 @@ pub fn simd_cull_pack_primitives_4x(
     }
     emitted
 }
+
+/// Validates a bijective BFS-to-arena commit mapping before any destination mutation.
+///
+/// # Arguments
+///
+/// - `&[u32]` - BFS-to-arena topology mapping.
+/// - `&[u32]` - Arena-to-BFS inverse topology mapping.
+/// - `usize` - Number of leading BFS entries eligible for commit.
+/// - `usize` - Validated arena slot capacity across every source and destination buffer.
+///
+/// # Returns
+///
+/// - `Result<(), ParallelCommitMapError>` - Success for a unique in-range mapping, or the first invalid entry.
+pub(crate) fn validate_parallel_commit_map(
+    bfs_to_arena: &[u32],
+    arena_to_bfs: &[u32],
+    valid_bfs_len: usize,
+    valid_slot_cap: usize,
+) -> Result<(), ParallelCommitMapError> {
+    for (bfs_index, &arena_u32) in bfs_to_arena[..valid_bfs_len].iter().enumerate() {
+        let arena_slot: usize = arena_u32 as usize;
+        if arena_slot >= valid_slot_cap {
+            return Err(ParallelCommitMapError::OutOfBounds);
+        }
+        let Some(&inverse_bfs): Option<&u32> = arena_to_bfs.get(arena_slot) else {
+            return Err(ParallelCommitMapError::MissingInverse);
+        };
+        if (inverse_bfs as usize) != bfs_index {
+            let duplicate: bool = bfs_to_arena[..bfs_index]
+                .iter()
+                .any(|&previous: &u32| previous as usize == arena_slot);
+            return Err(if duplicate {
+                ParallelCommitMapError::DuplicateSlot
+            } else {
+                ParallelCommitMapError::InverseMismatch
+            });
+        }
+    }
+    Ok(())
+}

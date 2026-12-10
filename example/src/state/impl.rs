@@ -868,6 +868,12 @@ impl ShowcaseState {
     pub fn new_with_hub(hub: DynamicUpdateHub, bg_workers: bool) -> Self {
         let (state_scope, _): (Scope, ()) = Scope::run(|_: Scope| {});
         let game_audio: GameAudioSession = GameAudioSession::new();
+        let game_playability_stats: Rc<Cell<Game2dPlayabilityStats>> =
+            Rc::new(Cell::new(Game2dPlayabilityStats::default()));
+        let game_pointer_state: Rc<Cell<Game2dPointerState>> =
+            Rc::new(Cell::new(Game2dPointerState::default()));
+        let game_stats_install: Rc<Cell<Game2dPlayabilityStats>> = game_playability_stats.clone();
+        let game_pointer_install: Rc<Cell<Game2dPointerState>> = game_pointer_state.clone();
         let game_audio_2d: GameAudioSession = game_audio.clone();
         let game_audio_3d: GameAudioSession = game_audio.clone();
         let game_audio_water: GameAudioSession = game_audio.clone();
@@ -878,6 +884,8 @@ impl ShowcaseState {
             || {},
             move |(): ()| -> DemoPhysicsScene {
                 let mut arena: DemoPhysicsScene = DemoPhysicsScene::create_arena();
+                arena.set_playability_stats(game_stats_install.clone());
+                arena.set_pointer_state(game_pointer_install.clone());
                 arena.set_fullscreen_open_cell(fs_cell_2d);
                 arena.set_game_audio(game_audio_2d);
                 arena
@@ -1058,6 +1066,11 @@ impl ShowcaseState {
             game3d_host,
             water_host,
             blender_host,
+            input_focus_opt_out: Rc::new(Cell::new(false)),
+            input_focus_handler_nodes: Rc::new(RefCell::new(Vec::new())),
+            primary_game_viewports: Rc::new(RefCell::new(Vec::new())),
+            game_playability_stats,
+            game_pointer_state,
             game_audio,
             game_audio_muted: Signal::new(false),
             blender_runtime_cell,
@@ -4865,6 +4878,155 @@ impl ShowcaseState {
         self.get_theme().toggle_mode();
     }
 
+    /// Resolves the recorded primary viewport node for a game-like route.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Route path to resolve.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Recorded viewport node when present.
+    pub(crate) fn primary_game_viewport(&self, route: &str) -> Option<NodeId> {
+        if let Ok(items) = self.get_primary_game_viewports().try_borrow() {
+            items
+                .iter()
+                .find(|(candidate, _): &&(&'static str, NodeId)| *candidate == route)
+                .map(|(_, node_id): &(&'static str, NodeId)| *node_id)
+        } else {
+            None
+        }
+    }
+
+    /// Records the primary interactive viewport node for a game-like showcase route.
+    ///
+    /// # Arguments
+    ///
+    /// - `&'static str` - Route path owning the viewport.
+    /// - `NodeId` - Mounted interactive canvas node.
+    pub(crate) fn record_primary_game_viewport(&self, route: &'static str, node: NodeId) {
+        if let Ok(mut items) = self.get_primary_game_viewports().try_borrow_mut() {
+            if let Some((_, slot)) = items
+                .iter_mut()
+                .find(|(candidate, _): &&mut (&'static str, NodeId)| *candidate == route)
+            {
+                *slot = node;
+            } else {
+                items.push((route, node));
+            }
+        }
+    }
+
+    /// Records an accessible canvas by label, preferring a visible inline or fullscreen surface.
+    ///
+    /// # Arguments
+    ///
+    /// - `&'static str` - Route path owning the viewport.
+    /// - `&str` - Accessible canvas label to resolve.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether a matching canvas was found and recorded.
+    pub(crate) fn record_visible_game_viewport(&self, route: &'static str, label: &str) -> bool {
+        let ctx: Context = current_context();
+        let target: Option<NodeId> = ctx.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut first_any: Option<NodeId> = None;
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let node_id: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    let matches_label: bool = node
+                        .a11y_props_ref()
+                        .is_some_and(|props: &A11yProps| props.get_label() == label);
+                    if !matches_label || !matches!(node.get_kind(), NodeKind::Canvas(_)) {
+                        continue;
+                    }
+                    if first_any.is_none() {
+                        first_any = Some(node_id);
+                    }
+                    if tree.is_node_visible(node_id) {
+                        return Some(node_id);
+                    }
+                }
+                first_any
+            },
+            None,
+        );
+        if let Some(node_id) = target {
+            self.record_primary_game_viewport(route, node_id);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Focuses a route's recorded primary viewport unless an Input was explicitly clicked.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active route path.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether viewport focus was applied.
+    pub(crate) fn focus_primary_game_viewport(&self, route: &str) -> bool {
+        let ctx: Context = current_context();
+        self.focus_primary_game_viewport_with_context(route, &ctx)
+    }
+
+    /// Focuses a route's recorded primary viewport in an explicit scene context.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active route path.
+    /// - `&Context` - Scene context that must receive focus.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether viewport focus was applied.
+    pub(crate) fn focus_primary_game_viewport_with_context(
+        &self,
+        route: &str,
+        ctx: &Context,
+    ) -> bool {
+        if self.get_input_focus_opt_out().get() {
+            return false;
+        }
+        let target: Option<NodeId> = self.primary_game_viewport(route);
+        let Some(node_id): Option<NodeId> = target else {
+            return false;
+        };
+        let (should_focus, callbacks): (bool, Vec<(EventHandler, Event)>) =
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    let focused_input: bool = tree
+                        .get_focus()
+                        .focused_node()
+                        .and_then(|focused_id: NodeId| tree.get_node(focused_id))
+                        .is_some_and(|node: &SceneNode| {
+                            matches!(node.get_kind(), NodeKind::Input(_))
+                        });
+                    if focused_input || tree.get_node(node_id).is_none() {
+                        return (false, Vec::new());
+                    }
+                    (true, tree.update_focus(Some(node_id)))
+                },
+                (false, Vec::new()),
+            );
+        if !should_focus {
+            return false;
+        }
+        for (callback, event) in callbacks {
+            if let Ok(mut handler_fn) = callback.try_borrow_mut() {
+                handler_fn(&event);
+            }
+        }
+        self.get_input_focus_opt_out().set(false);
+        true
+    }
+
     /// Snapshots active running/playing state across all 15 showcase pages and freezes 2D/3D engines and media players for background.
     ///
     /// # Arguments
@@ -5132,6 +5294,8 @@ impl DemoPhysicsScene {
             cached_interp: None,
             shockwaves: [(0.0, 0.0, 0.0, 0.0); 16],
             fullscreen_open_cell,
+            playability_stats: Rc::new(Cell::new(Game2dPlayabilityStats::default())),
+            pointer_state: Rc::new(Cell::new(Game2dPointerState::default())),
         }
     }
 
@@ -5152,15 +5316,49 @@ impl DemoPhysicsScene {
         *self = hydrated;
     }
 
+    /// Mirrors current arena pose and lifecycle state into the zero-allocation playability cell.
+    fn sync_playability_stats(&self) {
+        let mut stats: Game2dPlayabilityStats = self.get_playability_stats().get();
+        let ticks: u64 = self.get_ticks();
+        let paused: bool = self.get_paused();
+        stats.set_ticks(ticks);
+        stats.set_paused(paused);
+        if let Some(player) = self.get_world().get_entity(self.get_player_id()) {
+            let position: Point = player.get_transform().get_position();
+            let aim_rad: f32 = player.get_transform().get_rotation_rad();
+            stats.set_player_x(position.get_x());
+            stats.set_player_y(position.get_y());
+            stats.set_aim_rad(aim_rad);
+        }
+        self.get_playability_stats().set(stats);
+    }
+
     /// Resets the 2D physics arena back to wave 1, score 0, centered player ship, and unpaused state while preserving fullscreen portal wiring.
     pub fn reset_arena(&mut self) {
         let fs_cell: Rc<Cell<Option<Signal<bool>>>> = self.get_fullscreen_open_cell().clone();
         let audio_session: GameAudioSession = self.get_game_audio().clone();
         let vp_size: Size = self.get_viewport_size();
+        let stats_cell: Rc<Cell<Game2dPlayabilityStats>> = self.get_playability_stats().clone();
+        let pointer_cell: Rc<Cell<Game2dPointerState>> = self.get_pointer_state().clone();
+        let mut stats: Game2dPlayabilityStats = stats_cell.get();
+        let reset_count: u64 = stats.get_reset_count().saturating_add(1);
+        let fire_count: u64 = stats.get_fire_count();
+        let dash_count: u64 = stats.get_dash_count();
+        let pause_transitions: u64 = stats.get_pause_transitions();
         let mut fresh: Self = Self::create_arena();
         fresh.set_fullscreen_open_cell(fs_cell);
         fresh.set_game_audio(audio_session);
         fresh.set_viewport_size(vp_size);
+        fresh.set_playability_stats(stats_cell);
+        fresh.set_pointer_state(pointer_cell);
+        stats = Game2dPlayabilityStats {
+            reset_count,
+            fire_count,
+            dash_count,
+            pause_transitions,
+            ..Game2dPlayabilityStats::default()
+        };
+        fresh.get_playability_stats().set(stats);
         *self = fresh;
     }
 
@@ -5291,13 +5489,15 @@ impl DemoPhysicsScene {
         phys_cfg.set_arena_bounds(Some(inner_arena));
         let mut camera: Camera2D = Camera2D::at(center, 1.0);
         camera.set_world_bounds(Some(world_rect));
+        let mut actions: ActionMap = ActionMap::default();
+        actions.get_mut_button_bindings().clear();
         let mut scene: Self = Self {
             world,
             physics: PhysicsWorld2D::with_config(phys_cfg),
             camera,
             particles: ParticleSystem::with_capacity(4096),
             tilemap,
-            actions: ActionMap::default(),
+            actions,
             audio: AudioBus::default(),
             game_audio: GameAudioSession::new(),
             combo_streak: 0,
@@ -5322,6 +5522,8 @@ impl DemoPhysicsScene {
             cached_interp: None,
             shockwaves: [(0.0, 0.0, 0.0, 0.0); 16],
             fullscreen_open_cell: Rc::new(Cell::new(None)),
+            playability_stats: Rc::new(Cell::new(Game2dPlayabilityStats::default())),
+            pointer_state: Rc::new(Cell::new(Game2dPointerState::default())),
         };
         scene.spawn_enemy_wave(8);
         let mut boot_glow: ParticleEmitterConfig = ParticleEmitterConfig::default();
@@ -5550,10 +5752,10 @@ impl DemoPhysicsScene {
                 );
             }
         }
-        let wall_x0: f32 = inner_x0.clamp(2.0, vp_w - 4.0);
-        let wall_y0: f32 = inner_y0.clamp(2.0, vp_h - 4.0);
-        let wall_x1: f32 = (inner_x0 + inner_w).clamp(wall_x0 + 2.0, vp_w - 2.0);
-        let wall_y1: f32 = (inner_y0 + inner_h).clamp(wall_y0 + 2.0, vp_h - 2.0);
+        let wall_x0: f32 = safe_clamp_f32(inner_x0, 2.0, vp_w - 4.0);
+        let wall_y0: f32 = safe_clamp_f32(inner_y0, 2.0, vp_h - 4.0);
+        let wall_x1: f32 = safe_clamp_f32(inner_x0 + inner_w, wall_x0 + 2.0, vp_w - 2.0);
+        let wall_y1: f32 = safe_clamp_f32(inner_y0 + inner_h, wall_y0 + 2.0, vp_h - 2.0);
         let wall_rect: Rect = Rect::new(wall_x0, wall_y0, wall_x1 - wall_x0, wall_y1 - wall_y0);
         ctx.stroke_rect(wall_rect, 5.0 * zoom, Color::rgba(56, 189, 248, 48));
         ctx.stroke_rect(wall_rect, 1.8 * zoom, Color::rgba(125, 211, 252, 225));
@@ -5810,8 +6012,10 @@ impl DemoPhysicsScene {
             let angle: f32 = ((idx as f32) / (count.max(1) as f32)) * 6.283_185_5
                 + (self.get_wave() as f32) * 0.45;
             let radius: f32 = 138.0 + ((idx % 3) as f32) * 44.0;
-            let sx: f32 = (cx + angle.cos() * radius).clamp(96.0, bounds.get_width() - 96.0);
-            let sy: f32 = (cy + angle.sin() * radius).clamp(96.0, bounds.get_height() - 96.0);
+            let sx: f32 =
+                safe_clamp_f32(cx + angle.cos() * radius, 96.0, bounds.get_width() - 96.0);
+            let sy: f32 =
+                safe_clamp_f32(cy + angle.sin() * radius, 96.0, bounds.get_height() - 96.0);
             let speed: f32 = 95.0 + ((idx % 4) as f32) * 28.0;
             let eid: EntityId = self
                 .get_mut_world()
@@ -5928,6 +6132,11 @@ impl GameScene for DemoPhysicsScene {
             {
                 let next_paused: bool = !self.get_paused();
                 self.set_paused(next_paused);
+                let mut stats: Game2dPlayabilityStats = self.get_playability_stats().get();
+                let pause_transitions: u64 = stats.get_pause_transitions().saturating_add(1);
+                stats.set_pause_transitions(pause_transitions);
+                stats.set_paused(next_paused);
+                self.get_playability_stats().set(stats);
                 self.get_mut_audio().play(SoundCue::UiClick, 0.55, 0.0, 1.0);
                 if next_paused {
                     self.get_game_audio().silence_and_pause();
@@ -5943,16 +6152,27 @@ impl GameScene for DemoPhysicsScene {
                     .play(SoundCue::UiClick, 0.65, 0.0, 1.15);
                 let audio_reset: GameAudioSession = self.get_game_audio().clone();
                 let _: usize = audio_reset.ingest_bus(self.get_mut_audio());
+                self.sync_playability_stats();
                 return;
             }
         }
         if self.get_paused() {
+            self.sync_playability_stats();
             self.get_game_audio()
                 .set_continuous_bed(ContinuousAudioBed::silent());
             return;
         }
-        let move_vec: Point = self.get_actions().movement_vector(input);
-        let fire_pressed: bool = self.get_actions().is_active(GameAction::Fire, input);
+        let pointer_state: Game2dPointerState = self.get_pointer_state().get();
+        let pointer_fire: bool = pointer_state.get_valid()
+            && (pointer_state.get_active() || input.is_button_just_pressed(PointerButton::Primary));
+        let keyboard_fire: bool = self.get_actions().is_active(GameAction::Fire, input)
+            || self.get_actions().is_just_pressed(GameAction::Fire, input);
+        let fire_pressed: bool = keyboard_fire || pointer_fire;
+        let move_vec: Point = if pointer_state.get_active() {
+            Point::default()
+        } else {
+            self.get_actions().movement_vector(input)
+        };
         let dash_pressed: bool = self.get_actions().is_just_pressed(GameAction::Dash, input)
             || input.get_modifiers().get_shift();
         let fire_cd: f32 = (self.get_fire_cooldown() - dt).max(0.0);
@@ -5963,6 +6183,8 @@ impl GameScene for DemoPhysicsScene {
         let mut player_pos: Point = Point::new(576.0, 336.0);
         let mut aim_angle: f32 = 0.0;
         let mut dashed: bool = false;
+        let aim_camera: Camera2D = self.get_camera();
+        let aim_viewport: Size = self.get_viewport_size();
         if let Some(player) = self.get_mut_world().get_entity_mut(player_id) {
             player_pos = player.get_transform().get_position();
             let accel: f32 = 1650.0;
@@ -5975,6 +6197,12 @@ impl GameScene for DemoPhysicsScene {
             } else {
                 rot += dt * 0.8;
             }
+            if fire_pressed && pointer_state.get_valid() {
+                let pointer_world: Point =
+                    aim_camera.screen_to_world(pointer_state.get_position(), aim_viewport);
+                rot = (pointer_world.get_y() - player_pos.get_y())
+                    .atan2(pointer_world.get_x() - player_pos.get_x());
+            }
             if dash_pressed && dash_cd <= 0.0 {
                 vel.set_vx(vel.get_vx() + rot.cos() * 440.0);
                 vel.set_vy(vel.get_vy() + rot.sin() * 440.0);
@@ -5985,6 +6213,10 @@ impl GameScene for DemoPhysicsScene {
             aim_angle = rot;
         }
         if dashed {
+            let mut stats: Game2dPlayabilityStats = self.get_playability_stats().get();
+            let dash_count: u64 = stats.get_dash_count().saturating_add(1);
+            stats.set_dash_count(dash_count);
+            self.get_playability_stats().set(stats);
             self.set_dash_cooldown(0.45);
             self.get_mut_camera().add_trauma(0.25);
             let mut burst: ParticleEmitterConfig = ParticleEmitterConfig::default();
@@ -6015,6 +6247,10 @@ impl GameScene for DemoPhysicsScene {
         self.get_mut_particles().emit_burst(stern, 4, thruster);
         if (fire_pressed || self.get_ticks().is_multiple_of(22)) && fire_cd <= 0.0 {
             self.fire_projectile(player_pos, aim_angle);
+            let mut stats: Game2dPlayabilityStats = self.get_playability_stats().get();
+            let fire_count: u64 = stats.get_fire_count().saturating_add(1);
+            stats.set_fire_count(fire_count);
+            self.get_playability_stats().set(stats);
             self.set_fire_cooldown(0.14);
         }
         {
@@ -6142,6 +6378,7 @@ impl GameScene for DemoPhysicsScene {
                 .follow(point_coords, 7.5, dt, box_size);
         }
         self.set_ticks(self.get_ticks().saturating_add(1));
+        self.sync_playability_stats();
         self.set_last_sampled_tick(u64::MAX);
         {
             let Self {
@@ -6730,6 +6967,12 @@ impl GameScene for DemoOpenWorld3DScene {
                 let vehicle_sig: Signal<usize> = signals.get_engine3d_vehicle_idx();
                 let next_vehicle: usize = vehicle_sig.get_untracked().wrapping_add(1) % 2;
                 let _: bool = vehicle_sig.set_if_changed(next_vehicle);
+            }
+            if input.is_key_just_pressed(KeyCode::Character('1')) {
+                let _: bool = signals.get_engine3d_vehicle_idx().set_if_changed(0);
+            }
+            if input.is_key_just_pressed(KeyCode::Character('2')) {
+                let _: bool = signals.get_engine3d_vehicle_idx().set_if_changed(1);
             }
             if input.is_key_just_pressed(KeyCode::Character('r'))
                 || input.is_key_just_pressed(KeyCode::Character('R'))

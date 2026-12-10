@@ -202,7 +202,7 @@ impl MacOsPlatform {
             driver.set_present_with_transaction(objc_send_bool0(layer_obj, tx_sel));
         }
         let MacOsWindowRecord { metal_driver, .. } = rec;
-        *metal_driver = Some(Arc::new(Mutex::new(driver)));
+        *metal_driver = Some(Arc::new(RwLock::new(driver)));
         rec.set_presentation_path(MacOsPresentationPath::GpuDirect);
         rec.set_cpu_mirror_active(false);
         let mut tel: MacOsPresentTelemetry = rec.get_last_telemetry();
@@ -241,7 +241,7 @@ impl MacOsPlatform {
         }
         let MacOsWindowRecord { metal_driver, .. } = rec;
         if let Some(driver_arc) = metal_driver.as_ref()
-            && let Ok(mut drv) = driver_arc.lock()
+            && let Ok(mut drv) = driver_arc.try_write()
         {
             drv.set_display_sync_enabled(enabled);
         }
@@ -287,13 +287,17 @@ impl MacOsPlatform {
                     ERR_MACOS_METAL_DIRECT_UNAVAILABLE.to_string(),
                 ));
             }
-            let (driver_arc, ns_window, should_reveal): (Arc<Mutex<NativeGpuDriver>>, usize, bool) = {
+            let (driver_arc, ns_window, should_reveal): (
+                Arc<RwLock<NativeGpuDriver>>,
+                usize,
+                bool,
+            ) = {
                 let rec: &MacOsWindowRecord = self
                     .get_windows()
                     .get(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
                 let MacOsWindowRecord { metal_driver, .. } = rec;
-                let arc: Arc<Mutex<NativeGpuDriver>> = metal_driver.clone().ok_or_else(|| {
+                let arc: Arc<RwLock<NativeGpuDriver>> = metal_driver.clone().ok_or_else(|| {
                     PlatformError::SurfaceError(ERR_MACOS_METAL_DIRECT_UNAVAILABLE.to_string())
                 })?;
                 (
@@ -302,16 +306,13 @@ impl MacOsPlatform {
                     !rec.get_revealed() && rec.get_config().get_visible(),
                 )
             };
-            let (presented_time_ns, gpu_exec_ns): (u64, u64) = match driver_arc.lock() {
-                Ok(mut drv) => {
-                    let _: usize = drv.submit_batches(width, height, clear_color, batches)?;
-                    (drv.get_last_presented_time_ns(), drv.get_last_gpu_exec_ns())
-                }
-                Err(_) => {
-                    return Err(PlatformError::SurfaceError(
-                        ERR_MACOS_METAL_DIRECT_UNAVAILABLE.to_string(),
-                    ));
-                }
+            let (presented_time_ns, gpu_exec_ns): (u64, u64) = {
+                let mut drv: RwLockWriteGuard<'_, NativeGpuDriver> = safe_rwlock_write(&driver_arc)
+                    .ok_or_else(|| {
+                        PlatformError::SurfaceError(ERR_SURFACE_LOCK_CONTENDED.to_string())
+                    })?;
+                let _: usize = drv.submit_batches(width, height, clear_color, batches)?;
+                (drv.get_last_presented_time_ns(), drv.get_last_gpu_exec_ns())
             };
             if should_reveal {
                 macos_reveal_native_window(ns_window);
@@ -932,11 +933,11 @@ impl PlatformBackend for MacOsPlatform {
             }
             let want_direct_metal: bool =
                 config.get_render().get_mode() != RenderMode::Software && metal_layer != 0;
-            let metal_driver: Option<Arc<Mutex<NativeGpuDriver>>> = if want_direct_metal {
+            let metal_driver: Option<Arc<RwLock<NativeGpuDriver>>> = if want_direct_metal {
                 let mut drv: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
                 if drv.get_device_handle() != 0 && drv.get_pipeline_handle() != 0 {
                     drv.attach_metal_layer(metal_layer);
-                    Some(Arc::new(Mutex::new(drv)))
+                    Some(Arc::new(RwLock::new(drv)))
                 } else {
                     None
                 }
@@ -1173,7 +1174,7 @@ impl PlatformBackend for MacOsPlatform {
                     );
                     let MacOsWindowRecord { metal_driver, .. } = rec;
                     if let Some(driver_arc) = metal_driver.as_ref()
-                        && let Ok(mut drv) = driver_arc.lock()
+                        && let Ok(mut drv) = driver_arc.try_write()
                     {
                         drv.set_present_with_transaction(false);
                     }
@@ -1424,7 +1425,7 @@ impl PlatformBackend for MacOsPlatform {
             return Ok(GpuPresentReceipt::default());
         }
         let (driver_arc, ns_window, metal_layer, live_scale, was_software_cg, should_reveal): (
-            Arc<Mutex<NativeGpuDriver>>,
+            Arc<RwLock<NativeGpuDriver>>,
             usize,
             usize,
             f32,
@@ -1478,34 +1479,31 @@ impl PlatformBackend for MacOsPlatform {
                         live_scale,
                     );
                 }
-                match driver_arc.lock() {
-                    Ok(mut drv) => {
-                        upload_metal_submission_atlases(
-                            &mut drv,
-                            submission,
-                            &mut glyph_cache,
-                            &mut image_cache,
-                        );
-                        if submission.get_external_texture_handle() != 0 {
-                            drv.set_external_texture(submission.get_external_texture_handle());
-                        }
-                        let _: usize = drv.submit_batches_with_scene_pass(
-                            submission.get_width(),
-                            submission.get_height(),
-                            submission.get_clear_color(),
-                            submission.get_batches().as_slice(),
-                            submission.gpu_scene_pass_ref(),
-                        )?;
-                        Ok((
-                            submission.get_blur_passes().len(),
-                            drv.get_last_presented_time_ns(),
-                            drv.get_last_gpu_exec_ns(),
-                        ))
-                    }
-                    Err(_) => Err(PlatformError::SurfaceError(
-                        ERR_MACOS_METAL_DIRECT_UNAVAILABLE.to_string(),
-                    )),
+                let mut drv: RwLockWriteGuard<'_, NativeGpuDriver> = safe_rwlock_write(&driver_arc)
+                    .ok_or_else(|| {
+                        PlatformError::SurfaceError(ERR_SURFACE_LOCK_CONTENDED.to_string())
+                    })?;
+                upload_metal_submission_atlases(
+                    &mut drv,
+                    submission,
+                    &mut glyph_cache,
+                    &mut image_cache,
+                );
+                if submission.get_external_texture_handle() != 0 {
+                    drv.set_external_texture(submission.get_external_texture_handle());
                 }
+                let _: usize = drv.submit_batches_with_scene_pass(
+                    submission.get_width(),
+                    submission.get_height(),
+                    submission.get_clear_color(),
+                    submission.get_batches().as_slice(),
+                    submission.gpu_scene_pass_ref(),
+                )?;
+                Ok((
+                    submission.get_blur_passes().len(),
+                    drv.get_last_presented_time_ns(),
+                    drv.get_last_gpu_exec_ns(),
+                ))
             })?;
         if should_reveal {
             macos_with_autorelease_pool(|| {
@@ -1707,7 +1705,7 @@ impl PlatformBackend for MacOsPlatform {
         }
         let MacOsWindowRecord { metal_driver, .. } = rec;
         if let Some(driver_arc) = metal_driver.as_ref()
-            && let Ok(mut drv) = driver_arc.lock()
+            && let Ok(mut drv) = driver_arc.try_write()
         {
             drv.set_present_with_transaction(active);
         }

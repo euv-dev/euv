@@ -75,42 +75,42 @@ impl EuvImage {
             (img_buf.get_width().max(1) as f32) / (img_buf.get_height().max(1) as f32);
         let fit_w: f32 = (h_px * aspect).round().max(48.0);
         let column_twelfth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(SPACE_MD))
             Paint::Background(palette.get_card())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(geometry.get_radius_lg())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(geometry.get_radius_lg()))
+            Layout::Overflow(Overflow::Hidden)
         };
         let row_eleventh_style: Style = style! {
-            Flex::Wrap(Wrap)
-            Size::Width(Length::Percent(100.0))
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Flex::Wrap(FlexWrap::Wrap)
+            Width::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let text_seventeenth_style: Style = style! {
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Text::Size(geometry.get_font_body())
-            Text::Weight(SemiBold)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(geometry.get_font_body()))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(palette.get_card_foreground())
         };
         let row_twelfth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(h_px))
-            Flex::JustifyContent(Center)
-            Flex::AlignItems(Center)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(h_px))
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
             Paint::Background(palette.get_media_surface())
-            Paint::Radius(inner_radius)
+            Paint::Radius(Length::Number(inner_radius))
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Layout::Overflow(Hidden)
+            Layout::Overflow(Overflow::Hidden)
         };
         let image_fifth_style: Style = style! {
-            Size::Width(Length::Number(fit_w))
-            Size::MaxWidth(Length::Percent(100.0))
-            Size::Height(Length::Number(h_px))
+            Width::Size(Length::Number(fit_w))
+            Width::Max(Length::Percent(100.0))
+            Height::Size(Length::Number(h_px))
         };
         view! {
             column {
@@ -235,42 +235,42 @@ impl EuvSvgView {
             }
         };
         let column_eleventh_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(SPACE_MD))
             Paint::Background(palette.get_card())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(geometry.get_radius_lg())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(geometry.get_radius_lg()))
+            Layout::Overflow(Overflow::Hidden)
         };
         let row_ninth_style: Style = style! {
-            Flex::Wrap(Wrap)
-            Size::Width(Length::Percent(100.0))
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Flex::Wrap(FlexWrap::Wrap)
+            Width::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let text_sixteenth_style: Style = style! {
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Text::Size(geometry.get_font_body())
-            Text::Weight(SemiBold)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(geometry.get_font_body()))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(palette.get_card_foreground())
         };
         let row_tenth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(svg_h))
-            Flex::JustifyContent(Center)
-            Flex::AlignItems(Center)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(svg_h))
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
             Paint::Background(palette.get_media_surface())
-            Paint::Radius(inner_radius)
+            Paint::Radius(Length::Number(inner_radius))
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Layout::Overflow(Hidden)
+            Layout::Overflow(Overflow::Hidden)
         };
         let svg_canvas_style: Style = style! {
-            Size::Width(Length::Number(svg_fit_w))
-            Size::MaxWidth(Length::Percent(100.0))
-            Size::Height(Length::Number(svg_h))
+            Width::Size(Length::Number(svg_fit_w))
+            Width::Max(Length::Percent(100.0))
+            Height::Size(Length::Number(svg_h))
         };
         view! {
             column {
@@ -372,17 +372,17 @@ impl EuvGifPlayer {
             vec![
                 {
                     let row_eighth_style: Style = style! {
-                        Flex::Wrap(Wrap)
-                        Size::Width(Length::Percent(100.0))
-                        Flex::JustifyContent(SpaceBetween)
-                        Flex::AlignItems(Center)
-                        Space::Gap(SPACE_SM)
+                        Flex::Wrap(FlexWrap::Wrap)
+                        Width::Size(Length::Percent(100.0))
+                        Flex::JustifyContent(JustifyContent::SpaceBetween)
+                        Flex::AlignItems(AlignItems::Center)
+                        Space::Gap(Length::Number(SPACE_SM))
                     };
                     let text_fifteenth_style: Style = style! {
-                        Flex::Shrink(1.0)
-                        Size::MinWidth(Length::Number(0.0))
-                        Text::Size(live_g.get_font_body())
-                        Text::Weight(SemiBold)
+                        Flex::Shrink(FlexFactor::One)
+                        Width::Min(Length::Number(0.0))
+                        Text::Size(Length::Number(live_g.get_font_body()))
+                        Text::Weight(FontWeight::SemiBold)
                         Text::Color(live_p.get_card_foreground())
                     };
                     view! {
@@ -402,19 +402,19 @@ impl EuvGifPlayer {
                 },
                 {
                     let row_seventh_style: Style = style! {
-                        Size::Width(Length::Percent(100.0))
-                        Size::Height(Length::Number(h_px))
-                        Flex::JustifyContent(Center)
-                        Flex::AlignItems(Center)
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Number(h_px))
+                        Flex::JustifyContent(JustifyContent::Center)
+                        Flex::AlignItems(AlignItems::Center)
                         Paint::Background(live_p.get_media_surface())
-                        Paint::Radius(inner_radius)
+                        Paint::Radius(Length::Number(inner_radius))
                         Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-                        Layout::Overflow(Hidden)
+                        Layout::Overflow(Overflow::Hidden)
                     };
                     let image_tertiary_style: Style = style! {
-                        Size::Width(Length::Number(gif_fit_w))
-                        Size::MaxWidth(Length::Percent(100.0))
-                        Size::Height(Length::Number(h_px))
+                        Width::Size(Length::Number(gif_fit_w))
+                        Width::Max(Length::Percent(100.0))
+                        Height::Size(Length::Number(h_px))
                     };
                     view! {
                         row {
@@ -450,13 +450,13 @@ impl EuvGifPlayer {
             ]
         };
         let column_tenth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(SPACE_MD))
             Paint::Background(init_p.get_card())
             Paint::Border(Border::new(init_g.get_border_width(), init_p.get_border()))
-            Paint::Radius(init_g.get_radius_lg())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(init_g.get_radius_lg()))
+            Layout::Overflow(Overflow::Hidden)
         };
         view! {
             column {
@@ -540,17 +540,17 @@ impl EuvLivePhoto {
             let active: bool = live.get_active_motion();
             vec![{
                 let row_sixth_style: Style = style! {
-                    Flex::Wrap(Wrap)
-                    Size::Width(Length::Percent(100.0))
-                    Flex::JustifyContent(SpaceBetween)
-                    Flex::AlignItems(Center)
-                    Space::Gap(SPACE_SM)
+                    Flex::Wrap(FlexWrap::Wrap)
+                    Width::Size(Length::Percent(100.0))
+                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_SM))
                 };
                 let text_fourteenth_style: Style = style! {
-                    Flex::Shrink(1.0)
-                    Size::MinWidth(Length::Number(0.0))
-                    Text::Size(live_g.get_font_body())
-                    Text::Weight(SemiBold)
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Text::Size(Length::Number(live_g.get_font_body()))
+                    Text::Weight(FontWeight::SemiBold)
                     Text::Color(live_p.get_card_foreground())
                 };
                 view! {
@@ -580,14 +580,14 @@ impl EuvLivePhoto {
             let viewport_radius: f32 = concentric_radius(live_g.get_radius_lg(), SPACE_MD);
             let active: bool = sig.get().get_active_motion();
             style! {
-                Flex::Direction(Row)
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(h_px))
+                Flex::Direction(FlexDirection::Row)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(h_px))
                 Space::Padding(Edges::all(border_pad))
-                Flex::JustifyContent(Center)
-                Flex::AlignItems(Center)
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::AlignItems(AlignItems::Center)
                 Paint::Background(live_p.get_media_surface())
-                Paint::Radius(viewport_radius)
+                Paint::Radius(Length::Number(viewport_radius))
                 Paint::Border(Border::new(if active {
                     2.0
                     } else {
@@ -597,8 +597,8 @@ impl EuvLivePhoto {
                     } else {
                         live_p.get_border()
                 }))
-                Interact::Cursor(Pointer)
-                Layout::Overflow(Hidden)
+                Interact::Cursor(CursorIcon::Pointer)
+                Layout::Overflow(Overflow::Hidden)
             }
         };
         let build_live_image = move || -> Vec<NodeId> {
@@ -614,10 +614,10 @@ impl EuvLivePhoto {
             let image_radius: f32 = concentric_radius(viewport_radius, border_pad);
             vec![{
                 let image_secondary_style: Style = style! {
-                    Size::Width(Length::Number(live_fit_w))
-                    Size::MaxWidth(Length::Percent(100.0))
-                    Size::Height(Length::Number(inner_h))
-                    Paint::Radius(image_radius)
+                    Width::Size(Length::Number(live_fit_w))
+                    Width::Max(Length::Percent(100.0))
+                    Height::Size(Length::Number(inner_h))
+                    Paint::Radius(Length::Number(image_radius))
                 };
                 view! {
                     image {
@@ -675,16 +675,16 @@ impl EuvLivePhoto {
         };
         let mut live_vp: NodeId = NodeId::default();
         let column_eighth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(SPACE_MD))
             Paint::Background(init_p.get_card())
             Paint::Border(Border::new(init_g.get_border_width(), init_p.get_border()))
-            Paint::Radius(init_g.get_radius_lg())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(init_g.get_radius_lg()))
+            Layout::Overflow(Overflow::Hidden)
         };
         let column_ninth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
         };
         let host: NodeId = view! {
             column {
@@ -881,17 +881,17 @@ impl EuvVideoPlayer {
             vec![
                 {
                     let row_fifth_style: Style = style! {
-                        Flex::Wrap(Wrap)
-                        Size::Width(Length::Percent(100.0))
-                        Flex::JustifyContent(SpaceBetween)
-                        Flex::AlignItems(Center)
-                        Space::Gap(SPACE_SM)
+                        Flex::Wrap(FlexWrap::Wrap)
+                        Width::Size(Length::Percent(100.0))
+                        Flex::JustifyContent(JustifyContent::SpaceBetween)
+                        Flex::AlignItems(AlignItems::Center)
+                        Space::Gap(Length::Number(SPACE_SM))
                     };
                     let text_thirteenth_style: Style = style! {
-                        Flex::Shrink(1.0)
-                        Size::MinWidth(Length::Number(0.0))
-                        Text::Size(live_g.get_font_body())
-                        Text::Weight(SemiBold)
+                        Flex::Shrink(FlexFactor::One)
+                        Width::Min(Length::Number(0.0))
+                        Text::Size(Length::Number(live_g.get_font_body()))
+                        Text::Weight(FontWeight::SemiBold)
                         Text::Color(live_p.get_card_foreground())
                     };
                     view! {
@@ -911,19 +911,19 @@ impl EuvVideoPlayer {
                 },
                 {
                     let row_quaternary_style: Style = style! {
-                        Size::Width(Length::Percent(100.0))
-                        Size::Height(Length::Number(h_px))
-                        Flex::JustifyContent(Center)
-                        Flex::AlignItems(Center)
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Number(h_px))
+                        Flex::JustifyContent(JustifyContent::Center)
+                        Flex::AlignItems(AlignItems::Center)
                         Paint::Background(live_p.get_media_surface())
-                        Paint::Radius(inner_radius)
+                        Paint::Radius(Length::Number(inner_radius))
                         Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-                        Layout::Overflow(Hidden)
+                        Layout::Overflow(Overflow::Hidden)
                     };
                     let image_style: Style = style! {
-                        Size::Width(Length::Number(vid_fit_w))
-                        Size::MaxWidth(Length::Percent(100.0))
-                        Size::Height(Length::Number(h_px))
+                        Width::Size(Length::Number(vid_fit_w))
+                        Width::Max(Length::Percent(100.0))
+                        Height::Size(Length::Number(h_px))
                     };
                     view! {
                         row {
@@ -937,8 +937,8 @@ impl EuvVideoPlayer {
                 },
                 {
                     let text_twelfth_style: Style = style! {
-                        Size::Width(Length::Percent(100.0))
-                        Text::Size(12.0)
+                        Width::Size(Length::Percent(100.0))
+                        Text::Size(Length::Number(12.0))
                         Text::Color(live_p.get_muted_foreground())
                     };
                     view! {
@@ -1003,13 +1003,13 @@ impl EuvVideoPlayer {
             ]
         };
         let column_seventh_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(SPACE_MD))
             Paint::Background(init_p.get_card())
             Paint::Border(Border::new(init_g.get_border_width(), init_p.get_border()))
-            Paint::Radius(init_g.get_radius_lg())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(init_g.get_radius_lg()))
+            Layout::Overflow(Overflow::Hidden)
         };
         view! {
             column {
@@ -1132,17 +1132,17 @@ impl EuvAudioPlayer {
             vec![
                 {
                     let row_tertiary_style: Style = style! {
-                        Flex::Wrap(Wrap)
-                        Size::Width(Length::Percent(100.0))
-                        Flex::JustifyContent(SpaceBetween)
-                        Flex::AlignItems(Center)
-                        Space::Gap(SPACE_SM)
+                        Flex::Wrap(FlexWrap::Wrap)
+                        Width::Size(Length::Percent(100.0))
+                        Flex::JustifyContent(JustifyContent::SpaceBetween)
+                        Flex::AlignItems(AlignItems::Center)
+                        Space::Gap(Length::Number(SPACE_SM))
                     };
                     let text_eleventh_style: Style = style! {
-                        Flex::Shrink(1.0)
-                        Size::MinWidth(Length::Number(0.0))
-                        Text::Size(live_g.get_font_body())
-                        Text::Weight(SemiBold)
+                        Flex::Shrink(FlexFactor::One)
+                        Width::Min(Length::Number(0.0))
+                        Text::Size(Length::Number(live_g.get_font_body()))
+                        Text::Weight(FontWeight::SemiBold)
                         Text::Color(live_p.get_card_foreground())
                     };
                     view! {
@@ -1162,11 +1162,11 @@ impl EuvAudioPlayer {
                 },
                 {
                     let canvas_style: Style = style! {
-                        Size::Width(Length::Percent(100.0))
-                        Size::Height(Length::Number(56.0))
-                        Paint::Radius(inner_radius)
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Number(56.0))
+                        Paint::Radius(Length::Number(inner_radius))
                         Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-                        Layout::Overflow(Hidden)
+                        Layout::Overflow(Overflow::Hidden)
                     };
                     view! {
                         canvas {
@@ -1183,8 +1183,8 @@ impl EuvAudioPlayer {
                 },
                 {
                     let text_tenth_style: Style = style! {
-                        Size::Width(Length::Percent(100.0))
-                        Text::Size(12.0)
+                        Width::Size(Length::Percent(100.0))
+                        Text::Size(Length::Number(12.0))
                         Text::Color(live_p.get_muted_foreground())
                     };
                     view! {
@@ -1243,13 +1243,13 @@ impl EuvAudioPlayer {
             ]
         };
         let column_sixth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(SPACE_MD))
             Paint::Background(init_p.get_card())
             Paint::Border(Border::new(init_g.get_border_width(), init_p.get_border()))
-            Paint::Radius(init_g.get_radius_lg())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(init_g.get_radius_lg()))
+            Layout::Overflow(Overflow::Hidden)
         };
         view! {
             column {
@@ -1309,15 +1309,15 @@ impl EuvPdfViewer {
             let heading_size: f32 = (15.0 * doc.get_zoom()).clamp(13.0, 22.0);
             let body_size: f32 = (13.0 * doc.get_zoom()).clamp(11.0, 18.0);
             let pdf_heading_block_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Text::Size(heading_size)
-                Text::Weight(Bold)
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(heading_size))
+                Text::Weight(FontWeight::Bold)
                 Text::Color(live_p.get_foreground())
             };
             let pdf_body_block_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Text::Size(body_size)
-                Text::Weight(Normal)
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(body_size))
+                Text::Weight(FontWeight::Normal)
                 Text::Color(live_p.get_muted_foreground())
             };
             let page_blocks: Vec<String> = doc
@@ -1347,17 +1347,17 @@ impl EuvPdfViewer {
             vec![
                 {
                     let row_secondary_style: Style = style! {
-                        Flex::Wrap(Wrap)
-                        Size::Width(Length::Percent(100.0))
-                        Flex::JustifyContent(SpaceBetween)
-                        Flex::AlignItems(Center)
-                        Space::Gap(SPACE_SM)
+                        Flex::Wrap(FlexWrap::Wrap)
+                        Width::Size(Length::Percent(100.0))
+                        Flex::JustifyContent(JustifyContent::SpaceBetween)
+                        Flex::AlignItems(AlignItems::Center)
+                        Space::Gap(Length::Number(SPACE_SM))
                     };
                     let text_ninth_style: Style = style! {
-                        Flex::Shrink(1.0)
-                        Size::MinWidth(Length::Number(0.0))
-                        Text::Size(live_g.get_font_body())
-                        Text::Weight(SemiBold)
+                        Flex::Shrink(FlexFactor::One)
+                        Width::Min(Length::Number(0.0))
+                        Text::Size(Length::Number(live_g.get_font_body()))
+                        Text::Weight(FontWeight::SemiBold)
                         Text::Color(live_p.get_card_foreground())
                     };
                     view! {
@@ -1415,17 +1415,17 @@ impl EuvPdfViewer {
                 },
                 {
                     let column_fifth_style: Style = style! {
-                        Size::Width(Length::Percent(100.0))
+                        Width::Size(Length::Percent(100.0))
                         Space::Padding(Edges::all(SPACE_LG))
-                        Space::Gap(SPACE_SM)
+                        Space::Gap(Length::Number(SPACE_SM))
                         Paint::Background(live_p.get_muted())
                         Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-                        Paint::Radius(inner_radius)
-                        Layout::Overflow(Hidden)
+                        Paint::Radius(Length::Number(inner_radius))
+                        Layout::Overflow(Overflow::Hidden)
                     };
                     let text_eighth_style: Style = style! {
-                        Size::Width(Length::Percent(100.0))
-                        Text::Size(12.0)
+                        Width::Size(Length::Percent(100.0))
+                        Text::Size(Length::Number(12.0))
                         Text::Color(live_p.get_muted_foreground())
                     };
                     view! {
@@ -1451,13 +1451,13 @@ impl EuvPdfViewer {
             ]
         };
         let column_quaternary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(SPACE_MD))
             Paint::Background(init_p.get_card())
             Paint::Border(Border::new(init_g.get_border_width(), init_p.get_border()))
-            Paint::Radius(init_g.get_radius_lg())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(init_g.get_radius_lg()))
+            Layout::Overflow(Overflow::Hidden)
         };
         let host: NodeId = view! {
             column {
@@ -1609,84 +1609,84 @@ impl EuvHtmlView {
             document, on_link, ..
         } = self;
         let column_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(SPACE_MD))
             Paint::Background(palette.get_card())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(geometry.get_radius_lg())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(geometry.get_radius_lg()))
+            Layout::Overflow(Overflow::Hidden)
         };
         let row_style: Style = style! {
-            Flex::Wrap(Wrap)
-            Size::Width(Length::Percent(100.0))
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Flex::Wrap(FlexWrap::Wrap)
+            Width::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let text_style: Style = style! {
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Text::Size(geometry.get_font_body())
-            Text::Weight(SemiBold)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(geometry.get_font_body()))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(palette.get_card_foreground())
         };
         let html_h1_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(18.0)
-            Text::Weight(Bold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(18.0))
+            Text::Weight(FontWeight::Bold)
             Text::Color(palette.get_foreground())
         };
         let html_h2_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(16.0)
-            Text::Weight(Bold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(16.0))
+            Text::Weight(FontWeight::Bold)
             Text::Color(palette.get_foreground())
         };
         let html_h3_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(14.5)
-            Text::Weight(Bold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(14.5))
+            Text::Weight(FontWeight::Bold)
             Text::Color(palette.get_foreground())
         };
         let text_tertiary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(geometry.get_font_body())
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(geometry.get_font_body()))
             Text::Color(palette.get_muted_foreground())
         };
         let column_secondary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
             Paint::Background(muted_surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_primary()))
-            Paint::Radius(inner_radius)
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(inner_radius))
+            Layout::Overflow(Overflow::Hidden)
         };
         let text_quaternary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(geometry.get_font_body())
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(geometry.get_font_body()))
             Text::Color(muted_surface.get_fg())
         };
         let column_tertiary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_SM))
             Paint::Background(muted_surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(inner_radius)
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(inner_radius))
+            Layout::Overflow(Overflow::Hidden)
         };
         let text_fifth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(12.5)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.5))
             Text::Color(code_fg)
         };
         let text_sixth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(geometry.get_font_body())
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(geometry.get_font_body()))
             Text::Color(palette.get_card_foreground())
         };
         let text_seventh_style: Style = style! {
-            Text::Size(12.0)
+            Text::Size(Length::Number(12.0))
             Text::Color(palette.get_muted_foreground())
         };
         view! {

@@ -10,6 +10,7 @@ mod forms_kit;
 mod fullscreen_btn;
 mod hidpi_lossless;
 mod html_preview;
+mod inline_viewport_playability;
 mod layout_data_kit;
 mod markdown_fixes;
 mod mermaid_layout;
@@ -24,15 +25,18 @@ mod uitc_3;
 mod uitc_4;
 mod uitc_5;
 mod viewport3d;
+mod virtual_list;
 mod webview_sheet;
 
 use std::{
+    alloc::{GlobalAlloc, Layout, System},
     env::var,
     ffi::OsStr,
     fs::{self, write},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
-    time::Instant,
+    thread::sleep,
+    time::{Duration, Instant},
 };
 
 use super::*;

@@ -4,36 +4,47 @@ use super::*;
 #[cfg(not(target_arch = "wasm32"))]
 /// Inherent implementation of [`Engine3dWorkerPool`].
 impl Engine3dWorkerPool {
-    /// Creates a warm persistent worker pool sized to host CPU cores (`1..=24` total threads including caller) with extended lock-free spin-before-park dispatch.
+    /// Creates a warm persistent worker pool sized to host CPU cores (`1..=24` total threads including caller) with extended lock-free spin-before-poll dispatch.
     ///
     /// # Returns
     ///
     /// - `Self` - Initialized worker pool with zero per-frame thread spawn overhead.
     #[must_use]
     pub(crate) fn new() -> Self {
-        elevate_engine3d_worker_qos();
         let hw_cpus: usize = available_parallelism().map(usize::from).unwrap_or(4);
         let target_threads: usize = if hw_cpus >= 12 { hw_cpus - 2 } else { hw_cpus };
         let total: usize = target_threads.clamp(1, ENGINE3D_WORKER_MAX_THREADS);
-        let requested_workers: usize = total.saturating_sub(1);
-        let mut slots: Vec<Engine3dWorkerSlot> = Vec::with_capacity(requested_workers);
-        for _ in 0..requested_workers {
+        Self::with_worker_count(total.saturating_sub(1))
+    }
+
+    /// Creates a warm persistent 3D worker pool with an explicit background worker count (`0..=23`).
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Number of background worker threads to spawn.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized worker pool with clean drop-time shutdown.
+    #[must_use]
+    pub(crate) fn with_worker_count(requested_workers: usize) -> Self {
+        elevate_engine3d_worker_qos();
+        let capped_workers: usize =
+            requested_workers.min(ENGINE3D_WORKER_MAX_THREADS.saturating_sub(1));
+        let mut slots: Vec<Engine3dWorkerSlot> = Vec::with_capacity(capped_workers);
+        for _ in 0..capped_workers {
             slots.push(Engine3dWorkerSlot::default());
         }
         let shared: Arc<Engine3dPoolShared> = Arc::new(Engine3dPoolShared {
             active_job: AtomicUsize::new(0),
-            active_workers: AtomicUsize::new(0),
-            caller_parked: AlignedAtomicUsize {
-                value: AtomicUsize::new(0),
-            },
-            caller_lock: Mutex::new(()),
-            wake_caller: Condvar::new(),
+            shutdown: AtomicBool::new(false),
             slots,
         });
-        let mut spawned_count: usize = 0;
-        for idx in 0..requested_workers {
+        let mut handles: Vec<JoinHandle<()>> = Vec::with_capacity(capped_workers);
+        for idx in 0..capped_workers {
             let shared_clone: Arc<Engine3dPoolShared> = Arc::clone(&shared);
             let name: String = format!("{ENGINE3D_WORKER_PREFIX}-{idx}");
+            shared_clone.slots[idx].alive.store(1, Ordering::Release);
             let spawn_res: io::Result<JoinHandle<()>> =
                 Builder::new().name(name).spawn(move || {
                     elevate_engine3d_worker_qos();
@@ -42,6 +53,10 @@ impl Engine3dWorkerPool {
                     loop {
                         let mut spins: u32 = 0;
                         let job_ptr: usize = loop {
+                            if shared_clone.shutdown.load(Ordering::Acquire) {
+                                slot.alive.store(0, Ordering::Release);
+                                return;
+                            }
                             let cur_epoch: usize = slot.epoch.load(Ordering::Acquire);
                             if cur_epoch != seen_epoch {
                                 let ptr: usize = shared_clone.active_job.load(Ordering::Acquire);
@@ -55,58 +70,74 @@ impl Engine3dWorkerPool {
                                 spin_loop();
                                 continue;
                             }
-                            let Ok(mut guard) = slot.lock.lock() else {
-                                return;
-                            };
                             slot.parked.store(1, Ordering::SeqCst);
-                            let parked_ptr: Option<usize> = loop {
-                                let locked_epoch: usize = slot.epoch.load(Ordering::SeqCst);
-                                if locked_epoch != seen_epoch {
-                                    let ptr: usize =
-                                        shared_clone.active_job.load(Ordering::Acquire);
-                                    if ptr != 0 {
-                                        seen_epoch = locked_epoch;
-                                        break Some(ptr);
-                                    }
-                                }
-                                let Ok(next_guard) = slot.wake.wait(guard) else {
-                                    break None;
-                                };
-                                guard = next_guard;
-                            };
-                            slot.parked.store(0, Ordering::SeqCst);
-                            let Some(ptr) = parked_ptr else {
-                                return;
-                            };
-                            break ptr;
+                            let pending_epoch: bool = slot.epoch.load(Ordering::SeqCst)
+                                != seen_epoch
+                                && shared_clone.active_job.load(Ordering::Acquire) != 0;
+                            let should_stop: bool = shared_clone.shutdown.load(Ordering::SeqCst);
+                            if !pending_epoch && !should_stop {
+                                park_timeout(Duration::from_micros(
+                                    ENGINE3D_WORKER_PARK_TIMEOUT_US,
+                                ));
+                            }
+                            slot.parked.store(0, Ordering::Relaxed);
                         };
-                        // SAFETY: Caller keeps `Engine3dJob` pinned on its stack until `workers_done >= active_workers`.
+                        // SAFETY: Caller keeps `Engine3dJob` pinned on its stack until every dispatched worker increments `workers_done`.
                         let job: &Engine3dJob = unsafe { &*(job_ptr as *const Engine3dJob) };
-                        run_engine3d_job_loop(job);
-                        let expected: usize = shared_clone.active_workers.load(Ordering::Acquire);
-                        let finished: usize =
-                            job.workers_done.value.fetch_add(1, Ordering::SeqCst) + 1;
-                        if finished >= expected
-                            && shared_clone.caller_parked.value.load(Ordering::SeqCst) != 0
+                        let job_result: Result<(), Box<dyn Any + Send>> =
+                            catch_unwind(AssertUnwindSafe(|| run_engine3d_job_loop(job)));
+                        if job_result.is_err() {
+                            slot.alive.store(0, Ordering::SeqCst);
+                        }
+                        let caller_thread: Thread = job.caller_thread.clone();
+                        let dispatch_workers: usize = job.dispatch_workers;
+                        let prev_done: usize =
+                            job.workers_done.value.fetch_add(1, Ordering::SeqCst);
+                        if prev_done.saturating_add(1) >= dispatch_workers
+                            && job.caller_parked.load(Ordering::SeqCst) != 0
                         {
-                            let _guard: Result<
-                                MutexGuard<'_, ()>,
-                                PoisonError<MutexGuard<'_, ()>>,
-                            > = shared_clone.caller_lock.lock();
-                            shared_clone.wake_caller.notify_one();
+                            caller_thread.unpark();
+                        }
+                        if let Err(payload) = job_result {
+                            resume_unwind(payload);
                         }
                     }
                 });
-            if spawn_res.is_ok() {
-                spawned_count += 1;
+            if let Ok(handle) = spawn_res {
+                handles.push(handle);
             } else {
+                shared.slots[idx].alive.store(0, Ordering::Release);
                 break;
             }
         }
+        let spawned_count: usize = handles.len();
         Self {
             worker_count: spawned_count,
-            dispatch_lock: Mutex::new(()),
+            dispatch_lock: RwLock::new(()),
             shared,
+            handles,
+        }
+    }
+}
+
+/// Clean shutdown implementation for `Engine3dWorkerPool`.
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Engine3dWorkerPool {
+    /// Signals all persistent 3D workers to exit and joins every handle cleanly on pool drop.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Worker pool being dropped.
+    fn drop(&mut self) {
+        let Self {
+            shared, handles, ..
+        } = self;
+        shared.shutdown.store(true, Ordering::SeqCst);
+        for handle in handles.iter() {
+            handle.thread().unpark();
+        }
+        for handle in handles.drain(..) {
+            let _: Result<(), Box<dyn Any + Send>> = handle.join();
         }
     }
 }

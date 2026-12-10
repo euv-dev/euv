@@ -388,107 +388,107 @@ impl EuvDateRangePicker {
         let trigger_idle: SurfaceColors = Self::trigger_colors(init_palette, false);
         let card_surface: SurfaceColors = init_palette.surface(SurfaceRole::Card);
         let root_base_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_XS)
-            if disabled { Paint::Opacity(PICKER_DISABLED_OPACITY) } else { Paint::Opacity(1.0) }
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_XS))
+            if disabled { Paint::Opacity(Opacity::Number(PICKER_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let trigger_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(init_geometry.get_control_md()))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(init_geometry.get_control_md()))
             Space::Padding(Edges::symmetric(0.0, SPACE_MD))
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(trigger_idle.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), trigger_idle.get_border()))
-            Paint::Radius(init_geometry.get_radius_md())
-            Layout::Overflow(Hidden)
-            Interact::Cursor(Pointer)
+            Paint::Radius(Length::Number(init_geometry.get_radius_md()))
+            Layout::Overflow(Overflow::Hidden)
+            Interact::Cursor(CursorIcon::Pointer)
         };
         let trigger_text_style: Style = style! {
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Text::Size(13.0)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(13.0))
             Text::Color(trigger_idle.get_fg())
-            Text::Overflow(Ellipsis)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         let clear_btn_idle: SurfaceColors =
             init_palette.interaction_colors(InteractionRole::GhostSurface, false, false, false);
         let clear_btn_style: Style = style! {
             Layout::Display(if init_range.is_empty() { Display::None } else { Display::Flex })
-            Size::Width(Length::Number(22.0))
-            Size::Height(Length::Number(22.0))
-            Flex::JustifyContent(Center)
-            Flex::AlignItems(Center)
+            Width::Size(Length::Number(22.0))
+            Height::Size(Length::Number(22.0))
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
             Paint::Background(clear_btn_idle.get_bg())
-            Paint::Radius(RADIUS_PILL)
-            Interact::Cursor(Pointer)
-            Interact::StopEvent(true)
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Interact::Cursor(CursorIcon::Pointer)
+            Interact::StopEvent(Toggle::On)
         };
         let clear_text_style: Style = style! {
-            Text::Size(12.0)
-            Text::Weight(SemiBold)
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(clear_btn_idle.get_fg())
         };
         let chevron_style: Style = style! {
-            Size::Width(Length::Number(12.0))
-            Size::Height(Length::Number(12.0))
-            Flex::Shrink(0.0)
+            Width::Size(Length::Number(12.0))
+            Height::Size(Length::Number(12.0))
+            Flex::Shrink(FlexFactor::None)
         };
         let popover_style: Style = style! {
             Layout::Display(if init_open { Display::Flex } else { Display::None })
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_SM)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
-            Paint::Radius(init_geometry.get_radius_lg())
+            Paint::Radius(Length::Number(init_geometry.get_radius_lg()))
             Paint::Shadow(init_geometry.get_shadow_md())
-            Layout::Overflow(Hidden)
+            Layout::Overflow(Overflow::Hidden)
         };
         let presets_row_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::Wrap(Wrap)
-            Space::Gap(SPACE_XS)
+            Width::Size(Length::Percent(100.0))
+            Flex::Wrap(FlexWrap::Wrap)
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let nav_row_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let nav_btn_idle: SurfaceColors =
             init_palette.interaction_colors(InteractionRole::OutlineSurface, false, false, false);
         let nav_btn_style: Style = style! {
-            Size::Width(Length::Number(28.0))
-            Size::Height(Length::Number(28.0))
-            Flex::JustifyContent(Center)
-            Flex::AlignItems(Center)
+            Width::Size(Length::Number(28.0))
+            Height::Size(Length::Number(28.0))
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
             Paint::Background(nav_btn_idle.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), nav_btn_idle.get_border()))
-            Paint::Radius(init_geometry.get_radius_md())
-            Interact::Cursor(Pointer)
+            Paint::Radius(Length::Number(init_geometry.get_radius_md()))
+            Interact::Cursor(CursorIcon::Pointer)
         };
         let nav_btn_text_style: Style = style! {
-            Text::Size(13.0)
-            Text::Weight(SemiBold)
+            Text::Size(Length::Number(13.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(nav_btn_idle.get_fg())
         };
         let month_title_style: Style = style! {
-            Text::Size(13.0)
-            Text::Weight(SemiBold)
+            Text::Size(Length::Number(13.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(card_surface.get_fg())
         };
         let weekday_row_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(CONTROL_INSET)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(CONTROL_INSET))
         };
         let grid_col_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(CONTROL_INSET)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(CONTROL_INSET))
         };
         let placeholder_for_label: String = resolved_placeholder;
         let trigger_label_fn = move || -> String {
@@ -557,18 +557,18 @@ impl EuvDateRangePicker {
         for preset in presets.into_iter() {
             let mut p_txt: NodeId = NodeId::default();
             let p_style: Style = style! {
-                Size::Height(Length::Number(26.0))
+                Height::Size(Length::Number(26.0))
                 Space::Padding(Edges::symmetric(0.0, SPACE_SM))
-                Flex::JustifyContent(Center)
-                Flex::AlignItems(Center)
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::AlignItems(AlignItems::Center)
                 Paint::Background(preset_idle.get_bg())
                 Paint::Border(Border::new(init_geometry.get_border_width(), preset_idle.get_border()))
-                Paint::Radius(init_geometry.get_radius_sm())
-                Interact::Cursor(Pointer)
+                Paint::Radius(Length::Number(init_geometry.get_radius_sm()))
+                Interact::Cursor(CursorIcon::Pointer)
             };
             let p_txt_style: Style = style! {
-                Text::Size(11.0)
-                Text::Weight(Medium)
+                Text::Size(Length::Number(11.0))
+                Text::Weight(FontWeight::Medium)
                 Text::Color(preset_idle.get_fg())
             };
             let on_preset = move |_: &Event| {
@@ -614,15 +614,15 @@ impl EuvDateRangePicker {
         for wd in DATE_RANGE_WEEKDAYS.into_iter() {
             let mut wd_txt: NodeId = NodeId::default();
             let wd_cell_style: Style = style! {
-                Flex::Grow(1.0)
+                Flex::Grow(FlexFactor::One)
                 Flex::Basis(Length::Number(0.0))
-                Size::Height(Length::Number(22.0))
-                Flex::JustifyContent(Center)
-                Flex::AlignItems(Center)
+                Height::Size(Length::Number(22.0))
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::AlignItems(AlignItems::Center)
             };
             let wd_txt_style: Style = style! {
-                Text::Size(11.0)
-                Text::Weight(Medium)
+                Text::Size(Length::Number(11.0))
+                Text::Weight(FontWeight::Medium)
                 Text::Color(weekday_fg)
             };
             let wd_node: NodeId = view! {
@@ -656,9 +656,9 @@ impl EuvDateRangePicker {
                     let slot: usize = week_idx * 7 + col_idx;
                     if slot < leading || slot >= total_slots {
                         let empty_cell_style: Style = style! {
-                            Flex::Grow(1.0)
+                            Flex::Grow(FlexFactor::One)
                             Flex::Basis(Length::Number(0.0))
-                            Size::Height(Length::Number(DATE_CELL_HEIGHT))
+                            Height::Size(Length::Number(DATE_CELL_HEIGHT))
                         };
                         let empty_node: NodeId = view! {
                             view {
@@ -676,17 +676,17 @@ impl EuvDateRangePicker {
                     let cell_colors: SurfaceColors =
                         Self::day_cell_colors(live_p, is_ep, in_span, is_hov);
                     let cell_style: Style = style! {
-                        Flex::Grow(1.0)
+                        Flex::Grow(FlexFactor::One)
                         Flex::Basis(Length::Number(0.0))
-                        Size::Height(Length::Number(DATE_CELL_HEIGHT))
-                        Flex::JustifyContent(Center)
-                        Flex::AlignItems(Center)
+                        Height::Size(Length::Number(DATE_CELL_HEIGHT))
+                        Flex::JustifyContent(JustifyContent::Center)
+                        Flex::AlignItems(AlignItems::Center)
                         Paint::Background(cell_colors.get_bg())
-                        Paint::Radius(live_g.get_radius_sm())
-                        Interact::Cursor(Pointer)
+                        Paint::Radius(Length::Number(live_g.get_radius_sm()))
+                        Interact::Cursor(CursorIcon::Pointer)
                     };
                     let cell_txt_style: Style = style! {
-                        Text::Size(12.0)
+                        Text::Size(Length::Number(12.0))
                         Text::Weight(if is_ep { FontWeight::SemiBold } else { FontWeight::Normal })
                         Text::Color(cell_colors.get_fg())
                     };
@@ -727,8 +727,8 @@ impl EuvDateRangePicker {
                     cells.push(cell_node);
                 }
                 let week_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Space::Gap(CONTROL_INSET)
+                    Width::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(CONTROL_INSET))
                 };
                 let week_node: NodeId = view! {
                     row {
@@ -1478,35 +1478,35 @@ impl EuvRangeSlider {
         };
         let badge_surface: SurfaceColors = init_palette.surface(SurfaceRole::Secondary);
         let root_base_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(40.0))
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
-            Interact::StopEvent(true)
-            if disabled { Paint::Opacity(PICKER_DISABLED_OPACITY) } else { Paint::Opacity(1.0) }
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(40.0))
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+            Interact::StopEvent(Toggle::On)
+            if disabled { Paint::Opacity(Opacity::Number(PICKER_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let badge_style: Style = style! {
-            Size::MinWidth(Length::Number(44.0))
-            Size::Height(Length::Number(24.0))
+            Width::Min(Length::Number(44.0))
+            Height::Size(Length::Number(24.0))
             Space::Padding(Edges::symmetric(0.0, SPACE_XS))
-            Flex::JustifyContent(Center)
-            Flex::AlignItems(Center)
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
             Paint::Background(badge_surface.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), badge_surface.get_border()))
-            Paint::Radius(init_geometry.get_radius_sm())
+            Paint::Radius(Length::Number(init_geometry.get_radius_sm()))
         };
         let badge_text_style: Style = style! {
-            Text::Size(11.0)
-            Text::Weight(Medium)
+            Text::Size(Length::Number(11.0))
+            Text::Weight(FontWeight::Medium)
             Text::Color(badge_surface.get_fg())
         };
         let canvas_style: Style = style! {
-            Flex::Grow(1.0)
-            Size::Height(Length::Number(40.0))
-            Interact::StopEvent(true)
-            Interact::Cursor(Pointer)
+            Flex::Grow(FlexFactor::One)
+            Height::Size(Length::Number(40.0))
+            Interact::StopEvent(Toggle::On)
+            Interact::Cursor(CursorIcon::Pointer)
         };
         let low_text = move || -> String { format!("{:.1}", range_sig.get().0) };
         let high_text = move || -> String { format!("{:.1}", range_sig.get().1) };
@@ -2147,35 +2147,35 @@ impl EuvFileUpload {
         let meta_fg: Color = init_palette
             .readable_foreground_with(init_palette.get_muted_foreground(), drop_idle.get_bg());
         let root_base_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
-            if disabled { Paint::Opacity(PICKER_DISABLED_OPACITY) } else { Paint::Opacity(1.0) }
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
+            if disabled { Paint::Opacity(Opacity::Number(PICKER_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let dropzone_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_LG))
-            Flex::AlignItems(Center)
-            Flex::JustifyContent(Center)
-            Space::Gap(SPACE_XS)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::Center)
+            Space::Gap(Length::Number(SPACE_XS))
             Paint::Background(drop_idle.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), drop_idle.get_border()))
-            Paint::Radius(init_geometry.get_radius_lg())
-            Interact::Cursor(Pointer)
+            Paint::Radius(Length::Number(init_geometry.get_radius_lg()))
+            Interact::Cursor(CursorIcon::Pointer)
         };
         let prompt_style: Style = style! {
-            Text::Size(13.0)
-            Text::Weight(Medium)
+            Text::Size(Length::Number(13.0))
+            Text::Weight(FontWeight::Medium)
             Text::Color(drop_idle.get_fg())
         };
         let meta_style: Style = style! {
-            Text::Size(12.0)
+            Text::Size(Length::Number(12.0))
             Text::Color(meta_fg)
         };
         let list_col_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_XS)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let on_pick_cb: Option<EventHandler> = on_pick.clone();
         let on_drop_click = move |ui_event: &Event| {
@@ -2215,42 +2215,42 @@ impl EuvFileUpload {
                     EuvUploadStatus::Error => (FILE_STATUS_ERROR, EuvTone::Destructive),
                 };
                 let card_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
+                    Width::Size(Length::Percent(100.0))
                     Space::Padding(Edges::all(SPACE_SM))
-                    Space::Gap(SPACE_XS)
+                    Space::Gap(Length::Number(SPACE_XS))
                     Paint::Background(c_surf.get_bg())
                     Paint::Border(Border::new(live_g.get_border_width(), c_surf.get_border()))
-                    Paint::Radius(live_g.get_radius_md())
+                    Paint::Radius(Length::Number(live_g.get_radius_md()))
                 };
                 let top_row_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Flex::JustifyContent(SpaceBetween)
-                    Flex::AlignItems(Center)
-                    Space::Gap(SPACE_SM)
+                    Width::Size(Length::Percent(100.0))
+                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_SM))
                 };
                 let info_col_style: Style = style! {
-                    Flex::Grow(1.0)
-                    Flex::Shrink(1.0)
-                    Size::MinWidth(Length::Number(0.0))
-                    Space::Gap(2.0)
+                    Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Space::Gap(Length::Number(2.0))
                 };
                 let name_style: Style = style! {
-                    Text::Size(13.0)
-                    Text::Weight(Medium)
+                    Text::Size(Length::Number(13.0))
+                    Text::Weight(FontWeight::Medium)
                     Text::Color(c_surf.get_fg())
-                    Text::Overflow(Ellipsis)
+                    Text::Overflow(TextOverflow::Ellipsis)
                 };
                 let size_style: Style = style! {
-                    Text::Size(11.0)
+                    Text::Size(Length::Number(11.0))
                     Text::Color(muted_fg)
                 };
                 let actions_row_style: Style = style! {
-                    Flex::AlignItems(Center)
-                    Space::Gap(SPACE_XS)
-                    Flex::Shrink(0.0)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_XS))
+                    Flex::Shrink(FlexFactor::None)
                 };
                 let err_style: Style = style! {
-                    Text::Size(11.0)
+                    Text::Size(Length::Number(11.0))
                     Text::Color(err_fg)
                 };
                 let retry_id: String = item_id.clone();

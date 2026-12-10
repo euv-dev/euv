@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-core` is the zero-WebView, zero-VDOM runtime powering the [`euv`](../README.md) workspace. It provides fine-grained reactivity, deterministic Flexbox/Grid layout, retained scene graphs, native OS typography, direct GPU/software/terminal renderers, procedural 3D modeling, PBR path tracing with SVGF denoising, Ocean/SPH/MAC fluid simulation, physical sky/LTC lighting, game AI/navigation/IK/GJK/cloth algorithms, pure-Rust media decoding, and signed dynamic OTA updates across 13 platforms.
+`euv-core` is the zero-WebView, zero-VDOM runtime powering the [`euv`](../README.md) workspace. It provides fine-grained reactivity, deterministic Flexbox/Grid layout, retained scene graphs, native OS typography, direct GPU/software/terminal renderers, procedural 3D modeling, PBR path tracing with SVGF denoising, Ocean/SPH/MAC fluid simulation, physical sky/LTC lighting, game AI/navigation/IK/GJK/cloth algorithms, pure-Rust media decoding, runtime-flavor-safe `tokio::sync::RwLock` bridges and numeric/UTF-8 safety helpers (`safe_rwlock_read`, `safe_rwlock_write`, `try_safe_rwlock_read`, `try_safe_rwlock_write`, `safe_clamp_f32`, `safe_clamp_f64`, `safe_utf8_prefix`), and signed dynamic OTA updates across 13 platforms.
 
 ## Installation
 

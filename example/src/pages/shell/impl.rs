@@ -22,30 +22,14 @@ impl ShowcasePage {
         }
     }
 
-    /// Clears scene focus whenever an input node remained focused across a route switch onto an interactive game page.
-    fn blur_active_input_for_game_route() {
-        let ctx: Context = current_context();
-        let should_blur: bool = ctx.get_scene().with_read(
-            |tree: &SceneTree| {
-                tree.get_focus()
-                    .focused_node()
-                    .and_then(|fid: NodeId| tree.get_node(fid))
-                    .is_some_and(|focused_node: &SceneNode| {
-                        matches!(focused_node.get_kind(), NodeKind::Input(_))
-                    })
-            },
-            false,
-        );
-        if should_blur {
-            let blur_cbs: Vec<(EventHandler, Event)> = ctx
-                .get_scene()
-                .with_write(|tree: &mut SceneTree| tree.update_focus(None), Vec::new());
-            for (cb, ev) in blur_cbs.into_iter() {
-                if let Ok(mut handler_fn) = cb.try_borrow_mut() {
-                    handler_fn(&ev);
-                }
-            }
-        }
+    /// Focuses the active route's recorded game viewport without stealing explicit Input focus.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active route path.
+    /// - `&ShowcaseState` - Shared showcase state owning the viewport registry.
+    fn focus_primary_game_viewport_for_route(route: &str, state: &ShowcaseState) {
+        let _: bool = state.focus_primary_game_viewport(route);
     }
 }
 
@@ -93,7 +77,7 @@ impl Lifecycle for ShowcasePage {
                 || route == ROUTE_WATER
                 || route == ROUTE_BLENDER;
             if is_game_route {
-                Self::blur_active_input_for_game_route();
+                Self::focus_primary_game_viewport_for_route(route, node_style);
             }
             if route == ROUTE_GAME {
                 node_style.get_game_host().resume_clean();
@@ -122,7 +106,7 @@ impl Lifecycle for ShowcasePage {
                 || route == ROUTE_WATER
                 || route == ROUTE_BLENDER;
             if is_game_route {
-                Self::blur_active_input_for_game_route();
+                Self::focus_primary_game_viewport_for_route(route, node_style);
             }
             if route == ROUTE_GAME {
                 node_style.get_game_host().resume_clean();
@@ -203,7 +187,7 @@ impl Lifecycle for ShowcasePage {
                 || route == ROUTE_WATER
                 || route == ROUTE_BLENDER;
             if is_game_route {
-                Self::blur_active_input_for_game_route();
+                Self::focus_primary_game_viewport_for_route(route, node_style);
             }
             if route == ROUTE_GAME {
                 node_style.get_game_host().resume_clean();

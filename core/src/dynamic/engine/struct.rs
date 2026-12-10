@@ -187,8 +187,8 @@ pub(crate) struct CandidateMailboxInner {
 /// Bounded non-blocking handoff mailbox decoupling the background `UpdateWorker` from the UI/render thread.
 #[derive(Clone, Debug)]
 pub struct CandidateMailbox {
-    /// Shared mutex-guarded bounded queue accessed via `try_lock` on the UI thread.
-    pub(crate) inner: Arc<Mutex<CandidateMailboxInner>>,
+    /// Shared RwLock-guarded bounded queue accessed via `try_write` on the UI thread.
+    pub(crate) inner: Arc<RwLock<CandidateMailboxInner>>,
 }
 
 /// Shared worker state coordinating SSE cursor, verified blob cache, fetch telemetry, and shutdown.
@@ -199,17 +199,17 @@ pub(crate) struct UpdateWorkerShared {
     /// Bounded non-blocking candidate delivery mailbox.
     pub(crate) mailbox: CandidateMailbox,
     /// Verified content-addressed blob cache keyed by 64-char SHA-256 hex digest.
-    pub(crate) blob_cache: Mutex<HashMap<String, Arc<Vec<u8>>>>,
+    pub(crate) blob_cache: RwLock<HashMap<String, Arc<Vec<u8>>>>,
     /// Chronological list of SHA-256 hashes actually downloaded over the transport (for incremental verification).
-    pub(crate) fetched_hashes_log: Mutex<Vec<String>>,
+    pub(crate) fetched_hashes_log: RwLock<Vec<String>>,
     /// Latest accepted SSE `Last-Event-ID` cursor.
-    pub(crate) last_event_id: Mutex<Option<String>>,
+    pub(crate) last_event_id: RwLock<Option<String>>,
     /// Latest manifest successfully prepared on the background worker.
-    pub(crate) last_prepared_manifest: Mutex<Option<ReleaseManifest>>,
+    pub(crate) last_prepared_manifest: RwLock<Option<ReleaseManifest>>,
     /// Optional latest background error recorded without interrupting live UI.
-    pub(crate) last_error: Mutex<Option<DynamicReleaseError>>,
+    pub(crate) last_error: RwLock<Option<DynamicReleaseError>>,
     /// Pending route UI snapshot queued by the UI thread for background migration.
-    pub(crate) pending_snapshot: Mutex<Option<NestedStateSnapshot>>,
+    pub(crate) pending_snapshot: RwLock<Option<NestedStateSnapshot>>,
     /// Pure background state migrator.
     #[debug(skip)]
     pub(crate) migrator: Arc<dyn StateMigrator>,

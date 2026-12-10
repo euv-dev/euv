@@ -27,8 +27,8 @@ fn ui_components_render_deterministically_across_desktop_and_mobile_breakpoints(
             }
         };
         let column_group_tau_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_LG)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_LG))
         };
         let content: NodeId = view! {
             column {
@@ -154,8 +154,8 @@ fn full_production_component_suite_and_hooks_mount_and_render_cleanly() {
             Text::Color(tokens.get_palette().get_primary())
         };
         let euv_skeleton_style: Style = style! {
-            Size::Width(Length::Number(140.0))
-            Size::Height(Length::Number(16.0))
+            Width::Size(Length::Number(140.0))
+            Height::Size(Length::Number(16.0))
         };
         let left_p: NodeId = view! {
             EuvPanel {
@@ -197,7 +197,7 @@ fn full_production_component_suite_and_hooks_mount_and_render_cleanly() {
             }
         };
         let euv_scroll_area_style: Style = style! {
-            Size::Height(Length::Number(240.0))
+            Height::Size(Length::Number(240.0))
         };
         let right_p: NodeId = view! {
             EuvScrollArea {
@@ -253,11 +253,11 @@ fn full_production_component_suite_and_hooks_mount_and_render_cleanly() {
         let drawer_body: NodeId = view! { text { "Drawer body" } };
         let sheet_body: NodeId = view! { text { "Sheet body" } };
         let euv_grid_style: Style = style! {
-            Layout::GridColumns(2)
-            Space::Gap(SPACE_MD)
+            Layout::GridColumns(GridTracks::Count(2))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let euv_textarea_style: Style = style! {
-            Size::Height(Length::Number(72.0))
+            Height::Size(Length::Number(72.0))
         };
         view! {
             EuvPageContainer {
@@ -436,11 +436,11 @@ fn interactive_widgets_and_virtual_scroll_list_respond_to_events_and_update_pixe
             EuvVirtualList::new(10_000, 28.0, scroll_y, tokens).viewport_height(140.0);
         list_id = vlist.mount_with(move |idx: usize| {
             let row_seventh_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(28.0))
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(28.0))
             };
             let text_sixth_style: Style = style! {
-                Text::Size(13.0)
+                Text::Size(Length::Number(13.0))
                 Text::Color(tokens.get_palette().get_foreground())
             };
             view! {
@@ -454,10 +454,10 @@ fn interactive_widgets_and_virtual_scroll_list_respond_to_events_and_update_pixe
             }
         });
         let column_group_sigma_style: Style = style! {
-            Size::Width(Length::Number(640.0))
-            Size::Height(Length::Number(560.0))
+            Width::Size(Length::Number(640.0))
+            Height::Size(Length::Number(560.0))
             Space::Padding(Edges::all(16.0))
-            Space::Gap(12.0)
+            Space::Gap(Length::Number(12.0))
             Paint::Background(tokens.get_palette().get_background())
         };
         view! {
@@ -607,8 +607,8 @@ fn shadcn_extra_components_and_responsive_shell_adapt_across_mobile_tablet_deskt
             let coll_body: NodeId = view! { text { "Collapsible content" } };
             let aspect_child: NodeId = view! { text { "16:9 Media" } };
             let column_group_rho_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Space::Gap(SPACE_MD)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_MD))
             };
             let body: NodeId = view! {
                 column {
@@ -737,10 +737,10 @@ fn hover_bubbling_and_hover_card_pointer_enter_leave_update_visual_state() {
     let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let column_group_pi_style: Style = style! {
-            Size::Width(Length::Number(640.0))
-            Size::Height(Length::Number(480.0))
+            Width::Size(Length::Number(640.0))
+            Height::Size(Length::Number(480.0))
             Space::Padding(Edges::all(24.0))
-            Space::Gap(16.0)
+            Space::Gap(Length::Number(16.0))
         };
         view! {
             column {
@@ -875,10 +875,10 @@ fn rating_tooltip_context_menu_and_input_external_sync_update_pixels() {
             }
         };
         let column_group_omicron_style: Style = style! {
-            Size::Width(Length::Number(640.0))
-            Size::Height(Length::Number(480.0))
+            Width::Size(Length::Number(640.0))
+            Height::Size(Length::Number(480.0))
             Space::Padding(Edges::all(20.0))
-            Space::Gap(12.0)
+            Space::Gap(Length::Number(12.0))
         };
         view! {
             column {
@@ -957,10 +957,10 @@ fn color_picker_time_picker_tag_input_interactive_tree_and_breadcrumb_work() {
     let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let column_group_xi_style: Style = style! {
-            Size::Width(Length::Number(800.0))
-            Size::Height(Length::Number(900.0))
+            Width::Size(Length::Number(800.0))
+            Height::Size(Length::Number(900.0))
             Space::Padding(Edges::all(16.0))
-            Space::Gap(12.0)
+            Space::Gap(Length::Number(12.0))
             Paint::Background(tokens.get_palette().get_background())
         };
         view! {
@@ -1080,14 +1080,14 @@ fn buttons_center_without_overflow_and_dropdowns_match_trigger_width() {
             EuvDatePicker::new("Nov 2026".to_string(), date_day, date_open, tokens).mount();
         date_node = dp;
         let column_group_nu_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_MD)
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let grid_style: Style = style! {
-            Layout::GridColumns(2)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Layout::GridColumns(GridTracks::Count(2))
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
         };
         view! {
             column {
@@ -1186,7 +1186,7 @@ fn router_lazy_mounting_freeze_destroy_alive_and_double_back_exit_work() {
             move |_: &EuvRouteMatch| {
                 hb.set(hb.get() + 1);
                 let column_group_mu_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
+                    Width::Size(Length::Percent(100.0))
                 };
                 view! {
                     column {
@@ -1253,7 +1253,7 @@ fn router_lazy_mounting_freeze_destroy_alive_and_double_back_exit_work() {
             }
         };
         let column_group_lambda_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
         };
         view! {
             column {
@@ -1376,8 +1376,8 @@ fn eva_code_block_full_markdown_suite_and_fullscreen_swipe_gesture_work() {
         };
         let md_src: String = "# Eva Studio\n\n> [!TIP]\n> Exact VS Code Eva Dark Bold.\n\n- [x] Ready\n- [ ] Pending\n\n| Key | Value |\n| :--- | ---: |\n| Theme | Eva Dark |\n\n```rust\nfn main() { let x: i32 = 42; }\n```\n\n<details>\n<summary>More</summary>\nDetails body\n</details>\n".to_string();
         let column_group_kappa_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let body: NodeId = view! {
             column {
@@ -1463,7 +1463,7 @@ fn floating_bottom_nav_is_centered_with_side_margins_and_bottom_lift() {
             }
         };
         let column_group_iota_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
         };
         let body: NodeId = view! {
             column {
@@ -1549,11 +1549,11 @@ fn coupled_route_transition_moves_outgoing_and_incoming_edge_to_edge_1_to_1() {
             .outlet(move |matrix_elems: &EuvRouteMatch| {
                 let label: String = format!("Page {}", matrix_elems.get_path());
                 let column_group_theta_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Size::Height(Length::Number(900.0))
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(900.0))
                 };
                 let text_fifth_style: Style = style! {
-                    Text::Size(16.0)
+                    Text::Size(Length::Number(16.0))
                     Text::Color(tokens.get_palette().get_foreground())
                 };
                 view! {
@@ -1709,8 +1709,8 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
                 let rows: Vec<NodeId> = (0usize..36usize)
                     .map(|idx: usize| {
                         let row_sixth_style: Style = style! {
-                            Size::Width(Length::Percent(100.0))
-                            Size::Height(Length::Number(32.0))
+                            Width::Size(Length::Percent(100.0))
+                            Height::Size(Length::Number(32.0))
                             Paint::Background(tok.get_palette().get_card())
                         };
                         let text_quaternary_style: Style = style! {
@@ -1728,8 +1728,8 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
                     })
                     .collect();
                 let column_group_eta_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Space::Gap(4.0)
+                    Width::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(4.0))
                 };
                 view! {
                     column {
@@ -1757,8 +1757,8 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
                 let rows: Vec<NodeId> = (0usize..36usize)
                     .map(|idx: usize| {
                         let row_fifth_style: Style = style! {
-                            Size::Width(Length::Percent(100.0))
-                            Size::Height(Length::Number(32.0))
+                            Width::Size(Length::Percent(100.0))
+                            Height::Size(Length::Number(32.0))
                             Paint::Background(tok.get_palette().get_card())
                         };
                         let text_tertiary_style: Style = style! {
@@ -1776,8 +1776,8 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
                     })
                     .collect();
                 let column_group_zeta_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Space::Gap(4.0)
+                    Width::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(4.0))
                 };
                 view! {
                     column {
@@ -1923,7 +1923,7 @@ fn code_block_supports_hv_scroll_fullscreen_modal_clipboard_and_selectable() {
     let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let column_group_epsilon_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(12.0))
         };
         view! {
@@ -2257,13 +2257,13 @@ fn full_markdown_and_vector_mermaid_parse_and_render_all_constructs() {
     let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let scroll_sixth_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let euv_card_style: Style = style! {
-            Text::SelectMode(SelectAndCopy)
+            Text::SelectMode(TextSelectMode::SelectAndCopy)
         };
         view! {
             scroll {
@@ -2349,7 +2349,7 @@ fn bottom_nav_uses_disciplined_radii_and_slides_active_indicator() {
             }
         };
         let column_group_delta_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
         };
         let body: NodeId = view! {
             column {
@@ -2539,7 +2539,7 @@ fn bottom_nav_active_label_stays_contrasting_after_route_switch_and_dark_toggle(
             }
         };
         let column_group_gamma_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
         };
         let body: NodeId = view! {
             column {
@@ -2627,8 +2627,8 @@ fn mermaid_state_cycle_and_markdown_heading_emoji_and_def_list_render_cleanly() 
     let mut app: App = App::headless(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let column_group_beta_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         view! {
             column {
@@ -2763,7 +2763,7 @@ impl AppearTrackedPage {
     fn render(&self) -> NodeId {
         let title: String = self.label.clone();
         let column_group_alpha_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
         };
         view! {
             column {
@@ -2992,8 +2992,8 @@ fn fullscreen_code_and_mermaid_edge_to_edge_hides_app_shell_chrome_and_restores_
             }
         };
         let column_twentieth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let main_col: NodeId = view! {
             column {
@@ -3241,7 +3241,7 @@ fn reactive_safe_area_updates_app_shell_header_and_content_on_atomic_island_chan
             }
         };
         let column_nineteenth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
         };
         let content: NodeId = view! {
             column {
@@ -3395,8 +3395,8 @@ fn rapid_overlays_and_interrupted_route_swipe_never_leave_ui_unclickable() {
                 let _: bool = clicks.set(clicks.get_untracked() + 1);
             };
             let column_eighteenth_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Space::Gap(SPACE_SM)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_SM))
             };
             view! {
                 column {
@@ -3443,8 +3443,8 @@ fn rapid_overlays_and_interrupted_route_swipe_never_leave_ui_unclickable() {
         let drawer_body: NodeId = view! { text { "DrawerBody" } };
         let sheet_body: NodeId = view! { text { "SheetBody" } };
         let column_seventeenth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
         };
         view! {
             column {
@@ -3621,11 +3621,11 @@ fn horizontal_scroll_and_route_swipe_isolation_for_code_block_table_and_scroll_a
             )
             .mount();
             let mut area: EuvScrollArea = EuvScrollArea::new(tokens).style(style! {
-                Size::Height(Length::Number(110.0))
+                Height::Size(Length::Number(110.0))
             });
             for item_index in 0..8usize {
                 let text_secondary_style: Style = style! {
-                    Text::Size(13.0)
+                    Text::Size(Length::Number(13.0))
                     Text::Color(tokens.get_palette().get_foreground())
                 };
                 let item: NodeId = view! {
@@ -3666,8 +3666,8 @@ fn horizontal_scroll_and_route_swipe_isolation_for_code_block_table_and_scroll_a
                 (),
             );
             let column_sixteenth_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Space::Gap(SPACE_SM)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_SM))
             };
             view! {
                 column {
@@ -3682,10 +3682,10 @@ fn horizontal_scroll_and_route_swipe_isolation_for_code_block_table_and_scroll_a
         })
         .route("/page-b", "PageB", move |_: &EuvRouteMatch| {
             let column_fifteenth_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
+                Width::Size(Length::Percent(100.0))
             };
             let text_style: Style = style! {
-                Text::Size(14.0)
+                Text::Size(Length::Number(14.0))
                 Text::Color(tokens.get_palette().get_foreground())
             };
             view! {
@@ -3931,7 +3931,7 @@ fn auto_fill_wrapped_button_row_packs_and_fills_every_row_without_trailing_gap()
             narrow_btns.push(
                 EuvButton::new((*label_text).to_string(), tokens)
                     .style(style! {
-                        Size::MinWidth(Length::Number(110.0))
+                        Width::Min(Length::Number(110.0))
                     })
                     .mount(),
             );
@@ -3948,7 +3948,7 @@ fn auto_fill_wrapped_button_row_packs_and_fills_every_row_without_trailing_gap()
             group_btns.push(
                 EuvButton::new((*caption_label).to_string(), tokens)
                     .style(style! {
-                        Size::MinWidth(Length::Number(110.0))
+                        Width::Min(Length::Number(110.0))
                     })
                     .mount(),
             );
@@ -3962,7 +3962,7 @@ fn auto_fill_wrapped_button_row_packs_and_fills_every_row_without_trailing_gap()
             wide_btns.push(
                 EuvButton::new((*label_text_primary).to_string(), tokens)
                     .style(style! {
-                        Size::MinWidth(Length::Number(110.0))
+                        Width::Min(Length::Number(110.0))
                     })
                     .mount(),
             );
@@ -3975,24 +3975,24 @@ fn auto_fill_wrapped_button_row_packs_and_fills_every_row_without_trailing_gap()
         let wide_row_id: NodeId = action_wide.mount();
         let mut probe_b: NodeId = NodeId::default();
         let column_twelfth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let column_thirteenth_style: Style = style! {
-            Size::Width(Length::Number(360.0))
+            Width::Size(Length::Number(360.0))
         };
         let column_fourteenth_style: Style = style! {
-            Size::Width(Length::Number(720.0))
+            Width::Size(Length::Number(720.0))
         };
         let row_quaternary_style: Style = style! {
-            Size::Width(Length::Number(360.0))
-            Flex::Wrap(Wrap)
-            Space::Gap(8.0)
+            Width::Size(Length::Number(360.0))
+            Flex::Wrap(FlexWrap::Wrap)
+            Space::Gap(Length::Number(8.0))
         };
         let view_fifth_style: Style = style! {
-            Size::MinWidth(Length::Number(100.0))
-            Size::Height(Length::Number(24.0))
-            Flex::Grow(1.0)
+            Width::Min(Length::Number(100.0))
+            Height::Size(Length::Number(24.0))
+            Flex::Grow(FlexFactor::One)
         };
         let root: NodeId = view! {
             column {
@@ -4207,7 +4207,7 @@ fn bottom_nav_resize_orientation_dpr_and_safe_area_keep_active_pill_locked_with_
             }
         };
         let column_eleventh_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
         };
         let body: NodeId = view! {
             column {
@@ -4318,9 +4318,9 @@ fn standalone_bottom_nav_tabs_segmented_drawer_and_sheet_resize_without_drift_or
     let _: NodeId = app.mount(move || {
         let host_style = move || -> Style {
             style! {
-                Flex::Direction(Row)
-                Size::Width(Length::Number(box_w.get()))
-                Size::Height(Length::Number(60.0))
+                Flex::Direction(FlexDirection::Row)
+                Width::Size(Length::Number(box_w.get()))
+                Height::Size(Length::Number(60.0))
             }
         };
         let tabs_node: NodeId = view! {
@@ -4343,8 +4343,8 @@ fn standalone_bottom_nav_tabs_segmented_drawer_and_sheet_resize_without_drift_or
         seg_c.set(seg_node);
         let mut host_id: NodeId = NodeId::default();
         let column_tenth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let root: NodeId = view! {
             column {
@@ -4513,7 +4513,7 @@ fn ui_scrollable_widgets_chain_overscroll_and_non_overflow_to_parent_page() {
         .mount();
         let short_area: NodeId = EuvScrollArea::new(tokens)
             .style(style! {
-                Size::Height(Length::Number(120.0))
+                Height::Size(Length::Number(120.0))
             })
             .child(view! { text { "Only one short line" } })
             .mount();
@@ -4521,7 +4521,7 @@ fn ui_scrollable_widgets_chain_overscroll_and_non_overflow_to_parent_page() {
             .viewport_height(100.0)
             .mount_with_handle(move |item_index: usize| {
                 let row_tertiary_style: Style = style! {
-                    Size::Height(Length::Number(24.0))
+                    Height::Size(Length::Number(24.0))
                 };
                 view! {
                     row {
@@ -4535,7 +4535,7 @@ fn ui_scrollable_widgets_chain_overscroll_and_non_overflow_to_parent_page() {
             .viewport_height(120.0)
             .mount_with_handle(move |outer_index: usize| {
                 let row_secondary_style: Style = style! {
-                    Size::Height(Length::Number(24.0))
+                    Height::Size(Length::Number(24.0))
                 };
                 view! {
                     row {
@@ -4555,14 +4555,14 @@ fn ui_scrollable_widgets_chain_overscroll_and_non_overflow_to_parent_page() {
         };
         let mut page_id: NodeId = NodeId::default();
         let scroll_fifth_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Number(390.0))
-            Size::Height(Length::Number(640.0))
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(390.0))
+            Height::Size(Length::Number(640.0))
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let view_quaternary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(1200.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(1200.0))
         };
         let root: NodeId = view! {
             scroll {
@@ -4758,16 +4758,16 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
     let _: NodeId = app.mount(move || {
         let mut page_id: NodeId = NodeId::default();
         let scroll_quaternary_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Number(390.0))
-            Size::Height(Length::Number(640.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(390.0))
+            Height::Size(Length::Number(640.0))
             Space::Padding(Edges::all(12.0))
-            Space::Gap(SPACE_MD)
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let view_tertiary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(1200.0))
-            Flex::Shrink(0.0)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(1200.0))
+            Flex::Shrink(FlexFactor::None)
         };
         let root: NodeId = view! {
             scroll {
@@ -5444,15 +5444,15 @@ fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
             let cb_id: NodeId = callback_fn.mount();
             let mut card_id: NodeId = NodeId::default();
             let scroll_tertiary_style: Style = style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Number(vp_w as f32))
-                Size::Height(Length::Number(vp_h as f32))
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Number(vp_w as f32))
+                Height::Size(Length::Number(vp_h as f32))
                 Space::Padding(Edges::all(12.0))
             };
             let column_ninth_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
+                Width::Size(Length::Percent(100.0))
                 Space::Padding(Edges::all(12.0))
-                Layout::Overflow(Hidden)
+                Layout::Overflow(Overflow::Hidden)
             };
             let root: NodeId = view! {
                 scroll {
@@ -5706,9 +5706,9 @@ fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
             }
             let md_id: NodeId = md.mount();
             let scroll_secondary_style: Style = style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Number(360.0))
-                Size::Height(Length::Number(640.0))
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Number(360.0))
+                Height::Size(Length::Number(640.0))
                 Space::Padding(Edges::all(12.0))
             };
             view! {
@@ -5810,10 +5810,10 @@ fn doc_kit_toc_pager_section_nav_and_meta_bar_work_reactively() {
             nav_log.borrow_mut().push(format!("nav:{route}"));
         };
         let column_eighth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(20.0))
-            Space::Gap(16.0)
+            Space::Gap(Length::Number(16.0))
         };
         view! {
             column {
@@ -6226,11 +6226,11 @@ fn euv_table_and_markdown_table_support_fullscreen_2d_scroll_and_zero_ellipsis()
         table_c.set(table_node);
         md_c.set(md_node);
         let scroll_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Number(390.0))
-            Size::Height(Length::Number(640.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(390.0))
+            Height::Size(Length::Number(640.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_MD)
+            Space::Gap(Length::Number(SPACE_MD))
         };
         view! {
             scroll {
@@ -6461,17 +6461,17 @@ fn navigation_menu_active_highlight_uniform_spacing_and_sonner_no_double_gap() {
         let mut above_sonner: NodeId = NodeId::default();
         let mut below_sonner: NodeId = NodeId::default();
         let column_seventh_style: Style = style! {
-            Size::Width(Length::Number(480.0))
+            Width::Size(Length::Number(480.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_MD)
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let view_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(32.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(32.0))
         };
         let view_secondary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(24.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(24.0))
         };
         let root: NodeId = view! {
             column {
@@ -6609,12 +6609,12 @@ fn app_shell_topbar_reacts_to_theme_mode_and_design_scheme_switches() {
                 let pal: ThemePalette = tok.get_palette();
                 let geo: ThemeGeometry = tok.get_geometry();
                 style! {
-                    Flex::Direction(Row)
-                    Size::Width(Length::Number(28.0))
-                    Size::Height(Length::Number(28.0))
+                    Flex::Direction(FlexDirection::Row)
+                    Width::Size(Length::Number(28.0))
+                    Height::Size(Length::Number(28.0))
                     Paint::Background(pal.get_background())
                     Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
-                    Paint::Radius(geo.get_radius_md())
+                    Paint::Radius(Length::Number(geo.get_radius_md()))
                 }
             };
             let mut action_id: NodeId = NodeId::default();
@@ -6744,9 +6744,9 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
         let sidebar: NodeId = EuvSidebarNav::new(nav_items.clone(), route_sig, tokens).mount();
         let bottom: NodeId = EuvBottomNav::new(nav_items, route_sig, tokens).mount();
         let column_sixth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(2400.0))
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(2400.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let body: NodeId = view! {
             column {
@@ -6974,9 +6974,9 @@ fn app_shell_sidebar_overflow_scrolls_with_bottom_safe_area_clearance() {
         }
         let sidebar: NodeId = EuvSidebarNav::new(nav_items, route_sig, tokens).mount();
         let row_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(40.0))
-            Flex::AlignItems(Center)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(40.0))
+            Flex::AlignItems(AlignItems::Center)
         };
         let footer: NodeId = view! {
             row {
@@ -7346,8 +7346,8 @@ fn app_shell_reactive_auto_hide_fps_and_swipe_signals_toggle_live() {
         let sidebar: NodeId = EuvSidebarNav::new(nav_items.clone(), route_sig, tokens).mount();
         let bottom: NodeId = EuvBottomNav::new(nav_items, route_sig, tokens).mount();
         let column_fifth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(2200.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(2200.0))
         };
         let body: NodeId = view! {
             column {
@@ -7463,23 +7463,23 @@ fn router_page_switch_prewarms_and_preserves_scroll_focus_timeline_and_retained_
             let input_node: NodeId = ctx.input(
                 inp_state,
                 style! {
-                    Size::Width(Length::Percent(100.0))
-                    Size::Height(Length::Number(36.0))
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(36.0))
                 },
             );
             let anim_card: NodeId = ctx.view(style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(64.0))
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(64.0))
                 Paint::Background(tokens.get_palette().get_card())
             });
             let tall_filler: NodeId = ctx.view(style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(1400.0))
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(1400.0))
             });
             let col: NodeId = ctx.view(style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Percent(100.0))
-                Space::Gap(SPACE_SM)
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_SM))
             });
             ctx.append_many(col, &[input_node, anim_card, tall_filler]);
             inp_c.set(input_node);
@@ -7488,8 +7488,8 @@ fn router_page_switch_prewarms_and_preserves_scroll_focus_timeline_and_retained_
         })
         .route("/b", "Page B", move |_: &EuvRouteMatch| {
             let column_quaternary_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(800.0))
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(800.0))
             };
             view! {
                 column {
@@ -7613,8 +7613,8 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
         sidebar_c.set(sidebar);
         let bottom: NodeId = EuvBottomNav::new(nav_items, route_sig, tokens).mount();
         let column_tertiary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(2200.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(2200.0))
         };
         let body: NodeId = view! {
             column {
@@ -7993,10 +7993,10 @@ fn doc_pager_pc_50_50_split_single_slot_and_compact_height() {
         prev_c.set(prev_only_node);
         next_c.set(next_only_node);
         let column_secondary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(20.0))
-            Space::Gap(16.0)
+            Space::Gap(Length::Number(16.0))
         };
         view! {
             column {
@@ -8120,7 +8120,7 @@ fn app_shell_sidebar_last_item_bottom_gap_is_compact_on_desktop_and_mobile() {
                 }
             };
             let column_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
+                Width::Size(Length::Percent(100.0))
             };
             let main_content: NodeId = view! {
                 column {
@@ -8913,9 +8913,9 @@ fn wrapped_header_h1_accent_bars_stretch_full_height_and_timeline_dot_aligns() {
         md_out.set(md_node);
         tl_out.set(tl_node);
         let root_st: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Number(220.0))
-            Space::Gap(SPACE_MD)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(220.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         view! {
             column {
@@ -9095,9 +9095,9 @@ fn ui_consistency_field_reactive_error_hover_card_stack_command_scroll_and_doc_t
         sw_out.set(sw_node);
         chk_out.set(chk_node);
         let root_st: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Number(220.0))
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(220.0))
+            Space::Gap(Length::Number(SPACE_SM))
         };
         view! {
             column {
@@ -9224,9 +9224,9 @@ fn fill_button_inside_column_never_collapses_below_control_height() {
     let btn_capture: Rc<Cell<NodeId>> = Rc::clone(&btn_slot);
     let _: NodeId = app.mount(move || {
         let col_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::all(SPACE_MD))
         };
         let fill_btn: NodeId = view! {
@@ -9285,8 +9285,8 @@ fn router_inactive_app_state_preserves_webview_sheet_enter_transitions() {
         router_mount
             .outlet(move |route_match: &EuvRouteMatch| {
                 let page_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Size::Height(Length::Percent(100.0))
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
                 };
                 if route_match.get_path() == "/sheet" {
                     let sheet_node: NodeId = view! {
@@ -9375,8 +9375,8 @@ fn app_shell_route_switch_reveals_hidden_chrome_with_managed_outlet_and_desktop(
             PageRetention::Freeze,
             move |_: &EuvRouteMatch| {
                 let home_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Size::Height(Length::Number(2400.0))
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(2400.0))
                 };
                 view! {
                     column {
@@ -9392,8 +9392,8 @@ fn app_shell_route_switch_reveals_hidden_chrome_with_managed_outlet_and_desktop(
             PageRetention::Freeze,
             move |_: &EuvRouteMatch| {
                 let game_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Size::Height(Length::Number(420.0))
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(420.0))
                 };
                 view! {
                     column {
@@ -9576,8 +9576,8 @@ fn setting_row_with_switch_and_segmented_never_collapses_copy_column_or_inflates
             .child(seg_row_id)
             .mount();
         let wrap_style: Style = style! {
-            Size::Width(Length::Number(614.0))
-            Flex::Direction(Column)
+            Width::Size(Length::Number(614.0))
+            Flex::Direction(FlexDirection::Column)
             Space::Padding(Edges::all(SPACE_MD))
         };
         view! {
@@ -9783,9 +9783,9 @@ fn chat_message_thread_and_composer_cover_interactive_actions_auto_height_status
             })
             .mount();
         let col_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::Direction(Column)
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         view! {
             column {
@@ -10279,8 +10279,8 @@ fn vscode_explorer_full_palette_manifest_git_status_and_row_interactions() {
             },
         );
         let col_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::Direction(Column)
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
         };
         let host: NodeId = view! {
             column {
@@ -10362,18 +10362,18 @@ fn floating_dropdowns_zero_layout_shift_zero_close_void_and_escape_card_clip() {
         let mk_card = move |widget_id: NodeId, marker_label: &str| -> (NodeId, NodeId) {
             let mut marker_id: NodeId = NodeId::default();
             let marker_st: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(28.0))
-                Flex::AlignItems(Center)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(28.0))
+                Flex::AlignItems(AlignItems::Center)
                 Space::Padding(Edges::symmetric(0.0, SPACE_SM))
             };
             let txt_st: Style = style! {
-                Text::Size(12.0)
+                Text::Size(Length::Number(12.0))
                 Text::Color(tokens.get_palette().get_foreground())
             };
             let inner_st: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Space::Gap(SPACE_XS)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_XS))
             };
             let body: NodeId = view! {
                 column {
@@ -10430,7 +10430,7 @@ fn floating_dropdowns_zero_layout_shift_zero_close_void_and_escape_card_clip() {
             })
             .mount();
         let pop_txt_st: Style = style! {
-            Text::Size(13.0)
+            Text::Size(Length::Number(13.0))
             Text::Color(tokens.get_palette().get_foreground())
         };
         let pop_body: NodeId = view! {
@@ -10548,10 +10548,10 @@ fn floating_dropdowns_zero_layout_shift_zero_close_void_and_escape_card_clip() {
             .borrow_mut()
             .push(("EuvCascader", casc_open, casc_w, casc_marker, true, true));
         let grid_st: Style = style! {
-            Layout::GridColumns(2)
-            Size::Width(Length::Percent(100.0))
+            Layout::GridColumns(GridTracks::Count(2))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_SM)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let host: NodeId = view! {
             grid {
@@ -10766,15 +10766,15 @@ fn floating_portal_flip_above_resize_escape_and_form_input_variants_coverage() {
             .password(true)
             .mount();
         let custom_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
         };
         let inp3: NodeId = EuvInput::new(in_lg, "large".to_string(), tokens)
             .size(EuvInputSize::Lg)
             .style(custom_st)
             .mount();
         let spacer_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(110.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(110.0))
         };
         let sel_w: NodeId = EuvSelect::new(
             vec![
@@ -10790,9 +10790,9 @@ fn floating_portal_flip_above_resize_escape_and_form_input_variants_coverage() {
         .mount();
         sel_mount.set(sel_w);
         let host_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_SM))
-            Space::Gap(SPACE_XS)
+            Space::Gap(Length::Number(SPACE_XS))
         };
         view! {
             column {
@@ -10958,7 +10958,7 @@ fn theme_mode_preference_persistence_across_restart_and_live_system_color_scheme
         assert_eq!(loaded.get_scheme(), DesignScheme::Shadcn);
         assert_eq!(loaded.get_mode_preference(), ThemeModePreference::System);
         let root_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
         };
         let root: NodeId = view! {
             column {
@@ -11037,7 +11037,7 @@ fn theme_mode_preference_persistence_across_restart_and_live_system_color_scheme
         assert_eq!(loaded.get_mode_preference(), ThemeModePreference::Dark);
         let bind_fx: Effect = theme2_mount.bind_system_color_scheme(&ctx);
         let root_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
         };
         let root: NodeId = view! {
             column {
@@ -11135,9 +11135,9 @@ fn ui_panic_free_nan_zoom_inverted_slider_reentrant_vlist_and_nan_chart_sort() {
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let root_st: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(8.0)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(8.0))
         };
         let slider_inv: EuvSlider = EuvSlider::new(slider_inv_sig, 100.0, 0.0, tokens);
         let slider_nan: EuvSlider = EuvSlider::new(slider_nan_sig, f32::NAN, f32::NAN, tokens);

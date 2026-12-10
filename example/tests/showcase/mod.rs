@@ -7,7 +7,7 @@ mod platform;
 mod platform_web;
 mod redesign;
 mod stress_stability;
-mod support;
+pub(crate) mod support;
 mod water;
 
 use {super::*, support::r#fn::*};

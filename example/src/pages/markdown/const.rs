@@ -43,9 +43,9 @@ impl MarkdownStudioPage {
         let count: LocalState<i32> = state!(42);
         let long_pipeline_description: &str = "Zero-WebView retained scene graph with coupled 1:1 edge-to-edge route transitions, O(1) clean-subtree caching, and 2D/3D hardware + software rendering";
         let box_style: Style = style! {
-            Flex::AlignItems(Center)
-            Layout::Overflow(Hidden)
-            Size::Width(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Center)
+            Layout::Overflow(Overflow::Hidden)
+            Width::Size(Length::Percent(100.0))
         };
         let on_copy_cb = move |copied_source: &str| {
             let _: usize = copied_source.len();

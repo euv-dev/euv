@@ -225,7 +225,7 @@ pub(crate) struct CoreAudioAuhalHandle {
     /// Retained `AudioUnit` (`AudioComponentInstance`) raw pointer.
     #[get(type(copy))]
     pub(crate) audio_unit: *mut c_void,
-    /// Boxed `Arc<Mutex<AudioMixerCore>>` raw pointer owned until after `AudioComponentInstanceDispose`.
+    /// Boxed `Arc<RwLock<AudioMixerCore>>` raw pointer owned until after `AudioComponentInstanceDispose`.
     #[get(type(copy))]
     pub(crate) callback_context: *mut c_void,
     /// Whether `AudioOutputUnitStart` is currently active.
@@ -307,7 +307,7 @@ pub(crate) struct AuRenderCallbackStructC {
         u32,
         *mut AudioBufferListC,
     ) -> i32,
-    /// Opaque pointer to the boxed `Arc<Mutex<AudioMixerCore>>`.
+    /// Opaque pointer to the boxed `Arc<RwLock<AudioMixerCore>>`.
     pub(crate) input_proc_ref_con: *mut c_void,
 }
 
@@ -345,7 +345,7 @@ pub struct AudioOutputBackend {
     #[get(pub(crate))]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) core: Arc<Mutex<AudioMixerCore>>,
+    pub(crate) core: Arc<RwLock<AudioMixerCore>>,
     /// Active driver kind (`PullMixer`, `CoreAudioAuhal`, `CoreAudioRemoteIo`, or `WebAudio`).
     #[get(type(copy))]
     pub(crate) driver_kind: AudioDriverKind,

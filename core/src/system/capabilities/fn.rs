@@ -41,7 +41,8 @@ pub fn dispatch_native_action(kind: &str, arg1: &str, arg2: &str) -> bool {
 ///
 /// - `bool` - `true` when at least one native or host clipboard sink accepted `text`.
 pub fn write_system_clipboard(text: &str) -> bool {
-    if let Ok(mut cache_guard) = NATIVE_CLIPBOARD_CACHE.lock() {
+    if let Some(cache_guard) = safe_rwlock_write(&NATIVE_CLIPBOARD_CACHE) {
+        let mut cache_guard: RwLockWriteGuard<'_, Option<String>> = cache_guard;
         *cache_guard = Some(text.to_string());
     }
     let bridge_ok: bool =
@@ -97,7 +98,8 @@ pub fn clear_theme_query_bridge() {
 
 /// Clears the process-local clipboard fallback cache for isolated tests.
 pub fn clear_clipboard_cache() {
-    if let Ok(mut cache_guard) = NATIVE_CLIPBOARD_CACHE.lock() {
+    if let Some(cache_guard) = safe_rwlock_write(&NATIVE_CLIPBOARD_CACHE) {
+        let mut cache_guard: RwLockWriteGuard<'_, Option<String>> = cache_guard;
         *cache_guard = None;
     }
 }
@@ -136,10 +138,8 @@ pub fn read_system_clipboard() -> Option<String> {
             return Some(native_text);
         }
     }
-    NATIVE_CLIPBOARD_CACHE
-        .lock()
-        .ok()
-        .and_then(|guard: MutexGuard<'_, Option<String>>| guard.clone())
+    safe_rwlock_read(&NATIVE_CLIPBOARD_CACHE)
+        .and_then(|guard: RwLockReadGuard<'_, Option<String>>| guard.clone())
 }
 
 /// Maps the Windows registry `AppsUseLightTheme` DWORD value into `ThemeMode`.
@@ -852,7 +852,8 @@ pub fn open_external_url(url: &str) -> bool {
         return false;
     }
     let target: &str = url.trim();
-    if let Ok(mut guard) = LAST_EXTERNAL_URL.lock() {
+    if let Some(guard) = safe_rwlock_write(&LAST_EXTERNAL_URL) {
+        let mut guard: RwLockWriteGuard<'_, Option<String>> = guard;
         *guard = Some(target.to_string());
     }
     let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_OPEN_URL, target, "");
@@ -1417,10 +1418,8 @@ pub fn last_webview_sheet_frame() -> Option<(Rect, f32)> {
 /// - `Option<String>` - Last external browser URL, if any.
 #[must_use]
 pub fn last_opened_external_url() -> Option<String> {
-    LAST_EXTERNAL_URL
-        .lock()
-        .ok()
-        .and_then(|guard: MutexGuard<'_, Option<String>>| guard.clone())
+    safe_rwlock_read(&LAST_EXTERNAL_URL)
+        .and_then(|guard: RwLockReadGuard<'_, Option<String>>| guard.clone())
 }
 
 /// Returns the currently active `(url, title)` pair opened via `open_webview_sheet_bridge`, or `None` after close.
@@ -1439,7 +1438,7 @@ pub fn active_webview_sheet_target() -> Option<(String, String)> {
 
 /// Clears recorded `open_external_url` and `open_webview_sheet_bridge` telemetry for isolated test runs.
 pub fn clear_link_action_history() {
-    if let Ok(mut ext_guard) = LAST_EXTERNAL_URL.lock() {
+    if let Some(mut ext_guard) = safe_rwlock_write(&LAST_EXTERNAL_URL) {
         *ext_guard = None;
     }
     LAST_WEBVIEW_SHEET.with(|cell: &RefCell<Option<(String, String)>>| {
