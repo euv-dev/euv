@@ -92,58 +92,58 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_XS)
+            Space::Gap(Length::Number(SPACE_XS))
             Paint::Background(live_p.get_background())
             Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-            Paint::Radius(live_g.get_radius_md())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(live_g.get_radius_md()))
+            Layout::Overflow(Overflow::Hidden)
         }
     };
     let contrast_head_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(13.0)
-            Text::Weight(SemiBold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(13.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(live.get_palette().get_foreground())
         }
     };
     let contrast_body_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(12.0)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
             Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     let column_block_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let section_heading_style = move || -> Style {
         let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(13.5)
-            Text::Weight(SemiBold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(13.5))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(live_p.surface(SurfaceRole::Card).get_fg())
         }
     };
     let section_sub_style = move || -> Style {
         let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(12.0)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
             Text::Color(live_p.get_muted_foreground())
         }
     };
     let row_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Flex::Wrap(Wrap)
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Flex::Wrap(FlexWrap::Wrap)
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let mut mode_head_node: NodeId = NodeId::default();
     let mut mode_sub_node: NodeId = NodeId::default();
@@ -459,9 +459,9 @@ pub(crate) fn mount_settings_runtime_card(
         let _: bool = action_log.set(SETTINGS_ACTION_LOG_RESET.to_string());
     };
     let text_log_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
-        Text::Family(Monospace)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
+        Text::Family(FontFamily::Monospace)
         Text::Color(palette.get_primary())
     };
     view! {
@@ -581,28 +581,28 @@ pub(crate) fn mount_settings_adaptive_render_card(
         )
     };
     let grid_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Layout::GridColumns(2)
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Layout::GridColumns(GridTracks::Count(2))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let cell_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
         Space::Padding(Edges::all(SPACE_SM))
-        Space::Gap(SPACE_XS)
+        Space::Gap(Length::Number(SPACE_XS))
         Paint::Background(palette.get_background())
         Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-        Paint::Radius(geometry.get_radius_sm())
-        Layout::Overflow(Hidden)
+        Paint::Radius(Length::Number(geometry.get_radius_sm()))
+        Layout::Overflow(Overflow::Hidden)
     };
     let kpi_label_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(11.5)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
         Text::Color(palette.get_muted_foreground())
     };
     let kpi_val_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(13.0)
-        Text::Weight(SemiBold)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(13.0))
+        Text::Weight(FontWeight::SemiBold)
         Text::Color(palette.get_foreground())
     };
     let card_node: NodeId = view! {

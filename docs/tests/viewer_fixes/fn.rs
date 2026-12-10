@@ -1427,10 +1427,10 @@ fn docs_static_html_generator_pc_layout_sticky_toc_logo_and_unified_link_hover()
     assert!(html.contains("@media(max-width:899px),(max-height:539px){html,body,*{scrollbar-width:none;-ms-overflow-style:none}"));
     assert!(html.contains(".shell{max-width:1440px;margin:0 auto;display:grid;"));
     assert!(html.contains(
-        ".content{min-width:0;padding:28px 36px 56px;max-width:840px;width:100%;margin:0 auto;"
+        ".content{min-width:0;padding:28px 36px 56px;max-width:820px;width:100%;margin:0 auto;"
     ));
     assert!(html.contains(".toc{align-self:start;position:sticky;top:72px;max-height:calc(100vh - 88px);overflow-y:auto;"));
-    assert!(html.contains(".content a:not(.anchor):not(.pager-card):hover{background:color-mix(in srgb,var(--link) 12%,transparent);text-decoration:underline}"));
+    assert!(html.contains(".content a:not(.anchor):not(.pager-card):hover{background:color-mix(in srgb,var(--link) 12%,transparent)}"));
     assert!(html.contains("<a href=\"https://example.com/unified\" target=\"_blank\" rel=\"noopener noreferrer\">完整超链接统一高亮测试</a>"));
     assert!(html.contains("<mark>连续高亮标记</mark>"));
 }
@@ -2077,7 +2077,7 @@ fn docs_directory_locales_clean_urls_and_initial_route_cover_all_branches() {
 }
 
 #[test]
-fn docs_no_toc_expands_content_and_blocks_auto_expand_vertically_with_horizontal_scroll() {
+fn docs_no_toc_caps_content_and_blocks_auto_expand_vertically_with_horizontal_scroll() {
     reset_reactive_runtime();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
@@ -2160,8 +2160,8 @@ fn docs_no_toc_expands_content_and_blocks_auto_expand_vertically_with_horizontal
         .map(|(_, rect, _, _): &(NodeId, Rect, f32, f32)| rect.get_width())
         .fold(0.0_f32, f32::max);
     assert!(
-        widest_block_w > DOCS_ARTICLE_PROSE_MAX_WIDTH + 80.0,
-        "page without right TOC must expand content beyond {DOCS_ARTICLE_PROSE_MAX_WIDTH:.1}px (got {widest_block_w:.1}px, outlet={outlet_bounds:?})"
+        widest_block_w <= DOCS_ARTICLE_PROSE_MAX_WIDTH + 2.0,
+        "page without right TOC must keep blocks inside the {DOCS_ARTICLE_PROSE_MAX_WIDTH:.1}px prose cap (got {widest_block_w:.1}px, outlet={outlet_bounds:?})"
     );
     for (nid, rect, max_x, max_y) in h_scroll_list.iter() {
         assert!(
@@ -2744,7 +2744,7 @@ fn docs_no_toc_long_code_block_page_scrolls_vertically() {
 }
 
 #[test]
-fn docs_no_toc_long_code_block_scrolls_over_code_margins_and_mobile() {
+fn docs_no_toc_long_code_block_scrolls_inside_capped_prose_and_mobile() {
     fn collect_visible_scroll_views(app: &App) -> Vec<(NodeId, Rect, Size, Point)> {
         app.get_scene().with_read(
             |tree: &SceneTree| {
@@ -2845,15 +2845,17 @@ fn docs_no_toc_long_code_block_scrolls_over_code_margins_and_mobile() {
         has_tall_page_scroll,
         "desktop outer page ScrollView must report >15000px content height, got {desktop_before:?}"
     );
-    let code_block_expanded_full_width: bool =
+    let code_block_capped: bool =
         desktop_before
             .iter()
             .any(|entry: &(NodeId, Rect, Size, Point)| {
-                entry.2.get_width() > 1200.0 && entry.1.get_width() > 950.0
+                entry.2.get_width() > 1200.0
+                    && entry.1.get_width() <= DOCS_ARTICLE_PROSE_MAX_WIDTH + 2.0
+                    && entry.1.get_width() > 700.0
             });
     assert!(
-        code_block_expanded_full_width,
-        "no-TOC code block must expand cleanly across desktop content width, got {desktop_before:?}"
+        code_block_capped,
+        "no-TOC code block must scroll inside the capped desktop prose width, got {desktop_before:?}"
     );
     let desktop_wid: WindowId = desktop_app.get_window_state().get_id();
     desktop_app.dispatch_window_event(WindowEvent::PointerMove(
@@ -4106,4 +4108,66 @@ fn docs_viewer_persists_theme_scheme_and_follows_system_color_scheme_across_rest
         state2.get_theme().get_mode_preference().get_untracked(),
         ThemeModePreference::Dark
     );
+}
+
+#[test]
+fn docs_viewer_resizes_across_legacy_viewports_without_root_overflow() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let page_home: DocPage = DocPage::new(
+        "/".to_string(),
+        "Home".to_string(),
+        0,
+        "Home".to_string(),
+        "# Getting Started\n\nResponsive layout verification across canonical breakpoints."
+            .to_string(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let site: DocSite = DocSite::new("Euv Docs".to_string(), "Docs".to_string(), vec![page_home]);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(1280, 800)
+        .set_render(RenderConfig::software());
+    let mut app: App =
+        App::with_platform(cfg, Box::new(HeadlessPlatform::default())).expect("docs app");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let state: DocsViewerState = DocsViewerState::new(
+        site,
+        Signal::new("/".to_string()),
+        Signal::new(String::new()),
+        tokens,
+    );
+    let st_mount: DocsViewerState = state.clone();
+    let root_node: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+    let wid: WindowId = app.get_window_state().get_id();
+    let viewports: [(u32, u32); 7] = [
+        (320, 568),
+        (360, 780),
+        (390, 844),
+        (768, 1024),
+        (1024, 768),
+        (1280, 800),
+        (1440, 900),
+    ];
+    for &(vw, vh) in viewports.iter() {
+        app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        let _: FrameStats = app.step_frame().expect("docs resize frame");
+        let root_bounds: Rect = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(root_node)
+                    .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                    .unwrap_or_default()
+            },
+            Rect::default(),
+        );
+        assert!(
+            (root_bounds.get_width() - (vw as f32)).abs() <= 1.0,
+            "docs viewer root width mismatch at {vw}x{vh}: {root_bounds:?}"
+        );
+    }
 }

@@ -298,11 +298,14 @@ pub(crate) fn stream_io_worker_loop(ctx: Arc<StreamWorkerContext>, worker_index:
         }
         let _: usize = ctx.in_progress_workers.fetch_add(1, Ordering::AcqRel);
         let started_us: u64 = stream_now_us();
-        let archive_opt: Option<Arc<EuvPakArchive>> = ctx
-            .vfs
-            .lock()
-            .ok()
-            .and_then(|guard: MutexGuard<'_, Option<Arc<EuvPakArchive>>>| guard.clone());
+        let archive_opt: Option<Arc<EuvPakArchive>> = loop {
+            let Some(guard): Option<RwLockReadGuard<'_, Option<Arc<EuvPakArchive>>>> =
+                safe_rwlock_read(&ctx.vfs)
+            else {
+                continue;
+            };
+            break guard.clone();
+        };
         let payload_res: Result<DecodedAssetPayload, String> = match archive_opt {
             Some(archive) => execute_job_from_archive(&work, archive.as_ref()),
             None => Err(ERR_STREAM_NO_VFS.to_string()),
@@ -317,14 +320,17 @@ pub(crate) fn stream_io_worker_loop(ctx: Arc<StreamWorkerContext>, worker_index:
             if payload_res.is_ok() {
                 ctx.telemetry.record_decode_us(elapsed_us);
             }
-            if let Ok(mut completed) = ctx.completed.lock() {
-                completed.push_back(CompletedStreamJob {
-                    key_hash: work.get_key_hash(),
-                    texture_slot: work.get_texture_slot(),
-                    payload: payload_res,
-                });
-                let _: usize = ctx.completed_count.fetch_add(1, Ordering::Release);
-            }
+            let mut completed: RwLockWriteGuard<'_, VecDeque<CompletedStreamJob>> = loop {
+                if let Some(guard) = safe_rwlock_write(&ctx.completed) {
+                    break guard;
+                }
+            };
+            completed.push_back(CompletedStreamJob {
+                key_hash: work.get_key_hash(),
+                texture_slot: work.get_texture_slot(),
+                payload: payload_res,
+            });
+            let _: usize = ctx.completed_count.fetch_add(1, Ordering::Release);
         }
         let _: usize = ctx.in_progress_workers.fetch_sub(1, Ordering::AcqRel);
     }

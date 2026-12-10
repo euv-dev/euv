@@ -380,38 +380,38 @@ impl EuvTabs {
         };
         let tab_font_size: f32 = if labels.len() >= 6 { 11.5 } else { 13.0 };
         let bar_st: Style = style! {
-            Flex::Direction(Row)
-            Flex::Wrap(NoWrap)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(CONTROL_INSET)
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::NoWrap)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(CONTROL_INSET))
             Space::Padding(Edges::all(CONTROL_INSET))
-            Layout::Overflow(Hidden)
+            Layout::Overflow(Overflow::Hidden)
             Paint::Background(init_p.get_muted())
-            Paint::Radius(track_radius)
+            Paint::Radius(Length::Number(track_radius))
         };
         let base_tab_st: Style = style! {
-            Flex::Direction(Row)
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
+            Flex::Direction(FlexDirection::Row)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
             Flex::Basis(Length::Number(0.0))
-            Size::MinWidth(Length::Number(0.0))
-            Size::Height(Length::Number(init_g.get_control_sm()))
-            Flex::JustifyContent(Center)
-            Flex::AlignItems(Center)
+            Width::Min(Length::Number(0.0))
+            Height::Size(Length::Number(init_g.get_control_sm()))
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
             Space::Padding(Edges::symmetric(0.0, tab_pad_x))
-            Layout::Overflow(Hidden)
-            Paint::Radius(tab_radius)
-            Interact::Cursor(Pointer)
+            Layout::Overflow(Overflow::Hidden)
+            Paint::Radius(Length::Number(tab_radius))
+            Interact::Cursor(CursorIcon::Pointer)
         };
         let base_lbl_st: Style = style! {
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Size::MaxWidth(Length::Percent(100.0))
-            Text::Size(tab_font_size)
-            Text::Weight(Medium)
-            Text::Align(Center)
-            Text::Overflow(Ellipsis)
-            Layout::Overflow(Hidden)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Width::Max(Length::Percent(100.0))
+            Text::Size(Length::Number(tab_font_size))
+            Text::Weight(FontWeight::Medium)
+            Text::Align(TextAlign::Center)
+            Text::Overflow(TextOverflow::Ellipsis)
+            Layout::Overflow(Overflow::Hidden)
         };
         let scene: SceneHandle = ctx.get_scene().clone();
         let (bar_node, bound_tabs): (NodeId, Vec<(NodeId, NodeId)>) = scene.with_write(
@@ -658,20 +658,20 @@ impl EuvBottomNav {
         let mut pill_node: NodeId = NodeId::default();
         let row_quaternary_style: Style = style! {
             Layout::Display(initial_display)
-            Layout::Position(Absolute)
+            Layout::Position(Position::Absolute)
             Space::Inset(Inset::new(Some(0.0), None, None, Some(0.0)))
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Padding(init_slot_edges)
-            Layout::ZIndex(0)
-            Interact::PointerEvents(None)
+            Layout::ZIndex(ZIndex::Base)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let view_tertiary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
-            Paint::Radius(pill_radius)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Paint::Radius(Length::Number(pill_radius))
             Paint::Background(init_primary.get_bg())
-            Layout::Overflow(Hidden)
+            Layout::Overflow(Overflow::Hidden)
         };
         let indicator_node: NodeId = view! {
             row {
@@ -687,28 +687,28 @@ impl EuvBottomNav {
         let row_tertiary_style: Style = style! {
             Layout::Display(initial_display)
             Flex::Direction(if init_vertical { FlexDirection::Column } else { FlexDirection::Row })
-            Layout::Position(Absolute)
+            Layout::Position(Position::Absolute)
             Space::Inset(Inset::new(Some(0.0), None, None, Some(0.0)))
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
-            Flex::JustifyContent(Start)
-            Flex::AlignItems(Center)
-            Space::Gap(0.0)
-            Layout::ZIndex(-1)
-            Interact::PointerEvents(None)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::Start)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(0.0))
+            Layout::ZIndex(ZIndex::Layer(-1))
+            Interact::PointerEvents(PointerEvents::None)
         };
         let view_style: Style = style! {
             Layout::Display(initial_spacer_display)
-            Size::Width(if init_vertical { Length::Number(1.0) } else { Length::Percent(initial_spacer_pct) })
-            Size::Height(if init_vertical { Length::Percent(initial_spacer_pct) } else { Length::Number(1.0) })
-            Flex::Shrink(0.0)
-            Interact::PointerEvents(None)
+            Width::Size(if init_vertical { Length::Number(1.0) } else { Length::Percent(initial_spacer_pct) })
+            Height::Size(if init_vertical { Length::Percent(initial_spacer_pct) } else { Length::Number(1.0) })
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let view_secondary_style: Style = style! {
-            Size::Width(if init_vertical { Length::Percent(100.0) } else { Length::Percent(slot_pct) })
-            Size::Height(if init_vertical { Length::Percent(slot_pct) } else { Length::Percent(100.0) })
-            Flex::Shrink(0.0)
-            Interact::PointerEvents(None)
+            Width::Size(if init_vertical { Length::Percent(100.0) } else { Length::Percent(slot_pct) })
+            Height::Size(if init_vertical { Length::Percent(slot_pct) } else { Length::Percent(100.0) })
+            Flex::Shrink(FlexFactor::None)
+            Interact::PointerEvents(PointerEvents::None)
         };
         let indicator_track: NodeId = view! {
             view {
@@ -758,8 +758,8 @@ impl EuvBottomNav {
                 draw_bottom_nav_icon(bounds, display_list, &icon_path, &icon_label, col);
             };
             let canvas_style: Style = style! {
-                Size::Width(Length::Number(20.0))
-                Size::Height(Length::Number(18.0))
+                Width::Size(Length::Number(20.0))
+                Height::Size(Length::Number(18.0))
             };
             let icon_canvas: NodeId = view! {
                 canvas {
@@ -770,34 +770,34 @@ impl EuvBottomNav {
             let mut tab_col: NodeId = NodeId::default();
             let mut label_node: NodeId = NodeId::default();
             let row_secondary_style: Style = style! {
-                Flex::Grow(1.0)
-                Flex::Shrink(1.0)
-                Size::MinWidth(Length::Number(0.0))
-                Size::MinHeight(Length::Number(0.0))
-                Size::Width(if init_vertical { Length::Percent(100.0) } else { Length::Auto })
-                Size::Height(if init_vertical { Length::Auto } else { Length::Percent(100.0) })
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Height::Min(Length::Number(0.0))
+                Width::Size(if init_vertical { Length::Percent(100.0) } else { Length::Auto })
+                Height::Size(if init_vertical { Length::Auto } else { Length::Percent(100.0) })
                 Space::Padding(init_slot_edges)
-                Layout::ZIndex(1)
+                Layout::ZIndex(ZIndex::Layer(1))
             };
             let column_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Percent(100.0))
-                Flex::JustifyContent(Center)
-                Flex::AlignItems(Center)
-                Space::Gap(2.0)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(2.0))
                 Space::Padding(Edges::symmetric(2.0, 4.0))
-                Paint::Radius(pill_radius)
-                Layout::Overflow(Hidden)
+                Paint::Radius(Length::Number(pill_radius))
+                Layout::Overflow(Overflow::Hidden)
                 Paint::Background(init_tab_bg)
-                Interact::Cursor(Pointer)
+                Interact::Cursor(CursorIcon::Pointer)
             };
             let text_style: Style = style! {
                 Layout::Display(if init_icon_only { Display::None } else { Display::Flex })
-                Text::Size(10.5)
+                Text::Size(Length::Number(10.5))
                 Text::Weight(if init_under { FontWeight::Bold } else { FontWeight::Medium })
                 Text::Color(init_fg)
-                Text::Align(Center)
-                Text::Overflow(Clip)
+                Text::Align(TextAlign::Center)
+                Text::Overflow(TextOverflow::Clip)
             };
             let tab_slot: NodeId = view! {
                 row {
@@ -842,12 +842,12 @@ impl EuvBottomNav {
         );
         let row_style: Style = style! {
             Flex::Direction(if init_vertical { FlexDirection::Column } else { FlexDirection::Row })
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
-            Space::Gap(0.0)
-            Layout::Overflow(Hidden)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
         };
         let bar_node: NodeId = view! {
             view {

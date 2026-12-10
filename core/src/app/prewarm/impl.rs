@@ -618,9 +618,12 @@ impl<ValueType> BackgroundTask<ValueType> {
     /// - `Self` - Immediately ready task handle.
     #[must_use]
     pub fn ready(value: ValueType) -> Self {
+        let (sender, receiver): (oneshot::Sender<ValueType>, oneshot::Receiver<ValueType>) =
+            oneshot::channel();
+        let _: Result<(), ValueType> = sender.send(value);
         Self {
             ready: Arc::new(AtomicBool::new(true)),
-            slot: Arc::new(Mutex::new(Some(value))),
+            slot: Arc::new(RwLock::new(Some(receiver))),
         }
     }
 
@@ -642,25 +645,24 @@ impl<ValueType> BackgroundTask<ValueType> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let ready: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-            let slot: Arc<Mutex<Option<ValueType>>> = Arc::new(Mutex::new(None));
+            let (sender, receiver): (oneshot::Sender<ValueType>, oneshot::Receiver<ValueType>) =
+                oneshot::channel();
             let ready_bg: Arc<AtomicBool> = Arc::clone(&ready);
-            let slot_bg: Arc<Mutex<Option<ValueType>>> = Arc::clone(&slot);
             let spawn_res: io::Result<JoinHandle<()>> = Builder::new()
                 .name(PREWARM_BG_THREAD_NAME.to_string())
                 .spawn(move || {
                     let _ready_guard: BackgroundReadyGuard =
                         BackgroundReadyGuard { ready: ready_bg };
                     let value: ValueType = work();
-                    let mut guard: MutexGuard<'_, Option<ValueType>> = match slot_bg.lock() {
-                        Ok(guard) => guard,
-                        Err(poisoned) => poisoned.into_inner(),
-                    };
-                    *guard = Some(value);
+                    let _: Result<(), ValueType> = sender.send(value);
                 });
             if spawn_res.is_err() {
                 ready.store(true, Ordering::Release);
             }
-            Self { ready, slot }
+            Self {
+                ready,
+                slot: Arc::new(RwLock::new(Some(receiver))),
+            }
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -684,7 +686,7 @@ impl<ValueType> BackgroundTask<ValueType> {
         ready.load(Ordering::Acquire)
     }
 
-    /// Attempts to take the completed payload without blocking the UI thread.
+    /// Takes the completed payload once ready, waiting briefly for contended slot access.
     ///
     /// # Arguments
     ///
@@ -699,11 +701,10 @@ impl<ValueType> BackgroundTask<ValueType> {
             return None;
         }
         let Self { slot, .. } = self;
-        let mut guard: MutexGuard<'_, Option<ValueType>> = match slot.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        guard.take()
+        let mut guard: RwLockWriteGuard<'_, Option<oneshot::Receiver<ValueType>>> =
+            safe_rwlock_write(slot)?;
+        let receiver: &mut oneshot::Receiver<ValueType> = guard.as_mut()?;
+        receiver.try_recv().ok()
     }
 
     /// Waits briefly until the background worker finishes and returns its payload.
@@ -727,6 +728,7 @@ impl<ValueType> BackgroundTask<ValueType> {
 
 /// Ensures `BackgroundTask` readiness is always signaled when a worker thread exits or unwinds.
 #[cfg(not(target_arch = "wasm32"))]
+/// Implements [`Drop`] for [`BackgroundReadyGuard`].
 impl Drop for BackgroundReadyGuard {
     /// Releases the readiness flag so waiters never stall indefinitely.
     ///

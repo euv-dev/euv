@@ -29,50 +29,17 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         let _: bool = stats_sig.set_if_changed(existing_scene.stats());
     }
     let viewport: NodeId = host.mount_viewport(style! {
-        Size::Width(Length::Percent(100.0))
-        Size::Height(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
     });
-    #[cfg(target_arch = "wasm32")]
-    {
-        let mut ctx_perm: Context = current_context();
-        let perm_status_sig: Signal<String> = state.get_water_sensor_perm_status();
-        let cell_perm: Rc<RefCell<Option<GyroLiquidGameScene>>> = Rc::clone(&scene_cell);
-        let requested_once: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-        ctx_perm.on_pointer_down(viewport, move |_: &Event| {
-            if requested_once.replace(true) {
-                return;
-            }
-            let perm_scene: Option<GyroLiquidGameScene> = if let Ok(guard) = cell_perm.try_borrow()
-            {
-                guard.as_ref().cloned()
-            } else {
-                None
-            };
-            if let Some(scene_perm) = perm_scene {
-                scene_perm.set_sensor_mode(FluidSensorMode::Auto);
-            }
-            let granted: bool = request_web_motion_permission();
-            let msg: &str = if granted {
-                WATER_PERM_WEB_GRANTED
-            } else {
-                WATER_PERM_WEB_UNAVAILABLE
-            };
-            let _: bool = perm_status_sig.set_if_changed(msg.to_string());
-        });
-    }
+    state.record_primary_game_viewport(ROUTE_WATER, viewport);
+    bind_node_input_focus_handler(state, viewport, false);
     let fs_enter_btn: NodeId = mount_game_fullscreen_enter_button(fs_open_sig, tokens);
     let vp_sig: Signal<Size> = use_viewport_size();
     let vp_frame_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let height_val: f32 = adaptive_viewport_height(vp_sig.get().get_height());
-        style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(height_val))
-            Layout::Overflow(Hidden)
-            Paint::Border(Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border()))
-            Paint::Radius(live.get_geometry().get_radius_md())
-        }
+        game_viewport_frame_style(live, height_val)
     };
     let viewport_frame: NodeId = view! {
         column {
@@ -81,10 +48,22 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             { fs_enter_btn }
         }
     };
+    mount_water_motion_permission(state, viewport, viewport, request_web_motion_permission);
     let fs_portal: NodeId = mount_water_fullscreen_portal(state, viewport, tokens);
-    let audio_bar: NodeId =
-        mount_game_audio_controls_row(state, viewport, ROUTE_WATER, WATER_CONTROLS_HINT, tokens);
-    let main_card: NodeId = mount_water_viewport_card(stats_sig, viewport_frame, audio_bar, tokens);
+    let audio_bar: NodeId = mount_game_audio_controls_row(
+        state,
+        viewport_frame,
+        ROUTE_WATER,
+        WATER_CONTROLS_HINT,
+        tokens,
+    );
+    let main_card: NodeId = mount_water_viewport_card(
+        stats_sig,
+        state.get_water_sensor_perm_status(),
+        viewport_frame,
+        audio_bar,
+        tokens,
+    );
     let ctx: Context = current_context();
     let sync_scope: Scope = create_water_sync_scope(state, &scene_cell, motion_sig);
     let page: NodeId = view! {
@@ -103,6 +82,54 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         (),
     );
     page
+}
+
+/// Binds retryable browser motion permission requests to a liquid viewport press.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state owning the lazy liquid scene and permission status.
+/// - `NodeId` - Interactive liquid viewport receiving pointer events.
+/// - `NodeId` - Liquid canvas node that must be the explicit press target.
+/// - `F` - Cross-platform motion permission requester.
+pub(crate) fn mount_water_motion_permission<F>(
+    state: &ShowcaseState,
+    interaction_root: NodeId,
+    viewport: NodeId,
+    requester: F,
+) where
+    F: Fn() -> bool + 'static,
+{
+    let scene: SceneHandle = current_context().get_scene().clone();
+    let perm_status_sig: Signal<String> = state.get_water_sensor_perm_status();
+    let cell_perm: Rc<RefCell<Option<GyroLiquidGameScene>>> =
+        Rc::clone(state.get_water_scene_cell());
+    let handler: EventHandler = Rc::new(RefCell::new(move |event: &Event| {
+        if event.get_target() != viewport {
+            return;
+        }
+        let perm_scene: Option<GyroLiquidGameScene> = if let Ok(guard) = cell_perm.try_borrow() {
+            guard.as_ref().cloned()
+        } else {
+            None
+        };
+        if let Some(scene_perm) = perm_scene {
+            scene_perm.set_sensor_mode(FluidSensorMode::Auto);
+        }
+        let granted: bool = requester();
+        let msg: &str = if granted {
+            WATER_PERM_WEB_GRANTED
+        } else {
+            WATER_PERM_WEB_UNAVAILABLE
+        };
+        let _: bool = perm_status_sig.set_if_changed(msg.to_string());
+    }));
+    chain_pointer_event_handler(
+        &scene,
+        interaction_root,
+        EventKind::PointerDown(Point::default()),
+        handler,
+    );
 }
 
 /// Creates the reactive effect scope syncing live `use_device_motion()`, fill ratio, viscosity preset, and buoyant body toggles directly into the lazily hydrated `GyroLiquidGameScene`.
@@ -214,11 +241,12 @@ fn create_water_sync_scope(
     scope
 }
 
-/// Mounts the primary full-width interactive liquid vessel card with live audio controls, controls hint, and live SI telemetry.
+/// Mounts the primary full-width interactive liquid vessel card with live audio controls, controls hint, motion permission status, and live SI telemetry.
 ///
 /// # Arguments
 ///
 /// - `Signal<GyroLiquidStats>` - Reactive telemetry signal.
+/// - `Signal<String>` - Reactive motion permission status signal.
 /// - `NodeId` - Adaptive-height mounted liquid viewport frame with corner fullscreen toggle.
 /// - `NodeId` - Mounted game audio mute toggle and controls hint row.
 /// - `ThemeTokens` - Active design tokens.
@@ -228,18 +256,34 @@ fn create_water_sync_scope(
 /// - `NodeId` - Mounted main vessel card handle.
 fn mount_water_viewport_card(
     stats_sig: Signal<GyroLiquidStats>,
+    permission_sig: Signal<String>,
     viewport_frame: NodeId,
     audio_bar: NodeId,
     tokens: ThemeTokens,
 ) -> NodeId {
+    let permission_text = move || -> String { permission_sig.get() };
+    let permission_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(20.0))
+            Width::Min(Length::Number(0.0))
+            Flex::Shrink(FlexFactor::None)
+            Layout::Overflow(Overflow::Hidden)
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Overflow(TextOverflow::Clip)
+            Text::Color(live.get_palette().get_foreground())
+        }
+    };
     let telemetry_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(20.0))
-            Layout::Overflow(Hidden)
-            Text::Size(12.0)
-            Text::Family(Monospace)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(20.0))
+            Layout::Overflow(Overflow::Hidden)
+            Text::Size(Length::Number(12.0))
+            Text::Family(FontFamily::Monospace)
             Text::Color(live.get_palette().get_muted_foreground())
         }
     };
@@ -263,9 +307,9 @@ fn mount_water_viewport_card(
         )
     };
     let column_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_SM)
-        Layout::Overflow(Hidden)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
+        Layout::Overflow(Overflow::Hidden)
     };
     view! {
         EuvCard {
@@ -276,6 +320,10 @@ fn mount_water_viewport_card(
                 style: column_style
                 { viewport_frame }
                 { audio_bar }
+                text {
+                    bind_style: permission_style
+                    { permission_text }
+                }
                 text {
                     bind_style: telemetry_style
                     { telemetry_text }
@@ -304,19 +352,27 @@ fn mount_water_fullscreen_portal(
     let open: Signal<bool> = state.get_water_fullscreen_open();
     let host: GameEngineHost = state.get_water_host().clone();
     let stats_sig: Signal<GyroLiquidStats> = state.get_water_stats();
+    let permission_sig: Signal<String> = state.get_water_sensor_perm_status();
     let mut ctx: Context = current_context();
     bind_fullscreen_context(&ctx);
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let fs_viewport: NodeId = host.mount_viewport(style! {
-        Layout::Position(Absolute)
+        Layout::Position(Position::Absolute)
         Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-        Size::Width(Length::Percent(100.0))
-        Size::Height(Length::Percent(100.0))
-        Layout::Overflow(Hidden)
-        Interact::StopScroll(true)
-        Interact::StopEvent(true)
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
+        Layout::Overflow(Overflow::Hidden)
+        Interact::StopScroll(Toggle::On)
+        Interact::StopEvent(Toggle::On)
     });
+    bind_node_input_focus_handler(state, fs_viewport, false);
+    mount_water_motion_permission(
+        state,
+        fs_viewport,
+        fs_viewport,
+        request_web_motion_permission,
+    );
     let hud_telemetry = move || -> String {
         let source_val: GyroLiquidStats = stats_sig.get();
         format!(
@@ -335,17 +391,17 @@ fn mount_water_fullscreen_portal(
             resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
         let hp: Edges = fs_lay.get_header_padding();
         style! {
-            Layout::Position(Absolute)
+            Layout::Position(Position::Absolute)
             Space::Inset(Inset::new(Some(hp.get_top()), None, None, Some(hp.get_left())))
-            Flex::Direction(Row)
-            Size::Height(Length::Number(live_geometry.get_control_sm()))
+            Flex::Direction(FlexDirection::Row)
+            Height::Size(Length::Number(live_geometry.get_control_sm()))
             Space::Padding(Edges::symmetric(0.0, SPACE_MD))
-            Paint::Radius(live_geometry.get_radius_sm())
+            Paint::Radius(Length::Number(live_geometry.get_radius_sm()))
             Paint::Background(chip_surface.get_bg())
             Paint::Border(Border::new(live_geometry.get_border_width(), chip_surface.get_border()))
             Paint::Shadow(live_geometry.get_shadow_xs())
-            Flex::AlignItems(Center)
-            Interact::PointerEvents(None)
+            Flex::AlignItems(AlignItems::Center)
+            Interact::PointerEvents(PointerEvents::None)
         }
     };
     let hud_chip_text_style = move || -> Style {
@@ -353,10 +409,36 @@ fn mount_water_fullscreen_portal(
         let chip_surface: SurfaceColors =
             resolve_toolbar_action_surface(live_palette, false, false);
         style! {
-            Text::Size(12.5)
-            Text::Weight(SemiBold)
+            Text::Size(Length::Number(12.5))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(chip_surface.get_fg())
-            Text::Overflow(Clip)
+            Text::Overflow(TextOverflow::Clip)
+        }
+    };
+    let hud_permission = move || -> String { permission_sig.get() };
+    let hud_permission_style = move || -> Style {
+        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_palette: ThemePalette = live_tok.get_palette();
+        let live_geometry: ThemeGeometry = live_tok.get_geometry();
+        let chip_surface: SurfaceColors =
+            resolve_toolbar_action_surface(live_palette, false, false);
+        let fs_lay: FullscreenSafeLayout =
+            resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
+        let footer: Edges = fs_lay.get_footer_padding();
+        let max_width: f32 =
+            (vp_sig.get().get_width() - footer.get_left() - footer.get_right()).max(0.0);
+        style! {
+            Layout::Position(Position::Absolute)
+            Space::Inset(Inset::new(None, Some(footer.get_right()), Some(footer.get_bottom()), Some(footer.get_left())))
+            Width::Max(Length::Number(max_width))
+            Space::Padding(Edges::symmetric(SPACE_SM, SPACE_XS))
+            Paint::Radius(Length::Number(live_geometry.get_radius_sm()))
+            Paint::Background(chip_surface.get_bg())
+            Paint::Border(Border::new(live_geometry.get_border_width(), chip_surface.get_border()))
+            Text::Size(Length::Number(11.5))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(chip_surface.get_fg())
+            Interact::PointerEvents(PointerEvents::None)
         }
     };
     let exit_btn: NodeId = EuvFullscreenButton::exit(tokens)
@@ -366,31 +448,31 @@ fn mount_water_fullscreen_portal(
         let (top_inset, right_inset): (f32, f32) =
             resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
         style! {
-            Layout::Position(Absolute)
+            Layout::Position(Position::Absolute)
             Space::Inset(Inset::new(Some(top_inset), Some(right_inset), None, None))
-            Layout::ZIndex(2)
+            Layout::ZIndex(ZIndex::Layer(2))
         }
     };
     let init_dark_p: ThemePalette =
         ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark)
             .get_palette();
     let portal_style: Style = style! {
-        Flex::Direction(Column)
-        Layout::Display(None)
-        Layout::Position(Fixed)
+        Flex::Direction(FlexDirection::Column)
+        Layout::Display(Display::None)
+        Layout::Position(Position::Fixed)
         Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-        Size::Width(Length::Percent(100.0))
-        Size::Height(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
         Space::Padding(Edges::all(0.0))
         Space::Margin(Edges::all(0.0))
         Paint::Background(init_dark_p.get_media_surface())
         Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))
-        Paint::Radius(0.0)
-        Layout::Overflow(Hidden)
-        Interact::PointerEvents(None)
-        Interact::StopScroll(true)
-        Interact::StopEvent(true)
-        Layout::ZIndex(Z_INDEX_FULLSCREEN)
+        Paint::Radius(Length::Number(0.0))
+        Layout::Overflow(Overflow::Hidden)
+        Interact::PointerEvents(PointerEvents::None)
+        Interact::StopScroll(Toggle::On)
+        Interact::StopEvent(Toggle::On)
+        Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
     };
     let portal: NodeId = view! {
         portal {
@@ -402,6 +484,10 @@ fn mount_water_fullscreen_portal(
                     bind_style: hud_chip_text_style
                     { hud_telemetry }
                 }
+            }
+            text {
+                bind_style: hud_permission_style
+                { hud_permission }
             }
             view {
                 bind_style: exit_wrap_style
@@ -420,9 +506,11 @@ fn mount_water_fullscreen_portal(
     });
     let handle: SceneHandle = ctx.get_scene().clone();
     let ctx_portal: Context = ctx.clone();
+    let focus_ctx: Context = ctx.clone();
     let prev_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
+    let focus_state: ShowcaseState = state.clone();
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         on_cleanup(move || {
             if fs_cleanup.replace(false) {
@@ -464,6 +552,9 @@ fn mount_water_fullscreen_portal(
                     },
                     (),
                 );
+                focus_state.record_primary_game_viewport(ROUTE_WATER, fs_viewport);
+                let _: bool =
+                    focus_state.focus_primary_game_viewport_with_context(ROUTE_WATER, &focus_ctx);
             } else {
                 if fs_acquired.replace(false) {
                     exit_fullscreen();
@@ -480,6 +571,9 @@ fn mount_water_fullscreen_portal(
                     (),
                 );
                 animate_fullscreen_portal_exit(&ctx_portal, portal, false);
+                focus_state.record_primary_game_viewport(ROUTE_WATER, inline_viewport);
+                let _: bool =
+                    focus_state.focus_primary_game_viewport_with_context(ROUTE_WATER, &focus_ctx);
             }
         })
     });

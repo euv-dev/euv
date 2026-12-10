@@ -87,12 +87,8 @@ impl EngineWorkerPool {
             }
             let shared: Arc<EnginePoolShared> = Arc::new(EnginePoolShared {
                 active_job: AtomicUsize::new(0),
-                active_workers: AtomicUsize::new(0),
                 spin_limit: AtomicUsize::new(ENGINE_ACTIVE_SPIN_LIMIT.load(Ordering::Relaxed)),
                 shutdown: AtomicUsize::new(0),
-                caller_parked: AlignedAtomicUsize::default(),
-                caller_lock: Mutex::new(()),
-                wake_caller: Condvar::new(),
                 slots,
             });
             let mut handles: Vec<JoinHandle<()>> = Vec::with_capacity(requested_workers);
@@ -104,6 +100,9 @@ impl EngineWorkerPool {
                 if let Ok(handle) = Builder::new().name(thread_name).spawn(move || {
                     engine_worker_thread_loop(&shared_clone, worker_slot_idx, worker_lane_id);
                 }) {
+                    shared.slots[worker_slot_idx]
+                        .alive
+                        .store(1, Ordering::Release);
                     handles.push(handle);
                 } else {
                     break;
@@ -112,7 +111,7 @@ impl EngineWorkerPool {
             let worker_count: usize = handles.len();
             Self {
                 worker_count,
-                dispatch_guard: Mutex::new(()),
+                dispatch_guard: RwLock::new(()),
                 shared,
                 handles,
             }
@@ -202,12 +201,20 @@ impl EngineWorkerPool {
         max_workers: usize,
     ) {
         let Self {
-            worker_count,
             dispatch_guard,
             shared,
+            handles,
             ..
         } = self;
-        let dispatch_workers: usize = (*worker_count).min(max_workers);
+        let mut live_slots: [usize; ENGINE_WORKER_MAX_THREADS] = [0; ENGINE_WORKER_MAX_THREADS];
+        let mut live_count: usize = 0;
+        for (slot_idx, handle) in handles.iter().enumerate() {
+            if shared.slots[slot_idx].alive.load(Ordering::Acquire) != 0 && !handle.is_finished() {
+                live_slots[live_count] = slot_idx;
+                live_count += 1;
+            }
+        }
+        let dispatch_workers: usize = live_count.min(max_workers);
         if dispatch_workers == 0 {
             // SAFETY: Caller guarantees `payload_ptr` is valid for `invoke`.
             unsafe {
@@ -215,7 +222,7 @@ impl EngineWorkerPool {
             }
             return;
         }
-        let Ok(_guard) = dispatch_guard.try_lock() else {
+        let Ok(_guard) = dispatch_guard.try_write() else {
             // SAFETY: Re-entrant caller falls back serially while `payload_ptr` is live on stack.
             unsafe {
                 invoke(payload_ptr, 0);
@@ -225,31 +232,32 @@ impl EngineWorkerPool {
         let job: EngineDispatchJob = EngineDispatchJob {
             payload_ptr,
             invoke,
+            dispatch_workers,
+            caller_parked: AtomicUsize::new(0),
+            caller_thread: current(),
             workers_done: AlignedAtomicUsize::default(),
         };
-        shared
-            .active_workers
-            .store(dispatch_workers, Ordering::Relaxed);
         shared.active_job.store(
             (&job as *const EngineDispatchJob) as usize,
             Ordering::Release,
         );
-        let active_slots: &[EngineWorkerSlot] = &shared.slots[..dispatch_workers];
-        for slot in active_slots.iter() {
+        for &slot_idx in &live_slots[..dispatch_workers] {
+            let slot: &EngineWorkerSlot = &shared.slots[slot_idx];
             let next_epoch: usize = slot.epoch.load(Ordering::Relaxed).wrapping_add(1);
             slot.epoch.store(next_epoch, Ordering::SeqCst);
-        }
-        for slot in active_slots.iter() {
             if slot.parked.load(Ordering::SeqCst) != 0
-                && let Ok(_slot_guard) = slot.lock.lock()
+                && let Some(worker_handle) = handles.get(slot_idx)
             {
-                slot.wake.notify_one();
+                worker_handle.thread().unpark();
             }
         }
         // SAFETY: Caller executes lane `0` while `job` and `payload_ptr` remain stack-pinned.
-        unsafe {
-            invoke(payload_ptr, 0);
-        }
+        let caller_result: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: Caller executes lane `0` while `job` and `payload_ptr` remain stack-pinned.
+            unsafe {
+                invoke(payload_ptr, 0);
+            }
+        }));
         let caller_spin_limit: u32 = if shared.spin_limit.load(Ordering::Relaxed) > 0 {
             ENGINE_CALLER_SPIN_LIMIT_ACTIVE
         } else {
@@ -262,20 +270,16 @@ impl EngineWorkerPool {
                 spin_loop();
                 continue;
             }
-            if let Ok(mut guard) = shared.caller_lock.lock() {
-                shared.caller_parked.store(1, Ordering::SeqCst);
-                while job.workers_done.load(Ordering::SeqCst) < dispatch_workers {
-                    let Ok(next_guard) = shared.wake_caller.wait(guard) else {
-                        break;
-                    };
-                    guard = next_guard;
-                }
-                shared.caller_parked.store(0, Ordering::SeqCst);
-            } else {
-                spin_loop();
+            job.caller_parked.store(1, Ordering::SeqCst);
+            if job.workers_done.load(Ordering::SeqCst) < dispatch_workers {
+                park_timeout(Duration::from_micros(ENGINE_POOL_POLL_INTERVAL_US));
             }
+            job.caller_parked.store(0, Ordering::Relaxed);
         }
         shared.active_job.store(0, Ordering::Release);
+        if let Err(payload) = caller_result {
+            resume_unwind(payload);
+        }
     }
 
     /// Partitions `[0..total_items)` into `grain_size` chunks claimed lock-free across workers and executes `work_fn(start, end, worker_lane)`.
@@ -403,10 +407,8 @@ impl Drop for EngineWorkerPool {
             shared, handles, ..
         } = self;
         shared.shutdown.store(1, Ordering::SeqCst);
-        for slot in shared.slots.iter() {
-            if let Ok(_guard) = slot.lock.lock() {
-                slot.wake.notify_one();
-            }
+        for handle in handles.iter() {
+            handle.thread().unpark();
         }
         for handle in handles.drain(..) {
             let _: Result<(), Box<dyn Any + Send>> = handle.join();

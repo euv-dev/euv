@@ -58,30 +58,25 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let telemetry_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(12.5)
-            Text::Weight(SemiBold)
-            Text::Family(Monospace)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.5))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Family(FontFamily::Monospace)
             Text::Color(live.get_palette().get_foreground())
         }
     };
     let viewport: NodeId = host.mount_viewport(style! {
-        Size::Width(Length::Percent(100.0))
-        Size::Height(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
     });
+    state.record_primary_game_viewport(ROUTE_GAME_3D, viewport);
+    bind_node_input_focus_handler(state, viewport, false);
     let fs_enter_btn: NodeId = mount_game_fullscreen_enter_button(fs_3d_open, tokens);
     let vp_sig: Signal<Size> = use_viewport_size();
     let vp_frame_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let height_val: f32 = adaptive_viewport_height(vp_sig.get().get_height());
-        style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(height_val))
-            Layout::Overflow(Hidden)
-            Paint::Border(Border::new(live.get_geometry().get_border_width(), live.get_palette().get_border()))
-            Paint::Radius(live.get_geometry().get_radius_md())
-        }
+        game_viewport_frame_style(live, height_val)
     };
     let viewport_frame: NodeId = view! {
         column {
@@ -90,7 +85,8 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             { fs_enter_btn }
         }
     };
-    let fs_3d_portal: NodeId = mount_game_fullscreen_portal(fs_3d_open, &host, viewport, tokens);
+    let fs_3d_portal: NodeId =
+        mount_game_fullscreen_portal(fs_3d_open, &host, viewport, tokens, state, ROUTE_GAME_3D);
     let ctx: Context = current_context();
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
@@ -136,18 +132,23 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let hint_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(12.0)
-            Text::Family(Monospace)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
+            Text::Family(FontFamily::Monospace)
             Text::Color(live.get_palette().get_muted_foreground())
         }
     };
-    let audio_bar: NodeId =
-        mount_game_audio_controls_row(state, viewport, ROUTE_GAME_3D, GAME3D_CONTROLS_HINT, tokens);
+    let audio_bar: NodeId = mount_game_audio_controls_row(
+        state,
+        viewport_frame,
+        ROUTE_GAME_3D,
+        GAME3D_CONTROLS_HINT,
+        tokens,
+    );
     let mut sync_host_id: NodeId = NodeId::default();
     let column_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_SM)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
     };
     let main_card: NodeId = view! {
         EuvCard {

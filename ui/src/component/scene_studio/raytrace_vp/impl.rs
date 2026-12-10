@@ -433,9 +433,10 @@ impl EuvRaytraceViewport {
         let _: bool = active_stats.set_if_changed(init_stats);
         let runtime: Rc<RefCell<RaytraceViewportRuntime>> = Rc::new(RefCell::new(runtime_init));
         let canvas_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
-            Interact::Cursor(Grab)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Interact::Cursor(CursorIcon::Grab)
+            Interact::StopScroll(Toggle::On)
         };
         let rt_paint: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
         let paint_rt = move |bounds: Rect, canvas_dl: &mut DisplayList| {
@@ -475,13 +476,19 @@ impl EuvRaytraceViewport {
             canvas {
                 node_ref: canvas_node
                 style: canvas_style
+                focusable: true
                 role: A11yRole::Canvas
                 a11y_label: RT_VP_CANVAS_A11Y.to_string()
                 painter: paint_rt
             }
         };
         let rt_down: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
+        let scene_down: SceneHandle = ctx.get_scene().clone();
         ctx.on_pointer_down(canvas_node, move |ev: &Event| {
+            let _: Vec<(EventHandler, Event)> = scene_down.with_write(
+                |tree: &mut SceneTree| tree.update_focus(Some(canvas_node)),
+                Vec::new(),
+            );
             if let EventKind::PointerDown(pos) = ev.get_kind()
                 && let Ok(mut guard) = rt_down.try_borrow_mut()
             {
@@ -546,6 +553,12 @@ impl EuvRaytraceViewport {
                 );
             }
         });
+        let rt_cancel: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
+        ctx.on_pointer_cancel(canvas_node, move |_: &Event| {
+            if let Ok(mut guard) = rt_cancel.try_borrow_mut() {
+                guard.set_dragging(false);
+            }
+        });
         let rt_key: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
         let scene_key: SceneHandle = ctx.get_scene().clone();
         ctx.on_key(canvas_node, move |ev: &Event| {
@@ -605,6 +618,9 @@ impl EuvRaytraceViewport {
                 KeyCode::Character('f') | KeyCode::Character('F') => {
                     let next_fs: bool = !active_fs.get_untracked();
                     let _: bool = active_fs.set_if_changed(next_fs);
+                }
+                KeyCode::Escape if active_fs.get_untracked() => {
+                    let _: bool = active_fs.set_if_changed(false);
                 }
                 _ => {}
             }

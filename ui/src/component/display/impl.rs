@@ -201,10 +201,10 @@ impl EuvProgress {
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
         let mut track_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(8.0))
-            Paint::Radius(RADIUS_PILL)
-            Layout::Overflow(Hidden)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(8.0))
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Layout::Overflow(Overflow::Hidden)
         };
         track_st = track_st.with_overrides(self.get_style());
         if let Length::Number(px) = track_st.get_layout().get_height() {
@@ -709,12 +709,12 @@ impl EuvVirtualList {
             }
         };
         let scroll_tertiary_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(view_h))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(view_h))
             Paint::Background(theme_palette.get_card())
             Paint::Border(Border::new(border_w, theme_palette.get_border()))
-            Paint::Radius(geometry.get_radius_md())
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
         };
         let container: NodeId = view! {
             scroll {
@@ -735,10 +735,15 @@ impl EuvVirtualList {
         let scene_for_handle: SceneHandle = scene_for_rows.clone();
         let ctx_for_rows: Context = ctx.clone();
         let ctx_for_handle: Context = ctx.clone();
+        let max_window_len: usize = vis_count
+            .saturating_add(overscan.saturating_mul(2))
+            .min(total_items);
         let window: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> =
-            Rc::new(RefCell::new(VecDeque::new()));
+            Rc::new(RefCell::new(VecDeque::with_capacity(max_window_len)));
         let window_effect: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
         let window_handle: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
+        let sync_retry: Signal<u64> = Signal::new(0);
+        let retry_pending: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let (vlist_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let window_cleanup: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
             on_cleanup(move || {
@@ -750,13 +755,13 @@ impl EuvVirtualList {
             });
             let mut current_range: (usize, usize) = (0, 0);
             let mut initialized: bool = false;
-            let mut retired_scopes: Vec<Scope> = Vec::new();
-            let mut retired_nodes: Vec<NodeId> = Vec::new();
-            let mut built_prefix: Vec<(usize, Scope, NodeId)> = Vec::new();
-            let mut built_suffix: Vec<(usize, Scope, NodeId)> = Vec::new();
-            let mut next_children: Vec<NodeId> = Vec::new();
+            let mut retired_scopes: Vec<Scope> = Vec::with_capacity(max_window_len);
+            let mut retired_nodes: Vec<NodeId> = Vec::with_capacity(max_window_len);
+            let mut next_children: Vec<NodeId> = Vec::with_capacity(max_window_len);
+            let mut built_rows: Vec<(usize, Scope, NodeId)> = Vec::with_capacity(max_window_len);
             let var_heights_effect: Option<Rc<RefCell<FenwickHeightTree>>> = var_heights.clone();
             Effect::new(move || {
+                let _: u64 = sync_retry.get();
                 let raw_scroll: f32 = scroll_sig.get();
                 let cur_scroll: f32 = raw_scroll.clamp(0.0, max_scroll);
                 let (new_start, new_end, start_offset): (usize, usize, f32) = if total_items == 0 {
@@ -777,7 +782,7 @@ impl EuvVirtualList {
                     (start, end, (start as f32) * item_h)
                 };
                 let local_scroll_y: f32 = (cur_scroll - start_offset).max(0.0);
-                if initialized && (new_start, new_end) == current_range {
+                if initialized && (new_start, new_end) == current_range && !retry_pending.get() {
                     scene_for_rows.with_write(
                         |tree: &mut SceneTree| {
                             tree.set_virtual_scroll(container, cur_scroll, total_h);
@@ -793,93 +798,98 @@ impl EuvVirtualList {
                     && new_start < new_end
                     && new_start < old_end
                     && old_start < new_end;
-                retired_scopes.clear();
-                retired_nodes.clear();
                 let (prefix_start, prefix_end, suffix_start, suffix_end): (
                     usize,
                     usize,
                     usize,
                     usize,
                 ) = if has_overlap {
-                    if let Ok(mut guard) = window_effect.try_borrow_mut() {
-                        while let Some(&(idx, _, _)) = guard.front() {
-                            if idx < new_start {
-                                if let Some((_, scope, node_id)) = guard.pop_front() {
-                                    retired_scopes.push(scope);
-                                    retired_nodes.push(node_id);
-                                }
-                            } else {
-                                break;
-                            }
-                        }
-                        while let Some(&(idx, _, _)) = guard.back() {
-                            if idx >= new_end {
-                                if let Some((_, scope, node_id)) = guard.pop_back() {
-                                    retired_scopes.push(scope);
-                                    retired_nodes.push(node_id);
-                                }
-                            } else {
-                                break;
-                            }
-                        }
-                    }
                     let keep_start: usize = old_start.max(new_start);
                     let keep_end: usize = old_end.min(new_end);
                     (new_start, keep_start, keep_end, new_end)
                 } else {
-                    if let Ok(mut guard) = window_effect.try_borrow_mut() {
-                        retired_scopes.reserve(guard.len());
-                        retired_nodes.reserve(guard.len());
-                        while let Some((_, scope, node_id)) = guard.pop_front() {
-                            retired_scopes.push(scope);
-                            retired_nodes.push(node_id);
-                        }
-                    }
                     (new_start, new_end, new_end, new_end)
                 };
-                for retired in retired_scopes.drain(..) {
-                    retired.dispose();
-                }
                 let prefix_len: usize = prefix_end.saturating_sub(prefix_start);
                 let suffix_len: usize = suffix_end.saturating_sub(suffix_start);
-                built_prefix.clear();
-                built_suffix.clear();
-                if prefix_len > 0 || suffix_len > 0 {
-                    built_prefix.reserve(prefix_len);
-                    built_suffix.reserve(suffix_len);
+                built_rows.clear();
+                let build_ok: bool = if prefix_len > 0 || suffix_len > 0 {
                     untracked(|| {
                         with_context(ctx_for_rows.clone(), || {
-                            if let Ok(mut build_row) = builder_for_effect.try_borrow_mut() {
-                                for idx in prefix_start..prefix_end {
-                                    let (row_scope, row_node): (Scope, NodeId) =
-                                        Scope::run(|_: Scope| build_row(idx));
-                                    built_prefix.push((idx, row_scope, row_node));
+                            match builder_for_effect.try_borrow_mut() {
+                                Ok(mut build_row) => {
+                                    for idx in prefix_start..prefix_end {
+                                        let (row_scope, row_node): (Scope, NodeId) =
+                                            Scope::run(|_: Scope| build_row(idx));
+                                        built_rows.push((idx, row_scope, row_node));
+                                    }
+                                    for idx in suffix_start..suffix_end {
+                                        let (row_scope, row_node): (Scope, NodeId) =
+                                            Scope::run(|_: Scope| build_row(idx));
+                                        built_rows.push((idx, row_scope, row_node));
+                                    }
+                                    true
                                 }
-                                for idx in suffix_start..suffix_end {
-                                    let (row_scope, row_node): (Scope, NodeId) =
-                                        Scope::run(|_: Scope| build_row(idx));
-                                    built_suffix.push((idx, row_scope, row_node));
-                                }
+                                Err(_) => false,
                             }
-                        });
-                    });
+                        })
+                    })
+                } else {
+                    true
+                };
+                if !build_ok {
+                    schedule_virtual_list_sync_retry(&ctx_for_rows, &retry_pending, sync_retry);
+                    return;
                 }
+                let mut window_guard: RefMut<'_, VecDeque<(usize, Scope, NodeId)>> =
+                    match window_effect.try_borrow_mut() {
+                        Ok(guard) => guard,
+                        Err(_) => {
+                            dispose_virtual_list_rows(&scene_for_rows, &mut built_rows);
+                            schedule_virtual_list_sync_retry(
+                                &ctx_for_rows,
+                                &retry_pending,
+                                sync_retry,
+                            );
+                            return;
+                        }
+                    };
+                let window_matches: bool = if initialized {
+                    old_end >= old_start
+                        && window_guard.len() == old_end - old_start
+                        && window_guard.iter().enumerate().all(
+                            |(offset, entry): (usize, &(usize, Scope, NodeId))| {
+                                entry.0 == old_start + offset
+                            },
+                        )
+                } else {
+                    window_guard.is_empty()
+                };
+                if !window_matches {
+                    drop(window_guard);
+                    dispose_virtual_list_rows(&scene_for_rows, &mut built_rows);
+                    schedule_virtual_list_sync_retry(&ctx_for_rows, &retry_pending, sync_retry);
+                    return;
+                }
+                retired_scopes.clear();
+                retired_nodes.clear();
                 next_children.clear();
                 next_children.reserve(new_end.saturating_sub(new_start));
-                if let Ok(mut guard) = window_effect.try_borrow_mut() {
-                    for entry in built_prefix.drain(..).rev() {
-                        guard.push_front(entry);
-                    }
-                    for entry in built_suffix.drain(..) {
-                        guard.push_back(entry);
-                    }
-                    for &(_, _, node_id) in guard.iter() {
-                        next_children.push(node_id);
+                for &(_, _, row_node) in built_rows.iter().take(prefix_len) {
+                    next_children.push(row_node);
+                }
+                for &(idx, row_scope, row_node) in window_guard.iter() {
+                    if idx < new_start || idx >= new_end {
+                        retired_scopes.push(row_scope);
+                        retired_nodes.push(row_node);
+                    } else {
+                        next_children.push(row_node);
                     }
                 }
-                current_range = (new_start, new_end);
-                initialized = true;
-                scene_for_rows.with_write(
+                for &(_, _, row_node) in built_rows.iter().skip(prefix_len) {
+                    next_children.push(row_node);
+                }
+                let committed: bool = scene_for_rows.with_write(
                     |tree: &mut SceneTree| {
                         for old_node in retired_nodes.drain(..) {
                             tree.dispose_subtree(old_node);
@@ -891,9 +901,50 @@ impl EuvVirtualList {
                         tree.mark_dirty(rows_host, dirty_l | dirty_c);
                         tree.set_virtual_scroll(container, cur_scroll, total_h);
                         tree.set_scroll_offset(container, Point::new(0.0, local_scroll_y));
+                        true
                     },
-                    (),
+                    false,
                 );
+                if !committed {
+                    retired_scopes.clear();
+                    retired_nodes.clear();
+                    next_children.clear();
+                    drop(window_guard);
+                    dispose_virtual_list_rows(&scene_for_rows, &mut built_rows);
+                    schedule_virtual_list_sync_retry(&ctx_for_rows, &retry_pending, sync_retry);
+                    return;
+                }
+                if has_overlap {
+                    while window_guard
+                        .front()
+                        .is_some_and(|entry: &(usize, Scope, NodeId)| entry.0 < new_start)
+                    {
+                        let _: Option<(usize, Scope, NodeId)> = window_guard.pop_front();
+                    }
+                    while window_guard
+                        .back()
+                        .is_some_and(|entry: &(usize, Scope, NodeId)| entry.0 >= new_end)
+                    {
+                        let _: Option<(usize, Scope, NodeId)> = window_guard.pop_back();
+                    }
+                } else {
+                    window_guard.clear();
+                }
+                for (offset, (idx, row_scope, row_node)) in built_rows.drain(..).enumerate() {
+                    if offset < prefix_len {
+                        window_guard.insert(offset, (idx, row_scope, row_node));
+                    } else {
+                        window_guard.push_back((idx, row_scope, row_node));
+                    }
+                }
+                drop(window_guard);
+                for retired in retired_scopes.drain(..) {
+                    retired.dispose();
+                }
+                current_range = (new_start, new_end);
+                initialized = true;
+                retry_pending.set(false);
+                next_children.clear();
             })
         });
         ctx.get_scene().with_write(
@@ -976,12 +1027,12 @@ impl EuvVirtualList {
             }
         };
         let scroll_secondary_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(view_h))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(view_h))
             Paint::Background(theme_palette.get_card())
             Paint::Border(Border::new(border_w, theme_palette.get_border()))
-            Paint::Radius(geometry.get_radius_md())
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
         };
         let container: NodeId = view! {
             scroll {
@@ -1520,55 +1571,55 @@ impl EuvTable {
         let mut top_bar_node: NodeId = NodeId::default();
         let mut body_scroll_node: NodeId = NodeId::default();
         let column_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Margin(Edges::all(0.0))
             Space::Padding(Edges::all(0.0))
             Paint::Background(live_p.get_card())
-            Paint::Radius(0.0)
-            Layout::Overflow(Hidden)
-            Interact::StopScroll(true)
-            Interact::StopEvent(true)
+            Paint::Radius(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
+            Interact::StopScroll(Toggle::On)
+            Interact::StopEvent(Toggle::On)
         };
         let header_surface: SurfaceColors = resolve_toolbar_header_surface(live_p);
         let row_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(init_fs.get_header_padding())
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(header_surface.get_bg())
-            Layout::Overflow(Hidden)
-            Text::SelectMode(None)
+            Layout::Overflow(Overflow::Hidden)
+            Text::SelectMode(TextSelectMode::None)
         };
         let text_style: Style = style! {
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Text::Size(13.0)
-            Text::Weight(SemiBold)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(13.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(header_surface.get_fg())
-            Text::Overflow(Ellipsis)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         let view_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(live_g.get_border_width().max(1.0)))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(live_g.get_border_width().max(1.0)))
             Paint::Background(live_p.get_border())
         };
         let scroll_style: Style = style! {
-            Flex::Direction(Column)
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinHeight(Length::Number(0.0))
-            Size::Width(Length::Percent(100.0))
-            Flex::AlignItems(Start)
+            Flex::Direction(FlexDirection::Column)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Height::Min(Length::Number(0.0))
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Start)
             Space::Padding(Edges::new(
                 SPACE_MD,
                 SPACE_MD + init_body.get_right(),
                 SPACE_MD + init_body.get_bottom(),
                 SPACE_MD + init_body.get_left()
             ))
-            Interact::StopScroll(true)
+            Interact::StopScroll(Toggle::On)
         };
         let card: NodeId = view! {
             column {
@@ -1697,7 +1748,7 @@ impl EuvTable {
                 root_st = root_st.with_overrides(table_style);
                 let root: NodeId = tree.create_view(root_st);
                 let mut toolbar_st: Style = style! {
-                    Text::SelectMode(None)
+                    Text::SelectMode(TextSelectMode::None)
                 };
                 toolbar_st
                     .get_mut_layout()

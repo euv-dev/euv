@@ -1,0 +1,360 @@
+use super::*;
+
+const SYNTAX_TOKENS: [&str; 29] = [
+    "tok-kw",
+    "tok-ctrl",
+    "tok-self",
+    "tok-op",
+    "tok-assign",
+    "tok-fn",
+    "tok-ty",
+    "tok-prim",
+    "tok-param",
+    "tok-str",
+    "tok-esc",
+    "tok-num",
+    "tok-cmt",
+    "tok-mac",
+    "tok-prop",
+    "tok-const",
+    "tok-punc",
+    "tok-col",
+    "tok-semi",
+    "tok-dot",
+    "tok-b0",
+    "tok-b1",
+    "tok-b2",
+    "tok-b3",
+    "tok-b4",
+    "tok-b5",
+    "tok-add",
+    "tok-del",
+    "tok-dhdr",
+];
+
+fn braced_body<'a>(source: &'a str, marker: &str) -> Option<&'a str> {
+    let marker_start: usize = source.find(marker)?;
+    let body_start: usize = marker_start + marker.len();
+    let mut depth: usize = 1;
+    for (offset, character) in source[body_start..].char_indices() {
+        if character == '{' {
+            depth += 1;
+        } else if character == '}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(&source[body_start..body_start + offset]);
+            }
+        }
+    }
+    None
+}
+
+fn css_block<'a>(source: &'a str, selector: &str) -> Option<&'a str> {
+    braced_body(source, &format!("{selector}{{"))
+}
+
+fn css_media_block<'a>(source: &'a str, query: &str) -> Option<&'a str> {
+    braced_body(source, &format!("@media{query}{{"))
+}
+
+fn css_media_block_containing<'a>(source: &'a str, query: &str, selector: &str) -> Option<&'a str> {
+    let marker: String = format!("@media{query}{{");
+    let mut search_start: usize = 0;
+    while let Some(relative_start) = source[search_start..].find(&marker) {
+        let marker_start: usize = search_start + relative_start;
+        let body: &str = braced_body(&source[marker_start..], &marker)?;
+        if css_block(body, selector).is_some() {
+            return Some(body);
+        }
+        search_start = marker_start + marker.len() + body.len() + 1;
+    }
+    None
+}
+
+fn css_property<'a>(block: &'a str, property: &str) -> Option<&'a str> {
+    let prefix: String = format!("{property}:");
+    block.split(';').find_map(|declaration: &str| {
+        let (name, value): (&str, &str) = declaration.trim().split_once(':')?;
+        name.eq_ignore_ascii_case(prefix.trim_end_matches(':'))
+            .then_some(value.trim())
+    })
+}
+
+fn css_variable(block: &str, name: &str) -> Option<String> {
+    let prefix: String = format!("--{name}:");
+    let start: usize = block.find(&prefix)? + prefix.len();
+    let end: usize = start + block[start..].find(';')?;
+    Some(block[start..end].trim().to_string())
+}
+
+fn parse_hex_rgba(value: &str) -> (u8, u8, u8, f64) {
+    let digits: &str = value
+        .strip_prefix('#')
+        .expect("CSS colors must use hexadecimal notation");
+    assert!(
+        matches!(digits.len(), 6 | 8),
+        "unsupported CSS color length: {value}"
+    );
+    let red: u8 = u8::from_str_radix(&digits[0..2], 16).expect("valid red channel");
+    let green: u8 = u8::from_str_radix(&digits[2..4], 16).expect("valid green channel");
+    let blue: u8 = u8::from_str_radix(&digits[4..6], 16).expect("valid blue channel");
+    let alpha: f64 = if digits.len() == 8 {
+        f64::from(u8::from_str_radix(&digits[6..8], 16).expect("valid alpha channel")) / 255.0
+    } else {
+        1.0
+    };
+    (red, green, blue, alpha)
+}
+
+fn linear_channel(channel: f64) -> f64 {
+    let normalized: f64 = channel / 255.0;
+    if normalized <= 0.04045 {
+        normalized / 12.92
+    } else {
+        ((normalized + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(channels: [f64; 3]) -> f64 {
+    0.2126 * linear_channel(channels[0])
+        + 0.7152 * linear_channel(channels[1])
+        + 0.0722 * linear_channel(channels[2])
+}
+
+fn contrast_ratio(foreground: &str, background: &str, opacity: f64) -> f64 {
+    let (foreground_red, foreground_green, foreground_blue, foreground_alpha): (u8, u8, u8, f64) =
+        parse_hex_rgba(foreground);
+    let (background_red, background_green, background_blue, _): (u8, u8, u8, f64) =
+        parse_hex_rgba(background);
+    let alpha: f64 = opacity * foreground_alpha;
+    let foreground_luminance: f64 = relative_luminance([
+        f64::from(foreground_red) * alpha + f64::from(background_red) * (1.0 - alpha),
+        f64::from(foreground_green) * alpha + f64::from(background_green) * (1.0 - alpha),
+        f64::from(foreground_blue) * alpha + f64::from(background_blue) * (1.0 - alpha),
+    ]);
+    let background_luminance: f64 = relative_luminance([
+        f64::from(background_red),
+        f64::from(background_green),
+        f64::from(background_blue),
+    ]);
+    let lighter: f64 = foreground_luminance.max(background_luminance);
+    let darker: f64 = foreground_luminance.min(background_luminance);
+    (lighter + 0.05) / (darker + 0.05)
+}
+
+fn css_pixels(value: &str) -> f64 {
+    value
+        .strip_suffix("px")
+        .expect("pixel CSS length")
+        .parse()
+        .expect("valid pixel number")
+}
+
+fn css_padding_left(block: &str) -> Option<f64> {
+    if let Some(value) = css_property(block, "padding-left") {
+        return Some(css_pixels(value));
+    }
+    let values: Vec<&str> = css_property(block, "padding")?.split_whitespace().collect();
+    match values.len() {
+        1 => Some(css_pixels(values[0])),
+        2 | 3 => Some(css_pixels(values[1])),
+        4 => Some(css_pixels(values[3])),
+        _ => None,
+    }
+}
+
+fn theme_contrast_failures(css: &str, theme_selector: &str) -> Vec<String> {
+    let theme: &str = css_block(css, theme_selector).expect("theme variables must exist");
+    let code_bg: String = css_variable(theme, "code-bg").expect("code background variable");
+    let code_hl: String = css_variable(theme, "code-hl").expect("code highlight variable");
+    let inline_bg: String = css_variable(theme, "inline-code-bg").expect("inline code background");
+    let link_bg: String = css_variable(theme, "bg").expect("page background variable");
+    let line_number_rule: &str = css_block(css, ".code-ln").expect("line number rule");
+    let line_number_opacity: f64 = css_property(line_number_rule, "opacity")
+        .and_then(|value: &str| value.parse().ok())
+        .expect("line number opacity");
+    let mut failures: Vec<String> = Vec::new();
+    for token in SYNTAX_TOKENS {
+        let color: String =
+            css_variable(theme, token).unwrap_or_else(|| panic!("missing --{token}"));
+        for surface in [code_bg.as_str(), code_hl.as_str()] {
+            let ratio: f64 = contrast_ratio(&color, surface, 1.0);
+            if ratio < 4.5 {
+                failures.push(format!(
+                    "{theme_selector} --{token} on {surface}: {ratio:.3}:1"
+                ));
+            }
+        }
+    }
+    for surface in [code_bg.as_str(), code_hl.as_str()] {
+        let code_fg: String = css_variable(theme, "code-fg").expect("code foreground variable");
+        let code_ratio: f64 = contrast_ratio(&code_fg, surface, 1.0);
+        if code_ratio < 4.5 {
+            failures.push(format!(
+                "{theme_selector} --code-fg on {surface}: {code_ratio:.3}:1"
+            ));
+        }
+        let line_number: String = css_variable(theme, "code-ln").expect("line number variable");
+        let line_ratio: f64 = contrast_ratio(&line_number, surface, line_number_opacity);
+        if line_ratio < 4.5 {
+            failures.push(format!(
+                "{theme_selector} --code-ln with opacity {line_number_opacity} on {surface}: {line_ratio:.3}:1"
+            ));
+        }
+    }
+    let inline_fg: String = css_variable(theme, "inline-code-fg").expect("inline code foreground");
+    let inline_ratio: f64 = contrast_ratio(&inline_fg, &inline_bg, 1.0);
+    if inline_ratio < 4.5 {
+        failures.push(format!(
+            "{theme_selector} --inline-code-fg on {inline_bg}: {inline_ratio:.3}:1"
+        ));
+    }
+    let link: String = css_variable(theme, "link").expect("link variable");
+    let link_ratio: f64 = contrast_ratio(&link, &link_bg, 1.0);
+    if link_ratio < 4.5 {
+        failures.push(format!(
+            "{theme_selector} --link on {link_bg}: {link_ratio:.3}:1"
+        ));
+    }
+    failures
+}
+
+#[test]
+fn static_search_results_keep_at_least_eight_pixel_viewport_margins() {
+    let css: &str = HTML_STYLES_AND_HEAD_END;
+    let popup: &str = css_block(css, ".search-results").expect("search results rule");
+    assert_eq!(css_property(popup, "position"), Some("fixed"));
+    let left: f64 = css_pixels(css_property(popup, "left").expect("popup left inset"));
+    let right: f64 = css_pixels(css_property(popup, "right").expect("popup right inset"));
+    let max_width: f64 = css_pixels(css_property(popup, "max-width").expect("popup max width"));
+    assert_eq!(css_property(popup, "width"), Some("auto"));
+    assert_eq!(css_property(popup, "margin-left"), Some("auto"));
+    for viewport in [320.0_f64, 390.0_f64] {
+        let available: f64 = viewport - left - right;
+        let width: f64 = available.min(max_width);
+        let auto_margin: f64 = available - width;
+        let rendered_left: f64 = left + auto_margin;
+        let rendered_right: f64 = viewport - rendered_left - width;
+        assert!(
+            rendered_left >= 8.0,
+            "popup left margin at {viewport}px: {rendered_left}"
+        );
+        assert!(
+            rendered_right >= 8.0,
+            "popup right margin at {viewport}px: {rendered_right}"
+        );
+    }
+}
+
+#[test]
+fn static_search_input_keeps_icon_clearance_at_every_breakpoint() {
+    let css: &str = HTML_STYLES_AND_HEAD_END;
+    let base_input: &str = css_block(css, ".search-input").expect("base search input rule");
+    let base_icon: &str = css_block(css, ".search-icon").expect("base search icon rule");
+    let mobile: &str = css_media_block_containing(css, "(max-width:767px)", ".search-input")
+        .expect("mobile topbar rules");
+    let mobile_input: &str = css_block(mobile, ".search-input").expect("mobile search input rule");
+    let narrow: &str = css_media_block(css, "(max-width:239px)").expect("narrow search rules");
+    let narrow_input: &str = css_block(narrow, ".search-input").expect("narrow search input rule");
+    let narrow_icon: &str = css_block(narrow, ".search-icon").expect("narrow search icon rule");
+    let narrow_wrap: &str = css_block(narrow, ".search-wrap").expect("narrow search wrap rule");
+    let cases: [(&str, &str); 3] = [
+        (base_input, base_icon),
+        (mobile_input, base_icon),
+        (narrow_input, base_icon),
+    ];
+    assert_eq!(css_property(narrow_icon, "left"), Some("11px"));
+    for (input, icon) in cases {
+        let padding_left: f64 = css_padding_left(input).expect("input left padding");
+        let icon_left: f64 = css_pixels(css_property(icon, "left").expect("icon left inset"));
+        let icon_width: f64 = css_pixels(css_property(icon, "width").expect("icon width"));
+        assert!(
+            padding_left >= 34.0,
+            "search input padding-left must be at least 34px"
+        );
+        assert!(
+            padding_left - icon_left - icon_width >= 4.0,
+            "search icon/text clearance must be at least 4px"
+        );
+    }
+    let narrow_width: f64 =
+        css_pixels(css_property(narrow_wrap, "width").expect("narrow search width"));
+    assert!(
+        narrow_width >= 42.0,
+        "icon-only search must retain padded content space"
+    );
+}
+
+#[test]
+fn static_mobile_navigation_contract_has_drawer_and_visible_directory_access() {
+    let css: &str = HTML_STYLES_AND_HEAD_END;
+    let topbar: &str = HTML_TOPBAR_DIR_CLOSE;
+    let script: &str = HTML_SCRIPT_BODY;
+    assert!(topbar.contains("aria-controls=\"euv-mobile-nav\""));
+    assert!(topbar.contains(">Directory</span>"));
+    assert!(script.contains("document.getElementById('euv-mobile-nav')"));
+    assert!(script.contains("sb.classList.toggle('open')"));
+    assert!(!css.contains(".dir-btn{display:none}"));
+    let drawer: &str = css_block(css, ".mobile-nav").expect("universal mobile drawer rule");
+    assert_eq!(css_property(drawer, "display"), Some("none"));
+    let mobile: &str = css_media_block_containing(css, "(max-width:959px)", ".mobile-nav")
+        .expect("mobile navigation rules");
+    let mobile_drawer: &str = css_block(mobile, ".mobile-nav").expect("visible mobile drawer rule");
+    assert_eq!(css_property(mobile_drawer, "display"), Some("block"));
+    assert_eq!(css_property(mobile_drawer, "position"), Some("fixed"));
+    assert!(css_block(mobile, ".mobile-nav.open").is_some());
+}
+
+#[test]
+fn static_mobile_drawer_constants_define_home_directory_and_section_slots() {
+    assert!(HTML_MOBILE_NAV_OPEN.contains("id=\"euv-mobile-nav\""));
+    assert!(HTML_MOBILE_NAV_OPEN.contains("class=\"mobile-nav\""));
+    assert_eq!(
+        HTML_MOBILE_NAV_HOME_LINK_OPEN,
+        "<a class=\"nav-link\" href=\""
+    );
+    assert_eq!(HTML_MOBILE_NAV_HOME_LINK_CLOSE, "\">Home</a>");
+    assert_eq!(
+        HTML_MOBILE_NAV_DIRECTORY_LINK_OPEN,
+        "<a class=\"nav-link\" href=\""
+    );
+    assert_eq!(HTML_MOBILE_NAV_DIRECTORY_LINK_CLOSE, "\">Directory</a>");
+    assert_eq!(
+        HTML_MOBILE_NAV_SECTIONS_OPEN,
+        "</nav><div class=\"mobile-nav-sections\">"
+    );
+    assert_eq!(HTML_MOBILE_NAV_CLOSE, "</div></aside>");
+}
+
+#[test]
+fn static_light_surfaces_meet_wcag_aa_for_every_emitted_token() {
+    let failures: Vec<String> = theme_contrast_failures(HTML_STYLES_AND_HEAD_END, ":root");
+    assert!(
+        failures.is_empty(),
+        "light theme contrast failures:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn static_dark_surfaces_meet_wcag_aa_for_every_emitted_token() {
+    let failures: Vec<String> =
+        theme_contrast_failures(HTML_STYLES_AND_HEAD_END, "[data-theme=\"dark\"]");
+    assert!(
+        failures.is_empty(),
+        "dark theme contrast failures:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn static_wcag_math_matches_independent_reference_ratios() {
+    assert!((contrast_ratio("#000000", "#FFFFFF", 1.0) - 21.0).abs() < 1e-12);
+    assert!((contrast_ratio("#777777", "#FFFFFF", 1.0) - 4.478_089_453_577_215).abs() < 1e-12);
+    assert!((contrast_ratio("#767676", "#FFFFFF", 1.0) - 4.542_224_959_605_253).abs() < 1e-12);
+    assert!(
+        (contrast_ratio("#FFFFFF80", "#000000", 1.0) - contrast_ratio("#808080", "#000000", 1.0))
+            .abs()
+            < 1e-12
+    );
+}

@@ -441,6 +441,8 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
             baseline,
             live_url,
             json_out,
+            compare,
+            viewports,
             fail_fast,
             json,
         } => {
@@ -452,14 +454,15 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
                 VerifySuiteArg::Visual => VerifySuiteFilter::Visual,
                 VerifySuiteArg::ThreeD => VerifySuiteFilter::ThreeD,
             };
-            let opts: VerifyCliOptions = VerifyCliOptions::new(
-                suite_filter,
-                baseline.clone(),
-                live_url.clone(),
-                json_out.clone(),
-                *fail_fast,
-                *json,
-            );
+            let mut opts: VerifyCliOptions = VerifyCliOptions::default();
+            opts.set_suite(suite_filter)
+                .set_baseline(baseline.clone())
+                .set_live_url(live_url.clone())
+                .set_json_out(json_out.clone())
+                .set_compare(compare.clone())
+                .set_viewports(*viewports)
+                .set_fail_fast(*fail_fast)
+                .set_json(*json);
             execute_verify_command(&opts)
         }
     }

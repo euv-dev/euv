@@ -11,9 +11,15 @@ pub const ENGINE_WORKER_SPIN_LIMIT_IDLE: u32 = 0;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE_CALLER_SPIN_LIMIT_ACTIVE: u32 = 3_072;
 
-/// Idle spin-loop iterations executed by the calling thread before parking on `wake_caller`.
+/// Idle spin-loop iterations executed by the calling thread before polling worker completion.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE_CALLER_SPIN_LIMIT_IDLE: u32 = 64;
+/// Microsecond sleep between atomic worker wake-generation and completion polls.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENGINE_POOL_POLL_INTERVAL_US: u64 = 50;
+/// Maximum microsecond park interval for an idle worker before it rechecks dispatch state.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENGINE_WORKER_PARK_TIMEOUT_US: u64 = 100_000;
 
 /// Atomic lifecycle value indicating the process-wide `EngineWorkerPool` has not been requested.
 #[cfg(not(target_arch = "wasm32"))]

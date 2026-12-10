@@ -208,16 +208,16 @@ pub(crate) fn start_updates_with_attention(
     let shared: Arc<UpdateWorkerShared> = Arc::new(UpdateWorkerShared {
         config,
         mailbox,
-        blob_cache: Mutex::new(seed_blobs),
-        fetched_hashes_log: Mutex::new(Vec::new()),
-        last_event_id: Mutex::new(if initial_seq > 0 {
+        blob_cache: RwLock::new(seed_blobs),
+        fetched_hashes_log: RwLock::new(Vec::new()),
+        last_event_id: RwLock::new(if initial_seq > 0 {
             Some(initial_seq.to_string())
         } else {
             None
         }),
-        last_prepared_manifest: Mutex::new(seed_manifest),
-        last_error: Mutex::new(None),
-        pending_snapshot: Mutex::new(None),
+        last_prepared_manifest: RwLock::new(seed_manifest),
+        last_error: RwLock::new(None),
+        pending_snapshot: RwLock::new(None),
         migrator,
         running: AtomicBool::new(true),
         reconcile_requested: AtomicBool::new(true),
@@ -875,11 +875,15 @@ pub(crate) fn prepare_release_with_shared(
         config_spec.get_delivery_mode(),
         config_spec.get_max_artifact_bytes(),
     )?;
-    let prev_manifest: Option<ReleaseManifest> = shared
-        .last_prepared_manifest
-        .lock()
-        .ok()
-        .and_then(|green_val: MutexGuard<'_, Option<ReleaseManifest>>| green_val.clone());
+    let prev_manifest: Option<ReleaseManifest> = {
+        let Some(guard) = safe_rwlock_read(&shared.last_prepared_manifest) else {
+            return Err(DynamicReleaseError::StorageError(
+                ERR_STATE_STORE_UNAVAILABLE.to_string(),
+            ));
+        };
+        let guard: RwLockReadGuard<'_, Option<ReleaseManifest>> = guard;
+        guard.clone()
+    };
     if let Some(prev) = prev_manifest.as_ref()
         && manifest.get_release_seq() <= prev.get_release_seq()
     {
@@ -888,12 +892,10 @@ pub(crate) fn prepare_release_with_shared(
             incoming: manifest.get_release_seq(),
         });
     }
-    let cached_keys: HashSet<String> = shared
-        .blob_cache
-        .lock()
+    let cached_keys: HashSet<String> = safe_rwlock_read(&shared.blob_cache)
         .map(
-            |text_value: MutexGuard<'_, HashMap<String, Arc<Vec<u8>>>>| {
-                text_value.keys().cloned().collect()
+            |guard: RwLockReadGuard<'_, HashMap<String, Arc<Vec<u8>>>>| {
+                guard.keys().cloned().collect()
             },
         )
         .unwrap_or_default();
@@ -904,9 +906,12 @@ pub(crate) fn prepare_release_with_shared(
         if let Some(cache_dir) = config_spec.cache_dir_path()
             && let Some(disk_bytes) = load_verified_blob(cache_dir, sha)
         {
-            if let Ok(mut cache) = shared.blob_cache.lock() {
-                let _: Option<Arc<Vec<u8>>> = cache.insert(sha.clone(), Arc::new(disk_bytes));
-            }
+            let Some(mut cache) = safe_rwlock_write(&shared.blob_cache) else {
+                return Err(DynamicReleaseError::StorageError(
+                    ERR_STATE_STORE_UNAVAILABLE.to_string(),
+                ));
+            };
+            let _: Option<Arc<Vec<u8>>> = cache.insert(sha.clone(), Arc::new(disk_bytes));
             continue;
         }
         let downloaded: Vec<u8> = transport.fetch_blob(sha, 0)?;
@@ -921,12 +926,18 @@ pub(crate) fn prepare_release_with_shared(
         if let Some(cache_dir) = config_spec.cache_dir_path() {
             persist_verified_blob(cache_dir, sha, &downloaded);
         }
-        if let Ok(mut cache) = shared.blob_cache.lock() {
-            let _: Option<Arc<Vec<u8>>> = cache.insert(sha.clone(), Arc::new(downloaded));
-        }
-        if let Ok(mut log) = shared.fetched_hashes_log.lock() {
-            log.push(sha.clone());
-        }
+        let Some(mut log) = safe_rwlock_write(&shared.fetched_hashes_log) else {
+            return Err(DynamicReleaseError::StorageError(
+                ERR_STATE_STORE_UNAVAILABLE.to_string(),
+            ));
+        };
+        let Some(mut cache) = safe_rwlock_write(&shared.blob_cache) else {
+            return Err(DynamicReleaseError::StorageError(
+                ERR_STATE_STORE_UNAVAILABLE.to_string(),
+            ));
+        };
+        let _: Option<Arc<Vec<u8>>> = cache.insert(sha.clone(), Arc::new(downloaded));
+        log.push(sha.clone());
         newly_fetched_hashes.push(sha.clone());
     }
     let all_hashes: BTreeSet<String> = manifest.all_blob_hashes();
@@ -937,13 +948,12 @@ pub(crate) fn prepare_release_with_shared(
         .collect();
     let mut warmed_artifacts: BTreeMap<String, WarmedArtifact> = BTreeMap::new();
     for (art_key, artifact) in manifest.get_artifacts().iter() {
-        let blob: Arc<Vec<u8>> = shared
-            .blob_cache
-            .lock()
-            .ok()
-            .and_then(|label_str: MutexGuard<'_, HashMap<String, Arc<Vec<u8>>>>| {
-                label_str.get(artifact.get_sha256()).cloned()
-            })
+        let blob: Arc<Vec<u8>> = safe_rwlock_read(&shared.blob_cache)
+            .and_then(
+                |guard: RwLockReadGuard<'_, HashMap<String, Arc<Vec<u8>>>>| {
+                    guard.get(artifact.get_sha256()).cloned()
+                },
+            )
             .ok_or_else(|| DynamicReleaseError::BlobMissing(artifact.get_sha256().clone()))?;
         let warmed: WarmedArtifact = warm_verified_artifact(
             artifact,
@@ -992,9 +1002,12 @@ pub(crate) fn prepare_release_with_shared(
             UPDATE_WORKER_THREAD_NAME.to_string()
         }
     };
-    if let Ok(mut guard) = shared.last_prepared_manifest.lock() {
-        *guard = Some(manifest.clone());
-    }
+    let Some(mut guard) = safe_rwlock_write(&shared.last_prepared_manifest) else {
+        return Err(DynamicReleaseError::StorageError(
+            ERR_STATE_STORE_UNAVAILABLE.to_string(),
+        ));
+    };
+    *guard = Some(manifest.clone());
     Ok(PreparedReleaseCandidate {
         manifest,
         manifest_sha256,
@@ -1063,13 +1076,18 @@ fn run_update_worker_loop(shared: Arc<UpdateWorkerShared>) {
 /// - `Option<DynamicReleaseError>` - New error value or `None` when healthy.
 #[cfg(not(target_arch = "wasm32"))]
 fn record_worker_error(shared: &UpdateWorkerShared, next_err: Option<DynamicReleaseError>) {
-    if let Ok(mut err_slot) = shared.last_error.lock()
-        && *err_slot != next_err
-    {
-        *err_slot = next_err;
-        shared.ui_attention_flag.store(true, Ordering::Release);
-        notify_frame_needed();
+    let Some(mut err_slot): Option<RwLockWriteGuard<'_, Option<DynamicReleaseError>>> =
+        safe_rwlock_write(&shared.last_error)
+    else {
+        return;
+    };
+    if *err_slot == next_err {
+        return;
     }
+    *err_slot = next_err;
+    drop(err_slot);
+    shared.ui_attention_flag.store(true, Ordering::Release);
+    notify_frame_needed();
 }
 
 /// Reconciles the current channel manifest on startup, reconnect, or after an SSE gap.
@@ -1089,15 +1107,16 @@ fn reconcile_manifest_once(shared: &UpdateWorkerShared, transport: &HttpReleaseT
         Ok(manifest) => {
             let seq: u64 = manifest.get_release_seq();
             let snapshot: Option<NestedStateSnapshot> =
-                shared.pending_snapshot.lock().ok().and_then(
-                    |mut green_val: MutexGuard<'_, Option<NestedStateSnapshot>>| green_val.take(),
-                );
+                match safe_rwlock_write(&shared.pending_snapshot) {
+                    Some(mut slot) => slot.take(),
+                    None => None,
+                };
             match prepare_release_with_shared(shared, transport, manifest, snapshot) {
                 Ok(candidate) => {
-                    if let Ok(mut cur) = shared.last_event_id.lock() {
+                    if let Some(mut cur) = safe_rwlock_write(&shared.last_event_id) {
                         *cur = Some(seq.to_string());
                     }
-                    if let Ok(mut err_slot) = shared.last_error.lock() {
+                    if let Some(mut err_slot) = safe_rwlock_write(&shared.last_error) {
                         *err_slot = None;
                     }
                     shared.mailbox.push_candidate(candidate);
@@ -1171,11 +1190,10 @@ fn stream_sse_session(
     } else {
         path
     };
-    let last_id: Option<String> = shared
-        .last_event_id
-        .lock()
-        .ok()
-        .and_then(|text_value: MutexGuard<'_, Option<String>>| text_value.clone());
+    let last_id: Option<String> = match safe_rwlock_read(&shared.last_event_id) {
+        Some(guard) => guard.clone(),
+        None => None,
+    };
     let mut req: String = format!(
         "GET {request_target} HTTP/1.1\r\nHost: {authority}\r\nAccept: text/event-stream\r\nCache-Control: no-cache\r\n"
     );
@@ -1261,7 +1279,7 @@ fn stream_sse_session(
                             let cursor_str: String = cur_id
                                 .clone()
                                 .unwrap_or_else(|| evt.get_to_release().to_string());
-                            if let Ok(mut cur) = shared.last_event_id.lock() {
+                            if let Some(mut cur) = safe_rwlock_write(&shared.last_event_id) {
                                 *cur = Some(cursor_str);
                             }
                             reconcile_manifest_once(shared, transport);

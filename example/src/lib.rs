@@ -24,8 +24,6 @@ use euv_automation::{
     UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyFinding, UiAnomalyReport, UiAnomalySeverity,
 };
 use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};
-#[cfg(all(test, not(target_arch = "wasm32")))]
-use std::thread::yield_now;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, VecDeque},
@@ -33,7 +31,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
-        Arc, Mutex, MutexGuard, OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -51,11 +49,20 @@ use std::{
     thread::{Builder, JoinHandle, spawn},
     time::Instant,
 };
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use std::{
+    sync::mpsc::{self, Receiver, Sender},
+    thread::{self, yield_now},
+    time::Duration,
+};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use tokio::runtime;
 use {
     euv::{PointerEvent, *},
     euv_automation::DevAutomationBridge,
     euv_ui::*,
     lombok_macros::{Data, Getter},
+    tokio::sync::{RwLock, RwLockWriteGuard},
 };
 #[cfg(target_arch = "wasm32")]
 use {

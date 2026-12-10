@@ -2,7 +2,7 @@ use super::*;
 
 /// Process-wide lock serializing atomic read-modify-write updates to the JSON preferences file.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) static PREFS_FILE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+pub(crate) static PREFS_FILE_LOCK: RwLock<()> = RwLock::const_new(());
 
 /// Monotonic suffix counter generating unique sibling temporary filenames for atomic preference writes.
 #[cfg(not(target_arch = "wasm32"))]

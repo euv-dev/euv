@@ -23,15 +23,15 @@ pub(crate) fn mount_data_vlist_card(state: &ShowcaseState, tokens: ThemeTokens) 
         let live_g: ThemeGeometry = live.get_geometry();
         let row_label: String = format!("{DATA_ROW_PREFIX}{idx}");
         let row_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(DATA_VLIST_ROW_H))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(DATA_VLIST_ROW_H))
             Space::Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
-            Flex::AlignItems(Center)
+            Flex::AlignItems(AlignItems::Center)
             Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
         };
         let text_fifth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(13.0)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(13.0))
             Text::Color(live_p.get_foreground())
         };
         view! {
@@ -61,12 +61,12 @@ pub(crate) fn mount_data_vlist_card(state: &ShowcaseState, tokens: ThemeTokens) 
         format!("scroll_y={safe_y:.0}px | top_row=#{top_row} / {DATA_VLIST_ROWS}")
     };
     let column_quaternary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let text_quaternary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     view! {
@@ -151,12 +151,12 @@ pub(crate) fn mount_data_datatable_card(state: &ShowcaseState, tokens: ThemeToke
         format!("Sort: {dir} | Selected: {sel}")
     };
     let column_tertiary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let text_tertiary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     view! {
@@ -271,12 +271,12 @@ pub(crate) fn mount_data_tree_progress_card(state: &ShowcaseState, tokens: Theme
             let caption: String = (*label_text).to_string();
             let pct: f32 = *val;
             let column_secondary_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Space::Gap(SPACE_XS)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_XS))
             };
             let text_secondary_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Text::Size(12.0)
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(12.0))
                 Text::Color(palette.get_muted_foreground())
             };
             view! {
@@ -295,12 +295,12 @@ pub(crate) fn mount_data_tree_progress_card(state: &ShowcaseState, tokens: Theme
         })
         .collect();
     let column_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let text_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     view! {
@@ -449,43 +449,43 @@ pub(crate) fn mount_data_file_explorer_card(tokens: ThemeTokens) -> NodeId {
         )
     };
     let wrap_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Size::MinWidth(Length::Number(0.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let footer_bar_style = move || -> Style {
         let live_tok: ThemeTokens = use_live_tokens(tokens);
         let live_pal: ThemePalette = live_tok.get_palette();
         let live_geom: ThemeGeometry = live_tok.get_geometry();
         style! {
-            Size::Width(Length::Percent(100.0))
-            Size::MinWidth(Length::Number(0.0))
-            Flex::Direction(Row)
-            Flex::Wrap(Wrap)
-            Flex::AlignItems(Center)
-            Flex::JustifyContent(SpaceBetween)
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
             Paint::Background(live_pal.get_muted())
             Paint::Border(Border::new(live_geom.get_border_width(), live_pal.get_border()))
-            Paint::Radius(live_geom.get_radius_sm())
+            Paint::Radius(Length::Number(live_geom.get_radius_sm()))
         }
     };
     let status_text_style = move || -> Style {
         let live_pal: ThemePalette = use_live_tokens(tokens).get_palette();
         style! {
-            Text::Size(12.0)
-            Text::Weight(Medium)
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::Medium)
             Text::Color(live_pal.get_foreground())
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
         }
     };
     let legend_row_style: Style = style! {
-        Flex::Direction(Row)
-        Flex::Wrap(Wrap)
-        Flex::AlignItems(Center)
-        Space::Gap(SPACE_XS)
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     view! {
         EuvCard {

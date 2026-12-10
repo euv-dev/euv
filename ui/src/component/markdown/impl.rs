@@ -937,106 +937,106 @@ impl EuvCodeBlock {
         let mut modal_div_node: NodeId = NodeId::default();
         let mut body_scroll_node: NodeId = NodeId::default();
         let column_sixth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
-            Flex::Grow(1.0)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::Grow(FlexFactor::One)
             Space::Padding(Edges::all(0.0))
             Space::Margin(Edges::all(0.0))
             Paint::Background(live_eva.get_background())
             Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))
-            Paint::Radius(0.0)
-            Layout::Overflow(Hidden)
-            Text::SelectMode(None)
-            Interact::StopEvent(true)
+            Paint::Radius(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
+            Text::SelectMode(TextSelectMode::None)
+            Interact::StopEvent(Toggle::On)
         };
         let row_eighth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::Shrink(0.0)
+            Width::Size(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::None)
             Space::Padding(init_fs.get_header_padding())
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(header_surface.get_bg())
-            Layout::Overflow(Hidden)
-            Text::SelectMode(None)
+            Layout::Overflow(Overflow::Hidden)
+            Text::SelectMode(TextSelectMode::None)
         };
         let row_ninth_style: Style = style! {
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
-            Layout::Overflow(Hidden)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+            Layout::Overflow(Overflow::Hidden)
         };
         let row_tenth_style: Style = style! {
-            Flex::Shrink(0.0)
-            Space::Gap(SPACE_XS)
-            Flex::AlignItems(Center)
+            Flex::Shrink(FlexFactor::None)
+            Space::Gap(Length::Number(SPACE_XS))
+            Flex::AlignItems(AlignItems::Center)
         };
         let view_quaternary_style: Style = style! {
-            Size::Width(Length::Number(9.0))
-            Size::Height(Length::Number(9.0))
-            Paint::Radius(RADIUS_PILL)
+            Width::Size(Length::Number(9.0))
+            Height::Size(Length::Number(9.0))
+            Paint::Radius(Length::Number(RADIUS_PILL))
             Paint::Background(Color::hex(CODE_DOT_RED))
         };
         let view_fifth_style: Style = style! {
-            Size::Width(Length::Number(9.0))
-            Size::Height(Length::Number(9.0))
-            Paint::Radius(RADIUS_PILL)
+            Width::Size(Length::Number(9.0))
+            Height::Size(Length::Number(9.0))
+            Paint::Radius(Length::Number(RADIUS_PILL))
             Paint::Background(Color::hex(CODE_DOT_YELLOW))
         };
         let view_sixth_style: Style = style! {
-            Size::Width(Length::Number(9.0))
-            Size::Height(Length::Number(9.0))
-            Paint::Radius(RADIUS_PILL)
+            Width::Size(Length::Number(9.0))
+            Height::Size(Length::Number(9.0))
+            Paint::Radius(Length::Number(RADIUS_PILL))
             Paint::Background(Color::hex(CODE_DOT_GREEN))
         };
         let text_fifth_style: Style = style! {
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Layout::Overflow(Hidden)
-            Text::Overflow(Ellipsis)
-            Text::Size(13.0)
-            Text::Weight(SemiBold)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
+            Text::Size(Length::Number(13.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(header_surface.get_fg())
         };
         let row_eleventh_style: Style = style! {
-            Flex::Shrink(0.0)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_XS)
+            Flex::Shrink(FlexFactor::None)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let row_twelfth_style: Style = toolbar_action_badge_style(live_tok);
         let text_sixth_style: Style = style! {
-            Text::Size(10.5)
-            Text::Weight(Bold)
+            Text::Size(Length::Number(10.5))
+            Text::Weight(FontWeight::Bold)
             Text::Color(action_surface.get_fg())
-            Text::Overflow(Clip)
+            Text::Overflow(TextOverflow::Clip)
         };
         let text_seventh_style: Style = style! {
-            Text::Size(10.5)
-            Text::Family(Monospace)
+            Text::Size(Length::Number(10.5))
+            Text::Family(FontFamily::Monospace)
             Text::Color(action_surface.get_fg())
-            Text::Overflow(Clip)
+            Text::Overflow(TextOverflow::Clip)
         };
         let view_seventh_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(1.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(1.0))
             Paint::Background(live_palette.get_border())
         };
         let scroll_secondary_style: Style = style! {
             modal_scroll_st
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinHeight(Length::Number(0.0))
-            Size::Width(Length::Percent(100.0))
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Height::Min(Length::Number(0.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::new(
                 0.0,
                 init_fs.get_body_padding().get_right(),
                 SPACE_MD + init_fs.get_body_padding().get_bottom(),
                 init_fs.get_body_padding().get_left()
             ))
-            Interact::StopScroll(true)
+            Interact::StopScroll(Toggle::On)
         };
         let card: NodeId = view! {
             column {
@@ -1334,7 +1334,7 @@ impl EuvCodeBlock {
         let card_border: Border = Border::new(border_w, palette.get_border());
         let expanded_w: f32 = (natural_w + border_w * 2.0).max(240.0);
         let mut root_st: Style = style! {
-            Text::SelectMode(None)
+            Text::SelectMode(TextSelectMode::None)
         };
         if expand_width_unbounded {
             root_st
@@ -1367,7 +1367,7 @@ impl EuvCodeBlock {
             .set_radius(radius_md);
         let root: NodeId = tree.create_view(root_st);
         let mut header_st: Style = style! {
-            Text::SelectMode(None)
+            Text::SelectMode(TextSelectMode::None)
         };
         header_st
             .get_mut_layout()
@@ -2885,13 +2885,13 @@ impl EuvMarkdownMath {
             formatted_lines
         };
         let mut line_base_st: Style = style! {
-            Text::Size(16.0)
-            Text::Family(Monospace)
-            Text::Weight(Medium)
+            Text::Size(Length::Number(16.0))
+            Text::Family(FontFamily::Monospace)
+            Text::Weight(FontWeight::Medium)
             Text::Color(palette.get_foreground())
-            Text::Align(Center)
-            Text::Overflow(Clip)
-            Flex::Shrink(0.0)
+            Text::Align(TextAlign::Center)
+            Text::Overflow(TextOverflow::Clip)
+            Flex::Shrink(FlexFactor::None)
         };
         if let Some(mode) = math_select {
             line_base_st = line_base_st.text_select(mode);
@@ -2908,43 +2908,43 @@ impl EuvMarkdownMath {
             })
             .collect();
         let column_fifth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::symmetric(SPACE_MD, SPACE_MD))
-            Space::Gap(SPACE_XS)
+            Space::Gap(Length::Number(SPACE_XS))
             Paint::Background(eva.get_header_bg())
             Paint::Border(Border::new(1.0, eva.get_border()))
-            Paint::Radius(geometry.get_radius_md())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
+            Layout::Overflow(Overflow::Hidden)
         };
         let math_scroll_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Flex::AlignItems(Start)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Start)
             Space::Padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
         };
         let math_inner_style: Style = style! {
-            Size::MinWidth(Length::Percent(100.0))
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_XS)
-            Flex::Shrink(0.0)
+            Width::Min(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+            Flex::Shrink(FlexFactor::None)
         };
         let row_sixth_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::JustifyContent(End)
-            Text::SelectMode(None)
+            Width::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::End)
+            Text::SelectMode(TextSelectMode::None)
         };
         let row_seventh_style: Style = style! {
-            Flex::Shrink(0.0)
+            Flex::Shrink(FlexFactor::None)
             Space::Padding(Edges::symmetric(2.0, 6.0))
-            Paint::Radius(geometry.get_radius_sm())
+            Paint::Radius(Length::Number(geometry.get_radius_sm()))
             Paint::Background(eva.get_background())
             Paint::Border(Border::new(1.0, eva.get_border()))
         };
         let text_quaternary_style: Style = style! {
-            Text::Size(9.5)
-            Text::Weight(Bold)
+            Text::Size(Length::Number(9.5))
+            Text::Weight(FontWeight::Bold)
             Text::Color(eva.get_keyword())
-            Text::Overflow(Clip)
+            Text::Overflow(TextOverflow::Clip)
         };
         view! {
             column {
@@ -4919,7 +4919,7 @@ impl EuvMarkdownList {
             .set_min_width(Length::Number(0.0))
             .set_overflow(Overflow::Hidden);
         let mut chk_box_st: Style = style! {
-            Text::SelectMode(None)
+            Text::SelectMode(TextSelectMode::None)
         };
         chk_box_st
             .get_mut_layout()
@@ -4945,7 +4945,7 @@ impl EuvMarkdownList {
             .set_align(TextAlign::Center)
             .set_overflow(TextOverflow::Clip);
         let mut marker_st: Style = style! {
-            Text::SelectMode(None)
+            Text::SelectMode(TextSelectMode::None)
         };
         marker_st.get_mut_layout().set_flex_shrink(0.0);
         marker_st
@@ -5485,54 +5485,54 @@ impl EuvMarkdownTable {
         let mut top_bar_node: NodeId = NodeId::default();
         let mut body_scroll_node: NodeId = NodeId::default();
         let column_quaternary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Margin(Edges::all(0.0))
             Space::Padding(Edges::all(0.0))
             Paint::Background(live_p.get_card())
-            Paint::Radius(0.0)
-            Layout::Overflow(Hidden)
-            Interact::StopScroll(true)
-            Interact::StopEvent(true)
+            Paint::Radius(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
+            Interact::StopScroll(Toggle::On)
+            Interact::StopEvent(Toggle::On)
         };
         let row_quaternary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(init_fs.get_header_padding())
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(header_surface.get_bg())
-            Layout::Overflow(Hidden)
-            Text::SelectMode(None)
+            Layout::Overflow(Overflow::Hidden)
+            Text::SelectMode(TextSelectMode::None)
         };
         let text_tertiary_style: Style = style! {
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Text::Size(13.0)
-            Text::Weight(SemiBold)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(13.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(header_surface.get_fg())
-            Text::Overflow(Ellipsis)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         let view_tertiary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(1.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(1.0))
             Paint::Background(live_p.get_border())
         };
         let scroll_style: Style = style! {
-            Flex::Direction(Column)
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinHeight(Length::Number(0.0))
-            Size::Width(Length::Percent(100.0))
-            Flex::AlignItems(Start)
+            Flex::Direction(FlexDirection::Column)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Height::Min(Length::Number(0.0))
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Start)
             Space::Padding(Edges::new(
                 SPACE_MD,
                 SPACE_MD + init_body.get_right(),
                 SPACE_MD + init_body.get_bottom(),
                 SPACE_MD + init_body.get_left()
             ))
-            Interact::StopScroll(true)
+            Interact::StopScroll(Toggle::On)
         };
         let card: NodeId = view! {
             column {
@@ -5645,7 +5645,7 @@ impl EuvMarkdownTable {
             .set_radius(radius_md);
         let root: NodeId = tree.create_view(root_st);
         let mut toolbar_st: Style = style! {
-            Text::SelectMode(None)
+            Text::SelectMode(TextSelectMode::None)
         };
         toolbar_st
             .get_mut_layout()
@@ -6044,9 +6044,9 @@ impl EuvMarkdownDefList {
         } = self;
         let def_select: Option<TextSelectMode> = *text_select;
         let mut term_base_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(14.0)
-            Text::Weight(Bold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(14.0))
+            Text::Weight(FontWeight::Bold)
             Text::Color(palette.get_foreground())
         };
         if let Some(mode) = def_select {
@@ -6096,24 +6096,24 @@ impl EuvMarkdownDefList {
                     })
                     .collect();
                 let column_secondary_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Space::Gap(SPACE_XS)
+                    Width::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(SPACE_XS))
                 };
                 let row_tertiary_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
+                    Width::Size(Length::Percent(100.0))
                     Space::Padding(Edges::new(0.0, 0.0, 0.0, SPACE_SM))
-                    Space::Gap(SPACE_SM)
+                    Space::Gap(Length::Number(SPACE_SM))
                 };
                 let view_secondary_style: Style = style! {
-                    Size::Width(Length::Number(2.0))
-                    Flex::Shrink(0.0)
+                    Width::Size(Length::Number(2.0))
+                    Flex::Shrink(FlexFactor::None)
                     Paint::Background(eva.get_border())
                 };
                 let column_tertiary_style: Style = style! {
-                    Flex::Grow(1.0)
-                    Flex::Shrink(1.0)
-                    Size::MinWidth(Length::Number(0.0))
-                    Space::Gap(SPACE_XS)
+                    Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Space::Gap(Length::Number(SPACE_XS))
                 };
                 view! {
                     column {
@@ -6134,9 +6134,9 @@ impl EuvMarkdownDefList {
             })
             .collect();
         let mut root_st: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         if let Some(mode) = def_select {
             root_st = root_st.text_select(mode);
@@ -6254,32 +6254,32 @@ impl EuvMarkdownFootnotes {
                     para.mount()
                 };
                 let row_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Flex::AlignItems(Start)
-                    Space::Gap(SPACE_SM)
+                    Width::Size(Length::Percent(100.0))
+                    Flex::AlignItems(AlignItems::Start)
+                    Space::Gap(Length::Number(SPACE_SM))
                 };
                 let row_secondary_style: Style = style! {
-                    Flex::JustifyContent(Center)
-                    Flex::AlignItems(Center)
+                    Flex::JustifyContent(JustifyContent::Center)
+                    Flex::AlignItems(AlignItems::Center)
                     Space::Padding(Edges::symmetric(2.0, SPACE_XS))
-                    Paint::Radius(geometry.get_radius_sm())
-                    Layout::Overflow(Hidden)
+                    Paint::Radius(Length::Number(geometry.get_radius_sm()))
+                    Layout::Overflow(Overflow::Hidden)
                     Paint::Background(fn_badge_bg)
-                    Flex::Shrink(0.0)
+                    Flex::Shrink(FlexFactor::None)
                 };
                 let text_secondary_style: Style = style! {
-                    Text::Size(11.0)
-                    Text::Family(Monospace)
-                    Text::Weight(Bold)
-                    Text::Align(Center)
-                    Text::Overflow(Clip)
+                    Text::Size(Length::Number(11.0))
+                    Text::Family(FontFamily::Monospace)
+                    Text::Weight(FontWeight::Bold)
+                    Text::Align(TextAlign::Center)
+                    Text::Overflow(TextOverflow::Clip)
                     Text::Color(fn_badge_fg)
                 };
                 let column_style: Style = style! {
-                    Flex::Grow(1.0)
-                    Flex::Shrink(1.0)
-                    Size::MinWidth(Length::Number(0.0))
-                    Layout::Overflow(Hidden)
+                    Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Layout::Overflow(Overflow::Hidden)
                 };
                 view! {
                     row {
@@ -6300,22 +6300,22 @@ impl EuvMarkdownFootnotes {
             })
             .collect();
         let mut root_st: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
         };
         if let Some(mode) = fn_select {
             root_st = root_st.text_select(mode);
         }
         let view_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(1.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(1.0))
             Paint::Background(palette.get_border())
         };
         let text_style: Style = style! {
-            Text::Size(12.0)
-            Text::Weight(Bold)
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::Bold)
             Text::Color(palette.get_muted_foreground())
         };
         view! {
@@ -7277,7 +7277,7 @@ impl EuvMarkdown {
                     let opt: EuvChartOption = parse_markdown_echart_option(&chart_src);
                     EuvEChart::new(opt, tokens)
                         .style(style! {
-                            Size::Height(Length::Number(MD_ECHART_HEIGHT))
+                            Height::Size(Length::Number(MD_ECHART_HEIGHT))
                         })
                         .mount()
                 }

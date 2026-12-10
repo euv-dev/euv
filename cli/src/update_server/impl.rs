@@ -670,7 +670,7 @@ impl UpdateStore {
                 )
             };
         let art_sha: String = sha256_hex(artifact_bytes);
-        let short_ver: String = format!("r{}", &art_sha[..8]);
+        let short_ver: String = format!("r{}", safe_utf8_prefix(&art_sha, 8));
         let module_id: String = slot
             .filter(|s: &&str| !s.trim().is_empty())
             .unwrap_or(PUSH_ARTIFACT_MODULE_ID)
@@ -1793,7 +1793,7 @@ impl UpdateServerState {
             sse_hub,
             sse_config,
             proxy_base: String::new(),
-            dispatched_seqs: Arc::new(Mutex::new(HashMap::new())),
+            dispatched_seqs: Arc::new(RwLock::new(HashMap::new())),
             running: Arc::new(AtomicBool::new(true)),
         }
     }
@@ -1895,13 +1895,13 @@ impl UpdateServerState {
         };
         for ptr in pointers.into_iter() {
             let key: (String, String) = (ptr.get_project().clone(), ptr.get_channel().clone());
-            let last_sent: u64 = dispatched_seqs
-                .lock()
-                .ok()
-                .and_then(|seq_map: MutexGuard<'_, HashMap<(String, String), u64>>| {
-                    seq_map.get(&key).copied()
-                })
-                .unwrap_or(0);
+            let Some(seq_guard): Option<RwLockReadGuard<'_, HashMap<(String, String), u64>>> =
+                safe_rwlock_read(dispatched_seqs)
+            else {
+                continue;
+            };
+            let last_sent: u64 = seq_guard.get(&key).copied().unwrap_or(0);
+            drop(seq_guard);
             if ptr.get_active_release_seq() <= last_sent {
                 continue;
             }
@@ -1921,9 +1921,12 @@ impl UpdateServerState {
                     }
                 }
             }
-            if max_dispatched > last_sent
-                && let Ok(mut guard) = dispatched_seqs.lock()
-            {
+            if max_dispatched > last_sent {
+                let Some(mut guard): Option<RwLockWriteGuard<'_, HashMap<(String, String), u64>>> =
+                    safe_rwlock_write(dispatched_seqs)
+                else {
+                    continue;
+                };
                 let _: Option<u64> = guard.insert(key, max_dispatched);
             }
         }

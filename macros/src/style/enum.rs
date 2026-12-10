@@ -4,6 +4,6 @@ use super::*;
 pub(crate) enum StyleBlockInput {
     /// Named style constructor functions (`style! { pub fn card_box(tokens: ThemeTokens) { ... } }`).
     Defs(Vec<StyleDef>),
-    /// Inline anonymous `Style` expression (`style! { Flex::AlignItems(Center)\n Layout::Overflow(Hidden) }`).
+    /// Inline anonymous `Style` expression (`style! { Flex::AlignItems(AlignItems::Center)\n Layout::Overflow(Overflow::Hidden) }`).
     Inline(Vec<Expr>),
 }

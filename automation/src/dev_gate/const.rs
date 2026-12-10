@@ -120,11 +120,14 @@ pub(crate) const HTTP_PATH_RUNTIME_TELEMETRY: &str = "/euv/runtime-telemetry";
     not(target_arch = "wasm32")
 ))]
 pub(crate) const HTTP_PATH_PANIC_FORENSICS: &str = "/euv/panic-forensics";
-#[cfg(all(
-    any(debug_assertions, feature = "devtools"),
-    not(target_arch = "wasm32")
-))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const HTTP_QUERY_SUITE_PREFIX: &str = "suite=";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_QUERY_VIEWPORTS_PREFIX: &str = "viewports=";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_QUERY_FAIL_FAST_PREFIX: &str = "fail_fast=";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HTTP_QUERY_TRUE: &str = "true";
 #[cfg(all(
     any(debug_assertions, feature = "devtools"),
     not(target_arch = "wasm32")
@@ -234,12 +237,99 @@ pub(crate) const LOOPBACK_LOCALHOST: &str = "localhost";
     any(debug_assertions, feature = "devtools"),
     not(target_arch = "wasm32")
 ))]
+pub(crate) const LOOPBACK_IPV4: &str = "127.0.0.1";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const LOOPBACK_IPV6: &str = "::1";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
 pub(crate) const LOOPBACK_IPV6_BRACKET: &str = "[::1]";
 #[cfg(all(
     any(debug_assertions, feature = "devtools"),
     not(target_arch = "wasm32")
 ))]
-pub(crate) const HTTP_OPTIONS_RESPONSE: &str = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Euv-Session-Token\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+pub(crate) const HTTP_HEADER_HOST: &str = "host";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_HEADER_ORIGIN: &str = "origin";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_ORIGIN_SCHEME_HTTP: &str = "http";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_ORIGIN_SCHEME_HTTPS: &str = "https";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_ORIGIN_SCHEME_SEPARATOR: &str = "://";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_RESPONSE_PREFIX: &str = "HTTP/1.1 ";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_LINE_END: &str = "\r\n";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_JSON_CONTENT_TYPE: &str = "Content-Type: application/json\r\n";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_CONTENT_LENGTH_PREFIX: &str = "Content-Length: ";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_CONTENT_LENGTH_ZERO: &str = "Content-Length: 0\r\n";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_CONNECTION_CLOSE: &str = "Connection: close\r\n";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_CORS_ALLOW_ORIGIN_PREFIX: &str = "Access-Control-Allow-Origin: ";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_CORS_VARY_ORIGIN: &str = "Vary: Origin\r\n";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_CORS_ALLOW_METHODS: &str =
+    "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_CORS_ALLOW_HEADERS: &str =
+    "Access-Control-Allow-Headers: Content-Type, Authorization, X-Euv-Session-Token\r\n";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_STATUS_NO_CONTENT: &str = "204 No Content";
 #[cfg(all(
     any(debug_assertions, feature = "devtools"),
     not(target_arch = "wasm32")
@@ -291,6 +381,30 @@ pub(crate) const ERR_ACTION_FORBIDDEN: &str = "Action request denied: read-only 
 ))]
 pub(crate) const ERR_SESSION_UNAUTHORIZED: &str =
     "Action request requires an active ReadAndAct session token";
+/// Structured error code emitted with HTTP `403 Forbidden` when a request Origin is outside the loopback allowlist.
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const DEV_BRIDGE_ERR_ORIGIN_FORBIDDEN: &str = "ORIGIN_FORBIDDEN";
+/// Structured error code emitted with HTTP `403 Forbidden` when a request Host is not a loopback authority.
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const DEV_BRIDGE_ERR_HOST_FORBIDDEN: &str = "HOST_FORBIDDEN";
+/// Error message emitted when a browser Origin is outside the loopback allowlist.
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const ERR_ORIGIN_FORBIDDEN: &str = "Request origin is not allowed";
+/// Error message emitted when a Host header is missing or outside the loopback allowlist.
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const ERR_HOST_FORBIDDEN: &str = "Request host is not allowed";
 #[cfg(all(
     any(debug_assertions, feature = "devtools"),
     not(target_arch = "wasm32")

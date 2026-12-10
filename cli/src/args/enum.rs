@@ -1120,7 +1120,7 @@ pub enum Commands {
         #[arg(value_enum)]
         shell: ShellKindArg,
     },
-    /// Queries a live `DevAutomationBridge` for AI Schema / 9-rule layout anomalies or audits a local `dist/` artifact directory.
+    /// Queries a live `DevAutomationBridge` for AI Schema / layout anomalies or audits a local `dist/` artifact directory.
     Inspect {
         /// Live `DevAutomationBridge` base HTTP URL.
         #[arg(long, default_value = DEFAULT_INSPECT_URL)]
@@ -1128,7 +1128,7 @@ pub enum Commands {
         /// Local build output directory to audit (`euv-release.json`, SHA-256 integrity, zero-JS check, sizes).
         #[arg(long)]
         dist: Option<PathBuf>,
-        /// Focus output on 9-rule layout anomalies returned by the live automation bridge.
+        /// Focus output on layout anomalies returned by the live automation bridge.
         #[arg(long, default_value_t = false)]
         anomalies: bool,
         /// Emit machine-readable JSON output.
@@ -1155,6 +1155,12 @@ pub enum Commands {
         /// Optional output file path where pretty `VerifyProtocolReportV1` JSON will be written.
         #[arg(long)]
         json_out: Option<PathBuf>,
+        /// Optional previous-round `VerifyProtocolReportV1` JSON file for hard observable metric comparison.
+        #[arg(long)]
+        compare: Option<PathBuf>,
+        /// Sweep all 7 canonical responsive viewports under strict zero-warning auditing.
+        #[arg(long, default_value_t = false)]
+        viewports: bool,
         /// Stop executing remaining suites immediately on the first suite failure.
         #[arg(long, default_value_t = false)]
         fail_fast: bool,

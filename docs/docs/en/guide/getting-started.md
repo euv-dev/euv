@@ -32,11 +32,11 @@ pub fn run() -> Result<(), PlatformError> {
     let _: NodeId = app.mount(move || {
         let p: ThemePalette = tokens.get_palette();
         let container_style: Style = style! {
-            Flex::Direction(Column)
-            Layout::Overflow(Hidden)
-            Size::Width(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Layout::Overflow(Overflow::Hidden)
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_LG))
-            Space::Gap(SPACE_MD)
+            Space::Gap(Length::Number(SPACE_MD))
             Paint::Background(p.get_background())
         };
         let count_text = move || -> String { format!("Count: {}", count.get()) };
@@ -44,9 +44,9 @@ pub fn run() -> Result<(), PlatformError> {
             let _: bool = count.set(count.get_untracked() + 1);
         };
         let text_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(18.0)
-            Text::Weight(SemiBold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(18.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(p.get_foreground())
         };
         view! {
@@ -71,5 +71,5 @@ pub fn run() -> Result<(), PlatformError> {
 
 ## IDE Go-to-Definition & Formatting
 
-- **`Cmd+Click` / `F12` in `view!` & `style!`**: Built-in element tags (`column`, `row`, `text`, `input`, `canvas`, etc.) and properties jump directly to their re-exported schema docs (`euv::ColumnElement`, `euv::TextElement`), while keyless `style!` rules resolve directly to the 7 typed `StyleApply` domain enums (`Flex`, `Layout`, `Size` -> `StyleSize`, `Space`, `Paint`, `Text`, `Interact`). Custom component names (`EuvButton`, `EuvCard`, etc.) jump directly to the component struct definition.
+- **`Cmd+Click` / `F12` in `view!` & `style!`**: Built-in element tags (`column`, `row`, `text`, `input`, `canvas`, etc.) and properties jump directly to their re-exported schema docs (`euv::ColumnElement`, `euv::TextElement`), while keyless `style!` rules resolve directly to the 7 typed `StyleApply` domain enums (`Flex`, `Layout`, `Size` -> `Width` / `Height` / `Aspect`, `Space`, `Paint`, `Text`, `Interact`). Custom component names (`EuvButton`, `EuvCard`, etc.) jump directly to the component struct definition.
 - **Formatting**: Run `cargo run -p euv-cli -- fmt` followed by `cargo fmt --all` to normalize both Rust code and all `view!` / `style!` / `var!` / `watch!` / `computed!` / `on!` / `emit!` / `state!` macro blocks idempotently.

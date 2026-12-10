@@ -252,6 +252,11 @@ impl LayoutEngine {
         let stats: LayoutStats =
             solver.compute_synced(tree, layout_soa.as_mut(), split_cache, safe_viewport);
         self.finish_layout_pass(tree, root_id, stats);
+        self.layout_soa_mut()
+            .set_synced_revision(tree.get_revision())
+            .set_synced_topology_revision(tree.get_topology_revision())
+            .set_synced_serial_epoch(tree.get_serial_layout_epoch())
+            .set_synced_paint_only_revision(tree.get_paint_only_revision());
         stats
     }
 

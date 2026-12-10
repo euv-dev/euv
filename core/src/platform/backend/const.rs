@@ -1964,6 +1964,9 @@ pub(crate) const PREFS_FILE_NAME: &str = "prefs.json";
 /// Error message when persistent storage cannot resolve a writable preferences path.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_PREFS_PATH_UNAVAILABLE: &str = "persistent preferences path unavailable";
+/// Error message when persistent preferences cannot acquire their process-wide lock.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_PREFS_LOCK_CONTENDED: &str = "persistent preferences lock contended";
 
 /// macOS Library directory component for application support paths.
 #[cfg(not(target_arch = "wasm32"))]
@@ -2051,3 +2054,12 @@ pub(crate) const GTK_THEME_DASH_LIGHT: &str = "-light";
 
 /// GTK `settings.ini` key controlling dark theme preference.
 pub(crate) const GTK_PREFER_DARK_KEY: &str = "gtk-application-prefer-dark-theme";
+
+/// Error detail reported when a platform GPU or swapchain lock remains contended on a single-threaded runtime.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows",
+    target_os = "linux"
+))]
+pub(crate) const ERR_SURFACE_LOCK_CONTENDED: &str = "platform surface lock contended";

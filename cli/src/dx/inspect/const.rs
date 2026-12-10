@@ -1,3 +1,6 @@
+use super::*;
+
+pub(crate) const INSPECT_ANOMALY_RULE_COUNT: usize = UI_ANOMALY_RULE_COUNT;
 pub(crate) const PATH_AI_HEALTH: &str = "/ai/health";
 pub(crate) const PATH_AI_SNAPSHOT_V2: &str = "/ai/snapshot/v2";
 pub(crate) const PATH_AI_SNAPSHOT: &str = "/ai/snapshot";

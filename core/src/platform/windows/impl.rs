@@ -162,7 +162,7 @@ impl WindowsPlatform {
         let (hwnd, dxgi_cfg, existing_sc): (
             usize,
             Win32DxgiSwapChainConfig,
-            Option<Arc<Mutex<Win32D3d11SwapChain>>>,
+            Option<Arc<RwLock<Win32D3d11SwapChain>>>,
         ) = {
             let rec: &WindowsWindowRecord = self
                 .get_windows()
@@ -171,7 +171,7 @@ impl WindowsPlatform {
             let WindowsWindowRecord { d3d11, .. } = rec;
             (rec.get_hwnd(), rec.get_dxgi_config(), d3d11.clone())
         };
-        let swapchain_arc: Arc<Mutex<Win32D3d11SwapChain>> = match existing_sc {
+        let swapchain_arc: Arc<RwLock<Win32D3d11SwapChain>> = match existing_sc {
             Some(sc) => sc,
             None => {
                 let created: Win32D3d11SwapChain = win32_d3d11_create_swapchain(
@@ -181,7 +181,7 @@ impl WindowsPlatform {
                     dxgi_cfg,
                 )
                 .ok_or_else(|| PlatformError::SurfaceError(ERR_WIN32_D3D11_PRESENT.to_string()))?;
-                let wrapped: Arc<Mutex<Win32D3d11SwapChain>> = Arc::new(Mutex::new(created));
+                let wrapped: Arc<RwLock<Win32D3d11SwapChain>> = Arc::new(RwLock::new(created));
                 if let Some(rec) = self.get_mut_windows().get_mut(&id) {
                     let WindowsWindowRecord { d3d11, .. } = rec;
                     *d3d11 = Some(wrapped.clone());
@@ -190,9 +190,10 @@ impl WindowsPlatform {
             }
         };
         let (sync_qpc_time, present_count): (u64, u32) = {
-            let mut guard: MutexGuard<'_, Win32D3d11SwapChain> = swapchain_arc
-                .lock()
-                .map_err(|_| PlatformError::SurfaceError(ERR_WIN32_D3D11_PRESENT.to_string()))?;
+            let mut guard: RwLockWriteGuard<'_, Win32D3d11SwapChain> =
+                safe_rwlock_write(&swapchain_arc).ok_or_else(|| {
+                    PlatformError::SurfaceError(ERR_SURFACE_LOCK_CONTENDED.to_string())
+                })?;
             win32_d3d11_present_batch(&mut guard, batch)?
         };
         self.present_gpu_direct(id, sync_qpc_time, present_count)
@@ -230,7 +231,7 @@ impl WindowsPlatform {
         let (hwnd, dxgi_cfg, existing_sc): (
             usize,
             Win32DxgiSwapChainConfig,
-            Option<Arc<Mutex<Win32D3d11SwapChain>>>,
+            Option<Arc<RwLock<Win32D3d11SwapChain>>>,
         ) = {
             let rec: &WindowsWindowRecord = self
                 .get_windows()
@@ -239,7 +240,7 @@ impl WindowsPlatform {
             let WindowsWindowRecord { d3d11, .. } = rec;
             (rec.get_hwnd(), rec.get_dxgi_config(), d3d11.clone())
         };
-        let swapchain_arc: Arc<Mutex<Win32D3d11SwapChain>> = match existing_sc {
+        let swapchain_arc: Arc<RwLock<Win32D3d11SwapChain>> = match existing_sc {
             Some(sc) => sc,
             None => {
                 let created: Win32D3d11SwapChain = win32_d3d11_create_swapchain(
@@ -249,7 +250,7 @@ impl WindowsPlatform {
                     dxgi_cfg,
                 )
                 .ok_or_else(|| PlatformError::SurfaceError(ERR_WIN32_D3D11_PRESENT.to_string()))?;
-                let wrapped: Arc<Mutex<Win32D3d11SwapChain>> = Arc::new(Mutex::new(created));
+                let wrapped: Arc<RwLock<Win32D3d11SwapChain>> = Arc::new(RwLock::new(created));
                 if let Some(rec) = self.get_mut_windows().get_mut(&id) {
                     let WindowsWindowRecord { d3d11, .. } = rec;
                     *d3d11 = Some(wrapped.clone());
@@ -263,9 +264,10 @@ impl WindowsPlatform {
             usize,
             usize,
         ) = {
-            let mut guard: MutexGuard<'_, Win32D3d11SwapChain> = swapchain_arc
-                .lock()
-                .map_err(|_| PlatformError::SurfaceError(ERR_WIN32_D3D11_PRESENT.to_string()))?;
+            let mut guard: RwLockWriteGuard<'_, Win32D3d11SwapChain> =
+                safe_rwlock_write(&swapchain_arc).ok_or_else(|| {
+                    PlatformError::SurfaceError(ERR_SURFACE_LOCK_CONTENDED.to_string())
+                })?;
             win32_d3d11_present_submission(&mut guard, submission)?
         };
         let telemetry: WindowsPresentTelemetry =
@@ -1019,7 +1021,7 @@ impl PlatformBackend for WindowsPlatform {
         for rec in self.get_mut_windows().values_mut() {
             let WindowsWindowRecord { d3d11, .. } = rec;
             if let Some(sc_arc) = d3d11.as_ref()
-                && let Ok(mut sc) = sc_arc.lock()
+                && let Ok(mut sc) = sc_arc.try_write()
             {
                 sc.set_present_mode(mode);
             }

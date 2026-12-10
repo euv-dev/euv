@@ -117,8 +117,8 @@ pub struct PackedMultiPageGlyphAtlas {
 /// Thread-safe revision-keyed cache holding the latest packed RGBA8 glyph atlas snapshot without cloning pixel buffers.
 #[derive(Debug, Default)]
 pub(crate) struct CachedPackedRgbaAtlas {
-    /// Cached `PackedGlyphAtlas` guarded by a mutex so `GlyphAtlas` remains `Sync` across parallel raster threads.
-    pub(crate) inner: Mutex<Option<PackedGlyphAtlas>>,
+    /// Cached `PackedGlyphAtlas` guarded by an `RwLock` so `GlyphAtlas` remains `Sync` across parallel raster threads.
+    pub(crate) inner: RwLock<Option<PackedGlyphAtlas>>,
 }
 
 /// Memoized glyph rasterization cache shared across frames with O(1) slot indexing, ASCII direct tables, bounded LRU budget, and hit/miss telemetry.

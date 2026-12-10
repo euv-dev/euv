@@ -462,7 +462,7 @@ pub fn mount_kit_gallery_page(_state: &ShowcaseState, tokens: ThemeTokens) -> No
         .opacity(0.14)
         .mount();
     let watermark_card_style: Style = style! {
-        Layout::Position(Relative)
+        Layout::Position(Position::Relative)
     };
     let watermark_card: NodeId = view! {
         EuvCard {

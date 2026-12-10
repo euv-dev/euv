@@ -1,18 +1,16 @@
 use super::*;
 
-/// Per-worker atomic wakeup epoch and condition variable slot eliminating shared-mutex contention and cache-line false sharing in `Engine3dWorkerPool`.
+/// Per-worker atomic wakeup epoch eliminating shared-mutex contention and cache-line false sharing in `Engine3dWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
 #[repr(align(128))]
 #[derive(Debug, Default)]
 pub(crate) struct Engine3dWorkerSlot {
-    /// Monotonically incremented epoch signaling this worker to run the active job.
+    /// Monotonically incremented wake generation signaling this worker to run the active job.
     pub(crate) epoch: AtomicUsize,
-    /// Non-zero while this worker is parked on `wake` and requires condvar notification.
+    /// Non-zero while this worker thread is parked waiting for an `unpark()` futex wake.
     pub(crate) parked: AtomicUsize,
-    /// Private sleep mutex paired with `wake`.
-    pub(crate) lock: Mutex<()>,
-    /// Condition variable waking this worker when parked between frames.
-    pub(crate) wake: Condvar,
+    /// Non-zero while this worker thread can accept dispatches; cleared before a panicking worker exits.
+    pub(crate) alive: AtomicUsize,
 }
 
 /// Shared lock-free dispatch state coordinating caller and persistent 3D background workers.
@@ -22,14 +20,8 @@ pub(crate) struct Engine3dWorkerSlot {
 pub(crate) struct Engine3dPoolShared {
     /// Raw pointer address of the caller-pinned `Engine3dJob` (`0` when idle).
     pub(crate) active_job: AtomicUsize,
-    /// Number of background workers woken for the active dispatch.
-    pub(crate) active_workers: AtomicUsize,
-    /// Non-zero while the calling thread is parked waiting for workers to complete.
-    pub(crate) caller_parked: AlignedAtomicUsize,
-    /// Caller sleep mutex paired with `wake_caller`.
-    pub(crate) caller_lock: Mutex<()>,
-    /// Condition variable waking the calling thread once all active workers finish.
-    pub(crate) wake_caller: Condvar,
+    /// Signals background workers to exit cleanly when the pool is dropped.
+    pub(crate) shutdown: AtomicBool,
     /// Per-worker wakeup slots (`len == worker_count`).
     pub(crate) slots: Vec<Engine3dWorkerSlot>,
 }
@@ -49,6 +41,12 @@ pub(crate) struct Engine3dJob {
     pub(crate) chunk_size: usize,
     /// Total chunks to claim (`total_items.div_ceil(chunk_size)`).
     pub(crate) total_chunks: usize,
+    /// Total background workers dispatched for this epoch (`1..=worker_count`).
+    pub(crate) dispatch_workers: usize,
+    /// Non-zero while the calling thread is parked waiting for the final worker to finish.
+    pub(crate) caller_parked: AtomicUsize,
+    /// Calling thread handle unparked by the final completing worker when `caller_parked != 0`.
+    pub(crate) caller_thread: Thread,
     /// Cache-line-isolated atomic cursor of the next unclaimed chunk index.
     pub(crate) next_chunk: AlignedAtomicUsize,
     /// Cache-line-isolated atomic count of background workers finished observing this epoch.
@@ -62,9 +60,11 @@ pub(crate) struct Engine3dWorkerPool {
     /// Number of background worker threads (excluding the calling thread).
     pub(crate) worker_count: usize,
     /// Non-blocking re-entrancy guard serializing top-level dispatches cleanly.
-    pub(crate) dispatch_lock: Mutex<()>,
+    pub(crate) dispatch_lock: RwLock<()>,
     /// Shared lock-free atomic dispatch state and per-worker wakeup slots.
     pub(crate) shared: Arc<Engine3dPoolShared>,
+    /// Owned persistent background worker thread handles used for sub-microsecond `unpark()` wakes.
+    pub(crate) handles: Vec<JoinHandle<()>>,
 }
 
 /// Per-frame telemetry emitted by `Renderer3D` for live FPS/RT/LOD/Nanite/culling diagnostics.

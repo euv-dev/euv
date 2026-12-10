@@ -242,7 +242,7 @@ pub(crate) fn parse_delivery_mode_token(raw: Option<&str>) -> DeliveryChannelMod
 pub fn register_update_routes(server: &mut Server, state: Arc<UpdateServerState>) {
     let slot: &RwLock<Option<Arc<UpdateServerState>>> =
         DEFAULT_UPDATE_SERVER_STATE.get_or_init(|| RwLock::new(None));
-    if let Ok(mut guard) = slot.write() {
+    if let Some(mut guard) = safe_rwlock_write(slot) {
         *guard = Some(state);
     }
     let _: &mut Server = server
@@ -402,9 +402,12 @@ fn resolve_bind_addr(host: &str, port: u16) -> io::Result<SocketAddr> {
 pub(crate) fn register_server_state_for_addr(addr: SocketAddr, state: Arc<UpdateServerState>) {
     let map: &RwLock<HashMap<SocketAddr, Arc<UpdateServerState>>> =
         UPDATE_SERVER_REGISTRY.get_or_init(|| RwLock::new(HashMap::new()));
-    if let Ok(mut guard) = map.write() {
-        let _: Option<Arc<UpdateServerState>> = guard.insert(addr, state);
-    }
+    let Some(mut guard): Option<RwLockWriteGuard<'_, HashMap<SocketAddr, Arc<UpdateServerState>>>> =
+        safe_rwlock_write(map)
+    else {
+        return;
+    };
+    let _: Option<Arc<UpdateServerState>> = guard.insert(addr, state);
 }
 
 /// Removes `addr` from the per-listener server registry upon server shutdown.
@@ -414,9 +417,12 @@ pub(crate) fn register_server_state_for_addr(addr: SocketAddr, state: Arc<Update
 /// - `SocketAddr` - Listener address being closed.
 #[cfg(feature = "update-server")]
 pub(crate) fn unregister_server_state_for_addr(addr: SocketAddr) {
-    if let Some(map) = UPDATE_SERVER_REGISTRY.get()
-        && let Ok(mut guard) = map.write()
-    {
+    if let Some(map) = UPDATE_SERVER_REGISTRY.get() {
+        let Some(mut guard): Option<
+            RwLockWriteGuard<'_, HashMap<SocketAddr, Arc<UpdateServerState>>>,
+        > = safe_rwlock_write(map) else {
+            return;
+        };
         let _: Option<Arc<UpdateServerState>> = guard.remove(&addr);
     }
 }
@@ -434,15 +440,16 @@ pub(crate) fn unregister_server_state_for_addr(addr: SocketAddr) {
 pub(crate) fn resolve_server_state(stream: &Stream) -> Option<Arc<UpdateServerState>> {
     if let Ok(local_addr) = stream.get_local_addr()
         && let Some(map) = UPDATE_SERVER_REGISTRY.get()
-        && let Ok(guard) = map.read()
-        && let Some(found) = guard.get(&local_addr)
     {
-        return Some(Arc::clone(found));
+        let guard: RwLockReadGuard<'_, HashMap<SocketAddr, Arc<UpdateServerState>>> =
+            safe_rwlock_read(map)?;
+        if let Some(found) = guard.get(&local_addr) {
+            return Some(Arc::clone(found));
+        }
     }
-    DEFAULT_UPDATE_SERVER_STATE
-        .get()
-        .and_then(|lock: &RwLock<Option<Arc<UpdateServerState>>>| lock.read().ok())
-        .and_then(|guard: RwLockReadGuard<'_, Option<Arc<UpdateServerState>>>| guard.clone())
+    let lock: &RwLock<Option<Arc<UpdateServerState>>> = DEFAULT_UPDATE_SERVER_STATE.get()?;
+    let guard: RwLockReadGuard<'_, Option<Arc<UpdateServerState>>> = safe_rwlock_read(lock)?;
+    guard.clone()
 }
 
 /// Background task polling the filesystem store pointers and event log so separate CLI `publish`/`rollback` processes trigger SSE automatically.

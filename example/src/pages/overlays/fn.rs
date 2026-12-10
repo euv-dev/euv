@@ -102,17 +102,17 @@ fn build_lazy_overlay_body(
         let _: bool = open_sig.set_if_changed(false);
     };
     let col_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let body_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(13.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(13.0))
         Text::Color(palette.get_muted_foreground())
     };
     let action_row_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Flex::JustifyContent(End)
+        Width::Size(Length::Percent(100.0))
+        Flex::JustifyContent(JustifyContent::End)
     };
     view! {
         column {
@@ -244,8 +244,8 @@ pub(crate) fn mount_overlays_anchored_card(state: &ShowcaseState, tokens: ThemeT
         }
     };
     let text_tertiary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.5)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.5))
         Text::Color(palette.get_foreground())
     };
     let pop_content: NodeId = view! {
@@ -287,12 +287,12 @@ pub(crate) fn mount_overlays_anchored_card(state: &ShowcaseState, tokens: ThemeT
         )
     };
     let column_quaternary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let text_secondary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     view! {
@@ -363,9 +363,9 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let sonner_msgs: Signal<Vec<(String, String)>> = Signal::new(Vec::new());
     let sonner_seq: Signal<u32> = Signal::new(0);
     let column_tertiary_style: Style = style! {
-        Layout::Position(Absolute)
-        Size::Width(Length::Number(0.0))
-        Size::Height(Length::Number(0.0))
+        Layout::Position(Position::Absolute)
+        Width::Size(Length::Number(0.0))
+        Height::Size(Length::Number(0.0))
     };
     let portal_slot: NodeId = view! {
         column {
@@ -518,12 +518,12 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         )
     };
     let column_secondary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let text_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     let portals_card: NodeId = view! {
@@ -577,8 +577,8 @@ pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let column_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let feedback_card: NodeId = view! {
         EuvCard {

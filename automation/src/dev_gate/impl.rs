@@ -316,6 +316,7 @@ impl BridgeWorkerState {
                             &mut stream,
                             HTTP_STATUS_TOO_MANY_REQUESTS,
                             &resp,
+                            None,
                         );
                         continue;
                     }
@@ -427,19 +428,26 @@ impl BridgeWorkerState {
                 continue;
             }
             progressed = true;
-            let Some((method, path, query, body, token)) = Self::parse_http_buffer(
+            let request: BridgeParsedRequest = match Self::parse_http_buffer(
                 &client.raw_bytes,
                 client.header_end,
                 client.content_length,
-            ) else {
-                continue;
+            ) {
+                Some(request) => request,
+                None => continue,
             };
+            let allowed_origin: Option<String> =
+                if Self::is_allowed_origin(request.origin.as_deref()) {
+                    request.origin.clone()
+                } else {
+                    None
+                };
             let served_now: u64 = requests_served.load(Ordering::Acquire);
             let rejected_now: u64 = backpressure_rejected.load(Ordering::Acquire);
             let auth_rej_now: u64 = auth_rejected.load(Ordering::Acquire);
             let depth_now: usize = pending_count.load(Ordering::Acquire);
             let route: BridgeWorkerRoute = Self::route_http_request(
-                (&method, &path, &query, &body, token.as_deref()),
+                &request,
                 (served_now, rejected_now, auth_rej_now, depth_now),
                 security,
                 observation_slot,
@@ -470,6 +478,7 @@ impl BridgeWorkerState {
                             waiting.push(WaitingClientReply {
                                 stream: client.stream,
                                 reply_rx,
+                                allowed_origin,
                                 deadline: Instant::now()
                                     + Duration::from_millis(HTTP_UI_REPLY_TIMEOUT_MS),
                             });
@@ -484,6 +493,7 @@ impl BridgeWorkerState {
                                 &mut client.stream,
                                 HTTP_STATUS_TOO_MANY_REQUESTS,
                                 &resp,
+                                allowed_origin.as_deref(),
                             );
                         }
                         Err(TrySendError::Disconnected(_)) => {
@@ -495,6 +505,7 @@ impl BridgeWorkerState {
                                 &mut client.stream,
                                 HTTP_STATUS_SERVICE_UNAVAILABLE,
                                 &resp,
+                                allowed_origin.as_deref(),
                             );
                         }
                     }
@@ -528,7 +539,12 @@ impl BridgeWorkerState {
             match waiter.reply_rx.try_recv() {
                 Ok(resp) => {
                     progressed = true;
-                    Self::write_json_response(&mut waiter.stream, HTTP_STATUS_OK, &resp);
+                    Self::write_json_response(
+                        &mut waiter.stream,
+                        HTTP_STATUS_OK,
+                        &resp,
+                        waiter.allowed_origin.as_deref(),
+                    );
                     let _: u64 = requests_served.fetch_add(1, Ordering::AcqRel);
                 }
                 Err(TryRecvError::Disconnected) => {
@@ -541,6 +557,7 @@ impl BridgeWorkerState {
                         &mut waiter.stream,
                         HTTP_STATUS_SERVICE_UNAVAILABLE,
                         &resp,
+                        waiter.allowed_origin.as_deref(),
                     );
                 }
                 Err(TryRecvError::Empty) => {
@@ -554,6 +571,7 @@ impl BridgeWorkerState {
                             &mut waiter.stream,
                             HTTP_STATUS_GATEWAY_TIMEOUT,
                             &resp,
+                            waiter.allowed_origin.as_deref(),
                         );
                     } else {
                         remaining.push(waiter);
@@ -579,12 +597,138 @@ impl BridgeWorkerState {
             ERR_BRIDGE_SHUTDOWN.to_string(),
         );
         for mut waiter in waiting.drain(..) {
-            Self::write_json_response(&mut waiter.stream, HTTP_STATUS_SERVICE_UNAVAILABLE, &resp);
+            Self::write_json_response(
+                &mut waiter.stream,
+                HTTP_STATUS_SERVICE_UNAVAILABLE,
+                &resp,
+                waiter.allowed_origin.as_deref(),
+            );
         }
         reading.clear();
     }
 
-    /// Extracts `(method, path, query, body, optional_session_token)` from a buffered HTTP/1.1 request payload.
+    /// Returns `true` when `host` is a loopback IP literal or the case-insensitive localhost name.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Host name or unbracketed IP literal.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the host is restricted to loopback.
+    #[must_use]
+    fn is_loopback_host(host: &str) -> bool {
+        if host.eq_ignore_ascii_case(LOOPBACK_LOCALHOST) || host == LOOPBACK_IPV6 {
+            return true;
+        }
+        if !host.starts_with(LOOPBACK_IPV4_PREFIX) {
+            return false;
+        }
+        let octets: Vec<&str> = host.split('.').collect();
+        octets.len() == 4
+            && octets
+                .iter()
+                .all(|octet: &&str| octet.parse::<u8>().is_ok())
+    }
+
+    /// Parses a Host or Origin authority and returns its host only for a valid loopback endpoint.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - HTTP authority optionally containing a numeric port.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Loopback host when the authority has no user info, path, or invalid port.
+    #[must_use]
+    fn loopback_authority_host(authority: &str) -> Option<&str> {
+        let authority: &str = authority.trim();
+        let has_forbidden_character: bool = authority.chars().any(|character: char| {
+            if character.is_whitespace() {
+                return true;
+            }
+            matches!(character, '@' | '/' | '?' | '#' | '\\' | ',')
+        });
+        if authority.is_empty() || has_forbidden_character {
+            return None;
+        }
+        let (host, port): (&str, Option<&str>) = if let Some(rest) = authority.strip_prefix('[') {
+            let (host, suffix): (&str, &str) = rest.split_once(']')?;
+            if suffix.is_empty() {
+                (host, None)
+            } else {
+                (host, Some(suffix.strip_prefix(':')?))
+            }
+        } else if let Some((host, port)) = authority.split_once(':') {
+            (host, Some(port))
+        } else {
+            (authority, None)
+        };
+        let invalid_port: bool = port.is_some_and(|value: &str| {
+            if value.is_empty() {
+                return true;
+            }
+            if !value.bytes().all(|byte: u8| byte.is_ascii_digit()) {
+                return true;
+            }
+            value.parse::<u16>().is_err()
+        });
+        if invalid_port {
+            return None;
+        }
+        Self::is_loopback_host(host).then_some(host)
+    }
+
+    /// Returns `true` when an optional Origin is absent or exactly matches the loopback CORS allowlist.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional Origin header value.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for no Origin or an HTTP(S) localhost, `127.0.0.1`, or `::1` origin.
+    #[must_use]
+    fn is_allowed_origin(origin: Option<&str>) -> bool {
+        let origin: &str = match origin {
+            Some(origin) => origin,
+            None => return true,
+        };
+        let (scheme, authority): (&str, &str) =
+            match origin.trim().split_once(HTTP_ORIGIN_SCHEME_SEPARATOR) {
+                Some(authority) => authority,
+                None => return false,
+            };
+        if (!scheme.eq_ignore_ascii_case(HTTP_ORIGIN_SCHEME_HTTP)
+            && !scheme.eq_ignore_ascii_case(HTTP_ORIGIN_SCHEME_HTTPS))
+            || authority.contains(HTTP_ORIGIN_SCHEME_SEPARATOR)
+        {
+            return false;
+        }
+        let host: &str = match Self::loopback_authority_host(authority) {
+            Some(host) => host,
+            None => return false,
+        };
+        host.eq_ignore_ascii_case(LOOPBACK_LOCALHOST)
+            || host == LOOPBACK_IPV4
+            || host == LOOPBACK_IPV6
+    }
+
+    /// Returns `true` when the required Host header is a valid loopback authority.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional Host header value.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when Host is present and restricted to loopback.
+    #[must_use]
+    fn is_allowed_host(host: Option<&str>) -> bool {
+        host.is_some_and(|authority: &str| Self::loopback_authority_host(authority).is_some())
+    }
+
+    /// Extracts request metadata, security headers, and body from a buffered HTTP/1.1 payload.
     ///
     /// # Arguments
     ///
@@ -594,13 +738,13 @@ impl BridgeWorkerState {
     ///
     /// # Returns
     ///
-    /// - `Option<(String, String, String, String, Option<String>)>` - Parsed `(method, path, query, body, token)` tuple when non-empty.
+    /// - `Option<BridgeParsedRequest>` - Parsed request when the buffer is non-empty.
     #[must_use]
     fn parse_http_buffer(
         raw_bytes: &[u8],
         header_end: Option<usize>,
         content_length: usize,
-    ) -> Option<(String, String, String, String, Option<String>)> {
+    ) -> Option<BridgeParsedRequest> {
         if raw_bytes.is_empty() {
             return None;
         }
@@ -617,10 +761,22 @@ impl BridgeWorkerState {
         let path: String = path_slice.to_string();
         let query: String = query_slice.to_string();
         let mut token: Option<String> = None;
+        let mut origin: Option<String> = None;
+        let mut host: Option<String> = None;
+        let mut duplicate_host: bool = false;
+        let mut duplicate_origin: bool = false;
         for line in lines {
             if let Some((entry_index, item_val)) = line.split_once(':') {
                 let key_t: &str = entry_index.trim();
                 let val_t: &str = item_val.trim();
+                if key_t.eq_ignore_ascii_case(HTTP_HEADER_HOST) {
+                    duplicate_host |= host.is_some();
+                    host = Some(val_t.to_string());
+                }
+                if key_t.eq_ignore_ascii_case(HTTP_HEADER_ORIGIN) {
+                    duplicate_origin |= origin.is_some();
+                    origin = Some(val_t.to_string());
+                }
                 if key_t.eq_ignore_ascii_case(DEV_BRIDGE_HEADER_SESSION_TOKEN) && !val_t.is_empty()
                 {
                     token = Some(val_t.to_string());
@@ -646,7 +802,17 @@ impl BridgeWorkerState {
         } else {
             String::new()
         };
-        Some((method, path, query, body, token))
+        Some(BridgeParsedRequest {
+            method,
+            path,
+            query,
+            body,
+            token,
+            origin,
+            host,
+            duplicate_host,
+            duplicate_origin,
+        })
     }
 
     /// Returns `true` when `req` mutates runtime state or runs actions/scripts/flows.
@@ -675,7 +841,8 @@ impl BridgeWorkerState {
     ///
     /// - `bool` - True when the route mutates UI state.
     /// - `Option<&str>` - Optional session token.
-    /// - `&Arc<Mutex<DevBridgeSecurityState>>` - Shared security state.
+    /// - `Option<&str>` - Validated loopback Origin to reflect in CORS response headers.
+    /// - `&Arc<RwLock<DevBridgeSecurityState>>` - Shared security state.
     /// - `&Arc<AtomicU64>` - Auth rejection atomic counter.
     ///
     /// # Returns
@@ -685,14 +852,19 @@ impl BridgeWorkerState {
     fn check_auth_route(
         requires_action: bool,
         token: Option<&str>,
-        security: &Arc<Mutex<DevBridgeSecurityState>>,
+        origin: Option<&str>,
+        security: &Arc<RwLock<DevBridgeSecurityState>>,
         auth_rejected: &Arc<AtomicU64>,
     ) -> Option<BridgeWorkerRoute> {
-        let auth_res: Result<(), (&'static str, &'static str, &'static str)> = match security.lock()
-        {
-            Ok(guard) => guard.authorize(requires_action, token),
-            Err(_) => Ok(()),
-        };
+        let auth_res: Result<(), (&'static str, &'static str, &'static str)> =
+            match safe_rwlock_read(security) {
+                Some(guard) => guard.authorize(requires_action, token),
+                None => Err((
+                    HTTP_STATUS_SERVICE_UNAVAILABLE,
+                    DEV_BRIDGE_ERR_BACKPRESSURE,
+                    ERR_SESSION_UNAUTHORIZED,
+                )),
+            };
         match auth_res {
             Ok(()) => None,
             Err((status, code, msg)) => {
@@ -700,7 +872,7 @@ impl BridgeWorkerState {
                 let resp: AiSchemaResponse =
                     AiSchemaResponse::failure_with_code(code, msg.to_string());
                 Some(BridgeWorkerRoute::Immediate {
-                    raw_http: Self::format_json_http(status, &resp),
+                    raw_http: Self::format_json_http(status, &resp, origin),
                     count_served: false,
                 })
             }
@@ -711,10 +883,10 @@ impl BridgeWorkerState {
     ///
     /// # Arguments
     ///
-    /// - `(&str, &str, &str, &str, Option<&str>)` - `(method, path, query, body, optional_session_token)`.
+    /// - `&BridgeParsedRequest` - Parsed request metadata including Host and Origin security headers.
     /// - `(u64, u64, u64, usize)` - `(served_now, rejected_now, auth_rejected_now, depth_now)`.
-    /// - `&Arc<Mutex<DevBridgeSecurityState>>` - Shared security policy state.
-    /// - `&Arc<Mutex<DevBridgeObservationSlot>>` - Shared coalesced observation mailbox.
+    /// - `&Arc<RwLock<DevBridgeSecurityState>>` - Shared security policy state.
+    /// - `&Arc<RwLock<DevBridgeObservationSlot>>` - Shared coalesced observation mailbox.
     /// - `&Arc<AtomicU64>` - Auth rejection atomic counter.
     ///
     /// # Returns
@@ -722,28 +894,70 @@ impl BridgeWorkerState {
     /// - `BridgeWorkerRoute` - Immediate off-thread HTTP reply or decoded UI-thread request.
     #[must_use]
     fn route_http_request(
-        http_req: (&str, &str, &str, &str, Option<&str>),
+        request: &BridgeParsedRequest,
         counters: (u64, u64, u64, usize),
-        security: &Arc<Mutex<DevBridgeSecurityState>>,
-        observation_slot: &Arc<Mutex<DevBridgeObservationSlot>>,
+        security: &Arc<RwLock<DevBridgeSecurityState>>,
+        observation_slot: &Arc<RwLock<DevBridgeObservationSlot>>,
         auth_rejected: &Arc<AtomicU64>,
     ) -> BridgeWorkerRoute {
-        let (method, path, query, body, token): (&str, &str, &str, &str, Option<&str>) = http_req;
+        let method: &str = &request.method;
+        let path: &str = &request.path;
+        let query: &str = &request.query;
+        let body: &str = &request.body;
+        let token: Option<&str> = request.token.as_deref();
         let (served_now, rejected_now, auth_rej_now, depth_now): (u64, u64, u64, usize) = counters;
+        let origin_allowed: bool = Self::is_allowed_origin(request.origin.as_deref());
+        let host_allowed: bool = Self::is_allowed_host(request.host.as_deref());
+        let duplicate_security_header: bool = if request.duplicate_host {
+            true
+        } else {
+            request.duplicate_origin
+        };
+        let origin_rejected: bool = if !origin_allowed {
+            true
+        } else {
+            request.duplicate_origin
+        };
+        let security_headers_rejected: bool = if duplicate_security_header {
+            true
+        } else {
+            let origin_or_host_rejected: bool = if origin_rejected { true } else { !host_allowed };
+            origin_or_host_rejected
+        };
+        if security_headers_rejected {
+            let (code, message): (&str, &str) = if origin_rejected {
+                (DEV_BRIDGE_ERR_ORIGIN_FORBIDDEN, ERR_ORIGIN_FORBIDDEN)
+            } else {
+                (DEV_BRIDGE_ERR_HOST_FORBIDDEN, ERR_HOST_FORBIDDEN)
+            };
+            let resp: AiSchemaResponse =
+                AiSchemaResponse::failure_with_code(code, message.to_string());
+            let cors_origin: Option<&str> =
+                if origin_allowed && !request.duplicate_host && !request.duplicate_origin {
+                    request.origin.as_deref()
+                } else {
+                    None
+                };
+            return BridgeWorkerRoute::Immediate {
+                raw_http: Self::format_json_http(HTTP_STATUS_FORBIDDEN, &resp, cors_origin),
+                count_served: false,
+            };
+        }
+        let allowed_origin: Option<&str> = request.origin.as_deref();
         if method.eq_ignore_ascii_case(HTTP_METHOD_OPTIONS) {
             return BridgeWorkerRoute::Immediate {
-                raw_http: HTTP_OPTIONS_RESPONSE.to_string(),
+                raw_http: Self::format_options_http(allowed_origin),
                 count_served: true,
             };
         }
         if path == HTTP_PATH_AI_HEALTH {
-            let (dropped_obs, obs_seq): (u64, u64) = match observation_slot.lock() {
-                Ok(guard) => (guard.dropped_total, guard.published_seq),
-                Err(_) => (0, 0),
+            let (dropped_obs, obs_seq): (u64, u64) = match try_safe_rwlock_read(observation_slot) {
+                Some(guard) => (guard.dropped_total, guard.published_seq),
+                None => (0, 0),
             };
-            let read_only_default: bool = match security.lock() {
-                Ok(guard) => guard.read_only_default,
-                Err(_) => false,
+            let read_only_default: bool = match try_safe_rwlock_read(security) {
+                Some(guard) => guard.read_only_default,
+                None => false,
             };
             let payload: DevBridgeHealthPayload = DevBridgeHealthPayload {
                 status: HEALTH_STATUS_OK.to_string(),
@@ -763,17 +977,19 @@ impl BridgeWorkerState {
             let data: Value = to_value(payload).unwrap_or(Value::Null);
             let resp: AiSchemaResponse = AiSchemaResponse::success(data);
             return BridgeWorkerRoute::Immediate {
-                raw_http: Self::format_json_http(HTTP_STATUS_OK, &resp),
+                raw_http: Self::format_json_http(HTTP_STATUS_OK, &resp, allowed_origin),
                 count_served: true,
             };
         }
         if path == HTTP_PATH_AI_OBSERVATION {
-            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
-            let obs_opt: Option<AiObservationFrame> = match observation_slot.lock() {
-                Ok(mut guard) => guard.consume_latest(),
-                Err(_) => None,
+            let obs_opt: Option<AiObservationFrame> = match safe_rwlock_write(observation_slot) {
+                Some(mut guard) => guard.consume_latest(),
+                None => None,
             };
             let resp: AiSchemaResponse = match obs_opt {
                 Some(obs) => AiSchemaResponse::success_v2(to_value(obs).unwrap_or(Value::Null)),
@@ -783,7 +999,7 @@ impl BridgeWorkerState {
                 ),
             };
             return BridgeWorkerRoute::Immediate {
-                raw_http: Self::format_json_http(HTTP_STATUS_OK, &resp),
+                raw_http: Self::format_json_http(HTTP_STATUS_OK, &resp, allowed_origin),
                 count_served: true,
             };
         }
@@ -791,7 +1007,9 @@ impl BridgeWorkerState {
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::DescribeSchema));
         }
         if path == HTTP_PATH_SNAPSHOT || path == HTTP_PATH_AI_SNAPSHOT {
-            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::Snapshot {
@@ -799,7 +1017,9 @@ impl BridgeWorkerState {
             }));
         }
         if path == HTTP_PATH_AI_SNAPSHOT_V2 {
-            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::SnapshotV2 {
@@ -808,61 +1028,57 @@ impl BridgeWorkerState {
             }));
         }
         if path == HTTP_PATH_AI_A11Y {
-            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::AccessibilityTree));
         }
         if path == HTTP_PATH_VERIFY_PROTOCOL {
-            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
-            let query_suite: Option<VerifySuiteFilter> = query
-                .split('&')
-                .find_map(|pair: &str| pair.strip_prefix(HTTP_QUERY_SUITE_PREFIX))
-                .and_then(VerifySuiteFilter::parse_filter);
-            let body_suite: Option<VerifySuiteFilter> = if !body.is_empty() {
-                from_str::<Value>(body).ok().and_then(|val: Value| {
-                    val.get(VERIFY_SUITE_ARG_KEY)
-                        .and_then(Value::as_str)
-                        .and_then(VerifySuiteFilter::parse_filter)
-                })
-            } else {
-                None
-            };
-            let suite: VerifySuiteFilter =
-                query_suite.or(body_suite).unwrap_or(VerifySuiteFilter::All);
-            return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::VerifyProtocol {
-                suite,
-            }));
+            let request: AiSchemaRequest = parse_verify_protocol_http_request(query, body);
+            return BridgeWorkerRoute::UiRequest(Box::new(request));
         }
         if path == HTTP_PATH_DISPLAY_SNAPSHOT {
-            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::DisplaySnapshot));
         }
         if path == HTTP_PATH_EVENT_TRACE {
-            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::EventTrace));
         }
         if path == HTTP_PATH_RUNTIME_TELEMETRY {
-            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::RuntimeTelemetry));
         }
         if path == HTTP_PATH_PANIC_FORENSICS {
-            if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
             let feed: VerifyPanicForensicsReportV1 = capture_panic_forensics_report();
             let data: Value = to_value(feed).unwrap_or(Value::Null);
             let resp: AiSchemaResponse = AiSchemaResponse::success_v2(data);
             return BridgeWorkerRoute::Immediate {
-                raw_http: Self::format_json_http(HTTP_STATUS_OK, &resp),
+                raw_http: Self::format_json_http(HTTP_STATUS_OK, &resp, allowed_origin),
                 count_served: true,
             };
         }
@@ -870,9 +1086,13 @@ impl BridgeWorkerState {
             return match from_str::<AiSchemaRequest>(body) {
                 Ok(req) => {
                     let needs_act: bool = Self::request_requires_action(&req);
-                    if let Some(denied) =
-                        Self::check_auth_route(needs_act, token, security, auth_rejected)
-                    {
+                    if let Some(denied) = Self::check_auth_route(
+                        needs_act,
+                        token,
+                        allowed_origin,
+                        security,
+                        auth_rejected,
+                    ) {
                         return denied;
                     }
                     BridgeWorkerRoute::UiRequest(Box::new(req))
@@ -883,7 +1103,11 @@ impl BridgeWorkerState {
                         format!("{ERR_INVALID_REQUEST_JSON}: {err}"),
                     );
                     BridgeWorkerRoute::Immediate {
-                        raw_http: Self::format_json_http(HTTP_STATUS_BAD_REQUEST, &resp),
+                        raw_http: Self::format_json_http(
+                            HTTP_STATUS_BAD_REQUEST,
+                            &resp,
+                            allowed_origin,
+                        ),
                         count_served: false,
                     }
                 }
@@ -891,7 +1115,8 @@ impl BridgeWorkerState {
         }
         if path == HTTP_PATH_AI_CONFIG {
             if method.eq_ignore_ascii_case("GET") || body.is_empty() {
-                if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected)
+                if let Some(denied) =
+                    Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
                 {
                     return denied;
                 }
@@ -899,7 +1124,9 @@ impl BridgeWorkerState {
                     keys: Vec::new(),
                 }));
             }
-            if let Some(denied) = Self::check_auth_route(true, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(true, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
             let parsed_action: Result<AiAction, String> = match from_str::<Value>(body) {
@@ -940,14 +1167,20 @@ impl BridgeWorkerState {
                         format!("{ERR_INVALID_CONFIG_JSON}: {err}"),
                     );
                     BridgeWorkerRoute::Immediate {
-                        raw_http: Self::format_json_http(HTTP_STATUS_BAD_REQUEST, &resp),
+                        raw_http: Self::format_json_http(
+                            HTTP_STATUS_BAD_REQUEST,
+                            &resp,
+                            allowed_origin,
+                        ),
                         count_served: false,
                     }
                 }
             };
         }
         if path == HTTP_PATH_AI_BATCH && !body.is_empty() {
-            if let Some(denied) = Self::check_auth_route(true, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(true, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
             let parsed_batch: Result<AiSchemaRequest, String> = match from_str::<Value>(body) {
@@ -976,14 +1209,20 @@ impl BridgeWorkerState {
                         format!("{ERR_INVALID_BATCH_JSON}: {err}"),
                     );
                     BridgeWorkerRoute::Immediate {
-                        raw_http: Self::format_json_http(HTTP_STATUS_BAD_REQUEST, &resp),
+                        raw_http: Self::format_json_http(
+                            HTTP_STATUS_BAD_REQUEST,
+                            &resp,
+                            allowed_origin,
+                        ),
                         count_served: false,
                     }
                 }
             };
         }
         if path == HTTP_PATH_AI_ACTION && !body.is_empty() {
-            if let Some(denied) = Self::check_auth_route(true, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(true, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
             return match from_str::<AiAction>(body) {
@@ -998,14 +1237,20 @@ impl BridgeWorkerState {
                         format!("{ERR_INVALID_ACTION_JSON}: {err}"),
                     );
                     BridgeWorkerRoute::Immediate {
-                        raw_http: Self::format_json_http(HTTP_STATUS_BAD_REQUEST, &resp),
+                        raw_http: Self::format_json_http(
+                            HTTP_STATUS_BAD_REQUEST,
+                            &resp,
+                            allowed_origin,
+                        ),
                         count_served: false,
                     }
                 }
             };
         }
         if path == HTTP_PATH_AI_SCRIPT && !body.is_empty() {
-            if let Some(denied) = Self::check_auth_route(true, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(true, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
             return match from_str::<UiTestScript>(body) {
@@ -1020,14 +1265,20 @@ impl BridgeWorkerState {
                         format!("{ERR_INVALID_SCRIPT_JSON}: {err}"),
                     );
                     BridgeWorkerRoute::Immediate {
-                        raw_http: Self::format_json_http(HTTP_STATUS_BAD_REQUEST, &resp),
+                        raw_http: Self::format_json_http(
+                            HTTP_STATUS_BAD_REQUEST,
+                            &resp,
+                            allowed_origin,
+                        ),
                         count_served: false,
                     }
                 }
             };
         }
         if path == HTTP_PATH_AI_E2E && !body.is_empty() {
-            if let Some(denied) = Self::check_auth_route(true, token, security, auth_rejected) {
+            if let Some(denied) =
+                Self::check_auth_route(true, token, allowed_origin, security, auth_rejected)
+            {
                 return denied;
             }
             return match from_str::<UiE2eFlowV1>(body) {
@@ -1042,18 +1293,47 @@ impl BridgeWorkerState {
                         format!("{ERR_INVALID_E2E_JSON}: {err}"),
                     );
                     BridgeWorkerRoute::Immediate {
-                        raw_http: Self::format_json_http(HTTP_STATUS_BAD_REQUEST, &resp),
+                        raw_http: Self::format_json_http(
+                            HTTP_STATUS_BAD_REQUEST,
+                            &resp,
+                            allowed_origin,
+                        ),
                         count_served: false,
                     }
                 }
             };
         }
-        if let Some(denied) = Self::check_auth_route(false, token, security, auth_rejected) {
+        if let Some(denied) =
+            Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+        {
             return denied;
         }
         BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::Snapshot {
             include_layout_tree: true,
         }))
+    }
+
+    /// Formats CORS headers that reflect only a validated loopback Origin.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Validated loopback Origin, or `None` for non-browser clients.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - CORS headers without a wildcard allow-origin value.
+    #[must_use]
+    fn format_cors_headers(origin: Option<&str>) -> String {
+        let mut headers: String = String::new();
+        headers.push_str(HTTP_CORS_VARY_ORIGIN);
+        if let Some(origin) = origin {
+            headers.push_str(HTTP_CORS_ALLOW_ORIGIN_PREFIX);
+            headers.push_str(origin);
+            headers.push_str(HTTP_LINE_END);
+        }
+        headers.push_str(HTTP_CORS_ALLOW_METHODS);
+        headers.push_str(HTTP_CORS_ALLOW_HEADERS);
+        headers
     }
 
     /// Formats a JSON `AiSchemaResponse` into a complete HTTP/1.1 response string.
@@ -1062,18 +1342,49 @@ impl BridgeWorkerState {
     ///
     /// - `&str` - HTTP status line suffix (e.g. `"200 OK"`, `"429 Too Many Requests"`).
     /// - `&AiSchemaResponse` - Structured protocol response to encode off-thread.
+    /// - `Option<&str>` - Validated loopback Origin to reflect in CORS response headers.
     ///
     /// # Returns
     ///
     /// - `String` - Complete HTTP/1.1 response payload.
     #[must_use]
-    fn format_json_http(status: &str, resp: &AiSchemaResponse) -> String {
+    fn format_json_http(status: &str, resp: &AiSchemaResponse, origin: Option<&str>) -> String {
         let json_body: String = to_string(resp).unwrap_or_default();
-        format!(
-            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Euv-Session-Token\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            json_body.len(),
-            json_body
-        )
+        let cors_headers: String = Self::format_cors_headers(origin);
+        let mut reply: String = String::from(HTTP_RESPONSE_PREFIX);
+        reply.push_str(status);
+        reply.push_str(HTTP_LINE_END);
+        reply.push_str(HTTP_JSON_CONTENT_TYPE);
+        reply.push_str(&cors_headers);
+        reply.push_str(HTTP_CONTENT_LENGTH_PREFIX);
+        reply.push_str(&json_body.len().to_string());
+        reply.push_str(HTTP_LINE_END);
+        reply.push_str(HTTP_CONNECTION_CLOSE);
+        reply.push_str(HTTP_LINE_END);
+        reply.push_str(&json_body);
+        reply
+    }
+
+    /// Formats an empty HTTP `204` preflight response with restricted CORS headers.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Validated loopback Origin to reflect in CORS response headers.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Complete HTTP/1.1 preflight response payload.
+    #[must_use]
+    fn format_options_http(origin: Option<&str>) -> String {
+        let cors_headers: String = Self::format_cors_headers(origin);
+        let mut reply: String = String::from(HTTP_RESPONSE_PREFIX);
+        reply.push_str(HTTP_STATUS_NO_CONTENT);
+        reply.push_str(HTTP_LINE_END);
+        reply.push_str(&cors_headers);
+        reply.push_str(HTTP_CONTENT_LENGTH_ZERO);
+        reply.push_str(HTTP_CONNECTION_CLOSE);
+        reply.push_str(HTTP_LINE_END);
+        reply
     }
 
     /// Encodes `resp` as JSON and writes the HTTP/1.1 reply on the background worker thread.
@@ -1083,8 +1394,14 @@ impl BridgeWorkerState {
     /// - `&mut TcpStream` - Connected client socket.
     /// - `&str` - HTTP status string.
     /// - `&AiSchemaResponse` - Response payload to serialize.
-    fn write_json_response(stream: &mut TcpStream, status: &str, resp: &AiSchemaResponse) {
-        let reply: String = Self::format_json_http(status, resp);
+    /// - `Option<&str>` - Validated loopback Origin to reflect in CORS response headers.
+    fn write_json_response(
+        stream: &mut TcpStream,
+        status: &str,
+        resp: &AiSchemaResponse,
+        origin: Option<&str>,
+    ) {
+        let reply: String = Self::format_json_http(status, resp, origin);
         Self::write_raw_http(stream, &reply);
     }
 
@@ -1103,7 +1420,6 @@ impl BridgeWorkerState {
     }
 }
 
-/// Dev-mode live non-blocking async HTTP/JSON AI Schema inspector implementation.
 #[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 /// Inherent implementation of [`DevAutomationBridge`].
@@ -1138,10 +1454,10 @@ impl DevAutomationBridge {
             backpressure_rejected: Arc::new(AtomicU64::new(0)),
             auth_rejected: Arc::new(AtomicU64::new(0)),
             pending_count: Arc::new(AtomicUsize::new(0)),
-            security: Arc::new(Mutex::new(DevBridgeSecurityState::with_policy(
+            security: Arc::new(RwLock::new(DevBridgeSecurityState::with_policy(
                 read_only_default,
             ))),
-            observation_slot: Arc::new(Mutex::new(DevBridgeObservationSlot::default())),
+            observation_slot: Arc::new(RwLock::new(DevBridgeObservationSlot::default())),
             delta_tracker: AiDeltaTracker::default(),
             shutdown: Arc::new(AtomicBool::new(false)),
             ui_rx: None,
@@ -1214,11 +1530,11 @@ impl DevAutomationBridge {
         let backpressure_rejected: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
         let auth_rejected: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
         let pending_count: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
-        let security: Arc<Mutex<DevBridgeSecurityState>> = Arc::new(Mutex::new(
+        let security: Arc<RwLock<DevBridgeSecurityState>> = Arc::new(RwLock::new(
             DevBridgeSecurityState::with_policy(read_only_default),
         ));
-        let observation_slot: Arc<Mutex<DevBridgeObservationSlot>> =
-            Arc::new(Mutex::new(DevBridgeObservationSlot::default()));
+        let observation_slot: Arc<RwLock<DevBridgeObservationSlot>> =
+            Arc::new(RwLock::new(DevBridgeObservationSlot::default()));
         let shutdown: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         match TcpListener::bind(addr) {
             Ok(listener) => {
@@ -1319,7 +1635,7 @@ impl DevAutomationBridge {
     #[must_use]
     pub fn with_read_only_default(self, read_only: bool) -> Self {
         let Self { security, .. } = &self;
-        if let Ok(mut guard) = security.lock() {
+        if let Some(mut guard) = safe_rwlock_write(security) {
             guard.read_only_default = read_only;
         }
         self
@@ -1338,7 +1654,7 @@ impl DevAutomationBridge {
     #[must_use]
     pub fn with_app_scope(self, scope: &str) -> Self {
         let Self { security, .. } = &self;
-        if let Ok(mut guard) = security.lock() {
+        if let Some(mut guard) = safe_rwlock_write(security) {
             guard.app_scope = scope.to_string();
         }
         self
@@ -1357,7 +1673,7 @@ impl DevAutomationBridge {
     #[must_use]
     pub fn with_session_clock(self, clock_ms: Arc<AtomicU64>) -> Self {
         let Self { security, .. } = &self;
-        if let Ok(mut guard) = security.lock() {
+        if let Some(mut guard) = safe_rwlock_write(security) {
             guard.clock_ms = Some(clock_ms);
         }
         self
@@ -1385,34 +1701,32 @@ impl DevAutomationBridge {
         ttl_ms: u64,
     ) -> DevBridgeSession {
         let Self { security, .. } = self;
-        match security.lock() {
-            Ok(mut guard) => {
-                let now_ms: u64 = guard.current_ms();
-                let expires_at: u64 = if ttl_ms == 0 {
-                    0
-                } else {
-                    now_ms.saturating_add(ttl_ms)
-                };
-                let sess: DevBridgeSession = DevBridgeSession::new(
-                    session_id.to_string(),
-                    token.to_string(),
-                    capability,
-                    guard.app_scope.clone(),
-                    expires_at,
-                    false,
-                );
-                guard.sessions.push(sess.clone());
-                sess
-            }
-            Err(_) => DevBridgeSession::new(
+        let Some(mut guard) = safe_rwlock_write(security) else {
+            return DevBridgeSession::new(
                 session_id.to_string(),
                 token.to_string(),
                 capability,
-                DEFAULT_APP_SCOPE.to_string(),
+                String::new(),
                 0,
-                true,
-            ),
-        }
+                false,
+            );
+        };
+        let now_ms: u64 = guard.current_ms();
+        let expires_at: u64 = if ttl_ms == 0 {
+            0
+        } else {
+            now_ms.saturating_add(ttl_ms)
+        };
+        let sess: DevBridgeSession = DevBridgeSession::new(
+            session_id.to_string(),
+            token.to_string(),
+            capability,
+            guard.app_scope.clone(),
+            expires_at,
+            false,
+        );
+        guard.sessions.push(sess.clone());
+        sess
     }
 
     /// Revokes an active capability session by token immediately.
@@ -1427,21 +1741,22 @@ impl DevAutomationBridge {
     /// - `bool` - `true` when a matching session was found and revoked.
     pub fn revoke_session(&self, token: &str) -> bool {
         let Self { security, .. } = self;
-        match security.lock() {
-            Ok(mut guard) => {
-                for sess in guard.sessions.iter_mut() {
-                    if sess.get_token() == token {
-                        let _: &mut DevBridgeSession = sess.set_revoked(true);
-                        return true;
-                    }
+        let Some(mut guard) = safe_rwlock_write(security) else {
+            return false;
+        };
+        guard
+            .sessions
+            .iter_mut()
+            .any(|sess: &mut DevBridgeSession| {
+                if sess.get_token() == token {
+                    let _: &mut DevBridgeSession = sess.set_revoked(true);
+                    return true;
                 }
                 false
-            }
-            Err(_) => false,
-        }
+            })
     }
 
-    /// Publishes the latest frame state into the bounded latest-frame coalescing observation mailbox without blocking on readers.
+    /// Publishes the latest frame state into the bounded latest-frame coalescing observation mailbox.
     ///
     /// # Arguments
     ///
@@ -1471,10 +1786,10 @@ impl DevAutomationBridge {
             capture_source: capture.get_capture_source_kind(),
             snapshot: Some(capture.get_snapshot().clone()),
         };
-        match observation_slot.lock() {
-            Ok(mut guard) => guard.publish(frame),
-            Err(_) => 0,
-        }
+        let Some(mut guard) = safe_rwlock_write(observation_slot) else {
+            return 0;
+        };
+        guard.publish(frame)
     }
 
     /// Consumes the latest coalesced observation frame locally with dropped/gap counters updated.
@@ -1491,10 +1806,9 @@ impl DevAutomationBridge {
         let Self {
             observation_slot, ..
         } = self;
-        match observation_slot.lock() {
-            Ok(mut guard) => guard.consume_latest(),
-            Err(_) => None,
-        }
+        let mut guard: RwLockWriteGuard<'_, DevBridgeObservationSlot> =
+            safe_rwlock_write(observation_slot)?;
+        guard.consume_latest()
     }
 
     /// Returns the actual bound loopback address if the dev inspector listener is active.
@@ -1582,9 +1896,9 @@ impl DevAutomationBridge {
         let Self {
             observation_slot, ..
         } = self;
-        match observation_slot.lock() {
-            Ok(guard) => guard.dropped_total,
-            Err(_) => 0,
+        match try_safe_rwlock_read(observation_slot) {
+            Some(guard) => guard.dropped_total,
+            None => 0,
         }
     }
 
@@ -1602,9 +1916,9 @@ impl DevAutomationBridge {
         let Self {
             observation_slot, ..
         } = self;
-        match observation_slot.lock() {
-            Ok(guard) => guard.published_seq,
-            Err(_) => 0,
+        match try_safe_rwlock_read(observation_slot) {
+            Some(guard) => guard.published_seq,
+            None => 0,
         }
     }
 

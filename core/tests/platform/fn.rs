@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(target_os = "macos")]
+static MACOS_IME_TEST_SERIAL: Mutex<()> = Mutex::new(());
+
 #[test]
 fn cold_start_and_atomic_island_safe_area_never_regresses_to_zero() {
     let cold: SafeAreaInsets = resolve_mobile_safe_area(
@@ -1271,6 +1274,9 @@ fn gpu_ocean_shaders_enforce_slope_aware_horizon_aa_far_early_out_and_ign_dither
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
+    let _ime_test_guard: MutexGuard<'_, ()> = MACOS_IME_TEST_SERIAL
+        .lock()
+        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
     unsafe extern "C" {
         fn objc_msgSend();
     }
@@ -2100,11 +2106,11 @@ fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
         let mut w_cfg: WindowConfig = WindowConfig::default();
         w_cfg.set_visible(false);
         let w_state: WindowState = WindowState::from_config(wid, &w_cfg, 2.0);
-        let mut metal_driver: Option<Arc<Mutex<NativeGpuDriver>>> = None;
+        let mut metal_driver: Option<Arc<RwLock<NativeGpuDriver>>> = None;
         let mut drv: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
         if drv.get_device_handle() != 0 && drv.get_pipeline_handle() != 0 {
             drv.attach_metal_layer(metal_layer as usize);
-            metal_driver = Some(Arc::new(Mutex::new(drv)));
+            metal_driver = Some(Arc::new(RwLock::new(drv)));
         }
         let _: Option<MacOsWindowRecord> = mac_plat.get_mut_windows().insert(
             wid,
@@ -2207,7 +2213,56 @@ fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
         MOCK_EV_KEY_CODE.store(0, Ordering::Release);
         MOCK_EV_CHARS_PTR.store(a_ns as usize, Ordering::Release);
         MOCK_EV_UNMOD_PTR.store(a_ns as usize, Ordering::Release);
-        MOCK_VIEW_CONSUME_IME.store(false, Ordering::Release);
+        MOCK_VIEW_CONSUME_IME.store(true, Ordering::Release);
+        {
+            let mut state: RwLockWriteGuard<'static, MacOsImeState> =
+                MACOS_IME_STATE.blocking_write();
+            state.pending_events.clear();
+            state.consumed_keydown = false;
+        }
+        let mock_event_ptr: usize = mock_ev as usize;
+        let mut contended_keydown_events: Vec<WindowEvent> = Vec::new();
+        {
+            let windows: &mut HashMap<WindowId, MacOsWindowRecord> = mac_plat.get_mut_windows();
+            let ime_guard: RwLockWriteGuard<'static, MacOsImeState> =
+                MACOS_IME_STATE.blocking_write();
+            let (done_tx, done_rx): (
+                mpsc::Sender<Vec<WindowEvent>>,
+                mpsc::Receiver<Vec<WindowEvent>>,
+            ) = mpsc::channel();
+            thread::scope(|scope: &thread::Scope<'_, '_>| {
+                let translator: thread::ScopedJoinHandle<'_, ()> = scope.spawn(move || {
+                    let mut translated: Vec<WindowEvent> = Vec::new();
+                    let _: bool = macos_translate_single_event(
+                        mock_event_ptr as *mut c_void,
+                        windows,
+                        &mut translated,
+                    );
+                    let _: Result<(), mpsc::SendError<Vec<WindowEvent>>> = done_tx.send(translated);
+                });
+                let blocked: bool = done_rx.recv_timeout(Duration::from_millis(100)).is_err();
+                drop(ime_guard);
+                assert!(
+                    blocked,
+                    "keydown translation must wait for IME state instead of emitting an unconsumed fallback"
+                );
+                translator
+                    .join()
+                    .expect("contended keydown translator joined");
+                contended_keydown_events = done_rx
+                    .recv_timeout(Duration::from_secs(2))
+                    .expect("contended keydown events");
+            });
+        }
+        assert!(contended_keydown_events.iter().any(
+            |event: &WindowEvent| matches!(event, WindowEvent::Ime(_, ImeEvent::Commit(text)) if text == "汉")
+        ));
+        assert!(
+            !contended_keydown_events
+                .iter()
+                .any(|event: &WindowEvent| matches!(event, WindowEvent::KeyDown(..)))
+        );
+        MOCK_VIEW_CONSUME_IME.store(true, Ordering::Release);
         assert!(!macos_translate_single_event(
             mock_ev,
             mac_plat.get_mut_windows(),
@@ -2695,8 +2750,8 @@ fn macos_resize_syncs_metal_layer_frame_and_resets_stuck_transaction_without_whi
                 .get_windows()
                 .get(&wid)
                 .and_then(|rec: &MacOsWindowRecord| rec.metal_driver.as_ref())
-                .and_then(|arc: &Arc<Mutex<NativeGpuDriver>>| arc.lock().ok())
-                .map(|drv: MutexGuard<'_, NativeGpuDriver>| {
+                .and_then(|arc: &Arc<RwLock<NativeGpuDriver>>| try_safe_rwlock_read(arc))
+                .map(|drv: RwLockReadGuard<'_, NativeGpuDriver>| {
                     ext_tex_handle = drv.get_glyph_rgba8_texture_handle();
                     drv.get_present_with_transaction()
                 })
@@ -2728,8 +2783,8 @@ fn macos_resize_syncs_metal_layer_frame_and_resets_stuck_transaction_without_whi
                 .get_windows()
                 .get(&wid)
                 .and_then(|rec: &MacOsWindowRecord| rec.metal_driver.as_ref())
-                .and_then(|arc: &Arc<Mutex<NativeGpuDriver>>| arc.lock().ok())
-                .map(|drv: MutexGuard<'_, NativeGpuDriver>| drv.get_present_with_transaction())
+                .and_then(|arc: &Arc<RwLock<NativeGpuDriver>>| try_safe_rwlock_read(arc))
+                .map(|drv: RwLockReadGuard<'_, NativeGpuDriver>| drv.get_present_with_transaction())
                 .unwrap_or(true);
             assert!(!drv_tx_after);
         }
@@ -2757,19 +2812,25 @@ fn macos_resize_syncs_metal_layer_frame_and_resets_stuck_transaction_without_whi
             sub.set_height(64);
             sub.set_external_texture_handle(ext_tex_handle);
             let _: Result<GpuPresentReceipt, PlatformError> = mac_plat.present_gpu_frame(wid, &sub);
-            let poisoned_arc: Arc<Mutex<NativeGpuDriver>> =
-                Arc::new(Mutex::new(NativeGpuDriver::probe(GraphicsBackend::Metal)));
-            let poison_clone: Arc<Mutex<NativeGpuDriver>> = Arc::clone(&poisoned_arc);
+            let recovered_arc: Arc<RwLock<NativeGpuDriver>> =
+                Arc::new(RwLock::new(NativeGpuDriver::probe(GraphicsBackend::Metal)));
+            let recovered_clone: Arc<RwLock<NativeGpuDriver>> = Arc::clone(&recovered_arc);
             let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(move || {
-                let _lock: MutexGuard<'_, NativeGpuDriver> = poison_clone.lock().unwrap();
-                panic!("poison metal driver mutex");
+                let _lock: RwLockWriteGuard<'_, NativeGpuDriver> =
+                    safe_rwlock_write(&recovered_clone)
+                        .unwrap_or_else(|| recovered_clone.blocking_write());
+                panic!("panic while holding metal driver write guard");
             }));
+            assert!(try_safe_rwlock_read(&recovered_arc).is_some());
             if let Some(rec) = mac_plat.get_mut_windows().get_mut(&wid) {
-                rec.metal_driver = Some(poisoned_arc);
+                rec.metal_driver = Some(recovered_arc);
             }
-            let err_res: Result<GpuPresentReceipt, PlatformError> =
+            let present_after_panic: Result<GpuPresentReceipt, PlatformError> =
                 mac_plat.present_gpu_frame(wid, &sub);
-            assert!(err_res.is_err());
+            assert!(
+                present_after_panic.is_ok(),
+                "tokio lock must remain usable after writer panic"
+            );
         }
         MOCK_HOST_LAYER.store(0, Ordering::Release);
         MOCK_HOST_WIN.store(0, Ordering::Release);
@@ -3105,6 +3166,47 @@ fn platform_backends_persist_preferences_and_emit_system_dark_mode_changes() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn in_memory_storage_waits_for_contended_locks_without_losing_updates() {
+    let shared: Arc<RwLock<HashMap<String, String>>> = Arc::new(RwLock::new(HashMap::new()));
+    let storage: PlatformStorageHandle = PlatformStorageHandle::from_shared_map(shared.clone());
+    let (held_tx, held_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+    let (release_tx, release_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+    let holder_map: Arc<RwLock<HashMap<String, String>>> = Arc::clone(&shared);
+    let holder: thread::JoinHandle<()> = thread::spawn(move || {
+        let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> =
+            safe_rwlock_write(&holder_map).unwrap();
+        let _: Option<String> = guard.insert("existing".to_string(), "value".to_string());
+        let _: Result<(), mpsc::SendError<()>> = held_tx.send(());
+        let _: Result<(), mpsc::RecvTimeoutError> = release_rx.recv_timeout(Duration::from_secs(2));
+        drop(guard);
+    });
+    let _: Result<(), mpsc::RecvTimeoutError> = held_rx.recv_timeout(Duration::from_secs(1));
+    let read_result: Option<String> = storage.get("existing");
+    let _: Result<(), mpsc::SendError<()>> = release_tx.send(());
+    let _: Result<(), Box<dyn Any + Send>> = holder.join();
+    assert_eq!(read_result.as_deref(), Some("value"));
+    let (held_tx, held_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+    let (release_tx, release_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+    let holder_map: Arc<RwLock<HashMap<String, String>>> = Arc::clone(&shared);
+    let holder: thread::JoinHandle<()> = thread::spawn(move || {
+        let guard: RwLockReadGuard<'_, HashMap<String, String>> =
+            safe_rwlock_read(&holder_map).unwrap();
+        let _: Result<(), mpsc::SendError<()>> = held_tx.send(());
+        let _: Result<(), mpsc::RecvTimeoutError> = release_rx.recv_timeout(Duration::from_secs(2));
+        drop(guard);
+    });
+    let _: Result<(), mpsc::RecvTimeoutError> = held_rx.recv_timeout(Duration::from_secs(1));
+    storage.set("new", "stored").unwrap();
+    storage.remove("existing").unwrap();
+    storage.clear().unwrap();
+    let _: Result<(), mpsc::SendError<()>> = release_tx.send(());
+    let _: Result<(), Box<dyn Any + Send>> = holder.join();
+    let final_map: HashMap<String, String> = safe_rwlock_read(&shared).unwrap().clone();
+    assert!(final_map.is_empty());
+}
+
 #[test]
 fn gpu_present_receipt_distinguishes_minimize_skip_from_device_lost() {
     let minimize_skip: GpuPresentReceipt = GpuPresentReceipt::new(true, 0, 0, 0, 0, false);
@@ -3217,7 +3319,7 @@ fn linux_egl_error_classification_detects_surface_and_context_loss() {
         cpu_mirror_active: false,
         last_telemetry: LinuxPresentTelemetry::default(),
         wayland_shm: None,
-        egl_gles: Some(Arc::new(Mutex::new(LinuxEglGlesSurface::default()))),
+        egl_gles: Some(Arc::new(RwLock::new(LinuxEglGlesSurface::default()))),
         xdg_wm_base: 0,
         xdg_surface: 0,
         xdg_toplevel: 0,
@@ -3364,4 +3466,175 @@ fn app_config_retain_data_on_uninstall_defaults_true_and_desktop_prefs_survive_r
     if let Some(root_dir) = prefs_file.parent().and_then(Path::parent) {
         let _: io::Result<()> = fs::remove_dir_all(root_dir);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_ime_transient_contention_never_drops_state_or_composition() {
+    let _ime_test_guard: MutexGuard<'_, ()> = MACOS_IME_TEST_SERIAL
+        .lock()
+        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
+    macos_with_autorelease_pool(|| {
+        unsafe extern "C" {
+            fn objc_msgSend();
+        }
+        let ime_class: *mut c_void = macos_ime_view_class();
+        assert!(!ime_class.is_null());
+        let ime_alloc: *mut c_void = objc_send_ptr0(ime_class, objc_sel("alloc\0"));
+        let ime_view: *mut c_void = unsafe {
+            let init_view: unsafe extern "C" fn(*mut c_void, *mut c_void, CgRect) -> *mut c_void =
+                transmute(objc_msgSend as *const ());
+            init_view(
+                ime_alloc,
+                objc_sel("initWithFrame:\0"),
+                CgRect {
+                    origin: CgPoint { x: 0.0, y: 0.0 },
+                    size: CgSize {
+                        width: 800.0,
+                        height: 600.0,
+                    },
+                },
+            )
+        };
+        assert!(!ime_view.is_null());
+        {
+            let mut reset: RwLockWriteGuard<'_, MacOsImeState> = MACOS_IME_STATE.blocking_write();
+            *reset = MacOsImeState::default();
+        }
+        let expected_rect: Rect = Rect::new(12.0, 24.0, 120.0, 22.0);
+        let (locked_tx, locked_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+        let holder: thread::JoinHandle<()> = thread::spawn(move || {
+            let guard: RwLockWriteGuard<'_, MacOsImeState> = MACOS_IME_STATE.blocking_write();
+            let _: Result<(), mpsc::SendError<()>> = locked_tx.send(());
+            thread::sleep(Duration::from_millis(200));
+            drop(guard);
+        });
+        locked_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("macOS IME write lock acquired");
+        let (state_done_tx, state_done_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) =
+            mpsc::channel();
+        let state_writer: thread::JoinHandle<()> = thread::spawn(move || {
+            macos_set_ime_state(0, 0, true, expected_rect);
+            let _: Result<(), mpsc::SendError<()>> = state_done_tx.send(());
+        });
+        assert!(
+            state_done_rx
+                .recv_timeout(Duration::from_millis(100))
+                .is_err(),
+            "SetIme must wait for transient IME contention instead of dropping its state transition"
+        );
+        holder.join().expect("macOS IME lock holder joined");
+        state_writer.join().expect("contended SetIme writer joined");
+        state_done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("contended SetIme completion");
+        {
+            let state: RwLockReadGuard<'_, MacOsImeState> = MACOS_IME_STATE.blocking_read();
+            assert!(state.active);
+            assert_eq!(state.cursor_rect, expected_rect);
+        }
+        let ime_view_ptr: usize = ime_view as usize;
+        let marked_string: *mut c_void = macos_ns_string("你");
+        let replacement_string: *mut c_void = macos_ns_string("好");
+        let replacement_string_ptr: usize = replacement_string as usize;
+        unsafe {
+            let mark_text: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                NsRange,
+                NsRange,
+            ) = transmute(objc_msgSend as *const ());
+            mark_text(
+                ime_view,
+                objc_sel("setMarkedText:selectedRange:replacementRange:\0"),
+                marked_string,
+                NsRange {
+                    location: 0,
+                    length: 1,
+                },
+                NsRange {
+                    location: 0,
+                    length: 0,
+                },
+            );
+        }
+        let read_guard: RwLockWriteGuard<'_, MacOsImeState> = MACOS_IME_STATE.blocking_write();
+        let (read_done_tx, read_done_rx): (mpsc::Sender<bool>, mpsc::Receiver<bool>) =
+            mpsc::channel();
+        let marked_reader: thread::JoinHandle<()> = thread::spawn(move || {
+            let has_marked: bool =
+                objc_send_bool0(ime_view_ptr as *mut c_void, objc_sel("hasMarkedText\0"));
+            let _: Result<(), mpsc::SendError<bool>> = read_done_tx.send(has_marked);
+        });
+        let blocked: bool = read_done_rx
+            .recv_timeout(Duration::from_millis(100))
+            .is_err();
+        drop(read_guard);
+        assert!(
+            blocked,
+            "marked-text queries must wait for contention instead of reporting false absence"
+        );
+        marked_reader
+            .join()
+            .expect("contended marked-text reader joined");
+        assert!(
+            read_done_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("contended marked-text result")
+        );
+        let write_guard: RwLockWriteGuard<'_, MacOsImeState> = MACOS_IME_STATE.blocking_write();
+        let (write_done_tx, write_done_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) =
+            mpsc::channel();
+        let composition_writer: thread::JoinHandle<()> = thread::spawn(move || {
+            unsafe {
+                let mark_text: unsafe extern "C" fn(
+                    *mut c_void,
+                    *mut c_void,
+                    *mut c_void,
+                    NsRange,
+                    NsRange,
+                ) = transmute(objc_msgSend as *const ());
+                mark_text(
+                    ime_view_ptr as *mut c_void,
+                    objc_sel("setMarkedText:selectedRange:replacementRange:\0"),
+                    replacement_string_ptr as *mut c_void,
+                    NsRange {
+                        location: 0,
+                        length: 1,
+                    },
+                    NsRange {
+                        location: 0,
+                        length: 0,
+                    },
+                );
+            }
+            let _: Result<(), mpsc::SendError<()>> = write_done_tx.send(());
+        });
+        assert!(
+            write_done_rx
+                .recv_timeout(Duration::from_millis(100))
+                .is_err(),
+            "composition callbacks must wait for contention instead of dropping preedit and consumed state"
+        );
+        drop(write_guard);
+        composition_writer
+            .join()
+            .expect("contended composition writer joined");
+        write_done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("contended composition completion");
+        {
+            let state: RwLockReadGuard<'_, MacOsImeState> = MACOS_IME_STATE.blocking_read();
+            assert_eq!(state.marked_text, "好");
+            assert!(state.consumed_keydown);
+            assert!(matches!(
+                state.pending_events.last(),
+                Some(ImeEvent::Preedit(text, _)) if text == "好"
+            ));
+        }
+        let mut reset: RwLockWriteGuard<'_, MacOsImeState> = MACOS_IME_STATE.blocking_write();
+        *reset = MacOsImeState::default();
+    });
 }

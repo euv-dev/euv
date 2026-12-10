@@ -470,10 +470,30 @@ impl SceneTree {
                 true,
             );
         }
-        let mut combined: Vec<PortalBackdropRegion> =
-            Vec::with_capacity(extra_portals.len() + self.get_backdrop_blur_nodes().len());
-        combined.extend_from_slice(extra_portals);
-        for &(nid, blur_radius) in self.get_backdrop_blur_nodes().iter() {
+        let blur_nodes: &[(NodeId, f32)] = self.get_backdrop_blur_nodes().as_slice();
+        if blur_nodes.is_empty() {
+            return dirty_set.apply_effect_dependency_damage(
+                extra_portals,
+                viewport_w,
+                viewport_h,
+                scale,
+                full_ratio_threshold,
+            );
+        }
+        let region_capacity: usize = extra_portals.len().saturating_add(blur_nodes.len());
+        let mut combined_inline: [PortalBackdropRegion; EFFECT_DAMAGE_INLINE_REGION_CAPACITY] =
+            [PortalBackdropRegion::default(); EFFECT_DAMAGE_INLINE_REGION_CAPACITY];
+        let mut combined_heap: Vec<PortalBackdropRegion> = Vec::new();
+        let combined: &mut [PortalBackdropRegion] =
+            if region_capacity <= EFFECT_DAMAGE_INLINE_REGION_CAPACITY {
+                &mut combined_inline[..region_capacity]
+            } else {
+                combined_heap.resize(region_capacity, PortalBackdropRegion::default());
+                combined_heap.as_mut_slice()
+            };
+        combined[..extra_portals.len()].copy_from_slice(extra_portals);
+        let mut combined_len: usize = extra_portals.len();
+        for &(nid, blur_radius) in blur_nodes.iter() {
             if blur_radius <= 0.0 || !self.is_node_visible(nid) {
                 continue;
             }
@@ -485,15 +505,13 @@ impl SceneTree {
                     .get_node(nid)
                     .map(|scene_node: &SceneNode| scene_node.get_dirty().get_bits() != DIRTY_NONE)
                     .unwrap_or(false);
-                combined.push(PortalBackdropRegion::new(
-                    screen_rect,
-                    blur_radius,
-                    is_dirty,
-                ));
+                combined[combined_len] =
+                    PortalBackdropRegion::new(screen_rect, blur_radius, is_dirty);
+                combined_len += 1;
             }
         }
         dirty_set.apply_effect_dependency_damage(
-            &combined,
+            &combined[..combined_len],
             viewport_w,
             viewport_h,
             scale,
@@ -4354,6 +4372,40 @@ impl SceneTree {
         }
         subtree_bounds[idx] = bounds;
         subtree_bounds_gen[idx] = node_gen;
+    }
+
+    /// Pre-sizes `subtree_bounds` and `subtree_bounds_gen` to at least `arena_len` and returns raw mutable slice pointers for parallel writeback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `usize` - Minimum arena slot length to guarantee.
+    ///
+    /// # Returns
+    ///
+    /// - `(*mut Rect, *mut u32, usize)` - Raw `(subtree_bounds_ptr, subtree_bounds_gen_ptr, len)` tuple.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn prepare_parallel_subtree_bounds(
+        &mut self,
+        arena_len: usize,
+    ) -> (*mut Rect, *mut u32, usize) {
+        let Self {
+            subtree_bounds,
+            subtree_bounds_gen,
+            ..
+        } = self;
+        if subtree_bounds.len() < arena_len {
+            subtree_bounds.resize(arena_len, Rect::default());
+        }
+        if subtree_bounds_gen.len() < arena_len {
+            subtree_bounds_gen.resize(arena_len, 0);
+        }
+        let len: usize = subtree_bounds.len().min(subtree_bounds_gen.len());
+        (
+            subtree_bounds.as_mut_ptr(),
+            subtree_bounds_gen.as_mut_ptr(),
+            len,
+        )
     }
 
     /// Reads the cached `SceneTree`-owned `subtree_bounds` for `id`, valid across paint and scroll mutations.

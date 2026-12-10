@@ -35,7 +35,7 @@ use std::net::AddrParseError;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(feature = "update-server")]
-use std::sync::{OnceLock, RwLock, RwLockReadGuard};
+use std::sync::OnceLock;
 use std::{
     borrow::Cow,
     cmp,
@@ -57,7 +57,7 @@ use std::{
     str::{Chars, SplitWhitespace, Utf8Error, from_utf8},
     string::FromUtf8Error,
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle, Scope, ScopedJoinHandle},
@@ -69,10 +69,10 @@ use {
     crate_cli::{UnifiedFmtReport, execute_unified_fmt, format_workspace_text_files},
     euv_automation::{
         InteractionLogicSuiteReport, MeasuredValue, PerfNonRegressionSuiteReport,
-        UiConsistencySuiteReport, VerifyBaselineV1, VerifyProtocolReportV1, VerifyRunConfig,
-        VerifySuiteFilter, VerifySuiteStatus, VerifySuitesReport, VerifyVerdict,
-        VisualQualitySuiteReport, apply_baseline_evaluation, run_headless_verify_protocol,
-        validate_verify_report_structure,
+        UI_ANOMALY_RULE_COUNT, UiConsistencySuiteReport, VerifyBaselineV1, VerifyExecutionMode,
+        VerifyProtocolReportV1, VerifyRunConfig, VerifySuiteFilter, VerifySuiteStatus,
+        VerifySuitesReport, VerifyVerdict, VisualQualitySuiteReport, apply_baseline_evaluation,
+        run_headless_verify_protocol, validate_verify_report_structure,
     },
     euv_core::{
         ArtifactKind, BLEND_MAGIC, BakedAssetBundle3D, BlendCompression, BlendInspectionReport,
@@ -92,7 +92,7 @@ use {
         compute_wasm_checksum, compute_wasm_signature, constant_time_eq, default_track_for,
         execute_wasm_export, inspect_blend_bytes, is_valid_sha256_hex, linear_f64_to_srgb_u8,
         parse_blend_bytes, parse_gltf_or_glb_bytes, parse_wasm_binary, resize_rgba_lanczos3,
-        sha256_bytes, sha256_hex,
+        safe_rwlock_read, safe_rwlock_write, safe_utf8_prefix, sha256_bytes, sha256_hex,
     },
     euv_docs::{
         DocSiteConfig, DocsBuildOptions, GeneratedSiteReport, build_docs_bundle,
@@ -102,6 +102,7 @@ use {
     serde::{Deserialize, Serialize},
     serde_json::{self, Map, Value, from_str, to_string, to_string_pretty},
     tokio::runtime::{Builder, Runtime},
+    tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 #[cfg(feature = "update-server")]
 use {

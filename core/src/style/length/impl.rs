@@ -24,6 +24,24 @@ impl Length {
             Self::ViewportHeight(vh) => Some(viewport.get_height() * (vh * 0.01)),
         }
     }
+    /// Extracts a finite logical pixel scalar from `Length::Number`, falling back safely on non-pixel or non-finite variants.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Length value to convert into a scalar pixel count.
+    /// - `f32` - Fallback value when the length is non-pixel or non-finite.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Resolved finite logical pixel scalar.
+    #[must_use]
+    #[inline(always)]
+    pub fn to_px_or(&self, fallback: f32) -> f32 {
+        match *self {
+            Self::Number(px) if px.is_finite() => px,
+            _ => fallback,
+        }
+    }
 }
 
 /// Convenience constructors and sums for `Edges`.

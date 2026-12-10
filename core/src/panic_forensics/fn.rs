@@ -23,26 +23,69 @@ pub(crate) fn copy_utf8_truncated(text: &str, dest: &mut [u8]) -> usize {
     valid_len
 }
 
-/// Returns the lazily initialized global runtime context mutex.
+/// Returns the lazily initialized global runtime context RwLock.
 ///
 /// # Returns
 ///
-/// - `&'static Mutex<InlineRuntimeContextState>` - Global runtime context mutex.
+/// - `&'static RwLock<InlineRuntimeContextState>` - Global runtime context RwLock.
 #[cfg(any(debug_assertions, feature = "devtools"))]
 #[must_use]
-fn runtime_context_lock() -> &'static Mutex<InlineRuntimeContextState> {
-    PANIC_RUNTIME_CONTEXT.get_or_init(|| Mutex::new(InlineRuntimeContextState::new_default()))
+fn runtime_context_lock() -> &'static RwLock<InlineRuntimeContextState> {
+    PANIC_RUNTIME_CONTEXT.get_or_init(|| RwLock::new(InlineRuntimeContextState::new_default()))
 }
 
-/// Returns the lazily initialized global panic forensics ring mutex.
+/// Acquires the runtime context for reading, waiting safely when bounded retries encounter contention.
+/// Guards never span await points, so the final blocking fallback cannot wait on a same-thread holder.
 ///
 /// # Returns
 ///
-/// - `&'static Mutex<VecDeque<PanicForensicsRecord>>` - Global panic forensics ring mutex.
+/// - `RwLockReadGuard<'static, InlineRuntimeContextState>` - Acquired runtime context read guard.
+#[cfg(any(debug_assertions, feature = "devtools"))]
+fn read_runtime_context() -> RwLockReadGuard<'static, InlineRuntimeContextState> {
+    safe_rwlock_read(runtime_context_lock())
+        .unwrap_or_else(|| runtime_context_lock().blocking_read())
+}
+
+/// Acquires the runtime context for writing, waiting safely when bounded retries encounter contention.
+/// Guards never span await points, so the final blocking fallback cannot wait on a same-thread holder.
+///
+/// # Returns
+///
+/// - `RwLockWriteGuard<'static, InlineRuntimeContextState>` - Acquired runtime context write guard.
+#[cfg(any(debug_assertions, feature = "devtools"))]
+fn write_runtime_context() -> RwLockWriteGuard<'static, InlineRuntimeContextState> {
+    safe_rwlock_write(runtime_context_lock())
+        .unwrap_or_else(|| runtime_context_lock().blocking_write())
+}
+
+/// Returns the lazily initialized global panic forensics ring RwLock.
+///
+/// # Returns
+///
+/// - `&'static RwLock<VecDeque<PanicForensicsRecord>>` - Global panic forensics ring RwLock.
 #[must_use]
-fn panic_ring_lock() -> &'static Mutex<VecDeque<PanicForensicsRecord>> {
-    PANIC_FORENSICS_RING
-        .get_or_init(|| Mutex::new(VecDeque::with_capacity(PANIC_FORENSICS_RING_CAPACITY)))
+fn panic_ring_lock() -> &'static RwLock<VecDeque<PanicForensicsRecord>> {
+    &PANIC_FORENSICS_RING
+}
+
+/// Acquires the panic ring for reading without reporting contention as an empty snapshot.
+/// Ring guards never span await points, so the final blocking fallback cannot wait on a same-thread holder.
+///
+/// # Returns
+///
+/// - `RwLockReadGuard<'static, VecDeque<PanicForensicsRecord>>` - Acquired panic ring read guard.
+fn read_panic_ring() -> RwLockReadGuard<'static, VecDeque<PanicForensicsRecord>> {
+    safe_rwlock_read(panic_ring_lock()).unwrap_or_else(|| panic_ring_lock().blocking_read())
+}
+
+/// Acquires the panic ring for writing without dropping records when bounded retries encounter contention.
+/// Ring guards never span await points, so the final blocking fallback cannot wait on a same-thread holder.
+///
+/// # Returns
+///
+/// - `RwLockWriteGuard<'static, VecDeque<PanicForensicsRecord>>` - Acquired panic ring write guard.
+fn write_panic_ring() -> RwLockWriteGuard<'static, VecDeque<PanicForensicsRecord>> {
+    safe_rwlock_write(panic_ring_lock()).unwrap_or_else(|| panic_ring_lock().blocking_write())
 }
 
 /// Formats the current system wall-clock time as an RFC3339 UTC timestamp string without external crates.
@@ -174,9 +217,9 @@ fn extract_hook_message(info: &PanicHookInfo<'_>) -> String {
 pub fn record_runtime_breadcrumb(kind: &str, detail: &str) {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
-        if let Ok(mut guard) = runtime_context_lock().try_lock() {
-            guard.push_breadcrumb(kind, detail);
-        }
+        let mut guard: RwLockWriteGuard<'static, InlineRuntimeContextState> =
+            write_runtime_context();
+        guard.push_breadcrumb(kind, detail);
     }
     #[cfg(not(any(debug_assertions, feature = "devtools")))]
     {
@@ -204,39 +247,39 @@ pub fn update_runtime_context(
 ) {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
-        if let Ok(mut guard) = runtime_context_lock().try_lock() {
-            if let Some(route_val) = active_route {
-                guard.route_len = copy_utf8_truncated(route_val, &mut guard.route_buf);
-                guard.push_breadcrumb(PANIC_BREADCRUMB_KIND_ROUTE, route_val);
+        let mut guard: RwLockWriteGuard<'static, InlineRuntimeContextState> =
+            write_runtime_context();
+        if let Some(route_val) = active_route {
+            guard.route_len = copy_utf8_truncated(route_val, &mut guard.route_buf);
+            guard.push_breadcrumb(PANIC_BREADCRUMB_KIND_ROUTE, route_val);
+        }
+        if let Some((width_val, height_val, scale_val)) = viewport_scale {
+            guard.viewport_width = width_val;
+            guard.viewport_height = height_val;
+            guard.scale_factor = scale_val;
+        }
+        if let Some(theme_val) = theme {
+            guard.theme_len = copy_utf8_truncated(theme_val, &mut guard.theme_buf);
+        }
+        if let Some(overlays_val) = active_overlays_csv {
+            guard.overlays_len = copy_utf8_truncated(overlays_val, &mut guard.overlays_buf);
+            if !overlays_val.is_empty() {
+                guard.push_breadcrumb(PANIC_BREADCRUMB_KIND_OVERLAY, overlays_val);
             }
-            if let Some((width_val, height_val, scale_val)) = viewport_scale {
-                guard.viewport_width = width_val;
-                guard.viewport_height = height_val;
-                guard.scale_factor = scale_val;
-            }
-            if let Some(theme_val) = theme {
-                guard.theme_len = copy_utf8_truncated(theme_val, &mut guard.theme_buf);
-            }
-            if let Some(overlays_val) = active_overlays_csv {
-                guard.overlays_len = copy_utf8_truncated(overlays_val, &mut guard.overlays_buf);
-                if !overlays_val.is_empty() {
-                    guard.push_breadcrumb(PANIC_BREADCRUMB_KIND_OVERLAY, overlays_val);
-                }
-            }
-            if let Some(seq_val) = frame_seq {
-                guard.frame_seq = seq_val;
-            }
-            if let Some(idle_val) = is_idle {
-                let prev_idle: bool = guard.is_idle;
-                guard.is_idle = idle_val;
-                if prev_idle != idle_val {
-                    let detail: &str = if idle_val {
-                        PANIC_IDLE_ENTERED_DETAIL
-                    } else {
-                        PANIC_IDLE_RESUMED_DETAIL
-                    };
-                    guard.push_breadcrumb(PANIC_BREADCRUMB_KIND_IDLE, detail);
-                }
+        }
+        if let Some(seq_val) = frame_seq {
+            guard.frame_seq = seq_val;
+        }
+        if let Some(idle_val) = is_idle {
+            let prev_idle: bool = guard.is_idle;
+            guard.is_idle = idle_val;
+            if prev_idle != idle_val {
+                let detail: &str = if idle_val {
+                    PANIC_IDLE_ENTERED_DETAIL
+                } else {
+                    PANIC_IDLE_RESUMED_DETAIL
+                };
+                guard.push_breadcrumb(PANIC_BREADCRUMB_KIND_IDLE, detail);
             }
         }
     }
@@ -297,10 +340,7 @@ pub(crate) fn record_window_event_breadcrumb(event: &WindowEvent) {
 pub fn snapshot_runtime_context() -> PanicRuntimeContext {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
-        match runtime_context_lock().lock() {
-            Ok(guard) => guard.to_owned_context(),
-            Err(poisoned) => poisoned.into_inner().to_owned_context(),
-        }
+        read_runtime_context().to_owned_context()
     }
     #[cfg(not(any(debug_assertions, feature = "devtools")))]
     {
@@ -317,10 +357,7 @@ pub fn snapshot_runtime_context() -> PanicRuntimeContext {
 pub fn snapshot_runtime_breadcrumbs() -> Vec<RuntimeEventBreadcrumb> {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
-        match runtime_context_lock().lock() {
-            Ok(guard) => guard.snapshot_breadcrumbs(),
-            Err(poisoned) => poisoned.into_inner().snapshot_breadcrumbs(),
-        }
+        read_runtime_context().snapshot_breadcrumbs()
     }
     #[cfg(not(any(debug_assertions, feature = "devtools")))]
     {
@@ -332,15 +369,9 @@ pub fn snapshot_runtime_breadcrumbs() -> Vec<RuntimeEventBreadcrumb> {
 pub fn reset_runtime_breadcrumbs() {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
-        match runtime_context_lock().lock() {
-            Ok(mut guard) => {
-                *guard = InlineRuntimeContextState::new_default();
-            }
-            Err(poisoned) => {
-                let mut inner: MutexGuard<'_, InlineRuntimeContextState> = poisoned.into_inner();
-                *inner = InlineRuntimeContextState::new_default();
-            }
-        }
+        let mut guard: RwLockWriteGuard<'static, InlineRuntimeContextState> =
+            write_runtime_context();
+        *guard = InlineRuntimeContextState::new_default();
     }
 }
 
@@ -405,21 +436,11 @@ fn store_and_emit_panic_record(record: PanicForensicsRecord) {
             web_sys::console::error_1(&JsValue::from_str(&line_msg));
         }
     }
-    match panic_ring_lock().lock() {
-        Ok(mut ring) => {
-            while ring.len() >= PANIC_FORENSICS_RING_CAPACITY {
-                let _: Option<PanicForensicsRecord> = ring.pop_front();
-            }
-            ring.push_back(record);
-        }
-        Err(poisoned) => {
-            let mut ring: MutexGuard<'_, VecDeque<PanicForensicsRecord>> = poisoned.into_inner();
-            while ring.len() >= PANIC_FORENSICS_RING_CAPACITY {
-                let _: Option<PanicForensicsRecord> = ring.pop_front();
-            }
-            ring.push_back(record);
-        }
+    let mut ring: RwLockWriteGuard<'static, VecDeque<PanicForensicsRecord>> = write_panic_ring();
+    while ring.len() >= PANIC_FORENSICS_RING_CAPACITY {
+        let _: Option<PanicForensicsRecord> = ring.pop_front();
     }
+    ring.push_back(record);
 }
 
 /// Captures a `PanicForensicsRecord` from a live `PanicHookInfo` with unconditional forced backtrace and runtime breadcrumbs.
@@ -472,9 +493,9 @@ pub fn install_panic_forensics_hook() {
     }
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
-        let _: &Mutex<InlineRuntimeContextState> = runtime_context_lock();
+        let _: &RwLock<InlineRuntimeContextState> = runtime_context_lock();
     }
-    let _: &Mutex<VecDeque<PanicForensicsRecord>> = panic_ring_lock();
+    let _: &RwLock<VecDeque<PanicForensicsRecord>> = panic_ring_lock();
     let previous_hook: Box<dyn Fn(&PanicHookInfo<'_>) + Sync + Send + 'static> = take_hook();
     set_hook(Box::new(move |info: &PanicHookInfo<'_>| {
         let record: PanicForensicsRecord = capture_panic_forensics_from_hook(info);
@@ -500,10 +521,7 @@ pub fn is_panic_forensics_installed() -> bool {
 /// - `Option<PanicForensicsRecord>` - Most recent panic forensics record.
 #[must_use]
 pub fn latest_panic_forensics() -> Option<PanicForensicsRecord> {
-    match panic_ring_lock().lock() {
-        Ok(ring) => ring.back().cloned(),
-        Err(poisoned) => poisoned.into_inner().back().cloned(),
-    }
+    read_panic_ring().back().cloned()
 }
 
 /// Returns a cloned snapshot of all retained `PanicForensicsRecord` entries in chronological order.
@@ -513,10 +531,7 @@ pub fn latest_panic_forensics() -> Option<PanicForensicsRecord> {
 /// - `Vec<PanicForensicsRecord>` - All retained panic forensics records.
 #[must_use]
 pub fn all_panic_forensics() -> Vec<PanicForensicsRecord> {
-    match panic_ring_lock().lock() {
-        Ok(ring) => ring.iter().cloned().collect(),
-        Err(poisoned) => poisoned.into_inner().iter().cloned().collect(),
-    }
+    read_panic_ring().iter().cloned().collect()
 }
 
 /// Drains and returns all retained `PanicForensicsRecord` entries in chronological order.
@@ -526,10 +541,7 @@ pub fn all_panic_forensics() -> Vec<PanicForensicsRecord> {
 /// - `Vec<PanicForensicsRecord>` - Drained panic forensics records.
 #[must_use]
 pub fn drain_panic_forensics() -> Vec<PanicForensicsRecord> {
-    match panic_ring_lock().lock() {
-        Ok(mut ring) => ring.drain(..).collect(),
-        Err(poisoned) => poisoned.into_inner().drain(..).collect(),
-    }
+    write_panic_ring().drain(..).collect()
 }
 
 /// Returns the current number of retained `PanicForensicsRecord` entries.
@@ -539,8 +551,5 @@ pub fn drain_panic_forensics() -> Vec<PanicForensicsRecord> {
 /// - `usize` - Number of retained panic records.
 #[must_use]
 pub fn panic_forensics_count() -> usize {
-    match panic_ring_lock().lock() {
-        Ok(ring) => ring.len(),
-        Err(poisoned) => poisoned.into_inner().len(),
-    }
+    read_panic_ring().len()
 }

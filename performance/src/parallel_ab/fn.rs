@@ -258,17 +258,20 @@ pub fn run_parallel_ab1_sparse_reactive(
     let mut layout_engine: LayoutEngine = LayoutEngine::default();
     let _: LayoutStats = layout_engine.compute_serial(&mut tree, viewport);
     let mut steady_allocs: usize = usize::MAX;
-    let start_serial: Instant = Instant::now();
+    let mut serial_total_secs: f64 = 0.0;
     for iter_idx in 0..iters {
         let next_text: &str = if iter_idx % 2 == 0 {
             AB_SPARSE_LEAF_A
         } else {
             AB_SPARSE_LEAF_B
         };
-        let (_, snap): (LayoutStats, AllocationSnapshot) = measure_allocations(|| {
+        let (iter_secs, snap): (f64, AllocationSnapshot) = measure_allocations(|| {
+            let iter_start: Instant = Instant::now();
             tree.set_text_str(leaf_node, next_text);
-            layout_engine.compute_serial(&mut tree, viewport)
+            let _: LayoutStats = layout_engine.compute_serial(&mut tree, viewport);
+            iter_start.elapsed().as_secs_f64()
         });
+        serial_total_secs += iter_secs;
         if iter_idx > 0 {
             steady_allocs = steady_allocs.min(snap.get_alloc_count() as usize);
         }
@@ -276,7 +279,7 @@ pub fn run_parallel_ab1_sparse_reactive(
     if steady_allocs == usize::MAX {
         steady_allocs = 0;
     }
-    let serial_us: f64 = (start_serial.elapsed().as_secs_f64() * 1_000_000.0) / (iters as f64);
+    let serial_us: f64 = (serial_total_secs * 1_000_000.0) / (iters as f64);
     let gpu_scene: GpuComputeSceneInput = build_parallel_ab_compute_scene(
         GpuLayoutMode::Grid,
         AB_SPARSE_NODE_COUNT,

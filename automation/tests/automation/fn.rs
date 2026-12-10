@@ -15,24 +15,24 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.scroll_view(style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(20.0))
-            Space::Gap(12.0)
+            Space::Gap(Length::Number(12.0))
             Paint::Background(COLOR_WHITE)
         });
         let node_id: NodeId = ctx.view(style! {
-            Flex::Direction(Row)
+            Flex::Direction(FlexDirection::Row)
             Space::Padding(Edges::symmetric(8.0, 14.0))
             Paint::Background(Color::hex(0x18181B))
-            Paint::Radius(6.0)
-            Interact::Cursor(Pointer)
+            Paint::Radius(Length::Number(6.0))
+            Interact::Cursor(CursorIcon::Pointer)
         });
         let btn_lbl: NodeId = ctx.text(
             "Increment Counter".to_string(),
             style! {
-                Text::Size(14.0)
+                Text::Size(Length::Number(14.0))
                 Text::Color(COLOR_WHITE)
             },
         );
@@ -47,7 +47,7 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
         let status: NodeId = ctx.text(
             "Count=0".to_string(),
             style! {
-                Text::Size(14.0)
+                Text::Size(Length::Number(14.0))
                 Text::Color(Color::hex(0x18181B))
             },
         );
@@ -71,8 +71,8 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
                 false,
             ),
             style! {
-                Size::Width(Length::Number(260.0))
-                Size::Height(Length::Number(36.0))
+                Width::Size(Length::Number(260.0))
+                Height::Size(Length::Number(36.0))
                 Space::Padding(Edges::symmetric(6.0, 10.0))
                 Paint::Border(Border::new(1.0, Color::hex(0xD4D4D8)))
             },
@@ -121,6 +121,44 @@ fn send_http_and_poll(
         sleep(Duration::from_micros(200));
     }
     client_handle.join().unwrap()
+}
+
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+#[test]
+fn dev_bridge_public_api_avoids_current_thread_runtime_panics() {
+    let runtime: runtime::Runtime = runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (mut app, _, _): (App, Signal<i32>, Signal<String>) = mount_test_app();
+        let mut bridge: DevAutomationBridge = DevAutomationBridge::start_read_only("127.0.0.1:0")
+            .with_read_only_default(true)
+            .with_app_scope("current-thread");
+        let session: DevBridgeSession = bridge.issue_session(
+            "current-thread-session",
+            "current-thread-token",
+            DevBridgeCapability::ReadAndAct,
+            0,
+        );
+        assert!(session.permits_action(u64::MAX));
+        for expected_sequence in 1..=8u64 {
+            let sequence: u64 = bridge.publish_observation(&app, false);
+            assert_eq!(sequence, expected_sequence);
+            assert_eq!(bridge.observation_seq(), expected_sequence);
+            let _: usize = bridge.poll_budgeted(&mut app, 0);
+        }
+        assert_eq!(bridge.dropped_observations(), 7);
+        let observation: Option<AiObservationFrame> = bridge.consume_observation();
+        let frame: AiObservationFrame = observation.unwrap();
+        assert_eq!(frame.get_observation_seq(), 8);
+        assert_eq!(frame.get_dropped_since_last_read(), 7);
+        assert!(frame.get_gap_detected());
+        assert!(bridge.revoke_session("current-thread-token"));
+    });
 }
 
 #[test]
@@ -364,16 +402,16 @@ fn ai_schema_v2_direct_query_parity_same_frame_layout_state_and_redaction() {
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(16.0))
-            Space::Gap(8.0)
+            Space::Gap(Length::Number(8.0))
         });
         let title: NodeId = ctx.text(
             "Account Settings".to_string(),
             style! {
-                Text::Size(16.0)
+                Text::Size(Length::Number(16.0))
             },
         );
         let mut title_a11y: A11yProps =
@@ -390,13 +428,13 @@ fn ai_schema_v2_direct_query_parity_same_frame_layout_state_and_redaction() {
                 false,
             ),
             style! {
-                Size::Width(Length::Number(220.0))
-                Size::Height(Length::Number(32.0))
+                Width::Size(Length::Number(220.0))
+                Height::Size(Length::Number(32.0))
             },
         );
         let token_text: NodeId = ctx.text("ghp_live_token_abc".to_string(), Style::default());
         let hidden_panel: NodeId = ctx.view(style! {
-            Layout::Display(None)
+            Layout::Display(Display::None)
         });
         let hidden_text: NodeId = ctx.text("Hidden Detail".to_string(), Style::default());
         ctx.append(hidden_panel, hidden_text);

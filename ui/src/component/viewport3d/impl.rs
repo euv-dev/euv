@@ -943,33 +943,33 @@ impl EuvViewport3D {
             let _: bool = inspector_open.set_if_changed(next);
         };
         let inline_overlay_style: Style = style! {
-            Flex::Direction(Row)
-            Layout::Position(Absolute)
+            Flex::Direction(FlexDirection::Row)
+            Layout::Position(Position::Absolute)
             Space::Inset(Inset::new(Some(SPACE_SM), Some(SPACE_SM), None, None))
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_XS)
-            Layout::ZIndex(10)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+            Layout::ZIndex(ZIndex::Layer(10))
         };
         let base_container_style: Style = style! {
-            Flex::Direction(Row)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(VIEWPORT3D_DEFAULT_HEIGHT))
-            Space::Gap(SPACE_MD)
-            Flex::AlignItems(Stretch)
-            Layout::Overflow(Hidden)
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(VIEWPORT3D_DEFAULT_HEIGHT))
+            Space::Gap(Length::Number(SPACE_MD))
+            Flex::AlignItems(AlignItems::Stretch)
+            Layout::Overflow(Overflow::Hidden)
         };
         let root_style: Style = base_container_style.with_overrides(*style);
         let stage_style: Style = style! {
-            Flex::Direction(Column)
-            Layout::Position(Relative)
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Size::Height(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Layout::Position(Position::Relative)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Height::Size(Length::Percent(100.0))
             Paint::Background(palette.get_media_surface())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(geometry.get_radius_md())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
+            Layout::Overflow(Overflow::Hidden)
         };
         let inspector_rail_opt: Option<NodeId> = if inspector_enabled {
             Some(mount_viewport3d_inspector_rail(Viewport3DInspectorSpec {
@@ -1007,26 +1007,26 @@ impl EuvViewport3D {
             };
             style! {
                 Layout::Display(display_mode)
-                Flex::AlignItems(Center)
+                Flex::AlignItems(AlignItems::Center)
             }
         };
         let portal_style: Style = style! {
-            Flex::Direction(Column)
-            Layout::Display(None)
-            Layout::Position(Fixed)
+            Flex::Direction(FlexDirection::Column)
+            Layout::Display(Display::None)
+            Layout::Position(Position::Fixed)
             Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(0.0))
             Space::Margin(Edges::all(0.0))
             Paint::Background(palette.get_media_surface())
             Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))
-            Paint::Radius(0.0)
-            Layout::Overflow(Hidden)
-            Interact::PointerEvents(None)
-            Interact::StopScroll(true)
-            Interact::StopEvent(true)
-            Layout::ZIndex(Z_INDEX_FULLSCREEN)
+            Paint::Radius(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
+            Interact::PointerEvents(PointerEvents::None)
+            Interact::StopScroll(Toggle::On)
+            Interact::StopEvent(Toggle::On)
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
         };
         let mut fs_portal: NodeId = NodeId::default();
         let root: NodeId = view! {
@@ -1101,25 +1101,25 @@ impl EuvViewport3D {
             });
             let fs_exit_btn: NodeId = mount_viewport3d_fullscreen_button(fs_sig, true, base_tokens);
             let fs_root_style: Style = style! {
-                Flex::Direction(Column)
-                Layout::Position(Relative)
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Layout::Position(Position::Relative)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
                 Space::Padding(Edges::all(0.0))
                 Space::Margin(Edges::all(0.0))
                 Paint::Background(live_p.get_media_surface())
-                Layout::Overflow(Hidden)
-                Interact::StopEvent(true)
+                Layout::Overflow(Overflow::Hidden)
+                Interact::StopEvent(Toggle::On)
             };
             let fs_controls_style = move || -> Style {
                 let (top_inset, right_inset): (f32, f32) =
                     resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
                 style! {
-                    Flex::Direction(Row)
-                    Layout::Position(Absolute)
+                    Flex::Direction(FlexDirection::Row)
+                    Layout::Position(Position::Absolute)
                     Space::Inset(Inset::new(Some(top_inset), Some(right_inset), None, None))
-                    Flex::AlignItems(Center)
-                    Layout::ZIndex(10)
+                    Flex::AlignItems(AlignItems::Center)
+                    Layout::ZIndex(ZIndex::Layer(10))
                 }
             };
             view! {

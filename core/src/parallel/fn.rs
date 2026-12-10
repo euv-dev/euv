@@ -1,6 +1,6 @@
 use super::*;
 
-/// Persistent worker loop executing epochs with hybrid adaptive spin-then-park synchronization.
+/// Persistent worker loop executing epochs with hybrid adaptive spin-then-poll synchronization.
 ///
 /// # Arguments
 ///
@@ -38,46 +38,37 @@ pub(crate) fn engine_worker_thread_loop(
                 spin_loop();
                 continue;
             }
-            let Ok(mut guard) = slot.lock.lock() else {
-                return;
-            };
             slot.parked.store(1, Ordering::SeqCst);
-            let parked_ptr: Option<usize> = loop {
-                let locked_epoch: usize = slot.epoch.load(Ordering::SeqCst);
-                if locked_epoch != seen_epoch {
-                    let ptr: usize = shared.active_job.load(Ordering::Acquire);
-                    if ptr != 0 {
-                        seen_epoch = locked_epoch;
-                        break Some(ptr);
-                    }
-                }
-                if shared.shutdown.load(Ordering::SeqCst) != 0 {
-                    break None;
-                }
-                let Ok(next_guard) = slot.wake.wait(guard) else {
-                    break None;
-                };
-                guard = next_guard;
-            };
-            slot.parked.store(0, Ordering::SeqCst);
-            let Some(ptr) = parked_ptr else {
-                return;
-            };
-            break ptr;
+            let pending_epoch: bool = slot.epoch.load(Ordering::SeqCst) != seen_epoch
+                && shared.active_job.load(Ordering::Acquire) != 0;
+            let shutting_down: bool = shared.shutdown.load(Ordering::SeqCst) != 0;
+            if !pending_epoch && !shutting_down {
+                park_timeout(Duration::from_micros(ENGINE_WORKER_PARK_TIMEOUT_US));
+            }
+            slot.parked.store(0, Ordering::Relaxed);
         };
-        // SAFETY: Caller pins `EngineDispatchJob` on stack until `workers_done >= active_workers`.
+        // SAFETY: Caller pins `EngineDispatchJob` on stack until every dispatched worker increments `workers_done`.
         let job: &EngineDispatchJob = unsafe { &*(job_ptr as *const EngineDispatchJob) };
         // SAFETY: `job.payload_ptr` remains valid until this worker increments `workers_done`.
-        unsafe {
-            (job.invoke)(job.payload_ptr, worker_lane_id);
+        let invoke_result: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: `job.payload_ptr` remains valid until this worker increments `workers_done`.
+            unsafe {
+                (job.invoke)(job.payload_ptr, worker_lane_id);
+            }
+        }));
+        if invoke_result.is_err() {
+            slot.alive.store(0, Ordering::SeqCst);
         }
-        let expected: usize = shared.active_workers.load(Ordering::Acquire);
-        let finished: usize = job.workers_done.fetch_add(1, Ordering::SeqCst) + 1;
-        if finished >= expected
-            && shared.caller_parked.load(Ordering::SeqCst) != 0
-            && let Ok(_caller_guard) = shared.caller_lock.lock()
+        let caller_thread: Thread = job.caller_thread.clone();
+        let dispatch_workers: usize = job.dispatch_workers;
+        let prev_done: usize = job.workers_done.fetch_add(1, Ordering::SeqCst);
+        if prev_done.saturating_add(1) >= dispatch_workers
+            && job.caller_parked.load(Ordering::SeqCst) != 0
         {
-            shared.wake_caller.notify_one();
+            caller_thread.unpark();
+        }
+        if let Err(payload) = invoke_result {
+            resume_unwind(payload);
         }
     }
 }

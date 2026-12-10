@@ -122,7 +122,7 @@ pub struct IosPlatform {
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) metal_driver: Option<Arc<Mutex<NativeGpuDriver>>>,
+    pub(crate) metal_driver: Option<Arc<RwLock<NativeGpuDriver>>>,
     /// Live `CADisplayLink`, Metal `presentedTime`, upload strategy, and failover telemetry.
     #[get(type(copy))]
     pub(crate) present_telemetry: IosPresentTelemetry,

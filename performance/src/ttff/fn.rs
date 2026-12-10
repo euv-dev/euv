@@ -70,43 +70,43 @@ pub fn measure_single_cold_start_ttff() -> ColdStartTtffStages {
     let geometry: ThemeGeometry = tokens.get_geometry();
     let _: NodeId = app.mount(|| {
         let column_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_SM)
-            Layout::Overflow(Hidden)
+            Space::Gap(Length::Number(SPACE_SM))
+            Layout::Overflow(Overflow::Hidden)
             Paint::Background(palette.get_background())
         };
         let grid_style: Style = style! {
-            Layout::GridColumns(3)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Layout::GridColumns(GridTracks::Count(3))
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let column_secondary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_SM))
-            Space::Gap(SPACE_XS)
-            Layout::Overflow(Hidden)
+            Space::Gap(Length::Number(SPACE_XS))
+            Layout::Overflow(Overflow::Hidden)
             Paint::Background(palette.get_card())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(geometry.get_radius_md())
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
             Paint::Shadow(geometry.get_shadow_sm())
         };
         let text_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(13.0)
-            Text::Weight(SemiBold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(13.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(palette.get_card_foreground())
         };
         let text_secondary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(11.0)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(11.0))
             Text::Color(palette.get_muted_foreground())
         };
         let row_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::JustifyContent(SpaceBetween)
-            Flex::AlignItems(Center)
+            Width::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
         };
         view! {
             column {

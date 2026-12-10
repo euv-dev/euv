@@ -55,7 +55,7 @@ fn parse_verify_http_url(base_url: &str) -> io::Result<(String, String)> {
     parse_http_url_authority(base_url, VERIFY_ERR_INVALID_URL)
 }
 
-/// Queries a live `DevAutomationBridge` at `live_url` via `GET /euv/verify-protocol?suite=...`.
+/// Queries a live `DevAutomationBridge` at `live_url` with viewport and fail-fast disabled.
 ///
 /// # Arguments
 ///
@@ -69,8 +69,42 @@ pub fn fetch_live_verify_report(
     live_url: &str,
     suite: VerifySuiteFilter,
 ) -> io::Result<VerifyProtocolReportV1> {
+    fetch_live_verify_report_with_flags(live_url, suite, false, false)
+}
+
+/// Queries a live `DevAutomationBridge` with explicit viewport and fail-fast flags.
+///
+/// # Arguments
+///
+/// - `&str` - Base HTTP URL of the live bridge.
+/// - `VerifySuiteFilter` - Suite filter forwarded in the query string.
+/// - `bool` - Whether the bridge should sweep all canonical responsive viewports.
+/// - `bool` - Whether the bridge should stop after the first failed suite.
+///
+/// # Returns
+///
+/// - `io::Result<VerifyProtocolReportV1>` - Parsed live protocol report or transport/parse error.
+pub fn fetch_live_verify_report_with_flags(
+    live_url: &str,
+    suite: VerifySuiteFilter,
+    viewports: bool,
+    fail_fast: bool,
+) -> io::Result<VerifyProtocolReportV1> {
     let (host_port, prefix): (String, String) = parse_verify_http_url(live_url)?;
-    let path: String = format!("{prefix}{VERIFY_HTTP_PATH}?suite={}", suite.as_str());
+    let viewports_value: &str = if viewports {
+        VERIFY_HTTP_QUERY_TRUE
+    } else {
+        VERIFY_HTTP_QUERY_FALSE
+    };
+    let fail_fast_value: &str = if fail_fast {
+        VERIFY_HTTP_QUERY_TRUE
+    } else {
+        VERIFY_HTTP_QUERY_FALSE
+    };
+    let path: String = format!(
+        "{prefix}{VERIFY_HTTP_PATH}?{VERIFY_HTTP_QUERY_SUITE}={}&{VERIFY_HTTP_QUERY_VIEWPORTS}={viewports_value}&{VERIFY_HTTP_QUERY_FAIL_FAST}={fail_fast_value}",
+        suite.as_str()
+    );
     let mut stream: TcpStream = TcpStream::connect(&host_port)?;
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -192,11 +226,12 @@ pub fn format_verify_report_table(report: &VerifyProtocolReportV1) -> String {
         report.get_elapsed_ms(),
     );
     out.push_str(&format!(
-        "  {:<22} {:<6} {:>6}ms  anomalies={} themes={} min_wcag={} blur_err={}\n",
+        "  {:<22} {:<6} {:>6}ms  anomalies={} warnings={} themes={} min_wcag={} blur_err={}\n",
         VERIFY_ROW_UI,
         suite_status_tag(ui.get_status()),
         ui.get_elapsed_ms(),
         fmt_measured_u64(ui.get_anomaly_error_count()),
+        fmt_measured_u64(ui.get_anomaly_warning_count()),
         fmt_measured_u64(ui.get_theme_pairs_checked()),
         fmt_measured_f64(ui.get_min_wcag_contrast_ratio()),
         fmt_measured_u64(ui.get_blur_zorder_violation_count()),
@@ -237,6 +272,28 @@ pub fn format_verify_report_table(report: &VerifyProtocolReportV1) -> String {
         fmt_measured_f64(vis.get_reference_ssim()),
         fmt_measured_f64(vis.get_reference_psnr_db()),
     ));
+    let skipped_suites: usize = [
+        ui.get_status(),
+        inter.get_status(),
+        perf.get_status(),
+        vis.get_status(),
+    ]
+    .iter()
+    .filter(|status: &&VerifySuiteStatus| matches!(status, VerifySuiteStatus::Skipped))
+    .count();
+    let diagnostics: String = format!(
+        "  diagnostics: suites=4 failures={} errors={} warnings={} skipped={} commit={} mode={}\n",
+        report.get_failures().len(),
+        fmt_measured_u64(ui.get_anomaly_error_count()),
+        fmt_measured_u64(ui.get_anomaly_warning_count()),
+        skipped_suites,
+        report.get_commit_sha(),
+        match report.get_execution_mode() {
+            VerifyExecutionMode::HeadlessCpu => VERIFY_MODE_HEADLESS_CPU,
+            VerifyExecutionMode::LiveBridge => VERIFY_MODE_LIVE_BRIDGE,
+        },
+    );
+    out.push_str(&diagnostics);
     if !report.get_failures().is_empty() {
         out.push_str("  failures:\n");
         for failure in report.get_failures().iter() {
@@ -251,6 +308,163 @@ pub fn format_verify_report_table(report: &VerifyProtocolReportV1) -> String {
         }
     }
     out
+}
+
+/// Loads and parses a previous `VerifyProtocolReportV1` JSON file for cross-round metric comparison.
+///
+/// # Arguments
+///
+/// - `&Path` - Path to previous verify report JSON file.
+///
+/// # Returns
+///
+/// - `io::Result<VerifyProtocolReportV1>` - Parsed protocol report or I/O/parse error.
+pub fn load_verify_report(path: &Path) -> io::Result<VerifyProtocolReportV1> {
+    let raw: String = fs::read_to_string(path)?;
+    from_str::<VerifyProtocolReportV1>(&raw).map_err(|err: serde_json::Error| {
+        Error::new(
+            ErrorKind::InvalidData,
+            format!("{VERIFY_ERR_INVALID_COMPARE} ({}): {err}", path.display()),
+        )
+    })
+}
+
+/// Formats an integer `MeasuredValue<u64>` before-vs-after comparison row when both values are measured.
+///
+/// # Arguments
+///
+/// - `&str` - Metric identifier label.
+/// - `&MeasuredValue<u64>` - Previous-round metric value.
+/// - `&MeasuredValue<u64>` - Current-round metric value.
+///
+/// # Returns
+///
+/// - `String` - Formatted comparison line.
+#[must_use]
+fn format_u64_diff_row(
+    label: &str,
+    prev: &MeasuredValue<u64>,
+    curr: &MeasuredValue<u64>,
+) -> String {
+    match (prev.as_measured(), curr.as_measured()) {
+        (Some(&p_val), Some(&c_val)) => {
+            let delta: i128 = (c_val as i128) - (p_val as i128);
+            format!("    {label:<38} {p_val:>8} -> {c_val:<10} ({delta:+})")
+        }
+        _ => format!("    {label:<38} {VERIFY_UNOBS_LABEL}"),
+    }
+}
+
+/// Formats a floating-point `MeasuredValue<f64>` before-vs-after comparison row with percentage delta.
+///
+/// # Arguments
+///
+/// - `&str` - Metric identifier label.
+/// - `&MeasuredValue<f64>` - Previous-round metric value.
+/// - `&MeasuredValue<f64>` - Current-round metric value.
+///
+/// # Returns
+///
+/// - `String` - Formatted comparison line.
+#[must_use]
+fn format_f64_diff_row(
+    label: &str,
+    prev: &MeasuredValue<f64>,
+    curr: &MeasuredValue<f64>,
+) -> String {
+    match (prev.as_measured(), curr.as_measured()) {
+        (Some(&p_val), Some(&c_val)) => {
+            let delta: f64 = c_val - p_val;
+            let pct: f64 = if p_val.abs() > 1.0e-12 {
+                (delta / p_val) * 100.0
+            } else {
+                0.0
+            };
+            format!("    {label:<38} {p_val:>8.4} -> {c_val:<10.4} ({delta:+.4}, {pct:+.2}%)")
+        }
+        _ => format!("    {label:<38} {VERIFY_UNOBS_LABEL}"),
+    }
+}
+
+/// Formats a concise multi-metric observable diff block comparing `prev` against `curr`.
+///
+/// # Arguments
+///
+/// - `&VerifyProtocolReportV1` - Previous-round report.
+/// - `&VerifyProtocolReportV1` - Current-round report.
+///
+/// # Returns
+///
+/// - `String` - Multi-line observable metric delta summary.
+#[must_use]
+pub fn format_verify_comparison_table(
+    prev: &VerifyProtocolReportV1,
+    curr: &VerifyProtocolReportV1,
+) -> String {
+    let p_ui: &UiConsistencySuiteReport = prev.get_suites().get_ui_consistency();
+    let c_ui: &UiConsistencySuiteReport = curr.get_suites().get_ui_consistency();
+    let p_perf: &PerfNonRegressionSuiteReport = prev.get_suites().get_perf_non_regression();
+    let c_perf: &PerfNonRegressionSuiteReport = curr.get_suites().get_perf_non_regression();
+    let p_vis: &VisualQualitySuiteReport = prev.get_suites().get_visual_quality();
+    let c_vis: &VisualQualitySuiteReport = curr.get_suites().get_visual_quality();
+    let rows: [String; 11] = [
+        format!(
+            "  {VERIFY_DIFF_HEADER} {} -> {}",
+            prev.get_commit_sha(),
+            curr.get_commit_sha()
+        ),
+        format_u64_diff_row(
+            VERIFY_METRIC_UI_ERRORS,
+            p_ui.get_anomaly_error_count(),
+            c_ui.get_anomaly_error_count(),
+        ),
+        format_u64_diff_row(
+            VERIFY_METRIC_UI_WARNINGS,
+            p_ui.get_anomaly_warning_count(),
+            c_ui.get_anomaly_warning_count(),
+        ),
+        format_f64_diff_row(
+            VERIFY_METRIC_UI_WCAG,
+            p_ui.get_min_wcag_contrast_ratio(),
+            c_ui.get_min_wcag_contrast_ratio(),
+        ),
+        format_f64_diff_row(
+            VERIFY_METRIC_PERF_P50,
+            p_perf.get_frame_latency_p50_ms(),
+            c_perf.get_frame_latency_p50_ms(),
+        ),
+        format_f64_diff_row(
+            VERIFY_METRIC_PERF_P95,
+            p_perf.get_frame_latency_p95_ms(),
+            c_perf.get_frame_latency_p95_ms(),
+        ),
+        format_f64_diff_row(
+            VERIFY_METRIC_PERF_P99,
+            p_perf.get_frame_latency_p99_ms(),
+            c_perf.get_frame_latency_p99_ms(),
+        ),
+        format_f64_diff_row(
+            VERIFY_METRIC_PERF_TTFF,
+            p_perf.get_cold_ttff_ms(),
+            c_perf.get_cold_ttff_ms(),
+        ),
+        format_u64_diff_row(
+            VERIFY_METRIC_PERF_ALLOCS,
+            p_perf.get_steady_state_alloc_count(),
+            c_perf.get_steady_state_alloc_count(),
+        ),
+        format_f64_diff_row(
+            VERIFY_METRIC_VIS_SHARP,
+            p_vis.get_hidpi_sharpness_score(),
+            c_vis.get_hidpi_sharpness_score(),
+        ),
+        format_f64_diff_row(
+            VERIFY_METRIC_VIS_FLICKER,
+            p_vis.get_temporal_3d_flicker_variance(),
+            c_vis.get_temporal_3d_flicker_variance(),
+        ),
+    ];
+    rows.join("\n")
 }
 
 /// Executes `euv verify`, writes optional `--json-out`, validates report integrity, and returns exit status via `io::Result<String>`.
@@ -268,6 +482,8 @@ pub fn execute_verify_command(options: &VerifyCliOptions) -> io::Result<String> 
         baseline,
         live_url,
         json_out,
+        compare,
+        viewports,
         fail_fast,
         json,
     } = options;
@@ -275,13 +491,20 @@ pub fn execute_verify_command(options: &VerifyCliOptions) -> io::Result<String> 
         Some(explicit_path) => Some(load_verify_baseline(explicit_path)?),
         None => None,
     };
+    let prev_report_opt: Option<VerifyProtocolReportV1> = match compare.as_ref() {
+        Some(prev_path) => Some(load_verify_report(prev_path)?),
+        None => None,
+    };
     let mut report: VerifyProtocolReportV1 = match live_url.as_deref() {
-        Some(url_str) => fetch_live_verify_report(url_str, *suite)?,
+        Some(url_str) => {
+            fetch_live_verify_report_with_flags(url_str, *suite, *viewports, *fail_fast)?
+        }
         None => {
             let mut run_cfg: VerifyRunConfig = VerifyRunConfig::default();
             let _: &mut VerifyRunConfig = run_cfg
                 .set_suite_filter(*suite)
                 .set_commit_sha(resolve_git_commit_sha())
+                .set_multi_viewport(*viewports)
                 .set_fail_fast(*fail_fast);
             run_headless_verify_protocol(&run_cfg)
         }
@@ -304,7 +527,14 @@ pub fn execute_verify_command(options: &VerifyCliOptions) -> io::Result<String> 
     let rendered: String = if *json {
         pretty_json
     } else {
-        format_verify_report_table(&report)
+        let base_table: String = format_verify_report_table(&report);
+        match prev_report_opt.as_ref() {
+            Some(prev_rep) => {
+                let diff_table: String = format_verify_comparison_table(prev_rep, &report);
+                format!("{base_table}\n{diff_table}")
+            }
+            None => base_table,
+        }
     };
     if !validation_errors.is_empty() {
         let joined: String = validation_errors.join("\n  - ");

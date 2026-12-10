@@ -611,6 +611,21 @@ pub struct ShowcaseState {
     pub(crate) water_host: GameEngineHost,
     /// Embedded Blender 3D Studio & Massive-Asset Streaming Stress Lab host (zero allocation at boot until `/blender` is visited).
     pub(crate) blender_host: GameEngineHost,
+    /// Records whether the latest pointer gesture explicitly targeted an Input control.
+    #[get(pub(crate))]
+    pub(crate) input_focus_opt_out: Rc<Cell<bool>>,
+    /// Nodes already bound to Input-focus opt-in or opt-out pointer handlers.
+    #[get(pub(crate))]
+    pub(crate) input_focus_handler_nodes: Rc<RefCell<Vec<NodeId>>>,
+    /// Primary interactive viewport node for each game-like showcase route.
+    #[get(pub(crate))]
+    pub(crate) primary_game_viewports: Rc<RefCell<Vec<(&'static str, NodeId)>>>,
+    /// Zero-allocation `/game` gameplay telemetry shared with the arena scene.
+    #[get(pub(crate))]
+    pub(crate) game_playability_stats: Rc<Cell<Game2dPlayabilityStats>>,
+    /// Viewport-local `/game` pointer aim and press state.
+    #[get(pub(crate))]
+    pub(crate) game_pointer_state: Rc<Cell<Game2dPointerState>>,
     /// Shared cross-platform procedural game audio session powering `/game`, `/game3d`, and `/water`.
     pub(crate) game_audio: GameAudioSession,
     /// Global game audio mute toggle synchronized across `/game`, `/game3d`, and `/water`.
@@ -776,6 +791,64 @@ pub struct ShowcaseState {
     pub(crate) game_fullscreen_open_cell: Rc<Cell<Option<Signal<bool>>>>,
 }
 
+/// Pointer aim state local to the `/game` arena viewport.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub(crate) struct Game2dPointerState {
+    /// Last pointer position relative to the arena viewport.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) position: Point,
+    /// Whether the pointer is currently pressed inside the arena.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) active: bool,
+    /// Whether a valid in-arena pointer position has been recorded.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) valid: bool,
+}
+
+/// Zero-allocation gameplay telemetry used by inline playability controls and tests.
+#[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
+pub(crate) struct Game2dPlayabilityStats {
+    /// Total fixed simulation ticks completed by the current arena.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) ticks: u64,
+    /// Cumulative projectile launches since the arena scene was created.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) fire_count: u64,
+    /// Cumulative dash impulse launches since the arena scene was created.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) dash_count: u64,
+    /// Cumulative explicit arena resets since the arena scene was created.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) reset_count: u64,
+    /// Cumulative pause and resume transitions.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) pause_transitions: u64,
+    /// Whether arena gameplay is currently paused.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) paused: bool,
+    /// Current player world-space X coordinate.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) player_x: f32,
+    /// Current player world-space Y coordinate.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) player_y: f32,
+    /// Current player aim angle in radians.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) aim_rad: f32,
+}
+
 /// Full-featured 2D arcade arena scene powered by `GameWorld`, `PhysicsWorld2D`, `Camera2D`, `ParticleSystem`, `TileMap`, `ActionMap`, and `AudioBus`.
 #[derive(Clone, Data, Debug)]
 pub struct DemoPhysicsScene {
@@ -857,6 +930,14 @@ pub struct DemoPhysicsScene {
     pub(crate) shockwaves: [(f32, f32, f32, f32); 16],
     /// Shared lazy fullscreen toggle signal allowing the `F` keyboard shortcut to toggle `/game` fullscreen.
     pub(crate) fullscreen_open_cell: Rc<Cell<Option<Signal<bool>>>>,
+    /// Zero-allocation gameplay telemetry cell shared with showcase state.
+    #[get(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) playability_stats: Rc<Cell<Game2dPlayabilityStats>>,
+    /// Viewport-local pointer aim state shared with the `/game` page.
+    #[get(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) pointer_state: Rc<Cell<Game2dPointerState>>,
 }
 
 /// Pre-built Vice Boulevard 3D city bundle assembled off-thread or from the cached world template so `/game3d` entry installs in O(1) without main-thread mesh or GPU buffer packing stutters.

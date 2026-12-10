@@ -946,11 +946,7 @@ unsafe extern "C" fn macos_ime_yes(_self: *mut c_void, _cmd: *mut c_void) -> i8 
 ///
 /// - `i8` - `1` when marked text is non-empty, `0` otherwise.
 unsafe extern "C" fn macos_ime_has_marked_text(_self: *mut c_void, _cmd: *mut c_void) -> i8 {
-    if let Ok(guard) = MACOS_IME_STATE.lock() {
-        i8::from(!guard.marked_text.is_empty())
-    } else {
-        0
-    }
+    i8::from(!read_macos_ime_state().marked_text.is_empty())
 }
 
 /// `NSTextInputClient` callback returning the UTF-16 range of currently marked composition text.
@@ -964,9 +960,8 @@ unsafe extern "C" fn macos_ime_has_marked_text(_self: *mut c_void, _cmd: *mut c_
 ///
 /// - `NsRange` - Active marked range or `{NSNotFound, 0}` when inactive.
 unsafe extern "C" fn macos_ime_marked_range(_self: *mut c_void, _cmd: *mut c_void) -> NsRange {
-    if let Ok(guard) = MACOS_IME_STATE.lock()
-        && !guard.marked_text.is_empty()
-    {
+    let guard: RwLockReadGuard<'static, MacOsImeState> = read_macos_ime_state();
+    if !guard.marked_text.is_empty() {
         return NsRange {
             location: 0,
             length: guard.marked_text.encode_utf16().count(),
@@ -1077,10 +1072,9 @@ unsafe extern "C" fn macos_ime_first_rect(
             *actual = range;
         }
     }
-    let (cursor_rect, win_ptr): (Rect, usize) = if let Ok(guard) = MACOS_IME_STATE.lock() {
+    let (cursor_rect, win_ptr): (Rect, usize) = {
+        let guard: RwLockReadGuard<'static, MacOsImeState> = read_macos_ime_state();
         (guard.cursor_rect, guard.active_window_ptr)
-    } else {
-        (Rect::new(0.0, 0.0, 1.0, 18.0), 0)
     };
     let view_h: f64 = f64::from(
         macos_view_logical_size(self_view)
@@ -1130,31 +1124,30 @@ unsafe extern "C" fn macos_ime_insert_text(
         .chars()
         .filter(|ch: &char| !('\u{F700}'..='\u{F8FF}').contains(ch))
         .collect();
-    if let Ok(mut guard) = MACOS_IME_STATE.lock() {
-        let had_marked: bool = !guard.marked_text.is_empty();
-        if !had_marked
-            && (text.is_empty()
-                || text
-                    .chars()
-                    .all(|ch: char| ch.is_control() || ('\u{F700}'..='\u{F8FF}').contains(&ch)))
-        {
-            return;
-        }
-        if had_marked {
-            guard.marked_text.clear();
-            guard
-                .pending_events
-                .push(ImeEvent::Preedit(String::new(), None));
-        }
-        let clean: String = text
-            .chars()
-            .filter(|ch: &char| !ch.is_control() && !('\u{F700}'..='\u{F8FF}').contains(ch))
-            .collect();
-        if !clean.is_empty() {
-            guard.pending_events.push(ImeEvent::Commit(clean));
-        }
-        guard.consumed_keydown = true;
+    let mut guard: RwLockWriteGuard<'static, MacOsImeState> = write_macos_ime_state();
+    let had_marked: bool = !guard.marked_text.is_empty();
+    if !had_marked
+        && (text.is_empty()
+            || text
+                .chars()
+                .all(|ch: char| ch.is_control() || ('\u{F700}'..='\u{F8FF}').contains(&ch)))
+    {
+        return;
     }
+    if had_marked {
+        guard.marked_text.clear();
+        guard
+            .pending_events
+            .push(ImeEvent::Preedit(String::new(), None));
+    }
+    let clean: String = text
+        .chars()
+        .filter(|ch: &char| !ch.is_control() && !('\u{F700}'..='\u{F8FF}').contains(ch))
+        .collect();
+    if !clean.is_empty() {
+        guard.pending_events.push(ImeEvent::Commit(clean));
+    }
+    guard.consumed_keydown = true;
 }
 
 /// `NSTextInputClient` callback updating live marked (pre-edit) text during CJK or dead-key composition.
@@ -1174,21 +1167,20 @@ unsafe extern "C" fn macos_ime_set_marked_text(
     _replacement: NsRange,
 ) {
     let text: String = macos_extract_ns_text(a_string);
-    if let Ok(mut guard) = MACOS_IME_STATE.lock() {
-        guard.marked_text = text.clone();
-        let sel: Option<(usize, usize)> = if text.is_empty() {
-            None
-        } else {
-            Some((
-                selected_range.location,
-                selected_range
-                    .location
-                    .saturating_add(selected_range.length),
-            ))
-        };
-        guard.pending_events.push(ImeEvent::Preedit(text, sel));
-        guard.consumed_keydown = true;
-    }
+    let mut guard: RwLockWriteGuard<'static, MacOsImeState> = write_macos_ime_state();
+    guard.marked_text = text.clone();
+    let sel: Option<(usize, usize)> = if text.is_empty() {
+        None
+    } else {
+        Some((
+            selected_range.location,
+            selected_range
+                .location
+                .saturating_add(selected_range.length),
+        ))
+    };
+    guard.pending_events.push(ImeEvent::Preedit(text, sel));
+    guard.consumed_keydown = true;
 }
 
 /// `NSTextInputClient` callback clearing active marked composition text.
@@ -1198,13 +1190,12 @@ unsafe extern "C" fn macos_ime_set_marked_text(
 /// - `*mut c_void` - `EuvImeView` receiver.
 /// - `*mut c_void` - Objective-C selector.
 unsafe extern "C" fn macos_ime_unmark_text(_self: *mut c_void, _cmd: *mut c_void) {
-    if let Ok(mut guard) = MACOS_IME_STATE.lock() {
-        guard.marked_text.clear();
-        guard
-            .pending_events
-            .push(ImeEvent::Preedit(String::new(), None));
-        guard.consumed_keydown = true;
-    }
+    let mut guard: RwLockWriteGuard<'static, MacOsImeState> = write_macos_ime_state();
+    guard.marked_text.clear();
+    guard
+        .pending_events
+        .push(ImeEvent::Preedit(String::new(), None));
+    guard.consumed_keydown = true;
 }
 
 /// `NSResponder` callback swallowing AppKit editing selectors (`insertNewline:`, `deleteBackward:`, `moveLeft:`, etc.) without system alert beeps so `euv-core` handles editing keys cleanly.
@@ -1436,6 +1427,26 @@ pub(crate) fn macos_ime_view_class() -> *mut c_void {
     addr as *mut c_void
 }
 
+/// Acquires the shared macOS IME state for reading without treating transient contention as inactive state.
+/// IME guards never span await points, so the final blocking fallback cannot wait on a same-thread holder.
+///
+/// # Returns
+///
+/// - `RwLockReadGuard<'static, MacOsImeState>` - Acquired IME state read guard.
+fn read_macos_ime_state() -> RwLockReadGuard<'static, MacOsImeState> {
+    safe_rwlock_read(&MACOS_IME_STATE).unwrap_or_else(|| MACOS_IME_STATE.blocking_read())
+}
+
+/// Acquires the shared macOS IME state for writing without dropping transient input transitions.
+/// IME guards never span await points, so the final blocking fallback cannot wait on a same-thread holder.
+///
+/// # Returns
+///
+/// - `RwLockWriteGuard<'static, MacOsImeState>` - Acquired IME state write guard.
+fn write_macos_ime_state() -> RwLockWriteGuard<'static, MacOsImeState> {
+    safe_rwlock_write(&MACOS_IME_STATE).unwrap_or_else(|| MACOS_IME_STATE.blocking_write())
+}
+
 /// Updates the active macOS IME focus state and candidate-window anchor rectangle from `WindowCommand::SetIme`.
 ///
 /// # Arguments
@@ -1450,7 +1461,8 @@ pub(crate) fn macos_set_ime_state(
     enabled: bool,
     cursor_rect: Rect,
 ) {
-    let had_marked: bool = if let Ok(mut guard) = MACOS_IME_STATE.lock() {
+    let had_marked: bool = {
+        let mut guard: RwLockWriteGuard<'static, MacOsImeState> = write_macos_ime_state();
         let prev_marked: bool = !guard.marked_text.is_empty();
         guard.active = enabled;
         guard.active_window_ptr = ns_window;
@@ -1459,8 +1471,6 @@ pub(crate) fn macos_set_ime_state(
             guard.marked_text.clear();
         }
         prev_marked
-    } else {
-        false
     };
     if enabled && ns_window != 0 && ns_view != 0 {
         let _: bool = objc_send_bool1(
@@ -2030,10 +2040,7 @@ pub(crate) fn macos_translate_single_event(
                     if let Some(rec) = windows.get_mut(&wid) {
                         rec.set_pointer_inside(true);
                     }
-                    let has_marked: bool = MACOS_IME_STATE
-                        .lock()
-                        .map(|guard: MutexGuard<'_, MacOsImeState>| !guard.marked_text.is_empty())
-                        .unwrap_or(false);
+                    let has_marked: bool = !read_macos_ime_state().marked_text.is_empty();
                     if has_marked && view_ptr != 0 {
                         let input_ctx: *mut c_void = objc_send_ptr0(
                             view_ptr as *mut c_void,
@@ -2043,11 +2050,8 @@ pub(crate) fn macos_translate_single_event(
                             let _: bool =
                                 objc_send_bool1(input_ctx, objc_sel(OBJC_SEL_HANDLE_EVENT), event);
                         }
-                        let drained: Vec<ImeEvent> = if let Ok(mut guard) = MACOS_IME_STATE.lock() {
-                            take(&mut guard.pending_events)
-                        } else {
-                            Vec::new()
-                        };
+                        let drained: Vec<ImeEvent> =
+                            take(&mut write_macos_ime_state().pending_events);
                         for ime_ev in drained.into_iter() {
                             out_events.push(WindowEvent::Ime(wid, ime_ev));
                         }
@@ -2244,17 +2248,13 @@ pub(crate) fn macos_translate_single_event(
                 if is_input_source_shortcut {
                     forward_to_appkit = true;
                 } else if !mods.get_meta() && !mods.get_ctrl() {
-                    let ime_active: bool = MACOS_IME_STATE
-                        .lock()
-                        .map(|guard: MutexGuard<'_, MacOsImeState>| guard.active)
-                        .unwrap_or(false);
+                    let ime_active: bool = read_macos_ime_state().active;
                     if ime_active && view_ptr != 0 {
-                        let had_marked_before: bool = if let Ok(mut guard) = MACOS_IME_STATE.lock()
-                        {
+                        let had_marked_before: bool = {
+                            let mut guard: RwLockWriteGuard<'static, MacOsImeState> =
+                                write_macos_ime_state();
                             guard.consumed_keydown = false;
                             !guard.marked_text.is_empty()
-                        } else {
-                            false
                         };
                         let arr_cls: *mut c_void = objc_class(OBJC_CLS_NS_ARRAY);
                         let event_arr: *mut c_void =
@@ -2266,17 +2266,16 @@ pub(crate) fn macos_translate_single_event(
                                 event_arr,
                             );
                         }
-                        let (ime_events, has_marked_now, consumed): (Vec<ImeEvent>, bool, bool) =
-                            if let Ok(mut guard) = MACOS_IME_STATE.lock() {
-                                let drained: Vec<ImeEvent> = take(&mut guard.pending_events);
-                                (
-                                    drained,
-                                    !guard.marked_text.is_empty(),
-                                    guard.consumed_keydown,
-                                )
-                            } else {
-                                (Vec::new(), false, false)
-                            };
+                        let (ime_events, has_marked_now, consumed): (Vec<ImeEvent>, bool, bool) = {
+                            let mut guard: RwLockWriteGuard<'static, MacOsImeState> =
+                                write_macos_ime_state();
+                            let drained: Vec<ImeEvent> = take(&mut guard.pending_events);
+                            (
+                                drained,
+                                !guard.marked_text.is_empty(),
+                                guard.consumed_keydown,
+                            )
+                        };
                         for ime_ev in ime_events.into_iter() {
                             out_events.push(WindowEvent::Ime(wid, ime_ev));
                         }
@@ -3690,7 +3689,7 @@ pub(crate) fn macos_webview_open(url: &str, title: &str) -> bool {
         if !webview_ptr.is_null() && host_view != content_view {
             let stale_ptr: *mut c_void = MACOS_ACTIVE_WEBVIEW.swap(null_mut(), Ordering::AcqRel);
             MACOS_WEBVIEW_HOST_VIEW.store(null_mut(), Ordering::Release);
-            if let Ok(mut cache_guard) = MACOS_WEBVIEW_FRAME_CACHE.lock() {
+            if let Ok(mut cache_guard) = MACOS_WEBVIEW_FRAME_CACHE.try_write() {
                 *cache_guard = None;
             }
             if !stale_ptr.is_null() {
@@ -3727,7 +3726,7 @@ pub(crate) fn macos_webview_open(url: &str, title: &str) -> bool {
                 objc_send_ptr1(content_view, objc_sel(OBJC_SEL_ADD_SUBVIEW), webview_ptr);
             MACOS_ACTIVE_WEBVIEW.store(webview_ptr, Ordering::Release);
             MACOS_WEBVIEW_HOST_VIEW.store(content_view, Ordering::Release);
-            if let Ok(mut cache_guard) = MACOS_WEBVIEW_FRAME_CACHE.lock() {
+            if let Ok(mut cache_guard) = MACOS_WEBVIEW_FRAME_CACHE.try_write() {
                 *cache_guard = Some(MacOsWebViewFrameCache {
                     left_px: -1.0,
                     top_px: -1.0,
@@ -3771,9 +3770,9 @@ pub(crate) fn macos_webview_frame(
     let is_empty_rect: bool = width_px < 1.0 || height_px < 1.0;
     let should_hide: bool = is_empty_rect || alpha_val <= MACOS_WEBVIEW_ALPHA_EPSILON;
     let prev_cache: Option<MacOsWebViewFrameCache> = MACOS_WEBVIEW_FRAME_CACHE
-        .lock()
+        .try_read()
         .ok()
-        .and_then(|guard: MutexGuard<'_, Option<MacOsWebViewFrameCache>>| *guard);
+        .and_then(|guard: RwLockReadGuard<'_, Option<MacOsWebViewFrameCache>>| *guard);
     if should_hide {
         if let Some(prev) = prev_cache
             && prev.get_hidden()
@@ -3786,7 +3785,7 @@ pub(crate) fn macos_webview_frame(
             objc_send_void_f64(webview_ptr, objc_sel(OBJC_SEL_SET_ALPHA_VALUE), 0.0);
             true
         });
-        if let Ok(mut cache_guard) = MACOS_WEBVIEW_FRAME_CACHE.lock() {
+        if let Ok(mut cache_guard) = MACOS_WEBVIEW_FRAME_CACHE.try_write() {
             *cache_guard = Some(MacOsWebViewFrameCache {
                 left_px: -1.0,
                 top_px: -1.0,
@@ -3850,7 +3849,7 @@ pub(crate) fn macos_webview_frame(
         }
         true
     });
-    if let Ok(mut cache_guard) = MACOS_WEBVIEW_FRAME_CACHE.lock() {
+    if let Ok(mut cache_guard) = MACOS_WEBVIEW_FRAME_CACHE.try_write() {
         *cache_guard = Some(MacOsWebViewFrameCache {
             left_px,
             top_px,
@@ -3901,7 +3900,7 @@ pub(crate) fn macos_webview_close() -> bool {
         let _: bool = macos_webview_load_url(webview_ptr, MACOS_WEBVIEW_BLANK_URL);
         true
     });
-    if let Ok(mut cache_guard) = MACOS_WEBVIEW_FRAME_CACHE.lock() {
+    if let Ok(mut cache_guard) = MACOS_WEBVIEW_FRAME_CACHE.try_write() {
         *cache_guard = Some(MacOsWebViewFrameCache {
             left_px: -1.0,
             top_px: -1.0,
@@ -3923,7 +3922,7 @@ pub(crate) fn macos_webview_close() -> bool {
 pub(crate) fn macos_webview_destroy() -> bool {
     let webview_ptr: *mut c_void = MACOS_ACTIVE_WEBVIEW.swap(null_mut(), Ordering::AcqRel);
     MACOS_WEBVIEW_HOST_VIEW.store(null_mut(), Ordering::Release);
-    if let Ok(mut cache_guard) = MACOS_WEBVIEW_FRAME_CACHE.lock() {
+    if let Ok(mut cache_guard) = MACOS_WEBVIEW_FRAME_CACHE.try_write() {
         *cache_guard = None;
     }
     if webview_ptr.is_null() {

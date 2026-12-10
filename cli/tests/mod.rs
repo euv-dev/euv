@@ -6,8 +6,10 @@ mod cli;
 mod dx;
 mod hot_ota;
 mod pipeline;
+mod round1_crash_prevention;
 mod verify;
 
+use clap::CommandFactory;
 use euv_core::compute_crc32;
 #[cfg(feature = "update-server")]
 use euv_core::{
@@ -25,6 +27,7 @@ use euv_core::{
 };
 #[cfg(feature = "update-server")]
 use serde_json::json;
+use std::sync::Mutex;
 #[cfg(feature = "update-server")]
 use std::{rc::Rc, str::Lines, sync::atomic::AtomicUsize};
 

@@ -24,6 +24,10 @@ euv = { workspace = true }
 euv-ui = { workspace = true }
 
 serde = { workspace = true }
+tokio = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }
 lombok-macros = { workspace = true }
+
+[target.'cfg(not(target_arch="wasm32"))'.dependencies]
+tokio = { workspace = true, features = ["rt", "sync", "rt-multi-thread"] }

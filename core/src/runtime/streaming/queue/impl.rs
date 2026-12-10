@@ -29,13 +29,13 @@ impl Default for PriorityStreamQueue {
     /// - `Self` - Initialized empty 4-lane queue.
     fn default() -> Self {
         Self {
-            inner: Mutex::new(PriorityQueueInner::default()),
+            inner: RwLock::new(PriorityQueueInner::default()),
             non_empty_mask: AtomicU8::new(0),
             queued_count: AtomicUsize::new(0),
             next_generation: AtomicU64::new(1),
             shutdown: AtomicBool::new(false),
             #[cfg(not(target_arch = "wasm32"))]
-            wake_signal: Condvar::new(),
+            wake_generation: AtomicU64::new(0),
         }
     }
 }
@@ -92,11 +92,10 @@ impl PriorityStreamQueue {
             next_generation,
             ..
         } = self;
-        let Ok(mut guard) = inner.lock() else {
-            return (
-                StreamRequestHandle::new(key_hash, priority, CancelToken::default()),
-                false,
-            );
+        let mut guard: RwLockWriteGuard<'_, PriorityQueueInner> = loop {
+            if let Some(guard) = safe_rwlock_write(inner) {
+                break guard;
+            }
         };
         if let Some(existing) = guard.active_entries.get_mut(&key_hash)
             && !existing.cancel_token.is_cancelled()
@@ -133,8 +132,10 @@ impl PriorityStreamQueue {
                 self.sync_lane_atomics(&guard);
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    let Self { wake_signal, .. } = self;
-                    wake_signal.notify_one();
+                    let Self {
+                        wake_generation, ..
+                    } = self;
+                    wake_generation.fetch_add(1, Ordering::Release);
                 }
             }
             return (
@@ -169,8 +170,10 @@ impl PriorityStreamQueue {
         telemetry.inc_active_jobs();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Self { wake_signal, .. } = self;
-            wake_signal.notify_one();
+            let Self {
+                wake_generation, ..
+            } = self;
+            wake_generation.fetch_add(1, Ordering::Release);
         }
         (StreamRequestHandle::new(key_hash, priority, token), true)
     }
@@ -191,8 +194,10 @@ impl PriorityStreamQueue {
             next_generation,
             ..
         } = self;
-        let Ok(mut guard) = inner.lock() else {
-            return false;
+        let mut guard: RwLockWriteGuard<'_, PriorityQueueInner> = loop {
+            if let Some(guard) = safe_rwlock_write(inner) {
+                break guard;
+            }
         };
         let Some(existing) = guard.active_entries.get_mut(&key_hash) else {
             return false;
@@ -221,8 +226,10 @@ impl PriorityStreamQueue {
         self.sync_lane_atomics(&guard);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Self { wake_signal, .. } = self;
-            wake_signal.notify_one();
+            let Self {
+                wake_generation, ..
+            } = self;
+            wake_generation.fetch_add(1, Ordering::Release);
         }
         true
     }
@@ -239,8 +246,10 @@ impl PriorityStreamQueue {
     /// - `bool` - `true` when an active request was found and cancelled.
     pub fn cancel(&self, key_hash: u64, telemetry: &StreamingTelemetryCounters) -> bool {
         let Self { inner, .. } = self;
-        let Ok(mut guard) = inner.lock() else {
-            return false;
+        let mut guard: RwLockWriteGuard<'_, PriorityQueueInner> = loop {
+            if let Some(guard) = safe_rwlock_write(inner) {
+                break guard;
+            }
         };
         if let Some(removed) = guard.active_entries.remove(&key_hash) {
             removed.cancel_token.cancel();
@@ -265,8 +274,10 @@ impl PriorityStreamQueue {
     #[must_use]
     pub fn is_active_generation(&self, key_hash: u64, generation: u64) -> bool {
         let Self { inner, .. } = self;
-        let Ok(guard) = inner.lock() else {
-            return false;
+        let guard: RwLockReadGuard<'_, PriorityQueueInner> = loop {
+            if let Some(guard) = safe_rwlock_read(inner) {
+                break guard;
+            }
         };
         guard
             .active_entries
@@ -294,8 +305,10 @@ impl PriorityStreamQueue {
         telemetry: &StreamingTelemetryCounters,
     ) -> bool {
         let Self { inner, .. } = self;
-        let Ok(mut guard) = inner.lock() else {
-            return false;
+        let mut guard: RwLockWriteGuard<'_, PriorityQueueInner> = loop {
+            if let Some(guard) = safe_rwlock_write(inner) {
+                break guard;
+            }
         };
         let matches_live: bool =
             guard
@@ -384,13 +397,15 @@ impl PriorityStreamQueue {
         if non_empty_mask.load(Ordering::Acquire) == 0 {
             return None;
         }
-        let Ok(mut guard) = inner.lock() else {
-            return None;
+        let mut guard: RwLockWriteGuard<'_, PriorityQueueInner> = loop {
+            if let Some(guard) = safe_rwlock_write(inner) {
+                break guard;
+            }
         };
         self.pop_valid_from_guard(&mut guard, worker_index)
     }
 
-    /// Parks a native background worker thread on `wake_signal` until work arrives or shutdown is requested.
+    /// Polls native background worker threads until work arrives or shutdown is requested.
     ///
     /// # Arguments
     ///
@@ -405,23 +420,29 @@ impl PriorityStreamQueue {
         let Self {
             inner,
             shutdown,
-            wake_signal,
+            wake_generation,
             ..
         } = self;
-        let Ok(mut guard) = inner.lock() else {
-            return None;
-        };
+        let mut observed_generation: u64 = wake_generation.load(Ordering::Acquire);
         loop {
-            if let Some(item) = self.pop_valid_from_guard(&mut guard, worker_index) {
-                return Some(item);
+            {
+                let Some(mut guard): Option<RwLockWriteGuard<'_, PriorityQueueInner>> =
+                    safe_rwlock_write(inner)
+                else {
+                    continue;
+                };
+                if let Some(item) = self.pop_valid_from_guard(&mut guard, worker_index) {
+                    return Some(item);
+                }
             }
             if shutdown.load(Ordering::Acquire) {
                 return None;
             }
-            let Ok(next_guard) = wake_signal.wait(guard) else {
-                return None;
-            };
-            guard = next_guard;
+            let current_generation: u64 = wake_generation.load(Ordering::Acquire);
+            if current_generation == observed_generation {
+                sleep(Duration::from_micros(250));
+            }
+            observed_generation = current_generation;
         }
     }
 
@@ -431,8 +452,10 @@ impl PriorityStreamQueue {
         shutdown.store(true, Ordering::Release);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Self { wake_signal, .. } = self;
-            wake_signal.notify_all();
+            let Self {
+                wake_generation, ..
+            } = self;
+            wake_generation.fetch_add(1, Ordering::Release);
         }
     }
 
@@ -459,8 +482,10 @@ impl PriorityStreamQueue {
     #[must_use]
     pub fn lane_len(&self, priority: StreamPriority) -> usize {
         let Self { inner, .. } = self;
-        let Ok(guard) = inner.lock() else {
-            return 0;
+        let guard: RwLockReadGuard<'_, PriorityQueueInner> = loop {
+            if let Some(guard) = safe_rwlock_read(inner) {
+                break guard;
+            }
         };
         guard.lanes[stream_priority_lane_index(priority)].len()
     }
@@ -473,8 +498,10 @@ impl PriorityStreamQueue {
     #[must_use]
     pub fn active_count(&self) -> usize {
         let Self { inner, .. } = self;
-        let Ok(guard) = inner.lock() else {
-            return 0;
+        let guard: RwLockReadGuard<'_, PriorityQueueInner> = loop {
+            if let Some(guard) = safe_rwlock_read(inner) {
+                break guard;
+            }
         };
         guard.active_entries.len()
     }

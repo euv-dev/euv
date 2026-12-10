@@ -13,7 +13,7 @@ impl BandWorkerPool {
     pub(crate) fn new() -> Self {
         let initial_cap: usize = ENGINE_WORKER_MAX_THREADS.saturating_mul(2);
         Self {
-            dispatch_tasks: Mutex::new(BandDispatchScratch {
+            dispatch_tasks: RwLock::new(BandDispatchScratch {
                 tasks: Vec::with_capacity(initial_cap),
                 diff_counts: Vec::with_capacity(initial_cap + 1),
                 bin_cursors: Vec::with_capacity(initial_cap),
@@ -154,7 +154,7 @@ impl BandWorkerPool {
                 (scale, aa, restore),
             );
         }
-        let Ok(mut scratch) = dispatch_tasks.try_lock() else {
+        let Ok(mut scratch) = dispatch_tasks.try_write() else {
             return Self::execute_serial(
                 (slice, fb_w, start_y, total_rows, start_byte),
                 commands,
@@ -373,7 +373,7 @@ impl BandWorkerPool {
             run_band_job_loop(&job);
             return job.total_shaded.load(Ordering::Acquire);
         }
-        let Ok(_guard) = dispatch_tasks.try_lock() else {
+        let Ok(_guard) = dispatch_tasks.try_write() else {
             run_band_job_loop(&job);
             return job.total_shaded.load(Ordering::Acquire);
         };
@@ -432,7 +432,7 @@ impl BandWorkerPool {
             run_band_job_loop(&job);
             return;
         }
-        let Ok(_guard) = dispatch_tasks.try_lock() else {
+        let Ok(_guard) = dispatch_tasks.try_write() else {
             run_band_job_loop(&job);
             return;
         };
@@ -2119,8 +2119,18 @@ impl SoftwareRenderer {
     ///
     /// - `bool` - `true` when the framebuffer was allocated or resized.
     pub(crate) fn resize_framebuffer_and_invalidate(&mut self, width: u32, height: u32) -> bool {
-        let (_, resized): (&mut Framebuffer, bool) = self.ensure_framebuffer(width, height);
+        let (pixel_len, resized): (usize, bool) = {
+            let (framebuffer, framebuffer_resized): (&mut Framebuffer, bool) =
+                self.ensure_framebuffer(width, height);
+            (framebuffer.get_pixels().len(), framebuffer_resized)
+        };
         if resized {
+            let Self {
+                base_cache_pixels, ..
+            } = self;
+            if base_cache_pixels.len() != pixel_len {
+                base_cache_pixels.resize(pixel_len, 0);
+            }
             self.invalidate_resize_caches();
         }
         resized

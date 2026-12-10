@@ -1431,4 +1431,151 @@ impl SplitLayoutCache {
             && *synced_tree_revision == tree.get_revision()
             && synced_root.is_valid()
     }
+
+    /// Pre-sizes all SoA cache arrays to `arena_len` and returns a raw disjoint per-slot writer view.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable split layout cache.
+    /// - `usize` - Minimum arena slot capacity to guarantee.
+    ///
+    /// # Returns
+    ///
+    /// - `DisjointSplitCacheView` - Disjoint raw pointer view valid for the active commit wave.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn as_disjoint_commit_view(&mut self, arena_len: usize) -> DisjointSplitCacheView {
+        self.ensure_len(arena_len);
+        let Self {
+            node_gens,
+            content_gens,
+            invalidated_epochs,
+            measure_slots,
+            final_slots,
+            text_hashes,
+            subtree_bounds,
+            subtree_flags,
+            pass_epoch,
+            ..
+        } = self;
+        DisjointSplitCacheView {
+            node_gens_ptr: node_gens.as_mut_ptr(),
+            content_gens_ptr: content_gens.as_mut_ptr(),
+            invalidated_epochs_ptr: invalidated_epochs.as_mut_ptr(),
+            measure_slots_ptr: measure_slots.as_mut_ptr(),
+            final_slots_ptr: final_slots.as_mut_ptr(),
+            text_hashes_ptr: text_hashes.as_mut_ptr(),
+            subtree_bounds_ptr: subtree_bounds.as_mut_ptr(),
+            subtree_flags_ptr: subtree_flags.as_mut_ptr(),
+            arena_len: node_gens.len(),
+            pass_epoch: *pass_epoch,
+        }
+    }
+}
+
+/// Disjoint per-slot cache writer is `Send` across parallel commit chunks.
+#[cfg(not(target_arch = "wasm32"))]
+unsafe impl Send for DisjointSplitCacheView {}
+
+/// Disjoint per-slot cache writer is `Sync` across parallel commit chunks touching bijective BFS arena indices.
+#[cfg(not(target_arch = "wasm32"))]
+unsafe impl Sync for DisjointSplitCacheView {}
+
+/// Lock-free disjoint per-slot writeback helper for `DisjointSplitCacheView`.
+#[cfg(not(target_arch = "wasm32"))]
+/// Inherent implementation of [`DisjointSplitCacheView`].
+impl DisjointSplitCacheView {
+    /// Commits a computed parallel layout slot exclusively into `idx`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Disjoint cache view.
+    /// - `usize` - Unique arena slot index owned by this worker.
+    /// - `u32` - Live node generation.
+    /// - `Option<FinalLayoutSlot>` - Computed final layout slot.
+    /// - `Rect` - Conservative subtree bounding box.
+    /// - `bool` - Whether subtree contains non-zero z-index children.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    pub(crate) unsafe fn commit_slot(
+        &self,
+        idx: usize,
+        node_gen: u32,
+        slot_opt: Option<FinalLayoutSlot>,
+        sub_bounds: Rect,
+        has_nonzero_z: bool,
+    ) {
+        let Self {
+            node_gens_ptr,
+            content_gens_ptr,
+            invalidated_epochs_ptr,
+            measure_slots_ptr,
+            final_slots_ptr,
+            text_hashes_ptr,
+            subtree_bounds_ptr,
+            subtree_flags_ptr,
+            arena_len,
+            pass_epoch,
+        } = *self;
+        if idx >= arena_len {
+            return;
+        }
+        // SAFETY: Caller guarantees `idx` is bijectively owned by a single BFS slot across all workers.
+        unsafe {
+            let cur_node_gen: u32 = *node_gens_ptr.add(idx);
+            let next_gen: u32 = if cur_node_gen != node_gen {
+                *node_gens_ptr.add(idx) = node_gen;
+                *content_gens_ptr.add(idx) = 1;
+                *invalidated_epochs_ptr.add(idx) = pass_epoch;
+                *measure_slots_ptr.add(idx) = [MeasureCacheSlot::default(); MEASURE_CACHE_SLOTS];
+                *text_hashes_ptr.add(idx) = NodeTextHashSlot::default();
+                1
+            } else {
+                let cur_cgen: u32 = *content_gens_ptr.add(idx);
+                let wrapped: bool = cur_cgen == u32::MAX;
+                let bumped: u32 = cur_cgen.wrapping_add(1).max(1);
+                *content_gens_ptr.add(idx) = bumped;
+                *invalidated_epochs_ptr.add(idx) = pass_epoch;
+                if wrapped {
+                    *measure_slots_ptr.add(idx) =
+                        [MeasureCacheSlot::default(); MEASURE_CACHE_SLOTS];
+                }
+                bumped
+            };
+            if let Some(mut slot) = slot_opt {
+                slot.subtree_gen = next_gen;
+                let hidden: bool = slot.hidden;
+                let space: AvailableSpace = slot.space;
+                let size: Size = slot.size;
+                let dep_flags: u8 = slot.dep_flags;
+                let min_avail_w: f32 = slot.min_avail_w;
+                *final_slots_ptr.add(idx) = Some(slot);
+                if !hidden {
+                    let (known_w, known_h): (f32, f32) = space.known_dimensions();
+                    let vp: Size = space.get_viewport();
+                    (*measure_slots_ptr.add(idx))[0] = MeasureCacheSlot {
+                        occupied: true,
+                        known_w,
+                        known_h,
+                        avail_w: space.get_width(),
+                        avail_h: space.get_height(),
+                        viewport_w: vp.get_width(),
+                        viewport_h: vp.get_height(),
+                        min_avail_w,
+                        run_mode: LayoutRunMode::PerformLayout,
+                        content_gen: next_gen,
+                        dep_flags,
+                        size,
+                    };
+                }
+            } else {
+                *final_slots_ptr.add(idx) = None;
+            }
+            *subtree_bounds_ptr.add(idx) = sub_bounds;
+            *subtree_flags_ptr.add(idx) = if has_nonzero_z {
+                SUBTREE_FLAG_VALID | SUBTREE_FLAG_NONZERO_Z_CHILD
+            } else {
+                SUBTREE_FLAG_VALID
+            };
+        }
+    }
 }

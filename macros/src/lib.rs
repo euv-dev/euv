@@ -34,7 +34,7 @@ use {
         Attribute, Data, DeriveInput, Error, Expr, ExprPath, ExprRange, Field, Fields, FnArg,
         GenericArgument, Ident, ImplGenerics, Item, ItemFn, ItemStruct, LitBool, LitInt, LitStr,
         Meta, Pat, Path, PathArguments, PathSegment, RangeLimits, Result, ReturnType, Stmt, Token,
-        Type, TypeGenerics, Visibility, WhereClause, braced, parenthesized,
+        Type, TypeGenerics, UnOp, Visibility, WhereClause, braced, parenthesized,
         parse::{Parse, ParseBuffer, ParseStream},
         parse_macro_input,
         punctuated::Punctuated,
@@ -78,7 +78,7 @@ use {
 ///     view! {
 ///         column {
 ///             style: {
-///                 Size::Width(Length::Number(100.0))
+///                 Width::Size(Length::Number(100.0))
 ///             }
 ///         }
 ///     }
@@ -157,9 +157,64 @@ pub fn view(input: TokenStream) -> TokenStream {
     expand_view(parsed).into()
 }
 
-/// Keyless compile-time style macro compiling newline-separated 7-domain enum rules (`Flex`, `Layout`, `Size`, `Space`, `Paint`, `Text`, `Interact`) directly into zero-copy `Style` constructor functions or `Style` expressions.
+/// Keyless compile-time style macro compiling newline-separated subject-first typed enum rules (`Width`, `Height`, `Aspect`, `Flex`, `Layout`, `Space`, `Paint`, `Text`, `Interact`) directly into zero-copy `Style` constructor functions or `Style` expressions.
 ///
-/// Legacy bare enum rules, legacy `Type::new(...)` single-field wrappers, and bare tuple calls are rejected at compile time:
+/// ```
+/// use euv::*;
+///
+/// let card_style: Style = style! {
+///     Flex::Direction(FlexDirection::Column)
+///     Layout::Overflow(Overflow::Hidden)
+///     Width::Size(Length::Percent(100.0))
+///     Width::Max(Length::Number(480.0))
+///     Height::Min(Length::Number(120.0))
+///     Aspect::Ratio(Ratio::Wide)
+///     Space::Padding(Edges::all(16.0))
+///     Space::Gap(Length::Number(8.0))
+///     Paint::Radius(Length::Number(12.0))
+///     Paint::Opacity(Opacity::Opaque)
+///     Text::Size(Length::Number(14.0))
+///     Text::Weight(FontWeight::Bold)
+///     Text::LineHeight(LineHeight::Normal)
+///     Interact::Cursor(CursorIcon::Pointer)
+///     Interact::StopScroll(Toggle::On)
+/// };
+/// assert_eq!(card_style.text_ref().get_weight(), FontWeight::Bold);
+/// ```
+///
+/// Inverted `Size::*` rules, bare magic variant words, raw primitive literals, legacy bare enums, and legacy `Type::new(...)` wrappers are rejected at compile time:
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// let _inverted_size: Style = style! {
+///     Size::Width(Length::Number(120.0))
+/// };
+/// ```
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// let _bare_variant: Style = style! {
+///     Text::Weight(Bold)
+/// };
+/// ```
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// let _raw_number: Style = style! {
+///     Text::Size(14.0)
+/// };
+/// ```
+///
+/// ```compile_fail
+/// use euv::*;
+///
+/// let _raw_bool: Style = style! {
+///     Interact::StopScroll(true)
+/// };
+/// ```
 ///
 /// ```compile_fail
 /// use euv::*;
@@ -217,7 +272,7 @@ pub fn view(input: TokenStream) -> TokenStream {
 /// use euv::*;
 ///
 /// let _same_line: Style = style! {
-///     Flex::AlignItems(Center) Layout::Overflow(Hidden)
+///     Flex::AlignItems(AlignItems::Center) Layout::Overflow(Overflow::Hidden)
 /// };
 /// ```
 ///
@@ -225,8 +280,8 @@ pub fn view(input: TokenStream) -> TokenStream {
 /// use euv::*;
 ///
 /// let _semicolons: Style = style! {
-///     Flex::AlignItems(Center);
-///     Layout::Overflow(Hidden);
+///     Flex::AlignItems(AlignItems::Center);
+///     Layout::Overflow(Overflow::Hidden);
 /// };
 /// ```
 ///

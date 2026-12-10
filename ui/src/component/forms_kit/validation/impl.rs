@@ -520,30 +520,30 @@ impl EuvFormField {
             Color,
         ) = Self::caption_colors(init_palette);
         let root_base_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_XS)
-            if disabled { Paint::Opacity(FORM_FIELD_DISABLED_OPACITY) } else { Paint::Opacity(1.0) }
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_XS))
+            if disabled { Paint::Opacity(Opacity::Number(FORM_FIELD_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let label_row_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_XS)
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let label_text_style: Style = style! {
-            Text::Size(FORM_FIELD_LABEL_FONT_SIZE)
-            Text::Weight(Medium)
+            Text::Size(Length::Number(FORM_FIELD_LABEL_FONT_SIZE))
+            Text::Weight(FontWeight::Medium)
             Text::Color(label_fg)
         };
         let req_text_style: Style = style! {
-            Text::Size(FORM_FIELD_LABEL_FONT_SIZE)
-            Text::Weight(SemiBold)
+            Text::Size(Length::Number(FORM_FIELD_LABEL_FONT_SIZE))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(required_fg)
         };
         let body_col_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_XS)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_XS))
         };
         let init_caption_state: (String, Color, bool) = {
             let active_err: Option<String> = error_sig_opt
@@ -570,8 +570,8 @@ impl EuvFormField {
         let init_caption_visible: bool = !init_caption_state.0.trim().is_empty();
         let caption_style: Style = style! {
             Layout::Display(if init_caption_visible { Display::Flex } else { Display::None })
-            Size::Width(Length::Percent(100.0))
-            Text::Size(FORM_FIELD_CAPTION_FONT_SIZE)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(FORM_FIELD_CAPTION_FONT_SIZE))
             Text::Color(init_caption_state.1)
         };
         let a11y_group_label: String = if label_owned.trim().is_empty() {

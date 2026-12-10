@@ -353,3 +353,29 @@ pub(crate) struct FlexLineContext {
     #[get(type(copy))]
     pub(crate) mode: LayoutRunMode,
 }
+
+/// Raw disjoint per-slot writer view into `SplitLayoutCache` for parallel layout arena writeback.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DisjointSplitCacheView {
+    /// Raw mutable pointer to `SplitLayoutCache::node_gens`.
+    pub(crate) node_gens_ptr: *mut u32,
+    /// Raw mutable pointer to `SplitLayoutCache::content_gens`.
+    pub(crate) content_gens_ptr: *mut u32,
+    /// Raw mutable pointer to `SplitLayoutCache::invalidated_epochs`.
+    pub(crate) invalidated_epochs_ptr: *mut u32,
+    /// Raw mutable pointer to `SplitLayoutCache::measure_slots`.
+    pub(crate) measure_slots_ptr: *mut [MeasureCacheSlot; MEASURE_CACHE_SLOTS],
+    /// Raw mutable pointer to `SplitLayoutCache::final_slots`.
+    pub(crate) final_slots_ptr: *mut Option<FinalLayoutSlot>,
+    /// Raw mutable pointer to `SplitLayoutCache::text_hashes`.
+    pub(crate) text_hashes_ptr: *mut NodeTextHashSlot,
+    /// Raw mutable pointer to `SplitLayoutCache::subtree_bounds`.
+    pub(crate) subtree_bounds_ptr: *mut Rect,
+    /// Raw mutable pointer to `SplitLayoutCache::subtree_flags`.
+    pub(crate) subtree_flags_ptr: *mut u8,
+    /// Guaranteed length of all backing arrays.
+    pub(crate) arena_len: usize,
+    /// Active layout pass epoch.
+    pub(crate) pass_epoch: u32,
+}

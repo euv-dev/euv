@@ -130,12 +130,16 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
     let sys_count_sig: Signal<u32> = state.get_system_event_count();
     let (ev_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let persist_ctx: Context = current_context();
+        let fg_ctx: Context = current_context();
+        let sys_ctx: Context = current_context();
         state.bind_persistence(&persist_ctx);
         let _: SystemEventSubscription = on_background(move || {
             bg_state.freeze_for_background();
         });
         let _: SystemEventSubscription = on_foreground(move || {
             fg_state.restore_from_foreground();
+            let route: String = fg_state.get_route().get_untracked();
+            let _: bool = fg_state.focus_primary_game_viewport_with_context(&route, &fg_ctx);
         });
         let _: SystemEventSubscription = on_system_event(move |system_event: &SystemEvent| {
             if matches!(system_event, SystemEvent::Terminate) {
@@ -144,6 +148,8 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                 reset_fullscreen_state();
             } else if matches!(system_event, SystemEvent::Foreground) {
                 sys_state.restore_from_foreground();
+                let route: String = sys_state.get_route().get_untracked();
+                let _: bool = sys_state.focus_primary_game_viewport_with_context(&route, &sys_ctx);
             } else if let SystemEvent::DeepLink(raw_uri) = system_event {
                 let stripped: &str = raw_uri
                     .trim()
@@ -218,9 +224,9 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
         let hub: DynamicUpdateHub = state_c.get_dynamic_hub().clone();
         let cmd_open: Signal<bool> = state_c.get_cmd_palette_open();
         let column_quaternary_style: Style = style! {
-            Layout::Position(Absolute)
-            Size::Width(Length::Number(0.0))
-            Size::Height(Length::Number(0.0))
+            Layout::Position(Position::Absolute)
+            Width::Size(Length::Number(0.0))
+            Height::Size(Length::Number(0.0))
         };
         let cmd_slot: NodeId = view! {
             column {
@@ -275,8 +281,8 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
         vec![global_wasm_slot, cmd_slot]
     };
     let column_tertiary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Size::Height(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
     };
     let root_node: NodeId = view! {
         column {
@@ -348,7 +354,7 @@ pub(crate) fn mount_native_app_shell(
         vec![sidebar_node]
     };
     let nav_col_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
     };
     let nav: NodeId = view! {
         column {
@@ -392,9 +398,31 @@ pub(crate) fn mount_native_app_shell(
     let router_path_sig: Signal<String> = router.get_current_path();
     let reduced_motion_sig: Signal<bool> = state_shell.get_reduced_motion();
     let ui_context: Context = current_context();
+    let route_focus_state: ShowcaseState = state_shell.clone();
+    let route_focus_ctx: Context = current_context();
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let target: String = route_sig.get();
+            let is_game_route: bool = target == ROUTE_GAME
+                || target == ROUTE_GAME_3D
+                || target == ROUTE_WATER
+                || target == ROUTE_BLENDER;
+            if is_game_route {
+                let input_focused: bool = route_focus_ctx.get_scene().with_read(
+                    |tree: &SceneTree| {
+                        tree.get_focus()
+                            .focused_node()
+                            .and_then(|focused_id: NodeId| tree.get_node(focused_id))
+                            .is_some_and(|node: &SceneNode| {
+                                matches!(node.get_kind(), NodeKind::Input(_))
+                            })
+                    },
+                    false,
+                );
+                if input_focused {
+                    route_focus_state.get_input_focus_opt_out().set(true);
+                }
+            }
             if router_sync_in.get_current_path().get_untracked() != target {
                 router_sync_in.push(&target);
             }
@@ -466,15 +494,77 @@ pub(crate) fn mount_native_app_shell(
         vec![palette_btn_desk, palette_btn_mob],
     );
     let column_secondary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Size::Height(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
     };
-    view! {
+    let mut root_node: NodeId = NodeId::default();
+    let root: NodeId = view! {
         column {
+            node_ref: root_node
             style: column_secondary_style
             { shell_node }
             { scheme_portal }
         }
+    };
+    let pointer_state: ShowcaseState = state_shell.clone();
+    let pointer_scene: SceneHandle = ui_context.get_scene().clone();
+    let input_scene: SceneHandle = pointer_scene.clone();
+    let input_handler: EventHandler = Rc::new(RefCell::new(move |event: &Event| {
+        let target: NodeId = event.get_target();
+        let input_clicked: bool = input_scene.with_read(
+            |tree: &SceneTree| {
+                let mut cursor: Option<NodeId> = Some(target);
+                while let Some(node_id) = cursor {
+                    let Some(node) = tree.get_node(node_id) else {
+                        return false;
+                    };
+                    if matches!(node.get_kind(), NodeKind::Input(_)) {
+                        return true;
+                    }
+                    cursor = node.parent_id();
+                }
+                false
+            },
+            false,
+        );
+        pointer_state.get_input_focus_opt_out().set(input_clicked);
+        pointer_state.get_game_audio().unlock_from_user_gesture();
+    }));
+    chain_pointer_event_handler(
+        &pointer_scene,
+        page_node,
+        EventKind::PointerDown(Point::default()),
+        input_handler,
+    );
+    root
+}
+
+/// Binds explicit Input presses to the game-route focus opt-out state.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Shared showcase state owning focus opt-out state.
+/// - `NodeId` - Mounted route root whose Input descendants should be bound.
+fn bind_route_input_focus_handlers(state: &ShowcaseState, root: NodeId) {
+    let scene: SceneHandle = current_context().get_scene().clone();
+    let inputs: Vec<NodeId> = scene.with_read(
+        |tree: &SceneTree| {
+            let mut collected: Vec<NodeId> = Vec::new();
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() || !matches!(node.get_kind(), NodeKind::Input(_)) {
+                    continue;
+                }
+                let node_id: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if tree.is_in_subtree(node_id, root) {
+                    collected.push(node_id);
+                }
+            }
+            collected
+        },
+        Vec::new(),
+    );
+    for input in inputs {
+        bind_node_input_focus_handler(state, input, true);
     }
 }
 
@@ -514,7 +604,9 @@ pub(crate) fn mount_route_by_name(
         .find(|spec: &&ShowcaseRouteSpec| spec.get_path() == route)
         .map(|spec: &ShowcaseRouteSpec| spec.get_mount())
         .unwrap_or(mount_overview_page);
-    builder(state, tokens)
+    let page: NodeId = builder(state, tokens);
+    bind_route_input_focus_handlers(state, page);
+    page
 }
 
 /// Builds the horizontal swipe route order: the five bottom-nav destinations first, then every remaining registry route in sidebar order.
@@ -923,39 +1015,39 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
         let mut txt_id: NodeId = NodeId::default();
         let mut chk_id: NodeId = NodeId::default();
         let row_secondary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(SCHEME_DROPDOWN_ITEM_HEIGHT))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(SCHEME_DROPDOWN_ITEM_HEIGHT))
             Space::Padding(Edges::symmetric(0.0, SPACE_SM))
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(init_bg)
-            Paint::Radius(item_r)
-            Layout::Overflow(Hidden)
-            Interact::Cursor(Pointer)
-            Interact::StopEvent(true)
+            Paint::Radius(Length::Number(item_r))
+            Layout::Overflow(Overflow::Hidden)
+            Interact::Cursor(CursorIcon::Pointer)
+            Interact::StopEvent(Toggle::On)
         };
         let view_style: Style = style! {
-            Size::Width(Length::Number(12.0))
-            Size::Height(Length::Number(12.0))
-            Flex::Shrink(0.0)
+            Width::Size(Length::Number(12.0))
+            Height::Size(Length::Number(12.0))
+            Flex::Shrink(FlexFactor::None)
             Paint::Background(init_swatch)
             Paint::Border(Border::new(1.0, palette.get_border()))
-            Paint::Radius(RADIUS_PILL)
+            Paint::Radius(Length::Number(RADIUS_PILL))
         };
         let text_style: Style = style! {
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Text::Size(13.0)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(13.0))
             Text::Weight(if is_sel { FontWeight::SemiBold } else { FontWeight::Normal })
             Text::Color(init_fg)
-            Layout::Overflow(Hidden)
-            Text::Overflow(Ellipsis)
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         let canvas_secondary_style: Style = style! {
-            Size::Width(Length::Number(13.0))
-            Size::Height(Length::Number(13.0))
-            Flex::Shrink(0.0)
+            Width::Size(Length::Number(13.0))
+            Height::Size(Length::Number(13.0))
+            Flex::Shrink(FlexFactor::None)
         };
         let row_id: NodeId = view! {
             row {
@@ -993,33 +1085,33 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
     let mut card: NodeId = NodeId::default();
     let mut scroll_list: NodeId = NodeId::default();
     let portal_style: Style = style! {
-        Layout::Display(None)
-        Layout::Position(Fixed)
+        Layout::Display(Display::None)
+        Layout::Position(Position::Fixed)
         Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-        Size::Width(Length::Percent(100.0))
-        Size::Height(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Percent(100.0))
         Paint::Background(COLOR_TRANSPARENT)
-        Interact::PointerEvents(None)
-        Interact::StopScroll(true)
-        Layout::ZIndex(SCHEME_DROPDOWN_Z_INDEX)
+        Interact::PointerEvents(PointerEvents::None)
+        Interact::StopScroll(Toggle::On)
+        Layout::ZIndex(ZIndex::Layer(SCHEME_DROPDOWN_Z_INDEX))
     };
     let column_style: Style = style! {
-        Layout::Position(Absolute)
+        Layout::Position(Position::Absolute)
         Space::Inset(Inset::new(Some(SHELL_DESKTOP_HEADER_HEIGHT + 6.0), None, None, Some(8.0)))
-        Size::Width(Length::Number(SCHEME_DROPDOWN_WIDTH))
+        Width::Size(Length::Number(SCHEME_DROPDOWN_WIDTH))
         Space::Padding(Edges::all(CONTROL_INSET))
         Paint::Background(card_s.get_bg())
         Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
-        Paint::Radius(menu_r)
+        Paint::Radius(Length::Number(menu_r))
         Paint::Shadow(geometry.get_shadow_lg())
-        Layout::Overflow(Hidden)
-        Interact::StopEvent(true)
+        Layout::Overflow(Overflow::Hidden)
+        Interact::StopEvent(Toggle::On)
     };
     let scroll_style: Style = style! {
-        Flex::Direction(Column)
-        Size::Width(Length::Percent(100.0))
-        Size::MaxHeight(Length::Number(SCHEME_DROPDOWN_MAX_HEIGHT))
-        Space::Gap(CONTROL_INSET)
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Height::Max(Length::Number(SCHEME_DROPDOWN_MAX_HEIGHT))
+        Space::Gap(Length::Number(CONTROL_INSET))
     };
     let portal: NodeId = view! {
         portal {
@@ -1284,16 +1376,16 @@ fn resolve_topbar_icon_btn_style(
         live_p.get_background()
     };
     style! {
-        Flex::Direction(Row)
-        Size::Width(Length::Number(TOPBAR_CONTROL_SIZE))
-        Size::Height(Length::Number(TOPBAR_CONTROL_SIZE))
-        Flex::Shrink(0.0)
-        Flex::JustifyContent(Center)
-        Flex::AlignItems(Center)
+        Flex::Direction(FlexDirection::Row)
+        Width::Size(Length::Number(TOPBAR_CONTROL_SIZE))
+        Height::Size(Length::Number(TOPBAR_CONTROL_SIZE))
+        Flex::Shrink(FlexFactor::None)
+        Flex::JustifyContent(JustifyContent::Center)
+        Flex::AlignItems(AlignItems::Center)
         Paint::Background(btn_bg)
         Paint::Border(Border::new(live_g.get_border_width(), surface.get_border()))
-        Paint::Radius(live_g.get_radius_md())
-        Interact::Cursor(Pointer)
+        Paint::Radius(Length::Number(live_g.get_radius_md()))
+        Interact::Cursor(CursorIcon::Pointer)
     }
 }
 
@@ -1441,12 +1533,12 @@ pub(crate) fn mount_topbar_actions(
     let mut mode_btn: NodeId = NodeId::default();
     let mut mode_icon_canvas: NodeId = NodeId::default();
     let row_style: Style = style! {
-        Space::Gap(SPACE_XS)
-        Flex::AlignItems(Center)
+        Space::Gap(Length::Number(SPACE_XS))
+        Flex::AlignItems(AlignItems::Center)
     };
     let canvas_style: Style = style! {
-        Size::Width(Length::Number(TOPBAR_ICON_SIZE))
-        Size::Height(Length::Number(TOPBAR_ICON_SIZE))
+        Width::Size(Length::Number(TOPBAR_ICON_SIZE))
+        Height::Size(Length::Number(TOPBAR_ICON_SIZE))
     };
     let mut settings_pair: Option<(NodeId, NodeId)> = None;
     let mut extra_action_nodes: Vec<NodeId> = Vec::new();

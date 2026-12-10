@@ -53,93 +53,93 @@ pub(crate) fn mount_overview_route_tile(
             live_p.get_background()
         };
         style! {
-            Flex::Direction(Row)
-            Size::Width(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
-            Flex::AlignItems(Center)
-            Flex::JustifyContent(SpaceBetween)
-            Space::Gap(SPACE_SM)
-            Layout::Overflow(Hidden)
-            Paint::Radius(live_g.get_radius_md())
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_SM))
+            Layout::Overflow(Overflow::Hidden)
+            Paint::Radius(Length::Number(live_g.get_radius_md()))
             Paint::Background(tile_bg)
             Paint::Border(Border::new(live_g.get_border_width(), surface.get_border()))
-            Interact::Cursor(Pointer)
+            Interact::Cursor(CursorIcon::Pointer)
         }
     };
     let badge_box_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
-            Flex::Direction(Row)
-            Size::Width(Length::Number(OVERVIEW_TAG_BADGE_SIZE))
-            Size::Height(Length::Number(OVERVIEW_TAG_BADGE_SIZE))
-            Flex::Shrink(0.0)
-            Paint::Radius(OVERVIEW_PILL_RADIUS)
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Number(OVERVIEW_TAG_BADGE_SIZE))
+            Height::Size(Length::Number(OVERVIEW_TAG_BADGE_SIZE))
+            Flex::Shrink(FlexFactor::None)
+            Paint::Radius(Length::Number(OVERVIEW_PILL_RADIUS))
             Paint::Background(live_p.get_primary())
-            Flex::JustifyContent(Center)
-            Flex::AlignItems(Center)
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
         }
     };
     let badge_text_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
-            Text::Size(11.5)
-            Text::Family(Monospace)
-            Text::Weight(Bold)
+            Text::Size(Length::Number(11.5))
+            Text::Family(FontFamily::Monospace)
+            Text::Weight(FontWeight::Bold)
             Text::Color(live_p.get_primary_foreground())
-            Text::Align(Center)
-            Text::Overflow(Clip)
+            Text::Align(TextAlign::Center)
+            Text::Overflow(TextOverflow::Clip)
         }
     };
     let title_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(14.0)
-            Text::Weight(SemiBold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(14.0))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(live_p.get_foreground())
-            Layout::Overflow(Hidden)
-            Text::Overflow(Ellipsis)
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
         }
     };
     let desc_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(12.0)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
             Text::Color(live_p.get_muted_foreground())
-            Layout::Overflow(Hidden)
-            Text::Overflow(Ellipsis)
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
         }
     };
     let arrow_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
-            Flex::Shrink(0.0)
-            Text::Size(14.0)
-            Text::Weight(Bold)
+            Flex::Shrink(FlexFactor::None)
+            Text::Size(Length::Number(14.0))
+            Text::Weight(FontWeight::Bold)
             Text::Color(live_p.get_muted_foreground())
-            Text::Overflow(Clip)
+            Text::Overflow(TextOverflow::Clip)
         }
     };
     let row_tertiary_style: Style = style! {
-        Flex::Grow(1.0)
-        Flex::Shrink(1.0)
-        Size::MinWidth(Length::Number(0.0))
-        Flex::AlignItems(Center)
-        Space::Gap(SPACE_SM)
-        Layout::Overflow(Hidden)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
+        Layout::Overflow(Overflow::Hidden)
     };
     let column_quaternary_style: Style = style! {
-        Flex::Grow(1.0)
-        Flex::Shrink(1.0)
-        Size::MinWidth(Length::Number(0.0))
-        Space::Gap(SPACE_XS)
-        Layout::Overflow(Hidden)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Space::Gap(Length::Number(SPACE_XS))
+        Layout::Overflow(Overflow::Hidden)
     };
     let tile_node: NodeId = view! {
         row {
@@ -217,20 +217,20 @@ pub(crate) fn mount_overview_section_block(
     let header_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Text::Size(11.5)
-            Text::Weight(Bold)
+            Text::Size(Length::Number(11.5))
+            Text::Weight(FontWeight::Bold)
             Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     Some({
         let column_tertiary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let row_secondary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Flex::AlignItems(Center)
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         view! {
             column {
@@ -277,30 +277,30 @@ pub(crate) fn mount_overview_kpi_card(
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_XS)
-            Layout::Overflow(Hidden)
+            Space::Gap(Length::Number(SPACE_XS))
+            Layout::Overflow(Overflow::Hidden)
             Paint::Background(live_p.get_card())
             Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-            Paint::Radius(live_g.get_radius_lg())
+            Paint::Radius(Length::Number(live_g.get_radius_lg()))
         }
     };
     let label_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(12.0)
-            Text::Weight(Medium)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::Medium)
             Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     let cap_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(12.0)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
             Text::Color(live.get_palette().get_muted_foreground())
         }
     };
@@ -339,10 +339,10 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let box_size: Size = vp_sig.get();
         let is_compact: bool = box_size.get_width() < 640.0;
         style! {
-            Flex::Direction(Row)
-            Size::Width(Length::Percent(100.0))
-            Flex::AlignItems(Start)
-            Space::Gap(if is_compact { SPACE_SM } else { SPACE_MD })
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Start)
+            Space::Gap(Length::Number(if is_compact { SPACE_SM } else { SPACE_MD }))
         }
     };
     let hero_logo_style = move || -> Style {
@@ -353,9 +353,9 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             OVERVIEW_LOGO_SIZE
         };
         style! {
-            Size::Width(Length::Number(size))
-            Size::Height(Length::Number(size))
-            Flex::Shrink(0.0)
+            Width::Size(Length::Number(size))
+            Height::Size(Length::Number(size))
+            Flex::Shrink(FlexFactor::None)
         }
     };
     let hero_style = move || -> Style {
@@ -363,40 +363,40 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         style! {
-            Flex::Direction(Column)
-            Layout::Overflow(Hidden)
-            Size::Width(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Layout::Overflow(Overflow::Hidden)
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_XL))
-            Space::Gap(SPACE_MD)
+            Space::Gap(Length::Number(SPACE_MD))
             Paint::Background(live_p.get_card())
             Paint::Border(Border::new(live_g.get_border_width().max(1.0), live_p.get_primary().with_alpha(96)))
-            Paint::Radius(live_g.get_radius_xl())
+            Paint::Radius(Length::Number(live_g.get_radius_xl()))
             Paint::Shadow(live_g.get_shadow_sm())
         }
     };
     let headline_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(20.0)
-            Text::Weight(Bold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(20.0))
+            Text::Weight(FontWeight::Bold)
             Text::Color(live.get_palette().get_card_foreground())
         }
     };
     let hero_desc_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(13.5)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(13.5))
             Text::Color(live.get_palette().get_muted_foreground())
         }
     };
     let kpi_val_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(17.0)
-            Text::Weight(Bold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(17.0))
+            Text::Weight(FontWeight::Bold)
             Text::Color(live.get_palette().get_card_foreground())
         }
     };
@@ -477,8 +477,8 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             let body_style = move || -> Style {
                 let live: ThemeTokens = use_live_tokens(tokens);
                 style! {
-                    Size::Width(Length::Percent(100.0))
-                    Text::Size(13.0)
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(13.0))
                     Text::Color(live.get_palette().get_muted_foreground())
                 }
             };
@@ -534,17 +534,17 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let surf: SurfaceColors =
             live_palette.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, false);
         style! {
-            Flex::Direction(Row)
-            Size::Width(Length::Percent(100.0))
-            Flex::AlignItems(Center)
-            Flex::JustifyContent(SpaceBetween)
-            Space::Gap(SPACE_SM)
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
             Paint::Background(surf.get_bg())
             Paint::Border(Border::new(live_geometry.get_border_width(), surf.get_border()))
-            Paint::Radius(live_geometry.get_radius_md())
-            Interact::Cursor(Pointer)
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(live_geometry.get_radius_md()))
+            Interact::Cursor(CursorIcon::Pointer)
+            Layout::Overflow(Overflow::Hidden)
         }
     };
     let github_url_style = move || -> Style {
@@ -553,55 +553,55 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let link_fg: Color = live_palette
             .readable_foreground_with(live_palette.get_primary(), live_palette.get_card());
         style! {
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Flex::AlignSelf(Center)
-            Text::Family(Monospace)
-            Text::Size(12.5)
-            Text::Weight(Medium)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Flex::AlignSelf(AlignSelf::Center)
+            Text::Family(FontFamily::Monospace)
+            Text::Size(Length::Number(12.5))
+            Text::Weight(FontWeight::Medium)
             Text::Color(link_fg)
-            Layout::Overflow(Hidden)
-            Text::Overflow(Ellipsis)
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
         }
     };
     let github_arrow_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
-            Flex::Shrink(0.0)
-            Flex::AlignSelf(Center)
-            Text::Size(12.5)
-            Text::Weight(SemiBold)
+            Flex::Shrink(FlexFactor::None)
+            Flex::AlignSelf(AlignSelf::Center)
+            Text::Size(Length::Number(12.5))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(live.get_palette().get_muted_foreground())
-            Text::Overflow(Clip)
+            Text::Overflow(TextOverflow::Clip)
         }
     };
     let github_left_style: Style = style! {
-        Flex::Direction(Row)
-        Flex::Grow(1.0)
-        Flex::Shrink(1.0)
-        Size::MinWidth(Length::Number(0.0))
-        Flex::AlignItems(Center)
-        Space::Gap(SPACE_SM)
-        Layout::Overflow(Hidden)
+        Flex::Direction(FlexDirection::Row)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
+        Layout::Overflow(Overflow::Hidden)
     };
     let hero_brand_logo: ImageBuffer = euv_brand_logo_image();
     let column_style: Style = style! {
-        Flex::Grow(1.0)
-        Flex::Shrink(1.0)
-        Size::MinWidth(Length::Number(0.0))
-        Space::Gap(SPACE_XS)
-        Layout::Overflow(Hidden)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Space::Gap(Length::Number(SPACE_XS))
+        Layout::Overflow(Overflow::Hidden)
     };
     let row_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Flex::Wrap(Wrap)
-        Flex::AlignItems(Center)
-        Space::Gap(SPACE_XS)
+        Width::Size(Length::Percent(100.0))
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
     };
     let column_secondary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_LG)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_LG))
     };
     view! {
         EuvPage {

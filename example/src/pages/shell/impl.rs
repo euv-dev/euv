@@ -21,6 +21,16 @@ impl ShowcasePage {
             tokens,
         }
     }
+
+    /// Focuses the active route's recorded game viewport without stealing explicit Input focus.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active route path.
+    /// - `&ShowcaseState` - Shared showcase state owning the viewport registry.
+    fn focus_primary_game_viewport_for_route(route: &str, state: &ShowcaseState) {
+        let _: bool = state.focus_primary_game_viewport(route);
+    }
 }
 
 /// Lifecycle hooks (`PageRetention::Freeze` + game pause/resume) for [`ShowcasePage`].
@@ -62,6 +72,13 @@ impl Lifecycle for ShowcasePage {
             .get_lifecycle_last_event()
             .set_if_changed(format!("MOUNT {route} (PageRetention::Freeze)"));
         if !node_style.get_bg_frozen().get_untracked() {
+            let is_game_route: bool = route == ROUTE_GAME
+                || route == ROUTE_GAME_3D
+                || route == ROUTE_WATER
+                || route == ROUTE_BLENDER;
+            if is_game_route {
+                Self::focus_primary_game_viewport_for_route(route, node_style);
+            }
             if route == ROUTE_GAME {
                 node_style.get_game_host().resume_clean();
             } else if route == ROUTE_GAME_3D {
@@ -84,6 +101,13 @@ impl Lifecycle for ShowcasePage {
         let route: &str = self.get_route();
         let node_style: &ShowcaseState = self.get_state();
         if !node_style.get_bg_frozen().get_untracked() {
+            let is_game_route: bool = route == ROUTE_GAME
+                || route == ROUTE_GAME_3D
+                || route == ROUTE_WATER
+                || route == ROUTE_BLENDER;
+            if is_game_route {
+                Self::focus_primary_game_viewport_for_route(route, node_style);
+            }
             if route == ROUTE_GAME {
                 node_style.get_game_host().resume_clean();
             } else if route == ROUTE_GAME_3D {
@@ -158,6 +182,13 @@ impl Lifecycle for ShowcasePage {
             .get_lifecycle_last_event()
             .set_if_changed(format!("RESUME {route} (coalesced state synced)"));
         if !node_style.get_bg_frozen().get_untracked() {
+            let is_game_route: bool = route == ROUTE_GAME
+                || route == ROUTE_GAME_3D
+                || route == ROUTE_WATER
+                || route == ROUTE_BLENDER;
+            if is_game_route {
+                Self::focus_primary_game_viewport_for_route(route, node_style);
+            }
             if route == ROUTE_GAME {
                 node_style.get_game_host().resume_clean();
             } else if route == ROUTE_GAME_3D {

@@ -1,3 +1,7 @@
+use super::*;
+
+/// Number of UI anomaly rules evaluated by the automation auditor.
+pub const UI_ANOMALY_RULE_COUNT: usize = UiAnomalyRule::ALL.len();
 /// Default minimum inset in logical pixels between a bordered rounded parent card and a nested bordered child panel/table.
 pub const ANOMALY_DEFAULT_MIN_NESTED_INSET: f32 = 4.0;
 /// Default WCAG 2.1 hard error contrast floor ratio (`3.0:1`).

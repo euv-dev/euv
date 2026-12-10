@@ -224,6 +224,73 @@ fn evaluate_against_baseline_catches_latency_alloc_visual_and_ui_regressions() {
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn live_verify_protocol_preserves_caller_signals_effects_and_scopes() {
+    reset_reactive_runtime();
+    let mut app: App = App::headless(AppConfig::default()).unwrap();
+    let fires: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let effect_fires: Rc<Cell<usize>> = Rc::clone(&fires);
+    let (scope, signal): (Scope, Signal<u32>) = Scope::run(|_scope: Scope| {
+        let signal: Signal<u32> = Signal::new(7);
+        let effect_fires: Rc<Cell<usize>> = Rc::clone(&effect_fires);
+        let _effect: Effect = Effect::new(move || {
+            let _value: u32 = signal.get();
+            effect_fires.set(effect_fires.get().saturating_add(1));
+        });
+        signal
+    });
+    let before: ReactiveStats = reactive_stats();
+    let report: VerifyProtocolReportV1 =
+        run_live_verify_protocol(&mut app, VerifySuiteFilter::Ui, None);
+    assert_eq!(report.get_execution_mode(), VerifyExecutionMode::LiveBridge);
+    assert_eq!(signal.get(), 7);
+    assert_eq!(fires.get(), 1);
+    assert_eq!(reactive_stats(), before);
+    let _: bool = signal.set(8);
+    assert_eq!(signal.get(), 8);
+    assert_eq!(fires.get(), 2);
+    assert!(scope.id().slot().as_usize() < reactive_graph_metrics().get_scopes_capacity());
+    scope.dispose();
+}
+
+#[test]
+fn steady_state_alloc_delta_is_zero_without_new_allocations() {
+    assert_eq!(
+        crate::verify_protocol::steady_state_alloc_frame_delta(None, 1, 100),
+        (0, Some((1, 100)))
+    );
+    assert_eq!(
+        crate::verify_protocol::steady_state_alloc_frame_delta(Some((1, 100)), 1, 100),
+        (0, Some((1, 100)))
+    );
+    assert_eq!(
+        crate::verify_protocol::steady_state_alloc_frame_delta(Some((1, 100)), 2, 100),
+        (0, Some((2, 100)))
+    );
+    assert_eq!(
+        crate::verify_protocol::steady_state_alloc_frame_delta(Some((2, 100)), 3, 107),
+        (7, Some((3, 107)))
+    );
+    assert_eq!(
+        crate::verify_protocol::steady_state_alloc_delta(Some(107), 100),
+        0
+    );
+}
+
+#[test]
+fn live_verify_request_config_honors_viewports_and_fail_fast() {
+    let request: Value = from_str(
+        r#"{"op":"verify_protocol","suite":"ui","viewports":true,"fail_fast":true,"commit_sha":"abc"}"#,
+    )
+    .unwrap();
+    let config: VerifyRunConfig = crate::verify_protocol::verify_run_config_from_request(&request);
+    assert_eq!(config.get_suite_filter(), VerifySuiteFilter::Ui);
+    assert!(config.get_multi_viewport());
+    assert!(config.get_fail_fast());
+    assert_eq!(config.get_commit_sha(), "abc");
+}
+
 #[test]
 fn universal_ai_protocol_dispatcher_serves_all_six_operations() {
     reset_reactive_runtime();
@@ -236,16 +303,16 @@ fn universal_ai_protocol_dispatcher_serves_all_six_operations() {
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(12.0))
             Paint::Background(COLOR_WHITE)
         });
         let label: NodeId = ctx.text(
             "Protocol Host".to_string(),
             style! {
-                Text::Size(14.0)
+                Text::Size(Length::Number(14.0))
                 Text::Color(Color::hex(0x18181B))
             },
         );
@@ -313,15 +380,15 @@ fn dev_automation_bridge_exposes_all_five_verify_protocol_http_endpoints() {
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Paint::Background(COLOR_WHITE)
         });
         let label: NodeId = ctx.text(
             "Bridge Check".to_string(),
             style! {
-                Text::Size(14.0)
+                Text::Size(Length::Number(14.0))
                 Text::Color(Color::hex(0x18181B))
             },
         );

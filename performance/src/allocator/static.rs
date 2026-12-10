@@ -22,7 +22,7 @@ pub(crate) static LIVE_ALLOCS_DELTA: AtomicI64 = AtomicI64::new(0);
 /// Peak positive live bytes delta observed inside the active outermost scope.
 pub(crate) static PEAK_LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 /// Outer scope serializer preventing parallel test threads from cross-contaminating frame allocation snapshots.
-pub(crate) static ALLOC_SCOPE_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static ALLOC_SCOPE_LOCK: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     pub(crate) static ALLOC_THREAD_IN_SCOPE: Cell<bool> = const { Cell::new(false) };

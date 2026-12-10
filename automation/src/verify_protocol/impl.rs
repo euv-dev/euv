@@ -76,6 +76,32 @@ unsafe impl GlobalAlloc for VerifyCountingAllocator {
     }
 }
 
+/// Scoped preservation of the live reactive runtime on single-threaded targets.
+#[cfg(target_arch = "wasm32")]
+impl VerifyReactivePreserveGuard {
+    /// Suppresses reactive runtime resets performed by headless probes.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Active preservation guard.
+    #[must_use]
+    pub(crate) fn enter() -> Self {
+        let _: Result<(), _> =
+            VERIFY_PRESERVE_REACTIVE_RUNTIME.try_with(|preserve: &Cell<bool>| preserve.set(true));
+        Self
+    }
+}
+
+/// Restores normal probe reset behavior when live preservation ends.
+#[cfg(target_arch = "wasm32")]
+impl Drop for VerifyReactivePreserveGuard {
+    /// Re-enables reactive runtime resets for subsequent headless probes.
+    fn drop(&mut self) {
+        let _: Result<(), _> =
+            VERIFY_PRESERVE_REACTIVE_RUNTIME.try_with(|preserve: &Cell<bool>| preserve.set(false));
+    }
+}
+
 /// Scoped allocation measurement helpers for `VerifyAllocGuard`.
 impl VerifyAllocGuard {
     /// Enters an active allocation counting scope.
@@ -117,6 +143,37 @@ impl Drop for VerifyAllocGuard {
     /// - `&Self` - Guard being dropped.
     fn drop(&mut self) {
         let _: usize = VERIFY_ALLOC_ACTIVE_DEPTH.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Panic-safe spin acquisition for `VerifyRunLockGuard`.
+impl VerifyRunLockGuard {
+    /// Acquires exclusive in-process verification ownership without lock poisoning risk.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Active run lock guard.
+    #[must_use]
+    pub(crate) fn acquire() -> Self {
+        while VERIFY_PROTOCOL_RUN_ACTIVE
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            spin_loop();
+        }
+        Self
+    }
+}
+
+/// Releases `VERIFY_PROTOCOL_RUN_ACTIVE` even across stack unwinding.
+impl Drop for VerifyRunLockGuard {
+    /// Clears the active run lock flag on scope exit.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Guard being dropped.
+    fn drop(&mut self) {
+        VERIFY_PROTOCOL_RUN_ACTIVE.store(false, Ordering::Release);
     }
 }
 
@@ -461,6 +518,7 @@ impl Default for VerifyRunConfig {
             suite_filter: VerifySuiteFilter::All,
             commit_sha: VERIFY_DEFAULT_COMMIT.to_string(),
             fail_fast: false,
+            multi_viewport: false,
             baseline: None,
         }
     }

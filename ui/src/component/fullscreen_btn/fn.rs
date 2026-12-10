@@ -295,20 +295,20 @@ pub fn fullscreen_button_base_style(
     let btn_sz: f32 = geometry.get_control_sm();
     let surface: SurfaceColors = resolve_fullscreen_button_surface(palette, mode, hovered, pressed);
     style! {
-        Flex::Direction(Row)
-        Size::Width(Length::Number(btn_sz))
-        Size::Height(Length::Number(btn_sz))
-        Flex::Shrink(0.0)
-        Flex::JustifyContent(Center)
-        Flex::AlignItems(Center)
-        Paint::Radius(geometry.get_radius_sm())
+        Flex::Direction(FlexDirection::Row)
+        Width::Size(Length::Number(btn_sz))
+        Height::Size(Length::Number(btn_sz))
+        Flex::Shrink(FlexFactor::None)
+        Flex::JustifyContent(JustifyContent::Center)
+        Flex::AlignItems(AlignItems::Center)
+        Paint::Radius(Length::Number(geometry.get_radius_sm()))
         Paint::Background(surface.get_bg())
         Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
         Paint::Shadow(geometry.get_shadow_xs())
-        Layout::Overflow(Hidden)
-        Interact::Cursor(Pointer)
-        Interact::PointerEvents(Auto)
-        Interact::StopEvent(true)
+        Layout::Overflow(Overflow::Hidden)
+        Interact::Cursor(CursorIcon::Pointer)
+        Interact::PointerEvents(PointerEvents::Auto)
+        Interact::StopEvent(Toggle::On)
     }
 }
 
@@ -403,16 +403,16 @@ pub fn toolbar_action_badge_style(tokens: ThemeTokens) -> Style {
     let geometry: ThemeGeometry = tokens.get_geometry();
     let surface: SurfaceColors = resolve_toolbar_action_surface(palette, false, false);
     style! {
-        Flex::Direction(Row)
-        Size::Height(Length::Number(geometry.get_control_sm()))
-        Flex::Shrink(0.0)
+        Flex::Direction(FlexDirection::Row)
+        Height::Size(Length::Number(geometry.get_control_sm()))
+        Flex::Shrink(FlexFactor::None)
         Space::Padding(Edges::symmetric(0.0, SPACE_SM))
-        Flex::JustifyContent(Center)
-        Flex::AlignItems(Center)
-        Paint::Radius(geometry.get_radius_sm())
+        Flex::JustifyContent(JustifyContent::Center)
+        Flex::AlignItems(AlignItems::Center)
+        Paint::Radius(Length::Number(geometry.get_radius_sm()))
         Paint::Background(surface.get_bg())
         Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
-        Layout::Overflow(Hidden)
+        Layout::Overflow(Overflow::Hidden)
     }
 }
 
@@ -440,19 +440,19 @@ pub fn toolbar_action_button_style(
     let btn_sz: f32 = geometry.get_control_sm();
     let surface: SurfaceColors = resolve_toolbar_action_surface(palette, hovered, pressed);
     let mut base: Style = style! {
-        Flex::Direction(Row)
-        Size::Height(Length::Number(btn_sz))
-        Flex::Shrink(0.0)
-        Flex::JustifyContent(Center)
-        Flex::AlignItems(Center)
-        Paint::Radius(geometry.get_radius_sm())
+        Flex::Direction(FlexDirection::Row)
+        Height::Size(Length::Number(btn_sz))
+        Flex::Shrink(FlexFactor::None)
+        Flex::JustifyContent(JustifyContent::Center)
+        Flex::AlignItems(AlignItems::Center)
+        Paint::Radius(Length::Number(geometry.get_radius_sm()))
         Paint::Background(surface.get_bg())
         Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
         Paint::Shadow(geometry.get_shadow_xs())
-        Layout::Overflow(Hidden)
-        Interact::Cursor(Pointer)
-        Interact::PointerEvents(Auto)
-        Interact::StopEvent(true)
+        Layout::Overflow(Overflow::Hidden)
+        Interact::Cursor(CursorIcon::Pointer)
+        Interact::PointerEvents(PointerEvents::Auto)
+        Interact::StopEvent(Toggle::On)
     };
     if square {
         let _: &mut LayoutStyle = base.get_mut_layout().set_width(Length::Number(btn_sz));
@@ -520,10 +520,10 @@ where
         let live_palette: ThemePalette = use_live_tokens(tokens).get_palette();
         let surf: SurfaceColors = resolve_toolbar_action_surface(live_palette, false, false);
         let mut label_style: Style = style! {
-            Text::Size(if monospace { 11.0 } else { 14.0 })
+            Text::Size(Length::Number(if monospace { 11.0 } else { 14.0 }))
             Text::Weight(if monospace { FontWeight::SemiBold } else { FontWeight::Bold })
             Text::Color(surf.get_fg())
-            Text::Overflow(Clip)
+            Text::Overflow(TextOverflow::Clip)
         };
         if monospace {
             let _: &mut TextStyle = label_style.get_mut_text().set_family(FontFamily::Monospace);
@@ -620,9 +620,9 @@ where
         toolbar_action_button_style(init_tok, true, true, false).get_paint();
     let btn_node: NodeId = tree.create_view(init_style);
     let canvas_style: Style = style! {
-        Size::Width(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
-        Size::Height(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
-        Flex::Shrink(0.0)
+        Width::Size(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
+        Height::Size(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
+        Flex::Shrink(FlexFactor::None)
     };
     let paint_cb: CanvasDrawCallback = Rc::new(RefCell::new(paint_icon));
     let icon_canvas: NodeId =
@@ -1007,4 +1007,28 @@ pub fn schedule_copy_feedback_reset<ResetFn>(
         on_reset();
     });
     timer_slot.set(next_id);
+}
+
+/// Builds a relative-positioned inline game or 3D viewport frame style that anchors overlaid corner `EuvFullscreenButton` controls inside the frame across all 34 themes.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Active design tokens supplying border and corner radius geometry.
+/// - `f32` - Desired logical viewport frame height in pixels.
+///
+/// # Returns
+///
+/// - `Style` - Relative-positioned clipped container style for inline game and 3D viewports.
+#[must_use]
+pub fn game_viewport_frame_style(tokens: ThemeTokens, height_px: f32) -> Style {
+    let safe_height: f32 = height_px.max(1.0);
+    style! {
+        Layout::Position(Position::Relative)
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(safe_height))
+        Layout::Overflow(Overflow::Hidden)
+        Paint::Border(Border::new(tokens.get_geometry().get_border_width(), tokens.get_palette().get_border()))
+        Paint::Radius(Length::Number(tokens.get_geometry().get_radius_md()))
+    }
 }

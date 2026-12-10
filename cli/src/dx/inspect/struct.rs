@@ -20,7 +20,7 @@ pub struct LiveInspectReport {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) node_count: usize,
-    /// Total detected 9-rule layout anomalies.
+    /// Total detected layout anomalies.
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) anomaly_count: usize,

@@ -530,16 +530,19 @@ impl GameScene for GyroLiquidGameScene {
                 .apply_device_motion(sample, safe_dt);
         } else {
             node_style.set_sensor_active(false);
+            let stick: Point = input.get_virtual_axis();
             let roll_axis: f32 = input.axis(KeyCode::ArrowLeft, KeyCode::ArrowRight)
                 + input.axis(
                     KeyCode::Character(FLUID_KEY_CHAR_LEFT),
                     KeyCode::Character(FLUID_KEY_CHAR_RIGHT),
-                );
+                )
+                + stick.get_x();
             let pitch_axis: f32 = input.axis(KeyCode::ArrowDown, KeyCode::ArrowUp)
                 + input.axis(
                     KeyCode::Character(FLUID_KEY_CHAR_DOWN),
                     KeyCode::Character(FLUID_KEY_CHAR_UP),
-                );
+                )
+                - stick.get_y();
             if roll_axis.abs() > 0.01 {
                 node_style.get_mut_solver().rotate_container_by(
                     roll_axis.clamp(-1.0, 1.0) * FLUID_KEY_ROLL_SPEED_RAD_S * safe_dt,

@@ -8,9 +8,9 @@ pub(crate) static PANIC_TERMINAL_RESTORE_ACTIVE: AtomicBool = AtomicBool::new(fa
 
 /// Global zero-allocation runtime context and chronological breadcrumb ring shared across threads.
 #[cfg(any(debug_assertions, feature = "devtools"))]
-pub(crate) static PANIC_RUNTIME_CONTEXT: OnceLock<Mutex<InlineRuntimeContextState>> =
+pub(crate) static PANIC_RUNTIME_CONTEXT: OnceLock<RwLock<InlineRuntimeContextState>> =
     OnceLock::new();
 
 /// Global bounded ring buffer storing captured `PanicForensicsRecord` entries for live query and tests.
-pub(crate) static PANIC_FORENSICS_RING: OnceLock<Mutex<VecDeque<PanicForensicsRecord>>> =
-    OnceLock::new();
+pub(crate) static PANIC_FORENSICS_RING: RwLock<VecDeque<PanicForensicsRecord>> =
+    RwLock::const_new(VecDeque::new());

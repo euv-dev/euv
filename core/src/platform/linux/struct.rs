@@ -1273,12 +1273,12 @@ pub struct LinuxWindowRecord {
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) wayland_shm: Option<Arc<Mutex<WaylandShmSwapchain>>>,
+    pub(crate) wayland_shm: Option<Arc<RwLock<WaylandShmSwapchain>>>,
     /// Optional dynamically loaded EGL + GLES3 instanced direct-GPU surface over Wayland or X11.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) egl_gles: Option<Arc<Mutex<LinuxEglGlesSurface>>>,
+    pub(crate) egl_gles: Option<Arc<RwLock<LinuxEglGlesSurface>>>,
     /// Bound Wayland `xdg_wm_base*` proxy pointer (`0` on X11).
     #[get(type(copy))]
     pub(crate) xdg_wm_base: usize,

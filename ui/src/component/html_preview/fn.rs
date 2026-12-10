@@ -1049,13 +1049,13 @@ pub(crate) fn render_html_preview_in_tree(
     let mut rctx: HtmlRenderContext = HtmlRenderContext::new(tokens, doc.style_rules);
     let base_style: HtmlInlineTextStyle = HtmlInlineTextStyle::from_tokens(tokens);
     let root_style: Style = style! {
-        Flex::Direction(Column)
-        Size::Width(Length::Percent(100.0))
-        Size::MinWidth(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Space::Padding(Edges::all(SPACE_MD))
-        Space::Gap(HTML_PREVIEW_BLOCK_GAP)
+        Space::Gap(Length::Number(HTML_PREVIEW_BLOCK_GAP))
         Paint::Background(palette.get_card())
-        Layout::Overflow(Hidden)
+        Layout::Overflow(Overflow::Hidden)
     };
     let root: NodeId = tree.create_view(root_style);
     let _reserved: bool = rctx.try_reserve_node();
@@ -1417,14 +1417,14 @@ fn mount_inline_segments(
             return;
         }
         let mut row_style: Style = style! {
-            Flex::Direction(Row)
-            Flex::Wrap(Wrap)
-            Size::Width(Length::Percent(100.0))
-            Size::MinWidth(Length::Number(0.0))
-            Flex::AlignItems(Center)
-            Space::RowGap(HTML_PREVIEW_INLINE_ROW_GAP)
-            Space::ColumnGap(0.0)
-            Layout::Overflow(Hidden)
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Center)
+            Space::RowGap(Length::Number(HTML_PREVIEW_INLINE_ROW_GAP))
+            Space::ColumnGap(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
         };
         let justify: JustifyContent = match inherited.align {
             TextAlign::Center => JustifyContent::Center,
@@ -1544,28 +1544,28 @@ fn mount_single_inline_segment(
         }
         HtmlInlineSegment::Code { text, style } => {
             let pill_style: Style = style! {
-                Flex::Direction(Row)
-                Flex::Shrink(0.0)
-                Size::MaxWidth(Length::Percent(100.0))
-                Flex::AlignItems(Center)
+                Flex::Direction(FlexDirection::Row)
+                Flex::Shrink(FlexFactor::None)
+                Width::Max(Length::Percent(100.0))
+                Flex::AlignItems(AlignItems::Center)
                 Space::Padding(Edges::symmetric(1.0, 5.0))
                 Space::Margin(Edges::symmetric(0.0, 2.0))
                 Paint::Background(palette.get_muted())
                 Paint::Border(Border::new(1.0, palette.get_border()))
-                Paint::Radius(geometry.get_radius_sm())
-                Layout::Overflow(Hidden)
+                Paint::Radius(Length::Number(geometry.get_radius_sm()))
+                Layout::Overflow(Overflow::Hidden)
             };
             let pill_id: NodeId = tree.create_view(pill_style);
             tree.append_child(row_node, pill_id);
             if rctx.try_reserve_node() {
                 let code_txt_style: Style = style! {
-                    Flex::Shrink(0.0)
-                    Size::MaxWidth(Length::Percent(100.0))
-                    Text::Family(Monospace)
-                    Text::Size((style.font_size - 1.0).max(HTML_PREVIEW_MIN_FONT_SIZE))
-                    Text::LineHeight(HTML_PREVIEW_LINE_HEIGHT)
+                    Flex::Shrink(FlexFactor::None)
+                    Width::Max(Length::Percent(100.0))
+                    Text::Family(FontFamily::Monospace)
+                    Text::Size(Length::Number((style.font_size - 1.0).max(HTML_PREVIEW_MIN_FONT_SIZE)))
+                    Text::LineHeight(LineHeight::Number(HTML_PREVIEW_LINE_HEIGHT))
                     Text::Color(palette.get_foreground())
-                    Text::Overflow(Wrap)
+                    Text::Overflow(TextOverflow::Wrap)
                 };
                 let txt_id: NodeId = tree.create_text(text, code_txt_style);
                 tree.append_child(pill_id, txt_id);
@@ -1605,16 +1605,16 @@ fn mount_single_inline_segment(
             };
             let border_col: Color = if accent { bg } else { palette.get_border() };
             let pill_style: Style = style! {
-                Flex::Direction(Row)
-                Flex::Shrink(0.0)
-                Size::MaxWidth(Length::Percent(100.0))
-                Flex::AlignItems(Center)
+                Flex::Direction(FlexDirection::Row)
+                Flex::Shrink(FlexFactor::None)
+                Width::Max(Length::Percent(100.0))
+                Flex::AlignItems(AlignItems::Center)
                 Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
                 Space::Margin(Edges::symmetric(0.0, 2.0))
                 Paint::Background(bg)
                 Paint::Border(Border::new(1.0, border_col))
-                Paint::Radius(geometry.get_radius_md())
-                Layout::Overflow(Hidden)
+                Paint::Radius(Length::Number(geometry.get_radius_md()))
+                Layout::Overflow(Overflow::Hidden)
             };
             let pill_id: NodeId = tree.create_view(pill_style);
             tree.append_child(row_node, pill_id);
@@ -1625,13 +1625,13 @@ fn mount_single_inline_segment(
                     FontWeight::Medium
                 };
                 let label_style: Style = style! {
-                    Flex::Shrink(0.0)
-                    Size::MaxWidth(Length::Percent(100.0))
-                    Text::Size(HTML_PREVIEW_CODE_FONT_SIZE)
-                    Text::LineHeight(HTML_PREVIEW_LINE_HEIGHT)
+                    Flex::Shrink(FlexFactor::None)
+                    Width::Max(Length::Percent(100.0))
+                    Text::Size(Length::Number(HTML_PREVIEW_CODE_FONT_SIZE))
+                    Text::LineHeight(LineHeight::Number(HTML_PREVIEW_LINE_HEIGHT))
                     Text::Weight(weight)
                     Text::Color(fg)
-                    Text::Overflow(Wrap)
+                    Text::Overflow(TextOverflow::Wrap)
                 };
                 let txt_id: NodeId = tree.create_text(label, label_style);
                 tree.append_child(pill_id, txt_id);
@@ -1703,9 +1703,9 @@ fn render_block_element(
         "hr" => {
             let palette: ThemePalette = rctx.tokens.get_palette();
             let hr_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(HTML_PREVIEW_HR_HEIGHT))
-                Flex::Shrink(0.0)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(HTML_PREVIEW_HR_HEIGHT))
+                Flex::Shrink(FlexFactor::None)
                 Space::Margin(Edges::symmetric(SPACE_XS, 0.0))
                 Paint::Background(palette.get_border())
             };
@@ -1754,11 +1754,11 @@ fn render_heading_element(
     heading_ts.font_size = css.font_size.unwrap_or(HTML_PREVIEW_HEADING_SIZES[level]);
     heading_ts.weight = css.font_weight.unwrap_or(FontWeight::Bold);
     let mut wrap_style: Style = style! {
-        Flex::Direction(Column)
-        Size::Width(Length::Percent(100.0))
-        Size::MinWidth(Length::Number(0.0))
-        Space::Gap(SPACE_XS)
-        Layout::Overflow(Hidden)
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Space::Gap(Length::Number(SPACE_XS))
+        Layout::Overflow(Overflow::Hidden)
     };
     if let Some(bg) = css.background {
         wrap_style.get_mut_paint().set_background(Some(bg));
@@ -1780,9 +1780,9 @@ fn render_heading_element(
     mount_inline_segments(tree, wrap_id, segments, heading_ts, rctx);
     if level <= 1 && rctx.try_reserve_node() {
         let rule_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(1.0))
-            Flex::Shrink(0.0)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(1.0))
+            Flex::Shrink(FlexFactor::None)
             Paint::Background(palette.get_border())
         };
         let rule_id: NodeId = tree.create_view(rule_style);
@@ -1813,11 +1813,11 @@ fn render_paragraph_element(
     let target_parent: NodeId =
         if css.background.is_some() || css.padding.is_some() || css.border_radius.is_some() {
             let mut box_style: Style = style! {
-                Flex::Direction(Column)
-                Size::Width(Length::Percent(100.0))
-                Size::MinWidth(Length::Number(0.0))
-                Space::Gap(SPACE_XS)
-                Layout::Overflow(Hidden)
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Space::Gap(Length::Number(SPACE_XS))
+                Layout::Overflow(Overflow::Hidden)
             };
             if let Some(bg) = css.background {
                 box_style.get_mut_paint().set_background(Some(bg));
@@ -1867,21 +1867,21 @@ fn render_generic_container(
         && !matches!(css.flex_direction, Some(FlexDirection::Column));
     let mut box_style: Style = if is_flex_row {
         style! {
-            Flex::Direction(Row)
-            Flex::Wrap(Wrap)
-            Size::Width(Length::Percent(100.0))
-            Size::MinWidth(Length::Number(0.0))
-            Flex::AlignItems(Center)
-            Space::Gap(css.gap.unwrap_or(SPACE_SM))
-            Layout::Overflow(Hidden)
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(css.gap.unwrap_or(SPACE_SM)))
+            Layout::Overflow(Overflow::Hidden)
         }
     } else {
         style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::MinWidth(Length::Number(0.0))
-            Space::Gap(css.gap.unwrap_or(SPACE_SM))
-            Layout::Overflow(Hidden)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Space::Gap(Length::Number(css.gap.unwrap_or(SPACE_SM)))
+            Layout::Overflow(Overflow::Hidden)
         }
     };
     if let Some(bg) = css.background {
@@ -1929,12 +1929,12 @@ fn render_list_element(
 ) {
     let ordered: bool = elem.tag == "ol";
     let list_style: Style = style! {
-        Flex::Direction(Column)
-        Size::Width(Length::Percent(100.0))
-        Size::MinWidth(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Space::Padding(css.padding.unwrap_or(Edges::new(0.0, 0.0, 0.0, SPACE_SM)))
-        Space::Gap(css.gap.unwrap_or(SPACE_XS))
-        Layout::Overflow(Hidden)
+        Space::Gap(Length::Number(css.gap.unwrap_or(SPACE_XS)))
+        Layout::Overflow(Overflow::Hidden)
     };
     let list_id: NodeId = tree.create_view(list_style);
     tree.append_child(parent, list_id);
@@ -1975,12 +1975,12 @@ fn render_list_item(
     }
     let palette: ThemePalette = rctx.tokens.get_palette();
     let row_style: Style = style! {
-        Flex::Direction(Row)
-        Size::Width(Length::Percent(100.0))
-        Size::MinWidth(Length::Number(0.0))
-        Flex::AlignItems(Start)
-        Space::Gap(SPACE_SM)
-        Layout::Overflow(Hidden)
+        Flex::Direction(FlexDirection::Row)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Flex::AlignItems(AlignItems::Start)
+        Space::Gap(Length::Number(SPACE_SM))
+        Layout::Overflow(Overflow::Hidden)
     };
     let row_id: NodeId = tree.create_view(row_style);
     tree.append_child(parent, row_id);
@@ -1990,10 +1990,10 @@ fn render_list_item(
     };
     if rctx.try_reserve_node() {
         let marker_style: Style = style! {
-            Flex::Shrink(0.0)
-            Text::Size(inherited.font_size)
-            Text::LineHeight(HTML_PREVIEW_LINE_HEIGHT)
-            Text::Weight(SemiBold)
+            Flex::Shrink(FlexFactor::None)
+            Text::Size(Length::Number(inherited.font_size))
+            Text::LineHeight(LineHeight::Number(HTML_PREVIEW_LINE_HEIGHT))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(palette.get_muted_foreground())
         };
         let marker_id: NodeId = tree.create_text(marker_text, marker_style);
@@ -2001,12 +2001,12 @@ fn render_list_item(
     }
     if rctx.try_reserve_node() {
         let body_style: Style = style! {
-            Flex::Direction(Column)
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Space::Gap(SPACE_XS)
-            Layout::Overflow(Hidden)
+            Flex::Direction(FlexDirection::Column)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Space::Gap(Length::Number(SPACE_XS))
+            Layout::Overflow(Overflow::Hidden)
         };
         let body_id: NodeId = tree.create_view(body_style);
         tree.append_child(row_id, body_id);
@@ -2046,23 +2046,23 @@ fn render_blockquote_element(
     let palette: ThemePalette = rctx.tokens.get_palette();
     let geometry: ThemeGeometry = rctx.tokens.get_geometry();
     let quote_style: Style = style! {
-        Flex::Direction(Row)
-        Size::Width(Length::Percent(100.0))
-        Size::MinWidth(Length::Number(0.0))
-        Flex::AlignItems(Stretch)
-        Space::Gap(SPACE_MD)
+        Flex::Direction(FlexDirection::Row)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Flex::AlignItems(AlignItems::Stretch)
+        Space::Gap(Length::Number(SPACE_MD))
         Space::Padding(css.padding.unwrap_or(Edges::symmetric(SPACE_SM, SPACE_MD)))
         Paint::Background(css.background.unwrap_or(palette.get_muted()))
-        Paint::Radius(css.border_radius.unwrap_or(geometry.get_radius_sm()))
-        Layout::Overflow(Hidden)
+        Paint::Radius(Length::Number(css.border_radius.unwrap_or(geometry.get_radius_sm())))
+        Layout::Overflow(Overflow::Hidden)
     };
     let quote_id: NodeId = tree.create_view(quote_style);
     tree.append_child(parent, quote_id);
     if rctx.try_reserve_node() {
         let rail_style: Style = style! {
-            Size::Width(Length::Number(HTML_PREVIEW_QUOTE_BAR_WIDTH))
-            Flex::Shrink(0.0)
-            Paint::Radius(RADIUS_PILL)
+            Width::Size(Length::Number(HTML_PREVIEW_QUOTE_BAR_WIDTH))
+            Flex::Shrink(FlexFactor::None)
+            Paint::Radius(Length::Number(RADIUS_PILL))
             Paint::Background(palette.get_primary())
         };
         let rail_id: NodeId = tree.create_view(rail_style);
@@ -2070,12 +2070,12 @@ fn render_blockquote_element(
     }
     if rctx.try_reserve_node() {
         let content_style: Style = style! {
-            Flex::Direction(Column)
-            Flex::Grow(1.0)
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Space::Gap(SPACE_XS)
-            Layout::Overflow(Hidden)
+            Flex::Direction(FlexDirection::Column)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Space::Gap(Length::Number(SPACE_XS))
+            Layout::Overflow(Overflow::Hidden)
         };
         let content_id: NodeId = tree.create_view(content_style);
         tree.append_child(quote_id, content_id);
@@ -2122,26 +2122,26 @@ fn render_pre_element(
         .color
         .unwrap_or_else(|| rctx.tokens.get_palette().readable_foreground_on(bg));
     let box_style: Style = style! {
-        Flex::Direction(Column)
-        Size::Width(Length::Percent(100.0))
-        Size::MinWidth(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Space::Padding(css.padding.unwrap_or(Edges::all(SPACE_SM)))
         Paint::Background(bg)
         Paint::Border(Border::new(1.0, palette.get_border()))
-        Paint::Radius(css.border_radius.unwrap_or(geometry.get_radius_md()))
-        Layout::Overflow(Hidden)
+        Paint::Radius(Length::Number(css.border_radius.unwrap_or(geometry.get_radius_md())))
+        Layout::Overflow(Overflow::Hidden)
     };
     let box_id: NodeId = tree.create_view(box_style);
     tree.append_child(parent, box_id);
     if !trimmed.is_empty() && rctx.try_reserve_node() {
         let code_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::MinWidth(Length::Number(0.0))
-            Text::Family(Monospace)
-            Text::Size(css.font_size.unwrap_or(HTML_PREVIEW_CODE_FONT_SIZE))
-            Text::LineHeight(HTML_PREVIEW_LINE_HEIGHT)
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Text::Family(FontFamily::Monospace)
+            Text::Size(Length::Number(css.font_size.unwrap_or(HTML_PREVIEW_CODE_FONT_SIZE)))
+            Text::LineHeight(LineHeight::Number(HTML_PREVIEW_LINE_HEIGHT))
             Text::Color(fg)
-            Text::Overflow(Wrap)
+            Text::Overflow(TextOverflow::Wrap)
         };
         let txt_id: NodeId = tree.create_text(trimmed.to_string(), code_style);
         tree.append_child(box_id, txt_id);
@@ -2176,13 +2176,13 @@ fn render_table_element(
     let palette: ThemePalette = rctx.tokens.get_palette();
     let geometry: ThemeGeometry = rctx.tokens.get_geometry();
     let table_style: Style = style! {
-        Flex::Direction(Column)
-        Size::Width(Length::Percent(100.0))
-        Size::MinWidth(Length::Number(0.0))
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Paint::Background(css.background.unwrap_or(palette.get_background()))
         Paint::Border(Border::new(1.0, palette.get_border()))
-        Paint::Radius(css.border_radius.unwrap_or(geometry.get_radius_md()))
-        Layout::Overflow(Hidden)
+        Paint::Radius(Length::Number(css.border_radius.unwrap_or(geometry.get_radius_md())))
+        Layout::Overflow(Overflow::Hidden)
     };
     let table_id: NodeId = tree.create_view(table_style);
     tree.append_child(parent, table_id);
@@ -2205,9 +2205,9 @@ fn render_table_element(
             in_thead || cells.iter().all(|cell: &&HtmlElement| cell.tag == "th");
         if row_idx > 0 && rctx.try_reserve_node() {
             let div_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Size::Height(Length::Number(1.0))
-                Flex::Shrink(0.0)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(1.0))
+                Flex::Shrink(FlexFactor::None)
                 Paint::Background(palette.get_border())
             };
             let div_id: NodeId = tree.create_view(div_style);
@@ -2219,20 +2219,20 @@ fn render_table_element(
             palette.get_background()
         };
         let row_style: Style = style! {
-            Flex::Direction(Row)
-            Size::Width(Length::Percent(100.0))
-            Size::MinWidth(Length::Number(0.0))
-            Flex::AlignItems(Stretch)
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Stretch)
             Paint::Background(row_bg)
-            Layout::Overflow(Hidden)
+            Layout::Overflow(Overflow::Hidden)
         };
         let row_id: NodeId = tree.create_view(row_style);
         tree.append_child(table_id, row_id);
         for (col_idx, cell_elem) in cells.into_iter().enumerate() {
             if col_idx > 0 && rctx.try_reserve_node() {
                 let v_div_style: Style = style! {
-                    Size::Width(Length::Number(1.0))
-                    Flex::Shrink(0.0)
+                    Width::Size(Length::Number(1.0))
+                    Flex::Shrink(FlexFactor::None)
                     Paint::Background(palette.get_border())
                 };
                 let v_div_id: NodeId = tree.create_view(v_div_style);
@@ -2247,12 +2247,12 @@ fn render_table_element(
                 cell_ts.weight = cell_css.font_weight.unwrap_or(FontWeight::SemiBold);
             }
             let cell_style: Style = style! {
-                Flex::Direction(Column)
-                Flex::Grow(1.0)
-                Flex::Shrink(1.0)
-                Size::MinWidth(Length::Number(0.0))
+                Flex::Direction(FlexDirection::Column)
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
                 Space::Padding(cell_css.padding.unwrap_or(Edges::symmetric(SPACE_XS, SPACE_SM)))
-                Layout::Overflow(Hidden)
+                Layout::Overflow(Overflow::Hidden)
             };
             let cell_id: NodeId = tree.create_view(cell_style);
             tree.append_child(row_id, cell_id);

@@ -189,7 +189,7 @@ pub struct MacOsWindowRecord {
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) metal_driver: Option<Arc<Mutex<NativeGpuDriver>>>,
+    pub(crate) metal_driver: Option<Arc<RwLock<NativeGpuDriver>>>,
     /// Last uploaded `(revision, width, height)` for the resident Metal R8 glyph atlas.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]

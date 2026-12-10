@@ -279,6 +279,7 @@ impl BlenderSceneSummary {
 
 /// Shared state management and SSE fan-out methods for `BlenderLiveSyncState`.
 #[cfg(feature = "update-server")]
+/// Inherent implementation of [`BlenderLiveSyncState`].
 impl BlenderLiveSyncState {
     /// Creates a new concurrent Live-Link state backed by a Hyperlane `SseHub`.
     ///
@@ -309,7 +310,7 @@ impl BlenderLiveSyncState {
             next_seq: AtomicU64::new(0),
             delta_count: AtomicU64::new(0),
             asset_count: AtomicU64::new(0),
-            event_log: Mutex::new(Vec::new()),
+            event_log: RwLock::new(Vec::new()),
             assets: RwLock::new(BTreeMap::new()),
             latest_delta: RwLock::new(None),
             running: AtomicBool::new(true),
@@ -409,15 +410,12 @@ impl BlenderLiveSyncState {
     #[must_use]
     pub fn asset_ids(&self) -> Vec<String> {
         let Self { assets, .. } = self;
-        assets
-            .read()
-            .ok()
-            .map(
-                |guard: RwLockReadGuard<'_, BTreeMap<String, BlenderStoredAsset>>| {
-                    guard.keys().cloned().collect()
-                },
-            )
-            .unwrap_or_default()
+        let Some(guard): Option<RwLockReadGuard<'_, BTreeMap<String, BlenderStoredAsset>>> =
+            safe_rwlock_read(assets)
+        else {
+            return Vec::new();
+        };
+        guard.keys().cloned().collect()
     }
 
     /// Retrieves a stored binary asset by identifier.
@@ -432,11 +430,9 @@ impl BlenderLiveSyncState {
     #[must_use]
     pub fn get_asset(&self, asset_id: &str) -> Option<BlenderStoredAsset> {
         let Self { assets, .. } = self;
-        assets.read().ok().and_then(
-            |guard: RwLockReadGuard<'_, BTreeMap<String, BlenderStoredAsset>>| {
-                guard.get(asset_id).cloned()
-            },
-        )
+        let guard: RwLockReadGuard<'_, BTreeMap<String, BlenderStoredAsset>> =
+            safe_rwlock_read(assets)?;
+        guard.get(asset_id).cloned()
     }
 
     /// Returns the most recent JSON delta payload received from Blender, if any.
@@ -447,10 +443,9 @@ impl BlenderLiveSyncState {
     #[must_use]
     pub fn latest_delta(&self) -> Option<BlenderLiveDeltaPayload> {
         let Self { latest_delta, .. } = self;
-        latest_delta
-            .read()
-            .ok()
-            .and_then(|guard: RwLockReadGuard<'_, Option<BlenderLiveDeltaPayload>>| guard.clone())
+        let guard: RwLockReadGuard<'_, Option<BlenderLiveDeltaPayload>> =
+            safe_rwlock_read(latest_delta)?;
+        guard.clone()
     }
 
     /// Returns buffered replay events strictly newer than `cursor`.
@@ -465,17 +460,16 @@ impl BlenderLiveSyncState {
     #[must_use]
     pub fn events_after(&self, cursor: u64) -> Vec<BlenderLiveEventRecord> {
         let Self { event_log, .. } = self;
-        event_log
-            .lock()
-            .ok()
-            .map(|guard: MutexGuard<'_, Vec<BlenderLiveEventRecord>>| {
-                guard
-                    .iter()
-                    .filter(|rec: &&BlenderLiveEventRecord| rec.get_seq() > cursor)
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
+        let Some(guard): Option<RwLockReadGuard<'_, Vec<BlenderLiveEventRecord>>> =
+            safe_rwlock_read(event_log)
+        else {
+            return Vec::new();
+        };
+        guard
+            .iter()
+            .filter(|rec: &&BlenderLiveEventRecord| rec.get_seq() > cursor)
+            .cloned()
+            .collect()
     }
 
     /// Records a JSON scene delta, appends it to the replay log, and broadcasts a `blender.delta` SSE event.
@@ -502,9 +496,13 @@ impl BlenderLiveSyncState {
         } = self;
         let seq: u64 = next_seq.fetch_add(1, Ordering::AcqRel) + 1;
         let _: u64 = delta_count.fetch_add(1, Ordering::AcqRel);
-        if let Ok(mut guard) = latest_delta.write() {
-            *guard = Some(payload.clone());
-        }
+        let Some(mut delta_guard): Option<RwLockWriteGuard<'_, Option<BlenderLiveDeltaPayload>>> =
+            safe_rwlock_write(latest_delta)
+        else {
+            return Err(Error::from(ErrorKind::WouldBlock));
+        };
+        *delta_guard = Some(payload.clone());
+        drop(delta_guard);
         let delta_json: String =
             to_string(&payload).map_err(|err: serde_json::Error| Error::other(err.to_string()))?;
         let wrapped_json: String =
@@ -515,13 +513,17 @@ impl BlenderLiveSyncState {
             BLENDER_SSE_EVENT_DELTA.to_string(),
             wrapped_json.clone(),
         );
-        if let Ok(mut log_guard) = event_log.lock() {
-            log_guard.push(record.clone());
-            if log_guard.len() > *replay_capacity {
-                let overflow: usize = log_guard.len() - *replay_capacity;
-                let _: Vec<BlenderLiveEventRecord> = log_guard.drain(0..overflow).collect();
-            }
+        let Some(mut log_guard): Option<RwLockWriteGuard<'_, Vec<BlenderLiveEventRecord>>> =
+            safe_rwlock_write(event_log)
+        else {
+            return Err(Error::from(ErrorKind::WouldBlock));
+        };
+        log_guard.push(record.clone());
+        if log_guard.len() > *replay_capacity {
+            let overflow: usize = log_guard.len() - *replay_capacity;
+            let _: Vec<BlenderLiveEventRecord> = log_guard.drain(0..overflow).collect();
         }
+        drop(log_guard);
         let sse_event: SseEvent = SseEvent::new(wrapped_json)
             .with_id(seq.to_string())
             .with_event(BLENDER_SSE_EVENT_DELTA);
@@ -589,15 +591,19 @@ impl BlenderLiveSyncState {
             asset_url: format!("/blender/asset/{asset_id}"),
             disk_path,
         };
-        if let Ok(mut map_guard) = assets.write() {
-            let _: Option<BlenderStoredAsset> = map_guard.insert(
-                asset_id.to_string(),
-                BlenderStoredAsset {
-                    notice: notice.clone(),
-                    bytes,
-                },
-            );
-        }
+        let Some(mut map_guard): Option<
+            RwLockWriteGuard<'_, BTreeMap<String, BlenderStoredAsset>>,
+        > = safe_rwlock_write(assets) else {
+            return Err(Error::from(ErrorKind::WouldBlock));
+        };
+        let _: Option<BlenderStoredAsset> = map_guard.insert(
+            asset_id.to_string(),
+            BlenderStoredAsset {
+                notice: notice.clone(),
+                bytes,
+            },
+        );
+        drop(map_guard);
         let notice_json: String =
             to_string(&notice).map_err(|err: serde_json::Error| Error::other(err.to_string()))?;
         let record: BlenderLiveEventRecord = BlenderLiveEventRecord::new(
@@ -606,13 +612,17 @@ impl BlenderLiveSyncState {
             BLENDER_SSE_EVENT_ASSET.to_string(),
             notice_json.clone(),
         );
-        if let Ok(mut log_guard) = event_log.lock() {
-            log_guard.push(record);
-            if log_guard.len() > *replay_capacity {
-                let overflow: usize = log_guard.len() - *replay_capacity;
-                let _: Vec<BlenderLiveEventRecord> = log_guard.drain(0..overflow).collect();
-            }
+        let Some(mut log_guard): Option<RwLockWriteGuard<'_, Vec<BlenderLiveEventRecord>>> =
+            safe_rwlock_write(event_log)
+        else {
+            return Err(Error::from(ErrorKind::WouldBlock));
+        };
+        log_guard.push(record);
+        if log_guard.len() > *replay_capacity {
+            let overflow: usize = log_guard.len() - *replay_capacity;
+            let _: Vec<BlenderLiveEventRecord> = log_guard.drain(0..overflow).collect();
         }
+        drop(log_guard);
         let sse_event: SseEvent = SseEvent::new(notice_json)
             .with_id(seq.to_string())
             .with_event(BLENDER_SSE_EVENT_ASSET);
@@ -649,6 +659,7 @@ impl BlenderLiveSyncState {
 
 /// Lifecycle control methods on `BlenderLiveSyncHandle`.
 #[cfg(feature = "update-server")]
+/// Inherent implementation of [`BlenderLiveSyncHandle`].
 impl BlenderLiveSyncHandle {
     /// Returns the concrete bound `SocketAddr` of the running Hyperlane Live-Link daemon.
     ///
@@ -733,6 +744,7 @@ impl BlenderLiveSyncHandle {
 
 /// Automatic listener cleanup when `BlenderLiveSyncHandle` is dropped.
 #[cfg(feature = "update-server")]
+/// Implements [`Drop`] for [`BlenderLiveSyncHandle`].
 impl Drop for BlenderLiveSyncHandle {
     /// Stops the Live-Link Hyperlane listener cleanly on drop.
     fn drop(&mut self) {
@@ -742,6 +754,7 @@ impl Drop for BlenderLiveSyncHandle {
 
 /// Hyperlane `ServerHook` ingesting JSON scene deltas at `POST /blender/delta`.
 #[cfg(feature = "update-server")]
+/// Implements [`ServerHook`] for [`BlenderDeltaRouteHook`].
 impl ServerHook for BlenderDeltaRouteHook {
     /// Constructs a stateless `BlenderDeltaRouteHook`.
     ///
@@ -829,6 +842,7 @@ impl ServerHook for BlenderDeltaRouteHook {
 
 /// Hyperlane `ServerHook` handling binary `.glb`/`.euv3d` hot-swaps (`POST`) and fetches (`GET`/`HEAD`) at `/blender/asset/{id}`.
 #[cfg(feature = "update-server")]
+/// Implements [`ServerHook`] for [`BlenderAssetRouteHook`].
 impl ServerHook for BlenderAssetRouteHook {
     /// Constructs a stateless `BlenderAssetRouteHook`.
     ///
@@ -960,6 +974,7 @@ impl ServerHook for BlenderAssetRouteHook {
 
 /// Hyperlane `ServerHook` streaming `blender.delta` and `blender.asset` SSE events at `GET /blender/events`.
 #[cfg(feature = "update-server")]
+/// Implements [`ServerHook`] for [`BlenderEventsRouteHook`].
 impl ServerHook for BlenderEventsRouteHook {
     /// Constructs a stateless `BlenderEventsRouteHook`.
     ///
@@ -1042,6 +1057,7 @@ impl ServerHook for BlenderEventsRouteHook {
 
 /// Hyperlane `ServerHook` serving JSON Live-Link status diagnostics at `GET /blender/status` and `GET /healthz`.
 #[cfg(feature = "update-server")]
+/// Implements [`ServerHook`] for [`BlenderStatusRouteHook`].
 impl ServerHook for BlenderStatusRouteHook {
     /// Constructs a stateless `BlenderStatusRouteHook`.
     ///

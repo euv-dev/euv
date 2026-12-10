@@ -21,7 +21,6 @@ pub(crate) const PIPELINE_ABI_X64: &str = "x64";
 pub(crate) const PIPELINE_ERR_UNSUPPORTED_HARMONY_ABI: &str =
     "unsupported HarmonyOS ABI (expected arm64-v8a or x86_64)";
 pub(crate) const PIPELINE_ERR_WORKER_PANIC: &str = "build pipeline worker thread panicked";
-pub(crate) const PIPELINE_ERR_LOCK_POISONED: &str = "build pipeline state mutex poisoned";
 pub(crate) const PIPELINE_DETAIL_MISSING_PREFIX: &str = "missing: ";
 pub(crate) const PIPELINE_DETAIL_SKIPPED_DEFAULT: &str = "unavailable on current host";
 pub(crate) const PIPELINE_HINT_WASM32_TARGET: &str = "rustup target add wasm32-unknown-unknown";

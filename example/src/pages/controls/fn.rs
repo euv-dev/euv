@@ -40,8 +40,8 @@ pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
     let spinner_box_style = move || -> Style {
         let visible: bool = loading.get();
         style! {
-            Flex::Direction(Row)
-            Flex::AlignItems(Center)
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
             Layout::Display(if visible {
                 Display::Flex
                 } else {
@@ -50,12 +50,12 @@ pub(crate) fn mount_controls_buttons_card(tokens: ThemeTokens) -> NodeId {
         }
     };
     let column_sixth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let text_seventh_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     view! {
@@ -217,7 +217,7 @@ pub(crate) fn mount_controls_groups_card(state: &ShowcaseState, tokens: ThemeTok
         }]
     };
     let align_slot_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
+        Width::Size(Length::Percent(100.0))
     };
     let toggle_options: Vec<String> = vec![
         CONTROLS_FMT_BOLD.to_string(),
@@ -237,12 +237,12 @@ pub(crate) fn mount_controls_groups_card(state: &ShowcaseState, tokens: ThemeTok
         format!("Alignment: {a_lbl} | Formatting: {fmt_lbl}")
     };
     let column_fifth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let text_sixth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     view! {
@@ -312,12 +312,12 @@ pub(crate) fn mount_controls_tabs_card(state: &ShowcaseState, tokens: ThemeToken
         format!("Active Tab: {name} (index {})", active_tab.get())
     };
     let column_quaternary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let text_fifth_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     view! {
@@ -375,15 +375,15 @@ pub(crate) fn mount_controls_menubar_card(state: &ShowcaseState, tokens: ThemeTo
         .map(|(key, desc): &(&str, &str)| {
             let desc_owned: String = (*desc).to_string();
             let row_style: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Flex::AlignItems(Center)
-                Space::Gap(SPACE_SM)
+                Width::Size(Length::Percent(100.0))
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_SM))
             };
             let text_quaternary_style: Style = style! {
-                Flex::Grow(1.0)
-                Flex::Shrink(1.0)
-                Size::MinWidth(Length::Number(0.0))
-                Text::Size(12.5)
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Text::Size(Length::Number(12.5))
                 Text::Color(palette.get_foreground())
             };
             view! {
@@ -412,12 +412,12 @@ pub(crate) fn mount_controls_menubar_card(state: &ShowcaseState, tokens: ThemeTo
         format!("Active Menu: {cur}")
     };
     let column_tertiary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let text_tertiary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     view! {
@@ -469,12 +469,12 @@ pub(crate) fn mount_controls_wayfinding_card(state: &ShowcaseState, tokens: Them
         )
     };
     let column_secondary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let text_secondary_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     view! {
@@ -556,12 +556,12 @@ pub(crate) fn mount_controls_steps_card(state: &ShowcaseState, tokens: ThemeToke
         format!("Current Stage: {name} ({}/3)", step_sig.get() + 1)
     };
     let column_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Space::Gap(SPACE_MD)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let text_style: Style = style! {
-        Size::Width(Length::Percent(100.0))
-        Text::Size(12.0)
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
         Text::Color(palette.get_muted_foreground())
     };
     view! {

@@ -132,9 +132,9 @@ pub struct RoutePrewarmer {
 pub struct BackgroundTask<ValueType> {
     /// Lock-free readiness flag flipped to `true` once the background worker stores its payload.
     pub(crate) ready: Arc<AtomicBool>,
-    /// Shared payload slot populated by the background worker (or synchronously on `wasm32`).
+    /// Shared one-shot receiver populated by the background worker (or synchronously on `wasm32`).
     #[debug(skip)]
-    pub(crate) slot: Arc<Mutex<Option<ValueType>>>,
+    pub(crate) slot: Arc<RwLock<Option<oneshot::Receiver<ValueType>>>>,
 }
 
 /// Panic-safe RAII guard ensuring `BackgroundTask::ready` is always published even if the worker closure unwinds.

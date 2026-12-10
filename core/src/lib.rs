@@ -19,6 +19,7 @@ mod render;
 mod runtime;
 mod scene;
 mod style;
+mod sync_lock;
 mod system;
 mod window;
 
@@ -28,7 +29,8 @@ mod tests;
 
 pub use {
     app::*, dynamic::*, font::*, game::*, layout::*, media::*, panic_forensics::*, parallel::*,
-    platform::*, reactive::*, render::*, runtime::*, scene::*, style::*, system::*, window::*,
+    platform::*, reactive::*, render::*, runtime::*, scene::*, style::*, sync_lock::*, system::*,
+    window::*,
 };
 
 #[cfg(all(test, target_os = "linux"))]
@@ -73,7 +75,7 @@ use std::ptr::copy_nonoverlapping;
 #[cfg(any(all(unix, not(target_os = "android")), windows))]
 use std::ptr::null;
 #[cfg(target_arch = "wasm32")]
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::{
     any::{Any, TypeId},
     borrow::Cow,
@@ -107,15 +109,22 @@ use std::{
     },
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     str::Lines,
-    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
-    thread::{Builder, JoinHandle, available_parallelism, current, sleep, spawn},
+    sync::{Arc, OnceLock},
+    thread::{
+        Builder, JoinHandle, Thread, available_parallelism, current, park_timeout, sleep, spawn,
+        yield_now,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 #[cfg(any(unix, windows))]
 use std::{ffi::c_void, ptr::NonNull};
 #[cfg(unix)]
 use std::{mem::zeroed, os::unix::io::AsRawFd, sync::atomic::AtomicI32};
-
+#[cfg(not(target_arch = "wasm32"))]
+use tokio::{
+    runtime::{Handle, RuntimeFlavor},
+    task::block_in_place,
+};
 use {
     lombok_macros::{CustomDebug, Data, Getter, New},
     serde::{
@@ -123,6 +132,7 @@ use {
         ser::{SerializeStruct, Serializer},
     },
     serde_json::{Value, from_str, to_string, to_string_pretty},
+    tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard, oneshot},
 };
 
 #[cfg(target_arch = "wasm32")]

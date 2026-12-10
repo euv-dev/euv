@@ -114,8 +114,8 @@ impl AssetStreamCoordinator {
         #[cfg(not(target_arch = "wasm32"))]
         let worker_ctx: Arc<StreamWorkerContext> = Arc::new(StreamWorkerContext {
             queue: Arc::clone(&queue),
-            vfs: Mutex::new(vfs.clone()),
-            completed: Mutex::new(VecDeque::new()),
+            vfs: RwLock::new(vfs.clone()),
+            completed: RwLock::new(VecDeque::new()),
             completed_count: AtomicUsize::new(0),
             in_progress_workers: AtomicUsize::new(0),
             telemetry: Arc::clone(&telemetry),
@@ -1006,16 +1006,16 @@ impl AssetStreamCoordinator {
             loop {
                 let next_job: Option<CompletedStreamJob> = {
                     let Self { worker_ctx, .. } = self;
-                    if let Ok(mut ready) = worker_ctx.completed.lock() {
-                        let popped: Option<CompletedStreamJob> = ready.pop_front();
-                        if popped.is_some() {
-                            let _: usize =
-                                worker_ctx.completed_count.fetch_sub(1, Ordering::AcqRel);
-                        }
-                        popped
-                    } else {
-                        None
+                    let Some(mut ready): Option<
+                        RwLockWriteGuard<'_, VecDeque<CompletedStreamJob>>,
+                    > = safe_rwlock_write(&worker_ctx.completed) else {
+                        break;
+                    };
+                    let popped: Option<CompletedStreamJob> = ready.pop_front();
+                    if popped.is_some() {
+                        let _: usize = worker_ctx.completed_count.fetch_sub(1, Ordering::AcqRel);
                     }
+                    popped
                 };
                 let Some(job) = next_job else {
                     break;

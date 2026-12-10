@@ -1045,10 +1045,7 @@ pub(crate) fn disk_prefs_get(custom_path: Option<&Path>, key: &str) -> Option<St
         Some(path) => path.to_path_buf(),
         None => resolve_default_prefs_path()?,
     };
-    let lock: &Mutex<()> = PREFS_FILE_LOCK.get_or_init(|| Mutex::new(()));
-    let _guard: MutexGuard<'_, ()> = lock
-        .lock()
-        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
+    let _guard: RwLockWriteGuard<'_, ()> = safe_rwlock_write(&PREFS_FILE_LOCK)?;
     load_prefs_json_map(&resolved).remove(key)
 }
 
@@ -1074,10 +1071,11 @@ pub(crate) fn disk_prefs_set(
         None => resolve_default_prefs_path()
             .ok_or_else(|| PlatformError::SurfaceError(ERR_PREFS_PATH_UNAVAILABLE.to_string()))?,
     };
-    let lock: &Mutex<()> = PREFS_FILE_LOCK.get_or_init(|| Mutex::new(()));
-    let _guard: MutexGuard<'_, ()> = lock
-        .lock()
-        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
+    let Some(_guard): Option<RwLockWriteGuard<'_, ()>> = safe_rwlock_write(&PREFS_FILE_LOCK) else {
+        return Err(PlatformError::SurfaceError(
+            ERR_PREFS_LOCK_CONTENDED.to_string(),
+        ));
+    };
     let mut map: BTreeMap<String, String> = load_prefs_json_map(&resolved);
     let _: Option<String> = map.insert(key.to_string(), value.to_string());
     save_prefs_json_map_atomic(&resolved, &map)
@@ -1103,10 +1101,11 @@ pub(crate) fn disk_prefs_remove(
         None => resolve_default_prefs_path()
             .ok_or_else(|| PlatformError::SurfaceError(ERR_PREFS_PATH_UNAVAILABLE.to_string()))?,
     };
-    let lock: &Mutex<()> = PREFS_FILE_LOCK.get_or_init(|| Mutex::new(()));
-    let _guard: MutexGuard<'_, ()> = lock
-        .lock()
-        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
+    let Some(_guard): Option<RwLockWriteGuard<'_, ()>> = safe_rwlock_write(&PREFS_FILE_LOCK) else {
+        return Err(PlatformError::SurfaceError(
+            ERR_PREFS_LOCK_CONTENDED.to_string(),
+        ));
+    };
     let mut map: BTreeMap<String, String> = load_prefs_json_map(&resolved);
     if map.remove(key).is_some() {
         save_prefs_json_map_atomic(&resolved, &map)?;
@@ -1130,10 +1129,11 @@ pub(crate) fn disk_prefs_clear(custom_path: Option<&Path>) -> Result<(), Platfor
         None => resolve_default_prefs_path()
             .ok_or_else(|| PlatformError::SurfaceError(ERR_PREFS_PATH_UNAVAILABLE.to_string()))?,
     };
-    let lock: &Mutex<()> = PREFS_FILE_LOCK.get_or_init(|| Mutex::new(()));
-    let _guard: MutexGuard<'_, ()> = lock
-        .lock()
-        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
+    let Some(_guard): Option<RwLockWriteGuard<'_, ()>> = safe_rwlock_write(&PREFS_FILE_LOCK) else {
+        return Err(PlatformError::SurfaceError(
+            ERR_PREFS_LOCK_CONTENDED.to_string(),
+        ));
+    };
     save_prefs_json_map_atomic(&resolved, &BTreeMap::new())
 }
 

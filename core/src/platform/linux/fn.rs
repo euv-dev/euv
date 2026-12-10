@@ -5563,13 +5563,15 @@ pub(crate) fn linux_present_window_region(
         let mut transport: NativeWaylandShmTransport =
             NativeWaylandShmTransport::new(display, surface, wl_shm, surface_version);
         transport.set_buffer_scale(buffer_scale);
-        let shm_arc: Arc<Mutex<WaylandShmSwapchain>> = rec.wayland_shm_handle();
-        let result: Result<LinuxPresentTelemetry, PlatformError> = match shm_arc.lock() {
-            Ok(mut guard) => guard.present_framebuffer(framebuffer, damage, &mut transport),
-            Err(_) => Err(PlatformError::SurfaceError(
-                ERR_LINUX_WL_SURFACE_MISSING.to_string(),
-            )),
-        };
+        let shm_arc: Arc<RwLock<WaylandShmSwapchain>> = rec.wayland_shm_handle();
+        let result: Result<LinuxPresentTelemetry, PlatformError> =
+            if let Some(mut guard) = safe_rwlock_write(&shm_arc) {
+                guard.present_framebuffer(framebuffer, damage, &mut transport)
+            } else {
+                Err(PlatformError::SurfaceError(
+                    ERR_SURFACE_LOCK_CONTENDED.to_string(),
+                ))
+            };
         match result {
             Ok(telemetry) => {
                 rec.set_presentation_mode(LinuxPresentationMode::WaylandShmSoftware);

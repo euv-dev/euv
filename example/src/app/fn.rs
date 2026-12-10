@@ -810,6 +810,7 @@ pub fn euv_web_boot() {
     let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>() else {
         return;
     };
+    canvas.set_tab_index(0);
     web_attach_dev_automation_bridge(&win);
     web_attach_ime_proxy(&doc);
     register_native_action_bridge(web_native_action_bridge);
@@ -850,7 +851,13 @@ pub fn euv_web_boot() {
             drop(canvas_down.set_pointer_capture(cursor_point.pointer_id()));
             let ptr: PointerEvent = web_pointer_from_dom(&cursor_point, Some(true));
             web_queue_pointer_down_event(ptr);
-            if !WEB_IME_ACTIVE.with(Cell::get) {
+            let canvas_focused: bool = window()
+                .and_then(|win: Window| win.document())
+                .and_then(|doc: Document| doc.active_element())
+                .is_some_and(|active_el: Element| {
+                    active_el.is_equal_node(Some(canvas_down.as_ref()))
+                });
+            if !canvas_focused && !WEB_IME_ACTIVE.with(Cell::get) {
                 drop(canvas_down.focus());
             }
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);

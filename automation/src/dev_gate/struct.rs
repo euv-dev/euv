@@ -68,6 +68,30 @@ pub(crate) struct BridgeUiCommand {
     pub(crate) reply_tx: SyncSender<AiSchemaResponse>,
 }
 
+/// Parsed HTTP request metadata used to enforce loopback Host and Origin policy before routing.
+#[cfg(any(debug_assertions, feature = "devtools"))]
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct BridgeParsedRequest {
+    /// HTTP method from the request line.
+    pub(crate) method: String,
+    /// Normalized request path without its query string.
+    pub(crate) path: String,
+    /// Raw query string without the leading separator.
+    pub(crate) query: String,
+    /// Decoded request body bounded by the parsed Content-Length.
+    pub(crate) body: String,
+    /// Optional bearer or session capability token.
+    pub(crate) token: Option<String>,
+    /// Optional Origin header supplied by browser clients.
+    pub(crate) origin: Option<String>,
+    /// Required Host authority supplied by HTTP clients.
+    pub(crate) host: Option<String>,
+    /// Whether the Host header appeared more than once in the request headers.
+    pub(crate) duplicate_host: bool,
+    /// Whether the Origin header appeared more than once in the request headers.
+    pub(crate) duplicate_origin: bool,
+}
+
 /// Non-blocking incoming HTTP client socket currently accumulating headers and body bytes on the worker thread.
 #[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
@@ -94,6 +118,8 @@ pub(crate) struct WaitingClientReply {
     pub(crate) stream: TcpStream,
     /// One-shot reply receiver fulfilled by `DevAutomationBridge::poll_budgeted`.
     pub(crate) reply_rx: Receiver<AiSchemaResponse>,
+    /// Validated loopback Origin to reflect in CORS response headers.
+    pub(crate) allowed_origin: Option<String>,
     /// Absolute deadline to emit `504 Gateway Timeout` if UI stops polling.
     pub(crate) deadline: Instant,
 }
@@ -118,9 +144,9 @@ pub(crate) struct BridgeWorkerState {
     /// Approximate depth of pending commands waiting in the bounded UI channel.
     pub(crate) pending_count: Arc<AtomicUsize>,
     /// Shared security policy and capability session registry.
-    pub(crate) security: Arc<Mutex<DevBridgeSecurityState>>,
+    pub(crate) security: Arc<RwLock<DevBridgeSecurityState>>,
     /// Shared coalesced latest-frame observation mailbox.
-    pub(crate) observation_slot: Arc<Mutex<DevBridgeObservationSlot>>,
+    pub(crate) observation_slot: Arc<RwLock<DevBridgeObservationSlot>>,
     /// Non-blocking client sockets currently reading HTTP request payloads.
     pub(crate) reading: Vec<PendingClientRead>,
     /// Non-blocking client sockets awaiting UI-thread responses.
@@ -199,9 +225,9 @@ pub struct DevAutomationBridge {
     /// Shared approximate pending queue depth.
     pub(crate) pending_count: Arc<AtomicUsize>,
     /// Shared security policy and capability session registry.
-    pub(crate) security: Arc<Mutex<DevBridgeSecurityState>>,
+    pub(crate) security: Arc<RwLock<DevBridgeSecurityState>>,
     /// Shared coalesced latest-frame observation mailbox.
-    pub(crate) observation_slot: Arc<Mutex<DevBridgeObservationSlot>>,
+    pub(crate) observation_slot: Arc<RwLock<DevBridgeObservationSlot>>,
     /// Per-bridge incremental revision delta tracker owned by the UI thread.
     pub(crate) delta_tracker: AiDeltaTracker,
     /// Cooperative shutdown flag stopping the background worker cleanly on drop.

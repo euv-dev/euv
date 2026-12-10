@@ -398,6 +398,7 @@ impl AudioMixerCore {
 
 /// Safe RAII CoreAudio AUHAL/RemoteIO teardown on drop.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+/// Implements [`Drop`] for [`CoreAudioAuhalHandle`].
 impl Drop for CoreAudioAuhalHandle {
     /// Stops and disposes the native CoreAudio `AudioUnit` and frees its callback context.
     fn drop(&mut self) {
@@ -480,8 +481,8 @@ impl AudioOutputBackend {
     #[must_use]
     pub fn new_pull_mixer(config: AudioOutputConfig) -> Self {
         let clean: AudioOutputConfig = config.sanitized();
-        let core: Arc<Mutex<AudioMixerCore>> =
-            Arc::new(Mutex::new(AudioMixerCore::from_config(clean)));
+        let core: Arc<RwLock<AudioMixerCore>> =
+            Arc::new(RwLock::new(AudioMixerCore::from_config(clean)));
         Self {
             config: clean,
             core,
@@ -506,8 +507,8 @@ impl AudioOutputBackend {
         let clean: AudioOutputConfig = config.sanitized();
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
-            let core: Arc<Mutex<AudioMixerCore>> =
-                Arc::new(Mutex::new(AudioMixerCore::from_config(clean)));
+            let core: Arc<RwLock<AudioMixerCore>> =
+                Arc::new(RwLock::new(AudioMixerCore::from_config(clean)));
             let handle: CoreAudioAuhalHandle = open_coreaudio_auhal(clean, Arc::clone(&core))?;
             let mut slot: NativeAudioDriverSlot = NativeAudioDriverSlot::default();
             slot.set_coreaudio(Some(handle));
@@ -526,8 +527,8 @@ impl AudioOutputBackend {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let core: Arc<Mutex<AudioMixerCore>> =
-                Arc::new(Mutex::new(AudioMixerCore::from_config(clean)));
+            let core: Arc<RwLock<AudioMixerCore>> =
+                Arc::new(RwLock::new(AudioMixerCore::from_config(clean)));
             let mut slot: NativeAudioDriverSlot = NativeAudioDriverSlot::default();
             slot.set_active(true);
             Ok(Self {
@@ -571,14 +572,17 @@ impl AudioOutputBackend {
     ///
     /// - `ContinuousAudioBed` - Latest sanitized continuous soundscape parameters.
     pub fn set_continuous_bed(&mut self, bed: ContinuousAudioBed) {
-        if let Ok(mut guard) = self.get_core().lock() {
-            guard.get_mut_continuous().set_target_bed(bed);
-        }
+        let Some(guard) = safe_rwlock_write(self.get_core()) else {
+            return;
+        };
+        let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
+        guard.get_mut_continuous().set_target_bed(bed);
     }
 
     /// Immediately silences all continuous soundscape layers and clears queued voices.
     pub fn clear_all_sound(&mut self) {
-        if let Ok(mut guard) = self.get_core().lock() {
+        if let Some(guard) = safe_rwlock_write(self.get_core()) {
+            let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
             guard.get_mut_voices().clear();
             guard.get_mut_continuous().reset_silent();
             guard.get_mut_ring().clear();
@@ -637,16 +641,14 @@ impl AudioOutputBackend {
             let sample_rate_hz: u32 = self.get_config().get_sample_rate_hz();
             let target_frames: usize = ((sample_rate_hz as f32 * safe_dt).round() as usize)
                 .clamp(WEB_AUDIO_MIN_CHUNK_FRAMES, WEB_AUDIO_MAX_CHUNK_FRAMES);
-            let has_audio: bool = self
-                .get_core()
-                .lock()
-                .map(|guard: MutexGuard<'_, AudioMixerCore>| {
+            let has_audio: bool = safe_rwlock_read(self.get_core()).is_some_and(
+                |guard: RwLockReadGuard<'_, AudioMixerCore>| {
                     !guard.get_muted()
                         && (!guard.get_voices().is_empty()
                             || guard.get_continuous().is_active()
                             || guard.get_ring().get_buffered_frames() > 0)
-                })
-                .unwrap_or(false);
+                },
+            );
             if !has_audio {
                 return 0;
             }
@@ -656,7 +658,8 @@ impl AudioOutputBackend {
                 let Self {
                     core, pump_scratch, ..
                 } = self;
-                if let Ok(mut guard) = core.lock() {
+                if let Some(guard) = safe_rwlock_write(core) {
+                    let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
                     guard.pull_interleaved_stereo(pump_scratch.as_mut_slice())
                 } else {
                     0
@@ -689,11 +692,16 @@ impl AudioOutputBackend {
         let commands: Vec<AudioCommand> = bus.drain();
         let count: usize = commands.len();
         let bus_muted: bool = bus.get_muted();
-        if let Ok(mut guard) = self.get_core().lock() {
-            guard.set_muted(bus_muted);
-            for command in commands {
-                guard.enqueue_command(command);
-            }
+        let Some(guard) = safe_rwlock_write(self.get_core()) else {
+            let mut restored: Vec<AudioCommand> = commands;
+            restored.append(bus.get_mut_queue());
+            *bus.get_mut_queue() = restored;
+            return 0;
+        };
+        let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
+        guard.set_muted(bus_muted);
+        for command in commands {
+            guard.enqueue_command(command);
         }
         count
     }
@@ -704,9 +712,11 @@ impl AudioOutputBackend {
     ///
     /// - `AudioCommand` - Audio command specifying cue, volume, pan, and pitch.
     pub fn enqueue_command(&mut self, command: AudioCommand) {
-        if let Ok(mut guard) = self.get_core().lock() {
-            guard.enqueue_command(command);
-        }
+        let Some(guard) = safe_rwlock_write(self.get_core()) else {
+            return;
+        };
+        let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
+        guard.enqueue_command(command);
     }
 
     /// Synthesizes `frames` stereo PCM frames into the internal ring buffer for asynchronous playback or inspection.
@@ -722,7 +732,8 @@ impl AudioOutputBackend {
         if self.get_state() != AudioOutputState::Running || frames == 0 {
             return 0;
         }
-        if let Ok(mut guard) = self.get_core().lock() {
+        if let Some(guard) = safe_rwlock_write(self.get_core()) {
+            let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
             guard.mix_into_ring(frames)
         } else {
             0
@@ -743,7 +754,8 @@ impl AudioOutputBackend {
             output.fill(0.0);
             return output.len() / 2;
         }
-        if let Ok(mut guard) = self.get_core().lock() {
+        if let Some(guard) = safe_rwlock_write(self.get_core()) {
+            let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
             guard.pull_interleaved_stereo(output)
         } else {
             output.fill(0.0);
@@ -765,7 +777,8 @@ impl AudioOutputBackend {
         let mut next_config: AudioOutputConfig = self.get_config();
         next_config.set_master_gain(clamped);
         self.set_config(next_config);
-        if let Ok(mut guard) = self.get_core().lock() {
+        if let Some(guard) = safe_rwlock_write(self.get_core()) {
+            let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
             guard.set_config(next_config);
         }
     }
@@ -776,9 +789,11 @@ impl AudioOutputBackend {
     ///
     /// - `bool` - `true` to mute output to silence, `false` to unmute.
     pub fn set_muted(&mut self, muted: bool) {
-        if let Ok(mut guard) = self.get_core().lock() {
-            guard.set_muted(muted);
-        }
+        let Some(guard) = safe_rwlock_write(self.get_core()) else {
+            return;
+        };
+        let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
+        guard.set_muted(muted);
     }
 
     /// Pauses output rendering without discarding queued voices or buffered frames.
@@ -798,7 +813,8 @@ impl AudioOutputBackend {
     /// Stops any native OS audio driver, clears buffered PCM frames, and transitions to `Stopped`.
     pub fn stop(&mut self) {
         self.get_mut_native_slot().stop_native();
-        if let Ok(mut guard) = self.get_core().lock() {
+        if let Some(guard) = safe_rwlock_write(self.get_core()) {
+            let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
             guard.get_mut_voices().clear();
             guard.get_mut_continuous().reset_silent();
             guard.get_mut_ring().clear();
@@ -815,25 +831,25 @@ impl AudioOutputBackend {
     pub fn metrics(&self) -> AudioOutputMetrics {
         let driver: AudioDriverKind = self.get_driver_kind();
         let state: AudioOutputState = self.get_state();
-        if let Ok(guard) = self.get_core().lock() {
-            AudioOutputMetrics {
-                driver_kind: driver,
-                state,
-                active_voices: guard.get_voices().len(),
-                frames_mixed: guard.get_frames_mixed(),
-                commands_ingested: guard.get_commands_ingested(),
-                ring_buffered_frames: guard.get_ring().get_buffered_frames(),
-                ring_underruns: guard.get_ring().get_underruns(),
-                ring_overruns: guard.get_ring().get_overruns(),
-                clipped_samples: guard.get_clipped_samples(),
-                peak_amplitude: guard.get_peak_amplitude(),
-            }
-        } else {
-            AudioOutputMetrics {
+        let Some(guard) = safe_rwlock_read(self.get_core()) else {
+            return AudioOutputMetrics {
                 driver_kind: driver,
                 state,
                 ..AudioOutputMetrics::default()
-            }
+            };
+        };
+        let guard: RwLockReadGuard<'_, AudioMixerCore> = guard;
+        AudioOutputMetrics {
+            driver_kind: driver,
+            state,
+            active_voices: guard.get_voices().len(),
+            frames_mixed: guard.get_frames_mixed(),
+            commands_ingested: guard.get_commands_ingested(),
+            ring_buffered_frames: guard.get_ring().get_buffered_frames(),
+            ring_underruns: guard.get_ring().get_underruns(),
+            ring_overruns: guard.get_ring().get_overruns(),
+            clipped_samples: guard.get_clipped_samples(),
+            peak_amplitude: guard.get_peak_amplitude(),
         }
     }
 }

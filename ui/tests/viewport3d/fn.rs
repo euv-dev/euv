@@ -476,13 +476,13 @@ fn viewport3d_defer_host_reuses_cached_cpu_frame_across_deferred_resume() {
     let host_mount: GameEngineHost = host.clone();
     let _: NodeId = app.mount(move || {
         let pump_style: Style = style! {
-            Size::Width(Length::Number(1.0))
-            Size::Height(Length::Number(1.0))
+            Width::Size(Length::Number(1.0))
+            Height::Size(Length::Number(1.0))
         };
         let root_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
         };
         let pump_node: NodeId = host_mount.mount_viewport(pump_style);
         view! {

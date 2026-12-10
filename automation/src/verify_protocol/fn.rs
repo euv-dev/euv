@@ -420,12 +420,14 @@ fn count_fullscreen_buttons(app: &App) -> usize {
 ///
 /// # Arguments
 ///
+/// - `bool` - Whether to sweep all 7 canonical responsive viewports under strict zero-warning auditing.
 /// - `&mut Vec<VerifyFailure>` - Shared failure accumulator.
 ///
 /// # Returns
 ///
 /// - `(UiConsistencySuiteReport, f64)` - Populated UI suite report paired with the measured 34-theme WCAG contrast floor.
 fn probe_ui_consistency_suite(
+    multi_viewport: bool,
     failures: &mut Vec<VerifyFailure>,
 ) -> (UiConsistencySuiteReport, f64) {
     #[cfg(not(target_arch = "wasm32"))]
@@ -438,13 +440,31 @@ fn probe_ui_consistency_suite(
     let mut total_clipping: u64 = 0;
     let mut total_blur_violations: u64 = 0;
     let mut fullscreen_btn_violations: u64 = 0;
-    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
-    let probe_matrix: [(PlatformKind, u32, u32, ThemeMode); 2] = [
+    let audit_cfg: UiAnomalyAuditConfig = if multi_viewport {
+        UiAnomalyAuditConfig::strict()
+    } else {
+        UiAnomalyAuditConfig::default()
+    };
+    let full_matrix: [(PlatformKind, u32, u32, ThemeMode); 7] = [
+        (PlatformKind::Ios, 320, 568, ThemeMode::Dark),
+        (PlatformKind::Android, 360, 780, ThemeMode::Light),
+        (PlatformKind::Ios, 390, 844, ThemeMode::Dark),
+        (PlatformKind::Ios, 768, 1024, ThemeMode::Light),
+        (PlatformKind::MacOs, 1024, 768, ThemeMode::Dark),
+        (PlatformKind::MacOs, 1280, 800, ThemeMode::Light),
+        (PlatformKind::MacOs, 1440, 900, ThemeMode::Dark),
+    ];
+    let fast_matrix: [(PlatformKind, u32, u32, ThemeMode); 2] = [
         (PlatformKind::MacOs, 1280, 800, ThemeMode::Light),
         (PlatformKind::Ios, 390, 844, ThemeMode::Dark),
     ];
-    for (kind, width, height, mode) in probe_matrix.into_iter() {
-        reset_reactive_runtime();
+    let active_slice: &[(PlatformKind, u32, u32, ThemeMode)] = if multi_viewport {
+        &full_matrix
+    } else {
+        &fast_matrix
+    };
+    for &(kind, width, height, mode) in active_slice.iter() {
+        reset_verify_reactive_runtime();
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -456,57 +476,57 @@ fn probe_ui_consistency_suite(
         if let Ok(mut app) = create_probe_app(kind, width, height, 2.0, safe_area) {
             let _: NodeId = app.mount(move || {
                 let root_style: Style = style! {
-                    Flex::Direction(Column)
-                    Size::Width(Length::Percent(100.0))
-                    Size::Height(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
                     Space::Padding(Edges::new(
                         safe_area.get_top() + 12.0,
                         16.0,
                         safe_area.get_bottom() + 12.0,
                         16.0,
                     ))
-                    Space::Gap(SPACE_MD)
+                    Space::Gap(Length::Number(SPACE_MD))
                     Paint::Background(palette.get_background())
                 };
                 let header_style: Style = style! {
-                    Flex::Direction(Row)
-                    Size::Width(Length::Percent(100.0))
-                    Size::Height(Length::Number(48.0))
+                    Flex::Direction(FlexDirection::Row)
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(48.0))
                     Space::Padding(Edges::symmetric(6.0, 12.0))
-                    Flex::AlignItems(Center)
-                    Flex::JustifyContent(SpaceBetween)
+                    Flex::AlignItems(AlignItems::Center)
+                    Flex::JustifyContent(JustifyContent::SpaceBetween)
                     Paint::Background(palette.get_card())
                     Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-                    Paint::Radius(geometry.get_radius_md())
-                    Layout::ZIndex(60)
+                    Paint::Radius(Length::Number(geometry.get_radius_md()))
+                    Layout::ZIndex(ZIndex::Layer(60))
                 };
                 let title_style: Style = style! {
-                    Text::Size(15.0)
+                    Text::Size(Length::Number(15.0))
                     Text::Color(palette.get_card_foreground())
                 };
                 let fs_btn_style: Style = style! {
-                    Size::Width(Length::Number(32.0))
-                    Size::Height(Length::Number(32.0))
-                    Flex::AlignItems(Center)
-                    Flex::JustifyContent(Center)
+                    Width::Size(Length::Number(32.0))
+                    Height::Size(Length::Number(32.0))
+                    Flex::AlignItems(AlignItems::Center)
+                    Flex::JustifyContent(JustifyContent::Center)
                     Paint::Background(palette.get_secondary())
                     Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-                    Paint::Radius(geometry.get_radius_sm())
-                    Interact::Cursor(Pointer)
+                    Paint::Radius(Length::Number(geometry.get_radius_sm()))
+                    Interact::Cursor(CursorIcon::Pointer)
                 };
                 let card_style: Style = style! {
-                    Flex::Direction(Column)
-                    Size::Width(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Size(Length::Percent(100.0))
                     Space::Padding(Edges::all(SPACE_MD))
-                    Space::Gap(SPACE_SM)
+                    Space::Gap(Length::Number(SPACE_SM))
                     Paint::Background(palette.get_card())
                     Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-                    Paint::Radius(geometry.get_radius_lg())
-                    Layout::Overflow(Hidden)
+                    Paint::Radius(Length::Number(geometry.get_radius_lg()))
+                    Layout::Overflow(Overflow::Hidden)
                 };
                 let body_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Text::Size(13.0)
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(13.0))
                     Text::Color(palette.get_card_foreground())
                 };
                 let mut ctx: Context = current_context();
@@ -649,6 +669,18 @@ fn probe_ui_consistency_suite(
             None,
         ));
     }
+    if multi_viewport && total_warnings > 0 {
+        suite_failed = true;
+        failures.push(VerifyFailure::new(
+            VERIFY_SUITE_KEY_UI.to_string(),
+            VERIFY_RULE_UI_ANOMALY_WARNING.to_string(),
+            VerifySeverity::Error,
+            VERIFY_EXPECTED_ZERO.to_string(),
+            total_warnings.to_string(),
+            VERIFY_ROUTE_UI.to_string(),
+            None,
+        ));
+    }
     if total_overlaps > 0 {
         suite_failed = true;
         failures.push(VerifyFailure::new(
@@ -755,7 +787,7 @@ fn probe_ui_consistency_suite(
 /// - `(u64, f64)` - Tuple `(continuity_violations, max_scrollbar_grab_jump_px)`.
 #[must_use]
 fn probe_smooth_scroll_and_thumb_grab() -> (u64, f64) {
-    reset_reactive_runtime();
+    reset_verify_reactive_runtime();
     let Ok(mut app) = create_probe_app(
         PlatformKind::MacOs,
         1280,
@@ -824,7 +856,7 @@ fn probe_smooth_scroll_and_thumb_grab() -> (u64, f64) {
     if prev_y <= 1.0 {
         violations += 1;
     }
-    reset_reactive_runtime();
+    reset_verify_reactive_runtime();
     let Ok(mut grab_app) = create_probe_app(
         PlatformKind::MacOs,
         1280,
@@ -907,7 +939,7 @@ fn probe_smooth_scroll_and_thumb_grab() -> (u64, f64) {
 /// - `u64` - Violation count (`0` when hidden chrome cleanly re-reveals on route transition).
 #[must_use]
 fn probe_route_pre_reveal() -> u64 {
-    reset_reactive_runtime();
+    reset_verify_reactive_runtime();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     set_reduced_motion(true);
@@ -933,8 +965,8 @@ fn probe_route_pre_reveal() -> u64 {
                     let mut rows: Vec<NodeId> = Vec::with_capacity(28);
                     for idx in 0..28usize {
                         let row_style: Style = style! {
-                            Size::Width(Length::Percent(100.0))
-                            Size::Height(Length::Number(56.0))
+                            Width::Size(Length::Percent(100.0))
+                            Height::Size(Length::Number(56.0))
                         };
                         let label_str: String = format!("{VERIFY_PROBE_ITEM_PREFIX} {idx}");
                         let row_node: NodeId = view! {
@@ -946,8 +978,8 @@ fn probe_route_pre_reveal() -> u64 {
                         rows.push(row_node);
                     }
                     let col_style: Style = style! {
-                        Size::Width(Length::Percent(100.0))
-                        Space::Gap(SPACE_SM)
+                        Width::Size(Length::Percent(100.0))
+                        Space::Gap(Length::Number(SPACE_SM))
                     };
                     view! {
                         column {
@@ -962,8 +994,8 @@ fn probe_route_pre_reveal() -> u64 {
                 VERIFY_PROBE_DOCS_LABEL,
                 move |_: &EuvRouteMatch| {
                     let docs_style: Style = style! {
-                        Size::Width(Length::Percent(100.0))
-                        Size::Height(Length::Number(420.0))
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Number(420.0))
                     };
                     view! {
                         column {
@@ -1045,7 +1077,7 @@ fn probe_route_pre_reveal() -> u64 {
 /// - `u64` - Total native WebView dispatches observed on Frame 0 open (must be `0`).
 #[must_use]
 fn probe_webview_frame0_dispatches() -> u64 {
-    reset_reactive_runtime();
+    reset_verify_reactive_runtime();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     set_reduced_motion(false);
@@ -1089,7 +1121,7 @@ fn probe_webview_frame0_dispatches() -> u64 {
 /// - `f64` - Maximum observed per-channel RGB drift (`0.0` when flicker-free).
 #[must_use]
 fn probe_portal_pointer_move_drift() -> f64 {
-    reset_reactive_runtime();
+    reset_verify_reactive_runtime();
     let Ok(mut app) = create_probe_app(
         PlatformKind::MacOs,
         320,
@@ -1103,27 +1135,27 @@ fn probe_portal_pointer_move_drift() -> f64 {
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(16.0))
             Paint::Background(Color::hex(0x0F172A))
         });
         let base_card: NodeId = ctx.view(style! {
-            Size::Width(Length::Number(220.0))
-            Size::Height(Length::Number(120.0))
+            Width::Size(Length::Number(220.0))
+            Height::Size(Length::Number(120.0))
             Paint::Background(Color::hex(0x1E293B))
             Paint::Border(Border::new(1.0, Color::hex(0x334155)))
-            Paint::Radius(10.0)
+            Paint::Radius(Length::Number(10.0))
         });
         let mut portal_style: Style = style! {
-            Layout::Position(Fixed)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
-            Flex::AlignItems(Center)
-            Flex::JustifyContent(Center)
+            Layout::Position(Position::Fixed)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::Center)
             Paint::Background(Color::rgba(0, 0, 0, 140))
-            Layout::ZIndex(200)
+            Layout::ZIndex(ZIndex::Layer(200))
         };
         let _: &mut LayoutStyle = portal_style
             .get_mut_layout()
@@ -1131,18 +1163,18 @@ fn probe_portal_pointer_move_drift() -> f64 {
             .set_left(Some(0.0));
         let portal: NodeId = ctx.portal(portal_style);
         let dialog: NodeId = ctx.view(style! {
-            Size::Width(Length::Number(180.0))
-            Size::Height(Length::Number(100.0))
-            Flex::AlignItems(Center)
-            Flex::JustifyContent(Center)
+            Width::Size(Length::Number(180.0))
+            Height::Size(Length::Number(100.0))
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::Center)
             Paint::Background(Color::hex(0x111827))
             Paint::Border(Border::new(1.0, Color::hex(0x475569)))
-            Paint::Radius(12.0)
+            Paint::Radius(Length::Number(12.0))
         });
         let label: NodeId = ctx.text(
             VERIFY_PROBE_PORTAL_TXT.to_string(),
             style! {
-                Text::Size(14.0)
+                Text::Size(Length::Number(14.0))
                 Text::Color(COLOR_WHITE)
             },
         );
@@ -1432,29 +1464,29 @@ fn mount_perf_probe_scene(app: &mut App, tick_sig: Signal<u32>) {
     let geometry: ThemeGeometry = tokens.get_geometry();
     let _: NodeId = app.mount(move || {
         let root_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_SM))
-            Space::Gap(SPACE_SM)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(palette.get_background())
         };
         let grid_style: Style = style! {
-            Layout::GridColumns(3)
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Layout::GridColumns(GridTracks::Count(3))
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let card_style: Style = style! {
-            Flex::Direction(Column)
+            Flex::Direction(FlexDirection::Column)
             Space::Padding(Edges::all(SPACE_SM))
-            Space::Gap(SPACE_XS)
+            Space::Gap(Length::Number(SPACE_XS))
             Paint::Background(palette.get_card())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(geometry.get_radius_md())
-            Layout::Overflow(Hidden)
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
+            Layout::Overflow(Overflow::Hidden)
         };
         let label_style: Style = style! {
-            Text::Size(13.0)
+            Text::Size(Length::Number(13.0))
             Text::Color(palette.get_card_foreground())
         };
         let derived_label: Box<dyn Fn() -> String> =
@@ -1519,7 +1551,7 @@ fn probe_perf_non_regression_suite(
     ) = {
         let mut ttff_samples: Vec<f64> = Vec::with_capacity(5);
         for _ in 0..5usize {
-            reset_reactive_runtime();
+            reset_verify_reactive_runtime();
             let t0: Instant = Instant::now();
             if let Ok(mut cold_app) = create_probe_app(
                 PlatformKind::MacOs,
@@ -1536,7 +1568,7 @@ fn probe_perf_non_regression_suite(
             }
         }
         let median_ttff: f64 = percentile_ms(&mut ttff_samples, 0.5);
-        reset_reactive_runtime();
+        reset_verify_reactive_runtime();
         let mut frame_samples: Vec<f64> = Vec::with_capacity(40);
         if let Ok(mut app) = create_probe_app(
             PlatformKind::MacOs,
@@ -1578,7 +1610,7 @@ fn probe_perf_non_regression_suite(
     ) = if wasm_now_ms().is_some() {
         let mut ttff_samples: Vec<f64> = Vec::with_capacity(3);
         for _ in 0..3usize {
-            reset_reactive_runtime();
+            reset_verify_reactive_runtime();
             let t0: f64 = wasm_now_ms().unwrap_or(0.0);
             if let Ok(mut cold_app) =
                 create_probe_app(PlatformKind::Web, 640, 360, 1.0, SafeAreaInsets::default())
@@ -1591,7 +1623,7 @@ fn probe_perf_non_regression_suite(
             }
         }
         let median_ttff: f64 = percentile_ms(&mut ttff_samples, 0.5);
-        reset_reactive_runtime();
+        reset_verify_reactive_runtime();
         let mut frame_samples: Vec<f64> = Vec::with_capacity(36);
         if let Ok(mut app) =
             create_probe_app(PlatformKind::Web, 640, 360, 1.0, SafeAreaInsets::default())
@@ -1627,7 +1659,7 @@ fn probe_perf_non_regression_suite(
             MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT),
         )
     };
-    reset_reactive_runtime();
+    reset_verify_reactive_runtime();
     let steady_alloc_val: MeasuredValue<u64> = if is_verify_allocator_installed() {
         let count_sig: Signal<u32> = Signal::new(0);
         let doubled: Memo<u32> = Memo::new(move || count_sig.get().wrapping_mul(2));
@@ -1654,7 +1686,7 @@ fn probe_perf_non_regression_suite(
     } else {
         MeasuredValue::unobservable(VERIFY_REASON_NO_ALLOCATOR)
     };
-    reset_reactive_runtime();
+    reset_verify_reactive_runtime();
     let (idle_live_fps, idle_present_fps, idle_redraw_count): (f64, f64, u64) =
         if let Ok(mut idle_app) = create_probe_app(
             PlatformKind::MacOs,
@@ -1668,14 +1700,14 @@ fn probe_perf_non_regression_suite(
             let _: NodeId = idle_app.mount(move || {
                 let idle_sig: Signal<bool> = current_context().get_is_idle();
                 let root_style: Style = style! {
-                    Flex::Direction(Column)
-                    Size::Width(Length::Percent(100.0))
-                    Size::Height(Length::Percent(100.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
                     Space::Padding(Edges::all(SPACE_MD))
                     Paint::Background(palette.get_background())
                 };
                 let badge_style: Style = style! {
-                    Text::Size(13.0)
+                    Text::Size(Length::Number(13.0))
                     Text::Color(palette.get_foreground())
                 };
                 let badge_text: Box<dyn Fn() -> String> = Box::new(move || {
@@ -1808,7 +1840,7 @@ fn probe_perf_non_regression_suite(
 /// - `Option<Framebuffer>` - Rendered physical RGBA8 framebuffer.
 #[must_use]
 fn render_hidpi_visual_probe_framebuffer() -> Option<Framebuffer> {
-    reset_reactive_runtime();
+    reset_verify_reactive_runtime();
     let mut app: App = create_probe_app(
         PlatformKind::MacOs,
         320,
@@ -1822,28 +1854,28 @@ fn render_hidpi_visual_probe_framebuffer() -> Option<Framebuffer> {
     let geometry: ThemeGeometry = tokens.get_geometry();
     let _: NodeId = app.mount(move || {
         let root_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_SM)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(palette.get_background())
         };
         let card_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_SM)
+            Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(palette.get_card())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(geometry.get_radius_lg())
+            Paint::Radius(Length::Number(geometry.get_radius_lg()))
         };
         let heading_style: Style = style! {
-            Text::Size(18.0)
+            Text::Size(Length::Number(18.0))
             Text::Color(palette.get_card_foreground())
         };
         let body_style: Style = style! {
-            Text::Size(13.0)
+            Text::Size(Length::Number(13.0))
             Text::Color(palette.get_card_foreground())
         };
         view! {
@@ -2561,6 +2593,124 @@ pub fn validate_verify_report_structure(
     errs
 }
 
+/// Resets probe-owned reactive state unless a live single-threaded caller must be preserved.
+#[cfg(target_arch = "wasm32")]
+fn reset_verify_reactive_runtime() {
+    let preserve: bool = VERIFY_PRESERVE_REACTIVE_RUNTIME
+        .try_with(Cell::get)
+        .unwrap_or(false);
+    if !preserve {
+        reset_reactive_runtime();
+    }
+}
+
+/// Resets probe-owned reactive state on targets that support isolated worker threads.
+#[cfg(not(target_arch = "wasm32"))]
+fn reset_verify_reactive_runtime() {
+    reset_reactive_runtime();
+}
+
+/// Computes the non-negative allocation delta between two cumulative counter samples.
+///
+/// # Arguments
+///
+/// - `Option<u64>` - Previous cumulative allocation count, or `None` for the first sample.
+/// - `u64` - Current cumulative allocation count.
+///
+/// # Returns
+///
+/// - `u64` - Allocations observed since the previous sample.
+#[must_use]
+pub(crate) fn steady_state_alloc_delta(previous: Option<u64>, current: u64) -> u64 {
+    previous.map_or(0, |previous_count: u64| {
+        current.saturating_sub(previous_count)
+    })
+}
+
+/// Computes a per-frame allocation delta and the next cumulative sample.
+///
+/// # Arguments
+///
+/// - `Option<(u64, u64)>` - Previous frame identifier and cumulative allocation count.
+/// - `u64` - Current frame identifier.
+/// - `u64` - Current cumulative allocation count.
+///
+/// # Returns
+///
+/// - `(u64, Option<(u64, u64)>)` - Frame allocation delta and next sample state.
+#[must_use]
+pub(crate) fn steady_state_alloc_frame_delta(
+    previous: Option<(u64, u64)>,
+    frame_id: u64,
+    current: u64,
+) -> (u64, Option<(u64, u64)>) {
+    match previous {
+        Some((previous_frame, _previous_count)) if previous_frame == frame_id => (0, previous),
+        Some((_previous_frame, previous_count)) => (
+            steady_state_alloc_delta(Some(previous_count), current),
+            Some((frame_id, current)),
+        ),
+        None => (0, Some((frame_id, current))),
+    }
+}
+
+/// Samples live allocation telemetry as a per-frame delta.
+///
+/// # Arguments
+///
+/// - `u64` - Current live frame identifier.
+///
+/// # Returns
+///
+/// - `u64` - Allocation delta for this frame, or zero for repeated samples of one frame.
+#[must_use]
+fn sample_steady_state_allocs(frame_id: u64) -> u64 {
+    let current: u64 = VERIFY_ALLOC_COUNT.load(Ordering::Acquire);
+    let previous: Option<(u64, u64)> = VERIFY_PREVIOUS_ALLOC_SAMPLE
+        .try_with(|sample: &Cell<Option<(u64, u64)>>| sample.get())
+        .unwrap_or(None);
+    let (delta, next): (u64, Option<(u64, u64)>) =
+        steady_state_alloc_frame_delta(previous, frame_id, current);
+    if next != previous {
+        let _: Result<(), _> = VERIFY_PREVIOUS_ALLOC_SAMPLE
+            .try_with(|sample: &Cell<Option<(u64, u64)>>| sample.set(next));
+    }
+    delta
+}
+
+/// Parses shared live/headless verification options from a protocol request.
+///
+/// # Arguments
+///
+/// - `&Value` - Parsed JSON protocol request.
+///
+/// # Returns
+///
+/// - `VerifyRunConfig` - Normalized suite, commit, viewport, and fail-fast configuration.
+#[must_use]
+pub(crate) fn verify_run_config_from_request(request: &Value) -> VerifyRunConfig {
+    let mut config: VerifyRunConfig = VerifyRunConfig::default();
+    let suite: VerifySuiteFilter = request
+        .get(VERIFY_SUITE_ARG_KEY)
+        .and_then(Value::as_str)
+        .and_then(VerifySuiteFilter::parse_filter)
+        .unwrap_or(VerifySuiteFilter::All);
+    let _: &mut VerifyRunConfig = config.set_suite_filter(suite);
+    if let Some(commit) = request.get(VERIFY_COMMIT_ARG_KEY).and_then(Value::as_str) {
+        let _: &mut VerifyRunConfig = config.set_commit_sha(commit.to_string());
+    }
+    if let Some(fail_fast) = request.get(VERIFY_FAIL_FAST_KEY).and_then(Value::as_bool) {
+        let _: &mut VerifyRunConfig = config.set_fail_fast(fail_fast);
+    }
+    if let Some(viewports) = request
+        .get(VERIFY_VIEWPORTS_ARG_KEY)
+        .and_then(Value::as_bool)
+    {
+        let _: &mut VerifyRunConfig = config.set_multi_viewport(viewports);
+    }
+    config
+}
+
 /// Runs the full deterministic in-process `EuvVerifyProtocol v1` headless probe suite.
 ///
 /// # Arguments
@@ -2572,9 +2722,7 @@ pub fn validate_verify_report_structure(
 /// - `VerifyProtocolReportV1` - Complete machine-verifiable JSON protocol report.
 #[must_use]
 pub fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyProtocolReportV1 {
-    let _run_guard: MutexGuard<'_, ()> = VERIFY_PROTOCOL_RUN_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned: PoisonError<MutexGuard<'_, ()>>| poisoned.into_inner());
+    let _run_guard: VerifyRunLockGuard = VerifyRunLockGuard::acquire();
     install_panic_forensics_hook();
     #[cfg(not(target_arch = "wasm32"))]
     let started: Instant = Instant::now();
@@ -2582,13 +2730,14 @@ pub fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyProtocolR
     let started_ms: Option<f64> = wasm_now_ms();
     let filter: VerifySuiteFilter = config.get_suite_filter();
     let fail_fast: bool = config.get_fail_fast();
+    let multi_viewport: bool = config.get_multi_viewport();
     let only_3d: bool = filter == VerifySuiteFilter::ThreeD;
     let mut failures: Vec<VerifyFailure> = Vec::new();
     let mut cached_wcag_floor: Option<f64> = None;
     let mut aborted: bool = false;
     let ui_report: UiConsistencySuiteReport = if filter.includes_ui() {
         let (rep, wcag): (UiConsistencySuiteReport, f64) =
-            probe_ui_consistency_suite(&mut failures);
+            probe_ui_consistency_suite(multi_viewport, &mut failures);
         cached_wcag_floor = Some(wcag);
         if rep.get_status() == VerifySuiteStatus::Fail && fail_fast {
             aborted = true;
@@ -2698,6 +2847,45 @@ fn write_fail_only_diagnostic_ppm(fb: &Framebuffer, frame_id: u64) -> Option<Str
         .map(|_: ()| out_path.display().to_string())
 }
 
+/// Builds a truthful failure report when the isolated headless worker cannot run.
+///
+/// # Arguments
+///
+/// - `&VerifyRunConfig` - Requested verification configuration.
+///
+/// # Returns
+///
+/// - `VerifyProtocolReportV1` - Failed report preserving the requested suite and commit.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn isolated_worker_failure_report(config: &VerifyRunConfig) -> VerifyProtocolReportV1 {
+    let failure: VerifyFailure = VerifyFailure::new(
+        VERIFY_SUITE_KEY_UI.to_string(),
+        VERIFY_RULE_ISOLATED_WORKER.to_string(),
+        VerifySeverity::Error,
+        VERIFY_REASON_ISOLATED_WORKER.to_string(),
+        VERIFY_REASON_ISOLATED_WORKER.to_string(),
+        config.get_commit_sha().clone(),
+        None,
+    );
+    let mut report: VerifyProtocolReportV1 = VerifyProtocolReportV1 {
+        schema_version: VERIFY_PROTOCOL_SCHEMA_V1.to_string(),
+        commit_sha: config.get_commit_sha().clone(),
+        platform: host_platform_tag(),
+        execution_mode: VerifyExecutionMode::HeadlessCpu,
+        suite_filter: config.get_suite_filter(),
+        timestamp_utc: format_utc_timestamp_now(),
+        elapsed_ms: 0,
+        verdict: VerifyVerdict::Fail,
+        suites: VerifySuitesReport::default(),
+        failures: vec![failure],
+    };
+    if let Some(baseline) = config.baseline_value() {
+        apply_baseline_evaluation(&mut report, baseline);
+    }
+    report
+}
+
 /// Runs `EuvVerifyProtocol v1` directly against a live `App` inside a running native/simulator/Web host, saving screenshots ONLY on failure.
 ///
 /// # Arguments
@@ -2715,10 +2903,33 @@ pub fn run_live_verify_protocol(
     suite_filter: VerifySuiteFilter,
     hooks: Option<&AiAppHooks>,
 ) -> VerifyProtocolReportV1 {
+    let mut config: VerifyRunConfig = VerifyRunConfig::default();
+    let _: &mut VerifyRunConfig = config.set_suite_filter(suite_filter);
+    run_live_verify_protocol_with_config(app, &config, hooks)
+}
+
+/// Runs live verification with shared CLI/protocol options while isolating headless probes.
+///
+/// # Arguments
+///
+/// - `&mut App` - Live application runtime.
+/// - `&VerifyRunConfig` - Suite, commit, viewport, and fail-fast options.
+/// - `Option<&AiAppHooks>` - Optional host application hooks for route metadata.
+///
+/// # Returns
+///
+/// - `VerifyProtocolReportV1` - Live protocol report (`execution_mode = "live_bridge"`).
+#[must_use]
+pub fn run_live_verify_protocol_with_config(
+    app: &mut App,
+    config: &VerifyRunConfig,
+    hooks: Option<&AiAppHooks>,
+) -> VerifyProtocolReportV1 {
     #[cfg(not(target_arch = "wasm32"))]
     let started: Instant = Instant::now();
     #[cfg(target_arch = "wasm32")]
     let started_ms: Option<f64> = wasm_now_ms();
+    let suite_filter: VerifySuiteFilter = config.get_suite_filter();
     let active_route: String = hooks
         .and_then(|hook_ref: &AiAppHooks| hook_ref.read_route())
         .unwrap_or_else(|| snapshot_runtime_context().get_active_route().clone());
@@ -2742,9 +2953,26 @@ pub fn run_live_verify_protocol(
     let live_console_errors: u64 = panic_forensics_count() as u64;
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let anomaly_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(app, &audit_cfg);
-    let mut run_cfg: VerifyRunConfig = VerifyRunConfig::default();
-    let _: &mut VerifyRunConfig = run_cfg.set_suite_filter(suite_filter);
-    let mut report: VerifyProtocolReportV1 = run_headless_verify_protocol(&run_cfg);
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut report: VerifyProtocolReportV1 = {
+        let worker_config: VerifyRunConfig = config.clone();
+        let worker_name: String = VERIFY_ISOLATED_WORKER_NAME.to_string();
+        match Builder::new()
+            .name(worker_name)
+            .spawn(move || run_headless_verify_protocol(&worker_config))
+        {
+            Ok(worker) => match worker.join() {
+                Ok(worker_report) => worker_report,
+                Err(_payload) => isolated_worker_failure_report(config),
+            },
+            Err(_error) => isolated_worker_failure_report(config),
+        }
+    };
+    #[cfg(target_arch = "wasm32")]
+    let mut report: VerifyProtocolReportV1 = {
+        let _preserve_guard: VerifyReactivePreserveGuard = VerifyReactivePreserveGuard::enter();
+        run_headless_verify_protocol(config)
+    };
     let _: &mut VerifyProtocolReportV1 = report.set_execution_mode(VerifyExecutionMode::LiveBridge);
     let live_errors: u64 = anomaly_report.get_error_count() as u64;
     let live_warnings: u64 = anomaly_report.get_warning_count() as u64;
@@ -3121,7 +3349,7 @@ pub fn capture_runtime_telemetry(app: &App) -> VerifyRuntimeTelemetryV1 {
     let present_fps: f64 = f64::from(app.present_fps());
     let live_fps: f64 = if is_idle { 0.0 } else { present_fps };
     let allocs: MeasuredValue<u64> = if is_verify_allocator_installed() {
-        MeasuredValue::measured(VERIFY_ALLOC_COUNT.load(Ordering::Acquire))
+        MeasuredValue::measured(sample_steady_state_allocs(telemetry.get_frame_id()))
     } else {
         MeasuredValue::unobservable(VERIFY_REASON_NO_ALLOCATOR)
     };
@@ -3189,24 +3417,10 @@ pub fn dispatch_ai_protocol_json(
         .unwrap_or("");
     match op {
         VERIFY_OP_VERIFY_PROTOCOL => {
-            let suite: VerifySuiteFilter = parsed
-                .get(VERIFY_SUITE_ARG_KEY)
-                .and_then(Value::as_str)
-                .and_then(VerifySuiteFilter::parse_filter)
-                .unwrap_or(VerifySuiteFilter::All);
+            let config: VerifyRunConfig = verify_run_config_from_request(&parsed);
             let report: VerifyProtocolReportV1 = match app {
-                Some(live_app) => run_live_verify_protocol(live_app, suite, hooks),
-                None => {
-                    let mut cfg: VerifyRunConfig = VerifyRunConfig::default();
-                    let _: &mut VerifyRunConfig = cfg.set_suite_filter(suite);
-                    if let Some(sha) = parsed.get(VERIFY_COMMIT_ARG_KEY).and_then(Value::as_str) {
-                        let _: &mut VerifyRunConfig = cfg.set_commit_sha(sha.to_string());
-                    }
-                    if let Some(ff) = parsed.get(VERIFY_FAIL_FAST_KEY).and_then(Value::as_bool) {
-                        let _: &mut VerifyRunConfig = cfg.set_fail_fast(ff);
-                    }
-                    run_headless_verify_protocol(&cfg)
-                }
+                Some(live_app) => run_live_verify_protocol_with_config(live_app, &config, hooks),
+                None => run_headless_verify_protocol(&config),
             };
             to_string(&report).unwrap_or_default()
         }
@@ -3378,20 +3592,16 @@ pub fn install_wasm_ai_protocol_bridge() {
             dispatch_headless_ai_protocol_json(&req)
         });
     let display_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
-        let req: String = format!("{{\"op\":\"display_snapshot\"}}");
-        dispatch_headless_ai_protocol_json(&req)
+        dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_DISPLAY_SNAPSHOT)
     });
     let events_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
-        let req: String = format!("{{\"op\":\"event_trace\"}}");
-        dispatch_headless_ai_protocol_json(&req)
+        dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_EVENT_TRACE)
     });
     let telemetry_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
-        let req: String = format!("{{\"op\":\"runtime_telemetry\"}}");
-        dispatch_headless_ai_protocol_json(&req)
+        dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_RUNTIME_TELEMETRY)
     });
     let panics_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
-        let req: String = format!("{{\"op\":\"panic_forensics\"}}");
-        dispatch_headless_ai_protocol_json(&req)
+        dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_PANIC_FORENSICS)
     });
     let action_cb: Closure<dyn Fn(String) -> String> = Closure::new(|req_json: String| -> String {
         let req: String = format!("{{\"op\":\"dispatch_action\",\"action\":{req_json}}}");

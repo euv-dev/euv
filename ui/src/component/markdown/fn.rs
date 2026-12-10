@@ -749,7 +749,7 @@ pub(crate) fn build_code_split_nodes_in_tree(
         .set_family(FontFamily::Monospace)
         .set_overflow(TextOverflow::Clip);
     let mut base_gutter_row_style: Style = style! {
-        Text::SelectMode(None)
+        Text::SelectMode(TextSelectMode::None)
     };
     base_gutter_row_style
         .get_mut_layout()
@@ -769,7 +769,7 @@ pub(crate) fn build_code_split_nodes_in_tree(
         .get_mut_paint()
         .set_background(Some(COLOR_TRANSPARENT));
     let mut base_gutter_text_style: Style = style! {
-        Text::SelectMode(None)
+        Text::SelectMode(TextSelectMode::None)
     };
     base_gutter_text_style
         .get_mut_text()
@@ -980,7 +980,7 @@ pub(crate) fn mount_code_split_body_in_tree(
     tree.append_child(code_h_scroll, code_col);
     if show_nums && !gutter_nodes.is_empty() {
         let mut gutter_col_st: Style = style! {
-            Text::SelectMode(None)
+            Text::SelectMode(TextSelectMode::None)
         };
         gutter_col_st
             .get_mut_layout()
@@ -993,7 +993,7 @@ pub(crate) fn mount_code_split_body_in_tree(
         let gutter_col: NodeId = tree.create_view(gutter_col_st);
         tree.append_children(gutter_col, &gutter_nodes);
         let mut div_st: Style = style! {
-            Text::SelectMode(None)
+            Text::SelectMode(TextSelectMode::None)
         };
         div_st
             .get_mut_layout()

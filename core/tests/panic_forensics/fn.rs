@@ -1,7 +1,12 @@
 use super::*;
 
+static PANIC_FORENSICS_TEST_SERIAL: Mutex<()> = Mutex::new(());
+
 #[test]
 fn panic_forensics_captures_forced_backtrace_location_message_and_runtime_breadcrumbs() {
+    let _forensics_test_guard: MutexGuard<'_, ()> = PANIC_FORENSICS_TEST_SERIAL
+        .lock()
+        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
     install_panic_forensics_hook();
     assert!(is_panic_forensics_installed());
     let expected_msg: &str = "deliberate panic forensics probe failure";
@@ -91,4 +96,86 @@ fn panic_forensics_captures_forced_backtrace_location_message_and_runtime_breadc
         assert!(ctx.get_recent_breadcrumbs().is_empty());
         assert_eq!(ctx.get_frame_seq(), 0);
     }
+}
+
+#[test]
+fn panic_forensics_contended_write_waits_and_retains_the_record() {
+    let _forensics_test_guard: MutexGuard<'_, ()> = PANIC_FORENSICS_TEST_SERIAL
+        .lock()
+        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
+    install_panic_forensics_hook();
+    let _: Vec<PanicForensicsRecord> = drain_panic_forensics();
+    let expected_message: &str = "panic forensics contended write retention probe";
+    let (locked_tx, locked_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+    let holder: thread::JoinHandle<()> = thread::spawn(move || {
+        let guard: RwLockWriteGuard<'_, VecDeque<PanicForensicsRecord>> =
+            PANIC_FORENSICS_RING.blocking_write();
+        let _: Result<(), mpsc::SendError<()>> = locked_tx.send(());
+        thread::sleep(Duration::from_millis(200));
+        drop(guard);
+    });
+    locked_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("panic ring write lock acquired");
+    let (done_tx, done_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+    let writer: thread::JoinHandle<()> = thread::spawn(move || {
+        let _: Result<(), String> = run_isolated(|| {
+            panic!("{expected_message}");
+        });
+        let _: Result<(), mpsc::SendError<()>> = done_tx.send(());
+    });
+    assert!(
+        done_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+        "panic recording must wait for the contended ring instead of dropping its record"
+    );
+    holder.join().expect("panic ring lock holder joined");
+    writer.join().expect("contended panic writer joined");
+    let records: Vec<PanicForensicsRecord> = all_panic_forensics();
+    assert!(
+        records
+            .iter()
+            .any(|record: &PanicForensicsRecord| record.get_message() == expected_message),
+        "the panic captured during write-lock contention must remain queryable"
+    );
+    let _: Vec<PanicForensicsRecord> = drain_panic_forensics();
+}
+
+#[test]
+fn panic_forensics_contended_reads_never_report_a_false_empty_ring() {
+    let _forensics_test_guard: MutexGuard<'_, ()> = PANIC_FORENSICS_TEST_SERIAL
+        .lock()
+        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
+    install_panic_forensics_hook();
+    let _: Vec<PanicForensicsRecord> = drain_panic_forensics();
+    let expected_message: &str = "panic forensics contended read snapshot probe";
+    let _: Result<(), String> = run_isolated(|| {
+        panic!("{expected_message}");
+    });
+    let guard: RwLockWriteGuard<'_, VecDeque<PanicForensicsRecord>> =
+        PANIC_FORENSICS_RING.blocking_write();
+    let (done_tx, done_rx): (mpsc::Sender<usize>, mpsc::Receiver<usize>) = mpsc::channel();
+    let reader: thread::JoinHandle<()> = thread::spawn(move || {
+        let matching: usize = all_panic_forensics()
+            .iter()
+            .filter(|record: &&PanicForensicsRecord| record.get_message() == expected_message)
+            .count();
+        let _: Result<(), mpsc::SendError<usize>> = done_tx.send(matching);
+    });
+    let blocked: bool = done_rx.recv_timeout(Duration::from_millis(100)).is_err();
+    drop(guard);
+    assert!(
+        blocked,
+        "panic readers must wait for the contended ring instead of returning empty defaults"
+    );
+    reader.join().expect("contended panic reader joined");
+    let matching: usize = done_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("contended panic reader snapshot");
+    assert_eq!(matching, 1);
+    assert!(
+        all_panic_forensics()
+            .iter()
+            .any(|record: &PanicForensicsRecord| record.get_message() == expected_message)
+    );
+    let _: Vec<PanicForensicsRecord> = drain_panic_forensics();
 }

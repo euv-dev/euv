@@ -63,19 +63,19 @@ impl CounterCard {
         let geometry: ThemeGeometry = tokens.get_geometry();
 
         let container_style: Style = style! {
-            Flex::Direction(Column)
-            Layout::Overflow(Hidden)
-            Size::Width(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Layout::Overflow(Overflow::Hidden)
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_XL))
-            Space::Gap(SPACE_MD)
+            Space::Gap(Length::Number(SPACE_MD))
             Paint::Background(palette.get_card())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(geometry.get_radius_lg())
+            Paint::Radius(Length::Number(geometry.get_radius_lg()))
         };
         let text_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Text::Size(20.0)
-            Text::Weight(Bold)
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(20.0))
+            Text::Weight(FontWeight::Bold)
             Text::Color(palette.get_foreground())
         };
 

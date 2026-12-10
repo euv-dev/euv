@@ -98,6 +98,70 @@ fn lz4_block_roundtrip_edge_cases_and_chunked_stream_equivalence() {
 }
 
 #[test]
+fn priority_queue_operations_wait_for_transient_write_contention() {
+    type QueueResult = (bool, usize, usize, u64, u64, bool, bool, usize);
+    let queue: Arc<PriorityStreamQueue> = Arc::new(PriorityStreamQueue::default());
+    let telemetry: Arc<StreamingTelemetryCounters> =
+        Arc::new(StreamingTelemetryCounters::default());
+    let key_hash: u64 = hash_euvpak_path("contention/item");
+    let item: StreamWorkItem = StreamWorkItem {
+        key_hash,
+        priority: StreamPriority::VisibleHigh,
+        kind: StreamJobKind::RawBytes,
+        target_tier: TextureResidencyTier::Unloaded,
+        texture_slot: 0,
+        generation: 0,
+        cancel_token: CancelToken::default(),
+        is_srgb: false,
+    };
+    let guard: RwLockWriteGuard<'_, PriorityQueueInner> = queue.inner.blocking_write();
+    let (tx, rx): (mpsc::Sender<QueueResult>, mpsc::Receiver<QueueResult>) = mpsc::channel();
+    let worker_queue: Arc<PriorityStreamQueue> = Arc::clone(&queue);
+    let worker_telemetry: Arc<StreamingTelemetryCounters> = Arc::clone(&telemetry);
+    let worker: JoinHandle<()> = thread::spawn(move || {
+        let (request, enqueued): (StreamRequestHandle, bool) =
+            worker_queue.enqueue_or_coalesce(item, worker_telemetry.as_ref());
+        let active: usize = worker_queue.active_count();
+        let lane: usize = worker_queue.lane_len(request.get_priority());
+        let popped: Option<StreamWorkItem> = worker_queue.pop_highest_priority();
+        let popped_key: u64 = popped
+            .as_ref()
+            .map_or(0, |work: &StreamWorkItem| work.get_key_hash());
+        let generation: u64 = popped
+            .as_ref()
+            .map_or(0, |work: &StreamWorkItem| work.get_generation());
+        let live: bool = worker_queue.is_active_generation(popped_key, generation);
+        let completed: bool =
+            worker_queue.mark_completed(popped_key, generation, worker_telemetry.as_ref());
+        let active_after: usize = worker_queue.active_count();
+        let _: Result<(), mpsc::SendError<QueueResult>> = tx.send((
+            enqueued,
+            active,
+            lane,
+            popped_key,
+            generation,
+            live,
+            completed,
+            active_after,
+        ));
+    });
+    sleep(Duration::from_millis(25));
+    drop(guard);
+    let result: QueueResult = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    worker.join().unwrap();
+    let (enqueued, active, lane, popped_key, generation, live, completed, active_after): QueueResult =
+        result;
+    assert!(enqueued);
+    assert_eq!(active, 1);
+    assert_eq!(lane, 1);
+    assert_eq!(popped_key, key_hash);
+    assert!(generation > 0);
+    assert!(live);
+    assert!(completed);
+    assert_eq!(active_after, 0);
+}
+
+#[test]
 fn euvpak_mmap_1024_textures_and_256_meshes_burst_stream_and_crc_integrity() {
     let pak_bytes: Vec<u8> = build_massive_test_euvpak(1_024, 256);
     let unique_id: u64 = hash_euvpak_path("asset_streaming_mmap_1024_256");

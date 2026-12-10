@@ -335,7 +335,7 @@ impl VideoFramePool {
         #[cfg(not(target_arch = "wasm32"))]
         {
             Self {
-                inner: Arc::new(Mutex::new(state)),
+                inner: Arc::new(RwLock::new(state)),
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -347,6 +347,7 @@ impl VideoFramePool {
     }
 
     /// Acquires a reusable RGBA8 frame buffer sized for `width x height`, returning `None` when bounded capacity is exhausted.
+    /// Lock contention waits for ownership so `None` never represents a transient acquisition failure.
     ///
     /// # Arguments
     ///
@@ -364,15 +365,18 @@ impl VideoFramePool {
             .checked_mul(4)?;
         let Self { inner } = self;
         #[cfg(not(target_arch = "wasm32"))]
-        let mut guard: MutexGuard<'_, VideoFramePoolState> =
-            inner
-                .lock()
-                .unwrap_or_else(|err: PoisonError<MutexGuard<'_, VideoFramePoolState>>| {
-                    err.into_inner()
-                });
+        let mut guard: RwLockWriteGuard<'_, VideoFramePoolState> = loop {
+            if let Some(guard) = safe_rwlock_write(inner) {
+                break guard;
+            }
+        };
         #[cfg(target_arch = "wasm32")]
-        let mut guard: RefMut<'_, VideoFramePoolState> = inner.borrow_mut();
-        Self::acquire_locked(&mut guard, width, height, needed)
+        let mut pool_guard: RefMut<'_, VideoFramePoolState> = inner.borrow_mut();
+        #[cfg(not(target_arch = "wasm32"))]
+        let guard: &mut VideoFramePoolState = &mut guard;
+        #[cfg(target_arch = "wasm32")]
+        let guard: &mut VideoFramePoolState = &mut pool_guard;
+        Self::acquire_locked(guard, width, height, needed)
     }
 
     /// Internal locked buffer acquisition routine shared across native and wasm32 targets.
@@ -426,6 +430,7 @@ impl VideoFramePool {
     }
 
     /// Returns a checked-out CPU video frame buffer back into the bounded pool for zero-allocation reuse.
+    /// Recycling waits for pool ownership so transient contention cannot leak the checked-out slot.
     ///
     /// # Arguments
     ///
@@ -434,14 +439,17 @@ impl VideoFramePool {
     pub fn recycle(&self, frame: PooledVideoFrame) {
         let Self { inner } = self;
         #[cfg(not(target_arch = "wasm32"))]
-        let mut guard: MutexGuard<'_, VideoFramePoolState> =
-            inner
-                .lock()
-                .unwrap_or_else(|err: PoisonError<MutexGuard<'_, VideoFramePoolState>>| {
-                    err.into_inner()
-                });
+        let mut guard: RwLockWriteGuard<'_, VideoFramePoolState> = loop {
+            if let Some(guard) = safe_rwlock_write(inner) {
+                break guard;
+            }
+        };
         #[cfg(target_arch = "wasm32")]
-        let mut guard: RefMut<'_, VideoFramePoolState> = inner.borrow_mut();
+        let mut pool_guard: RefMut<'_, VideoFramePoolState> = inner.borrow_mut();
+        #[cfg(not(target_arch = "wasm32"))]
+        let guard: &mut VideoFramePoolState = &mut guard;
+        #[cfg(target_arch = "wasm32")]
+        let guard: &mut VideoFramePoolState = &mut pool_guard;
         let next_in_use: usize = guard.get_in_use().saturating_sub(1);
         guard.set_in_use(next_in_use);
         let next_recycled: u64 = guard.get_recycled_count().saturating_add(1);
@@ -478,12 +486,11 @@ impl VideoFramePool {
     pub fn stats(&self) -> VideoFramePoolStats {
         let Self { inner } = self;
         #[cfg(not(target_arch = "wasm32"))]
-        let guard: MutexGuard<'_, VideoFramePoolState> =
-            inner
-                .lock()
-                .unwrap_or_else(|err: PoisonError<MutexGuard<'_, VideoFramePoolState>>| {
-                    err.into_inner()
-                });
+        let guard: Option<RwLockReadGuard<'_, VideoFramePoolState>> = safe_rwlock_read(inner);
+        #[cfg(not(target_arch = "wasm32"))]
+        let Some(guard): Option<RwLockReadGuard<'_, VideoFramePoolState>> = guard else {
+            return VideoFramePoolStats::default();
+        };
         #[cfg(target_arch = "wasm32")]
         let guard: Ref<'_, VideoFramePoolState> = inner.borrow();
         VideoFramePoolStats::new(
@@ -3140,12 +3147,9 @@ impl VideoPlaybackPipeline {
             } else {
                 VIDEO_FAST_HOLD_COVERED
             };
-            let worker_shared: Arc<(Mutex<VideoWorkerShared>, Condvar, AtomicU64)> = Arc::new((
-                Mutex::new(shared_state),
-                Condvar::new(),
-                AtomicU64::new(initial_hint),
-            ));
-            let worker_shared_clone: Arc<(Mutex<VideoWorkerShared>, Condvar, AtomicU64)> =
+            let worker_shared: Arc<(RwLock<VideoWorkerShared>, AtomicU64)> =
+                Arc::new((RwLock::new(shared_state), AtomicU64::new(initial_hint)));
+            let worker_shared_clone: Arc<(RwLock<VideoWorkerShared>, AtomicU64)> =
                 Arc::clone(&worker_shared);
             let worker_demuxer: Arc<Mp4Demuxer> = Arc::clone(&demuxer);
             let worker_pool: VideoFramePool = pool.clone();
@@ -3226,30 +3230,41 @@ impl VideoPlaybackPipeline {
     /// - `Arc<Mp4Demuxer>` - Shared zero-copy container demuxer.
     /// - `Box<dyn VideoDecoderBackend>` - Owned hardware or software decoder.
     /// - `VideoFramePool` - Shared bounded CPU frame pool.
-    /// - `Arc<(Mutex<VideoWorkerShared>, Condvar, AtomicU64)>` - Shared queue, condvar, and fast-hold hint.
+    /// - `Arc<(RwLock<VideoWorkerShared>, AtomicU64)>` - Shared queue and fast-hold hint.
     #[cfg(not(target_arch = "wasm32"))]
     fn worker_loop(
         demuxer: Arc<Mp4Demuxer>,
         mut decoder: Box<dyn VideoDecoderBackend>,
         pool: VideoFramePool,
-        shared: Arc<(Mutex<VideoWorkerShared>, Condvar, AtomicU64)>,
+        shared: Arc<(RwLock<VideoWorkerShared>, AtomicU64)>,
     ) {
         let total_samples: usize = demuxer.video_sample_count();
         loop {
             let work_item: Option<(usize, u64, i64)> = {
-                let mut guard: MutexGuard<'_, VideoWorkerShared> = shared.0.lock().unwrap_or_else(
-                    |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-                );
-                loop {
+                let Some(mut guard): Option<RwLockWriteGuard<'_, VideoWorkerShared>> =
+                    safe_rwlock_write(&shared.0)
+                else {
+                    return;
+                };
+                if guard.get_shutdown() {
+                    return;
+                }
+                let pending_seek: Option<(u64, usize, i64)> = {
+                    let VideoWorkerShared { pending_seek, .. } = &mut *guard;
+                    pending_seek.take()
+                };
+                if let Some((new_gen, kf_idx, target_pts)) = pending_seek {
+                    drop(guard);
+                    decoder.flush();
+                    let Some(mut guard): Option<RwLockWriteGuard<'_, VideoWorkerShared>> =
+                        safe_rwlock_write(&shared.0)
+                    else {
+                        return;
+                    };
                     if guard.get_shutdown() {
                         return;
                     }
-                    let pending_seek: Option<(u64, usize, i64)> = {
-                        let VideoWorkerShared { pending_seek, .. } = &mut *guard;
-                        pending_seek.take()
-                    };
-                    if let Some((new_gen, kf_idx, target_pts)) = pending_seek {
-                        decoder.flush();
+                    if guard.get_active_generation() == new_gen {
                         let _: usize = guard
                             .get_mut_queue()
                             .drain_stale_generations(new_gen, &pool);
@@ -3259,62 +3274,77 @@ impl VideoPlaybackPipeline {
                         guard.set_reached_eos(kf_idx >= total_samples);
                         let VideoWorkerShared { last_error, .. } = &mut *guard;
                         *last_error = None;
-                        Self::sync_fast_hold_hint(&guard, &shared.2);
+                        Self::sync_fast_hold_hint(&guard, &shared.1);
                     }
-                    let can_decode: bool = guard.get_playing()
-                        && !guard.get_reached_eos()
-                        && !guard.get_queue().is_full()
-                        && guard.get_next_sample_index() < total_samples;
-                    if can_decode {
-                        let idx: usize = guard.get_next_sample_index();
-                        let gen_id: u64 = guard.get_active_generation();
-                        let target_pts: i64 = guard.get_seek_preroll_target_us();
-                        guard.set_next_sample_index(idx.saturating_add(1));
-                        break Some((idx, gen_id, target_pts));
-                    }
-                    guard = shared.1.wait(guard).unwrap_or_else(
-                        |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-                    );
+                    continue;
+                }
+                let can_decode: bool = guard.get_playing()
+                    && !guard.get_reached_eos()
+                    && !guard.get_queue().is_full()
+                    && guard.get_next_sample_index() < total_samples;
+                if can_decode {
+                    let idx: usize = guard.get_next_sample_index();
+                    let gen_id: u64 = guard.get_active_generation();
+                    let target_pts: i64 = guard.get_seek_preroll_target_us();
+                    guard.set_next_sample_index(idx.saturating_add(1));
+                    Some((idx, gen_id, target_pts))
+                } else {
+                    None
                 }
             };
             let Some((sample_idx, packet_gen, preroll_target_us)) = work_item else {
+                yield_now();
+                sleep(Duration::from_micros(VIDEO_WORKER_POLL_INTERVAL_US));
                 continue;
             };
             let Some(packet) = demuxer.read_video_packet(sample_idx, packet_gen) else {
-                let mut guard: MutexGuard<'_, VideoWorkerShared> = shared.0.lock().unwrap_or_else(
-                    |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-                );
-                if guard.get_active_generation() == packet_gen {
+                let Some(mut guard): Option<RwLockWriteGuard<'_, VideoWorkerShared>> =
+                    safe_rwlock_write(&shared.0)
+                else {
+                    continue;
+                };
+                if !guard.get_shutdown() && guard.get_active_generation() == packet_gen {
                     guard.set_reached_eos(true);
-                    Self::sync_fast_hold_hint(&guard, &shared.2);
+                    Self::sync_fast_hold_hint(&guard, &shared.1);
                 }
-                shared.1.notify_all();
                 continue;
             };
             let decode_res: Result<Option<DecodedVideoFrame>, String> =
                 decoder.decode_packet(&packet, &pool);
-            let mut guard: MutexGuard<'_, VideoWorkerShared> = shared.0.lock().unwrap_or_else(
-                |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-            );
-            if guard.get_active_generation() != packet_gen || guard.get_shutdown() {
+            let Some(mut guard): Option<RwLockWriteGuard<'_, VideoWorkerShared>> =
+                safe_rwlock_write(&shared.0)
+            else {
                 if let Ok(Some(stale)) = decode_res {
                     pool.recycle_decoded_frame(stale);
                 }
-                Self::sync_fast_hold_hint(&guard, &shared.2);
-                shared.1.notify_all();
+                continue;
+            };
+            if guard.get_active_generation() != packet_gen || guard.get_shutdown() {
+                let shutdown: bool = guard.get_shutdown();
+                if !shutdown {
+                    Self::sync_fast_hold_hint(&guard, &shared.1);
+                }
+                drop(guard);
+                if let Ok(Some(stale)) = decode_res {
+                    pool.recycle_decoded_frame(stale);
+                }
+                if shutdown {
+                    return;
+                }
                 continue;
             }
+            let mut rejected_frame: Option<DecodedVideoFrame> = None;
             match decode_res {
                 Ok(Some(frame)) => {
                     let next_decoded: u64 = guard.get_packets_decoded().saturating_add(1);
                     guard.set_packets_decoded(next_decoded);
                     if frame.get_pts_us() < preroll_target_us && sample_idx + 1 < total_samples {
-                        pool.recycle_decoded_frame(frame);
+                        rejected_frame = Some(frame);
                         let next_disc: u64 =
                             guard.get_seek_preroll_frames_discarded().saturating_add(1);
                         guard.set_seek_preroll_frames_discarded(next_disc);
-                    } else if let Some(rejected) = guard.get_mut_queue().push_ordered(frame) {
-                        pool.recycle_decoded_frame(rejected);
+                    } else {
+                        rejected_frame = guard.get_mut_queue().push_ordered(frame);
                     }
                 }
                 Ok(None) => {}
@@ -3327,8 +3357,11 @@ impl VideoPlaybackPipeline {
             if sample_idx + 1 >= total_samples {
                 guard.set_reached_eos(true);
             }
-            Self::sync_fast_hold_hint(&guard, &shared.2);
-            shared.1.notify_all();
+            Self::sync_fast_hold_hint(&guard, &shared.1);
+            drop(guard);
+            if let Some(frame) = rejected_frame {
+                pool.recycle_decoded_frame(frame);
+            }
         }
     }
 
@@ -3479,12 +3512,9 @@ impl VideoPlaybackPipeline {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let Self { worker_shared, .. } = self;
-            let mut guard: MutexGuard<'_, VideoWorkerShared> =
-                worker_shared.0.lock().unwrap_or_else(
-                    |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-                );
-            guard.set_playing(true);
-            worker_shared.1.notify_all();
+            if let Some(mut guard) = safe_rwlock_write(&worker_shared.0) {
+                guard.set_playing(true);
+            }
         }
     }
 
@@ -3499,12 +3529,9 @@ impl VideoPlaybackPipeline {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let Self { worker_shared, .. } = self;
-            let mut guard: MutexGuard<'_, VideoWorkerShared> =
-                worker_shared.0.lock().unwrap_or_else(
-                    |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-                );
-            guard.set_playing(false);
-            worker_shared.1.notify_all();
+            if let Some(mut guard) = safe_rwlock_write(&worker_shared.0) {
+                guard.set_playing(false);
+            }
         }
     }
 
@@ -3547,19 +3574,16 @@ impl VideoPlaybackPipeline {
                 pool,
                 ..
             } = self;
-            let mut guard: MutexGuard<'_, VideoWorkerShared> =
-                worker_shared.0.lock().unwrap_or_else(
-                    |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-                );
-            let _: usize = guard
-                .get_mut_queue()
-                .drain_stale_generations(next_gen, pool);
-            guard.set_active_generation(next_gen);
-            guard.set_reached_eos(false);
-            let VideoWorkerShared { pending_seek, .. } = &mut *guard;
-            *pending_seek = Some((next_gen, keyframe_idx, clamped_target));
-            Self::sync_fast_hold_hint(&guard, &worker_shared.2);
-            worker_shared.1.notify_all();
+            if let Some(mut guard) = safe_rwlock_write(&worker_shared.0) {
+                let _: usize = guard
+                    .get_mut_queue()
+                    .drain_stale_generations(next_gen, pool);
+                guard.set_active_generation(next_gen);
+                guard.set_reached_eos(false);
+                let VideoWorkerShared { pending_seek, .. } = &mut *guard;
+                *pending_seek = Some((next_gen, keyframe_idx, clamped_target));
+                Self::sync_fast_hold_hint(&guard, &worker_shared.1);
+            }
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -3605,30 +3629,29 @@ impl VideoPlaybackPipeline {
             } = self;
             let active_gen: u64 = *active_generation;
             let deadline: Instant = Instant::now() + Duration::from_millis(timeout_ms);
-            let mut guard: MutexGuard<'_, VideoWorkerShared> =
-                worker_shared.0.lock().unwrap_or_else(
-                    |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-                );
-            while (guard.get_queue().len() < min_frames || {
-                let VideoWorkerShared { pending_seek, .. } = &*guard;
-                pending_seek.is_some()
-            }) && !guard.get_reached_eos()
-                && guard.get_active_generation() == active_gen
-            {
+            loop {
+                let Some(guard): Option<RwLockReadGuard<'_, VideoWorkerShared>> =
+                    safe_rwlock_read(&worker_shared.0)
+                else {
+                    break 0;
+                };
+                let waiting: bool = (guard.get_queue().len() < min_frames || {
+                    let VideoWorkerShared { pending_seek, .. } = &*guard;
+                    pending_seek.is_some()
+                }) && !guard.get_reached_eos()
+                    && guard.get_active_generation() == active_gen;
+                if !waiting {
+                    break guard.get_queue().len();
+                }
                 let now: Instant = Instant::now();
                 if now >= deadline {
-                    break;
+                    break guard.get_queue().len();
                 }
                 let rem: Duration = deadline.saturating_duration_since(now);
-                guard = worker_shared
-                    .1
-                    .wait_timeout(guard, rem)
-                    .unwrap_or_else(|err: PoisonError<(MutexGuard<'_, VideoWorkerShared>, _)>| {
-                        err.into_inner()
-                    })
-                    .0;
+                drop(guard);
+                yield_now();
+                sleep(rem.min(Duration::from_micros(VIDEO_WORKER_POLL_INTERVAL_US)));
             }
-            guard.get_queue().len()
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -3710,6 +3733,7 @@ impl VideoPlaybackPipeline {
     }
 
     /// Evaluates one display VSync tick against the A/V sync scheduler, moving a due frame into `current_frame()` with zero pixel copies and recycling the previous CPU frame.
+    /// Native queue contention returns `VideoPresentOutcome::Buffering` without blocking the display thread.
     ///
     /// # Arguments
     ///
@@ -3749,7 +3773,7 @@ impl VideoPlaybackPipeline {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let Self { worker_shared, .. } = self;
-                let hint: u64 = worker_shared.2.load(Ordering::Acquire);
+                let hint: u64 = worker_shared.1.load(Ordering::Acquire);
                 if hint == VIDEO_FAST_HOLD_NONE {
                     false
                 } else if hint == VIDEO_FAST_HOLD_COVERED {
@@ -3790,12 +3814,10 @@ impl VideoPlaybackPipeline {
                 pool,
                 ..
             } = self;
-            let (res, freed_slot): (VideoPresentDecision, bool) = {
-                let mut guard: MutexGuard<'_, VideoWorkerShared> =
-                    worker_shared.0.lock().unwrap_or_else(
-                        |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-                    );
-                let before_len: usize = guard.get_queue().len();
+            let res: VideoPresentDecision = {
+                let Some(mut guard) = safe_rwlock_write(&worker_shared.0) else {
+                    return VideoPresentOutcome::Buffering;
+                };
                 let _: usize = guard
                     .get_mut_queue()
                     .drain_stale_generations(active_gen, pool);
@@ -3810,13 +3832,9 @@ impl VideoPlaybackPipeline {
                     eos,
                     has_displayed,
                 );
-                Self::sync_fast_hold_hint(&guard, &worker_shared.2);
-                let slot_freed: bool = guard.get_queue().len() < before_len;
-                (picked, slot_freed)
+                Self::sync_fast_hold_hint(&guard, &worker_shared.1);
+                picked
             };
-            if freed_slot {
-                worker_shared.1.notify_one();
-            }
             res
         };
         #[cfg(target_arch = "wasm32")]
@@ -3876,10 +3894,10 @@ impl VideoPlaybackPipeline {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let Self { worker_shared, .. } = self;
-            let guard: MutexGuard<'_, VideoWorkerShared> = worker_shared.0.lock().unwrap_or_else(
-                |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-            );
-            guard.get_queue().len()
+            safe_rwlock_read(&worker_shared.0)
+                .map_or(0, |guard: RwLockReadGuard<'_, VideoWorkerShared>| {
+                    guard.get_queue().len()
+                })
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -3902,10 +3920,9 @@ impl VideoPlaybackPipeline {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let Self { worker_shared, .. } = self;
-            let guard: MutexGuard<'_, VideoWorkerShared> = worker_shared.0.lock().unwrap_or_else(
-                |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-            );
-            guard.get_reached_eos()
+            safe_rwlock_read(&worker_shared.0).is_some_and(
+                |guard: RwLockReadGuard<'_, VideoWorkerShared>| guard.get_reached_eos(),
+            )
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -3928,10 +3945,10 @@ impl VideoPlaybackPipeline {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let Self { worker_shared, .. } = self;
-            let guard: MutexGuard<'_, VideoWorkerShared> = worker_shared.0.lock().unwrap_or_else(
-                |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-            );
-            guard.get_packets_decoded()
+            safe_rwlock_read(&worker_shared.0)
+                .map_or(0, |guard: RwLockReadGuard<'_, VideoWorkerShared>| {
+                    guard.get_packets_decoded()
+                })
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -3957,10 +3974,12 @@ impl VideoPlaybackPipeline {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let Self { worker_shared, .. } = self;
-            let guard: MutexGuard<'_, VideoWorkerShared> = worker_shared.0.lock().unwrap_or_else(
-                |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-            );
-            guard.get_seek_preroll_frames_discarded()
+            safe_rwlock_read(&worker_shared.0).map_or(
+                0,
+                |guard: RwLockReadGuard<'_, VideoWorkerShared>| {
+                    guard.get_seek_preroll_frames_discarded()
+                },
+            )
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -3986,11 +4005,12 @@ impl VideoPlaybackPipeline {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let Self { worker_shared, .. } = self;
-            let guard: MutexGuard<'_, VideoWorkerShared> = worker_shared.0.lock().unwrap_or_else(
-                |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-            );
-            let VideoWorkerShared { last_error, .. } = &*guard;
-            last_error.clone()
+            safe_rwlock_read(&worker_shared.0).and_then(
+                |guard: RwLockReadGuard<'_, VideoWorkerShared>| {
+                    let VideoWorkerShared { last_error, .. } = &*guard;
+                    last_error.clone()
+                },
+            )
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -4020,16 +4040,17 @@ impl Drop for VideoPlaybackPipeline {
                 ..
             } = self;
             {
-                let mut guard: MutexGuard<'_, VideoWorkerShared> =
-                    worker_shared.0.lock().unwrap_or_else(
-                        |err: PoisonError<MutexGuard<'_, VideoWorkerShared>>| err.into_inner(),
-                    );
+                let mut guard: RwLockWriteGuard<'_, VideoWorkerShared> = loop {
+                    match safe_rwlock_write(&worker_shared.0) {
+                        Some(acquired) => break acquired,
+                        None => sleep(Duration::from_micros(VIDEO_WORKER_POLL_INTERVAL_US)),
+                    }
+                };
                 guard.set_shutdown(true);
                 guard.get_mut_queue().clear_and_recycle(pool);
                 worker_shared
-                    .2
+                    .1
                     .store(VIDEO_FAST_HOLD_NONE, Ordering::Release);
-                worker_shared.1.notify_all();
             }
             if let Some(handle) = worker_handle.take() {
                 let _: Result<(), Box<dyn Any + Send>> = handle.join();

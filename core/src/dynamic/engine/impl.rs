@@ -1239,7 +1239,7 @@ impl CandidateMailbox {
             queue: VecDeque::with_capacity(capacity.max(1)),
         };
         Self {
-            inner: Arc::new(Mutex::new(inner)),
+            inner: Arc::new(RwLock::new(inner)),
         }
     }
 
@@ -1250,7 +1250,7 @@ impl CandidateMailbox {
     /// - `PreparedReleaseCandidate` - Verified, warmed candidate from `UpdateWorker`.
     pub fn push_candidate(&self, candidate: PreparedReleaseCandidate) {
         let Self { inner } = self;
-        if let Ok(mut guard) = inner.lock() {
+        if let Some(mut guard) = safe_rwlock_write(inner) {
             let incoming_seq: u64 = candidate.get_manifest().get_release_seq();
             if incoming_seq <= guard.highest_seen_seq {
                 return;
@@ -1271,7 +1271,7 @@ impl CandidateMailbox {
     #[must_use]
     pub fn try_recv_latest(&self) -> Option<PreparedReleaseCandidate> {
         let Self { inner } = self;
-        let mut guard: MutexGuard<'_, CandidateMailboxInner> = inner.try_lock().ok()?;
+        let mut guard: RwLockWriteGuard<'_, CandidateMailboxInner> = inner.try_write().ok()?;
         let mut latest: Option<PreparedReleaseCandidate> = None;
         while let Some(item) = guard.queue.pop_front() {
             latest = Some(item);
@@ -1288,8 +1288,8 @@ impl CandidateMailbox {
     pub fn pending_count(&self) -> usize {
         let Self { inner } = self;
         inner
-            .try_lock()
-            .map(|green_val: MutexGuard<'_, CandidateMailboxInner>| green_val.queue.len())
+            .try_read()
+            .map(|guard: RwLockReadGuard<'_, CandidateMailboxInner>| guard.queue.len())
             .unwrap_or(0)
     }
 }
@@ -1354,7 +1354,7 @@ impl UpdateWorkerHandle {
     /// - `BTreeMap<String, Vec<u8>>` - Map of SHA-256 hex digest to verified blob bytes.
     pub fn seed_verified_blobs(&self, blobs: BTreeMap<String, Vec<u8>>) {
         let Self { shared, .. } = self;
-        if let Ok(mut cache) = shared.blob_cache.lock() {
+        if let Some(mut cache) = safe_rwlock_write(&shared.blob_cache) {
             for (sha, bytes) in blobs.into_iter() {
                 let _: Option<Arc<Vec<u8>>> = cache.insert(sha, Arc::new(bytes));
             }
@@ -1368,7 +1368,7 @@ impl UpdateWorkerHandle {
     /// - `NestedStateSnapshot` - Immutable snapshot captured at revision `R`.
     pub fn submit_ui_snapshot(&self, snapshot: NestedStateSnapshot) {
         let Self { shared, .. } = self;
-        if let Ok(mut slot) = shared.pending_snapshot.lock() {
+        if let Some(mut slot) = safe_rwlock_write(&shared.pending_snapshot) {
             *slot = Some(snapshot);
         }
     }
@@ -1409,11 +1409,8 @@ impl UpdateWorkerHandle {
     #[must_use]
     pub fn last_event_id(&self) -> Option<String> {
         let Self { shared, .. } = self;
-        shared
-            .last_event_id
-            .lock()
-            .ok()
-            .and_then(|text_value: MutexGuard<'_, Option<String>>| text_value.clone())
+        safe_rwlock_read(&shared.last_event_id)
+            .and_then(|guard: RwLockReadGuard<'_, Option<String>>| guard.clone())
     }
 
     /// Overrides the `Last-Event-ID` cursor (e.g. when restoring persisted resume state across restarts).
@@ -1423,7 +1420,7 @@ impl UpdateWorkerHandle {
     /// - `Option<String>` - Cursor string to send on the next SSE connection.
     pub fn set_last_event_id(&self, cursor: Option<String>) {
         let Self { shared, .. } = self;
-        if let Ok(mut slot) = shared.last_event_id.lock() {
+        if let Some(mut slot) = safe_rwlock_write(&shared.last_event_id) {
             *slot = cursor;
         }
     }
@@ -1436,10 +1433,8 @@ impl UpdateWorkerHandle {
     #[must_use]
     pub fn fetched_blob_hashes(&self) -> Vec<String> {
         let Self { shared, .. } = self;
-        shared
-            .fetched_hashes_log
-            .lock()
-            .map(|text_value: MutexGuard<'_, Vec<String>>| text_value.clone())
+        safe_rwlock_read(&shared.fetched_hashes_log)
+            .map(|guard: RwLockReadGuard<'_, Vec<String>>| guard.clone())
             .unwrap_or_default()
     }
 
@@ -1473,11 +1468,8 @@ impl UpdateWorkerHandle {
     #[must_use]
     pub fn last_error(&self) -> Option<DynamicReleaseError> {
         let Self { shared, .. } = self;
-        shared
-            .last_error
-            .lock()
-            .ok()
-            .and_then(|green_val: MutexGuard<'_, Option<DynamicReleaseError>>| green_val.clone())
+        safe_rwlock_read(&shared.last_error)
+            .and_then(|guard: RwLockReadGuard<'_, Option<DynamicReleaseError>>| guard.clone())
     }
 
     /// Signals the dedicated background `UpdateWorker` thread to stop and joins it cleanly.

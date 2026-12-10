@@ -1062,7 +1062,7 @@ pub struct WindowsWindowRecord {
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) d3d11: Option<Arc<Mutex<Win32D3d11SwapChain>>>,
+    pub(crate) d3d11: Option<Arc<RwLock<Win32D3d11SwapChain>>>,
 }
 
 /// Direct Windows Win32 / GDI32 / Direct3D platform backend.

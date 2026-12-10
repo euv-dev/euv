@@ -455,7 +455,15 @@ impl DirtyRectSet {
         }
         let safe_scale: f32 = scale.max(0.5);
         let region_count: usize = regions.len();
-        let mut applied: Vec<bool> = vec![false; region_count];
+        let mut applied_inline: [bool; EFFECT_DAMAGE_INLINE_REGION_CAPACITY] =
+            [false; EFFECT_DAMAGE_INLINE_REGION_CAPACITY];
+        let mut applied_heap: Vec<bool> = Vec::new();
+        let applied: &mut [bool] = if region_count <= EFFECT_DAMAGE_INLINE_REGION_CAPACITY {
+            &mut applied_inline[..region_count]
+        } else {
+            applied_heap.resize(region_count, false);
+            applied_heap.as_mut_slice()
+        };
         let mut expanded_regions: usize = 0;
         let mut changed: bool = true;
         while changed && !self.get_full_frame() {

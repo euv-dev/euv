@@ -221,6 +221,244 @@ fn all_showcase_fullscreen_pages_share_unified_icon_only_buttons_across_themes_a
     reset_fullscreen_state();
 }
 
+fn primary_viewport_bounds(app: &App, state: &ShowcaseState, route: &str) -> Rect {
+    let Some(viewport): Option<NodeId> = state.primary_game_viewport(route) else {
+        panic!("primary viewport recorded for {route}");
+    };
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.node_screen_bounds(viewport).unwrap_or_else(|| {
+                tree.get_node(viewport)
+                    .map(|node: &SceneNode| node.get_layout_box().get_bounds())
+                    .unwrap_or_default()
+            })
+        },
+        Rect::default(),
+    )
+}
+
+fn visible_text_contains(app: &App, needle: &str) -> bool {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let NodeKind::Text(text) = node.get_kind()
+                    && text.contains(needle)
+                    && let Some(bounds) = tree.node_screen_bounds(nid)
+                    && bounds.get_width() > 0.0
+                    && bounds.get_height() > 0.0
+                {
+                    return true;
+                }
+            }
+            false
+        },
+        false,
+    )
+}
+
+fn assert_water_pointer_drag_updates_virtual_stick(
+    app: &mut App,
+    state: &ShowcaseState,
+    point: Point,
+) {
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(point.get_x(), point.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(point.get_x() + 64.0, point.get_y() + 32.0),
+    ));
+    let axis: Point = state
+        .get_water_host()
+        .get_input()
+        .borrow()
+        .get_virtual_axis();
+    assert!(axis.get_x() > 0.1 && axis.get_y() > 0.1);
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(point.get_x() + 64.0, point.get_y() + 32.0),
+    ));
+}
+
+#[test]
+fn water_motion_permission_status_is_visible_and_updates_in_both_viewports() {
+    reset_reactive_runtime();
+    reset_fullscreen_state();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("showcase app");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.queue_window_command(WindowCommand::SetSize(wid, 1280, 800));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_WATER.to_string());
+    let _: FrameStats = step_parity_frames(&mut app, 8);
+    let initial_status: String = state.get_water_sensor_perm_status().get_untracked();
+    assert!(visible_text_contains(&app, initial_status.as_str()));
+    let inline_bounds: Rect = primary_viewport_bounds(&app, &state, ROUTE_WATER);
+    let inline_point: Point = Point::new(
+        inline_bounds.get_x() + inline_bounds.get_width() * 0.5,
+        inline_bounds.get_y() + inline_bounds.get_height() * 0.5,
+    );
+    let _: FrameStats = click_at(&mut app, inline_point);
+    let _: FrameStats = step_parity_frames(&mut app, 2);
+    let inline_status: String = state.get_water_sensor_perm_status().get_untracked();
+    assert_ne!(inline_status, initial_status);
+    assert!(
+        inline_status.contains("enabled") || inline_status.contains("unavailable"),
+        "unexpected inline motion permission status: {inline_status}"
+    );
+    assert!(visible_text_contains(&app, inline_status.as_str()));
+    assert_water_pointer_drag_updates_virtual_stick(&mut app, &state, inline_point);
+    let _: bool = state.get_water_fullscreen_open().set_if_changed(true);
+    let _: FrameStats = step_parity_frames(&mut app, 8);
+    assert!(state.get_water_fullscreen_open().get_untracked());
+    assert!(visible_text_contains(&app, inline_status.as_str()));
+    let pending_status: String = String::from("Waiting for motion permission retry");
+    let _: bool = state
+        .get_water_sensor_perm_status()
+        .set_if_changed(pending_status.clone());
+    let _: FrameStats = step_parity_frames(&mut app, 2);
+    assert!(visible_text_contains(&app, pending_status.as_str()));
+    let fullscreen_bounds: Rect = primary_viewport_bounds(&app, &state, ROUTE_WATER);
+    let fullscreen_point: Point = Point::new(
+        fullscreen_bounds.get_x() + fullscreen_bounds.get_width() * 0.5,
+        fullscreen_bounds.get_y() + fullscreen_bounds.get_height() * 0.5,
+    );
+    let _: FrameStats = click_at(&mut app, fullscreen_point);
+    let _: FrameStats = step_parity_frames(&mut app, 2);
+    let fullscreen_status: String = state.get_water_sensor_perm_status().get_untracked();
+    assert_ne!(fullscreen_status, pending_status);
+    assert!(
+        fullscreen_status.contains("enabled") || fullscreen_status.contains("unavailable"),
+        "unexpected fullscreen motion permission status: {fullscreen_status}"
+    );
+    assert!(visible_text_contains(&app, fullscreen_status.as_str()));
+    assert_water_pointer_drag_updates_virtual_stick(&mut app, &state, fullscreen_point);
+    reset_fullscreen_state();
+    reset_reactive_runtime();
+}
+
+fn scripted_motion_permission(attempts: &Cell<usize>) -> bool {
+    let attempt: usize = attempts.get().saturating_add(1);
+    attempts.set(attempt);
+    attempt.is_multiple_of(2)
+}
+
+#[test]
+fn water_motion_permission_retries_after_denial_in_both_viewports() {
+    reset_reactive_runtime();
+    let state: ShowcaseState = ShowcaseState::default();
+    let attempts: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let mount_state: ShowcaseState = state.clone();
+    let inline_attempts: Rc<Cell<usize>> = Rc::clone(&attempts);
+    let fullscreen_attempts: Rc<Cell<usize>> = Rc::clone(&attempts);
+    let mut config_spec: AppConfig = AppConfig::default();
+    let mut window: WindowConfig = WindowConfig::default();
+    window
+        .set_size(800, 600)
+        .set_render(RenderConfig::software());
+    config_spec.set_window(window);
+    let mut app: App = App::headless(config_spec).expect("water permission app");
+    let mut inline_viewport: NodeId = NodeId::default();
+    let mut fullscreen_viewport: NodeId = NodeId::default();
+    let _: NodeId = app.mount(move || {
+        let viewport_style: Style = style! {
+            Width::Size(Length::Number(320.0))
+            Height::Size(Length::Number(240.0))
+            Paint::Background(Color::hex(0x111827))
+        };
+        let inline_root: NodeId = view! {
+            view {
+                node_ref: inline_viewport
+                style: viewport_style
+            }
+        };
+        let fullscreen_root: NodeId = view! {
+            view {
+                node_ref: fullscreen_viewport
+                style: viewport_style
+            }
+        };
+        mount_water_motion_permission(&mount_state, inline_root, inline_viewport, move || {
+            scripted_motion_permission(&inline_attempts)
+        });
+        mount_water_motion_permission(
+            &mount_state,
+            fullscreen_root,
+            fullscreen_viewport,
+            move || scripted_motion_permission(&fullscreen_attempts),
+        );
+        view! {
+            row {
+                { inline_root }
+                { fullscreen_root }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let inline_bounds: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| tree.node_screen_bounds(inline_viewport).unwrap_or_default(),
+        Rect::default(),
+    );
+    let fullscreen_bounds: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.node_screen_bounds(fullscreen_viewport)
+                .unwrap_or_default()
+        },
+        Rect::default(),
+    );
+    let inline_point: Point = Point::new(
+        inline_bounds.get_x() + inline_bounds.get_width() * 0.5,
+        inline_bounds.get_y() + inline_bounds.get_height() * 0.5,
+    );
+    let fullscreen_point: Point = Point::new(
+        fullscreen_bounds.get_x() + fullscreen_bounds.get_width() * 0.5,
+        fullscreen_bounds.get_y() + fullscreen_bounds.get_height() * 0.5,
+    );
+    let _: FrameStats = click_at(&mut app, inline_point);
+    assert_eq!(attempts.get(), 1);
+    assert!(
+        state
+            .get_water_sensor_perm_status()
+            .get_untracked()
+            .contains("unavailable")
+    );
+    let _: FrameStats = click_at(&mut app, fullscreen_point);
+    assert_eq!(attempts.get(), 2);
+    assert!(
+        state
+            .get_water_sensor_perm_status()
+            .get_untracked()
+            .contains("enabled")
+    );
+    let _: FrameStats = click_at(&mut app, inline_point);
+    assert_eq!(attempts.get(), 3);
+    assert!(
+        state
+            .get_water_sensor_perm_status()
+            .get_untracked()
+            .contains("unavailable")
+    );
+    let _: FrameStats = click_at(&mut app, fullscreen_point);
+    assert_eq!(attempts.get(), 4);
+    assert!(
+        state
+            .get_water_sensor_perm_status()
+            .get_untracked()
+            .contains("enabled")
+    );
+    reset_reactive_runtime();
+}
+
 #[test]
 fn overview_home_page_exposes_clickable_github_repository_url_opening_browser() {
     reset_reactive_runtime();
@@ -245,5 +483,88 @@ fn overview_home_page_exposes_clickable_github_repository_url_opening_browser() 
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
     assert_eq!(report.get_error_count(), 0);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn inline_game_routes_anchor_fullscreen_button_inside_viewport_and_clear_stale_input_focus() {
+    reset_reactive_runtime();
+    reset_fullscreen_state();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("showcase app");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let _: bool = state.get_route().set_if_changed(ROUTE_FORMS.to_string());
+    let _: FrameStats = step_parity_frames(&mut app, 4);
+    let first_input: Option<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .enumerate()
+                .find_map(|(idx, node): (usize, &SceneNode)| {
+                    if node.get_alive() && matches!(node.get_kind(), NodeKind::Input(_)) {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if tree.is_node_visible(nid) {
+                            return Some(nid);
+                        }
+                    }
+                    None
+                })
+        },
+        None,
+    );
+    if let Some(inp_id) = first_input {
+        let _: Vec<(EventHandler, Event)> = app.get_scene().with_write(
+            |tree: &mut SceneTree| tree.update_focus(Some(inp_id)),
+            Vec::new(),
+        );
+    }
+    let game_routes: [&str; 3] = [ROUTE_GAME, ROUTE_GAME_3D, ROUTE_WATER];
+    for &route in game_routes.iter() {
+        let _: bool = state.get_route().set_if_changed(route.to_string());
+        let _: FrameStats = step_parity_frames(&mut app, 8);
+        let focused_is_input: bool = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_focus()
+                    .focused_node()
+                    .and_then(|fid: NodeId| tree.get_node(fid))
+                    .is_some_and(|n: &SceneNode| matches!(n.get_kind(), NodeKind::Input(_)))
+            },
+            false,
+        );
+        assert!(
+            !focused_is_input,
+            "route {route} must clear stale input focus on activation"
+        );
+        let enter_btns: Vec<NodeId> =
+            collect_visible_fullscreen_buttons(&app, FULLSCREEN_BTN_ENTER_LABEL);
+        assert!(!enter_btns.is_empty());
+        let all_abs_anchored: bool = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                enter_btns.iter().all(|&btn_id: &NodeId| {
+                    let is_abs: bool = tree.get_node(btn_id).is_some_and(|btn: &SceneNode| {
+                        btn.style_ref().get_layout().get_position() == Position::Absolute
+                    });
+                    if !is_abs {
+                        return true;
+                    }
+                    tree.get_node(btn_id)
+                        .and_then(|btn: &SceneNode| btn.parent_id())
+                        .and_then(|pid: NodeId| tree.get_node(pid))
+                        .is_some_and(|p: &SceneNode| {
+                            let pos: Position = p.style_ref().get_layout().get_position();
+                            pos == Position::Relative
+                                || pos == Position::Absolute
+                                || pos == Position::Fixed
+                        })
+                })
+            },
+            false,
+        );
+        assert!(
+            all_abs_anchored,
+            "route {route} absolute fullscreen enter buttons must be anchored inside a positioned viewport frame"
+        );
+    }
     reset_reactive_runtime();
 }

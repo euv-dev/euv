@@ -17,6 +17,7 @@ mod gpu_pbr_meshlet;
 mod hidpi_lossless;
 mod hover_boundary;
 mod idle_settle;
+mod inline_canvas_gesture;
 mod jianlai_ink_3d;
 mod layout;
 mod light_rig;
@@ -32,13 +33,16 @@ mod raytrace_engine;
 mod reactive;
 mod reactive_coherency;
 mod render;
+mod render_scratch;
 mod runtime_prod;
 mod scroll_chain;
 mod scroll_smooth;
 mod style;
+mod sync_lock;
 mod system;
 mod terminal;
 mod window_platform;
+mod worker_pool;
 
 use std::{
     any::Any,
@@ -46,9 +50,12 @@ use std::{
     f32::consts::FRAC_1_SQRT_2,
     panic::{AssertUnwindSafe, catch_unwind, panic_any},
     rc::Rc,
+    sync::{Mutex, MutexGuard, PoisonError, mpsc},
     thread,
 };
 
 use serde_json::json;
+#[cfg(not(target_arch = "wasm32"))]
+use tokio::runtime;
 
 use super::*;

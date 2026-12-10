@@ -122,7 +122,7 @@ fn docs_loader_viewer_and_static_generator_work_end_to_end() {
         fs::read_to_string(out_dir.join("guide/markdown-syntax/index.html")).unwrap();
     assert!(syntax_html.contains("#EBEEF5"));
     assert!(syntax_html.contains("#282C34"));
-    assert!(syntax_html.contains("#7C4DFF"));
+    assert!(syntax_html.contains("#6D28D9"));
     assert!(syntax_html.contains("#A78CFA"));
     assert!(syntax_html.contains("tok-kw"));
     assert!(syntax_html.contains("tok-fn"));

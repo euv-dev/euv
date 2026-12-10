@@ -573,20 +573,22 @@ fn execute_targets_in_parallel(
     ctx: &ResolvedPipelineContext,
     outcomes: &mut [Option<TargetBuildOutcome>],
 ) -> io::Result<()> {
-    let cursor: Mutex<usize> = Mutex::new(0);
-    let results: Mutex<Vec<(usize, TargetBuildOutcome)>> =
-        Mutex::new(Vec::with_capacity(runnable.len()));
+    let cursor: RwLock<usize> = RwLock::new(0);
+    let results: RwLock<Vec<(usize, TargetBuildOutcome)>> =
+        RwLock::new(Vec::with_capacity(runnable.len()));
     let worker_count: usize = jobs.min(runnable.len()).max(1);
     let mut panicked: bool = false;
     thread::scope(|scope: &Scope<'_, '_>| {
         let mut handles: Vec<ScopedJoinHandle<'_, ()>> = Vec::with_capacity(worker_count);
         for _worker_idx in 0..worker_count {
-            let cursor_ref: &Mutex<usize> = &cursor;
-            let results_ref: &Mutex<Vec<(usize, TargetBuildOutcome)>> = &results;
+            let cursor_ref: &RwLock<usize> = &cursor;
+            let results_ref: &RwLock<Vec<(usize, TargetBuildOutcome)>> = &results;
             let handle: ScopedJoinHandle<'_, ()> = scope.spawn(move || {
                 loop {
                     let next_pos: usize = {
-                        let Ok(mut guard) = cursor_ref.lock() else {
+                        let Some(mut guard): Option<RwLockWriteGuard<'_, usize>> =
+                            safe_rwlock_write(cursor_ref)
+                        else {
                             break;
                         };
                         let current: usize = *guard;
@@ -599,9 +601,12 @@ fn execute_targets_in_parallel(
                     let (slot_idx, target): (usize, TargetArg) = runnable[next_pos];
                     let outcome: TargetBuildOutcome =
                         execute_single_pipeline_target(target, config, ctx);
-                    if let Ok(mut out_guard) = results_ref.lock() {
-                        out_guard.push((slot_idx, outcome));
-                    }
+                    let Some(mut out_guard): Option<
+                        RwLockWriteGuard<'_, Vec<(usize, TargetBuildOutcome)>>,
+                    > = safe_rwlock_write(results_ref) else {
+                        break;
+                    };
+                    out_guard.push((slot_idx, outcome));
                 }
             });
             handles.push(handle);
@@ -615,9 +620,12 @@ fn execute_targets_in_parallel(
     if panicked {
         return Err(Error::other(PIPELINE_ERR_WORKER_PANIC));
     }
-    let collected: Vec<(usize, TargetBuildOutcome)> = results
-        .into_inner()
-        .map_err(|_| Error::other(PIPELINE_ERR_LOCK_POISONED))?;
+    let Some(results_guard): Option<RwLockReadGuard<'_, Vec<(usize, TargetBuildOutcome)>>> =
+        safe_rwlock_read(&results)
+    else {
+        return Err(Error::from(ErrorKind::WouldBlock));
+    };
+    let collected: Vec<(usize, TargetBuildOutcome)> = results_guard.clone();
     for (slot_idx, outcome) in collected.into_iter() {
         outcomes[slot_idx] = Some(outcome);
     }

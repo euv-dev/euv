@@ -376,7 +376,7 @@ fn dx_scaffold_generates_keyless_style_templates_and_euv_toml() {
     assert_eq!(app_report.get_files().len(), 6);
     let main_rs: String = fs::read_to_string(tmp_root.join("my-app/src/main.rs")).unwrap();
     assert!(main_rs.contains("style! {"));
-    assert!(main_rs.contains("Size::Width(Length::Percent(100.0))"));
+    assert!(main_rs.contains("Width::Size(Length::Percent(100.0))"));
     assert!(main_rs.contains("style: root_style"));
     assert!(!main_rs.contains("style: {"));
     let app_euv_toml: String = fs::read_to_string(tmp_root.join("my-app/euv.toml")).unwrap();
@@ -563,6 +563,10 @@ fn dx_inspect_queries_live_bridge_and_audits_dist_release_manifest() {
     assert_eq!(live_report.get_node_count(), 2);
     assert_eq!(live_report.get_anomaly_count(), 2);
     let formatted_live: String = format_live_inspect_report(&live_report, false);
+    let expected_rule_count: usize = euv_automation::UiAnomalyRule::ALL.len();
+    assert!(formatted_live.contains(&format!(
+        "  anomaly rules: {expected_rule_count} anomalies: 2\n"
+    )));
     assert!(formatted_live.contains("[overflow] card clipped"));
     let tmp_dist: PathBuf = env::temp_dir().join("euv_cli_dx_inspect_dist_test");
     drop(fs::remove_dir_all(&tmp_dist));

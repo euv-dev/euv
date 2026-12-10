@@ -315,7 +315,7 @@ pub(crate) struct BandDispatchScratch {
 #[derive(Debug)]
 pub(crate) struct BandWorkerPool {
     /// Non-blocking guard owning reusable horizontal band task slices and CSR binning buffers across frames.
-    pub(crate) dispatch_tasks: Mutex<BandDispatchScratch>,
+    pub(crate) dispatch_tasks: RwLock<BandDispatchScratch>,
 }
 
 /// Preprocessed draw-command metadata computed once on the main thread before parallel band rasterization.

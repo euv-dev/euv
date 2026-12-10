@@ -185,22 +185,22 @@ fn external_fullscreen_exit_dismisses_component_portal_and_restores_inline_layou
         let ctx: Context = current_context();
         bind_fullscreen_context(&ctx);
         let column_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
         };
         let view_style: Style = style! {
-            Size::Width(Length::Number(420.0))
-            Size::Height(Length::Number(240.0))
+            Width::Size(Length::Number(420.0))
+            Height::Size(Length::Number(240.0))
             Paint::Background(tokens.get_palette().get_card())
         };
         let portal_style: Style = style! {
-            Layout::Position(Fixed)
+            Layout::Position(Position::Fixed)
             Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
-            Layout::ZIndex(Z_INDEX_FULLSCREEN)
-            Layout::Display(None)
-            Interact::PointerEvents(None)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
+            Layout::Display(Display::None)
+            Interact::PointerEvents(PointerEvents::None)
             Paint::Background(tokens.get_palette().get_background())
         };
         let root: NodeId = view! {

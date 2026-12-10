@@ -26,13 +26,12 @@ use std::{
     collections::{HashMap, HashSet},
     env::consts::OS,
     fmt::{self, Write},
+    hint::spin_loop,
     mem::{size_of, size_of_val},
+    ptr::null,
     rc::Rc,
     slice::from_raw_parts,
-    sync::{
-        Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering, fence},
-    },
+    sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering, fence},
     time::{Duration, Instant},
 };
 

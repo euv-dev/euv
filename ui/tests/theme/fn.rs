@@ -335,19 +335,19 @@ fn multi_hop_theme_switch_preserves_radii_layout_contrast_and_live_form_controls
         seg_root = seg;
         inp_node = element_id;
         let column_tertiary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_MD)
+            Space::Gap(Length::Number(SPACE_MD))
             Paint::Background(theme_palette.get_background())
         };
         let row_tertiary_style: Style = style! {
             Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
             Paint::Background(theme_palette.get_primary())
-            Paint::Radius(geometry.get_radius_md())
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
         };
         let text_fifth_style: Style = style! {
             Text::Color(theme_palette.get_primary_foreground())
-            Text::Size(13.0)
+            Text::Size(Length::Number(13.0))
         };
         view! {
             column {
@@ -756,15 +756,15 @@ fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_trig
             .variant(EuvButtonVariant::Ghost)
             .mount();
         let column_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let row_style: Style = style! {
-            Space::Gap(SPACE_SM)
-            Flex::Wrap(Wrap)
+            Space::Gap(Length::Number(SPACE_SM))
+            Flex::Wrap(FlexWrap::Wrap)
         };
         let row_secondary_style: Style = style! {
-            Space::Gap(SPACE_SM)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let content: NodeId = view! {
             column {

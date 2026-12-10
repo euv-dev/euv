@@ -373,8 +373,9 @@ where
     pub fn with_ref<ReaderFn, ReturnValue>(&self, reader: ReaderFn) -> ReturnValue
     where
         ReaderFn: FnOnce(&ValueType) -> ReturnValue,
+        ReturnValue: Default,
     {
-        self.try_with_ref(reader).unwrap()
+        self.try_with_ref(reader).unwrap_or_default()
     }
 
     /// Applies `reader` to a cloned snapshot outside any `RefCell` borrow so re-entrant mutating callbacks remain safe.

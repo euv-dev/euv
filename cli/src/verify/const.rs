@@ -3,6 +3,11 @@ pub const DEFAULT_VERIFY_BASELINE_PATH: &str = "performance/observability/baseli
 
 pub(crate) const VERIFY_HTTP_PATH: &str = "/euv/verify-protocol";
 pub(crate) const VERIFY_HTTP_HDR_SEP: &[u8] = b"\r\n\r\n";
+pub(crate) const VERIFY_HTTP_QUERY_SUITE: &str = "suite";
+pub(crate) const VERIFY_HTTP_QUERY_VIEWPORTS: &str = "viewports";
+pub(crate) const VERIFY_HTTP_QUERY_FAIL_FAST: &str = "fail_fast";
+pub(crate) const VERIFY_HTTP_QUERY_TRUE: &str = "true";
+pub(crate) const VERIFY_HTTP_QUERY_FALSE: &str = "false";
 pub(crate) const VERIFY_GIT_PROGRAM: &str = "git";
 pub(crate) const VERIFY_GIT_ARG_REV: &str = "rev-parse";
 pub(crate) const VERIFY_GIT_ARG_HEAD: &str = "HEAD";
@@ -22,7 +27,22 @@ pub(crate) const VERIFY_ERR_INVALID_REPORT: &str =
     "Verify protocol report failed strict validation";
 pub(crate) const VERIFY_ERR_INVALID_BASELINE: &str = "Failed to parse verify baseline JSON";
 pub(crate) const VERIFY_UNOBS_LABEL: &str = "unobservable";
+pub(crate) const VERIFY_MODE_HEADLESS_CPU: &str = "headless_cpu";
+pub(crate) const VERIFY_MODE_LIVE_BRIDGE: &str = "live_bridge";
 pub(crate) const VERIFY_ROW_UI: &str = "ui_consistency";
 pub(crate) const VERIFY_ROW_INTERACTION: &str = "interaction_logic";
 pub(crate) const VERIFY_ROW_PERF: &str = "perf_non_regression";
 pub(crate) const VERIFY_ROW_VISUAL: &str = "visual_quality";
+pub(crate) const VERIFY_ERR_INVALID_COMPARE: &str =
+    "Failed to parse previous verify report JSON for --compare";
+pub(crate) const VERIFY_DIFF_HEADER: &str = "observable_diff (prev -> curr):";
+pub(crate) const VERIFY_METRIC_UI_ERRORS: &str = "ui.anomaly_error_count";
+pub(crate) const VERIFY_METRIC_UI_WARNINGS: &str = "ui.anomaly_warning_count";
+pub(crate) const VERIFY_METRIC_UI_WCAG: &str = "ui.min_wcag_contrast_ratio";
+pub(crate) const VERIFY_METRIC_PERF_P50: &str = "perf.frame_latency_p50_ms";
+pub(crate) const VERIFY_METRIC_PERF_P95: &str = "perf.frame_latency_p95_ms";
+pub(crate) const VERIFY_METRIC_PERF_P99: &str = "perf.frame_latency_p99_ms";
+pub(crate) const VERIFY_METRIC_PERF_TTFF: &str = "perf.cold_ttff_ms";
+pub(crate) const VERIFY_METRIC_PERF_ALLOCS: &str = "perf.steady_state_alloc_count";
+pub(crate) const VERIFY_METRIC_VIS_SHARP: &str = "visual.hidpi_sharpness_score";
+pub(crate) const VERIFY_METRIC_VIS_FLICKER: &str = "visual.temporal_3d_flicker_variance";

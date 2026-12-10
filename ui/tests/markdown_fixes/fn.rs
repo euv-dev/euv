@@ -1528,10 +1528,10 @@ fn button_and_toggle_hover_press_click_keep_constant_width_border_and_scale() {
         btn_c.set(target_node_id);
         tog_c.set(element_id);
         let row_secondary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(20.0))
-            Space::Gap(SPACE_MD)
-            Flex::AlignItems(Center)
+            Space::Gap(Length::Number(SPACE_MD))
+            Flex::AlignItems(AlignItems::Center)
         };
         view! {
             row {
@@ -1664,9 +1664,9 @@ fn wheel_scroll_burst_keeps_mouse_hover_and_click_responsive() {
         for idx in 0..23_usize {
             rows.push({
                 let row_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
-                    Size::Height(Length::Number(44.0))
-                    Flex::Shrink(0.0)
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(44.0))
+                    Flex::Shrink(FlexFactor::None)
                 };
                 view! {
                     row {
@@ -1677,12 +1677,12 @@ fn wheel_scroll_burst_keeps_mouse_hover_and_click_responsive() {
             });
         }
         let scroll_style: Style = style! {
-            Flex::Direction(Column)
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
-            Layout::Overflow(Scroll)
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Layout::Overflow(Overflow::Scroll)
             Space::Padding(Edges::all(16.0))
-            Space::Gap(8.0)
+            Space::Gap(Length::Number(8.0))
         };
         view! {
             scroll {
@@ -1819,8 +1819,8 @@ fn markdown_inline_code_paragraph_has_no_double_gap_and_consistent_badge_padding
         para_c.set(p_node);
         badge_c.set(b_node);
         let column_secondary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
         };
         view! {
             column {
@@ -1872,9 +1872,9 @@ fn input_and_textarea_have_no_focus_ring_or_dynamic_border_on_focus_click_hover(
         input_c.set(target_node_id);
         area_c.set(area);
         let column_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(16.0))
-            Space::Gap(SPACE_MD)
+            Space::Gap(Length::Number(SPACE_MD))
         };
         view! {
             column {
@@ -1965,7 +1965,7 @@ fn code_block_single_border_radius_md_zero_corner_bleed_and_hover_padding_spec()
             let cb_capture: Rc<Cell<NodeId>> = Rc::clone(&cb_ref);
             let _: NodeId = app.mount(move || {
                 let pad_style: Style = style! {
-                    Size::Width(Length::Percent(100.0))
+                    Width::Size(Length::Percent(100.0))
                     Space::Padding(Edges::all(20.0))
                     Paint::Background(clear_bg)
                 };
@@ -2063,9 +2063,9 @@ fn code_block_single_border_radius_md_zero_corner_bleed_and_hover_padding_spec()
     let ids_capture: Rc<RefCell<[NodeId; 4]>> = Rc::clone(&ids_ref);
     let _: NodeId = app_hover.mount(move || {
         let host_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(SPACE_SM)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let body_txt: NodeId = view! {
             text {
@@ -2186,9 +2186,9 @@ fn inline_links_highlights_pills_and_standalone_components_hug_text_across_theme
                 ];
                 para_write.set(para_n);
                 let host_st: Style = style! {
-                    Size::Width(Length::Percent(100.0))
+                    Width::Size(Length::Percent(100.0))
                     Space::Padding(Edges::all(SPACE_MD))
-                    Space::Gap(SPACE_SM)
+                    Space::Gap(Length::Number(SPACE_SM))
                 };
                 view! {
                     column {
@@ -2266,7 +2266,7 @@ fn multi_word_and_cjk_hyperlink_hover_highlights_entire_link_uniformly_with_seam
         let p_node: NodeId = EuvMarkdownParagraph::new(inlines, tokens).mount();
         para_write.set(p_node);
         let host_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
         };
         view! {
@@ -2424,7 +2424,7 @@ fn adjacent_footnote_citations_have_token_separation_and_markdown_blocks_share_4
         let md_n: NodeId = EuvMarkdown::new(doc.to_string(), tokens).mount();
         md_write.set(md_n);
         let host_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
         };
         view! {
@@ -2520,15 +2520,15 @@ fn markdown_image_lightbox_mouse_sweep_has_zero_scrim_color_shift() {
     );
     let _: NodeId = app.mount(move || {
         let root_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
             Paint::Background(Color::rgb(37, 99, 235))
             Space::Padding(Edges::all(24.0))
-            Space::Gap(16.0)
+            Space::Gap(Length::Number(16.0))
         };
         let band_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(72.0))
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(72.0))
             Paint::Background(Color::rgb(16, 185, 129))
         };
         let md_node: NodeId = EuvMarkdown::new(doc, tokens).mount();
@@ -2828,8 +2828,8 @@ fn code_block_collapsed_by_default_toggles_cleanly_and_preserves_copy_and_fullsc
                 .mount();
             cb_set.set(block_id);
             let wrap_st: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Flex::Direction(Column)
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
                 Space::Padding(Edges::all(12.0))
             };
             view! {
@@ -3226,10 +3226,10 @@ fn markdown_code_block_fill_height_collapse_expand_and_inline_badge_placeholder_
             .asset_base("./")
             .mount();
         let host_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Size::Height(Length::Number(500.0))
-            Flex::Direction(Column)
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(500.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         view! {
             column {
@@ -3310,7 +3310,7 @@ fn code_block_only_right_toggle_button_controls_collapse_not_left_header() {
         .language("rust")
         .mount();
         let host_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
+            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
         };
         view! {
@@ -3700,8 +3700,8 @@ fn eva_light_dark_bold_normal_and_diff_align_strictly_with_vscode_extension() {
         let mut app: App = App::headless(cfg).expect("headless app");
         let root_id: NodeId = app.mount(move || {
             let col_st: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Space::Gap(SPACE_MD)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_MD))
             };
             view! {
                 column {
@@ -3916,8 +3916,8 @@ fn euv_code_language_enum_aliases_and_custom_passthrough_work_across_code_and_di
         )
         .mount();
         let col_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         *ids_mount.borrow_mut() = vec![
             code_enum_root,
@@ -4098,7 +4098,7 @@ fn diff_viewer_responsive_columns_and_single_scrollbar_per_pane() {
             .mode(DiffViewMode::Unified)
             .mount();
         let narrow_st: Style = style! {
-            Size::Width(Length::Number(460.0))
+            Width::Size(Length::Number(460.0))
         };
         let narrow_auto_diff: NodeId =
             EuvDiffViewer::new(old_narrow_style.clone(), new_narrow_style.clone(), tokens)
@@ -4108,8 +4108,8 @@ fn diff_viewer_responsive_columns_and_single_scrollbar_per_pane() {
                 .mount();
         *slots_mount.borrow_mut() = vec![auto_diff, unified_diff, narrow_auto_diff];
         let col_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         view! {
             column {
@@ -4205,8 +4205,8 @@ fn markdown_code_tokenizer_covers_comments_inner_attrs_nested_params_diff_header
             .language(EuvCodeLanguage::Diff)
             .mount();
         let col_st: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         view! {
             column {
@@ -4283,8 +4283,8 @@ fn markdown_and_streaming_md_mixed_cjk_english_symbols_and_emoji_never_overlap()
             let stream_node: NodeId =
                 EuvStreamingMarkdown::new(stream_sig, done_sig, tokens).mount();
             let col_st: Style = style! {
-                Size::Width(Length::Percent(100.0))
-                Space::Gap(SPACE_MD)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_MD))
                 Space::Padding(Edges::all(SPACE_SM))
             };
             view! {

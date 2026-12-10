@@ -8384,3 +8384,179 @@ fn game_engine3d_photorealistic_simulation_color_saturation_and_hue_fidelity() {
         "AI traffic fleet must preserve realistic OEM color diversity (chromatic_traffic={chromatic_traffic})"
     );
 }
+
+#[test]
+fn round1_inline_game_focus_isolation_virtual_tilt_and_parallel_soa_parity() {
+    let _guard: MutexGuard<'static, ()> = super::super::idle_settle::r#fn::lock_idle_settle_tests();
+    reset_reactive_runtime();
+    let host: GameEngineHost = GameEngineHost::new(
+        TestBounceScene {
+            x: 20.0,
+            vx: 0.0,
+            steps: 0,
+        },
+        1.0 / 60.0,
+    );
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 300).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win).set_clear_color(COLOR_TRANSPARENT);
+    let mut app: App =
+        App::with_platform(cfg, Box::new(HeadlessPlatform::default())).expect("game app");
+    app.attach_game_host(host.clone());
+    let host_mount: GameEngineHost = host.clone();
+    let scroll_holder: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let input_holder: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let vp_holder: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let sh_c: Rc<Cell<Option<NodeId>>> = scroll_holder.clone();
+    let ih_c: Rc<Cell<Option<NodeId>>> = input_holder.clone();
+    let vh_c: Rc<Cell<Option<NodeId>>> = vp_holder.clone();
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let mut inp_style: Style = Style::default();
+        let _: &mut LayoutStyle = inp_style
+            .get_mut_layout()
+            .set_width(Length::Number(200.0))
+            .set_height(Length::Number(32.0));
+        let inp: NodeId = ctx.input(InputNodeState::default(), inp_style);
+        ih_c.set(Some(inp));
+        let mut vp_style: Style = Style::default();
+        let _: &mut LayoutStyle = vp_style
+            .get_mut_layout()
+            .set_width(Length::Number(320.0))
+            .set_height(Length::Number(180.0));
+        let vp: NodeId = host_mount.mount_viewport(vp_style);
+        vh_c.set(Some(vp));
+        let mut filler_style: Style = Style::default();
+        let _: &mut LayoutStyle = filler_style
+            .get_mut_layout()
+            .set_width(Length::Number(320.0))
+            .set_height(Length::Number(900.0));
+        let filler: NodeId = ctx.view(filler_style);
+        let mut sc_style: Style = Style::default();
+        let _: &mut LayoutStyle = sc_style
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Number(400.0))
+            .set_height(Length::Number(300.0));
+        let sc: NodeId = ctx.scroll_view(sc_style);
+        ctx.append(sc, inp);
+        ctx.append(sc, vp);
+        ctx.append(sc, filler);
+        sh_c.set(Some(sc));
+        sc
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let scroll_id: NodeId = scroll_holder.get().expect("scroll id");
+    let input_id: NodeId = input_holder.get().expect("input id");
+    let vp_id: NodeId = vp_holder.get().expect("vp id");
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: Vec<(EventHandler, Event)> = app.get_scene().with_write(
+        |tree: &mut SceneTree| tree.update_focus(Some(input_id)),
+        Vec::new(),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowRight, Modifiers::default(), false),
+    ));
+    assert!(!host.get_input().borrow().is_key_down(KeyCode::ArrowRight));
+    let vp_center: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let b: Rect = tree
+                .get_node(vp_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                .unwrap_or_default();
+            Point::new(b.get_x() + 40.0, b.get_y() + 40.0)
+        },
+        Point::new(50.0, 80.0),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(vp_center.get_x(), vp_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(vp_center.get_x(), vp_center.get_y()),
+    ));
+    let focused_after_click: Option<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
+    assert_eq!(focused_after_click, Some(vp_id));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowDown, Modifiers::default(), false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowRight, Modifiers::default(), false),
+    ));
+    assert!(host.get_input().borrow().is_key_down(KeyCode::ArrowRight));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("game frame");
+    let scroll_y: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(scroll_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(999.0)
+        },
+        999.0,
+    );
+    assert!(scroll_y.abs() < 0.01);
+    let mut water_scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let mut drag_input: InputState = InputState::new();
+    drag_input.set_virtual_stick(0.75, 0.0);
+    for _ in 0..8usize {
+        water_scene.fixed_update(1.0 / 60.0, &drag_input);
+    }
+    assert!(water_scene.stats().get_tilt_angle_deg().abs() > 1.5);
+    let build_sample_tree: fn() -> SceneTree = || -> SceneTree {
+        let mut sample_tree: SceneTree = SceneTree::default();
+        let root_id: NodeId = sample_tree.get_root();
+        let mut root_style: Style = Style::default();
+        let _: &mut LayoutStyle = root_style
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Number(800.0))
+            .set_height(Length::Number(600.0));
+        sample_tree.set_style(root_id, root_style);
+        for row_i in 0..32usize {
+            let mut row_style: Style = Style::default();
+            let _: &mut LayoutStyle = row_style
+                .get_mut_layout()
+                .set_flex_direction(FlexDirection::Row)
+                .set_width(Length::Percent(100.0))
+                .set_height(Length::Number(16.0));
+            let row_id: NodeId = sample_tree.create_node(NodeKind::View, row_style);
+            sample_tree.append_child(root_id, row_id);
+            for _ in 0..16usize {
+                let mut cell_style: Style = Style::default();
+                let _: &mut LayoutStyle = cell_style
+                    .get_mut_layout()
+                    .set_width(Length::Number(18.0 + (row_i % 3) as f32))
+                    .set_height(Length::Number(14.0));
+                let cell_id: NodeId = sample_tree.create_node(NodeKind::View, cell_style);
+                sample_tree.append_child(row_id, cell_id);
+            }
+        }
+        sample_tree
+    };
+    let mut par_tree: SceneTree = build_sample_tree();
+    let mut ser_tree: SceneTree = build_sample_tree();
+    let mut ser_engine: LayoutEngine = LayoutEngine::default();
+    let mut par_engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = ser_engine.compute(&mut ser_tree, Size::new(800.0, 600.0));
+    let _: LayoutStats = par_engine.compute_parallel(&mut par_tree, Size::new(800.0, 600.0));
+    assert_eq!(
+        par_engine.layout_soa_mut().sync_from_tree(&par_tree),
+        SoaSyncMode::SkippedClean
+    );
+    for (sn, pn) in ser_tree.get_nodes().iter().zip(par_tree.get_nodes().iter()) {
+        let sb: Rect = sn.get_layout_box().get_bounds();
+        let pb: Rect = pn.get_layout_box().get_bounds();
+        assert!((sb.get_x() - pb.get_x()).abs() < 1.0e-3);
+        assert!((sb.get_y() - pb.get_y()).abs() < 1.0e-3);
+        assert!((sb.get_width() - pb.get_width()).abs() < 1.0e-3);
+        assert!((sb.get_height() - pb.get_height()).abs() < 1.0e-3);
+    }
+    reset_reactive_runtime();
+    let _: bool = take_frame_needed();
+}

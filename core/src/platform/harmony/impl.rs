@@ -1382,7 +1382,7 @@ impl PlatformBackend for HarmonyPlatform {
         if env::var(ENV_EUV_PREFS_PATH).is_ok() {
             return PlatformStorageHandle::disk_json();
         }
-        PlatformStorageHandle::from_shared_map(Arc::new(Mutex::new(self.get_storage().clone())))
+        PlatformStorageHandle::from_shared_map(Arc::new(RwLock::new(self.get_storage().clone())))
     }
 
     /// Reads a key from HarmonyOS preferences storage via `PlatformStorage`.

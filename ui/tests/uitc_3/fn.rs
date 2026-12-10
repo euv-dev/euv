@@ -182,8 +182,8 @@ fn uitc_3_all_34_themes_fresh_mount_radii_and_contrast() {
                 dt_c.set(dt);
                 ds_c.set(ds);
                 let row_secondary_style: Style = style! {
-                    Size::Width(Length::Number(360.0))
-                    Size::Height(Length::Number(SHELL_BOTTOM_NAV_HEIGHT))
+                    Width::Size(Length::Number(360.0))
+                    Height::Size(Length::Number(SHELL_BOTTOM_NAV_HEIGHT))
                     Space::Padding(Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5))
                 };
                 let bnav_host: NodeId = view! {
@@ -481,14 +481,14 @@ fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
             EuvPage::new("Fluid".to_string(), "Full width".to_string(), tokens).mount();
         let capped: NodeId = EuvPage::new("Capped".to_string(), "Opt-in".to_string(), tokens)
             .style(style! {
-                Size::MaxWidth(Length::Number(720.0))
+                Width::Max(Length::Number(720.0))
             })
             .mount();
         f_c.set(fluid);
         c_c.set(capped);
         let column_secondary_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_MD)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_MD))
         };
         let content: NodeId = view! {
             column {
@@ -804,8 +804,8 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
         dt_c.set(dt);
         ds_c.set(ds);
         let row_style: Style = style! {
-            Size::Width(Length::Number(320.0))
-            Size::Height(Length::Number(SHELL_BOTTOM_NAV_HEIGHT))
+            Width::Size(Length::Number(320.0))
+            Height::Size(Length::Number(SHELL_BOTTOM_NAV_HEIGHT))
             Space::Padding(Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5))
         };
         let bn_host: NodeId = view! {
@@ -815,8 +815,8 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
             }
         };
         let column_style: Style = style! {
-            Size::Width(Length::Percent(100.0))
-            Space::Gap(SPACE_SM)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
         };
         view! {
             column {

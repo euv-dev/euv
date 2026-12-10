@@ -1493,7 +1493,7 @@ pub(crate) fn validate_live_asset_payload(
 pub fn register_blender_live_sync_routes(server: &mut Server, state: Arc<BlenderLiveSyncState>) {
     let slot: &RwLock<Option<Arc<BlenderLiveSyncState>>> =
         DEFAULT_BLENDER_LIVE_SYNC_STATE.get_or_init(|| RwLock::new(None));
-    if let Ok(mut guard) = slot.write() {
+    if let Some(mut guard) = safe_rwlock_write(slot) {
         *guard = Some(state);
     }
     let _: &mut Server = server
@@ -1839,9 +1839,12 @@ fn resolve_blender_bind_addr(host: &str, port: u16) -> io::Result<SocketAddr> {
 pub(crate) fn register_blender_live_sync_state(addr: SocketAddr, state: Arc<BlenderLiveSyncState>) {
     let map: &RwLock<HashMap<SocketAddr, Arc<BlenderLiveSyncState>>> =
         BLENDER_LIVE_SYNC_REGISTRY.get_or_init(|| RwLock::new(HashMap::new()));
-    if let Ok(mut guard) = map.write() {
-        let _: Option<Arc<BlenderLiveSyncState>> = guard.insert(addr, state);
-    }
+    let Some(mut guard): Option<
+        RwLockWriteGuard<'_, HashMap<SocketAddr, Arc<BlenderLiveSyncState>>>,
+    > = safe_rwlock_write(map) else {
+        return;
+    };
+    let _: Option<Arc<BlenderLiveSyncState>> = guard.insert(addr, state);
 }
 
 /// Removes `addr` from the per-listener Live-Link server registry upon shutdown.
@@ -1851,9 +1854,12 @@ pub(crate) fn register_blender_live_sync_state(addr: SocketAddr, state: Arc<Blen
 /// - `SocketAddr` - Listener address being closed.
 #[cfg(feature = "update-server")]
 pub(crate) fn unregister_blender_live_sync_state(addr: SocketAddr) {
-    if let Some(map) = BLENDER_LIVE_SYNC_REGISTRY.get()
-        && let Ok(mut guard) = map.write()
-    {
+    if let Some(map) = BLENDER_LIVE_SYNC_REGISTRY.get() {
+        let Some(mut guard): Option<
+            RwLockWriteGuard<'_, HashMap<SocketAddr, Arc<BlenderLiveSyncState>>>,
+        > = safe_rwlock_write(map) else {
+            return;
+        };
         let _: Option<Arc<BlenderLiveSyncState>> = guard.remove(&addr);
     }
 }
@@ -1873,15 +1879,16 @@ pub(crate) fn resolve_blender_live_sync_state(
 ) -> Option<Arc<BlenderLiveSyncState>> {
     if let Ok(local_addr) = stream.get_local_addr()
         && let Some(map) = BLENDER_LIVE_SYNC_REGISTRY.get()
-        && let Ok(guard) = map.read()
-        && let Some(found) = guard.get(&local_addr)
     {
-        return Some(Arc::clone(found));
+        let guard: RwLockReadGuard<'_, HashMap<SocketAddr, Arc<BlenderLiveSyncState>>> =
+            safe_rwlock_read(map)?;
+        if let Some(found) = guard.get(&local_addr) {
+            return Some(Arc::clone(found));
+        }
     }
-    DEFAULT_BLENDER_LIVE_SYNC_STATE
-        .get()
-        .and_then(|lock: &RwLock<Option<Arc<BlenderLiveSyncState>>>| lock.read().ok())
-        .and_then(|guard: RwLockReadGuard<'_, Option<Arc<BlenderLiveSyncState>>>| guard.clone())
+    let lock: &RwLock<Option<Arc<BlenderLiveSyncState>>> = DEFAULT_BLENDER_LIVE_SYNC_STATE.get()?;
+    let guard: RwLockReadGuard<'_, Option<Arc<BlenderLiveSyncState>>> = safe_rwlock_read(lock)?;
+    guard.clone()
 }
 
 /// Streams buffered `Last-Event-ID` replay frames followed by live `blender.delta` and `blender.asset` SSE events.

@@ -96,7 +96,7 @@ impl UiDispatcher {
         let shared: UiDispatcherShared = UiDispatcherShared {
             capacity: bounded_capacity,
             policy,
-            queues: Mutex::new(UiDispatcherQueues::default()),
+            queues: RwLock::new(UiDispatcherQueues::default()),
             pending_count: AtomicUsize::new(0),
             peak_depth: AtomicUsize::new(0),
             enqueued_total: AtomicU64::new(0),
@@ -121,14 +121,16 @@ impl UiDispatcher {
     where
         WakeFn: Fn() + Send + Sync + 'static,
     {
-        if let Ok(mut guard) = self.get_shared().get_queues().lock() {
+        if let Some(guard) = safe_rwlock_write(self.get_shared().get_queues()) {
+            let mut guard: RwLockWriteGuard<'_, UiDispatcherQueues> = guard;
             guard.set_wakeup_hook(Some(Arc::new(hook)));
         }
     }
 
     /// Removes any previously installed event-loop wakeup callback.
     pub fn clear_wakeup_hook(&self) {
-        if let Ok(mut guard) = self.get_shared().get_queues().lock() {
+        if let Some(guard) = safe_rwlock_write(self.get_shared().get_queues()) {
+            let mut guard: RwLockWriteGuard<'_, UiDispatcherQueues> = guard;
             guard.set_wakeup_hook(None);
         }
     }
@@ -175,10 +177,13 @@ impl UiDispatcher {
         let wakeup_to_call: Option<Arc<dyn Fn() + Send + Sync>>;
         let assigned_sequence: u64;
         {
-            let Ok(mut guard) = shared.get_queues().lock() else {
+            let Some(guard): Option<RwLockWriteGuard<'_, UiDispatcherQueues>> =
+                safe_rwlock_write(shared.get_queues())
+            else {
                 let _: u64 = shared.get_rejected_total().fetch_add(1, Ordering::Relaxed);
                 return Err(DispatchError::LockPoisoned);
             };
+            let mut guard: RwLockWriteGuard<'_, UiDispatcherQueues> = guard;
             if shared.get_closed().load(Ordering::Acquire) {
                 let _: u64 = shared.get_rejected_total().fetch_add(1, Ordering::Relaxed);
                 return Err(DispatchError::Closed);
@@ -268,9 +273,12 @@ impl UiDispatcher {
         if max_tasks == 0 || !self.has_pending() {
             return (Vec::new(), self.pending_len());
         }
-        let Ok(mut guard) = shared.get_queues().lock() else {
+        let Some(guard): Option<RwLockWriteGuard<'_, UiDispatcherQueues>> =
+            safe_rwlock_write(shared.get_queues())
+        else {
             return (Vec::new(), self.pending_len());
         };
+        let mut guard: RwLockWriteGuard<'_, UiDispatcherQueues> = guard;
         let available: usize = total_queued_tasks(&guard);
         let take_count: usize = available.min(max_tasks);
         let mut drained: Vec<UiDispatchTask> = Vec::with_capacity(take_count);

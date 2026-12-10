@@ -411,15 +411,15 @@ impl EuvButton {
             None
         };
         let txt_st: Style = style! {
-            Flex::Shrink(1.0)
-            Size::MinWidth(Length::Number(0.0))
-            Size::MaxWidth(Length::Percent(100.0))
-            Layout::Overflow(Hidden)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Width::Max(Length::Percent(100.0))
+            Layout::Overflow(Overflow::Hidden)
             Text::Color(text_color)
-            Text::Size(font_sz)
+            Text::Size(Length::Number(font_sz))
             Text::Weight(font_wt)
-            Text::Align(Center)
-            Text::Overflow(Ellipsis)
+            Text::Align(TextAlign::Center)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         let (btn_node, txt_node): (NodeId, NodeId) = ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
