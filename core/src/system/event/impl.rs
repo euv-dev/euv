@@ -383,39 +383,70 @@ impl SystemEventNormalizer {
     ///
     /// - `Vec<SystemEvent>` - Zero or more canonical events in strict cross-platform order.
     pub fn normalize(&mut self, event: SystemEvent) -> Vec<SystemEvent> {
-        if self.get_state() == AppState::Terminated {
-            return Vec::new();
+        let (mut slots, count): ([Option<SystemEvent>; 4], usize) = self.normalize_stack(event);
+        let mut out: Vec<SystemEvent> = Vec::with_capacity(count);
+        for slot in slots.iter_mut().take(count) {
+            if let Some(ev) = slot.take() {
+                out.push(ev);
+            }
         }
-        let mut out: Vec<SystemEvent> = Vec::with_capacity(3);
+        out
+    }
+
+    /// Normalizes a raw platform `SystemEvent` into a fixed-size stack array with zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable normalizer state machine.
+    /// - `SystemEvent` - Raw platform or synthetic system event.
+    ///
+    /// # Returns
+    ///
+    /// - `([Option<SystemEvent>; 4], usize)` - Stack buffer of canonical events and populated count.
+    pub(crate) fn normalize_stack(
+        &mut self,
+        event: SystemEvent,
+    ) -> ([Option<SystemEvent>; 4], usize) {
+        let mut out: [Option<SystemEvent>; 4] = [None, None, None, None];
+        let mut count: usize = 0;
+        if self.get_state() == AppState::Terminated {
+            return (out, count);
+        }
+        let mut push_ev = |ev: SystemEvent| {
+            if count < out.len() {
+                out[count] = Some(ev);
+                count += 1;
+            }
+        };
         match event {
             SystemEvent::Inactive => {
                 if self.get_state() == AppState::Active {
                     self.set_state(AppState::Inactive);
-                    out.push(SystemEvent::Inactive);
+                    push_ev(SystemEvent::Inactive);
                 }
             }
             SystemEvent::Disappear => {
                 if self.get_visible() {
                     if self.get_state() == AppState::Active {
                         self.set_state(AppState::Inactive);
-                        out.push(SystemEvent::Inactive);
+                        push_ev(SystemEvent::Inactive);
                     }
                     self.set_visible(false);
-                    out.push(SystemEvent::Disappear);
+                    push_ev(SystemEvent::Disappear);
                 }
             }
             SystemEvent::Background => {
                 if self.get_state() != AppState::Background {
                     if self.get_state() == AppState::Active {
                         self.set_state(AppState::Inactive);
-                        out.push(SystemEvent::Inactive);
+                        push_ev(SystemEvent::Inactive);
                     }
                     if self.get_visible() {
                         self.set_visible(false);
-                        out.push(SystemEvent::Disappear);
+                        push_ev(SystemEvent::Disappear);
                     }
                     self.set_state(AppState::Background);
-                    out.push(SystemEvent::Background);
+                    push_ev(SystemEvent::Background);
                 }
             }
             SystemEvent::Appear => {
@@ -424,29 +455,29 @@ impl SystemEventNormalizer {
                     if self.get_state() == AppState::Background {
                         self.set_state(AppState::Inactive);
                     }
-                    out.push(SystemEvent::Appear);
+                    push_ev(SystemEvent::Appear);
                 }
             }
             SystemEvent::Foreground => {
                 if self.get_state() != AppState::Active || !self.get_visible() {
                     if !self.get_visible() {
                         self.set_visible(true);
-                        out.push(SystemEvent::Appear);
+                        push_ev(SystemEvent::Appear);
                     }
                     self.set_state(AppState::Active);
-                    out.push(SystemEvent::Foreground);
+                    push_ev(SystemEvent::Foreground);
                 }
             }
             SystemEvent::Terminate => {
                 if self.get_state() == AppState::Active {
-                    out.push(SystemEvent::Inactive);
+                    push_ev(SystemEvent::Inactive);
                 }
                 if self.get_visible() {
                     self.set_visible(false);
-                    out.push(SystemEvent::Disappear);
+                    push_ev(SystemEvent::Disappear);
                 }
                 self.set_state(AppState::Terminated);
-                out.push(SystemEvent::Terminate);
+                push_ev(SystemEvent::Terminate);
             }
             SystemEvent::FocusChanged(focused) => {
                 let prev: Option<bool> = {
@@ -455,7 +486,7 @@ impl SystemEventNormalizer {
                 };
                 if prev != Some(focused) {
                     self.set_last_focused(Some(focused));
-                    out.push(SystemEvent::FocusChanged(focused));
+                    push_ev(SystemEvent::FocusChanged(focused));
                 }
             }
             SystemEvent::Resize {
@@ -484,7 +515,7 @@ impl SystemEventNormalizer {
                 };
                 if changed {
                     self.set_last_resize(Some((width_val, height_val, source_val)));
-                    out.push(SystemEvent::Resize {
+                    push_ev(SystemEvent::Resize {
                         width: width_val,
                         height: height_val,
                         scale_factor: source_val,
@@ -505,7 +536,7 @@ impl SystemEventNormalizer {
                         self.set_last_orientation(Some(derived_orient));
                     } else if orient_changed {
                         self.set_last_orientation(Some(derived_orient));
-                        out.push(SystemEvent::OrientationChanged(derived_orient));
+                        push_ev(SystemEvent::OrientationChanged(derived_orient));
                     }
                 }
             }
@@ -516,7 +547,7 @@ impl SystemEventNormalizer {
                 };
                 if prev != Some(insets) {
                     self.set_last_safe_area(Some(insets));
-                    out.push(SystemEvent::SafeAreaChanged(insets));
+                    push_ev(SystemEvent::SafeAreaChanged(insets));
                 }
             }
             SystemEvent::OrientationChanged(orient) => {
@@ -528,7 +559,7 @@ impl SystemEventNormalizer {
                 };
                 if prev != Some(orient) {
                     self.set_last_orientation(Some(orient));
-                    out.push(SystemEvent::OrientationChanged(orient));
+                    push_ev(SystemEvent::OrientationChanged(orient));
                 }
             }
             SystemEvent::ThemeChanged(theme) => {
@@ -538,7 +569,7 @@ impl SystemEventNormalizer {
                 };
                 if prev != Some(theme) {
                     self.set_last_theme(Some(theme));
-                    out.push(SystemEvent::ThemeChanged(theme));
+                    push_ev(SystemEvent::ThemeChanged(theme));
                 }
             }
             SystemEvent::LocaleChanged(locale) => {
@@ -550,7 +581,7 @@ impl SystemEventNormalizer {
                     };
                     if !same {
                         self.set_last_locale(Some(trimmed.clone()));
-                        out.push(SystemEvent::LocaleChanged(trimmed));
+                        push_ev(SystemEvent::LocaleChanged(trimmed));
                     }
                 }
             }
@@ -572,7 +603,7 @@ impl SystemEventNormalizer {
                 };
                 if changed {
                     self.set_last_keyboard(Some((visible, norm_h)));
-                    out.push(SystemEvent::KeyboardVisibilityChanged {
+                    push_ev(SystemEvent::KeyboardVisibilityChanged {
                         visible,
                         height: norm_h,
                     });
@@ -585,7 +616,7 @@ impl SystemEventNormalizer {
                 };
                 if prev != Some(enabled) {
                     self.set_last_low_power(Some(enabled));
-                    out.push(SystemEvent::LowPowerModeChanged(enabled));
+                    push_ev(SystemEvent::LowPowerModeChanged(enabled));
                 }
             }
             SystemEvent::NetworkStatusChanged(status) => {
@@ -595,30 +626,30 @@ impl SystemEventNormalizer {
                 };
                 if prev != Some(status) {
                     self.set_last_network(Some(status));
-                    out.push(SystemEvent::NetworkStatusChanged(status));
+                    push_ev(SystemEvent::NetworkStatusChanged(status));
                 }
             }
             SystemEvent::MemoryWarning(pressure) => {
-                out.push(SystemEvent::MemoryWarning(pressure));
+                push_ev(SystemEvent::MemoryWarning(pressure));
             }
             SystemEvent::BackPressed => {
-                out.push(SystemEvent::BackPressed);
+                push_ev(SystemEvent::BackPressed);
             }
             SystemEvent::DeepLink(uri) => {
                 if !uri.is_empty() {
-                    out.push(SystemEvent::DeepLink(uri));
+                    push_ev(SystemEvent::DeepLink(uri));
                 }
             }
             SystemEvent::ClipboardChanged => {
-                out.push(SystemEvent::ClipboardChanged);
+                push_ev(SystemEvent::ClipboardChanged);
             }
             SystemEvent::DeviceMotion(sample) => {
                 let clean: DeviceMotionSample = sample.sanitized();
                 self.set_last_device_motion(Some(clean));
-                out.push(SystemEvent::DeviceMotion(clean));
+                push_ev(SystemEvent::DeviceMotion(clean));
             }
         }
-        out
+        (out, count)
     }
 }
 

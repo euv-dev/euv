@@ -492,22 +492,19 @@ impl EuvToggleGroup {
                 let _: bool = selected.set_if_changed(idx);
             };
             let mut lbl_id: NodeId = NodeId::default();
-            let mut item_style: Style = Style::default();
-            item_style
-                .get_mut_layout()
-                .set_flex_direction(FlexDirection::Row)
-                .set_height(Length::Number(geometry.get_control_sm()))
-                .set_justify_content(JustifyContent::Center)
-                .set_align_items(AlignItems::Center)
-                .set_padding(Edges::symmetric(0.0, SPACE_MD))
-                .set_overflow(Overflow::Hidden);
-            item_style
-                .get_mut_paint()
-                .set_radius(CornerRadius::all(item_radius))
-                .set_border(border)
-                .set_background(Some(bg))
-                .set_shadow(shadow)
-                .set_cursor(CursorIcon::Pointer);
+            let mut item_style: Style = style! {
+                Flex::Direction(FlexDirection::Row)
+                Height::Size(Length::Number(geometry.get_control_sm()))
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Padding(Edges::symmetric(0.0, SPACE_MD))
+                Layout::Overflow(Overflow::Hidden)
+                Paint::Radius(Length::Number(item_radius))
+                Paint::Border(border)
+                Paint::Background(bg)
+                Interact::Cursor(CursorIcon::Pointer)
+            };
+            let _: &mut PaintStyle = item_style.get_mut_paint().set_shadow(shadow);
             let text_twelfth_style: Style = style! {
                 Text::Size(Length::Number(13.0))
                 Text::Weight(if on {
@@ -725,24 +722,21 @@ impl EuvInputOtp {
                         .map(|char_value: char| char_value.to_string())
                         .unwrap_or_else(|| OTP_EMPTY_SLOT.to_string())
                 };
-                let mut slot_style: Style = Style::default();
-                slot_style
-                    .get_mut_layout()
-                    .set_flex_direction(FlexDirection::Row)
-                    .set_width(Length::Number(slot_size))
-                    .set_height(Length::Number(slot_size))
-                    .set_justify_content(JustifyContent::Center)
-                    .set_align_items(AlignItems::Center)
-                    .set_overflow(Overflow::Hidden);
-                slot_style
-                    .get_mut_paint()
-                    .set_background(Some(theme_palette.get_card()))
-                    .set_border(Border::new(
+                let slot_style: Style = style! {
+                    Flex::Direction(FlexDirection::Row)
+                    Width::Size(Length::Number(slot_size))
+                    Height::Size(Length::Number(slot_size))
+                    Flex::JustifyContent(JustifyContent::Center)
+                    Flex::AlignItems(AlignItems::Center)
+                    Layout::Overflow(Overflow::Hidden)
+                    Paint::Background(theme_palette.get_card())
+                    Paint::Border(Border::new(
                         geometry.get_border_width(),
                         theme_palette.get_border(),
                     ))
-                    .set_radius(CornerRadius::all(geometry.get_radius_md()))
-                    .set_cursor(CursorIcon::Pointer);
+                    Paint::Radius(Length::Number(geometry.get_radius_md()))
+                    Interact::Cursor(CursorIcon::Pointer)
+                };
                 let text_eleventh_style: Style = style! {
                     Text::Family(FontFamily::Monospace)
                     Text::Size(Length::Number(15.0))
@@ -1237,20 +1231,17 @@ impl EuvCalendar {
                 let _: bool = selected_day.set_if_changed(day);
             };
             let mut lbl_id: NodeId = NodeId::default();
-            let mut cell_style: Style = Style::default();
-            cell_style
-                .get_mut_layout()
-                .set_flex_direction(FlexDirection::Row)
-                .set_height(Length::Number(cell_h))
-                .set_justify_content(JustifyContent::Center)
-                .set_align_items(AlignItems::Center)
-                .set_overflow(Overflow::Hidden);
-            cell_style
-                .get_mut_paint()
-                .set_radius(CornerRadius::all(cell_radius))
-                .set_background(Some(bg))
-                .set_border(border)
-                .set_cursor(CursorIcon::Pointer);
+            let cell_style: Style = style! {
+                Flex::Direction(FlexDirection::Row)
+                Height::Size(Length::Number(cell_h))
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::AlignItems(AlignItems::Center)
+                Layout::Overflow(Overflow::Hidden)
+                Paint::Radius(Length::Number(cell_radius))
+                Paint::Background(bg)
+                Paint::Border(border)
+                Interact::Cursor(CursorIcon::Pointer)
+            };
             let text_sixth_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Text::Size(Length::Number(12.0))

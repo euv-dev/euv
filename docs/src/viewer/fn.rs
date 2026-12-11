@@ -1700,12 +1700,11 @@ fn mount_docs_footer_with_recorder(
                 let ctx: Context = current_context();
                 Some(ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
-                        let mut computed_style: Style = Style::default();
-                        computed_style
-                            .get_mut_layout()
-                            .set_width(Length::Number(14.0))
-                            .set_height(Length::Number(14.0))
-                            .set_flex_shrink(0.0);
+                        let computed_style: Style = style! {
+                            Width::Size(Length::Number(14.0))
+                            Height::Size(Length::Number(14.0))
+                            Flex::Shrink(FlexFactor::None)
+                        };
                         tree.create_image(buf, computed_style)
                     },
                     NodeId::default(),

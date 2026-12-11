@@ -2116,7 +2116,8 @@ impl App {
         if is_reentry_event && (needs_reentry || was_frozen) {
             if was_terminated {
                 let mut revived: SystemEventNormalizer = SystemEventNormalizer::default();
-                let _: Vec<SystemEvent> = revived.normalize(SystemEvent::Background);
+                let _: ([Option<SystemEvent>; 4], usize) =
+                    revived.normalize_stack(SystemEvent::Background);
                 self.set_system_event_normalizer(revived);
             }
             if !self.get_running() {
@@ -2141,316 +2142,327 @@ impl App {
                 synthesize_foreground = true;
             }
         }
-        let mut canonical_events: Vec<SystemEvent> =
-            self.get_mut_system_event_normalizer().normalize(event);
-        if synthesize_foreground {
-            let fg_events: Vec<SystemEvent> = self
-                .get_mut_system_event_normalizer()
-                .normalize(SystemEvent::Foreground);
-            canonical_events.extend(fg_events);
-        }
+        let (mut primary_slots, primary_count): ([Option<SystemEvent>; 4], usize) = self
+            .get_mut_system_event_normalizer()
+            .normalize_stack(event);
+        let (mut fg_slots, fg_count): ([Option<SystemEvent>; 4], usize) = if synthesize_foreground {
+            self.get_mut_system_event_normalizer()
+                .normalize_stack(SystemEvent::Foreground)
+        } else {
+            ([None, None, None, None], 0)
+        };
         let next_state: AppState = self.get_system_event_normalizer().state();
         let _: bool = self
             .get_context()
             .get_app_state()
             .set_if_changed(next_state);
-        for ui_event in canonical_events.into_iter() {
-            let is_background: bool = matches!(ui_event, SystemEvent::Background);
-            let should_unfreeze_before_dispatch: bool = matches!(
-                ui_event,
-                SystemEvent::Appear | SystemEvent::Foreground | SystemEvent::Terminate
-            );
-            if should_unfreeze_before_dispatch && self.get_background_frozen() {
-                let schedule_redraw: bool = !matches!(ui_event, SystemEvent::Terminate);
-                self.exit_background_freeze(schedule_redraw);
+        for slot in primary_slots.iter_mut().take(primary_count) {
+            if let Some(ui_event) = slot.take() {
+                self.dispatch_single_canonical_system_event(ui_event);
             }
-            match &ui_event {
-                SystemEvent::FocusChanged(focused) => {
-                    self.get_mut_window_state().set_focused(*focused);
+        }
+        for slot in fg_slots.iter_mut().take(fg_count) {
+            if let Some(ui_event) = slot.take() {
+                self.dispatch_single_canonical_system_event(ui_event);
+            }
+        }
+    }
+
+    /// Dispatches a single canonicalized system event through state hooks, visible lifecycles, and global listeners.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    /// - `SystemEvent` - Canonical system event to deliver.
+    fn dispatch_single_canonical_system_event(&mut self, ui_event: SystemEvent) {
+        let is_background: bool = matches!(ui_event, SystemEvent::Background);
+        let should_unfreeze_before_dispatch: bool = matches!(
+            ui_event,
+            SystemEvent::Appear | SystemEvent::Foreground | SystemEvent::Terminate
+        );
+        if should_unfreeze_before_dispatch && self.get_background_frozen() {
+            let schedule_redraw: bool = !matches!(ui_event, SystemEvent::Terminate);
+            self.exit_background_freeze(schedule_redraw);
+        }
+        match &ui_event {
+            SystemEvent::FocusChanged(focused) => {
+                self.get_mut_window_state().set_focused(*focused);
+                let _: bool = self
+                    .get_context()
+                    .get_window_focused()
+                    .set_if_changed(*focused);
+                if !*focused {
+                    self.cancel_all_active_pointers();
+                }
+            }
+            SystemEvent::Resize {
+                width,
+                height,
+                scale_factor,
+            } => {
+                let safe_scale: f32 = if scale_factor.is_finite() {
+                    scale_factor.clamp(0.25, 16.0)
+                } else {
+                    1.0
+                };
+                let next_pw: u32 = ((*width) * safe_scale).round().max(1.0) as u32;
+                let next_ph: u32 = ((*height) * safe_scale).round().max(1.0) as u32;
+                let prev_ws: WindowState = self.get_window_state();
+                let dpi_changed: bool = (prev_ws.get_scale_factor() - safe_scale).abs() > 0.001;
+                let dims_changed: bool = prev_ws.get_physical_width() != next_pw
+                    || prev_ws.get_physical_height() != next_ph
+                    || prev_ws.get_scale_factor().to_bits() != safe_scale.to_bits()
+                    || (prev_ws.get_logical_width() - *width).abs() > 1e-3
+                    || (prev_ws.get_logical_height() - *height).abs() > 1e-3;
+                if dims_changed {
+                    self.get_mut_window_state().set_logical_width(*width);
+                    self.get_mut_window_state().set_logical_height(*height);
+                    self.get_mut_window_state().set_scale_factor(safe_scale);
+                    self.get_mut_window_state().set_physical_width(next_pw);
+                    self.get_mut_window_state().set_physical_height(next_ph);
+                }
+                let breakpoint_tier: Breakpoint = self.get_window_state().breakpoint();
+                let logical_size: Size = Size::new(*width, *height);
+                let next_orientation: ScreenOrientation =
+                    ScreenOrientation::from_size(*width, *height);
+                batch(|| {
                     let _: bool = self
                         .get_context()
-                        .get_window_focused()
-                        .set_if_changed(*focused);
-                    if !*focused {
-                        self.cancel_all_active_pointers();
-                    }
-                }
-                SystemEvent::Resize {
-                    width,
-                    height,
-                    scale_factor,
-                } => {
-                    let safe_scale: f32 = if scale_factor.is_finite() {
-                        scale_factor.clamp(0.25, 16.0)
-                    } else {
-                        1.0
-                    };
-                    let next_pw: u32 = ((*width) * safe_scale).round().max(1.0) as u32;
-                    let next_ph: u32 = ((*height) * safe_scale).round().max(1.0) as u32;
-                    let prev_ws: WindowState = self.get_window_state();
-                    let dpi_changed: bool = (prev_ws.get_scale_factor() - safe_scale).abs() > 0.001;
-                    let dims_changed: bool = prev_ws.get_physical_width() != next_pw
-                        || prev_ws.get_physical_height() != next_ph
-                        || prev_ws.get_scale_factor().to_bits() != safe_scale.to_bits()
-                        || (prev_ws.get_logical_width() - *width).abs() > 1e-3
-                        || (prev_ws.get_logical_height() - *height).abs() > 1e-3;
-                    if dims_changed {
-                        self.get_mut_window_state().set_logical_width(*width);
-                        self.get_mut_window_state().set_logical_height(*height);
-                        self.get_mut_window_state().set_scale_factor(safe_scale);
-                        self.get_mut_window_state().set_physical_width(next_pw);
-                        self.get_mut_window_state().set_physical_height(next_ph);
-                    }
-                    let breakpoint_tier: Breakpoint = self.get_window_state().breakpoint();
-                    let logical_size: Size = Size::new(*width, *height);
-                    let next_orientation: ScreenOrientation =
-                        ScreenOrientation::from_size(*width, *height);
-                    batch(|| {
-                        let _: bool = self
-                            .get_context()
-                            .get_breakpoint()
-                            .set_if_changed(breakpoint_tier);
-                        let _: bool = self
-                            .get_context()
-                            .get_viewport_size()
-                            .set_if_changed(logical_size);
-                        let _: bool = self
-                            .get_context()
-                            .get_orientation()
-                            .set_if_changed(next_orientation);
-                    });
-                    let differs_from_rendered: bool = self.get_last_rendered_scale() > 0.0
-                        && (self.get_last_rendered_scale().to_bits() != safe_scale.to_bits()
-                            || (self.get_last_rendered_viewport().get_width() - *width).abs()
-                                > 1e-3
-                            || (self.get_last_rendered_viewport().get_height() - *height).abs()
-                                > 1e-3
-                            || self.get_renderer().get_surface_width() != next_pw
-                            || self.get_renderer().get_surface_height() != next_ph);
-                    if dims_changed || differs_from_rendered {
-                        self.flush_reactive_and_scene_updates();
-                        let scene: SceneHandle = self.get_scene().clone();
-                        scene.with_write(
-                            |tree: &mut SceneTree| {
-                                let root: NodeId = tree.get_root();
-                                let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                tree.mark_dirty(root, layout_bits | DIRTY_PAINT);
-                            },
-                            (),
-                        );
-                        self.set_pending_full_damage(if dpi_changed {
-                            FullRedrawReason::DpiChange
-                        } else {
-                            FullRedrawReason::Resize
-                        });
-                        if dims_changed {
-                            self.clear_hover_chain();
-                        }
-                        notify_frame_needed();
-                    }
-                }
-                SystemEvent::SafeAreaChanged(raw_insets) => {
-                    let insets: SafeAreaInsets = Self::sanitize_safe_area(*raw_insets);
-                    let previous_insets: SafeAreaInsets = self.get_window_state().get_safe_area();
-                    let signal_changed: bool =
-                        self.get_context().get_safe_area().set_if_changed(insets);
-                    if insets != previous_insets || signal_changed {
-                        self.get_mut_window_state().set_safe_area(insets);
-                        let scene: SceneHandle = self.get_scene().clone();
-                        scene.with_write(
-                            |tree: &mut SceneTree| {
-                                let root: NodeId = tree.get_root();
-                                let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                tree.mark_dirty(root, layout_bits | DIRTY_PAINT);
-                            },
-                            (),
-                        );
-                        self.set_pending_full_damage(FullRedrawReason::Forced);
-                        notify_frame_needed();
-                    }
-                }
-                SystemEvent::OrientationChanged(orient) => {
-                    let _: bool = self.get_context().get_orientation().set_if_changed(*orient);
-                }
-                SystemEvent::ThemeChanged(mode) => {
-                    let previous_theme: ThemeMode = self.get_window_state().get_system_theme();
-                    let next_dark: bool = *mode == ThemeMode::Dark;
-                    let theme_signal_changed: bool =
-                        self.get_context().get_theme_mode().set_if_changed(*mode);
-                    let dark_signal_changed: bool = self
-                        .get_context()
-                        .get_system_prefers_dark()
-                        .set_if_changed(next_dark);
-                    let signal_changed: bool = theme_signal_changed || dark_signal_changed;
-                    if *mode != previous_theme || signal_changed {
-                        self.get_mut_window_state().set_system_theme(*mode);
-                        let dpr: f32 = self.get_window_state().get_scale_factor();
-                        let cur_ctx: PrewarmContextKey =
-                            self.get_route_prewarmer().get_active_context();
-                        let mut next_ctx: PrewarmContextKey = PrewarmContextKey::from_context(
-                            cur_ctx.get_resource_version(),
-                            *mode,
-                            dpr,
-                        );
-                        next_ctx.set_locale_hash(cur_ctx.get_locale_hash());
-                        let _: usize = self.get_mut_route_prewarmer().invalidate_context(next_ctx);
-                        self.set_pending_full_damage(FullRedrawReason::Forced);
-                        notify_frame_needed();
-                    }
-                }
-                SystemEvent::LocaleChanged(locale) => {
+                        .get_breakpoint()
+                        .set_if_changed(breakpoint_tier);
                     let _: bool = self
                         .get_context()
-                        .get_locale()
-                        .set_if_changed(locale.clone());
-                    let next_ctx: PrewarmContextKey = self
-                        .get_route_prewarmer()
-                        .get_active_context()
-                        .with_locale(locale.as_str());
-                    let _: usize = self.get_mut_route_prewarmer().invalidate_context(next_ctx);
-                }
-                SystemEvent::KeyboardVisibilityChanged { visible, height } => {
-                    let safe_height: f32 = if *visible && height.is_finite() && *height > 0.0 {
-                        *height
-                    } else {
-                        0.0
-                    };
-                    let effective_visible: bool = *visible && safe_height > 0.0;
+                        .get_viewport_size()
+                        .set_if_changed(logical_size);
                     let _: bool = self
                         .get_context()
-                        .get_keyboard_visible()
-                        .set_if_changed(effective_visible);
-                    let _: bool = self
-                        .get_context()
-                        .get_keyboard_height()
-                        .set_if_changed(safe_height);
-                    if !effective_visible {
-                        self.set_last_ime_active(false);
-                    }
-                    let vp_h: f32 = self.get_window_state().get_logical_height();
-                    let safe_top: f32 = self.get_window_state().get_safe_area().get_top();
+                        .get_orientation()
+                        .set_if_changed(next_orientation);
+                });
+                let differs_from_rendered: bool = self.get_last_rendered_scale() > 0.0
+                    && (self.get_last_rendered_scale().to_bits() != safe_scale.to_bits()
+                        || (self.get_last_rendered_viewport().get_width() - *width).abs() > 1e-3
+                        || (self.get_last_rendered_viewport().get_height() - *height).abs() > 1e-3
+                        || self.get_renderer().get_surface_width() != next_pw
+                        || self.get_renderer().get_surface_height() != next_ph);
+                if dims_changed || differs_from_rendered {
+                    self.flush_reactive_and_scene_updates();
                     let scene: SceneHandle = self.get_scene().clone();
-                    let adjusted: bool = scene.with_write(
+                    scene.with_write(
                         |tree: &mut SceneTree| {
-                            tree.set_keyboard_inset(effective_visible, safe_height, vp_h, safe_top)
+                            let root: NodeId = tree.get_root();
+                            let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(root, layout_bits | DIRTY_PAINT);
                         },
-                        false,
+                        (),
                     );
-                    if adjusted {
-                        self.set_pending_damage(DamageRegion::full());
-                        self.set_pending_full_redraw_reason(FullRedrawReason::Forced);
-                        notify_frame_needed();
+                    self.set_pending_full_damage(if dpi_changed {
+                        FullRedrawReason::DpiChange
+                    } else {
+                        FullRedrawReason::Resize
+                    });
+                    if dims_changed {
+                        self.clear_hover_chain();
                     }
+                    notify_frame_needed();
                 }
-                SystemEvent::LowPowerModeChanged(enabled) => {
-                    let _: bool = self
-                        .get_context()
-                        .get_low_power_mode()
-                        .set_if_changed(*enabled);
+            }
+            SystemEvent::SafeAreaChanged(raw_insets) => {
+                let insets: SafeAreaInsets = Self::sanitize_safe_area(*raw_insets);
+                let previous_insets: SafeAreaInsets = self.get_window_state().get_safe_area();
+                let signal_changed: bool =
+                    self.get_context().get_safe_area().set_if_changed(insets);
+                if insets != previous_insets || signal_changed {
+                    self.get_mut_window_state().set_safe_area(insets);
+                    let scene: SceneHandle = self.get_scene().clone();
+                    scene.with_write(
+                        |tree: &mut SceneTree| {
+                            let root: NodeId = tree.get_root();
+                            let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(root, layout_bits | DIRTY_PAINT);
+                        },
+                        (),
+                    );
+                    self.set_pending_full_damage(FullRedrawReason::Forced);
+                    notify_frame_needed();
                 }
-                SystemEvent::NetworkStatusChanged(status) => {
-                    let _: bool = self
-                        .get_context()
-                        .get_network_status()
-                        .set_if_changed(*status);
+            }
+            SystemEvent::OrientationChanged(orient) => {
+                let _: bool = self.get_context().get_orientation().set_if_changed(*orient);
+            }
+            SystemEvent::ThemeChanged(mode) => {
+                let previous_theme: ThemeMode = self.get_window_state().get_system_theme();
+                let next_dark: bool = *mode == ThemeMode::Dark;
+                let theme_signal_changed: bool =
+                    self.get_context().get_theme_mode().set_if_changed(*mode);
+                let dark_signal_changed: bool = self
+                    .get_context()
+                    .get_system_prefers_dark()
+                    .set_if_changed(next_dark);
+                let signal_changed: bool = theme_signal_changed || dark_signal_changed;
+                if *mode != previous_theme || signal_changed {
+                    self.get_mut_window_state().set_system_theme(*mode);
+                    let dpr: f32 = self.get_window_state().get_scale_factor();
+                    let cur_ctx: PrewarmContextKey =
+                        self.get_route_prewarmer().get_active_context();
+                    let mut next_ctx: PrewarmContextKey =
+                        PrewarmContextKey::from_context(cur_ctx.get_resource_version(), *mode, dpr);
+                    next_ctx.set_locale_hash(cur_ctx.get_locale_hash());
+                    let _: usize = self.get_mut_route_prewarmer().invalidate_context(next_ctx);
+                    self.set_pending_full_damage(FullRedrawReason::Forced);
+                    notify_frame_needed();
                 }
-                SystemEvent::BackPressed => {
-                    let _: bool = {
-                        if let Some(mut updated_value) =
-                            (self.get_context().get_system_back()).try_get_untracked()
-                        {
-                            {
-                                let item_val: &mut u64 = &mut updated_value;
-                                *item_val = item_val.wrapping_add(1);
-                            }
-                            (self.get_context().get_system_back()).set(updated_value)
-                        } else {
-                            false
-                        }
-                    };
-                    if self.get_context().get_exit_requested().get_untracked() && self.get_running()
+            }
+            SystemEvent::LocaleChanged(locale) => {
+                let _: bool = self
+                    .get_context()
+                    .get_locale()
+                    .set_if_changed(locale.clone());
+                let next_ctx: PrewarmContextKey = self
+                    .get_route_prewarmer()
+                    .get_active_context()
+                    .with_locale(locale.as_str());
+                let _: usize = self.get_mut_route_prewarmer().invalidate_context(next_ctx);
+            }
+            SystemEvent::KeyboardVisibilityChanged { visible, height } => {
+                let safe_height: f32 = if *visible && height.is_finite() && *height > 0.0 {
+                    *height
+                } else {
+                    0.0
+                };
+                let effective_visible: bool = *visible && safe_height > 0.0;
+                let _: bool = self
+                    .get_context()
+                    .get_keyboard_visible()
+                    .set_if_changed(effective_visible);
+                let _: bool = self
+                    .get_context()
+                    .get_keyboard_height()
+                    .set_if_changed(safe_height);
+                if !effective_visible {
+                    self.set_last_ime_active(false);
+                }
+                let vp_h: f32 = self.get_window_state().get_logical_height();
+                let safe_top: f32 = self.get_window_state().get_safe_area().get_top();
+                let scene: SceneHandle = self.get_scene().clone();
+                let adjusted: bool = scene.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.set_keyboard_inset(effective_visible, safe_height, vp_h, safe_top)
+                    },
+                    false,
+                );
+                if adjusted {
+                    self.set_pending_damage(DamageRegion::full());
+                    self.set_pending_full_redraw_reason(FullRedrawReason::Forced);
+                    notify_frame_needed();
+                }
+            }
+            SystemEvent::LowPowerModeChanged(enabled) => {
+                let _: bool = self
+                    .get_context()
+                    .get_low_power_mode()
+                    .set_if_changed(*enabled);
+            }
+            SystemEvent::NetworkStatusChanged(status) => {
+                let _: bool = self
+                    .get_context()
+                    .get_network_status()
+                    .set_if_changed(*status);
+            }
+            SystemEvent::BackPressed => {
+                let _: bool = {
+                    if let Some(mut updated_value) =
+                        (self.get_context().get_system_back()).try_get_untracked()
                     {
-                        let wid: WindowId = self.get_window_state().get_id();
-                        self.queue_window_command(WindowCommand::Close(wid));
-                        self.set_running(false);
+                        {
+                            let item_val: &mut u64 = &mut updated_value;
+                            *item_val = item_val.wrapping_add(1);
+                        }
+                        (self.get_context().get_system_back()).set(updated_value)
+                    } else {
+                        false
                     }
-                }
-                SystemEvent::DeepLink(uri) => {
-                    let already_same: bool = self
-                        .get_deep_link()
-                        .get_untracked()
-                        .as_ref()
-                        .map(|existing: &DeepLinkEvent| {
-                            existing.get_raw_url().as_str() == uri.as_str()
-                        })
-                        .unwrap_or(false);
-                    if !already_same && let Ok(parsed) = DeepLinkEvent::parse(uri.as_str()) {
-                        let _: bool = self.get_deep_link().set(Some(parsed));
-                    }
-                }
-                SystemEvent::Inactive | SystemEvent::Disappear => {
-                    self.cancel_all_active_pointers();
-                }
-                SystemEvent::Background => {
-                    self.cancel_all_active_pointers();
-                    let _: usize = self
-                        .get_mut_page_lifecycle()
-                        .apply_boundary_event(LifecycleBoundaryEvent::OsBackground);
-                }
-                SystemEvent::Terminate => {
-                    self.cancel_all_active_pointers();
+                };
+                if self.get_context().get_exit_requested().get_untracked() && self.get_running() {
+                    let wid: WindowId = self.get_window_state().get_id();
+                    self.queue_window_command(WindowCommand::Close(wid));
                     self.set_running(false);
                 }
-                SystemEvent::Appear => {
-                    self.set_pending_full_damage(FullRedrawReason::Forced);
-                    notify_frame_needed();
+            }
+            SystemEvent::DeepLink(uri) => {
+                let already_same: bool = self
+                    .get_deep_link()
+                    .get_untracked()
+                    .as_ref()
+                    .map(|existing: &DeepLinkEvent| existing.get_raw_url().as_str() == uri.as_str())
+                    .unwrap_or(false);
+                if !already_same && let Ok(parsed) = DeepLinkEvent::parse(uri.as_str()) {
+                    let _: bool = self.get_deep_link().set(Some(parsed));
                 }
-                SystemEvent::Foreground => {
-                    let _: usize = self
-                        .get_mut_page_lifecycle()
-                        .apply_boundary_event(LifecycleBoundaryEvent::OsForeground);
-                    self.set_pending_full_damage(FullRedrawReason::Forced);
-                    notify_frame_needed();
-                }
-                SystemEvent::MemoryWarning(pressure) => {
-                    let now_ms: u64 = self.get_monotonic_clock_ns() / 1_000_000;
-                    let action: FallbackAction = self
-                        .get_mut_renderer()
-                        .apply_fallback_trigger(FallbackTrigger::MemoryPressure(*pressure), now_ms);
-                    match action {
-                        FallbackAction::TrimPrefetchAndColdCache { .. } => {
-                            let _: usize = self.get_mut_route_prewarmer().cancel_all();
-                            self.get_mut_route_prewarmer().set_enabled(false);
-                            let _: PageEvictionReport =
-                                self.get_mut_page_lifecycle().enforce_budget();
-                        }
-                        FallbackAction::None => {
-                            if *pressure == MemoryPressure::Normal {
-                                self.get_mut_route_prewarmer().set_enabled(true);
-                            }
-                        }
-                        FallbackAction::AdjustPresentCadence { .. }
-                        | FallbackAction::RouteLayerToCpuReference
-                        | FallbackAction::SwitchToCpuReference { .. } => {}
+            }
+            SystemEvent::Inactive | SystemEvent::Disappear => {
+                self.cancel_all_active_pointers();
+            }
+            SystemEvent::Background => {
+                self.cancel_all_active_pointers();
+                let _: usize = self
+                    .get_mut_page_lifecycle()
+                    .apply_boundary_event(LifecycleBoundaryEvent::OsBackground);
+            }
+            SystemEvent::Terminate => {
+                self.cancel_all_active_pointers();
+                self.set_running(false);
+            }
+            SystemEvent::Appear => {
+                self.set_pending_full_damage(FullRedrawReason::Forced);
+                notify_frame_needed();
+            }
+            SystemEvent::Foreground => {
+                let _: usize = self
+                    .get_mut_page_lifecycle()
+                    .apply_boundary_event(LifecycleBoundaryEvent::OsForeground);
+                self.set_pending_full_damage(FullRedrawReason::Forced);
+                notify_frame_needed();
+            }
+            SystemEvent::MemoryWarning(pressure) => {
+                let now_ms: u64 = self.get_monotonic_clock_ns() / 1_000_000;
+                let action: FallbackAction = self
+                    .get_mut_renderer()
+                    .apply_fallback_trigger(FallbackTrigger::MemoryPressure(*pressure), now_ms);
+                match action {
+                    FallbackAction::TrimPrefetchAndColdCache { .. } => {
+                        let _: usize = self.get_mut_route_prewarmer().cancel_all();
+                        self.get_mut_route_prewarmer().set_enabled(false);
+                        let _: PageEvictionReport = self.get_mut_page_lifecycle().enforce_budget();
                     }
-                }
-                SystemEvent::ClipboardChanged => {}
-                SystemEvent::DeviceMotion(sample) => {
-                    record_latest_device_motion(*sample);
-                    let _: bool = self
-                        .get_context()
-                        .get_device_motion()
-                        .set_if_changed(*sample);
+                    FallbackAction::None => {
+                        if *pressure == MemoryPressure::Normal {
+                            self.get_mut_route_prewarmer().set_enabled(true);
+                        }
+                    }
+                    FallbackAction::AdjustPresentCadence { .. }
+                    | FallbackAction::RouteLayerToCpuReference
+                    | FallbackAction::SwitchToCpuReference { .. } => {}
                 }
             }
-            let observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = self
-                .get_scene()
-                .with_read(SceneTree::collect_visible_lifecycles, Vec::new());
+            SystemEvent::ClipboardChanged => {}
+            SystemEvent::DeviceMotion(sample) => {
+                record_latest_device_motion(*sample);
+                let _: bool = self
+                    .get_context()
+                    .get_device_motion()
+                    .set_if_changed(*sample);
+            }
+        }
+        let observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = self
+            .get_scene()
+            .with_read(SceneTree::collect_visible_lifecycles, Vec::new());
+        if !observers.is_empty() {
             dispatch_lifecycle_system_event(&observers, &ui_event);
-            dispatch_system_event_listeners(&ui_event);
-            if is_background {
-                self.enter_background_freeze();
-            }
+        }
+        dispatch_system_event_listeners(&ui_event);
+        if is_background {
+            self.enter_background_freeze();
         }
     }
 

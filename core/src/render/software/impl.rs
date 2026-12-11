@@ -3505,10 +3505,6 @@ impl SoftwareRenderer {
                     } else {
                         None
                     };
-                    let width_key: u32 = match wrap_w {
-                        Some(max_w) => ((max_w * 10.0).round() as u32).min(u32::MAX - 1),
-                        None => u32::MAX,
-                    };
                     let (glyph_run_start, glyph_run_len): (u32, u32) =
                         with_native_text_metrics(use_native_metrics, scale, || {
                             if text.len() <= POSITIONED_RUN_MAX_TEXT_LEN {
@@ -3539,24 +3535,16 @@ impl SoftwareRenderer {
                                             line_scratch,
                                         )
                                     } else {
-                                        let layout_idx: u32 = text_layout_cache.get_or_insert_with(
-                                            key_hash,
-                                            width_key,
-                                            || measurer.measure(text, *style, wrap_w),
-                                        );
-                                        if let Some(layout) = text_layout_cache.get(layout_idx) {
-                                            Self::resolve_text_run_glyphs(
-                                                layout,
-                                                *rect,
-                                                *style,
-                                                (active_clip, phys_w, phys_h, scale),
-                                                (glyph_atlas, font_provider),
-                                                positioned_glyphs,
-                                                line_scratch,
-                                            )
-                                        } else {
-                                            (0, 0)
-                                        }
+                                        Self::resolve_wrapped_text_run_glyphs(
+                                            measurer,
+                                            (text, wrap_w),
+                                            *rect,
+                                            *style,
+                                            (active_clip, phys_w, phys_h, scale),
+                                            (glyph_atlas, font_provider),
+                                            positioned_glyphs,
+                                            line_scratch,
+                                        )
                                     }
                                 } else if let Some((line_str, line_h)) =
                                     measurer.try_single_line(text, *style, wrap_w)
@@ -3780,71 +3768,56 @@ impl SoftwareRenderer {
                                         }
                                     }
                                 } else {
-                                    let layout_idx: u32 = text_layout_cache.get_or_insert_with(
-                                        key_hash,
-                                        width_key,
-                                        || measurer.measure(text, *style, wrap_w),
-                                    );
-                                    if let Some(layout) = text_layout_cache.get(layout_idx) {
-                                        let (cached_run, cached_glyphs): (
-                                            CachedPositionedGlyphRun,
-                                            &[PositionedGlyph],
-                                        ) = positioned_glyph_run_cache.insert_with(
-                                            (key_hash, width_bits, phys_scale_milli),
-                                            text.len(),
-                                            |out_slab: &mut Vec<PositionedGlyph>| {
-                                                Self::append_cached_positioned_glyph_run(
-                                                    layout,
-                                                    *rect,
-                                                    *style,
-                                                    scale,
-                                                    (glyph_atlas, font_provider),
-                                                    line_scratch,
-                                                    out_slab,
-                                                )
-                                            },
-                                        );
-                                        if !cached_run.has_fractional_x || base_x_phys >= 0.0 {
-                                            Self::emit_cached_glyph_run(
-                                                cached_glyphs,
-                                                (base_x_phys as i32, base_y_phys as i32),
-                                                (active_clip, phys_w, phys_h),
-                                                positioned_glyphs,
-                                            )
-                                        } else {
-                                            Self::resolve_text_run_glyphs(
-                                                layout,
+                                    let (cached_run, cached_glyphs): (
+                                        CachedPositionedGlyphRun,
+                                        &[PositionedGlyph],
+                                    ) = positioned_glyph_run_cache.insert_with(
+                                        (key_hash, width_bits, phys_scale_milli),
+                                        text.len(),
+                                        |out_slab: &mut Vec<PositionedGlyph>| {
+                                            Self::append_wrapped_positioned_glyph_run(
+                                                measurer,
+                                                (text, wrap_w),
                                                 *rect,
                                                 *style,
-                                                (active_clip, phys_w, phys_h, scale),
+                                                scale,
                                                 (glyph_atlas, font_provider),
-                                                positioned_glyphs,
                                                 line_scratch,
+                                                out_slab,
                                             )
-                                        }
+                                        },
+                                    );
+                                    if !cached_run.has_fractional_x || base_x_phys >= 0.0 {
+                                        Self::emit_cached_glyph_run(
+                                            cached_glyphs,
+                                            (base_x_phys as i32, base_y_phys as i32),
+                                            (active_clip, phys_w, phys_h),
+                                            positioned_glyphs,
+                                        )
                                     } else {
-                                        (0, 0)
+                                        Self::resolve_wrapped_text_run_glyphs(
+                                            measurer,
+                                            (text, wrap_w),
+                                            *rect,
+                                            *style,
+                                            (active_clip, phys_w, phys_h, scale),
+                                            (glyph_atlas, font_provider),
+                                            positioned_glyphs,
+                                            line_scratch,
+                                        )
                                     }
                                 }
                             } else {
-                                let layout_idx: u32 = text_layout_cache.get_or_insert_with(
-                                    key_hash,
-                                    width_key,
-                                    || measurer.measure(text, *style, wrap_w),
-                                );
-                                if let Some(layout) = text_layout_cache.get(layout_idx) {
-                                    Self::resolve_text_run_glyphs(
-                                        layout,
-                                        *rect,
-                                        *style,
-                                        (active_clip, phys_w, phys_h, scale),
-                                        (glyph_atlas, font_provider),
-                                        positioned_glyphs,
-                                        line_scratch,
-                                    )
-                                } else {
-                                    (0, 0)
-                                }
+                                Self::resolve_wrapped_text_run_glyphs(
+                                    measurer,
+                                    (text, wrap_w),
+                                    *rect,
+                                    *style,
+                                    (active_clip, phys_w, phys_h, scale),
+                                    (glyph_atlas, font_provider),
+                                    positioned_glyphs,
+                                    line_scratch,
+                                )
                             }
                         });
                     if glyph_run_len == 0 {
@@ -4738,8 +4711,9 @@ impl SoftwareRenderer {
     /// # Returns
     ///
     /// - `(bool, u32)` - Tuple `(has_fractional_x, max_glyph_slot)`.
-    fn append_cached_positioned_glyph_run(
-        layout: &TextLayoutResult,
+    fn append_wrapped_positioned_glyph_run(
+        measurer: &DeterministicTextMeasurer,
+        text_and_wrap: (&str, Option<f32>),
         rect: Rect,
         style: TextStyle,
         scale: f32,
@@ -4747,6 +4721,7 @@ impl SoftwareRenderer {
         line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
         out_glyphs: &mut Vec<PositionedGlyph>,
     ) -> (bool, u32) {
+        let (text, wrap_w): (&str, Option<f32>) = text_and_wrap;
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
         let phys_font_size: f32 = style.get_font_size() * scale;
         let size_tenths: u16 = (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
@@ -4756,7 +4731,7 @@ impl SoftwareRenderer {
         let key_meta: (u16, bool, bool, bool) = (size_tenths, bold, monospace, italic);
         let ascii_table_idx: usize =
             glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
-        let line_h_phys: f32 = layout.get_line_height_px() * scale;
+        let line_h_phys: f32 = (style.get_font_size() * style.get_line_height()).max(1.0) * scale;
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
         let space_step: f32 = measure_effective_glyph_advance_phys(' ', style, scale);
@@ -4764,10 +4739,11 @@ impl SoftwareRenderer {
         let align: TextAlign = style.get_align();
         let mut has_fractional_x: bool = false;
         let mut max_glyph_slot: u32 = 0;
-        for (line_idx, line) in layout.get_lines().iter().enumerate() {
+        let mut line_idx: usize = 0;
+        let _: f32 = measurer.for_each_wrapped_line(text, style, wrap_w, |line_str: &str| {
             let line_off_y: f32 = ((line_idx as f32) * line_h_phys).round();
             Self::append_relative_line_glyphs(
-                (line.get_text().as_str(), line_off_y),
+                (line_str, line_off_y),
                 (line_h_phys, box_w_phys, letter_sp, space_step, tab_step),
                 (align, ascii_table_idx, key_meta),
                 (glyph_atlas, font_provider),
@@ -4775,7 +4751,8 @@ impl SoftwareRenderer {
                 out_glyphs,
                 (&mut has_fractional_x, &mut max_glyph_slot),
             );
-        }
+            line_idx += 1;
+        });
         (has_fractional_x, max_glyph_slot)
     }
 
@@ -4967,8 +4944,9 @@ impl SoftwareRenderer {
     /// # Returns
     ///
     /// - `(u32, u32)` - `(start_index, count)` range inside `out_glyphs`.
-    fn resolve_text_run_glyphs(
-        layout: &TextLayoutResult,
+    fn resolve_wrapped_text_run_glyphs(
+        measurer: &DeterministicTextMeasurer,
+        text_and_wrap: (&str, Option<f32>),
         rect: Rect,
         style: TextStyle,
         clip_dims: (Rect, u32, u32, f32),
@@ -4976,6 +4954,7 @@ impl SoftwareRenderer {
         out_glyphs: &mut Vec<PositionedGlyph>,
         line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
     ) -> (u32, u32) {
+        let (text, wrap_w): (&str, Option<f32>) = text_and_wrap;
         let (clip, phys_w, phys_h, scale): (Rect, u32, u32, f32) = clip_dims;
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
         let clip_x0: i32 = clip.get_x().ceil().max(0.0) as i32;
@@ -4993,7 +4972,7 @@ impl SoftwareRenderer {
         let key_meta: (u16, bool, bool, bool) = (size_tenths, bold, monospace, italic);
         let ascii_table_idx: usize =
             glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
-        let line_h_phys: f32 = layout.get_line_height_px() * scale;
+        let line_h_phys: f32 = (style.get_font_size() * style.get_line_height()).max(1.0) * scale;
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
         let space_step: f32 = measure_effective_glyph_advance_phys(' ', style, scale);
@@ -5005,13 +4984,14 @@ impl SoftwareRenderer {
         let clip_y1_f: f32 = clip_y1 as f32;
         let align: TextAlign = style.get_align();
         let run_start: u32 = out_glyphs.len() as u32;
-        for (line_idx, line) in layout.get_lines().iter().enumerate() {
+        let mut line_idx: usize = 0;
+        let _: f32 = measurer.for_each_wrapped_line(text, style, wrap_w, |line_str: &str| {
             let line_off_y: f32 = ((line_idx as f32) * line_h_phys).round();
+            line_idx += 1;
             let pen_y: f32 = base_y_phys + line_off_y;
             if (pen_y + line_h_phys) < clip_y0_f || pen_y > clip_y1_f {
-                continue;
+                return;
             }
-            let line_str: &str = line.get_text().as_str();
             line_scratch.clear();
             let mut line_w_phys: f32 = 0.0;
             if line_str.is_ascii() {
@@ -5077,7 +5057,7 @@ impl SoftwareRenderer {
                 }
                 pen_x += adv_phys;
             }
-        }
+        });
         let run_len: u32 = (out_glyphs.len() as u32).saturating_sub(run_start);
         (run_start, run_len)
     }

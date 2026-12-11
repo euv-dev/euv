@@ -183,13 +183,22 @@ pub(crate) fn mount_game_fullscreen_portal(
             }
         }
     };
+    let fs_audio: GameAudioSession = state.get_game_audio().clone();
+    let fs_muted_sig: Signal<bool> = state.get_game_audio_muted();
     ctx.on_key(portal, move |ui_event: &Event| {
-        if matches!(
-            ui_event.get_kind(),
-            EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-        ) && open.get_untracked()
-        {
-            let _: bool = open.set_if_changed(false);
+        fs_audio.unlock_from_user_gesture();
+        match ui_event.get_kind() {
+            EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _) if open.get_untracked() => {
+                let _: bool = open.set_if_changed(false);
+            }
+            EventKind::KeyDown(KeyCode::Character('m') | KeyCode::Character('M'), _)
+                if open.get_untracked() =>
+            {
+                let next_muted: bool = !fs_muted_sig.get_untracked();
+                let _: bool = fs_muted_sig.set_if_changed(next_muted);
+                fs_audio.set_muted(next_muted);
+            }
+            _ => {}
         }
     });
     let handle: SceneHandle = ctx.get_scene().clone();
