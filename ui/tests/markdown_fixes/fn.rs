@@ -1851,7 +1851,7 @@ fn markdown_inline_code_paragraph_has_no_double_gap_and_consistent_badge_padding
 }
 
 #[test]
-fn input_and_textarea_have_no_focus_ring_or_dynamic_border_on_focus_click_hover() {
+fn input_and_textarea_keep_semantic_focus_ring_and_stable_border_on_focus_click_hover() {
     reset_reactive_runtime();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let val_input: Signal<String> = Signal::new(String::new());
@@ -1886,19 +1886,27 @@ fn input_and_textarea_have_no_focus_ring_or_dynamic_border_on_focus_click_hover(
     });
     let _: FrameStats = app.step_frame().unwrap();
     for target_id in [input_ref.get(), area_ref.get()] {
-        let (w0, bw0, ring0): (f32, f32, bool) = app.get_scene().with_read(
+        let (w0, bw0, ring0): (f32, f32, Option<Border>) = app.get_scene().with_read(
             |tree: &SceneTree| {
                 let scene_node: &SceneNode = tree.get_node(target_id).unwrap();
                 let paint_style: PaintStyle = scene_node.style_ref().get_paint();
                 (
                     scene_node.get_layout_box().get_bounds().get_width(),
                     paint_style.get_border().get_width(),
-                    paint_style.focus_ring_border().is_some(),
+                    paint_style.focus_ring_border(),
                 )
             },
-            (0.0, 0.0, true),
+            (0.0, 0.0, None),
         );
-        assert!(!ring0, "input/textarea must not set an outer focus ring");
+        let expected_ring: Border = Border::new(
+            tokens.get_geometry().get_ring_width(),
+            tokens.get_palette().get_ring(),
+        );
+        assert_eq!(
+            ring0,
+            Some(expected_ring),
+            "input/textarea must keep the semantic focus ring"
+        );
         let center: Point = app.get_scene().with_read(
             |tree: &SceneTree| {
                 let rect_bounds: Rect = tree.node_screen_bounds(target_id).unwrap();
@@ -1922,17 +1930,17 @@ fn input_and_textarea_have_no_focus_ring_or_dynamic_border_on_focus_click_hover(
             PointerEvent::mouse(center.get_x(), center.get_y()),
         ));
         let _: FrameStats = app.step_frame().unwrap();
-        let (w1, bw1, ring1): (f32, f32, bool) = app.get_scene().with_read(
+        let (w1, bw1, ring1): (f32, f32, Option<Border>) = app.get_scene().with_read(
             |tree: &SceneTree| {
                 let target_node: &SceneNode = tree.get_node(target_id).unwrap();
                 let node_paint_style: PaintStyle = target_node.style_ref().get_paint();
                 (
                     target_node.get_layout_box().get_bounds().get_width(),
                     node_paint_style.get_border().get_width(),
-                    node_paint_style.focus_ring_border().is_some(),
+                    node_paint_style.focus_ring_border(),
                 )
             },
-            (0.0, 0.0, true),
+            (0.0, 0.0, None),
         );
         assert!(
             (w1 - w0).abs() < 0.01,
@@ -1942,7 +1950,7 @@ fn input_and_textarea_have_no_focus_ring_or_dynamic_border_on_focus_click_hover(
             (bw1 - bw0).abs() < 0.01,
             "focus/click must not change input border width"
         );
-        assert!(!ring1, "focus/click must not add focus ring");
+        assert_eq!(ring1, ring0, "focus/click must preserve the semantic ring");
     }
 }
 

@@ -35,7 +35,13 @@ impl Default for PriorityStreamQueue {
             next_generation: AtomicU64::new(1),
             shutdown: AtomicBool::new(false),
             #[cfg(not(target_arch = "wasm32"))]
+            native_waiters: RwLock::new(Vec::new()),
+            #[cfg(not(target_arch = "wasm32"))]
             wake_generation: AtomicU64::new(0),
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            wait_write_lock_checks: AtomicUsize::new(0),
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            wait_park_calls: AtomicUsize::new(0),
         }
     }
 }
@@ -66,10 +72,109 @@ impl PriorityStreamQueue {
         queued_count.store(total, Ordering::Relaxed);
     }
 
+    /// Registers the calling native worker thread for explicit wake tokens.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Queue whose native waiter registry should include the caller.
+    /// - `usize` - Worker index identifying the registering thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn register_native_waiter(&self, worker_index: usize) {
+        let current_thread: Thread = current();
+        let Self { native_waiters, .. } = self;
+        let registered: bool = {
+            let guard: RwLockReadGuard<'_, Vec<(usize, Thread)>> = loop {
+                if let Some(guard) = safe_rwlock_read(native_waiters) {
+                    break guard;
+                }
+                yield_now();
+            };
+            guard
+                .iter()
+                .any(|(registered_index, registered_thread): &(usize, Thread)| {
+                    *registered_index == worker_index
+                        && registered_thread.id() == current_thread.id()
+                })
+        };
+        if registered {
+            return;
+        }
+        let mut guard: RwLockWriteGuard<'_, Vec<(usize, Thread)>> = loop {
+            if let Some(guard) = safe_rwlock_write(native_waiters) {
+                break guard;
+            }
+            yield_now();
+        };
+        let mut found: bool = false;
+        for (registered_index, registered_thread) in guard.iter_mut() {
+            if *registered_index == worker_index {
+                if registered_thread.id() != current_thread.id() {
+                    *registered_thread = current_thread.clone();
+                }
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            guard.push((worker_index, current_thread));
+        }
+    }
+
+    /// Delivers park tokens to every registered native worker thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Queue whose registered native workers should be unparked.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn notify_native_waiters(&self) {
+        let Self { native_waiters, .. } = self;
+        let guard: RwLockReadGuard<'_, Vec<(usize, Thread)>> = loop {
+            if let Some(guard) = safe_rwlock_read(native_waiters) {
+                break guard;
+            }
+            yield_now();
+        };
+        for (_, waiter) in guard.iter() {
+            waiter.unpark();
+        }
+    }
+
+    /// Advances the native wake epoch and wakes all registered workers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Queue whose workers should observe new work or shutdown state.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn signal_native_waiters(&self) {
+        let Self {
+            wake_generation, ..
+        } = self;
+        let _: u64 = wake_generation.fetch_add(1, Ordering::Release);
+        self.notify_native_waiters();
+    }
+
+    /// Parks the calling native worker for the bounded idle safety interval.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Queue supplying the native park timeout and test counters.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn park_native_worker(&self) {
+        #[cfg(test)]
+        {
+            let Self {
+                wait_park_calls, ..
+            } = self;
+            let _: usize = wait_park_calls.fetch_add(1, Ordering::Relaxed);
+        }
+        park_timeout(Duration::from_micros(STREAM_QUEUE_PARK_TIMEOUT_US));
+    }
+
     /// Enqueues or coalesces an asset streaming job using `StreamWorkItem` parameters, escalating lane priority and tier when a higher-urgency requester arrives.
     ///
     /// # Arguments
     ///
+    /// - `&Self` - Queue receiving the streaming job.
     /// - `StreamWorkItem` - Initial job specification (generation is assigned by the queue).
     /// - `&StreamingTelemetryCounters` - Lock-free telemetry counters updated atomically.
     ///
@@ -132,10 +237,7 @@ impl PriorityStreamQueue {
                 self.sync_lane_atomics(&guard);
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    let Self {
-                        wake_generation, ..
-                    } = self;
-                    wake_generation.fetch_add(1, Ordering::Release);
+                    self.signal_native_waiters();
                 }
             }
             return (
@@ -170,10 +272,7 @@ impl PriorityStreamQueue {
         telemetry.inc_active_jobs();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Self {
-                wake_generation, ..
-            } = self;
-            wake_generation.fetch_add(1, Ordering::Release);
+            self.signal_native_waiters();
         }
         (StreamRequestHandle::new(key_hash, priority, token), true)
     }
@@ -182,6 +281,7 @@ impl PriorityStreamQueue {
     ///
     /// # Arguments
     ///
+    /// - `&Self` - Queue whose active job should be reprioritized.
     /// - `u64` - Deterministic 64-bit asset key hash.
     /// - `StreamPriority` - Updated priority lane.
     ///
@@ -226,10 +326,7 @@ impl PriorityStreamQueue {
         self.sync_lane_atomics(&guard);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Self {
-                wake_generation, ..
-            } = self;
-            wake_generation.fetch_add(1, Ordering::Release);
+            self.signal_native_waiters();
         }
         true
     }
@@ -405,10 +502,11 @@ impl PriorityStreamQueue {
         self.pop_valid_from_guard(&mut guard, worker_index)
     }
 
-    /// Polls native background worker threads until work arrives or shutdown is requested.
+    /// Parks native background worker threads until work arrives or shutdown is requested.
     ///
     /// # Arguments
     ///
+    /// - `&Self` - Queue polled by the native worker.
     /// - `usize` - Worker thread index for work-stealing strategy.
     ///
     /// # Returns
@@ -417,45 +515,58 @@ impl PriorityStreamQueue {
     #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn wait_pop_or_steal(&self, worker_index: usize) -> Option<StreamWorkItem> {
+        self.register_native_waiter(worker_index);
         let Self {
             inner,
+            non_empty_mask,
             shutdown,
             wake_generation,
             ..
         } = self;
         let mut observed_generation: u64 = wake_generation.load(Ordering::Acquire);
         loop {
-            {
+            if non_empty_mask.load(Ordering::Acquire) != 0 {
+                #[cfg(test)]
+                {
+                    let Self {
+                        wait_write_lock_checks,
+                        ..
+                    } = self;
+                    let _: usize = wait_write_lock_checks.fetch_add(1, Ordering::Relaxed);
+                }
                 let Some(mut guard): Option<RwLockWriteGuard<'_, PriorityQueueInner>> =
                     safe_rwlock_write(inner)
                 else {
+                    self.park_native_worker();
                     continue;
                 };
                 if let Some(item) = self.pop_valid_from_guard(&mut guard, worker_index) {
                     return Some(item);
                 }
             }
-            if shutdown.load(Ordering::Acquire) {
+            if shutdown.load(Ordering::Acquire) && non_empty_mask.load(Ordering::Acquire) == 0 {
                 return None;
             }
             let current_generation: u64 = wake_generation.load(Ordering::Acquire);
-            if current_generation == observed_generation {
-                sleep(Duration::from_micros(250));
+            if current_generation != observed_generation {
+                observed_generation = current_generation;
+                continue;
             }
-            observed_generation = current_generation;
+            self.park_native_worker();
         }
     }
 
     /// Signals all parked background worker threads to exit cleanly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Queue whose native workers should wake and observe shutdown.
     pub fn request_shutdown(&self) {
         let Self { shutdown, .. } = self;
         shutdown.store(true, Ordering::Release);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Self {
-                wake_generation, ..
-            } = self;
-            wake_generation.fetch_add(1, Ordering::Release);
+            self.signal_native_waiters();
         }
     }
 

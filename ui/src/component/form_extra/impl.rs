@@ -136,6 +136,7 @@ impl EuvTextarea {
             Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), card_surface.get_border()))
+            Paint::FocusRing(Border::new(geometry.get_ring_width(), theme_palette.get_ring()))
             Paint::Radius(Length::Number(geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
             Text::Color(card_surface.get_fg())
@@ -189,7 +190,11 @@ impl EuvTextarea {
                                     .set_border(Border::new(
                                         live_geo.get_border_width(),
                                         surf.get_border(),
-                                    ));
+                                    ))
+                                    .set_focus_ring(Some(Border::new(
+                                        live_geo.get_ring_width(),
+                                        live_palette.get_ring(),
+                                    )));
                                 changed = true;
                             }
                             if let Some(a11y) = item_count.get_mut_a11y().as_mut() {

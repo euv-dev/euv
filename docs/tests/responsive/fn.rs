@@ -1031,3 +1031,52 @@ fn docs_headingless_article_and_helper_fallbacks_cover_all_responsive_branches()
     assert!(!html_sec.contains("onclick=\"evil()\""));
     assert!(html_sec.contains("Sequence note"));
 }
+
+#[test]
+fn round2_native_inline_toc_disclosure_toggles_at_compact_widths() {
+    for width in [390_u32, 768_u32] {
+        let (mut app, state, _): (App, DocsViewerState, NodeId) =
+            mount_responsive_app(responsive_site(), "/guide/layout", width, 800);
+        let toc_label: String = state.get_site().resolved_toc_label().to_string();
+        let nav_rects: Vec<Rect> =
+            visible_a11y_rects(&app, toc_label.as_str(), A11yRole::Navigation);
+        assert_eq!(
+            nav_rects.len(),
+            1,
+            "inline TOC must be visible at {width}px"
+        );
+        assert!(
+            (nav_rects[0].get_width() - DOCS_RIGHT_TOC_WIDTH).abs() > 2.0,
+            "compact TOC must not use the fixed right rail at {width}px: {:?}",
+            nav_rects[0]
+        );
+        assert!(visible_a11y_rects(&app, "Overview", A11yRole::Link).is_empty());
+        assert!(visible_a11y_rects(&app, "Details", A11yRole::Link).is_empty());
+        let toggle: Rect = visible_a11y_rects(&app, toc_label.as_str(), A11yRole::Button)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("inline TOC toggle missing at {width}px"));
+        click_headless(
+            &mut app,
+            Point::new(
+                toggle.get_x() + toggle.get_width() * 0.5,
+                toggle.get_y() + toggle.get_height() * 0.5,
+            ),
+        );
+        assert!(!visible_a11y_rects(&app, "Overview", A11yRole::Link).is_empty());
+        assert!(!visible_a11y_rects(&app, "Details", A11yRole::Link).is_empty());
+        let expanded_toggle: Rect = visible_a11y_rects(&app, toc_label.as_str(), A11yRole::Button)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("expanded inline TOC toggle missing at {width}px"));
+        click_headless(
+            &mut app,
+            Point::new(
+                expanded_toggle.get_x() + expanded_toggle.get_width() * 0.5,
+                expanded_toggle.get_y() + expanded_toggle.get_height() * 0.5,
+            ),
+        );
+        assert!(visible_a11y_rects(&app, "Overview", A11yRole::Link).is_empty());
+        assert!(visible_a11y_rects(&app, "Details", A11yRole::Link).is_empty());
+    }
+}

@@ -187,10 +187,8 @@ pub extern "C" fn euv_harmony_host_create(
         .get_mut_software()
         .set_font_provider(font_provider.clone());
     app.set_exact_physical_viewport(phys_width.max(1), phys_height.max(1), d);
-    let gles3_vs_cstr: CString =
-        CString::new(GLSL_ES3_UI_VERTEX_SHADER).unwrap_or_else(|_| CString::new("").unwrap());
-    let gles3_fs_cstr: CString =
-        CString::new(GLSL_ES3_UI_FRAGMENT_SHADER).unwrap_or_else(|_| CString::new("").unwrap());
+    let gles3_vs_cstr: CString = CString::new(GLSL_ES3_UI_VERTEX_SHADER).unwrap_or_default();
+    let gles3_fs_cstr: CString = CString::new(GLSL_ES3_UI_FRAGMENT_SHADER).unwrap_or_default();
     let boxed: Box<EuvHarmonyHost> = Box::new(EuvHarmonyHost {
         app,
         _state: state,
@@ -935,6 +933,6 @@ pub unsafe extern "C" fn euv_harmony_host_drain_commands_json(
         }
     }
     let json: String = format!("[{}]", items.join(","));
-    host.last_commands_cstr = CString::new(json).unwrap_or_else(|_| CString::new("[]").unwrap());
+    host.last_commands_cstr = CString::new(json).unwrap_or_else(|_| CString::from(c"[]"));
     host.last_commands_cstr.as_ptr()
 }

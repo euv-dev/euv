@@ -1,5 +1,25 @@
 use super::*;
 
+/// Disposes a batch of detached virtual-list rows through one recyclable fragment.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Scene owning the detached row subtrees.
+/// - `&mut Vec<NodeId>` - Reusable row-node buffer drained by this operation.
+pub(crate) fn dispose_virtual_list_nodes(tree: &mut SceneTree, nodes: &mut Vec<NodeId>) {
+    if nodes.is_empty() {
+        return;
+    }
+    let recycle_bin: NodeId = tree.create_fragment();
+    let mut parent: NodeId = recycle_bin;
+    for &node in nodes.iter() {
+        tree.append_child(parent, node);
+        parent = node;
+    }
+    tree.dispose_subtree(recycle_bin);
+    nodes.clear();
+}
+
 /// Disposes fully built virtual-list rows after an aborted synchronization attempt.
 ///
 /// # Arguments

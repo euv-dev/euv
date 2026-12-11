@@ -808,6 +808,11 @@ pub struct Renderer3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) rgba_scratch: Vec<u8>,
+    /// Persistent shared RGBA8 output storage reused by `render_world` while retained frames keep independent copy-on-write storage.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) output_image: ImageBuffer,
     /// Structure-of-Arrays coarse coherent ray-tracing probe grid.
     #[get(skip)]
     #[get_mut(skip)]

@@ -3299,6 +3299,9 @@ fn mount_docs_tree_toc(
             a11y_label: title_owned.clone()
             row {
                 style: row_ninth_style
+                role: if collapsible_card { A11yRole::Button } else { A11yRole::Group }
+                a11y_label: title_owned.clone()
+                focusable: collapsible_card
                 on_click: on_toggle_card
                 text {
                     bind_style: header_txt_style
@@ -8952,7 +8955,41 @@ pub fn apply_docs_history_navigation(
     target_route
 }
 
-/// Synchronizes browser URL hash (`#<route>` or `#<route>#<anchor>`) without pushing redundant history entries or triggering reload loops.
+/// Returns whether a browser hash change navigates to a different documentation route.
+///
+/// # Arguments
+///
+/// - `&str` - Current `window.location.hash` value.
+/// - `&str` - Destination canonical documentation route path.
+///
+/// # Returns
+///
+/// - `bool` - `true` only when both routes are non-empty and differ after trailing-slash normalization.
+#[must_use]
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn docs_history_should_push_state(current_hash: &str, next_route: &str) -> bool {
+    let current_route: &str = current_hash
+        .trim()
+        .trim_start_matches('#')
+        .split('#')
+        .next()
+        .unwrap_or_default();
+    let current_trimmed: &str = current_route.trim().trim_end_matches('/');
+    let next_trimmed: &str = next_route.trim().trim_end_matches('/');
+    let current_normalized: &str = if current_trimmed.is_empty() {
+        "/"
+    } else {
+        current_trimmed
+    };
+    let next_normalized: &str = if next_trimmed.is_empty() {
+        "/"
+    } else {
+        next_trimmed
+    };
+    !current_route.trim().is_empty() && current_normalized != next_normalized
+}
+
+/// Synchronizes browser URL hash (`#<route>` or `#<route>#<anchor>`) without triggering reload loops.
 ///
 /// # Arguments
 ///
@@ -8960,47 +8997,74 @@ pub fn apply_docs_history_navigation(
 /// - `Option<&str>` - Optional active TOC heading anchor slug.
 pub(crate) fn sync_docs_browser_hash(route: &str, anchor: Option<&str>) {
     #[cfg(target_arch = "wasm32")]
-    {
-        if WEB_DOCS_SYNCING_FROM_HISTORY.with(Cell::get) {
-            return;
-        }
-        let Some(win) = window() else {
-            return;
-        };
-        let norm_route: String = if route.is_empty() || route == "/" {
-            "/".to_string()
-        } else if route.starts_with('/') {
-            route.to_string()
-        } else {
-            format!("/{route}")
-        };
-        let clean_anchor: Option<&str> = anchor
-            .map(|text_value: &str| text_value.trim().trim_start_matches('#').trim())
-            .filter(|alpha_val: &&str| !alpha_val.is_empty());
-        let target_hash: String = match clean_anchor {
-            Some(slug) => format!("#{norm_route}#{slug}"),
-            None => format!("#{norm_route}"),
-        };
-        if win.location().hash().ok().as_deref() == Some(target_hash.as_str()) {
-            return;
-        }
-        let replaced: bool = win
-            .history()
-            .ok()
-            .and_then(|hist: History| {
-                hist.replace_state_with_url(&JsValue::NULL, "", Some(&target_hash))
-                    .ok()
-            })
-            .is_some();
-        if !replaced {
-            let prev: bool =
-                WEB_DOCS_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.replace(true));
-            let _: Result<(), JsValue> = win.location().set_hash(&target_hash);
-            WEB_DOCS_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.set(prev));
-        }
-    }
+    sync_docs_browser_hash_with_mode(route, anchor, true);
     #[cfg(not(target_arch = "wasm32"))]
     let _: (&str, Option<&str>) = (route, anchor);
+}
+
+/// Canonicalizes the initial browser URL without creating a redundant history entry.
+///
+/// # Arguments
+///
+/// - `&str` - Initial canonical documentation route path.
+/// - `Option<&str>` - Optional initial TOC heading anchor slug.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn canonicalize_docs_browser_hash(route: &str, anchor: Option<&str>) {
+    sync_docs_browser_hash_with_mode(route, anchor, false);
+}
+
+/// Writes the active route hash with push or replace history semantics.
+///
+/// # Arguments
+///
+/// - `&str` - Active canonical documentation route path.
+/// - `Option<&str>` - Optional active TOC heading anchor slug.
+/// - `bool` - Whether a different route may push a new history entry.
+#[cfg(target_arch = "wasm32")]
+fn sync_docs_browser_hash_with_mode(route: &str, anchor: Option<&str>, allow_push: bool) {
+    if WEB_DOCS_SYNCING_FROM_HISTORY.with(Cell::get) {
+        return;
+    }
+    let Some(win) = window() else {
+        return;
+    };
+    let norm_route: String = if route.is_empty() || route == "/" {
+        "/".to_string()
+    } else if route.starts_with('/') {
+        route.to_string()
+    } else {
+        format!("/{route}")
+    };
+    let clean_anchor: Option<&str> = anchor
+        .map(|text_value: &str| text_value.trim().trim_start_matches('#').trim())
+        .filter(|alpha_val: &&str| !alpha_val.is_empty());
+    let target_hash: String = match clean_anchor {
+        Some(slug) => format!("#{norm_route}#{slug}"),
+        None => format!("#{norm_route}"),
+    };
+    let current_hash: String = win.location().hash().unwrap_or_default();
+    if current_hash == target_hash {
+        return;
+    }
+    let push_state: bool = allow_push && docs_history_should_push_state(&current_hash, route);
+    let updated: bool = win
+        .history()
+        .ok()
+        .and_then(|hist: History| {
+            if push_state {
+                hist.push_state_with_url(&JsValue::NULL, "", Some(&target_hash))
+                    .ok()
+            } else {
+                hist.replace_state_with_url(&JsValue::NULL, "", Some(&target_hash))
+                    .ok()
+            }
+        })
+        .is_some();
+    if !updated {
+        let prev: bool = WEB_DOCS_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.replace(true));
+        let _: Result<(), JsValue> = win.location().set_hash(&target_hash);
+        WEB_DOCS_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.set(prev));
+    }
 }
 
 /// Persists `(route, scroll_y, active_slug)` into browser `sessionStorage` (`DOCS_SCROLL_STORAGE_KEY`) so refreshing preserves reading position.
@@ -9393,6 +9457,9 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
     let search_query: Signal<String> = Signal::new(String::new());
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(site, active_route, search_query, tokens);
+    if window().is_some() {
+        canonicalize_docs_browser_hash(&initial_route, initial_anchor.as_deref());
+    }
     let _: bool = state
         .get_theme()
         .get_mode_preference()
@@ -9484,8 +9551,6 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
 pub fn wasm_docs_render_route(route: &str) -> u64 {
-    let prev_guard: bool =
-        WEB_DOCS_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.replace(true));
     let raw_pathname: String = window()
         .and_then(|win: Window| win.location().pathname().ok())
         .unwrap_or_default();
@@ -9507,7 +9572,6 @@ pub fn wasm_docs_render_route(route: &str) -> u64 {
                 .map(|stats: FrameStats| stats.get_frame_hash())
                 .unwrap_or(0)
         });
-    WEB_DOCS_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.set(prev_guard));
     frame_hash
 }
 

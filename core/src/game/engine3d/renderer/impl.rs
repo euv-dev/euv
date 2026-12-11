@@ -2026,6 +2026,7 @@ impl Default for Renderer3D {
             cached_rdg_key: 0,
             last_executed_rdg_passes: 0,
             rgba_scratch: Vec::new(),
+            output_image: ImageBuffer::default(),
             rt_probes: RtProbeGridSoa::default(),
             prev_rt_probes: RtProbeGridSoa::default(),
             has_probe_history: false,
@@ -19022,7 +19023,7 @@ impl Renderer3D {
         result
     }
 
-    /// Renders `world` at runtime-configured `quality` into an `ImageBuffer` without zero-filling output memory.
+    /// Renders `world` at runtime-configured `quality` into an `ImageBuffer`, reusing renderer-owned output storage until a caller retains a prior frame.
     ///
     /// # Arguments
     ///
@@ -19042,10 +19043,30 @@ impl Renderer3D {
         viewport_h: u32,
         quality: &RenderQualityConfig,
     ) -> ImageBuffer {
-        let mut out_pixels: Vec<u8> = Vec::new();
+        let mut scratch: Vec<u8> = {
+            let Self { rgba_scratch, .. } = self;
+            take(rgba_scratch)
+        };
         let (width_val, height_val): (u32, u32) =
-            self.render_world_into_vec(world, viewport_w, viewport_h, quality, &mut out_pixels);
-        ImageBuffer::new(width_val, height_val, out_pixels)
+            self.render_world_into_vec(world, viewport_w, viewport_h, quality, &mut scratch);
+        let Self {
+            rgba_scratch,
+            output_image,
+            ..
+        } = self;
+        *rgba_scratch = scratch;
+        let byte_len: usize = rgba_scratch.len();
+        if output_image.get_width() != width_val
+            || output_image.get_height() != height_val
+            || output_image.get_pixels().len() != byte_len
+        {
+            let shared: Arc<[u8]> = Arc::from(rgba_scratch.as_slice());
+            *output_image = ImageBuffer::new(width_val, height_val, shared);
+        } else {
+            let pixels: &mut [u8] = Arc::make_mut(&mut output_image.pixels);
+            pixels.copy_from_slice(rgba_scratch.as_slice());
+        }
+        ImageBuffer::new(width_val, height_val, Arc::clone(&output_image.pixels))
     }
 
     /// Renders `world` into the persistent internal `rgba_scratch` buffer, eliminating per-frame output heap allocations.

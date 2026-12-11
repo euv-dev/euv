@@ -54,9 +54,12 @@ pub(crate) const MP4_CODEC_MP4A: [u8; 4] = *b"mp4a";
 pub(crate) const MP4_CODEC_OPUS: [u8; 4] = *b"Opus";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VIDEO_WORKER_THREAD_NAME: &str = "euv-video-decode";
-/// Microsecond sleep between native video worker state polls when no decode work is ready.
+/// Microsecond controller poll interval while waiting for native worker queue progress.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const VIDEO_WORKER_POLL_INTERVAL_US: u64 = 50;
+pub(crate) const VIDEO_WORKER_WAIT_POLL_INTERVAL_US: u64 = 50;
+/// Bounded native worker park interval in seconds, used only as a lost-wakeup safety net.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const VIDEO_WORKER_PARK_TIMEOUT_SECONDS: u64 = 3_600;
 pub(crate) const VIDEO_ERR_MP4_EMPTY: &str = "MP4 container buffer is empty";
 pub(crate) const VIDEO_ERR_MP4_TRUNCATED_BOX: &str = "MP4 box header or payload is truncated";
 pub(crate) const VIDEO_ERR_MP4_NO_MOOV: &str = "MP4 container is missing a moov box";

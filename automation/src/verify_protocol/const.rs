@@ -60,7 +60,6 @@ pub(crate) const VERIFY_PROBE_CARD_TITLE: &str = "Protocol Verification Card";
 pub(crate) const VERIFY_PROBE_CARD_SUB: &str = "Deterministic native scene probe";
 pub(crate) const VERIFY_PROBE_BADGE_TXT: &str = "Verified";
 pub(crate) const VERIFY_PROBE_BUTTON_TXT: &str = "Inspect";
-pub(crate) const VERIFY_PROBE_FULLSCREEN: &str = "Fullscreen";
 pub(crate) const VERIFY_PROBE_BLUR_LABEL: &str = "Frosted Card Layer";
 pub(crate) const VERIFY_PROBE_TOPBAR_TXT: &str = "Navigation Header";
 pub(crate) const VERIFY_PROBE_WEBVIEW_URL: &str = "https://euv-dev.github.io/euv/";
@@ -70,9 +69,6 @@ pub(crate) const VERIFY_PROBE_DOCS_LABEL: &str = "Docs";
 pub(crate) const VERIFY_PROBE_FALLBACK: &str = "Fallback";
 pub(crate) const VERIFY_PROBE_SIDEBAR: &str = "Sidebar";
 pub(crate) const VERIFY_PROBE_PORTAL_TXT: &str = "Lightbox Preview";
-pub(crate) const VERIFY_PROBE_HIDPI_HDR: &str = "HiDPI Sharpness Probe 2x";
-pub(crate) const VERIFY_PROBE_HIDPI_BODY: &str =
-    "Crisp vector and glyph edges without mosaic blur.";
 pub(crate) const VERIFY_REASON_SUITE_SKIPPED: &str = "suite skipped by suite_filter";
 pub(crate) const VERIFY_REASON_NOT_IN_3D_SUITE: &str = "metric excluded by suite_filter=3d";
 pub(crate) const VERIFY_REASON_NO_ALLOCATOR: &str =
@@ -93,6 +89,8 @@ pub(crate) const VERIFY_REASON_LIVE_NO_GPU_ERR: &str =
     "live host did not register a GPU validation error hook";
 pub(crate) const VERIFY_REASON_LIVE_NO_CONSOLE_ERR: &str =
     "live host did not register a console error hook";
+pub(crate) const VERIFY_REASON_LIVE_NO_CPU_SAMPLER: &str =
+    "live host did not register a native OS process CPU sampler";
 pub(crate) const VERIFY_RULE_UI_ANOMALY_ERROR: &str = "ui.anomaly_error_count";
 pub(crate) const VERIFY_RULE_UI_ANOMALY_WARNING: &str = "ui.anomaly_warning_count";
 pub(crate) const VERIFY_RULE_UI_OVERLAP: &str = "ui.overlap_count";
@@ -191,6 +189,35 @@ pub(crate) const VERIFY_ROLE_CANVAS: &str = "canvas";
 pub(crate) const VERIFY_ROLE_SCROLL: &str = "scroll_region";
 pub(crate) const VERIFY_ROLE_PORTAL: &str = "dialog";
 pub(crate) const VERIFY_ROLE_GENERIC: &str = "generic";
+pub(crate) const VERIFY_ROLE_GROUP: &str = "group";
+pub(crate) const VERIFY_ROLE_WINDOW: &str = "window";
+pub(crate) const VERIFY_ROLE_REGION: &str = "region";
+pub(crate) const VERIFY_ROLE_NAVIGATION: &str = "navigation";
+pub(crate) const VERIFY_ROLE_HEADING: &str = "heading";
+pub(crate) const VERIFY_ROLE_CHECKBOX: &str = "checkbox";
+pub(crate) const VERIFY_ROLE_SWITCH: &str = "switch";
+pub(crate) const VERIFY_ROLE_SLIDER: &str = "slider";
+pub(crate) const VERIFY_ROLE_TAB: &str = "tab";
+pub(crate) const VERIFY_ROLE_TAB_LIST: &str = "tab_list";
+pub(crate) const VERIFY_ROLE_LIST: &str = "list";
+pub(crate) const VERIFY_ROLE_LIST_ITEM: &str = "list_item";
+pub(crate) const VERIFY_ROLE_ALERT: &str = "alert";
+pub(crate) const VERIFY_ROLE_PROGRESS_BAR: &str = "progress_bar";
+pub(crate) const VERIFY_ROLE_LINK: &str = "link";
+pub(crate) const VERIFY_ROLE_MENU: &str = "menu";
+pub(crate) const VERIFY_ROLE_MENU_ITEM: &str = "menu_item";
+pub(crate) const VERIFY_VISUAL_PROBE_WIDTH: u32 = 320;
+pub(crate) const VERIFY_VISUAL_PROBE_HEIGHT: u32 = 200;
+pub(crate) const VERIFY_VISUAL_PROBE_SCALE: f32 = 2.0;
+pub(crate) const VERIFY_VISUAL_PROBE_CLEAR_RGBA: [u8; 4] = [250, 250, 250, 255];
+pub(crate) const VERIFY_VISUAL_PROBE_RECTS: [(f32, f32, f32, f32, [u8; 4]); 6] = [
+    (16.0, 16.0, 120.0, 24.0, [24, 24, 27, 255]),
+    (160.0, 16.0, 144.0, 24.0, [220, 38, 38, 255]),
+    (16.0, 56.0, 288.0, 128.0, [17, 24, 39, 255]),
+    (32.0, 72.0, 96.0, 96.0, [249, 250, 251, 255]),
+    (144.0, 72.0, 144.0, 24.0, [22, 163, 74, 255]),
+    (144.0, 104.0, 64.0, 16.0, [37, 99, 235, 255]),
+];
 pub(crate) const VERIFY_PROBE_BTN_LABEL: &str = "Fullscreen";
 pub(crate) const VERIFY_PROBE_ITEM_PREFIX: &str = "Verify Row";
 pub(crate) const VERIFY_PROBE_CARD_PREFIX: &str = "Metric Card";

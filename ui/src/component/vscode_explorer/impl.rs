@@ -176,7 +176,7 @@ impl VscodeExplorerPalette {
             return palette;
         };
         if let Some(bg) = lookup_theme_color(colors, VSCODE_COL_SIDEBAR_BG) {
-            let opaque_bg: Color = Color::rgb(bg.get_red(), bg.get_green(), bg.get_blue());
+            let opaque_bg: Color = bg.with_alpha(255);
             let _: &mut Self = palette.set_sidebar_bg(opaque_bg);
         }
         let base_bg: Color = palette.get_sidebar_bg();
@@ -263,7 +263,7 @@ impl VscodeExplorerPalette {
     }
 
     /// Re-keys the Explorer sidebar, section header, hover wash, and selection highlight onto `surface_bg`
-    /// so the Explorer blends seamlessly with an application's primary panel surface instead of a grey strip.
+    /// using the palette's semantic Git and foreground roles so the Explorer blends seamlessly with an application's primary panel surface instead of a grey strip.
     ///
     /// # Arguments
     ///
@@ -272,26 +272,17 @@ impl VscodeExplorerPalette {
     ///
     /// # Returns
     ///
-    /// - `Self` - Harmonized Explorer palette retaining all Eva Git decoration colors.
+    /// - `Self` - Harmonized Explorer palette retaining all Git decoration colors.
     #[must_use]
     pub fn with_surface_bg(mut self, surface_bg: Color, mode: ThemeMode) -> Self {
-        let base_bg: Color = Color::rgb(
-            surface_bg.get_red(),
-            surface_bg.get_green(),
-            surface_bg.get_blue(),
-        );
-        let (hover_raw, sel_raw, border_raw): (Color, Color, Color) = match mode {
-            ThemeMode::Light => (
-                vscode_rgb_alpha(VSCODE_EVA_LIGHT_HOVER_RGB, 0x22),
-                Color::rgba(0x0F, 0x17, 0x2A, 0x10),
-                Color::rgba(0x0F, 0x17, 0x2A, 0x1A),
-            ),
-            ThemeMode::Dark => (
-                vscode_rgb_alpha(VSCODE_EVA_DARK_HOVER_RGB, 0x42),
-                Color::rgba(0xFF, 0xFF, 0xFF, 0x14),
-                Color::rgba(0xFF, 0xFF, 0xFF, 0x1A),
-            ),
+        let base_bg: Color = surface_bg.with_alpha(255);
+        let (hover_alpha, selection_alpha): (u8, u8) = match mode {
+            ThemeMode::Light => (0x22, 0x10),
+            ThemeMode::Dark => (0x42, 0x14),
         };
+        let hover_raw: Color = self.get_git_modified().with_alpha(hover_alpha);
+        let sel_raw: Color = self.get_row_fg().with_alpha(selection_alpha);
+        let border_raw: Color = self.get_row_fg().with_alpha(0x1A);
         let hover_bg: Color = blend_over(hover_raw, base_bg);
         let sel_bg: Color = blend_over(sel_raw, base_bg);
         let border_col: Color = blend_over(border_raw, base_bg);

@@ -224,6 +224,294 @@ fn evaluate_against_baseline_catches_latency_alloc_visual_and_ui_regressions() {
     );
 }
 
+fn fill_framebuffer_rect(
+    framebuffer: &mut Framebuffer,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    rgba: [u8; 4],
+) {
+    let framebuffer_width: u32 = framebuffer.get_width();
+    let pixels: &mut Vec<u8> = framebuffer.get_mut_pixels();
+    for row in y..y + height {
+        for column in x..x + width {
+            let start: usize =
+                (row as usize) * (framebuffer_width as usize) * 4 + (column as usize) * 4;
+            if let Some(dst) = pixels.get_mut(start..start + 4) {
+                dst.copy_from_slice(&rgba);
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_visual_reference_matches_live_probe_and_reports_metrics() {
+    let (ssim, psnr_db, passed): (f64, f64, bool) = evaluate_hidpi_visual_reference_probe();
+    println!("clean_reference ssim={ssim:.8} psnr_db={psnr_db:.4}");
+    assert!(passed);
+    assert!(ssim >= 0.99);
+    assert!(psnr_db >= 40.0);
+}
+
+#[test]
+fn visual_reference_gate_rejects_color_mutation() {
+    let reference: Framebuffer = render_hidpi_visual_reference_framebuffer();
+    let mut probe: Framebuffer = reference.clone();
+    fill_framebuffer_rect(&mut probe, 40, 40, 80, 32, [249, 250, 251, 255]);
+    let (ssim, psnr_db, passed): (f64, f64, bool) =
+        evaluate_visual_reference_against_probe(&reference, &probe);
+    println!("color_mutation ssim={ssim:.8} psnr_db={psnr_db:.4}");
+    assert!(!passed);
+}
+
+#[test]
+fn visual_reference_gate_rejects_layout_shift_mutation() {
+    let reference: Framebuffer = render_hidpi_visual_reference_framebuffer();
+    let mut probe: Framebuffer = reference.clone();
+    fill_framebuffer_rect(&mut probe, 32, 32, 240, 48, VERIFY_VISUAL_PROBE_CLEAR_RGBA);
+    fill_framebuffer_rect(&mut probe, 48, 32, 240, 48, [24, 24, 27, 255]);
+    let (ssim, psnr_db, passed): (f64, f64, bool) =
+        evaluate_visual_reference_against_probe(&reference, &probe);
+    println!("layout_mutation ssim={ssim:.8} psnr_db={psnr_db:.4}");
+    assert!(!passed);
+}
+
+#[test]
+fn visual_reference_gate_rejects_missing_element_mutation() {
+    let reference: Framebuffer = render_hidpi_visual_reference_framebuffer();
+    let mut probe: Framebuffer = reference.clone();
+    fill_framebuffer_rect(&mut probe, 288, 208, 128, 32, [17, 24, 39, 255]);
+    let (ssim, psnr_db, passed): (f64, f64, bool) =
+        evaluate_visual_reference_against_probe(&reference, &probe);
+    println!("missing_element_mutation ssim={ssim:.8} psnr_db={psnr_db:.4}");
+    assert!(!passed);
+}
+
+#[test]
+fn visual_reference_gate_rejects_contrast_degradation_mutation() {
+    let reference: Framebuffer = render_hidpi_visual_reference_framebuffer();
+    let mut probe: Framebuffer = reference.clone();
+    fill_framebuffer_rect(&mut probe, 64, 144, 192, 192, [229, 231, 235, 255]);
+    let (ssim, psnr_db, passed): (f64, f64, bool) =
+        evaluate_visual_reference_against_probe(&reference, &probe);
+    println!("contrast_mutation ssim={ssim:.8} psnr_db={psnr_db:.4}");
+    assert!(!passed);
+}
+
+#[test]
+fn display_snapshot_serializes_all_current_a11y_roles_distinctly() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(320, 480).set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_cfg.set_window(win);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    let roles: [A11yRole; 24] = [
+        A11yRole::Group,
+        A11yRole::Window,
+        A11yRole::Region,
+        A11yRole::Navigation,
+        A11yRole::Heading,
+        A11yRole::Text,
+        A11yRole::Button,
+        A11yRole::TextInput,
+        A11yRole::Checkbox,
+        A11yRole::Switch,
+        A11yRole::Slider,
+        A11yRole::Tab,
+        A11yRole::TabList,
+        A11yRole::List,
+        A11yRole::ListItem,
+        A11yRole::Dialog,
+        A11yRole::Alert,
+        A11yRole::ProgressBar,
+        A11yRole::Image,
+        A11yRole::ScrollView,
+        A11yRole::Link,
+        A11yRole::Menu,
+        A11yRole::MenuItem,
+        A11yRole::Canvas,
+    ];
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+        });
+        for role in roles {
+            let node: NodeId = ctx.view(style! {
+                Width::Size(Length::Number(40.0))
+                Height::Size(Length::Number(20.0))
+            });
+            ctx.set_a11y(node, A11yProps::new(role, format!("role-{role:?}")));
+            ctx.append(root, node);
+        }
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let snapshot: VerifyDisplaySnapshotV1 = capture_display_snapshot(&app);
+    let snapshot_json: Value = to_value(&snapshot).unwrap();
+    let serialized_nodes: &Vec<Value> = snapshot_json["nodes"].as_array().unwrap();
+    let role_labels: Vec<String> = serialized_nodes
+        .iter()
+        .filter(|node: &&Value| {
+            node["label"]
+                .as_str()
+                .is_some_and(|label: &str| label.starts_with("role-"))
+        })
+        .map(|node: &Value| node["role"].as_str().unwrap_or("").to_string())
+        .collect();
+    assert_eq!(role_labels.len(), 24);
+    let unique_roles: HashSet<String> = role_labels.into_iter().collect();
+    assert_eq!(unique_roles.len(), 24);
+}
+
+#[test]
+fn display_snapshot_dark_theme_contrast_matches_anomaly_auditor() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(320, 240).set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_cfg
+        .set_window(win)
+        .set_clear_color(Color::hex(0x111827));
+    let mut app: App = App::headless(app_cfg).unwrap();
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Paint::Background(Color::hex(0x111827))
+        });
+        let card: NodeId = ctx.view(style! {
+            Width::Size(Length::Number(240.0))
+            Height::Size(Length::Number(120.0))
+            Space::Padding(Edges::all(16.0))
+            Paint::Background(Color::hex(0x1F2937))
+        });
+        let text: NodeId = ctx.text(
+            "Dark theme contrast".to_string(),
+            style! {
+                Text::Size(Length::Number(16.0))
+                Text::Color(Color::hex(0xF9FAFB))
+            },
+        );
+        ctx.append(card, text);
+        ctx.append(root, card);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let snapshot: VerifyDisplaySnapshotV1 = capture_display_snapshot(&app);
+    let summary: &VerifyDisplayNodeSummary = snapshot
+        .get_nodes()
+        .iter()
+        .find(|node: &&VerifyDisplayNodeSummary| node.get_label() == "Dark theme contrast")
+        .unwrap();
+    let expected_contrast: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let node: &SceneNode = tree
+                .get_nodes()
+                .get(summary.get_node_id() as usize)
+                .unwrap();
+            let node_id: NodeId = NodeId::new(summary.get_node_id(), node.get_generation());
+            let effective_bg: Color = UiAnomalyAuditor::effective_background_color(
+                tree,
+                node_id,
+                app.get_config().get_clear_color(),
+            );
+            UiAnomalyAuditor::wcag_contrast_ratio(
+                node.style_ref().get_text().get_color(),
+                effective_bg,
+            )
+        },
+        0.0,
+    );
+    assert!(summary.get_wcag_contrast() >= 4.5);
+    assert!((summary.get_wcag_contrast() - expected_contrast).abs() < 0.001);
+}
+
+#[test]
+fn display_snapshot_intersects_nested_scroll_and_hidden_clip_bounds() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(240, 240).set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_cfg.set_window(win);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+        });
+        let outer: NodeId = ctx.view(style! {
+            Layout::Position(Position::Absolute)
+            Space::Inset(Inset::new(Some(20.0), None, None, Some(20.0)))
+            Width::Size(Length::Number(120.0))
+            Height::Size(Length::Number(120.0))
+            Layout::Overflow(Overflow::Scroll)
+        });
+        let inner: NodeId = ctx.view(style! {
+            Layout::Position(Position::Absolute)
+            Space::Inset(Inset::new(Some(10.0), None, None, Some(10.0)))
+            Width::Size(Length::Number(100.0))
+            Height::Size(Length::Number(100.0))
+            Layout::Overflow(Overflow::Hidden)
+        });
+        let child: NodeId = ctx.view(style! {
+            Layout::Position(Position::Absolute)
+            Space::Inset(Inset::new(Some(50.0), None, None, Some(50.0)))
+            Width::Size(Length::Number(80.0))
+            Height::Size(Length::Number(80.0))
+        });
+        ctx.append(inner, child);
+        ctx.append(outer, inner);
+        ctx.append(root, outer);
+        ctx.set_a11y(
+            child,
+            A11yProps::new(A11yRole::Group, "clip-child".to_string()),
+        );
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let snapshot: VerifyDisplaySnapshotV1 = capture_display_snapshot(&app);
+    let summary: &VerifyDisplayNodeSummary = snapshot
+        .get_nodes()
+        .iter()
+        .find(|node: &&VerifyDisplayNodeSummary| node.get_label() == "clip-child")
+        .unwrap();
+    let clipped_json: Value = to_value(summary).unwrap();
+    let clipped: AiRect = from_value(clipped_json["clipped_bounds"].clone()).unwrap();
+    assert_eq!(clipped.get_x(), 80.0);
+    assert_eq!(clipped.get_y(), 80.0);
+    assert_eq!(clipped.get_width(), 50.0);
+    assert_eq!(clipped.get_height(), 50.0);
+}
+
+#[test]
+fn live_ui_anomaly_counts_replace_headless_counts_without_double_counting() {
+    let mut ui: UiConsistencySuiteReport = UiConsistencySuiteReport::default();
+    let _: &mut UiConsistencySuiteReport = ui
+        .set_anomaly_error_count(MeasuredValue::measured(7))
+        .set_anomaly_warning_count(MeasuredValue::measured(9));
+    crate::verify_protocol::apply_live_ui_anomaly_counts(&mut ui, 2, 3);
+    assert_eq!(ui.get_anomaly_error_count().as_measured(), Some(&2));
+    assert_eq!(ui.get_anomaly_warning_count().as_measured(), Some(&3));
+}
+
+#[test]
+fn live_verify_keeps_unobservable_gpu_and_console_metrics_unobservable() {
+    reset_reactive_runtime();
+    let mut app: App = App::headless(AppConfig::default()).unwrap();
+    let report: VerifyProtocolReportV1 =
+        run_live_verify_protocol(&mut app, VerifySuiteFilter::Visual, None);
+    let visual: &VisualQualitySuiteReport = report.get_suites().get_visual_quality();
+    assert!(!visual.get_gpu_validation_errors().is_measured());
+    assert!(!visual.get_console_errors().is_measured());
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn live_verify_protocol_preserves_caller_signals_effects_and_scopes() {

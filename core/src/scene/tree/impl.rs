@@ -1058,11 +1058,32 @@ impl SceneTree {
     /// - `bool` - Whether `candidate` lies inside the subtree rooted at `root`.
     #[must_use]
     pub fn is_in_subtree(&self, candidate: NodeId, root: NodeId) -> bool {
+        Self::is_in_subtree_arena(candidate, root, self.get_meta(), self.get_topology())
+    }
+
+    /// Checks subtree membership directly against dense arena slices without allocating.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Candidate descendant node handle.
+    /// - `NodeId` - Ancestor subtree root handle.
+    /// - `&[NodeMeta]` - Dense node metadata used for liveness and generation checks.
+    /// - `&[NodeTopology]` - Dense parent links used for bounded ancestor traversal.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `candidate` equals `root` or descends from it.
+    fn is_in_subtree_arena(
+        candidate: NodeId,
+        root: NodeId,
+        meta: &[NodeMeta],
+        topology: &[NodeTopology],
+    ) -> bool {
         if candidate == root {
             return true;
         }
         let mut cursor_idx: usize = candidate.as_usize();
-        let Some(start_meta) = self.get_meta().get(cursor_idx) else {
+        let Some(start_meta) = meta.get(cursor_idx) else {
             return false;
         };
         if (start_meta.get_flags() & NODE_FLAG_ALIVE) == 0
@@ -1072,16 +1093,14 @@ impl SceneTree {
         }
         let root_idx: u32 = root.get_index();
         let root_gen: u32 = root.get_generation();
-        let max_hops: usize = self.get_topology().len();
+        let max_hops: usize = topology.len();
         let mut hops: usize = 0;
         while hops < max_hops {
-            let parent_idx: u32 = self.get_topology()[cursor_idx].get_parent();
+            let parent_idx: u32 = topology[cursor_idx].get_parent();
             if parent_idx == NODE_INDEX_NONE {
                 return false;
             }
-            if parent_idx == root_idx
-                && self.get_meta()[parent_idx as usize].get_generation() == root_gen
-            {
+            if parent_idx == root_idx && meta[parent_idx as usize].get_generation() == root_gen {
                 return true;
             }
             cursor_idx = parent_idx as usize;
@@ -3607,17 +3626,15 @@ impl SceneTree {
         if self.get_transitions().is_empty() {
             return;
         }
-        let mut ids: HashSet<NodeId> = HashSet::new();
-        let mut stack: Vec<NodeId> = vec![root];
-        while let Some(current) = stack.pop() {
-            if ids.insert(current) && self.get_node(current).is_some() {
-                for child in self.children_iter(current) {
-                    stack.push(child);
-                }
-            }
-        }
-        self.get_mut_transitions()
-            .retain(|transform_val: &NodeTransition| !ids.contains(&transform_val.get_node()));
+        let Self {
+            transitions,
+            meta,
+            topology,
+            ..
+        }: &mut Self = self;
+        transitions.retain(|transform_val: &NodeTransition| {
+            !Self::is_in_subtree_arena(transform_val.get_node(), root, meta, topology)
+        });
     }
 
     /// Cancels only active transitions targeting the single node `node_id` without disturbing descendant animation timelines.

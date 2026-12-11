@@ -104,6 +104,11 @@ impl EuvInput {
         let initial: String = sig.get_untracked();
         let caret: usize = initial.len();
         let password: bool = self.get_password();
+        let initial_a11y: String = if password {
+            String::new()
+        } else {
+            initial.clone()
+        };
         let disabled: bool = self.get_disabled();
         let borderless: bool = self.get_borderless();
         let input_size: EuvInputSize = self.get_size();
@@ -160,9 +165,12 @@ impl EuvInput {
                     theme_geometry.get_border_width(),
                     input_surface.get_border(),
                 ))
-                .set_radius(CornerRadius::all(theme_geometry.get_radius_md().max(0.0)))
-                .set_focus_ring(None);
+                .set_radius(CornerRadius::all(theme_geometry.get_radius_md().max(0.0)));
         }
+        style.get_mut_paint().set_focus_ring(Some(Border::new(
+            theme_geometry.get_ring_width(),
+            theme_palette.get_ring(),
+        )));
         let style: Style = style.with_overrides(self.get_style());
         let on_input_change = move |ui_event: &Event| {
             if let EventKind::Change(val) = ui_event.get_kind() {
@@ -180,7 +188,7 @@ impl EuvInput {
                 disabled: disabled
                 role: A11yRole::TextInput
                 a11y_label: a11y_label.clone()
-                a11y_value: initial
+                a11y_value: initial_a11y
                 a11y_disabled: disabled
                 on_change: on_input_change
             }
@@ -218,18 +226,31 @@ impl EuvInput {
                                     .set_border(Border::new(
                                         live_g.get_border_width(),
                                         surf.get_border(),
-                                    ))
-                                    .set_focus_ring(None);
+                                    ));
                             }
+                            computed_style
+                                .get_mut_paint()
+                                .set_focus_ring(Some(Border::new(
+                                    live_g.get_ring_width(),
+                                    live_p.get_ring(),
+                                )));
                             changed = true;
                         }
                         if let Some(a11y) = item_count.get_mut_a11y().as_mut() {
-                            a11y.set_value(next_val);
+                            a11y.set_value(if password {
+                                String::new()
+                            } else {
+                                next_val.clone()
+                            });
                             a11y.set_disabled(disabled);
                         } else {
                             let mut next_a11y: A11yProps =
                                 A11yProps::new(A11yRole::TextInput, fallback_label.to_string());
-                            next_a11y.set_value(next_val);
+                            next_a11y.set_value(if password {
+                                String::new()
+                            } else {
+                                next_val.clone()
+                            });
                             next_a11y.set_disabled(disabled);
                             item_count.set_a11y(Some(next_a11y));
                         }

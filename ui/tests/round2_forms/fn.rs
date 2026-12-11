@@ -1,0 +1,429 @@
+use super::*;
+
+#[test]
+fn password_input_initial_a11y_snapshot_contains_zero_plaintext_bytes() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let secret: String = "S3cr3t-Password".to_string();
+    let value: Signal<String> = Signal::new(secret.clone());
+    let input_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let input_capture: Rc<Cell<NodeId>> = Rc::clone(&input_ref);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(640, 480).clone());
+    let mut app: App = App::headless(config).unwrap();
+    let _: NodeId = app.mount(move || {
+        let input: NodeId = EuvInput::new(value, "Password".to_string(), tokens)
+            .password(true)
+            .mount();
+        input_capture.set(input);
+        input
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let input_id: NodeId = input_ref.get();
+    let snapshot: String = format!("{:?}", app.a11y_tree());
+    let a11y_value: String = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(input_id)
+                .and_then(|node: &SceneNode| node.a11y_props_ref())
+                .map(|props: &A11yProps| props.get_value().to_string())
+                .unwrap_or_default()
+        },
+        String::new(),
+    );
+    assert!(
+        !snapshot
+            .as_bytes()
+            .windows(secret.len())
+            .any(|window: &[u8]| window == secret.as_bytes())
+    );
+    assert!(
+        !a11y_value
+            .as_bytes()
+            .windows(secret.len())
+            .any(|window: &[u8]| window == secret.as_bytes())
+    );
+}
+
+#[test]
+fn focused_input_has_visible_semantic_ring_with_three_to_one_contrast_in_light_and_dark() {
+    for scheme in DesignScheme::all() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            reset_reactive_runtime();
+            let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+            let palette: ThemePalette = tokens.get_palette();
+            let geometry: ThemeGeometry = tokens.get_geometry();
+            let value: Signal<String> = Signal::new(String::new());
+            let input_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let input_capture: Rc<Cell<NodeId>> = Rc::clone(&input_ref);
+            let mut config: AppConfig = AppConfig::default();
+            config.set_window(WindowConfig::default().set_size(640, 480).clone());
+            let mut app: App = App::headless(config).unwrap();
+            let _: NodeId = app.mount(move || {
+                let input: NodeId = EuvInput::new(value, "Email".to_string(), tokens).mount();
+                input_capture.set(input);
+                input
+            });
+            let _: FrameStats = app.step_frame().unwrap();
+            let input_id: NodeId = input_ref.get();
+            app.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_id));
+                },
+                (),
+            );
+            let _: FrameStats = app.step_frame().unwrap();
+            let (ring, focused): (Option<Border>, bool) = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let node: &SceneNode = tree.get_node(input_id).unwrap();
+                    (
+                        node.style_ref().get_paint().focus_ring_border(),
+                        node.get_interaction().get_focused(),
+                    )
+                },
+                (None, false),
+            );
+            assert!(focused, "{mode:?} input must receive focus");
+            let ring: Border = ring.expect("focused input must have a visible focus ring");
+            assert!(
+                ring.get_width() > 0.0,
+                "{mode:?} ring width must be positive"
+            );
+            assert_eq!(ring.get_color(), palette.get_ring(), "{mode:?} ring token");
+            assert_eq!(
+                ring.get_width(),
+                geometry.get_ring_width(),
+                "{mode:?} ring width token"
+            );
+            let surface: SurfaceColors = palette.surface(SurfaceRole::Card);
+            let inner_contrast: f32 = contrast_ratio(ring.get_color(), surface.get_bg());
+            let outer_contrast: f32 = contrast_ratio(ring.get_color(), palette.get_background());
+            assert!(
+                inner_contrast >= 3.0,
+                "{mode:?} inner ring contrast {inner_contrast:.2}"
+            );
+            assert!(
+                outer_contrast >= 3.0,
+                "{mode:?} outer ring contrast {outer_contrast:.2}"
+            );
+        }
+    }
+}
+
+#[test]
+fn focused_textarea_has_visible_semantic_ring_with_three_to_one_contrast_in_light_and_dark() {
+    for scheme in DesignScheme::all() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            reset_reactive_runtime();
+            let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+            let palette: ThemePalette = tokens.get_palette();
+            let geometry: ThemeGeometry = tokens.get_geometry();
+            let value: Signal<String> = Signal::new(String::new());
+            let area_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let area_capture: Rc<Cell<NodeId>> = Rc::clone(&area_ref);
+            let mut config: AppConfig = AppConfig::default();
+            config.set_window(WindowConfig::default().set_size(640, 480).clone());
+            let mut app: App = App::headless(config).unwrap();
+            let _: NodeId = app.mount(move || {
+                let area: NodeId = EuvTextarea::new(value, "Notes".to_string(), tokens).mount();
+                area_capture.set(area);
+                area
+            });
+            let _: FrameStats = app.step_frame().unwrap();
+            let area_id: NodeId = area_ref.get();
+            app.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(area_id));
+                },
+                (),
+            );
+            let _: FrameStats = app.step_frame().unwrap();
+            let (ring, focused): (Option<Border>, bool) = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let node: &SceneNode = tree.get_node(area_id).unwrap();
+                    (
+                        node.style_ref().get_paint().focus_ring_border(),
+                        node.get_interaction().get_focused(),
+                    )
+                },
+                (None, false),
+            );
+            assert!(focused, "{mode:?} textarea must receive focus");
+            let ring: Border = ring.expect("focused textarea must have a visible focus ring");
+            assert!(
+                ring.get_width() > 0.0,
+                "{mode:?} ring width must be positive"
+            );
+            assert_eq!(ring.get_color(), palette.get_ring(), "{mode:?} ring token");
+            assert_eq!(
+                ring.get_width(),
+                geometry.get_ring_width(),
+                "{mode:?} ring width token"
+            );
+            let surface: SurfaceColors = palette.surface(SurfaceRole::Card);
+            let inner_contrast: f32 = contrast_ratio(ring.get_color(), surface.get_bg());
+            let outer_contrast: f32 = contrast_ratio(ring.get_color(), palette.get_background());
+            assert!(
+                inner_contrast >= 3.0,
+                "{mode:?} inner ring contrast {inner_contrast:.2}"
+            );
+            assert!(
+                outer_contrast >= 3.0,
+                "{mode:?} outer ring contrast {outer_contrast:.2}"
+            );
+        }
+    }
+}
+
+#[test]
+fn password_input_reactive_value_and_theme_updates_keep_a11y_plaintext_free() {
+    reset_reactive_runtime();
+    let theme: UiThemeState = use_theme(DesignScheme::Shadcn, ThemeMode::Light);
+    let tokens: ThemeTokens = theme.get_tokens().get();
+    let initial_secret: String = "Initial-Password".to_string();
+    let next_secret: String = "Replacement-Password".to_string();
+    let value: Signal<String> = Signal::new(initial_secret.clone());
+    let input_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let input_capture: Rc<Cell<NodeId>> = Rc::clone(&input_ref);
+    let mounted_theme: UiThemeState = theme.clone();
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(640, 480).clone());
+    let mut app: App = App::headless(config).unwrap();
+    let _: NodeId = app.mount(move || {
+        provide_theme(mounted_theme);
+        let input: NodeId = EuvInput::new(value, "Password".to_string(), tokens)
+            .password(true)
+            .mount();
+        input_capture.set(input);
+        input
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let input_id: NodeId = input_ref.get();
+    let initial_snapshot: String = format!("{:?}", app.a11y_tree());
+    assert!(
+        !initial_snapshot
+            .as_bytes()
+            .windows(initial_secret.len())
+            .any(|window: &[u8]| window == initial_secret.as_bytes())
+    );
+    let _: bool = value.set(next_secret.clone());
+    let _: FrameStats = app.step_frame().unwrap();
+    let value_snapshot: String = format!("{:?}", app.a11y_tree());
+    assert!(
+        !value_snapshot
+            .as_bytes()
+            .windows(next_secret.len())
+            .any(|window: &[u8]| window == next_secret.as_bytes())
+    );
+    theme.toggle_mode();
+    let _: FrameStats = app.step_frame().unwrap();
+    let theme_snapshot: String = format!("{:?}", app.a11y_tree());
+    let a11y_value: String = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(input_id)
+                .and_then(|node: &SceneNode| node.a11y_props_ref())
+                .map(|props: &A11yProps| props.get_value().to_string())
+                .unwrap_or_default()
+        },
+        String::new(),
+    );
+    for secret in [&initial_secret, &next_secret] {
+        assert!(
+            !theme_snapshot
+                .as_bytes()
+                .windows(secret.len())
+                .any(|window: &[u8]| window == secret.as_bytes())
+        );
+        assert!(
+            !a11y_value
+                .as_bytes()
+                .windows(secret.len())
+                .any(|window: &[u8]| window == secret.as_bytes())
+        );
+    }
+    assert!(
+        a11y_value.is_empty(),
+        "password accessibility value must stay masked"
+    );
+}
+
+#[test]
+fn non_password_controls_keep_a11y_values_visible() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let input_value: Signal<String> = Signal::new("visible input".to_string());
+    let area_value: Signal<String> = Signal::new("visible notes".to_string());
+    let input_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let area_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let input_capture: Rc<Cell<NodeId>> = Rc::clone(&input_ref);
+    let area_capture: Rc<Cell<NodeId>> = Rc::clone(&area_ref);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(640, 480).clone());
+    let mut app: App = App::headless(config).unwrap();
+    let _: NodeId = app.mount(move || {
+        let input: NodeId = EuvInput::new(input_value, "Email".to_string(), tokens).mount();
+        let area: NodeId = EuvTextarea::new(area_value, "Notes".to_string(), tokens).mount();
+        input_capture.set(input);
+        area_capture.set(area);
+        input
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let input_id: NodeId = input_ref.get();
+    let area_id: NodeId = area_ref.get();
+    let (input_a11y, area_a11y): (String, String) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let input_value: String = tree
+                .get_node(input_id)
+                .and_then(|node: &SceneNode| node.a11y_props_ref())
+                .map(|props: &A11yProps| props.get_value().to_string())
+                .unwrap_or_default();
+            let area_value: String = tree
+                .get_node(area_id)
+                .and_then(|node: &SceneNode| node.a11y_props_ref())
+                .map(|props: &A11yProps| props.get_value().to_string())
+                .unwrap_or_default();
+            (input_value, area_value)
+        },
+        (String::new(), String::new()),
+    );
+    assert_eq!(input_a11y, "visible input");
+    assert_eq!(area_a11y, "visible notes");
+    let _: bool = input_value.set("updated input".to_string());
+    let _: bool = area_value.set("updated notes".to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let (input_a11y, area_a11y): (String, String) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let input_value: String = tree
+                .get_node(input_id)
+                .and_then(|node: &SceneNode| node.a11y_props_ref())
+                .map(|props: &A11yProps| props.get_value().to_string())
+                .unwrap_or_default();
+            let area_value: String = tree
+                .get_node(area_id)
+                .and_then(|node: &SceneNode| node.a11y_props_ref())
+                .map(|props: &A11yProps| props.get_value().to_string())
+                .unwrap_or_default();
+            (input_value, area_value)
+        },
+        (String::new(), String::new()),
+    );
+    assert_eq!(input_a11y, "updated input");
+    assert_eq!(area_a11y, "updated notes");
+}
+
+#[test]
+fn focused_control_rings_track_theme_updates_across_all_schemes() {
+    for scheme in DesignScheme::all() {
+        reset_reactive_runtime();
+        let theme: UiThemeState = use_theme(scheme, ThemeMode::Light);
+        let tokens: ThemeTokens = theme.get_tokens().get();
+        let input_value: Signal<String> = Signal::new(String::new());
+        let area_value: Signal<String> = Signal::new(String::new());
+        let input_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let area_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let input_capture: Rc<Cell<NodeId>> = Rc::clone(&input_ref);
+        let area_capture: Rc<Cell<NodeId>> = Rc::clone(&area_ref);
+        let mounted_theme: UiThemeState = theme.clone();
+        let mut config: AppConfig = AppConfig::default();
+        config.set_window(WindowConfig::default().set_size(640, 480).clone());
+        let mut app: App = App::headless(config).unwrap();
+        let _: NodeId = app.mount(move || {
+            provide_theme(mounted_theme);
+            let input: NodeId = EuvInput::new(input_value, "Email".to_string(), tokens).mount();
+            let area: NodeId = EuvTextarea::new(area_value, "Notes".to_string(), tokens).mount();
+            input_capture.set(input);
+            area_capture.set(area);
+            input
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        let input_id: NodeId = input_ref.get();
+        let area_id: NodeId = area_ref.get();
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_id));
+            },
+            (),
+        );
+        theme.toggle_mode();
+        let _: FrameStats = app.step_frame().unwrap();
+        let dark_tokens: ThemeTokens = ThemeTokens::resolve(scheme, ThemeMode::Dark);
+        let dark_palette: ThemePalette = dark_tokens.get_palette();
+        let dark_geometry: ThemeGeometry = dark_tokens.get_geometry();
+        let (input_ring, area_ring, input_focused): (Option<Border>, Option<Border>, bool) =
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let input: &SceneNode = tree.get_node(input_id).unwrap();
+                    let area: &SceneNode = tree.get_node(area_id).unwrap();
+                    (
+                        input.style_ref().get_paint().focus_ring_border(),
+                        area.style_ref().get_paint().focus_ring_border(),
+                        input.get_interaction().get_focused(),
+                    )
+                },
+                (None, None, false),
+            );
+        assert!(
+            input_focused,
+            "{scheme:?} focused input must stay focused after theme update"
+        );
+        for ring in [input_ring, area_ring] {
+            let ring: Border = ring.expect("theme update must preserve semantic focus rings");
+            assert_eq!(
+                ring.get_color(),
+                dark_palette.get_ring(),
+                "{scheme:?} dark ring token"
+            );
+            assert_eq!(
+                ring.get_width(),
+                dark_geometry.get_ring_width(),
+                "{scheme:?} dark ring width"
+            );
+            let surface: SurfaceColors = dark_palette.surface(SurfaceRole::Card);
+            assert!(contrast_ratio(ring.get_color(), surface.get_bg()) >= 3.0);
+            assert!(contrast_ratio(ring.get_color(), dark_palette.get_background()) >= 3.0);
+        }
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(area_id));
+            },
+            (),
+        );
+        theme.toggle_mode();
+        let _: FrameStats = app.step_frame().unwrap();
+        let light_tokens: ThemeTokens = ThemeTokens::resolve(scheme, ThemeMode::Light);
+        let light_palette: ThemePalette = light_tokens.get_palette();
+        let light_geometry: ThemeGeometry = light_tokens.get_geometry();
+        let (input_ring, area_ring, area_focused): (Option<Border>, Option<Border>, bool) =
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let input: &SceneNode = tree.get_node(input_id).unwrap();
+                    let area: &SceneNode = tree.get_node(area_id).unwrap();
+                    (
+                        input.style_ref().get_paint().focus_ring_border(),
+                        area.style_ref().get_paint().focus_ring_border(),
+                        area.get_interaction().get_focused(),
+                    )
+                },
+                (None, None, false),
+            );
+        assert!(
+            area_focused,
+            "{scheme:?} focused textarea must stay focused after theme update"
+        );
+        for ring in [input_ring, area_ring] {
+            let ring: Border = ring.expect("theme update must preserve semantic focus rings");
+            assert_eq!(
+                ring.get_color(),
+                light_palette.get_ring(),
+                "{scheme:?} light ring token"
+            );
+            assert_eq!(
+                ring.get_width(),
+                light_geometry.get_ring_width(),
+                "{scheme:?} light ring width"
+            );
+            let surface: SurfaceColors = light_palette.surface(SurfaceRole::Card);
+            assert!(contrast_ratio(ring.get_color(), surface.get_bg()) >= 3.0);
+            assert!(contrast_ratio(ring.get_color(), light_palette.get_background()) >= 3.0);
+        }
+    }
+}

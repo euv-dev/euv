@@ -21,6 +21,21 @@ pub struct EuvButton {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) disabled: bool,
+    /// Optional reactive disabled flag signal that takes precedence over static `disabled`.
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) disabled_signal: Option<Signal<bool>>,
+    /// Whether the button renders a loading status and suppresses activation.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) loading: bool,
+    /// Optional reactive loading flag signal that takes precedence over static `loading`.
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) loading_signal: Option<Signal<bool>>,
     /// Whether the button expands (`flex_grow: 1.0`) to fill available space in flex rows.
     #[new(skip)]
     #[get(type(copy))]

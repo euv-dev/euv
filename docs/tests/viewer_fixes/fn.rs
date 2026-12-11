@@ -4171,3 +4171,29 @@ fn docs_viewer_resizes_across_legacy_viewports_without_root_overflow() {
         );
     }
 }
+
+#[test]
+fn round2_history_sync_helper_pushes_only_for_route_changes() {
+    assert!(!docs_history_should_push_state("", "/guide/layout"));
+    assert!(!docs_history_should_push_state("#", "/"));
+    assert!(!docs_history_should_push_state(
+        "#/guide/layout",
+        "/guide/layout"
+    ));
+    assert!(!docs_history_should_push_state(
+        "#/guide/layout#details",
+        "/guide/layout"
+    ));
+    assert!(!docs_history_should_push_state(
+        "#/guide/layout/",
+        "/guide/layout"
+    ));
+    assert!(docs_history_should_push_state(
+        "#/guide/layout",
+        "/api/button"
+    ));
+    assert!(docs_history_should_push_state(
+        "#/guide/layout#details",
+        "/directory"
+    ));
+}

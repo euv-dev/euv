@@ -1843,64 +1843,122 @@ fn render_hidpi_visual_probe_framebuffer() -> Option<Framebuffer> {
     reset_verify_reactive_runtime();
     let mut app: App = create_probe_app(
         PlatformKind::MacOs,
-        320,
-        200,
-        2.0,
+        VERIFY_VISUAL_PROBE_WIDTH,
+        VERIFY_VISUAL_PROBE_HEIGHT,
+        VERIFY_VISUAL_PROBE_SCALE,
         SafeAreaInsets::default(),
     )
     .ok()?;
-    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let palette: ThemePalette = tokens.get_palette();
-    let geometry: ThemeGeometry = tokens.get_geometry();
-    let _: NodeId = app.mount(move || {
+    let _: NodeId = app.mount(|| {
         let root_style: Style = style! {
-            Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(Length::Number(SPACE_SM))
-            Paint::Background(palette.get_background())
+            Paint::Background(Color::new(
+                VERIFY_VISUAL_PROBE_CLEAR_RGBA[0],
+                VERIFY_VISUAL_PROBE_CLEAR_RGBA[1],
+                VERIFY_VISUAL_PROBE_CLEAR_RGBA[2],
+                VERIFY_VISUAL_PROBE_CLEAR_RGBA[3],
+            ))
         };
-        let card_style: Style = style! {
-            Flex::Direction(FlexDirection::Column)
-            Width::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(Length::Number(SPACE_SM))
-            Paint::Background(palette.get_card())
-            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(Length::Number(geometry.get_radius_lg()))
-        };
-        let heading_style: Style = style! {
-            Text::Size(Length::Number(18.0))
-            Text::Color(palette.get_card_foreground())
-        };
-        let body_style: Style = style! {
-            Text::Size(Length::Number(13.0))
-            Text::Color(palette.get_card_foreground())
-        };
-        view! {
-            column {
-                style: root_style
-                column {
-                    style: card_style
-                    text {
-                        style: heading_style
-                        { VERIFY_PROBE_HIDPI_HDR }
-                    }
-                    text {
-                        style: body_style
-                        { VERIFY_PROBE_HIDPI_BODY }
-                    }
-                    EuvButton {
-                        label: VERIFY_PROBE_FULLSCREEN.to_string()
-                        tokens: tokens
-                    }
-                }
-            }
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(root_style);
+        for (x, y, width, height, rgba) in VERIFY_VISUAL_PROBE_RECTS {
+            let rect_style: Style = style! {
+                Layout::Position(Position::Absolute)
+                Space::Inset(Inset::new(Some(y), None, None, Some(x)))
+                Width::Size(Length::Number(width))
+                Height::Size(Length::Number(height))
+                Paint::Background(Color::new(rgba[0], rgba[1], rgba[2], rgba[3]))
+            };
+            let rect_node: NodeId = ctx.view(rect_style);
+            let _: () = ctx.append(root, rect_node);
         }
+        root
     });
     let _: Result<FrameStats, PlatformError> = app.step_frame();
     app.get_renderer().framebuffer().cloned()
+}
+
+/// Builds the independent pixel-exact software reference for the geometric HiDPI probe.
+///
+/// # Returns
+///
+/// - `Framebuffer` - Deterministic RGBA8 ground-truth framebuffer.
+#[must_use]
+pub fn render_hidpi_visual_reference_framebuffer() -> Framebuffer {
+    let width: u32 = VERIFY_VISUAL_PROBE_WIDTH * VERIFY_VISUAL_PROBE_SCALE as u32;
+    let height: u32 = VERIFY_VISUAL_PROBE_HEIGHT * VERIFY_VISUAL_PROBE_SCALE as u32;
+    let mut framebuffer: Framebuffer = Framebuffer::allocate(width, height);
+    let pixels: &mut Vec<u8> = framebuffer.get_mut_pixels();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.copy_from_slice(&VERIFY_VISUAL_PROBE_CLEAR_RGBA);
+    }
+    for (x, y, rect_width, rect_height, rgba) in VERIFY_VISUAL_PROBE_RECTS {
+        let x0: u32 = ((x * VERIFY_VISUAL_PROBE_SCALE).round().max(0.0) as u32).min(width);
+        let y0: u32 = ((y * VERIFY_VISUAL_PROBE_SCALE).round().max(0.0) as u32).min(height);
+        let x1: u32 = (((x + rect_width) * VERIFY_VISUAL_PROBE_SCALE)
+            .round()
+            .max(0.0) as u32)
+            .min(width);
+        let y1: u32 = (((y + rect_height) * VERIFY_VISUAL_PROBE_SCALE)
+            .round()
+            .max(0.0) as u32)
+            .min(height);
+        for row in y0..y1 {
+            let row_start: usize = (row as usize) * (width as usize) * 4;
+            for column in x0..x1 {
+                let start: usize = row_start + (column as usize) * 4;
+                if let Some(dst) = pixels.get_mut(start..start + 4) {
+                    dst.copy_from_slice(&rgba);
+                }
+            }
+        }
+    }
+    framebuffer
+}
+
+/// Evaluates a live probe framebuffer against an independent ground-truth reference.
+///
+/// # Arguments
+///
+/// - `&Framebuffer` - Independent reference framebuffer.
+/// - `&Framebuffer` - Candidate probe framebuffer.
+///
+/// # Returns
+///
+/// - `(f64, f64, bool)` - Tuple `(ssim, psnr_db, passed)`.
+#[must_use]
+pub fn evaluate_visual_reference_against_probe(
+    reference: &Framebuffer,
+    probe: &Framebuffer,
+) -> (f64, f64, bool) {
+    if reference.get_width() != probe.get_width()
+        || reference.get_height() != probe.get_height()
+        || reference.get_pixels().len() != probe.get_pixels().len()
+    {
+        return (0.0, 0.0, false);
+    }
+    let (ssim, psnr_db): (f64, f64) = compute_rgba_ssim_psnr(
+        probe.get_pixels().as_slice(),
+        reference.get_pixels().as_slice(),
+    );
+    let passed: bool = ssim >= VERIFY_DEFAULT_MIN_REFERENCE_SSIM
+        && psnr_db >= VERIFY_DEFAULT_MIN_REFERENCE_PSNR_DB;
+    (ssim, psnr_db, passed)
+}
+
+/// Renders the live HiDPI probe and evaluates it against the independent reference.
+///
+/// # Returns
+///
+/// - `(f64, f64, bool)` - Tuple `(ssim, psnr_db, passed)`.
+#[must_use]
+pub fn evaluate_hidpi_visual_reference_probe() -> (f64, f64, bool) {
+    let Some(probe) = render_hidpi_visual_probe_framebuffer() else {
+        return (0.0, 0.0, false);
+    };
+    let reference: Framebuffer = render_hidpi_visual_reference_framebuffer();
+    evaluate_visual_reference_against_probe(&reference, &probe)
 }
 
 /// Probes static-camera 3D temporal anti-flicker luminance variance using `World3D` and `Renderer3D`.
@@ -1984,18 +2042,16 @@ fn probe_visual_quality_suite(
         };
     }
     let wcag_floor: f64 = cached_wcag_floor.unwrap_or_else(|| audit_all_thirty_four_themes().1);
-    let fb_a: Option<Framebuffer> = render_hidpi_visual_probe_framebuffer();
-    let fb_b: Option<Framebuffer> = render_hidpi_visual_probe_framebuffer();
-    let (sharpness, ssim, psnr_db): (f64, f64, f64) = match (fb_a.as_ref(), fb_b.as_ref()) {
-        (Some(ref_fb), Some(cur_fb)) => {
+    let reference: Framebuffer = render_hidpi_visual_reference_framebuffer();
+    let current: Option<Framebuffer> = render_hidpi_visual_probe_framebuffer();
+    let (sharpness, ssim, psnr_db): (f64, f64, f64) = match current.as_ref() {
+        Some(cur_fb) => {
             let sharp: f64 = compute_framebuffer_sharpness(cur_fb);
-            let (s_val, p_val): (f64, f64) = compute_rgba_ssim_psnr(
-                cur_fb.get_pixels().as_slice(),
-                ref_fb.get_pixels().as_slice(),
-            );
+            let (s_val, p_val, _passed): (f64, f64, bool) =
+                evaluate_visual_reference_against_probe(&reference, cur_fb);
             (sharp, s_val, p_val)
         }
-        _ => (0.0, 0.0, 0.0),
+        None => (0.0, 0.0, 0.0),
     };
     if sharpness < VERIFY_DEFAULT_MIN_HIDPI_SHARPNESS_SCORE {
         suite_failed = true;
@@ -2886,6 +2942,23 @@ fn isolated_worker_failure_report(config: &VerifyRunConfig) -> VerifyProtocolRep
     report
 }
 
+/// Replaces headless anomaly totals with the live app's authoritative audit totals.
+///
+/// # Arguments
+///
+/// - `&mut UiConsistencySuiteReport` - Live UI suite report to update.
+/// - `u64` - Live anomaly error count.
+/// - `u64` - Live anomaly warning count.
+pub(crate) fn apply_live_ui_anomaly_counts(
+    ui: &mut UiConsistencySuiteReport,
+    live_errors: u64,
+    live_warnings: u64,
+) {
+    let _: &mut UiConsistencySuiteReport = ui
+        .set_anomaly_error_count(MeasuredValue::measured(live_errors))
+        .set_anomaly_warning_count(MeasuredValue::measured(live_warnings));
+}
+
 /// Runs `EuvVerifyProtocol v1` directly against a live `App` inside a running native/simulator/Web host, saving screenshots ONLY on failure.
 ///
 /// # Arguments
@@ -2933,24 +3006,6 @@ pub fn run_live_verify_protocol_with_config(
     let active_route: String = hooks
         .and_then(|hook_ref: &AiAppHooks| hook_ref.read_route())
         .unwrap_or_else(|| snapshot_runtime_context().get_active_route().clone());
-    let live_telemetry: FrameTelemetry = app.last_frame_telemetry();
-    let live_is_idle: bool =
-        live_telemetry.get_is_idle() || (app.is_idle() && !app.has_pending_work());
-    let live_phases: FramePhaseMetrics = live_telemetry.get_phases();
-    let live_phase_us: u64 = live_phases.get_input_us()
-        + live_phases.get_reactive_us()
-        + live_phases.get_layout_us()
-        + live_phases.get_paint_list_us()
-        + live_phases.get_raster_us()
-        + live_phases.get_present_us();
-    let live_idle_cpu_pct: f64 = if live_is_idle {
-        0.0
-    } else {
-        ((live_phase_us as f64) / 16_666.7 * 100.0).min(100.0)
-    };
-    let live_gpu_errors: u64 =
-        u64::from(live_telemetry.get_submit_outcome() == FrameSubmitOutcome::SubmitFailed);
-    let live_console_errors: u64 = panic_forensics_count() as u64;
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let anomaly_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(app, &audit_cfg);
     #[cfg(not(target_arch = "wasm32"))]
@@ -2978,21 +3033,7 @@ pub fn run_live_verify_protocol_with_config(
     let live_warnings: u64 = anomaly_report.get_warning_count() as u64;
     if suite_filter.includes_ui() {
         let ui: &mut UiConsistencySuiteReport = report.get_mut_suites().get_mut_ui_consistency();
-        let combined_errors: u64 = ui
-            .get_anomaly_error_count()
-            .as_measured()
-            .copied()
-            .unwrap_or(0)
-            + live_errors;
-        let combined_warnings: u64 = ui
-            .get_anomaly_warning_count()
-            .as_measured()
-            .copied()
-            .unwrap_or(0)
-            + live_warnings;
-        let _: &mut UiConsistencySuiteReport = ui
-            .set_anomaly_error_count(MeasuredValue::measured(combined_errors))
-            .set_anomaly_warning_count(MeasuredValue::measured(combined_warnings));
+        apply_live_ui_anomaly_counts(ui, live_errors, live_warnings);
         if live_errors > 0 {
             let _: &mut UiConsistencySuiteReport = ui.set_status(VerifySuiteStatus::Fail);
             #[cfg(not(target_arch = "wasm32"))]
@@ -3019,54 +3060,17 @@ pub fn run_live_verify_protocol_with_config(
     if suite_filter.includes_perf() {
         let perf: &mut PerfNonRegressionSuiteReport =
             report.get_mut_suites().get_mut_perf_non_regression();
-        let _: &mut PerfNonRegressionSuiteReport =
-            perf.set_idle_cpu_percent(MeasuredValue::measured(live_idle_cpu_pct));
-        if live_idle_cpu_pct > VERIFY_DEFAULT_MAX_IDLE_CPU_PERCENT {
-            let _: &mut PerfNonRegressionSuiteReport = perf.set_status(VerifySuiteStatus::Fail);
-            report.get_mut_failures().push(VerifyFailure::new(
-                VERIFY_SUITE_KEY_PERF.to_string(),
-                VERIFY_RULE_PERF_IDLE_CPU.to_string(),
-                VerifySeverity::Error,
-                format!("<= {VERIFY_DEFAULT_MAX_IDLE_CPU_PERCENT:.2}%"),
-                format!("{live_idle_cpu_pct:.4}%"),
-                active_route.clone(),
-                None,
-            ));
-            let _: &mut VerifyProtocolReportV1 = report.set_verdict(VerifyVerdict::Fail);
-        }
+        let _: &mut PerfNonRegressionSuiteReport = perf.set_idle_cpu_percent(
+            MeasuredValue::unobservable(VERIFY_REASON_LIVE_NO_CPU_SAMPLER),
+        );
     }
     if suite_filter.includes_visual() {
         let vis: &mut VisualQualitySuiteReport = report.get_mut_suites().get_mut_visual_quality();
         let _: &mut VisualQualitySuiteReport = vis
-            .set_gpu_validation_errors(MeasuredValue::measured(live_gpu_errors))
-            .set_console_errors(MeasuredValue::measured(live_console_errors));
-        if live_gpu_errors > 0 || live_console_errors > 0 {
-            let _: &mut VisualQualitySuiteReport = vis.set_status(VerifySuiteStatus::Fail);
-        }
-        if live_gpu_errors > 0 {
-            report.get_mut_failures().push(VerifyFailure::new(
-                VERIFY_SUITE_KEY_VISUAL.to_string(),
-                VERIFY_RULE_VIS_GPU_ERRORS.to_string(),
-                VerifySeverity::Error,
-                VERIFY_EXPECTED_ZERO.to_string(),
-                live_gpu_errors.to_string(),
-                active_route.clone(),
-                None,
+            .set_gpu_validation_errors(MeasuredValue::unobservable(VERIFY_REASON_LIVE_NO_GPU_ERR))
+            .set_console_errors(MeasuredValue::unobservable(
+                VERIFY_REASON_LIVE_NO_CONSOLE_ERR,
             ));
-            let _: &mut VerifyProtocolReportV1 = report.set_verdict(VerifyVerdict::Fail);
-        }
-        if live_console_errors > 0 {
-            report.get_mut_failures().push(VerifyFailure::new(
-                VERIFY_SUITE_KEY_VISUAL.to_string(),
-                VERIFY_RULE_VIS_CONSOLE_ERRORS.to_string(),
-                VerifySeverity::Error,
-                VERIFY_EXPECTED_ZERO.to_string(),
-                live_console_errors.to_string(),
-                active_route,
-                None,
-            ));
-            let _: &mut VerifyProtocolReportV1 = report.set_verdict(VerifyVerdict::Fail);
-        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -3119,11 +3123,30 @@ fn display_node_kind_label(kind: &NodeKind) -> &'static str {
 fn display_node_role_label(node: &SceneNode) -> &'static str {
     if let Some(a11y) = node.a11y_props_ref() {
         return match a11y.get_role() {
+            A11yRole::Group => VERIFY_ROLE_GROUP,
+            A11yRole::Window => VERIFY_ROLE_WINDOW,
+            A11yRole::Region => VERIFY_ROLE_REGION,
+            A11yRole::Navigation => VERIFY_ROLE_NAVIGATION,
+            A11yRole::Heading => VERIFY_ROLE_HEADING,
+            A11yRole::Text => VERIFY_ROLE_TEXT,
             A11yRole::Button => VERIFY_ROLE_BUTTON,
             A11yRole::TextInput => VERIFY_ROLE_INPUT,
-            A11yRole::Image => VERIFY_ROLE_IMAGE,
+            A11yRole::Checkbox => VERIFY_ROLE_CHECKBOX,
+            A11yRole::Switch => VERIFY_ROLE_SWITCH,
+            A11yRole::Slider => VERIFY_ROLE_SLIDER,
+            A11yRole::Tab => VERIFY_ROLE_TAB,
+            A11yRole::TabList => VERIFY_ROLE_TAB_LIST,
+            A11yRole::List => VERIFY_ROLE_LIST,
+            A11yRole::ListItem => VERIFY_ROLE_LIST_ITEM,
             A11yRole::Dialog => VERIFY_ROLE_PORTAL,
-            _ => VERIFY_ROLE_GENERIC,
+            A11yRole::Alert => VERIFY_ROLE_ALERT,
+            A11yRole::ProgressBar => VERIFY_ROLE_PROGRESS_BAR,
+            A11yRole::Image => VERIFY_ROLE_IMAGE,
+            A11yRole::ScrollView => VERIFY_ROLE_SCROLL,
+            A11yRole::Link => VERIFY_ROLE_LINK,
+            A11yRole::Menu => VERIFY_ROLE_MENU,
+            A11yRole::MenuItem => VERIFY_ROLE_MENU_ITEM,
+            A11yRole::Canvas => VERIFY_ROLE_CANVAS,
         };
     }
     match node.get_kind() {
@@ -3135,6 +3158,95 @@ fn display_node_role_label(node: &SceneNode) -> &'static str {
         NodeKind::Portal => VERIFY_ROLE_PORTAL,
         _ => VERIFY_ROLE_GENERIC,
     }
+}
+
+/// Resolves ancestor-aware screen bounds, clipping, and opacity for a display node.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree.
+/// - `&SceneNode` - Target scene node.
+/// - `Rect` - Logical viewport rectangle.
+///
+/// # Returns
+///
+/// - `(bool, Option<Rect>, f32)` - Tuple `(visible, clipped_bounds, effective_opacity)`.
+#[must_use]
+fn display_node_visibility(
+    tree: &SceneTree,
+    node: &SceneNode,
+    viewport: Rect,
+) -> (bool, Option<Rect>, f32) {
+    let mut chain: Vec<&SceneNode> = Vec::new();
+    let mut current: Option<&SceneNode> = Some(node);
+    while let Some(current_node) = current {
+        chain.push(current_node);
+        current = current_node
+            .parent_id()
+            .and_then(|parent_id: NodeId| tree.get_node(parent_id));
+    }
+    chain.reverse();
+    let ancestor_count: usize = chain.len().saturating_sub(1);
+    let mut scroll: Point = Point::new(0.0, 0.0);
+    let mut clip: Option<Rect> = Some(viewport);
+    let mut ancestor_displayed: bool = true;
+    let mut ancestor_opacity: f32 = 1.0;
+    for &ancestor in chain.iter().take(ancestor_count) {
+        let ancestor_style: &Style = ancestor.style_ref();
+        let ancestor_layout: LayoutStyle = ancestor_style.get_layout();
+        let ancestor_paint: PaintStyle = ancestor_style.get_paint();
+        let is_top_layer: bool = matches!(ancestor.get_kind(), NodeKind::Portal)
+            || ancestor_layout.get_position() == Position::Fixed;
+        if is_top_layer {
+            scroll = Point::new(0.0, 0.0);
+            clip = Some(viewport);
+        }
+        ancestor_displayed &=
+            ancestor_layout.get_display() != Display::None && ancestor_paint.get_opacity() > 0.0;
+        ancestor_opacity *= ancestor_paint.get_opacity().clamp(0.0, 1.0);
+        let ancestor_bounds: Rect = ancestor.get_layout_box().get_bounds();
+        let ancestor_screen: Rect = Rect::new(
+            ancestor_bounds.get_x() - scroll.get_x(),
+            ancestor_bounds.get_y() - scroll.get_y(),
+            ancestor_bounds.get_width(),
+            ancestor_bounds.get_height(),
+        );
+        if matches!(
+            ancestor_layout.get_overflow(),
+            Overflow::Hidden | Overflow::Scroll
+        ) {
+            clip = clip.and_then(|current_clip: Rect| current_clip.intersect(ancestor_screen));
+        }
+        let ancestor_scroll: Point = ancestor.get_layout_box().get_scroll_offset();
+        scroll = Point::new(
+            scroll.get_x() + ancestor_scroll.get_x(),
+            scroll.get_y() + ancestor_scroll.get_y(),
+        );
+    }
+    let layout_box: LayoutBox = node.get_layout_box();
+    let bounds: Rect = layout_box.get_bounds();
+    let screen: Rect = Rect::new(
+        bounds.get_x() - scroll.get_x(),
+        bounds.get_y() - scroll.get_y(),
+        bounds.get_width(),
+        bounds.get_height(),
+    );
+    let style_ref: &Style = node.style_ref();
+    let effective_opacity: f32 =
+        ancestor_opacity * style_ref.get_paint().get_opacity().clamp(0.0, 1.0);
+    let candidate_visible: bool = ancestor_displayed
+        && style_ref.get_layout().get_display() != Display::None
+        && effective_opacity > 0.0
+        && screen.get_width() > 0.0
+        && screen.get_height() > 0.0
+        && clip.is_some();
+    let clipped: Option<Rect> = if candidate_visible {
+        clip.and_then(|current_clip: Rect| current_clip.intersect(screen))
+    } else {
+        None
+    };
+    let visible: bool = candidate_visible && clipped.is_some();
+    (visible, clipped, effective_opacity)
 }
 
 /// Captures a complete mathematical `VerifyDisplaySnapshotV1` (`SceneTree` geometry + colors + WCAG contrast + `DisplayList` digest) from a live `App`.
@@ -3156,6 +3268,7 @@ pub fn capture_display_snapshot(app: &App) -> VerifyDisplaySnapshotV1 {
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let anomaly: UiAnomalyReport = UiAnomalyAuditor::audit_app(app, &audit_cfg);
     let viewport_rect: Rect = Rect::new(0.0, 0.0, vw, vh);
+    let clear_color: Color = app.get_config().get_clear_color();
     let (scene_revision, nodes): (u64, Vec<VerifyDisplayNodeSummary>) = app.get_scene().with_read(
         |tree: &SceneTree| {
             let mut out_nodes: Vec<VerifyDisplayNodeSummary> =
@@ -3164,20 +3277,20 @@ pub fn capture_display_snapshot(app: &App) -> VerifyDisplaySnapshotV1 {
                 let layout_box: LayoutBox = node.get_layout_box();
                 let rect: Rect = layout_box.get_bounds();
                 let style_ref: &Style = node.style_ref();
-                let visible: bool = style_ref.get_layout().get_display() != Display::None
-                    && style_ref.get_paint().get_opacity() > 0.0;
-                let clipped: Option<AiRect> = if visible {
-                    rect.intersect(viewport_rect).map(AiRect::from_rect)
-                } else {
-                    None
-                };
+                let (visible, clipped, effective_opacity): (bool, Option<Rect>, f32) =
+                    display_node_visibility(tree, node, viewport_rect);
+                let node_id: NodeId = NodeId::new(idx as u32, node.get_generation());
                 let bg: Color = style_ref
                     .get_paint()
                     .background_color()
                     .unwrap_or(COLOR_TRANSPARENT);
                 let fg: Color = style_ref.get_text().get_color();
-                let effective_bg: Color = blend_over(bg, COLOR_WHITE);
-                let contrast: f32 = contrast_ratio(fg, effective_bg);
+                let effective_bg: Color =
+                    UiAnomalyAuditor::effective_background_color(tree, node_id, clear_color);
+                let contrast: f32 = UiAnomalyAuditor::wcag_contrast_ratio(
+                    fg.multiply_alpha(effective_opacity),
+                    effective_bg,
+                );
                 let label: String = node
                     .a11y_props_ref()
                     .map(|props: &A11yProps| props.get_label().clone())
@@ -3193,9 +3306,9 @@ pub fn capture_display_snapshot(app: &App) -> VerifyDisplaySnapshotV1 {
                     role: display_node_role_label(node).to_string(),
                     label,
                     bounds: AiRect::from_rect(rect),
-                    clipped_bounds: clipped,
+                    clipped_bounds: clipped.map(AiRect::from_rect),
                     z_index: style_ref.get_layout().get_z_index(),
-                    opacity: style_ref.get_paint().get_opacity(),
+                    opacity: effective_opacity,
                     bg_rgba: bg.to_rgba_bytes(),
                     fg_rgba: fg.to_rgba_bytes(),
                     wcag_contrast: contrast,

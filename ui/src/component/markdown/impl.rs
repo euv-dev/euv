@@ -977,19 +977,19 @@ impl EuvCodeBlock {
             Width::Size(Length::Number(9.0))
             Height::Size(Length::Number(9.0))
             Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(Color::hex(CODE_DOT_RED))
+            Paint::Background(live_palette.get_destructive())
         };
         let view_fifth_style: Style = style! {
             Width::Size(Length::Number(9.0))
             Height::Size(Length::Number(9.0))
             Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(Color::hex(CODE_DOT_YELLOW))
+            Paint::Background(live_palette.get_warning())
         };
         let view_sixth_style: Style = style! {
             Width::Size(Length::Number(9.0))
             Height::Size(Length::Number(9.0))
             Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(Color::hex(CODE_DOT_GREEN))
+            Paint::Background(live_palette.get_success())
         };
         let text_fifth_style: Style = style! {
             Flex::Grow(FlexFactor::One)
@@ -4231,16 +4231,8 @@ impl EuvMarkdownParagraph {
             }
             return Self::mount_plain_in_tree(tree, &plain, palette, para_select);
         }
-        let hl_colors: (Color, Color) = match tokens.get_mode() {
-            ThemeMode::Light => (
-                Color::hex(MD_HIGHLIGHT_LIGHT_BG),
-                Color::hex(MD_HIGHLIGHT_LIGHT_FG),
-            ),
-            ThemeMode::Dark => (
-                Color::hex(MD_HIGHLIGHT_DARK_BG),
-                Color::hex(MD_HIGHLIGHT_DARK_FG),
-            ),
-        };
+        let highlight_surface: SurfaceColors = palette.surface(SurfaceRole::Warning);
+        let hl_colors: (Color, Color) = (highlight_surface.get_bg(), highlight_surface.get_fg());
         let on_link_ref: Option<&MarkdownStrCallback> = on_link.as_ref();
         let is_badge_row: bool = inlines.iter().any(|seg: &EuvMarkdownInline| {
             matches!(
