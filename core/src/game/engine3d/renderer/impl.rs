@@ -3680,6 +3680,10 @@ impl Renderer3D {
         let raw_rg: &[f32] = raw.refl_g.as_slice();
         let raw_rb: &[f32] = raw.refl_b.as_slice();
         if !denoise_gi {
+            if !raw_valid[row_start..row_end].contains(&1) {
+                dst.valid[..gw].fill(0);
+                return;
+            }
             dst.gi_r[..gw].copy_from_slice(&raw.gi_r[row_start..row_end]);
             dst.gi_g[..gw].copy_from_slice(&raw.gi_g[row_start..row_end]);
             dst.gi_b[..gw].copy_from_slice(&raw.gi_b[row_start..row_end]);
@@ -3698,18 +3702,18 @@ impl Renderer3D {
                 let x1: usize = (gx + 1).min(gw - 1);
                 let depth_tol: f32 = c_depth.mul_add(0.22, 0.75);
                 let inv_depth_tol: f32 = 1.0 / depth_tol;
-                let mut w_sum: f32 = 0.0;
-                let mut s_sum: f32 = 0.0;
-                let mut rr_sum: f32 = 0.0;
-                let mut rg_sum: f32 = 0.0;
-                let mut rb_sum: f32 = 0.0;
+                let mut w_sum: f32 = 1.8;
+                let mut s_sum: f32 = raw_shadow[idx] * 1.8;
+                let mut rr_sum: f32 = raw_rr[idx] * 1.8;
+                let mut rg_sum: f32 = raw_rg[idx] * 1.8;
+                let mut rb_sum: f32 = raw_rb[idx] * 1.8;
                 for ny in y0..=y1 {
                     let row_off: usize = ny * gw;
                     let row_wt_diag: f32 = if ny == gy { 1.0 } else { 0.6 };
                     let row_wt_center: f32 = if ny == gy { 1.8 } else { 1.0 };
                     for nx in x0..=x1 {
                         let nb_i: usize = row_off + nx;
-                        if raw_valid[nb_i] == 0 {
+                        if nb_i == idx || raw_valid[nb_i] == 0 {
                             continue;
                         }
                         let ndot: f32 = c_nx.mul_add(
@@ -3737,18 +3741,11 @@ impl Renderer3D {
                 dst.nx[gx] = c_nx;
                 dst.ny[gx] = c_ny;
                 dst.nz[gx] = c_nz;
-                if w_sum > 1e-4 {
-                    let inv_w: f32 = 1.0 / w_sum;
-                    dst.shadow[gx] = s_sum * inv_w;
-                    dst.refl_r[gx] = rr_sum * inv_w;
-                    dst.refl_g[gx] = rg_sum * inv_w;
-                    dst.refl_b[gx] = rb_sum * inv_w;
-                } else {
-                    dst.shadow[gx] = raw_shadow[idx];
-                    dst.refl_r[gx] = raw_rr[idx];
-                    dst.refl_g[gx] = raw_rg[idx];
-                    dst.refl_b[gx] = raw_rb[idx];
-                }
+                let inv_w: f32 = 1.0 / w_sum;
+                dst.shadow[gx] = s_sum * inv_w;
+                dst.refl_r[gx] = rr_sum * inv_w;
+                dst.refl_g[gx] = rg_sum * inv_w;
+                dst.refl_b[gx] = rb_sum * inv_w;
             }
             return;
         }
@@ -3805,22 +3802,22 @@ impl Renderer3D {
                     let x1: usize = (gx + 1).min(gw - 1);
                     let depth_tol: f32 = c_depth.mul_add(0.22, 0.75);
                     let inv_depth_tol: f32 = 1.0 / depth_tol;
-                    let mut w_sum: f32 = 0.0;
-                    let mut s_sum: f32 = 0.0;
-                    let mut rr_sum: f32 = 0.0;
-                    let mut rg_sum: f32 = 0.0;
-                    let mut rb_sum: f32 = 0.0;
-                    let mut gi_r: f32 = 0.0;
-                    let mut gi_g: f32 = 0.0;
-                    let mut gi_b: f32 = 0.0;
-                    let mut ao_sum: f32 = 0.0;
+                    let mut w_sum: f32 = 1.8;
+                    let mut s_sum: f32 = (*p_sh.add(idx)) * 1.8;
+                    let mut rr_sum: f32 = (*p_rr.add(idx)) * 1.8;
+                    let mut rg_sum: f32 = (*p_rg.add(idx)) * 1.8;
+                    let mut rb_sum: f32 = (*p_rb.add(idx)) * 1.8;
+                    let mut gi_r: f32 = (*p_gr.add(idx)) * 1.8;
+                    let mut gi_g: f32 = (*p_gg.add(idx)) * 1.8;
+                    let mut gi_b: f32 = (*p_gb.add(idx)) * 1.8;
+                    let mut ao_sum: f32 = (*p_ao.add(idx)) * 1.8;
                     for ny in y0..=y1 {
                         let row_off: usize = ny * gw;
                         let row_wt_diag: f32 = if ny == gy { 1.0 } else { 0.6 };
                         let row_wt_center: f32 = if ny == gy { 1.8 } else { 1.0 };
                         for nx in x0..=x1 {
                             let nb_i: usize = row_off + nx;
-                            if *p_val.add(nb_i) == 0 {
+                            if nb_i == idx || *p_val.add(nb_i) == 0 {
                                 continue;
                             }
                             let ndot: f32 = c_nx.mul_add(
@@ -3852,26 +3849,15 @@ impl Renderer3D {
                     *dst.nx.as_mut_ptr().add(gx) = c_nx;
                     *dst.ny.as_mut_ptr().add(gx) = c_ny;
                     *dst.nz.as_mut_ptr().add(gx) = c_nz;
-                    if w_sum > 1e-4 {
-                        let inv_w: f32 = 1.0 / w_sum;
-                        *dst.shadow.as_mut_ptr().add(gx) = s_sum * inv_w;
-                        *dst.refl_r.as_mut_ptr().add(gx) = rr_sum * inv_w;
-                        *dst.refl_g.as_mut_ptr().add(gx) = rg_sum * inv_w;
-                        *dst.refl_b.as_mut_ptr().add(gx) = rb_sum * inv_w;
-                        *dst.gi_r.as_mut_ptr().add(gx) = gi_r * inv_w;
-                        *dst.gi_g.as_mut_ptr().add(gx) = gi_g * inv_w;
-                        *dst.gi_b.as_mut_ptr().add(gx) = gi_b * inv_w;
-                        *dst.ao.as_mut_ptr().add(gx) = ao_sum * inv_w;
-                    } else {
-                        *dst.shadow.as_mut_ptr().add(gx) = *p_sh.add(idx);
-                        *dst.refl_r.as_mut_ptr().add(gx) = *p_rr.add(idx);
-                        *dst.refl_g.as_mut_ptr().add(gx) = *p_rg.add(idx);
-                        *dst.refl_b.as_mut_ptr().add(gx) = *p_rb.add(idx);
-                        *dst.gi_r.as_mut_ptr().add(gx) = *p_gr.add(idx);
-                        *dst.gi_g.as_mut_ptr().add(gx) = *p_gg.add(idx);
-                        *dst.gi_b.as_mut_ptr().add(gx) = *p_gb.add(idx);
-                        *dst.ao.as_mut_ptr().add(gx) = *p_ao.add(idx);
-                    }
+                    let inv_w: f32 = 1.0 / w_sum;
+                    *dst.shadow.as_mut_ptr().add(gx) = s_sum * inv_w;
+                    *dst.refl_r.as_mut_ptr().add(gx) = rr_sum * inv_w;
+                    *dst.refl_g.as_mut_ptr().add(gx) = rg_sum * inv_w;
+                    *dst.refl_b.as_mut_ptr().add(gx) = rb_sum * inv_w;
+                    *dst.gi_r.as_mut_ptr().add(gx) = gi_r * inv_w;
+                    *dst.gi_g.as_mut_ptr().add(gx) = gi_g * inv_w;
+                    *dst.gi_b.as_mut_ptr().add(gx) = gi_b * inv_w;
+                    *dst.ao.as_mut_ptr().add(gx) = ao_sum * inv_w;
                 }
             }
             return;

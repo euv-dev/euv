@@ -407,7 +407,7 @@ pub fn format_verify_comparison_table(
     let c_perf: &PerfNonRegressionSuiteReport = curr.get_suites().get_perf_non_regression();
     let p_vis: &VisualQualitySuiteReport = prev.get_suites().get_visual_quality();
     let c_vis: &VisualQualitySuiteReport = curr.get_suites().get_visual_quality();
-    let rows: [String; 11] = [
+    let rows: [String; 13] = [
         format!(
             "  {VERIFY_DIFF_HEADER} {} -> {}",
             prev.get_commit_sha(),
@@ -462,6 +462,16 @@ pub fn format_verify_comparison_table(
             VERIFY_METRIC_VIS_FLICKER,
             p_vis.get_temporal_3d_flicker_variance(),
             c_vis.get_temporal_3d_flicker_variance(),
+        ),
+        format_f64_diff_row(
+            VERIFY_METRIC_VIS_SSIM,
+            p_vis.get_reference_ssim(),
+            c_vis.get_reference_ssim(),
+        ),
+        format_f64_diff_row(
+            VERIFY_METRIC_VIS_PSNR,
+            p_vis.get_reference_psnr_db(),
+            c_vis.get_reference_psnr_db(),
         ),
     ];
     rows.join("\n")

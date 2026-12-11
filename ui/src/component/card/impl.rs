@@ -68,25 +68,21 @@ impl EuvCard {
                 let mut head_nodes: [NodeId; 2] = [NodeId::default(); 2];
                 let mut head_len: usize = 0;
                 if !title.is_empty() {
-                    let mut title_st: Style = Style::default();
-                    let _: &mut LayoutStyle =
-                        title_st.get_mut_layout().set_width(Length::Percent(100.0));
-                    let _: &mut TextStyle = title_st
-                        .get_mut_text()
-                        .set_font_size(geometry.get_font_heading())
-                        .set_weight(FontWeight::SemiBold)
-                        .set_color(card_surface.get_fg());
+                    let title_st: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Text::Size(Length::Number(geometry.get_font_heading()))
+                        Text::Weight(FontWeight::SemiBold)
+                        Text::Color(card_surface.get_fg())
+                    };
                     head_nodes[head_len] = tree.create_text(title.clone(), title_st);
                     head_len += 1;
                 }
                 if !subtitle.is_empty() {
-                    let mut sub_st: Style = Style::default();
-                    let _: &mut LayoutStyle =
-                        sub_st.get_mut_layout().set_width(Length::Percent(100.0));
-                    let _: &mut TextStyle = sub_st
-                        .get_mut_text()
-                        .set_font_size(13.0)
-                        .set_color(theme_palette.get_muted_foreground());
+                    let sub_st: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Text::Size(Length::Number(13.0))
+                        Text::Color(theme_palette.get_muted_foreground())
+                    };
                     head_nodes[head_len] = tree.create_text(subtitle.clone(), sub_st);
                     head_len += 1;
                 }
@@ -121,51 +117,45 @@ impl EuvHeader {
         let geometry: ThemeGeometry = tokens.get_geometry();
         let bg_surface: SurfaceColors = theme_palette.surface(SurfaceRole::Background);
         let Self {
-            title, subtitle, ..
+            title,
+            subtitle,
+            style,
+            ..
         } = self;
         let mut a11y: A11yProps = A11yProps::new(A11yRole::Heading, title.clone());
         let _: &mut A11yProps = a11y.set_heading_level(1);
-        let mut col_st: Style = Style::default();
-        let _: &mut LayoutStyle = col_st
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Column)
-            .set_width(Length::Percent(100.0))
-            .set_min_width(Length::Number(0.0))
-            .set_row_gap(SPACE_XS)
-            .set_column_gap(SPACE_XS)
-            .set_padding(Edges::new(0.0, 0.0, SPACE_MD, 0.0));
-        let mut row_st: Style = Style::default();
-        let _: &mut LayoutStyle = row_st
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Row)
-            .set_width(Length::Percent(100.0))
-            .set_min_width(Length::Number(0.0))
-            .set_align_items(AlignItems::Stretch)
-            .set_row_gap(SPACE_SM)
-            .set_column_gap(SPACE_SM);
-        let mut accent_st: Style = Style::default();
-        let _: &mut LayoutStyle = accent_st
-            .get_mut_layout()
-            .set_width(Length::Number(4.0))
-            .set_min_height(Length::Number(24.0))
-            .set_align_self(AlignSelf::Stretch)
-            .set_flex_shrink(0.0);
-        let _: &mut PaintStyle = accent_st
-            .get_mut_paint()
-            .set_radius(CornerRadius::all(RADIUS_PILL))
-            .set_background(Some(theme_palette.get_primary()));
-        let mut title_st: Style = Style::default();
-        let _: &mut LayoutStyle = title_st
-            .get_mut_layout()
-            .set_flex_grow(1.0)
-            .set_flex_shrink(1.0)
-            .set_min_width(Length::Number(0.0));
-        let _: &mut TextStyle = title_st
-            .get_mut_text()
-            .set_font_size(geometry.get_font_title())
-            .set_weight(FontWeight::Bold)
-            .set_overflow(TextOverflow::Wrap)
-            .set_color(bg_surface.get_fg());
+        let col_st: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Space::Gap(Length::Number(SPACE_XS))
+            Space::Padding(Edges::new(0.0, 0.0, SPACE_MD, 0.0))
+        }
+        .with_overrides(*style);
+        let row_st: Style = style! {
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Stretch)
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        let accent_st: Style = style! {
+            Width::Size(Length::Number(4.0))
+            Height::Min(Length::Number(24.0))
+            Flex::AlignSelf(AlignSelf::Stretch)
+            Flex::Shrink(FlexFactor::None)
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Paint::Background(theme_palette.get_primary())
+        };
+        let title_st: Style = style! {
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(geometry.get_font_title()))
+            Text::Weight(FontWeight::Bold)
+            Text::Overflow(TextOverflow::Wrap)
+            Text::Color(bg_surface.get_fg())
+        };
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let root: NodeId = tree.create_view(col_st);
@@ -177,13 +167,11 @@ impl EuvHeader {
                 }
                 tree.append_children(header_row, &[accent, title_id]);
                 if !subtitle.is_empty() {
-                    let mut sub_st: Style = Style::default();
-                    let _: &mut LayoutStyle =
-                        sub_st.get_mut_layout().set_width(Length::Percent(100.0));
-                    let _: &mut TextStyle = sub_st
-                        .get_mut_text()
-                        .set_font_size(geometry.get_font_body())
-                        .set_color(theme_palette.get_muted_foreground());
+                    let sub_st: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Text::Size(Length::Number(geometry.get_font_body()))
+                        Text::Color(theme_palette.get_muted_foreground())
+                    };
                     let sub_id: NodeId = tree.create_text(subtitle.clone(), sub_st);
                     tree.append_children(root, &[header_row, sub_id]);
                 } else {
@@ -238,6 +226,7 @@ impl EuvStatCard {
             label,
             value,
             caption,
+            style,
             ..
         } = self;
         let mut root_st: Style = init_tok.card_style();
@@ -246,41 +235,34 @@ impl EuvStatCard {
             .set_width(Length::Percent(100.0))
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM);
-        let mut head_row_st: Style = Style::default();
-        let _: &mut LayoutStyle = head_row_st
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Row)
-            .set_width(Length::Percent(100.0))
-            .set_justify_content(JustifyContent::SpaceBetween)
-            .set_align_items(AlignItems::Center)
-            .set_column_gap(SPACE_SM);
-        let mut lbl_st: Style = Style::default();
-        let _: &mut LayoutStyle = lbl_st
-            .get_mut_layout()
-            .set_flex_shrink(1.0)
-            .set_min_width(Length::Number(0.0));
-        let _: &mut TextStyle = lbl_st
-            .get_mut_text()
-            .set_font_size(12.0)
-            .set_weight(FontWeight::SemiBold)
-            .set_color(theme_palette.get_muted_foreground());
-        let mut bar_st: Style = Style::default();
-        let _: &mut LayoutStyle = bar_st
-            .get_mut_layout()
-            .set_width(Length::Number(24.0))
-            .set_height(Length::Number(4.0))
-            .set_flex_shrink(0.0);
-        let _: &mut PaintStyle = bar_st
-            .get_mut_paint()
-            .set_radius(CornerRadius::all(RADIUS_PILL))
-            .set_background(Some(theme_palette.get_primary()));
-        let mut val_st: Style = Style::default();
-        let _: &mut LayoutStyle = val_st.get_mut_layout().set_width(Length::Percent(100.0));
-        let _: &mut TextStyle = val_st
-            .get_mut_text()
-            .set_font_size(26.0)
-            .set_weight(FontWeight::Bold)
-            .set_color(card_surface.get_fg());
+        root_st = root_st.with_overrides(*style);
+        let head_row_st: Style = style! {
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::ColumnGap(Length::Number(SPACE_SM))
+        };
+        let lbl_st: Style = style! {
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(theme_palette.get_muted_foreground())
+        };
+        let bar_st: Style = style! {
+            Width::Size(Length::Number(24.0))
+            Height::Size(Length::Number(4.0))
+            Flex::Shrink(FlexFactor::None)
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Paint::Background(theme_palette.get_primary())
+        };
+        let val_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(26.0))
+            Text::Weight(FontWeight::Bold)
+            Text::Color(card_surface.get_fg())
+        };
         let (root, cap_nodes): (NodeId, Option<(NodeId, NodeId)>) = ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let root: NodeId = tree.create_view(root_st);
@@ -291,29 +273,23 @@ impl EuvStatCard {
                 let val_id: NodeId = tree.create_text(value.clone(), val_st);
                 if !caption.is_empty() {
                     let (cap_bg, cap_fg): (Color, Color) = Self::caption_colors(theme_palette);
-                    let mut cap_row_st: Style = Style::default();
-                    let _: &mut LayoutStyle = cap_row_st
-                        .get_mut_layout()
-                        .set_flex_direction(FlexDirection::Row)
-                        .set_max_width(Length::Percent(100.0))
-                        .set_padding(Edges::symmetric(SPACE_XS, 10.0))
-                        .set_align_items(AlignItems::Center)
-                        .set_overflow(Overflow::Hidden);
-                    let _: &mut PaintStyle = cap_row_st
-                        .get_mut_paint()
-                        .set_radius(CornerRadius::all(geometry.get_radius_sm().max(0.0)))
-                        .set_background(Some(cap_bg));
-                    let mut cap_txt_st: Style = Style::default();
-                    let _: &mut LayoutStyle = cap_txt_st
-                        .get_mut_layout()
-                        .set_max_width(Length::Percent(100.0))
-                        .set_flex_shrink(1.0)
-                        .set_min_width(Length::Number(0.0));
-                    let _: &mut TextStyle = cap_txt_st
-                        .get_mut_text()
-                        .set_font_size(11.0)
-                        .set_weight(FontWeight::SemiBold)
-                        .set_color(cap_fg);
+                    let cap_row_st: Style = style! {
+                        Flex::Direction(FlexDirection::Row)
+                        Width::Max(Length::Percent(100.0))
+                        Space::Padding(Edges::symmetric(SPACE_XS, 10.0))
+                        Flex::AlignItems(AlignItems::Center)
+                        Layout::Overflow(Overflow::Hidden)
+                        Paint::Radius(Length::Number(geometry.get_radius_sm().max(0.0)))
+                        Paint::Background(cap_bg)
+                    };
+                    let cap_txt_st: Style = style! {
+                        Width::Max(Length::Percent(100.0))
+                        Flex::Shrink(FlexFactor::One)
+                        Width::Min(Length::Number(0.0))
+                        Text::Size(Length::Number(11.0))
+                        Text::Weight(FontWeight::SemiBold)
+                        Text::Color(cap_fg)
+                    };
                     let cap_row: NodeId = tree.create_view(cap_row_st);
                     let cap_txt: NodeId = tree.create_text(caption.clone(), cap_txt_st);
                     tree.append_child(cap_row, cap_txt);

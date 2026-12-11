@@ -46,3 +46,5 @@ pub(crate) const VERIFY_METRIC_PERF_TTFF: &str = "perf.cold_ttff_ms";
 pub(crate) const VERIFY_METRIC_PERF_ALLOCS: &str = "perf.steady_state_alloc_count";
 pub(crate) const VERIFY_METRIC_VIS_SHARP: &str = "visual.hidpi_sharpness_score";
 pub(crate) const VERIFY_METRIC_VIS_FLICKER: &str = "visual.temporal_3d_flicker_variance";
+pub(crate) const VERIFY_METRIC_VIS_SSIM: &str = "visual.reference_ssim";
+pub(crate) const VERIFY_METRIC_VIS_PSNR: &str = "visual.reference_psnr_db";

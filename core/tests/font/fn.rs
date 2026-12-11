@@ -1116,3 +1116,46 @@ fn native_text_metrics_single_source_matches_rasterized_advances_for_mixed_cjk_l
     assert!(italic_slash.get_width() >= italic_slash.get_advance());
     assert!(italic_slash.get_bearing_x() <= 0);
 }
+
+#[test]
+fn for_each_wrapped_line_matches_measure_across_ascii_cjk_emoji_and_overflow_modes() {
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let samples: [&str; 7] = [
+        "",
+        "Single line ASCII",
+        "Line one\nLine two\nLine three",
+        "The quick brown fox jumps over the lazy dog with    multiple spaces",
+        "中文混排 English 文本自动换行测试 480Hz 引擎",
+        "Emoji 🚀👨‍👩‍👧‍👦🇨🇳 and café accents wrapping test",
+        "SupercalifragilisticexpialidociousLongUnbreakableWord1234567890",
+    ];
+    let overflows: [TextOverflow; 3] = [
+        TextOverflow::Wrap,
+        TextOverflow::Ellipsis,
+        TextOverflow::Clip,
+    ];
+    let widths: [Option<f32>; 4] = [None, Some(48.0), Some(110.0), Some(240.0)];
+    for overflow in overflows {
+        let mut style: TextStyle = *TextStyle::default().set_font_size(14.0);
+        let _: &mut TextStyle = style.set_overflow(overflow);
+        for &max_w in widths.iter() {
+            for &sample in samples.iter() {
+                let measured: TextLayoutResult = measurer.measure(sample, style, max_w);
+                let expected: Vec<&str> = measured
+                    .get_lines()
+                    .iter()
+                    .map(|line: &TextLine| line.get_text().as_str())
+                    .collect();
+                let mut streamed: Vec<String> = Vec::new();
+                let line_h: f32 =
+                    measurer.for_each_wrapped_line(sample, style, max_w, |line: &str| {
+                        streamed.push(line.to_string());
+                    });
+                assert!((line_h - measured.get_line_height_px()).abs() <= 1e-4);
+                let streamed_refs: Vec<&str> =
+                    streamed.iter().map(|s: &String| s.as_str()).collect();
+                assert_eq!(streamed_refs, expected);
+            }
+        }
+    }
+}

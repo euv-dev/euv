@@ -168,19 +168,24 @@ impl LiquidOpticalRenderer {
         let max_y: usize = fh - 1;
         for py in 0..fh {
             let row: usize = py * fw;
-            for px in 0..fw {
-                tmp[row + px] = (src[row + px.saturating_sub(1)]
-                    + src[row + px] * 2.0
-                    + src[row + (px + 1).min(max_x)])
-                    * 0.25;
+            let src_row: &[f32] = &src[row..(row + fw)];
+            let tmp_row: &mut [f32] = &mut tmp[row..(row + fw)];
+            tmp_row[0] = (src_row[0] * 3.0 + src_row[1]) * 0.25;
+            for px in 1..max_x {
+                tmp_row[px] = (src_row[px - 1] + src_row[px] * 2.0 + src_row[px + 1]) * 0.25;
             }
+            tmp_row[max_x] = (src_row[max_x - 1] + src_row[max_x] * 3.0) * 0.25;
         }
         for py in 0..fh {
             let ym: usize = py.saturating_sub(1) * fw;
             let y0: usize = py * fw;
             let yp: usize = (py + 1).min(max_y) * fw;
+            let r_m: &[f32] = &tmp[ym..(ym + fw)];
+            let r_0: &[f32] = &tmp[y0..(y0 + fw)];
+            let r_p: &[f32] = &tmp[yp..(yp + fw)];
+            let dst_row: &mut [f32] = &mut src[y0..(y0 + fw)];
             for px in 0..fw {
-                src[y0 + px] = (tmp[ym + px] + tmp[y0 + px] * 2.0 + tmp[yp + px]) * 0.25;
+                dst_row[px] = (r_m[px] + r_0[px] * 2.0 + r_p[px]) * 0.25;
             }
         }
     }

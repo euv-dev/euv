@@ -1088,6 +1088,443 @@ impl DeterministicTextMeasurer {
             }
         }
     }
+
+    /// Flushes the active wrapped line slice directly into `visit` without allocating a `String` unless spaces were skipped.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source newline-free line slice.
+    /// - `f32` - Space character advance width.
+    /// - `&mut (bool, usize, usize, Option<String>, f32, usize, bool)` - Active wrapped line state tuple.
+    /// - `bool` - Whether trailing spaces should be stripped before visiting.
+    /// - `&mut CallbackFn` - Line visitor receiving the exact wrapped slice.
+    #[inline(always)]
+    fn flush_wrapped_line_visit<CallbackFn>(
+        raw_line: &str,
+        space_w: f32,
+        state: &mut (bool, usize, usize, Option<String>, f32, usize, bool),
+        trim_spaces: bool,
+        visit: &mut CallbackFn,
+    ) where
+        CallbackFn: FnMut(&str),
+    {
+        let (cur_has_chars, cur_start, cur_end, cur_overflow, cur_w, trailing_spaces, skipped): (
+            &mut bool,
+            &mut usize,
+            &mut usize,
+            &mut Option<String>,
+            &mut f32,
+            &mut usize,
+            &mut bool,
+        ) = (
+            &mut state.0,
+            &mut state.1,
+            &mut state.2,
+            &mut state.3,
+            &mut state.4,
+            &mut state.5,
+            &mut state.6,
+        );
+        if trim_spaces {
+            let trim_count: usize = *trailing_spaces;
+            for _ in 0..trim_count {
+                *cur_w = (*cur_w - space_w).max(0.0);
+            }
+            if let Some(mut buf) = cur_overflow.take() {
+                for _ in 0..trim_count {
+                    let _: Option<char> = buf.pop();
+                }
+                visit(&buf);
+            } else if *cur_has_chars {
+                let trimmed_end: usize = *cur_end - trim_count;
+                visit(&raw_line[*cur_start..trimmed_end]);
+            } else {
+                visit("");
+            }
+        } else if let Some(buf) = cur_overflow.take() {
+            visit(&buf);
+        } else if *cur_has_chars {
+            visit(&raw_line[*cur_start..*cur_end]);
+        } else {
+            visit("");
+        }
+        *cur_has_chars = false;
+        *cur_start = 0;
+        *cur_end = 0;
+        *cur_w = 0.0;
+        *trailing_spaces = 0;
+        *skipped = false;
+    }
+
+    /// Streams wrapped slices of one newline-free line directly into `visit` with zero heap allocations in the common path.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Single newline-free line slice.
+    /// - `f32` - Effective wrap width limit including `WRAP_WIDTH_EPSILON`.
+    /// - `(bool, f32, f32, f32, f32, f32, f32, f32)` - Precomputed style metrics tuple.
+    /// - `TextStyle` - Active typography style.
+    /// - `Option<&[f32; 128]>` - Optional cached native ASCII logical advance table.
+    /// - `&mut CallbackFn` - Line visitor receiving each wrapped line slice.
+    fn wrap_raw_line_visit<CallbackFn>(
+        raw_line: &str,
+        limit: f32,
+        metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
+        style: TextStyle,
+        native_ascii: Option<&[f32; 128]>,
+        visit: &mut CallbackFn,
+    ) where
+        CallbackFn: FnMut(&str),
+    {
+        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, det_space_w): (
+            bool,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = metrics;
+        let space_w: f32 =
+            native_ascii.map_or(det_space_w, |table: &[f32; 128]| table[b' ' as usize]);
+        let mut cur_state: (bool, usize, usize, Option<String>, f32, usize, bool) =
+            (false, 0, 0, None, 0.0, 0, false);
+        let mut word_has_chars: bool = false;
+        let mut word_start: usize = 0;
+        let mut word_end: usize = 0;
+        let mut word_w: f32 = 0.0;
+        if raw_line.is_ascii() {
+            for (byte_idx, &blue_val) in raw_line.as_bytes().iter().enumerate() {
+                let ch_w: f32 = Self::ascii_advance(
+                    blue_val,
+                    is_mono,
+                    font_size,
+                    bold_factor,
+                    letter_spacing,
+                    mono_w,
+                    native_ascii,
+                );
+                let ch_end: usize = byte_idx + 1;
+                if blue_val == b' ' {
+                    if cur_state.0 && cur_state.4 + word_w > limit {
+                        Self::flush_wrapped_line_visit(
+                            raw_line,
+                            space_w,
+                            &mut cur_state,
+                            true,
+                            visit,
+                        );
+                    }
+                    if word_has_chars {
+                        Self::append_wrapped_segment(
+                            raw_line,
+                            &mut cur_state,
+                            (word_start, word_end, word_w),
+                            false,
+                        );
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 {
+                        if cur_state.4 + ch_w <= limit {
+                            Self::append_wrapped_segment(
+                                raw_line,
+                                &mut cur_state,
+                                (byte_idx, ch_end, ch_w),
+                                true,
+                            );
+                        } else {
+                            cur_state.6 = true;
+                        }
+                    }
+                } else {
+                    if cur_state.0 && cur_state.4 + word_w + ch_w > limit && word_w + ch_w > limit {
+                        Self::flush_wrapped_line_visit(
+                            raw_line,
+                            space_w,
+                            &mut cur_state,
+                            true,
+                            visit,
+                        );
+                    }
+                    if word_has_chars && !cur_state.0 && word_w + ch_w > limit {
+                        visit(&raw_line[word_start..word_end]);
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if !word_has_chars {
+                        word_start = byte_idx;
+                        word_has_chars = true;
+                    }
+                    word_end = ch_end;
+                    word_w += ch_w;
+                }
+            }
+        } else {
+            let mut byte_idx: usize = 0;
+            let bytes: &[u8] = raw_line.as_bytes();
+            while byte_idx < bytes.len() {
+                let (ch_end, char_width, is_space, wide): (usize, f32, bool, bool) =
+                    Self::next_cluster_metrics(
+                        raw_line,
+                        bytes,
+                        byte_idx,
+                        metrics,
+                        style,
+                        native_ascii,
+                    );
+                if is_space {
+                    if cur_state.0 && cur_state.4 + word_w > limit {
+                        Self::flush_wrapped_line_visit(
+                            raw_line,
+                            space_w,
+                            &mut cur_state,
+                            true,
+                            visit,
+                        );
+                    }
+                    if word_has_chars {
+                        Self::append_wrapped_segment(
+                            raw_line,
+                            &mut cur_state,
+                            (word_start, word_end, word_w),
+                            false,
+                        );
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 {
+                        if cur_state.4 + char_width <= limit {
+                            Self::append_wrapped_segment(
+                                raw_line,
+                                &mut cur_state,
+                                (byte_idx, ch_end, char_width),
+                                true,
+                            );
+                        } else {
+                            cur_state.6 = true;
+                        }
+                    }
+                } else if wide {
+                    if word_has_chars {
+                        if cur_state.0 && cur_state.4 + word_w > limit {
+                            Self::flush_wrapped_line_visit(
+                                raw_line,
+                                space_w,
+                                &mut cur_state,
+                                true,
+                                visit,
+                            );
+                        }
+                        Self::append_wrapped_segment(
+                            raw_line,
+                            &mut cur_state,
+                            (word_start, word_end, word_w),
+                            false,
+                        );
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 && cur_state.4 + char_width > limit {
+                        Self::flush_wrapped_line_visit(
+                            raw_line,
+                            space_w,
+                            &mut cur_state,
+                            false,
+                            visit,
+                        );
+                    }
+                    Self::append_wrapped_segment(
+                        raw_line,
+                        &mut cur_state,
+                        (byte_idx, ch_end, char_width),
+                        false,
+                    );
+                } else {
+                    if cur_state.0
+                        && cur_state.4 + word_w + char_width > limit
+                        && word_w + char_width > limit
+                    {
+                        Self::flush_wrapped_line_visit(
+                            raw_line,
+                            space_w,
+                            &mut cur_state,
+                            true,
+                            visit,
+                        );
+                    }
+                    if word_has_chars && !cur_state.0 && word_w + char_width > limit {
+                        visit(&raw_line[word_start..word_end]);
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if !word_has_chars {
+                        word_start = byte_idx;
+                        word_has_chars = true;
+                    }
+                    word_end = ch_end;
+                    word_w += char_width;
+                }
+                byte_idx = ch_end;
+            }
+        }
+        if word_has_chars {
+            if cur_state.0 && cur_state.4 + word_w > limit {
+                Self::flush_wrapped_line_visit(raw_line, space_w, &mut cur_state, true, visit);
+            }
+            Self::append_wrapped_segment(
+                raw_line,
+                &mut cur_state,
+                (word_start, word_end, word_w),
+                false,
+            );
+        }
+        Self::flush_wrapped_line_visit(raw_line, space_w, &mut cur_state, true, visit);
+    }
+
+    /// Formats one unwrapped line with optional ellipsis truncation and passes it directly to `visit`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Single newline-free line slice.
+    /// - `TextStyle` - Active typography style.
+    /// - `Option<f32>` - Optional maximum width constraint.
+    /// - `(bool, f32, f32, f32, f32, f32, f32, f32)` - Precomputed style metrics tuple.
+    /// - `Option<&[f32; 128]>` - Optional cached native ASCII logical advance table.
+    /// - `&mut CallbackFn` - Line visitor receiving the formatted line slice.
+    fn visit_unwrapped_line<CallbackFn>(
+        raw_line: &str,
+        style: TextStyle,
+        max_width: Option<f32>,
+        metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
+        native_ascii: Option<&[f32; 128]>,
+        visit: &mut CallbackFn,
+    ) where
+        CallbackFn: FnMut(&str),
+    {
+        let (width, char_count): (f32, usize) =
+            Self::measure_raw_line_width(raw_line, metrics, style, native_ascii);
+        if style.get_overflow() == TextOverflow::Ellipsis
+            && let Some(limit) = max_width
+            && width > limit + 0.5
+            && limit > 0.0
+            && char_count > 2
+        {
+            let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, _): (
+                bool,
+                f32,
+                f32,
+                f32,
+                f32,
+                f32,
+                f32,
+                f32,
+            ) = metrics;
+            let dot_w: f32 = Self::ascii_advance(
+                ASCII_DOT_BYTE,
+                is_mono,
+                font_size,
+                bold_factor,
+                letter_spacing,
+                mono_w,
+                native_ascii,
+            );
+            let ellipsis_w: f32 = dot_w * 3.0;
+            if width <= ellipsis_w + 1.0 {
+                visit(raw_line);
+            } else {
+                let target_w: f32 = (limit - ellipsis_w).max(0.0);
+                let mut acc: f32 = 0.0;
+                let mut cut_bytes: usize = 0;
+                let mut byte_idx: usize = 0;
+                let bytes: &[u8] = raw_line.as_bytes();
+                while byte_idx < bytes.len() {
+                    let (next_idx, char_width, _, _): (usize, f32, bool, bool) =
+                        Self::next_cluster_metrics(
+                            raw_line,
+                            bytes,
+                            byte_idx,
+                            metrics,
+                            style,
+                            native_ascii,
+                        );
+                    if acc + char_width > target_w {
+                        break;
+                    }
+                    acc += char_width;
+                    cut_bytes = next_idx;
+                    byte_idx = next_idx;
+                }
+                let mut truncated: String = String::with_capacity(cut_bytes + 3);
+                truncated.push_str(&raw_line[..cut_bytes]);
+                truncated.push_str("...");
+                visit(&truncated);
+            }
+        } else {
+            visit(raw_line);
+        }
+    }
+
+    /// Streams every wrapped line of `text` to `visit` with zero heap allocations in the common path.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Measurer reference.
+    /// - `&str` - Input UTF-8 string.
+    /// - `TextStyle` - Active typography style.
+    /// - `Option<f32>` - Optional maximum available width constraint.
+    /// - `CallbackFn` - Line visitor receiving each wrapped line slice identical to `measure()`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Effective `line_height_px` for `style`.
+    pub(crate) fn for_each_wrapped_line<CallbackFn>(
+        &self,
+        text: &str,
+        style: TextStyle,
+        max_width: Option<f32>,
+        mut visit: CallbackFn,
+    ) -> f32
+    where
+        CallbackFn: FnMut(&str),
+    {
+        let line_height_px: f32 = (style.get_font_size() * style.get_line_height()).max(1.0);
+        if text.is_empty() {
+            return line_height_px;
+        }
+        let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) = Self::style_metrics(style);
+        let native_table: Option<[f32; 128]> = copy_effective_ascii_advances(style);
+        let native_ref: Option<&[f32; 128]> = native_table.as_ref();
+        let wrap_limit: Option<f32> = match style.get_overflow() {
+            TextOverflow::Wrap => max_width.filter(|width_val: &f32| *width_val > 0.0),
+            TextOverflow::Clip | TextOverflow::Ellipsis => None,
+        };
+        let single_raw_line: bool = !text.as_bytes().contains(&b'\n');
+        if single_raw_line && wrap_limit.is_none() {
+            Self::visit_unwrapped_line(text, style, max_width, metrics, native_ref, &mut visit);
+            return line_height_px;
+        }
+        if let Some(raw_limit) = wrap_limit {
+            let limit: f32 = raw_limit.max(1.0) + WRAP_WIDTH_EPSILON;
+            if single_raw_line {
+                Self::wrap_raw_line_visit(text, limit, metrics, style, native_ref, &mut visit);
+            } else {
+                for raw_line in text.split('\n') {
+                    Self::wrap_raw_line_visit(
+                        raw_line, limit, metrics, style, native_ref, &mut visit,
+                    );
+                }
+            }
+        } else {
+            for raw_line in text.split('\n') {
+                Self::visit_unwrapped_line(
+                    raw_line, style, max_width, metrics, native_ref, &mut visit,
+                );
+            }
+        }
+        line_height_px
+    }
 }
 
 /// Deterministic cross-platform `TextMeasurer` implementation.
