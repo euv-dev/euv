@@ -3538,8 +3538,7 @@ impl SoftwareRenderer {
                                         Self::resolve_wrapped_text_run_glyphs(
                                             measurer,
                                             (text, wrap_w),
-                                            *rect,
-                                            *style,
+                                            (*rect, *style),
                                             (active_clip, phys_w, phys_h, scale),
                                             (glyph_atlas, font_provider),
                                             positioned_glyphs,
@@ -3778,9 +3777,7 @@ impl SoftwareRenderer {
                                             Self::append_wrapped_positioned_glyph_run(
                                                 measurer,
                                                 (text, wrap_w),
-                                                *rect,
-                                                *style,
-                                                scale,
+                                                (*rect, *style, scale),
                                                 (glyph_atlas, font_provider),
                                                 line_scratch,
                                                 out_slab,
@@ -3798,8 +3795,7 @@ impl SoftwareRenderer {
                                         Self::resolve_wrapped_text_run_glyphs(
                                             measurer,
                                             (text, wrap_w),
-                                            *rect,
-                                            *style,
+                                            (*rect, *style),
                                             (active_clip, phys_w, phys_h, scale),
                                             (glyph_atlas, font_provider),
                                             positioned_glyphs,
@@ -3811,8 +3807,7 @@ impl SoftwareRenderer {
                                 Self::resolve_wrapped_text_run_glyphs(
                                     measurer,
                                     (text, wrap_w),
-                                    *rect,
-                                    *style,
+                                    (*rect, *style),
                                     (active_clip, phys_w, phys_h, scale),
                                     (glyph_atlas, font_provider),
                                     positioned_glyphs,
@@ -4700,10 +4695,9 @@ impl SoftwareRenderer {
     ///
     /// # Arguments
     ///
-    /// - `&TextLayoutResult` - Cached wrapped lines for the text run.
-    /// - `Rect` - Logical text bounding box.
-    /// - `TextStyle` - Typography style.
-    /// - `f32` - Active DPI scale factor.
+    /// - `&DeterministicTextMeasurer` - Deterministic line-wrapping text measurer.
+    /// - `(&str, Option<f32>)` - Tuple `(text, wrap_w)` of text slice and optional wrap width.
+    /// - `(Rect, TextStyle, f32)` - Tuple `(rect, style, scale)` of logical box, typography style, and DPI scale.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
     /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Reusable single-line scratch buffer.
     /// - `&mut Vec<PositionedGlyph>` - Destination flat glyph slab.
@@ -4714,14 +4708,13 @@ impl SoftwareRenderer {
     fn append_wrapped_positioned_glyph_run(
         measurer: &DeterministicTextMeasurer,
         text_and_wrap: (&str, Option<f32>),
-        rect: Rect,
-        style: TextStyle,
-        scale: f32,
+        layout_spec: (Rect, TextStyle, f32),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
         line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
         out_glyphs: &mut Vec<PositionedGlyph>,
     ) -> (bool, u32) {
         let (text, wrap_w): (&str, Option<f32>) = text_and_wrap;
+        let (rect, style, scale): (Rect, TextStyle, f32) = layout_spec;
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
         let phys_font_size: f32 = style.get_font_size() * scale;
         let size_tenths: u16 = (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
@@ -4933,9 +4926,9 @@ impl SoftwareRenderer {
     ///
     /// # Arguments
     ///
-    /// - `&TextLayoutResult` - Cached wrapped lines for the text run.
-    /// - `Rect` - Logical text bounding box.
-    /// - `TextStyle` - Typography style.
+    /// - `&DeterministicTextMeasurer` - Deterministic line-wrapping text measurer.
+    /// - `(&str, Option<f32>)` - Tuple `(text, wrap_w)` of text slice and optional wrap width.
+    /// - `(Rect, TextStyle)` - Tuple `(rect, style)` of logical bounding box and typography style.
     /// - `(Rect, u32, u32, f32)` - Tuple `(active_clip, phys_w, phys_h, scale)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
     /// - `&mut Vec<PositionedGlyph>` - Frame-wide flat output buffer for pre-positioned glyphs.
@@ -4947,14 +4940,14 @@ impl SoftwareRenderer {
     fn resolve_wrapped_text_run_glyphs(
         measurer: &DeterministicTextMeasurer,
         text_and_wrap: (&str, Option<f32>),
-        rect: Rect,
-        style: TextStyle,
+        text_spec: (Rect, TextStyle),
         clip_dims: (Rect, u32, u32, f32),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
         out_glyphs: &mut Vec<PositionedGlyph>,
         line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
     ) -> (u32, u32) {
         let (text, wrap_w): (&str, Option<f32>) = text_and_wrap;
+        let (rect, style): (Rect, TextStyle) = text_spec;
         let (clip, phys_w, phys_h, scale): (Rect, u32, u32, f32) = clip_dims;
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
         let clip_x0: i32 = clip.get_x().ceil().max(0.0) as i32;
