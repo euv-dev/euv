@@ -1,4 +1,5 @@
 mod algorithms_kit;
+mod allocation_probe;
 mod app;
 mod asset_streaming;
 mod backdrop_blur_zorder;
@@ -11,6 +12,7 @@ mod fluid;
 mod fluid_kit;
 mod font;
 mod game;
+mod game3d_pbr_bvh_alloc;
 mod game_audio;
 mod gpu_compute_render;
 mod gpu_pbr_meshlet;
@@ -37,14 +39,18 @@ mod render_scratch;
 mod runtime_prod;
 mod scroll_chain;
 mod scroll_smooth;
+mod software_portal_alloc;
+mod streaming_queue_wake;
 mod style;
 mod sync_lock;
 mod system;
 mod terminal;
+mod video_worker_wake;
 mod window_platform;
 mod worker_pool;
 
 use std::{
+    alloc,
     any::Any,
     cell::{Cell, RefCell},
     f32::consts::FRAC_1_SQRT_2,

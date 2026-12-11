@@ -1949,6 +1949,34 @@ impl SoftwareRenderer {
         self.get_blur_horiz_scratch().capacity()
     }
 
+    /// Returns the retained portal backdrop base-cache capacity in bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Software renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Allocated base-cache capacity in bytes.
+    #[must_use]
+    pub fn base_cache_capacity(&self) -> usize {
+        self.get_base_cache_pixels().capacity()
+    }
+
+    /// Returns the retained physical clip-stack scratch capacity.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Software renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Allocated clip-stack capacity in rectangles.
+    #[must_use]
+    pub fn clip_scratch_capacity(&self) -> usize {
+        self.get_clip_stack().capacity()
+    }
+
     /// Returns cumulative `PositionedGlyphRunCache` telemetry `(hits, misses, cached_entries)`.
     ///
     /// # Arguments
@@ -2119,18 +2147,8 @@ impl SoftwareRenderer {
     ///
     /// - `bool` - `true` when the framebuffer was allocated or resized.
     pub(crate) fn resize_framebuffer_and_invalidate(&mut self, width: u32, height: u32) -> bool {
-        let (pixel_len, resized): (usize, bool) = {
-            let (framebuffer, framebuffer_resized): (&mut Framebuffer, bool) =
-                self.ensure_framebuffer(width, height);
-            (framebuffer.get_pixels().len(), framebuffer_resized)
-        };
+        let resized: bool = self.ensure_framebuffer(width, height).1;
         if resized {
-            let Self {
-                base_cache_pixels, ..
-            } = self;
-            if base_cache_pixels.len() != pixel_len {
-                base_cache_pixels.resize(pixel_len, 0);
-            }
             self.invalidate_resize_caches();
         }
         resized

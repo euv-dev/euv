@@ -457,6 +457,18 @@ pub struct AvSyncScheduler {
     pub(crate) frames_dropped_late: u64,
 }
 
+/// Native wake epoch and cumulative park/wake counters for the video worker.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub(crate) struct VideoWorkerWake {
+    /// Monotonic generation of worker state transitions and queue-capacity releases.
+    pub(crate) epoch: AtomicU64,
+    /// Cumulative bounded park waits entered by the native worker.
+    pub(crate) parks: AtomicU64,
+    /// Cumulative epoch changes observed after a worker park wait.
+    pub(crate) wakes: AtomicU64,
+}
+
 /// Shared worker coordination state between the UI thread and the background decode worker thread.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(CustomDebug, Data)]
@@ -514,10 +526,10 @@ pub struct VideoPlaybackPipeline {
     pub(crate) current_frame: Option<DecodedVideoFrame>,
     /// Active seek generation counter mirrored on the controller thread.
     pub(crate) active_generation: u64,
-    /// Shared synchronization tuple `(state, fast_hold_hint_pts_us)` coordinating the background decode worker on native targets.
+    /// Shared synchronization tuple `(state, fast_hold_hint_pts_us, wake_epoch)` coordinating the background decode worker on native targets.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
-    pub(crate) worker_shared: Arc<(RwLock<VideoWorkerShared>, AtomicU64)>,
+    pub(crate) worker_shared: VideoWorkerSharedHandle,
     /// Owned background decode thread handle joined cleanly on `Drop`.
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]

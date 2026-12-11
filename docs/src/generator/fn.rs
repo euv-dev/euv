@@ -368,6 +368,29 @@ fn render_mobile_nav(
     out.push_str(HTML_MOBILE_NAV_CLOSE);
 }
 
+/// Renders flat table-of-contents links with nested heading indentation.
+///
+/// # Arguments
+///
+/// - `&[DocTocItem]` - Heading items emitted in document order.
+/// - `&mut String` - HTML output buffer.
+fn render_toc_links(items: &[DocTocItem], out: &mut String) {
+    for item in items.iter() {
+        let cls: &str = match item.get_level() {
+            3 => TOC_LVL3_CLASS,
+            lvl if lvl >= 4 => TOC_LVL4_CLASS,
+            _ => "",
+        };
+        out.push_str(HTML_TOC_A_OPEN);
+        out.push_str(cls);
+        out.push_str(HTML_TOC_HREF_HASH);
+        push_escaped_html(out, item.get_slug());
+        out.push_str(HTML_LINK_MID);
+        push_escaped_html(out, item.get_title());
+        out.push_str(HTML_LINK_CLOSE);
+    }
+}
+
 /// Returns all site pages in canonical sidebar and pagination order.
 ///
 /// # Arguments
@@ -550,6 +573,11 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
             out.push_str(HTML_P_CLOSE);
         }
     }
+    if has_toc {
+        out.push_str(HTML_TOC_DISCLOSURE_OPEN);
+        render_toc_links(page.get_toc(), &mut out);
+        out.push_str(HTML_TOC_DISCLOSURE_CLOSE);
+    }
     if !page.get_markdown_body().is_empty() {
         render_markdown_body_html(page, base, options.get_clean_urls(), &mut out);
     } else {
@@ -569,20 +597,7 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
     out.push_str(HTML_FOOTER_SUFFIX);
     if has_toc {
         out.push_str(HTML_TOC_OPEN);
-        for item in page.get_toc().iter() {
-            let cls: &str = match item.get_level() {
-                3 => TOC_LVL3_CLASS,
-                lvl if lvl >= 4 => TOC_LVL4_CLASS,
-                _ => "",
-            };
-            out.push_str(HTML_TOC_A_OPEN);
-            out.push_str(cls);
-            out.push_str(HTML_TOC_HREF_HASH);
-            push_escaped_html(&mut out, item.get_slug());
-            out.push_str(HTML_LINK_MID);
-            push_escaped_html(&mut out, item.get_title());
-            out.push_str(HTML_LINK_CLOSE);
-        }
+        render_toc_links(page.get_toc(), &mut out);
         out.push_str(HTML_TOC_CLOSE);
     }
     out.push_str(HTML_SHELL_CLOSE);

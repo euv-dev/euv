@@ -358,3 +358,97 @@ fn static_wcag_math_matches_independent_reference_ratios() {
             < 1e-12
     );
 }
+
+fn round2_static_site() -> (DocSite, DocPage) {
+    let page: DocPage = parse_markdown_page(
+        "/guide/round2",
+        "Guide",
+        "---\ntitle: Round Two UX\norder: 1\n---\n## Overview\n\nBody.\n\n### Details\n\n```rust\nlet wide_code_value = 1;\n```\n\n| Name | Value |\n| --- | --- |\n| Wide | ABCDEFGHIJKLMNOPQRSTUVWXYZ |\n",
+    );
+    let site: DocSite = DocSite::new(
+        "Round Two Docs".to_string(),
+        "Docs".to_string(),
+        vec![page.clone()],
+    );
+    (site, page)
+}
+
+#[test]
+fn round2_static_inline_toc_disclosure_tracks_heading_breakpoints() {
+    let (site, page): (DocSite, DocPage) = round2_static_site();
+    let html: String = render_page_html(&site, &page, "2026-12-11T00:00:00Z");
+    assert!(html.contains("<details class=\"toc-disclosure\"><summary>On this page</summary>"));
+    assert!(html.contains("href=\"#overview\""));
+    assert!(html.contains("href=\"#details\""));
+    assert!(html.contains("<aside class=\"toc\" aria-label=\"Table of contents\">"));
+    let css: &str = HTML_STYLES_AND_HEAD_END;
+    let base: &str = css_block(css, ".toc-disclosure").expect("inline TOC base rule");
+    assert_eq!(css_property(base, "display"), Some("none"));
+    let compact: &str = css_media_block(css, "(max-width:1179px)").expect("compact TOC media rule");
+    let compact_rule: &str =
+        css_block(compact, ".toc-disclosure").expect("compact inline TOC rule");
+    assert_eq!(css_property(compact_rule, "display"), Some("block"));
+    let wide: &str = css_media_block_containing(css, "(min-width:1180px)", ".toc-disclosure")
+        .expect("wide TOC media rule");
+    let wide_rule: &str = css_block(wide, ".toc-disclosure").expect("wide inline TOC rule");
+    assert_eq!(css_property(wide_rule, "display"), Some("none"));
+    let plain: DocPage = parse_markdown_page(
+        "/guide/plain",
+        "Guide",
+        "---\ntitle: Plain\n---\nBody without headings.\n",
+    );
+    let plain_site: DocSite = DocSite::new(
+        "Round Two Docs".to_string(),
+        "Docs".to_string(),
+        vec![plain.clone()],
+    );
+    let plain_html: String = render_page_html(&plain_site, &plain, "2026-12-11T00:00:00Z");
+    assert!(!plain_html.contains("class=\"toc-disclosure\""));
+}
+
+#[test]
+fn round2_static_copy_fallback_checks_result_and_restores_focus() {
+    let script: &str = HTML_SCRIPT_BODY;
+    assert!(script.contains("var copied=document.execCommand('copy');"));
+    assert!(script.contains("document.body.removeChild(ta);b.focus();return copied===true;"));
+    assert!(script.contains("done(fallbackCopy(txt,b));"));
+    assert!(script.contains("b.textContent=ok?'Copied':'Copy failed';"));
+    assert!(script.contains(
+        "if(ta&&ta.parentNode)ta.parentNode.removeChild(ta);if(b)b.focus();return false;"
+    ));
+}
+
+#[test]
+fn round2_static_search_options_expose_selected_and_active_descendant() {
+    let topbar: &str = HTML_TOPBAR_DIR_CLOSE;
+    let script: &str = HTML_SCRIPT_BODY;
+    assert!(topbar.contains("role=\"combobox\""));
+    assert!(topbar.contains("aria-controls=\"euv-search-res\""));
+    assert!(topbar.contains("aria-expanded=\"false\""));
+    assert!(topbar.contains("aria-activedescendant=\"\""));
+    assert!(script.contains("a.id='euv-search-option-'+i;"));
+    assert!(script.contains("a.setAttribute('role','option');"));
+    assert!(script.contains("a.setAttribute('aria-selected','false');"));
+    assert!(script.contains("el.setAttribute('aria-selected',selected?'true':'false');"));
+    assert!(script.contains("inp.setAttribute('aria-activedescendant',items[sel].id);"));
+    assert!(script.contains("inp.removeAttribute('aria-activedescendant');"));
+    assert!(script.contains("inp.setAttribute('aria-expanded','true');"));
+}
+
+#[test]
+fn round2_static_overflow_regions_are_keyboard_focusable() {
+    let (site, page): (DocSite, DocPage) = round2_static_site();
+    let html: String = render_page_html(&site, &page, "2026-12-11T00:00:00Z");
+    assert!(html.contains("<pre tabindex=\"0\" role=\"region\" aria-label=\"Code block\">"));
+    assert!(html.contains(
+        "<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Table\">"
+    ));
+    let css: &str = HTML_STYLES_AND_HEAD_END;
+    let focus: &str = css_block(
+        css,
+        ".code-wrap pre:focus-visible,.table-wrap:focus-visible",
+    )
+    .expect("keyboard overflow focus rule");
+    assert!(css_property(focus, "outline").is_some_and(|value: &str| value.contains("2px")));
+    assert!(css_property(focus, "outline-offset").is_some());
+}

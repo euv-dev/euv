@@ -181,6 +181,54 @@ impl EuvButton {
         self
     }
 
+    /// Binds a reactive disabled flag fluently.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source button.
+    /// - `Signal<bool>` - Reactive disabled state.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated button.
+    #[must_use]
+    pub fn disabled_signal(mut self, disabled_signal: Signal<bool>) -> Self {
+        self.set_disabled_signal(Some(disabled_signal));
+        self
+    }
+
+    /// Sets the loading interaction state fluently.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source button.
+    /// - `bool` - Whether the button is loading.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated button.
+    #[must_use]
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.set_loading(loading);
+        self
+    }
+
+    /// Binds a reactive loading flag fluently.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source button.
+    /// - `Signal<bool>` - Reactive loading state.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated button.
+    #[must_use]
+    pub fn loading_signal(mut self, loading_signal: Signal<bool>) -> Self {
+        self.set_loading_signal(Some(loading_signal));
+        self
+    }
+
     /// Enables or disables automatic flex stretching (`flex_grow: 1.0`) inside horizontal rows.
     ///
     /// # Arguments
@@ -281,6 +329,46 @@ impl EuvButton {
         fg
     }
 
+    /// Writes interaction paint while restoring explicitly customized paint fields.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut PaintStyle` - Target button paint style.
+    /// - `EuvButtonVariant` - Visual emphasis variant.
+    /// - `ThemeTokens` - Live theme tokens.
+    /// - `bool` - Whether the button is hovered.
+    /// - `bool` - Whether the button is actively pressed.
+    /// - `Style` - Custom button style overrides.
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Contrast-paired foreground text color.
+    fn apply_state_paint_with_overrides(
+        paint: &mut PaintStyle,
+        variant: EuvButtonVariant,
+        tokens: ThemeTokens,
+        hovered: bool,
+        pressed: bool,
+        overrides: Style,
+    ) -> Color {
+        let foreground: Color = Self::apply_state_paint(paint, variant, tokens, hovered, pressed);
+        let custom_paint: PaintStyle = overrides.get_paint();
+        let default_paint: PaintStyle = PaintStyle::default();
+        if let Some(background) = custom_paint.background_color() {
+            let _: &mut PaintStyle = paint.set_background(Some(background));
+        }
+        if custom_paint.get_border() != default_paint.get_border() {
+            let _: &mut PaintStyle = paint.set_border(custom_paint.get_border());
+        }
+        if let Some(shadow) = custom_paint.box_shadow() {
+            let _: &mut PaintStyle = paint.set_shadow(Some(shadow));
+        }
+        if let Some(focus_ring) = custom_paint.focus_ring_border() {
+            let _: &mut PaintStyle = paint.set_focus_ring(Some(focus_ring));
+        }
+        foreground
+    }
+
     /// Resolves the deterministic compiled `Style` for this button under `tokens`.
     ///
     /// # Arguments
@@ -296,6 +384,8 @@ impl EuvButton {
         let geometry: ThemeGeometry = tokens.get_geometry();
         let size: EuvButtonSize = self.get_size();
         let disabled: bool = self.get_disabled();
+        let loading: bool = self.get_loading();
+        let inactive: bool = disabled || loading;
         let variant: EuvButtonVariant = self.get_variant();
         let (height, pad_x, font_sz, radius): (f32, f32, f32, f32) = match size {
             EuvButtonSize::Small => (
@@ -324,6 +414,7 @@ impl EuvButton {
             .set_flex_direction(FlexDirection::Row)
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
+            .set_position(Position::Relative)
             .set_height(Length::Number(height))
             .set_padding(Edges::symmetric(0.0, pad_x))
             .set_overflow(Overflow::Hidden);
@@ -342,7 +433,7 @@ impl EuvButton {
         let paint: &mut PaintStyle = style.get_mut_paint();
         let _: &mut PaintStyle = paint
             .set_radius(CornerRadius::all(radius.max(0.0)))
-            .set_cursor(if disabled {
+            .set_cursor(if inactive {
                 CursorIcon::NotAllowed
             } else {
                 CursorIcon::Pointer
@@ -395,22 +486,63 @@ impl EuvButton {
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let variant: EuvButtonVariant = self.get_variant();
-        let style: Style = self.resolved_style_with_tokens(init_tok);
+        let overrides: Style = self.get_style().unwrap_or_default();
+        let mut style: Style = self.resolved_style_with_tokens(init_tok);
         let text_color: Color = style.get_text().get_color();
         let font_sz: f32 = style.get_text().get_font_size();
         let font_wt: FontWeight = style.get_text().get_weight();
-        let disabled: bool = self.get_disabled();
+        let static_disabled: bool = self.get_disabled();
+        let static_loading: bool = self.get_loading();
         let Self {
-            label, on_click, ..
+            label,
+            on_click,
+            disabled_signal,
+            loading_signal,
+            ..
         } = self;
-        let mut a11y: A11yProps = A11yProps::new(A11yRole::Button, label.clone());
-        let _: &mut A11yProps = a11y.set_disabled(disabled);
-        let handler_opt: Option<EventHandler> = if !disabled {
-            on_click.as_ref().map(Rc::clone)
+        let disabled_sig_opt: Option<Signal<bool>> = *disabled_signal;
+        let loading_sig_opt: Option<Signal<bool>> = *loading_signal;
+        let disabled: bool = disabled_sig_opt
+            .map(|signal: Signal<bool>| signal.get_untracked())
+            .unwrap_or(static_disabled);
+        let loading: bool = loading_sig_opt
+            .map(|signal: Signal<bool>| signal.get_untracked())
+            .unwrap_or(static_loading);
+        let inactive: bool = disabled || loading;
+        let cursor: CursorIcon = if inactive {
+            CursorIcon::NotAllowed
         } else {
-            None
+            CursorIcon::Pointer
         };
-        let txt_st: Style = style! {
+        let opacity: f32 = if disabled {
+            0.5
+        } else if overrides.get_paint().get_opacity() != PaintStyle::default().get_opacity() {
+            overrides.get_paint().get_opacity()
+        } else {
+            1.0
+        };
+        let _: &mut PaintStyle = style
+            .get_mut_paint()
+            .set_cursor(cursor)
+            .set_opacity(opacity);
+        let mut a11y: A11yProps = A11yProps::new(A11yRole::Button, label.clone());
+        let _: &mut A11yProps = a11y.set_disabled(inactive);
+        let handler_opt: Option<EventHandler> = on_click.as_ref().map(|callback: &EventHandler| {
+            let callback: EventHandler = Rc::clone(callback);
+            let handler: EventHandler = Rc::new(RefCell::new(move |event: &Event| {
+                let disabled_now: bool = disabled_sig_opt
+                    .map(|signal: Signal<bool>| signal.get_untracked())
+                    .unwrap_or(static_disabled);
+                let loading_now: bool = loading_sig_opt
+                    .map(|signal: Signal<bool>| signal.get_untracked())
+                    .unwrap_or(static_loading);
+                if !disabled_now && !loading_now {
+                    callback.borrow_mut()(event);
+                }
+            }));
+            handler
+        });
+        let text_style: Style = style! {
             Flex::Shrink(FlexFactor::One)
             Width::Min(Length::Number(0.0))
             Width::Max(Length::Percent(100.0))
@@ -421,64 +553,113 @@ impl EuvButton {
             Text::Align(TextAlign::Center)
             Text::Overflow(TextOverflow::Ellipsis)
         };
-        let (btn_node, txt_node): (NodeId, NodeId) = ctx.get_scene().with_write(
+        let mut label_style: Style = text_style;
+        if loading {
+            let _: &mut PaintStyle = label_style.get_mut_paint().set_opacity(0.0);
+        }
+        let loading_style: Style = style! {
+            Layout::Display(if loading { Display::Flex } else { Display::None })
+            Layout::Position(Position::Absolute)
+            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+            Flex::Direction(FlexDirection::Row)
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(BUTTON_LOADING_GAP))
+            Interact::PointerEvents(PointerEvents::None)
+        };
+        let spinner_node: NodeId =
+            EuvSpinner::new(BUTTON_LOADING_SPINNER_SIZE, base_tokens).mount();
+        let (btn_node, txt_node, loading_node, loading_text_node): (
+            NodeId,
+            NodeId,
+            NodeId,
+            NodeId,
+        ) = ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let btn_node: NodeId = tree.create_view(style);
                 if let Some(node) = tree.get_node_mut(btn_node) {
                     let _: &mut SceneNode = node.set_a11y(Some(a11y));
-                    if let Some(handler_rc) = handler_opt {
-                        let _: &mut EventHandlers =
-                            node.get_mut_handlers().set_on_click(Some(handler_rc));
+                    if !inactive {
                         let _: &mut InteractionState =
                             node.get_mut_interaction().set_focusable(true);
-                    }
-                    if !disabled {
+                        if let Some(handler_rc) = handler_opt.clone() {
+                            let _: &mut EventHandlers =
+                                node.get_mut_handlers().set_on_click(Some(handler_rc));
+                        }
                         let mut hover_paint: PaintStyle = style.get_paint();
-                        let _: Color = Self::apply_state_paint(
+                        let _: Color = Self::apply_state_paint_with_overrides(
                             &mut hover_paint,
                             variant,
                             init_tok,
                             true,
                             false,
+                            overrides,
                         );
                         let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
                     }
                 }
-                let txt_node: NodeId = tree.create_text(label.clone(), txt_st);
+                let txt_node: NodeId = tree.create_text(label.clone(), label_style);
                 tree.append_child(btn_node, txt_node);
-                (btn_node, txt_node)
+                let loading_node: NodeId = tree.create_view(loading_style);
+                let loading_text: NodeId =
+                    tree.create_text(BUTTON_LOADING_LABEL.to_string(), text_style);
+                tree.append_child(loading_node, spinner_node);
+                tree.append_child(loading_node, loading_text);
+                tree.append_child(btn_node, loading_node);
+                (btn_node, txt_node, loading_node, loading_text)
             },
-            (NodeId::default(), NodeId::default()),
+            (
+                NodeId::default(),
+                NodeId::default(),
+                NodeId::default(),
+                NodeId::default(),
+            ),
         );
         let hovered_sig: Signal<bool> = Signal::new(false);
         let pressed_sig: Signal<bool> = Signal::new(false);
-        if !disabled {
-            ctx.on_hover(btn_node, move |ui_event: &Event| {
-                match ui_event.get_kind() {
-                    EventKind::PointerEnter => {
-                        let _: bool = hovered_sig.set_if_changed(true);
-                    }
-                    EventKind::PointerLeave => {
-                        let _: bool = hovered_sig.set_if_changed(false);
-                        let _: bool = pressed_sig.set_if_changed(false);
-                    }
-                    _ => {}
-                }
-            });
-            ctx.on_pointer_down(btn_node, move |_: &Event| {
-                let _: bool = pressed_sig.set_if_changed(true);
-            });
-            ctx.on_pointer_up(btn_node, move |_: &Event| {
-                let _: bool = pressed_sig.set_if_changed(false);
-            });
-            ctx.on_pointer_cancel(btn_node, move |_: &Event| {
+        ctx.on_hover(btn_node, move |ui_event: &Event| {
+            let disabled_now: bool = disabled_sig_opt
+                .map(|signal: Signal<bool>| signal.get_untracked())
+                .unwrap_or(static_disabled);
+            let loading_now: bool = loading_sig_opt
+                .map(|signal: Signal<bool>| signal.get_untracked())
+                .unwrap_or(static_loading);
+            if disabled_now || loading_now {
                 let _: bool = hovered_sig.set_if_changed(false);
                 let _: bool = pressed_sig.set_if_changed(false);
-            });
-        }
+                return;
+            }
+            match ui_event.get_kind() {
+                EventKind::PointerEnter => {
+                    let _: bool = hovered_sig.set_if_changed(true);
+                }
+                EventKind::PointerLeave => {
+                    let _: bool = hovered_sig.set_if_changed(false);
+                    let _: bool = pressed_sig.set_if_changed(false);
+                }
+                _ => {}
+            }
+        });
+        ctx.on_pointer_down(btn_node, move |_: &Event| {
+            let disabled_now: bool = disabled_sig_opt
+                .map(|signal: Signal<bool>| signal.get_untracked())
+                .unwrap_or(static_disabled);
+            let loading_now: bool = loading_sig_opt
+                .map(|signal: Signal<bool>| signal.get_untracked())
+                .unwrap_or(static_loading);
+            let _: bool = pressed_sig.set_if_changed(!disabled_now && !loading_now);
+        });
+        ctx.on_pointer_up(btn_node, move |_: &Event| {
+            let _: bool = pressed_sig.set_if_changed(false);
+        });
+        ctx.on_pointer_cancel(btn_node, move |_: &Event| {
+            let _: bool = hovered_sig.set_if_changed(false);
+            let _: bool = pressed_sig.set_if_changed(false);
+        });
         let handle: SceneHandle = ctx.get_scene().clone();
         let app_state_sig: Signal<AppState> = ctx.get_app_state();
-        let prev_state: Cell<(bool, bool, ThemeKey)> = Cell::new((false, false, init_tok.key()));
+        let prev_state: Cell<(bool, bool, bool, bool, ThemeKey)> =
+            Cell::new((false, false, loading, disabled, init_tok.key()));
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = Effect::new(move || {
                 if app_state_sig.get() != AppState::Active {
@@ -487,12 +668,35 @@ impl EuvButton {
                 }
             });
             Effect::new(move || {
-                let is_hovered: bool = !disabled && hovered_sig.get();
-                let is_pressed: bool = !disabled && pressed_sig.get();
+                let disabled_now: bool = disabled_sig_opt
+                    .map(|signal: Signal<bool>| signal.get())
+                    .unwrap_or(static_disabled);
+                let loading_now: bool = loading_sig_opt
+                    .map(|signal: Signal<bool>| signal.get())
+                    .unwrap_or(static_loading);
+                let inactive_now: bool = disabled_now || loading_now;
+                let is_hovered: bool = !inactive_now && hovered_sig.get();
+                let is_pressed: bool = !inactive_now && pressed_sig.get();
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let (old_h, old_p, old_key): (bool, bool, ThemeKey) =
-                    prev_state.replace((is_hovered, is_pressed, tok.key()));
-                if old_h == is_hovered && old_p == is_pressed && old_key == tok.key() {
+                let (old_h, old_p, old_loading, old_disabled, old_key): (
+                    bool,
+                    bool,
+                    bool,
+                    bool,
+                    ThemeKey,
+                ) = prev_state.replace((
+                    is_hovered,
+                    is_pressed,
+                    loading_now,
+                    disabled_now,
+                    tok.key(),
+                ));
+                if old_h == is_hovered
+                    && old_p == is_pressed
+                    && old_loading == loading_now
+                    && old_disabled == disabled_now
+                    && old_key == tok.key()
+                {
                     return;
                 }
                 handle.with_write(
@@ -500,34 +704,91 @@ impl EuvButton {
                         let mut fg_color: Color = text_color;
                         if let Some(node) = tree.get_node_mut(btn_node) {
                             let computed_style: &mut Style = node.get_mut_style();
-                            fg_color = Self::apply_state_paint(
+                            fg_color = Self::apply_state_paint_with_overrides(
                                 computed_style.get_mut_paint(),
                                 variant,
                                 tok,
                                 is_hovered,
                                 is_pressed,
+                                overrides,
                             );
                             let _: &mut TextStyle =
                                 computed_style.get_mut_text().set_color(fg_color);
-                            if !disabled {
+                            let cursor: CursorIcon = if inactive_now {
+                                CursorIcon::NotAllowed
+                            } else {
+                                CursorIcon::Pointer
+                            };
+                            let opacity: f32 = if disabled_now {
+                                0.5
+                            } else if overrides.get_paint().get_opacity()
+                                != PaintStyle::default().get_opacity()
+                            {
+                                overrides.get_paint().get_opacity()
+                            } else {
+                                1.0
+                            };
+                            let _: &mut PaintStyle = computed_style
+                                .get_mut_paint()
+                                .set_cursor(cursor)
+                                .set_opacity(opacity);
+                            if !inactive_now {
                                 let mut hover_paint: PaintStyle = computed_style.get_paint();
                                 if !is_pressed {
-                                    let _: Color = Self::apply_state_paint(
+                                    let _: Color = Self::apply_state_paint_with_overrides(
                                         &mut hover_paint,
                                         variant,
                                         tok,
                                         true,
                                         false,
+                                        overrides,
                                     );
                                 }
                                 let _: &mut SceneNode = node.set_hover_style(Some(hover_paint));
+                            } else {
+                                let _: &mut SceneNode = node.set_hover_style(None);
                             }
-                            tree.mark_dirty(btn_node, DIRTY_PAINT);
+                            let _: &mut EventHandlers =
+                                node.get_mut_handlers().set_on_click(if inactive_now {
+                                    None
+                                } else {
+                                    handler_opt.clone()
+                                });
+                            let _: &mut InteractionState =
+                                node.get_mut_interaction().set_focusable(!inactive_now);
+                            if let Some(mut props) = node.a11y_props() {
+                                let _: &mut A11yProps = props.set_disabled(inactive_now);
+                                let _: &mut SceneNode = node.set_a11y(Some(props));
+                            }
+                            tree.mark_dirty(btn_node, DIRTY_PAINT | DIRTY_LAYOUT);
                         }
                         if let Some(txt) = tree.get_node_mut(txt_node) {
                             let _: &mut TextStyle =
                                 txt.get_mut_style().get_mut_text().set_color(fg_color);
+                            let _: &mut PaintStyle = txt
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_opacity(if loading_now { 0.0 } else { 1.0 });
                             tree.mark_dirty(txt_node, DIRTY_PAINT);
+                        }
+                        if let Some(loading) = tree.get_node_mut(loading_node) {
+                            let display: Display = if loading_now {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            };
+                            let _: &mut LayoutStyle = loading
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(display);
+                            tree.mark_dirty(loading_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                        if let Some(loading_text) = tree.get_node_mut(loading_text_node) {
+                            let _: &mut TextStyle = loading_text
+                                .get_mut_style()
+                                .get_mut_text()
+                                .set_color(fg_color);
+                            tree.mark_dirty(loading_text_node, DIRTY_PAINT);
                         }
                     },
                     (),
@@ -536,7 +797,16 @@ impl EuvButton {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                mark_theme_owned(tree, &[btn_node, txt_node]);
+                mark_theme_owned(
+                    tree,
+                    &[
+                        btn_node,
+                        txt_node,
+                        loading_node,
+                        loading_text_node,
+                        spinner_node,
+                    ],
+                );
                 tree.attach_scope(btn_node, scope);
             },
             (),

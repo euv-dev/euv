@@ -742,15 +742,28 @@ impl EuvVirtualList {
             Rc::new(RefCell::new(VecDeque::with_capacity(max_window_len)));
         let window_effect: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
         let window_handle: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
+        let recycle_batch_size: usize = max_window_len
+            .saturating_mul(2)
+            .clamp(1, VIRTUAL_LIST_RECYCLE_BATCH_MAX);
+        let pending_retired_nodes: Rc<RefCell<Vec<NodeId>>> =
+            Rc::new(RefCell::new(Vec::with_capacity(recycle_batch_size)));
         let sync_retry: Signal<u64> = Signal::new(0);
         let retry_pending: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let (vlist_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let window_cleanup: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
+            let pending_cleanup: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&pending_retired_nodes);
+            let scene_cleanup: SceneHandle = scene_for_rows.clone();
             on_cleanup(move || {
                 if let Ok(mut guard) = window_cleanup.try_borrow_mut() {
                     while let Some((_, row_scope, _)) = guard.pop_front() {
                         row_scope.dispose();
                     }
+                }
+                if let Ok(mut pending) = pending_cleanup.try_borrow_mut() {
+                    scene_cleanup.with_write(
+                        |tree: &mut SceneTree| dispose_virtual_list_nodes(tree, &mut pending),
+                        (),
+                    );
                 }
             });
             let mut current_range: (usize, usize) = (0, 0);
@@ -760,6 +773,8 @@ impl EuvVirtualList {
             let mut next_children: Vec<NodeId> = Vec::with_capacity(max_window_len);
             let mut built_rows: Vec<(usize, Scope, NodeId)> = Vec::with_capacity(max_window_len);
             let var_heights_effect: Option<Rc<RefCell<FenwickHeightTree>>> = var_heights.clone();
+            let pending_retired_effect: Rc<RefCell<Vec<NodeId>>> =
+                Rc::clone(&pending_retired_nodes);
             Effect::new(move || {
                 let _: u64 = sync_retry.get();
                 let raw_scroll: f32 = scroll_sig.get();
@@ -891,11 +906,25 @@ impl EuvVirtualList {
                 }
                 let committed: bool = scene_for_rows.with_write(
                     |tree: &mut SceneTree| {
-                        for old_node in retired_nodes.drain(..) {
-                            tree.dispose_subtree(old_node);
-                        }
                         let _: bool =
                             tree.set_children_detached(rows_host, next_children.as_slice());
+                        if let Ok(mut pending) = pending_retired_effect.try_borrow_mut() {
+                            let has_nested_rows: bool = retired_nodes
+                                .iter()
+                                .any(|node: &NodeId| tree.child_count(*node) > 0);
+                            let flush_threshold: usize = if has_nested_rows {
+                                recycle_batch_size.min(VIRTUAL_LIST_RECYCLE_BATCH_COMPACT)
+                            } else {
+                                recycle_batch_size
+                            };
+                            pending.extend_from_slice(&retired_nodes);
+                            retired_nodes.clear();
+                            if pending.len() >= flush_threshold {
+                                dispose_virtual_list_nodes(tree, &mut pending);
+                            }
+                        } else {
+                            dispose_virtual_list_nodes(tree, &mut retired_nodes);
+                        }
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         let dirty_c: u16 = DIRTY_CHILDREN | DIRTY_PAINT;
                         tree.mark_dirty(rows_host, dirty_l | dirty_c);
@@ -947,6 +976,16 @@ impl EuvVirtualList {
                 next_children.clear();
             })
         });
+        let mut prewarm_nodes: Vec<NodeId> = Vec::with_capacity(recycle_batch_size);
+        scene_for_handle.with_write(
+            |tree: &mut SceneTree| {
+                for _ in 0..recycle_batch_size {
+                    prewarm_nodes.push(tree.create_fragment());
+                }
+                dispose_virtual_list_nodes(tree, &mut prewarm_nodes);
+            },
+            (),
+        );
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(container, vlist_scope);

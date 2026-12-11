@@ -3075,6 +3075,49 @@ impl AvSyncScheduler {
     }
 }
 
+/// Epoch-based native worker parking with a bounded timeout safety net.
+#[cfg(not(target_arch = "wasm32"))]
+impl VideoWorkerWake {
+    /// Publishes a state transition to the worker without acquiring the coordination lock.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wake epoch shared with the native worker.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn signal(&self) {
+        let Self { epoch, .. } = self;
+        epoch.fetch_add(1, Ordering::Release);
+    }
+
+    /// Waits for an epoch change, rechecking after bounded parks to avoid lost wakeups.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Wake epoch shared with producer threads.
+    /// - `u64` - Epoch observed while holding the worker coordination lock.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn wait(&self, observed_epoch: u64) {
+        let Self {
+            epoch,
+            parks,
+            wakes,
+        } = self;
+        if epoch.load(Ordering::Acquire) != observed_epoch {
+            wakes.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        parks.fetch_add(1, Ordering::Relaxed);
+        loop {
+            park_timeout(Duration::from_secs(VIDEO_WORKER_PARK_TIMEOUT_SECONDS));
+            if epoch.load(Ordering::Acquire) != observed_epoch {
+                wakes.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+            parks.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 /// Multi-threaded (native) / deterministic pumpable (wasm32) structured video playback pipeline implementation.
 impl VideoPlaybackPipeline {
     /// Opens an MP4 byte stream using the pure-Rust `SoftwareVideoDecoder` fallback and bounded queue/pool capacities.
@@ -3147,10 +3190,12 @@ impl VideoPlaybackPipeline {
             } else {
                 VIDEO_FAST_HOLD_COVERED
             };
-            let worker_shared: Arc<(RwLock<VideoWorkerShared>, AtomicU64)> =
-                Arc::new((RwLock::new(shared_state), AtomicU64::new(initial_hint)));
-            let worker_shared_clone: Arc<(RwLock<VideoWorkerShared>, AtomicU64)> =
-                Arc::clone(&worker_shared);
+            let worker_shared: VideoWorkerSharedHandle = Arc::new((
+                RwLock::new(shared_state),
+                AtomicU64::new(initial_hint),
+                VideoWorkerWake::default(),
+            ));
+            let worker_shared_clone: VideoWorkerSharedHandle = Arc::clone(&worker_shared);
             let worker_demuxer: Arc<Mp4Demuxer> = Arc::clone(&demuxer);
             let worker_pool: VideoFramePool = pool.clone();
             let handle_opt: Option<JoinHandle<()>> = Builder::new()
@@ -3223,6 +3268,20 @@ impl VideoPlaybackPipeline {
         hint.store(next_hint, Ordering::Release);
     }
 
+    /// Advances the wake epoch and unparks the persistent native worker after a state transition.
+    ///
+    /// # Arguments
+    ///
+    /// - `&VideoWorkerSharedHandle` - Shared worker state and wake epoch.
+    /// - `Option<&JoinHandle<()>>` - Persistent worker handle when thread creation succeeded.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn wake_worker(shared: &VideoWorkerSharedHandle, handle: Option<&JoinHandle<()>>) {
+        shared.2.signal();
+        if let Some(worker) = handle {
+            worker.thread().unpark();
+        }
+    }
+
     /// Background decode thread loop draining MP4 packets into the bounded PTS-ordered queue.
     ///
     /// # Arguments
@@ -3230,17 +3289,17 @@ impl VideoPlaybackPipeline {
     /// - `Arc<Mp4Demuxer>` - Shared zero-copy container demuxer.
     /// - `Box<dyn VideoDecoderBackend>` - Owned hardware or software decoder.
     /// - `VideoFramePool` - Shared bounded CPU frame pool.
-    /// - `Arc<(RwLock<VideoWorkerShared>, AtomicU64)>` - Shared queue and fast-hold hint.
+    /// - `VideoWorkerSharedHandle` - Shared queue, fast-hold hint, and wake epoch.
     #[cfg(not(target_arch = "wasm32"))]
     fn worker_loop(
         demuxer: Arc<Mp4Demuxer>,
         mut decoder: Box<dyn VideoDecoderBackend>,
         pool: VideoFramePool,
-        shared: Arc<(RwLock<VideoWorkerShared>, AtomicU64)>,
+        shared: VideoWorkerSharedHandle,
     ) {
         let total_samples: usize = demuxer.video_sample_count();
         loop {
-            let work_item: Option<(usize, u64, i64)> = {
+            let (work_item, observed_epoch): (Option<(usize, u64, i64)>, u64) = {
                 let Some(mut guard): Option<RwLockWriteGuard<'_, VideoWorkerShared>> =
                     safe_rwlock_write(&shared.0)
                 else {
@@ -3282,26 +3341,26 @@ impl VideoPlaybackPipeline {
                     && !guard.get_reached_eos()
                     && !guard.get_queue().is_full()
                     && guard.get_next_sample_index() < total_samples;
+                let observed_epoch: u64 = shared.2.epoch.load(Ordering::Acquire);
                 if can_decode {
                     let idx: usize = guard.get_next_sample_index();
                     let gen_id: u64 = guard.get_active_generation();
                     let target_pts: i64 = guard.get_seek_preroll_target_us();
                     guard.set_next_sample_index(idx.saturating_add(1));
-                    Some((idx, gen_id, target_pts))
+                    (Some((idx, gen_id, target_pts)), observed_epoch)
                 } else {
-                    None
+                    (None, observed_epoch)
                 }
             };
             let Some((sample_idx, packet_gen, preroll_target_us)) = work_item else {
-                yield_now();
-                sleep(Duration::from_micros(VIDEO_WORKER_POLL_INTERVAL_US));
+                shared.2.wait(observed_epoch);
                 continue;
             };
             let Some(packet) = demuxer.read_video_packet(sample_idx, packet_gen) else {
                 let Some(mut guard): Option<RwLockWriteGuard<'_, VideoWorkerShared>> =
                     safe_rwlock_write(&shared.0)
                 else {
-                    continue;
+                    return;
                 };
                 if !guard.get_shutdown() && guard.get_active_generation() == packet_gen {
                     guard.set_reached_eos(true);
@@ -3317,7 +3376,7 @@ impl VideoPlaybackPipeline {
                 if let Ok(Some(stale)) = decode_res {
                     pool.recycle_decoded_frame(stale);
                 }
-                continue;
+                return;
             };
             if guard.get_active_generation() != packet_gen || guard.get_shutdown() {
                 let shutdown: bool = guard.get_shutdown();
@@ -3511,10 +3570,15 @@ impl VideoPlaybackPipeline {
         *state = PlaybackState::Playing;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Self { worker_shared, .. } = self;
+            let Self {
+                worker_shared,
+                worker_handle,
+                ..
+            } = self;
             if let Some(mut guard) = safe_rwlock_write(&worker_shared.0) {
                 guard.set_playing(true);
             }
+            Self::wake_worker(worker_shared, worker_handle.as_ref());
         }
     }
 
@@ -3528,10 +3592,15 @@ impl VideoPlaybackPipeline {
         *state = PlaybackState::Paused;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Self { worker_shared, .. } = self;
+            let Self {
+                worker_shared,
+                worker_handle,
+                ..
+            } = self;
             if let Some(mut guard) = safe_rwlock_write(&worker_shared.0) {
                 guard.set_playing(false);
             }
+            Self::wake_worker(worker_shared, worker_handle.as_ref());
         }
     }
 
@@ -3571,6 +3640,7 @@ impl VideoPlaybackPipeline {
         {
             let Self {
                 worker_shared,
+                worker_handle,
                 pool,
                 ..
             } = self;
@@ -3584,6 +3654,7 @@ impl VideoPlaybackPipeline {
                 *pending_seek = Some((next_gen, keyframe_idx, clamped_target));
                 Self::sync_fast_hold_hint(&guard, &worker_shared.1);
             }
+            Self::wake_worker(worker_shared, worker_handle.as_ref());
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -3650,7 +3721,7 @@ impl VideoPlaybackPipeline {
                 let rem: Duration = deadline.saturating_duration_since(now);
                 drop(guard);
                 yield_now();
-                sleep(rem.min(Duration::from_micros(VIDEO_WORKER_POLL_INTERVAL_US)));
+                sleep(rem.min(Duration::from_micros(VIDEO_WORKER_WAIT_POLL_INTERVAL_US)));
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -3810,14 +3881,16 @@ impl VideoPlaybackPipeline {
         let decision: VideoPresentDecision = {
             let Self {
                 worker_shared,
+                worker_handle,
                 scheduler,
                 pool,
                 ..
             } = self;
-            let res: VideoPresentDecision = {
+            let (picked, freed_capacity): (VideoPresentDecision, bool) = {
                 let Some(mut guard) = safe_rwlock_write(&worker_shared.0) else {
                     return VideoPresentOutcome::Buffering;
                 };
+                let queued_before: usize = guard.get_queue().len();
                 let _: usize = guard
                     .get_mut_queue()
                     .drain_stale_generations(active_gen, pool);
@@ -3832,10 +3905,14 @@ impl VideoPlaybackPipeline {
                     eos,
                     has_displayed,
                 );
+                let queued_after: usize = guard.get_queue().len();
                 Self::sync_fast_hold_hint(&guard, &worker_shared.1);
-                picked
+                (picked, queued_after < queued_before)
             };
-            res
+            if freed_capacity {
+                Self::wake_worker(worker_shared, worker_handle.as_ref());
+            }
+            picked
         };
         #[cfg(target_arch = "wasm32")]
         let decision: VideoPresentDecision = {
@@ -3960,6 +4037,25 @@ impl VideoPlaybackPipeline {
         }
     }
 
+    /// Returns cumulative native worker park waits and epoch-driven wakes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Pipeline reference.
+    ///
+    /// # Returns
+    ///
+    /// - `(u64, u64)` - `(park_waits, epoch_wakes)` for idle and resume regression measurements.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn worker_wake_stats(&self) -> (u64, u64) {
+        let Self { worker_shared, .. } = self;
+        (
+            worker_shared.2.parks.load(Ordering::Relaxed),
+            worker_shared.2.wakes.load(Ordering::Relaxed),
+        )
+    }
+
     /// Returns total preroll frames decoded and discarded while advancing from a keyframe to a seek target PTS.
     ///
     /// # Arguments
@@ -4043,7 +4139,7 @@ impl Drop for VideoPlaybackPipeline {
                 let mut guard: RwLockWriteGuard<'_, VideoWorkerShared> = loop {
                     match safe_rwlock_write(&worker_shared.0) {
                         Some(acquired) => break acquired,
-                        None => sleep(Duration::from_micros(VIDEO_WORKER_POLL_INTERVAL_US)),
+                        None => sleep(Duration::from_micros(VIDEO_WORKER_WAIT_POLL_INTERVAL_US)),
                     }
                 };
                 guard.set_shutdown(true);
@@ -4052,6 +4148,7 @@ impl Drop for VideoPlaybackPipeline {
                     .1
                     .store(VIDEO_FAST_HOLD_NONE, Ordering::Release);
             }
+            Self::wake_worker(worker_shared, worker_handle.as_ref());
             if let Some(handle) = worker_handle.take() {
                 let _: Result<(), Box<dyn Any + Send>> = handle.join();
             }

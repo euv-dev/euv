@@ -791,40 +791,42 @@ pub(crate) fn parse_css_color(raw: &str) -> Option<Color> {
         }
         return None;
     }
-    let named: Color = match lower.as_str() {
-        "transparent" => COLOR_TRANSPARENT,
-        "white" => Color::hex(0xFFFFFF),
-        "black" => Color::hex(0x000000),
-        "gray" | "grey" => Color::hex(0x6B7280),
-        "silver" => Color::hex(0xCBD5E1),
-        "slate" => Color::hex(0x475569),
-        "red" => Color::hex(0xDC2626),
-        "crimson" => Color::hex(0xE11D48),
-        "tomato" => Color::hex(0xEF4444),
-        "coral" => Color::hex(0xF97316),
-        "orange" => Color::hex(0xEA580C),
-        "amber" => Color::hex(0xD97706),
-        "gold" => Color::hex(0xCA8A04),
-        "yellow" => Color::hex(0xEAB308),
-        "lime" => Color::hex(0x65A30D),
-        "green" => Color::hex(0x16A34A),
-        "emerald" => Color::hex(0x059669),
-        "olive" => Color::hex(0x6B722E),
-        "teal" => Color::hex(0x0D9488),
-        "cyan" | "aqua" => Color::hex(0x0891B2),
-        "sky" => Color::hex(0x0284C7),
-        "blue" => Color::hex(0x2563EB),
-        "steelblue" => Color::hex(0x4682B4),
-        "navy" => Color::hex(0x1E3A8A),
-        "indigo" => Color::hex(0x4F46E5),
-        "violet" => Color::hex(0x7C3AED),
-        "purple" => Color::hex(0x9333EA),
-        "fuchsia" | "magenta" => Color::hex(0xC026D3),
-        "pink" => Color::hex(0xDB2777),
-        "maroon" => Color::hex(0x881337),
+    if lower == "transparent" {
+        return Some(COLOR_TRANSPARENT);
+    }
+    let named_hex: u32 = match lower.as_str() {
+        "white" => 0xFFFFFF,
+        "black" => 0x000000,
+        "gray" | "grey" => 0x6B7280,
+        "silver" => 0xCBD5E1,
+        "slate" => 0x475569,
+        "red" => 0xDC2626,
+        "crimson" => 0xE11D48,
+        "tomato" => 0xEF4444,
+        "coral" => 0xF97316,
+        "orange" => 0xEA580C,
+        "amber" => 0xD97706,
+        "gold" => 0xCA8A04,
+        "yellow" => 0xEAB308,
+        "lime" => 0x65A30D,
+        "green" => 0x16A34A,
+        "emerald" => 0x059669,
+        "olive" => 0x6B722E,
+        "teal" => 0x0D9488,
+        "cyan" | "aqua" => 0x0891B2,
+        "sky" => 0x0284C7,
+        "blue" => 0x2563EB,
+        "steelblue" => 0x4682B4,
+        "navy" => 0x1E3A8A,
+        "indigo" => 0x4F46E5,
+        "violet" => 0x7C3AED,
+        "purple" => 0x9333EA,
+        "fuchsia" | "magenta" => 0xC026D3,
+        "pink" => 0xDB2777,
+        "maroon" => 0x881337,
         _ => return None,
     };
-    Some(named)
+    Some(Color::hex(named_hex))
 }
 
 /// Parses a 3-, 4-, 6-, or 8-digit CSS hexadecimal color body without leading `#`.
@@ -2045,6 +2047,8 @@ fn render_blockquote_element(
 ) {
     let palette: ThemePalette = rctx.tokens.get_palette();
     let geometry: ThemeGeometry = rctx.tokens.get_geometry();
+    let quote_surface: SurfaceColors = palette.surface(SurfaceRole::Muted);
+    let quote_bg: Color = css.background.unwrap_or(quote_surface.get_bg());
     let quote_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
         Width::Size(Length::Percent(100.0))
@@ -2052,7 +2056,7 @@ fn render_blockquote_element(
         Flex::AlignItems(AlignItems::Stretch)
         Space::Gap(Length::Number(SPACE_MD))
         Space::Padding(css.padding.unwrap_or(Edges::symmetric(SPACE_SM, SPACE_MD)))
-        Paint::Background(css.background.unwrap_or(palette.get_muted()))
+        Paint::Background(quote_bg)
         Paint::Radius(Length::Number(css.border_radius.unwrap_or(geometry.get_radius_sm())))
         Layout::Overflow(Overflow::Hidden)
     };
@@ -2081,7 +2085,12 @@ fn render_blockquote_element(
         tree.append_child(quote_id, content_id);
         let mut quote_ts: HtmlInlineTextStyle = inherited;
         if css.color.is_none() {
-            quote_ts.color = palette.get_muted_foreground();
+            let quote_fg: Color = if css.background.is_some() {
+                palette.readable_foreground_on(quote_bg)
+            } else {
+                quote_surface.get_fg()
+            };
+            let _: &mut HtmlInlineTextStyle = quote_ts.set_color(quote_fg);
         }
         render_node_slice(
             tree,

@@ -1,12 +1,12 @@
 use super::*;
 
 #[test]
-fn software_renderer_preallocates_portal_backdrop_with_framebuffer() {
+fn software_renderer_resize_keeps_portal_base_cache_unallocated() {
     let mut renderer: SoftwareRenderer =
         SoftwareRenderer::with_config(8, 8, RenderConfig::software());
     let resized: bool = renderer.resize_framebuffer_and_invalidate(16, 16);
     assert!(resized);
-    assert_eq!(renderer.get_base_cache_pixels().len(), 16 * 16 * 4);
+    assert_eq!(renderer.base_cache_capacity(), 0);
 }
 
 #[test]

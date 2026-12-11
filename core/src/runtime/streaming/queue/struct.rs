@@ -89,7 +89,16 @@ pub struct PriorityStreamQueue {
     pub(crate) next_generation: AtomicU64,
     /// Atomic shutdown signal waking all parked background worker threads.
     pub(crate) shutdown: AtomicBool,
+    /// Native worker thread handles used to deliver explicit park tokens without polling.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) native_waiters: RwLock<Vec<(usize, Thread)>>,
     /// Monotonic wake generation polled by native workers without holding a lock while sleeping.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) wake_generation: AtomicU64,
+    /// Counts native wait-loop write-lock attempts for idle-polling regression tests.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) wait_write_lock_checks: AtomicUsize,
+    /// Counts native wait-loop park calls for idle-wakeup regression tests.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) wait_park_calls: AtomicUsize,
 }

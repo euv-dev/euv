@@ -368,10 +368,6 @@ pub(crate) const MD_TABLE_HEADER_FONT_SIZE: f32 = 12.5;
 pub(crate) const MD_TABLE_BODY_FONT_SIZE: f32 = 13.0;
 pub(crate) const MD_TABLE_HEADER_TITLE: &str = "Table";
 pub(crate) const MD_TABLE_FULLSCREEN_OVERLAY_NAME: &str = "EuvMarkdownTableFullscreen";
-pub(crate) const MD_HIGHLIGHT_LIGHT_BG: u32 = 0xFEF08A;
-pub(crate) const MD_HIGHLIGHT_DARK_BG: u32 = 0x854D0E;
-pub(crate) const MD_HIGHLIGHT_LIGHT_FG: u32 = 0x1E293B;
-pub(crate) const MD_HIGHLIGHT_DARK_FG: u32 = 0xFEF9C3;
 
 pub(crate) const MD_EMOJI_MAX_LEN: usize = 18;
 

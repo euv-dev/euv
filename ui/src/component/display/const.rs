@@ -1,3 +1,9 @@
+/// Maximum detached virtual-list nodes batched before scene-graph recycling.
+pub(crate) const VIRTUAL_LIST_RECYCLE_BATCH_MAX: usize = 8;
+
+/// Maximum detached virtual-list nodes batched when rows contain nested children.
+pub(crate) const VIRTUAL_LIST_RECYCLE_BATCH_COMPACT: usize = 4;
+
 /// Default minimum column width in logical pixels for `EuvTable`.
 pub(crate) const TABLE_COL_MIN_WIDTH: f32 = 96.0;
 

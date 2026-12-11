@@ -152,15 +152,23 @@ impl EuvIcon {
     pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
         let sz: f32 = self.get_size();
-        let mount_tokens: ThemeTokens = live_tokens_untracked(ThemeTokens::default());
+        let fallback_tokens: ThemeTokens = ThemeTokens::resolve(
+            DesignScheme::default(),
+            ctx.get_theme_mode().get_untracked(),
+        );
+        let mount_tokens: ThemeTokens = live_tokens_untracked(fallback_tokens);
         let user_style: Option<Style> = self.get_style();
-        let color: Color = user_style
+        let theme_foreground: Color = mount_tokens.get_palette().get_foreground();
+        let explicit_color: Option<Color> = user_style
             .map(|computed_style: Style| computed_style.get_text().get_color())
-            .unwrap_or_else(|| mount_tokens.get_palette().get_foreground());
+            .filter(|color: &Color| *color != theme_foreground);
+        let color: Color =
+            explicit_color.unwrap_or_else(|| mount_tokens.get_palette().get_foreground());
         if let Some(icon_name) = self.get_icon() {
             let paint_icon = move |bounds: Rect, display_list: &mut DisplayList| {
                 let live_tok: ThemeTokens = live_tokens_untracked(mount_tokens);
-                let resolved_color: Color = remap_theme_color(color, mount_tokens, live_tok);
+                let resolved_color: Color =
+                    explicit_color.unwrap_or_else(|| live_tok.get_palette().get_foreground());
                 draw_euv_icon(icon_name, bounds, display_list, resolved_color);
             };
             let canvas_st: Style = style! {
@@ -168,12 +176,16 @@ impl EuvIcon {
                 Height::Size(Length::Number(sz))
             }
             .with_overrides(user_style);
-            return view! {
+            let canvas_node: NodeId = view! {
                 canvas {
                     style: canvas_st
                     painter: paint_icon
                 }
             };
+            ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+                mark_theme_owned(tree, &[canvas_node]);
+            });
+            return canvas_node;
         }
         let Self { symbol, .. } = self;
         let mut row_st: Style = Style::default();
@@ -191,15 +203,37 @@ impl EuvIcon {
             .set_font_size(sz * 0.78)
             .set_weight(FontWeight::SemiBold)
             .set_color(color);
-        ctx.get_scene().with_write(
+        let (root, txt_id): (NodeId, NodeId) = ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let root: NodeId = tree.create_view(row_st);
                 let txt_id: NodeId = tree.create_text(symbol.clone(), txt_st);
                 tree.append_child(root, txt_id);
-                root
+                (root, txt_id)
             },
-            NodeId::default(),
-        )
+            (NodeId::default(), NodeId::default()),
+        );
+        let handle: SceneHandle = ctx.get_scene().clone();
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let live_tok: ThemeTokens = use_live_tokens(fallback_tokens);
+                let next_color: Color =
+                    explicit_color.unwrap_or_else(|| live_tok.get_palette().get_foreground());
+                handle.mutate(move |tree: &mut SceneTree| {
+                    if let Some(text_node) = tree.get_node_mut(txt_id) {
+                        let _: &mut TextStyle = text_node
+                            .get_mut_style()
+                            .get_mut_text()
+                            .set_color(next_color);
+                        tree.mark_dirty(txt_id, DIRTY_PAINT);
+                    }
+                });
+            })
+        });
+        ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[root, txt_id]);
+            tree.attach_scope(root, scope);
+        });
+        root
     }
 }
 
