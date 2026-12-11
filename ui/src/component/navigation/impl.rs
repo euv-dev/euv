@@ -793,11 +793,15 @@ impl EuvBottomNav {
             };
             let text_style: Style = style! {
                 Layout::Display(if init_icon_only { Display::None } else { Display::Flex })
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Width::Max(Length::Percent(100.0))
+                Layout::Overflow(Overflow::Hidden)
                 Text::Size(Length::Number(10.5))
                 Text::Weight(if init_under { FontWeight::Bold } else { FontWeight::Medium })
                 Text::Color(init_fg)
                 Text::Align(TextAlign::Center)
-                Text::Overflow(TextOverflow::Clip)
+                Text::Overflow(TextOverflow::Ellipsis)
             };
             let tab_slot: NodeId = view! {
                 row {
