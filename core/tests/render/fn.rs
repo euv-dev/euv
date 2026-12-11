@@ -9649,3 +9649,213 @@ fn software_and_hardware_renderers_tab_advance_parity_on_mixed_non_ascii_text() 
         );
     });
 }
+
+#[test]
+fn hardware_gpu_text_run_cache_warm_hit_multiline_clipping_and_slab_limits() {
+    let scale: f32 = 2.0;
+    let viewport: Size = Size::new(400.0, 220.0);
+    let phys_w: u32 = 800;
+    let phys_h: u32 = 440;
+    let style: TextStyle = *TextStyle::default()
+        .set_font_size(14.0)
+        .set_overflow(TextOverflow::Wrap)
+        .set_color(COLOR_BLACK);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(viewport, scale);
+    dl.push(DrawCommand::Clear(COLOR_WHITE));
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(12.0, 12.0, 360.0, 24.0),
+        text: "Warm single-line GPU text run cache test".to_string(),
+        style,
+    });
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(12.0, 44.0, 140.0, 80.0),
+        text: "First line of wrapped text\nSecond line for line_idx > 0 branch coverage"
+            .to_string(),
+        style,
+    });
+    dl.push(DrawCommand::PushClip(Rect::new(12.0, 130.0, 60.0, 24.0)));
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(12.0, 130.0, 320.0, 24.0),
+        text: "Partially clipped cached text run exercises culled_instances branch".to_string(),
+        style,
+    });
+    dl.push(DrawCommand::PopClip);
+    let mut hw_cfg: RenderConfig = RenderConfig::hardware();
+    let _: &mut RenderConfig = hw_cfg.set_direct_gpu_present(true);
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend_and_font(
+        GraphicsBackend::Metal,
+        phys_w,
+        phys_h,
+        hw_cfg,
+        false,
+        NativeSystemFont::system(),
+    );
+    let (inst_cold, _): (usize, usize) = hw
+        .render_with_physical_size(&dl, DamageRegion::full(), Some((phys_w, phys_h)))
+        .unwrap();
+    let (inst_warm, _): (usize, usize) = hw
+        .render_with_physical_size(&dl, DamageRegion::full(), Some((phys_w, phys_h)))
+        .unwrap();
+    assert!(inst_cold > 0);
+    assert_eq!(inst_cold, inst_warm);
+    const MAX_RUN: usize = 256;
+    let mut cache: GpuTextRunCache = GpuTextRunCache::default();
+    cache.validate_epoch((1, 512, 512, 1, 0, false));
+    let key: GpuTextRunCacheKey = GpuTextRunCache::make_key("slab-test", style, 140, 200.0);
+    assert!(cache.lookup(key).is_none());
+    let start: usize = cache.begin_record();
+    let sample_glyph: CachedGpuGlyph = CachedGpuGlyph {
+        rel_x: 0.0,
+        glyph_y_off: 0.0,
+        w: 8.0,
+        h: 12.0,
+        uv_rect: [0, 0, 6553, 6553],
+        line_idx: 0,
+        kind: 0,
+    };
+    let mut overflow_hit: bool = false;
+    for _ in 0..=MAX_RUN {
+        if !cache.push_recorded(start, sample_glyph) {
+            overflow_hit = true;
+        }
+    }
+    assert!(overflow_hit);
+    cache.commit_record(key, 18.0, start);
+    assert!(cache.lookup(key).is_some());
+    for i in 0..80 {
+        let k: GpuTextRunCacheKey =
+            GpuTextRunCache::make_key(&format!("slab-fill-{i}"), style, 140, 200.0);
+        let s: usize = cache.begin_record();
+        for _ in 0..MAX_RUN {
+            let _: bool = cache.push_recorded(s, sample_glyph);
+        }
+        cache.commit_record(k, 18.0, s);
+    }
+    cache.validate_epoch((2, 512, 512, 1, 0, false));
+    assert!(cache.lookup(key).is_none());
+}
+
+#[test]
+fn touch_selection_toolbar_select_all_pressed_and_custom_selection_color_rendering() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let custom_sel: Color = Color::rgba(220, 40, 120, 96);
+    let mut txt_style: Style = Style::default();
+    let _: &mut TextStyle = txt_style
+        .get_mut_text()
+        .set_font_size(14.0)
+        .set_color(COLOR_BLACK)
+        .set_selection_color(Some(custom_sel))
+        .set_text_select(Some(TextSelectMode::SelectAndCopy));
+    let txt_id: NodeId = tree.create_text("Custom accent selectable text".to_string(), txt_style);
+    tree.append_child(root, txt_id);
+    let mut input_style: Style = Style::default();
+    let _: &mut LayoutStyle = input_style
+        .get_mut_layout()
+        .set_width(Length::Number(240.0))
+        .set_height(Length::Number(36.0));
+    let _: &mut TextStyle = input_style
+        .get_mut_text()
+        .set_font_size(14.0)
+        .set_color(COLOR_BLACK)
+        .set_selection_color(Some(custom_sel));
+    let mut inp_st: InputNodeState = InputNodeState::text("Editable accent text");
+    let _: &mut InputNodeState = inp_st.set_selection_anchor(Some(0)).set_caret(8);
+    let input_id: NodeId = tree.create_input(inp_st, input_style);
+    tree.append_child(root, input_id);
+    let viewport: Size = Size::new(400.0, 260.0);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = engine.compute(&mut tree, viewport);
+    tree.set_text_selection(Some(SelectionState::new(txt_id, 0, txt_id, 12)));
+    let _: &mut SceneTree = tree.set_touch_selection_active(true);
+    tree.set_touch_selection_pressed(Some(TouchSelectionToolbarAction::SelectAll));
+    assert_eq!(
+        tree.touch_selection_pressed(),
+        Some(TouchSelectionToolbarAction::SelectAll)
+    );
+    let mut dl: DisplayList = DisplayList::default();
+    PaintPass::build(&tree, viewport, 1.0, COLOR_WHITE, &mut dl);
+    assert!(!dl.get_commands().is_empty());
+    tree.set_touch_selection_pressed(Some(TouchSelectionToolbarAction::Copy));
+    let mut dl_copy: DisplayList = DisplayList::default();
+    PaintPass::build(&tree, viewport, 1.0, COLOR_WHITE, &mut dl_copy);
+    assert!(!dl_copy.get_commands().is_empty());
+    tree.set_text_selection(None);
+    tree.set_touch_selection_input_node(Some(input_id));
+    let _: &mut SceneTree = tree.set_touch_selection_active(true);
+    tree.set_touch_selection_pressed(Some(TouchSelectionToolbarAction::SelectAll));
+    let mut dl_input: DisplayList = DisplayList::default();
+    PaintPass::build(&tree, viewport, 1.0, COLOR_WHITE, &mut dl_input);
+    assert!(!dl_input.get_commands().is_empty());
+    tree.dismiss_touch_selection();
+}
+
+#[test]
+fn parallel_layout_solver_rebuilds_spatial_child_index_for_large_row_and_column() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let mut root_style: Style = Style::default();
+    let _: &mut LayoutStyle = root_style
+        .get_mut_layout()
+        .set_display(Display::Flex)
+        .set_flex_direction(FlexDirection::Column)
+        .set_width(Length::Number(800.0))
+        .set_height(Length::Number(600.0));
+    if let Some(r) = tree.get_node_mut(root) {
+        let _: &mut SceneNode = r.set_style(root_style);
+    }
+    let mut col_style: Style = Style::default();
+    let _: &mut LayoutStyle = col_style
+        .get_mut_layout()
+        .set_display(Display::Flex)
+        .set_flex_direction(FlexDirection::Column)
+        .set_width(Length::Number(400.0))
+        .set_height(Length::Number(300.0))
+        .set_overflow(Overflow::Scroll);
+    let col_id: NodeId = tree.create_view(col_style);
+    tree.append_child(root, col_id);
+    let mut row_style: Style = Style::default();
+    let _: &mut LayoutStyle = row_style
+        .get_mut_layout()
+        .set_display(Display::Flex)
+        .set_flex_direction(FlexDirection::Row)
+        .set_width(Length::Number(400.0))
+        .set_height(Length::Number(80.0))
+        .set_overflow(Overflow::Scroll);
+    let row_id: NodeId = tree.create_view(row_style);
+    tree.append_child(root, row_id);
+    for _ in 0..40 {
+        let mut c_style: Style = Style::default();
+        let _: &mut LayoutStyle = c_style
+            .get_mut_layout()
+            .set_width(Length::Number(40.0))
+            .set_height(Length::Number(24.0));
+        let cid: NodeId = tree.create_view(c_style);
+        tree.append_child(col_id, cid);
+        let rid: NodeId = tree.create_view(c_style);
+        tree.append_child(row_id, rid);
+    }
+    let viewport: Size = Size::new(800.0, 600.0);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = engine.compute(&mut tree, viewport);
+    tree.mark_dirty(col_id, DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT);
+    tree.mark_dirty(row_id, DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT);
+    let _: LayoutStats = engine.compute(&mut tree, viewport);
+    assert!(
+        tree.get_node(col_id)
+            .unwrap()
+            .get_layout_box()
+            .get_bounds()
+            .get_height()
+            > 0.0
+    );
+    assert!(
+        tree.get_node(row_id)
+            .unwrap()
+            .get_layout_box()
+            .get_bounds()
+            .get_width()
+            > 0.0
+    );
+}
