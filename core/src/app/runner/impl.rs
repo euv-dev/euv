@@ -6727,6 +6727,7 @@ impl App {
                 if let Some(action) =
                     overlay.hit_test_toolbar(pos, TOUCH_SELECTION_TOOLBAR_HIT_PADDING_DP)
                 {
+                    tree.set_touch_selection_pressed(Some(action));
                     return Some((Some(action), None, false, root_id));
                 }
                 if let Some(handle_kind) = overlay.hit_test_handle(pos) {
@@ -6962,6 +6963,12 @@ impl App {
             *touch_sel_drag_handle
         };
         self.set_touch_sel_toolbar_pressed(None);
+        self.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.set_touch_selection_pressed(None);
+            },
+            (),
+        );
         self.set_touch_sel_drag_handle(None);
         self.set_touch_sel_drag_pointer_id(None);
         self.set_touch_sel_fixed_node(None);

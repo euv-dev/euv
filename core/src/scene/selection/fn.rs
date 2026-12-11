@@ -323,6 +323,7 @@ pub(crate) fn selection_accent_from_highlight(highlight: Color) -> Color {
 /// - `Color` - Solid accent color for stems and teardrop handles.
 /// - `Size` - Active logical viewport size for clamping and auto-flip positioning.
 /// - `bool` - Whether the floating action toolbar should be visible.
+/// - `&TouchSelectionToolbarTheme` - Active project-aligned toolbar geometry and spacing theme.
 ///
 /// # Returns
 ///
@@ -334,6 +335,7 @@ pub(crate) fn build_touch_selection_overlay_geometry(
     accent_color: Color,
     viewport: Size,
     toolbar_visible: bool,
+    theme: &TouchSelectionToolbarTheme,
 ) -> TouchSelectionOverlayGeometry {
     let start_x: f32 = first_rect.get_x();
     let start_top_y: f32 = first_rect.get_y();
@@ -349,10 +351,15 @@ pub(crate) fn build_touch_selection_overlay_geometry(
         end_x + TOUCH_SELECTION_HANDLE_SPREAD_X_DP,
         end_bottom_y + TOUCH_SELECTION_HANDLE_DROP_OFFSET_DP,
     );
-    let tb_w: f32 =
-        TOUCH_SELECTION_TOOLBAR_COPY_WIDTH_DP + TOUCH_SELECTION_TOOLBAR_SELECT_ALL_WIDTH_DP;
-    let tb_h: f32 = TOUCH_SELECTION_TOOLBAR_HEIGHT_DP;
-    let margin: f32 = TOUCH_SELECTION_TOOLBAR_MARGIN_DP;
+    let inset: f32 = theme.get_inset().max(0.0);
+    let btn_h: f32 = theme.get_button_height().max(24.0);
+    let div_w: f32 = TOUCH_SELECTION_TOOLBAR_DIVIDER_WIDTH_DP;
+    let copy_w: f32 = TOUCH_SELECTION_TOOLBAR_COPY_WIDTH_DP;
+    let all_w: f32 = TOUCH_SELECTION_TOOLBAR_SELECT_ALL_WIDTH_DP;
+    let tb_w: f32 = inset + copy_w + inset + div_w + inset + all_w + inset;
+    let tb_h: f32 = btn_h + inset * 2.0;
+    let margin: f32 = theme.get_margin().max(0.0);
+    let gap: f32 = theme.get_gap().max(4.0);
     let vp_w: f32 = viewport.get_width().max(tb_w + margin * 2.0);
     let vp_h: f32 = viewport.get_height().max(tb_h + margin * 2.0);
     let anchor_mid_x: f32 = if (end_top_y - start_top_y).abs() <= 4.0 {
@@ -362,7 +369,7 @@ pub(crate) fn build_touch_selection_overlay_geometry(
     };
     let max_tb_x: f32 = (vp_w - tb_w - margin).max(margin);
     let tb_x: f32 = (anchor_mid_x - tb_w * 0.5).clamp(margin, max_tb_x);
-    let above_y: f32 = start_top_y - TOUCH_SELECTION_TOOLBAR_GAP_DP - tb_h;
+    let above_y: f32 = start_top_y - gap - tb_h;
     let max_tb_y: f32 = (vp_h - tb_h - margin).max(margin);
     let tb_y: f32 = if above_y >= margin {
         above_y.clamp(margin, max_tb_y)
@@ -370,17 +377,13 @@ pub(crate) fn build_touch_selection_overlay_geometry(
         let below_y: f32 = end_bottom_y
             + TOUCH_SELECTION_HANDLE_DROP_OFFSET_DP
             + TOUCH_SELECTION_HANDLE_RADIUS_DP
-            + TOUCH_SELECTION_TOOLBAR_GAP_DP;
+            + gap;
         below_y.clamp(margin, max_tb_y)
     };
     let toolbar_rect: Rect = Rect::new(tb_x, tb_y, tb_w, tb_h);
-    let copy_rect: Rect = Rect::new(tb_x, tb_y, TOUCH_SELECTION_TOOLBAR_COPY_WIDTH_DP, tb_h);
-    let select_all_rect: Rect = Rect::new(
-        tb_x + TOUCH_SELECTION_TOOLBAR_COPY_WIDTH_DP,
-        tb_y,
-        TOUCH_SELECTION_TOOLBAR_SELECT_ALL_WIDTH_DP,
-        tb_h,
-    );
+    let copy_rect: Rect = Rect::new(tb_x + inset, tb_y + inset, copy_w, btn_h);
+    let divider_x: f32 = copy_rect.right() + inset;
+    let select_all_rect: Rect = Rect::new(divider_x + div_w + inset, tb_y + inset, all_w, btn_h);
     TouchSelectionOverlayGeometry {
         start_x,
         start_top_y,
@@ -393,6 +396,7 @@ pub(crate) fn build_touch_selection_overlay_geometry(
         accent_color,
         toolbar_rect,
         copy_rect,
+        divider_x,
         select_all_rect,
         toolbar_visible,
     }

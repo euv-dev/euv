@@ -121,6 +121,32 @@ impl SelectionState {
     }
 }
 
+/// Default project-aligned Neutral Light floating toolbar theme for `TouchSelectionToolbarTheme`.
+impl Default for TouchSelectionToolbarTheme {
+    fn default() -> Self {
+        Self {
+            background: TOUCH_SELECTION_TOOLBAR_BG,
+            foreground: TOUCH_SELECTION_TOOLBAR_TEXT,
+            border: TOUCH_SELECTION_TOOLBAR_BORDER,
+            divider: TOUCH_SELECTION_TOOLBAR_DIVIDER,
+            active_bg: TOUCH_SELECTION_TOOLBAR_ACTIVE_BG,
+            active_fg: TOUCH_SELECTION_TOOLBAR_TEXT,
+            shadow: Shadow::new(0.0, 4.0, 12.0, -2.0, TOUCH_SELECTION_TOOLBAR_SHADOW_COLOR),
+            accent: TOUCH_SELECTION_ACCENT_FALLBACK,
+            handle_core: TOUCH_SELECTION_HANDLE_CORE,
+            outer_radius: TOUCH_SELECTION_TOOLBAR_RADIUS_DP,
+            inner_radius: TOUCH_SELECTION_TOOLBAR_INNER_RADIUS_DP,
+            border_width: TOUCH_SELECTION_TOOLBAR_BORDER_WIDTH_DP,
+            inset: TOUCH_SELECTION_TOOLBAR_INSET_DP,
+            button_height: TOUCH_SELECTION_TOOLBAR_BUTTON_HEIGHT_DP,
+            button_padding_x: TOUCH_SELECTION_TOOLBAR_BUTTON_PADDING_X_DP,
+            font_size: TOUCH_SELECTION_TOOLBAR_FONT_SIZE_DP,
+            gap: TOUCH_SELECTION_TOOLBAR_GAP_DP,
+            margin: TOUCH_SELECTION_TOOLBAR_MARGIN_DP,
+        }
+    }
+}
+
 /// Hit-testing helpers for `TouchSelectionOverlayGeometry`.
 impl TouchSelectionOverlayGeometry {
     /// Hit-tests `pos` against the visible floating Copy / Select All toolbar buttons.
@@ -143,23 +169,18 @@ impl TouchSelectionOverlayGeometry {
             return None;
         }
         let pad: f32 = padding.max(0.0);
-        let copy_r: Rect = self.get_copy_rect();
-        if pos.get_x() >= copy_r.get_x() - pad
-            && pos.get_x() <= copy_r.right()
-            && pos.get_y() >= copy_r.get_y() - pad
-            && pos.get_y() <= copy_r.bottom() + pad
+        let tb: Rect = self.get_toolbar_rect();
+        if pos.get_x() < tb.get_x() - pad
+            || pos.get_x() > tb.right() + pad
+            || pos.get_y() < tb.get_y() - pad
+            || pos.get_y() > tb.bottom() + pad
         {
+            return None;
+        }
+        if pos.get_x() <= self.get_divider_x() {
             return Some(TouchSelectionToolbarAction::Copy);
         }
-        let all_r: Rect = self.get_select_all_rect();
-        if pos.get_x() >= all_r.get_x()
-            && pos.get_x() <= all_r.right() + pad
-            && pos.get_y() >= all_r.get_y() - pad
-            && pos.get_y() <= all_r.bottom() + pad
-        {
-            return Some(TouchSelectionToolbarAction::SelectAll);
-        }
-        None
+        Some(TouchSelectionToolbarAction::SelectAll)
     }
 
     /// Hit-tests `pos` against the start and end teardrop handles using a generous `>= 36x36px` touch radius.

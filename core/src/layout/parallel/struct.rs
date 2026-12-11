@@ -361,6 +361,8 @@ pub struct ParallelLayoutSolver {
     /// Reusable Pass-3 placement metadata buffer for parallel flex lines.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) placement_meta_scratch: Vec<FlexPlacementMeta>,
+    /// Cached `(topology_revision, valid_bfs_len, valid_slot_cap)` signature of the most recently validated bijection map.
+    pub(crate) validated_commit_sig: Option<(u64, usize, usize)>,
     /// Diagnostics captured from the most recent `compute_tree` invocation.
     pub(crate) last_stats: ParallelLayoutStats,
 }

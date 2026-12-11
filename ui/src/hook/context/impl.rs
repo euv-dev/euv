@@ -75,6 +75,10 @@ impl UiThemeState {
             };
         let _: bool = self.get_mode_preference().set_if_changed(next_pref);
         let _: bool = self.get_mode().set_if_changed(next_mode);
+        if has_context() {
+            let ctx: Context = current_context();
+            untracked(|| self.get_tokens().get()).sync_touch_selection_theme(ctx.get_scene());
+        }
     }
 
     /// Sets `mode_preference` (`System`, `Light`, or `Dark`) and immediately resolves effective `mode`.
@@ -89,6 +93,10 @@ impl UiThemeState {
         let _: bool = self
             .get_mode()
             .set_if_changed(pref.resolve(system_prefers_dark));
+        if has_context() {
+            let ctx: Context = current_context();
+            untracked(|| self.get_tokens().get()).sync_touch_selection_theme(ctx.get_scene());
+        }
     }
 
     /// Cycles `mode_preference` across `System -> Light -> Dark -> System` and updates effective `mode`.
@@ -116,11 +124,14 @@ impl UiThemeState {
     pub fn bind_system_color_scheme(&self, ctx: &Context) -> Effect {
         let mode_sig: Signal<ThemeMode> = self.get_mode();
         let pref_sig: Signal<ThemeModePreference> = self.get_mode_preference();
+        let tokens_memo: Memo<ThemeTokens> = self.get_tokens();
         let sys_dark_sig: Signal<bool> = ctx.get_system_prefers_dark();
+        let scene: SceneHandle = ctx.get_scene().clone();
         Effect::new(move || {
             let pref: ThemeModePreference = pref_sig.get();
             let sys_dark: bool = sys_dark_sig.get();
             let _: bool = mode_sig.set_if_changed(pref.resolve(sys_dark));
+            tokens_memo.get().sync_touch_selection_theme(&scene);
         })
     }
 

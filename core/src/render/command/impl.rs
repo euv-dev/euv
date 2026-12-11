@@ -2776,10 +2776,12 @@ impl PaintPass {
             radius: handle_r,
             color: accent,
         });
+        let theme: TouchSelectionToolbarTheme = tree.get_touch_selection_theme();
+        let handle_core: Color = theme.get_handle_core();
         display_list.push(DrawCommand::Circle {
             center: start_center,
             radius: handle_r * 0.36,
-            color: TOUCH_SELECTION_HANDLE_CORE,
+            color: handle_core,
         });
         let end_stem_x: f32 = ((overlay.get_end_x() - stem_w * 0.5) * scale).round() * inv_scale;
         let end_stem_y0: f32 = (overlay.get_end_top_y() * scale).round() * inv_scale;
@@ -2817,55 +2819,92 @@ impl PaintPass {
         display_list.push(DrawCommand::Circle {
             center: end_center,
             radius: handle_r * 0.36,
-            color: TOUCH_SELECTION_HANDLE_CORE,
+            color: handle_core,
         });
         if overlay.get_toolbar_visible() {
             let tb_rect: Rect = overlay.get_toolbar_rect();
-            let tb_radius: CornerRadius = CornerRadius::all(TOUCH_SELECTION_TOOLBAR_RADIUS_DP);
+            let tb_radius: CornerRadius = CornerRadius::all(theme.get_outer_radius());
+            let inner_radius: CornerRadius = CornerRadius::all(theme.get_inner_radius());
+            let pressed: Option<TouchSelectionToolbarAction> = tree.touch_selection_pressed();
             display_list.push(DrawCommand::BoxShadow {
                 rect: tb_rect,
                 radius: tb_radius,
-                shadow: Shadow::new(0.0, 4.0, 14.0, 0.0, TOUCH_SELECTION_TOOLBAR_SHADOW),
+                shadow: theme.get_shadow(),
             });
             display_list.push(DrawCommand::FillRoundedRect {
                 rect: tb_rect,
-                color: TOUCH_SELECTION_TOOLBAR_BG,
+                color: theme.get_background(),
                 radius: tb_radius,
-                border: Border::new(1.0, TOUCH_SELECTION_TOOLBAR_BORDER),
+                border: Border::new(theme.get_border_width(), theme.get_border()),
             });
             let copy_rect: Rect = overlay.get_copy_rect();
             let all_rect: Rect = overlay.get_select_all_rect();
-            let div_x: f32 = (copy_rect.right() * scale).round() * inv_scale;
-            let div_h: f32 = (tb_rect.get_height() - 16.0).max(10.0);
+            if pressed == Some(TouchSelectionToolbarAction::Copy) {
+                display_list.push(DrawCommand::FillRoundedRect {
+                    rect: copy_rect,
+                    color: theme.get_active_bg(),
+                    radius: inner_radius,
+                    border: Border::default(),
+                });
+            }
+            if pressed == Some(TouchSelectionToolbarAction::SelectAll) {
+                display_list.push(DrawCommand::FillRoundedRect {
+                    rect: all_rect,
+                    color: theme.get_active_bg(),
+                    radius: inner_radius,
+                    border: Border::default(),
+                });
+            }
+            let div_x: f32 = (overlay.get_divider_x() * scale).round() * inv_scale;
+            let div_h: f32 = (copy_rect.get_height() - 10.0).max(12.0);
             let div_y: f32 = ((tb_rect.get_y() + (tb_rect.get_height() - div_h) * 0.5) * scale)
                 .round()
                 * inv_scale;
             display_list.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(div_x, div_y, inv_scale.max(1.0), div_h),
-                color: TOUCH_SELECTION_TOOLBAR_DIVIDER,
+                rect: Rect::new(div_x, div_y, theme.get_border_width().max(inv_scale), div_h),
+                color: theme.get_divider(),
                 radius: CornerRadius::default(),
                 border: Border::default(),
             });
-            let mut label_style: TextStyle = TextStyle::default();
-            let _: &mut TextStyle = label_style
-                .set_font_size(TOUCH_SELECTION_TOOLBAR_FONT_SIZE_DP)
+            let mut copy_style: TextStyle = TextStyle::default();
+            let _: &mut TextStyle = copy_style
+                .set_font_size(theme.get_font_size())
                 .set_line_height(1.2)
-                .set_weight(FontWeight::SemiBold)
+                .set_weight(FontWeight::Medium)
                 .set_align(TextAlign::Center)
-                .set_color(TOUCH_SELECTION_TOOLBAR_TEXT);
-            let text_h: f32 = label_style.get_font_size() * label_style.get_line_height();
-            let text_y: f32 = tb_rect.get_y() + ((tb_rect.get_height() - text_h) * 0.5).max(0.0);
+                .set_color(if pressed == Some(TouchSelectionToolbarAction::Copy) {
+                    theme.get_active_fg()
+                } else {
+                    theme.get_foreground()
+                });
+            let mut all_style: TextStyle = copy_style;
+            let _: &mut TextStyle =
+                all_style.set_color(if pressed == Some(TouchSelectionToolbarAction::SelectAll) {
+                    theme.get_active_fg()
+                } else {
+                    theme.get_foreground()
+                });
+            let text_h: f32 = copy_style.get_font_size() * copy_style.get_line_height();
+            let copy_text_y: f32 =
+                copy_rect.get_y() + ((copy_rect.get_height() - text_h) * 0.5).max(0.0);
+            let all_text_y: f32 =
+                all_rect.get_y() + ((all_rect.get_height() - text_h) * 0.5).max(0.0);
             let copy_text: String = display_list.alloc_text(TOUCH_SELECTION_LABEL_COPY);
             display_list.push(DrawCommand::TextRun {
-                rect: Rect::new(copy_rect.get_x(), text_y, copy_rect.get_width(), text_h),
+                rect: Rect::new(
+                    copy_rect.get_x(),
+                    copy_text_y,
+                    copy_rect.get_width(),
+                    text_h,
+                ),
                 text: copy_text,
-                style: label_style,
+                style: copy_style,
             });
             let select_all_text: String = display_list.alloc_text(TOUCH_SELECTION_LABEL_SELECT_ALL);
             display_list.push(DrawCommand::TextRun {
-                rect: Rect::new(all_rect.get_x(), text_y, all_rect.get_width(), text_h),
+                rect: Rect::new(all_rect.get_x(), all_text_y, all_rect.get_width(), text_h),
                 text: select_all_text,
-                style: label_style,
+                style: all_style,
             });
         }
     }

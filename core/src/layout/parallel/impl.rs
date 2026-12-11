@@ -488,6 +488,7 @@ impl Default for ParallelLayoutSolver {
             two_pass_lines_scratch: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             placement_meta_scratch: Vec::new(),
+            validated_commit_sig: None,
             last_stats: ParallelLayoutStats::default(),
         }
     }
@@ -531,6 +532,7 @@ impl Clone for ParallelLayoutSolver {
             two_pass_lines_scratch: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             placement_meta_scratch: Vec::new(),
+            validated_commit_sig: None,
             last_stats: *last_stats,
         }
     }
@@ -598,6 +600,7 @@ impl ParallelLayoutSolver {
             two_pass_lines_scratch,
             #[cfg(not(target_arch = "wasm32"))]
             placement_meta_scratch,
+            validated_commit_sig,
             last_stats,
         } = self;
         scratch_bank.begin_pass();
@@ -669,7 +672,13 @@ impl ParallelLayoutSolver {
             usize,
             usize,
         ) = scratch_bank.aggregate_metrics();
-        Self::commit_arena_to_tree(tree, soa, output_arena, split_cache);
+        Self::commit_arena_to_tree_with_sig(
+            tree,
+            soa,
+            output_arena,
+            split_cache,
+            validated_commit_sig,
+        );
         *last_stats = ParallelLayoutStats::new(
             dispatched_tasks > 0,
             dispatched_tasks,
@@ -692,15 +701,30 @@ impl ParallelLayoutSolver {
     /// - `&mut SceneLayoutSoa` - SoA snapshot whose `layout_boxes` and `dirty_masks` are kept aligned.
     /// - `&ParallelOutputArena` - Computed layout outputs from the parallel pass.
     /// - `&mut SplitLayoutCache` - Split cache updated for subsequent sparse passes and O(1) hit-testing.
+    #[cfg(test)]
     pub(crate) fn commit_arena_to_tree(
         tree: &mut SceneTree,
         soa: &mut SceneLayoutSoa,
         arena: &ParallelOutputArena,
         split_cache: &mut SplitLayoutCache,
     ) {
+        let mut sig: Option<(u64, usize, usize)> = None;
+        Self::commit_arena_to_tree_with_sig(tree, soa, arena, split_cache, &mut sig);
+    }
+
+    /// Commits computed `ParallelOutputArena` geometry using a cached bijection validation signature across unchanged topology revisions.
+    fn commit_arena_to_tree_with_sig(
+        tree: &mut SceneTree,
+        soa: &mut SceneLayoutSoa,
+        arena: &ParallelOutputArena,
+        split_cache: &mut SplitLayoutCache,
+        validated_commit_sig: &mut Option<(u64, usize, usize)>,
+    ) {
         let SceneLayoutSoa {
             topology,
             node_ids,
+            node_kinds,
+            layout_styles,
             layout_boxes,
             dirty_masks,
             gpu_outputs,
@@ -726,15 +750,24 @@ impl ParallelLayoutSolver {
         if valid_slot_cap == 0 || valid_bfs_len == 0 {
             return;
         }
-        if validate_parallel_commit_map(
-            bfs_to_arena,
-            topology.get_arena_to_bfs().as_slice(),
+        let commit_sig: (u64, usize, usize) = (
+            topology.get_topology_revision(),
             valid_bfs_len,
             valid_slot_cap,
-        )
-        .is_err()
-        {
-            return;
+        );
+        if *validated_commit_sig != Some(commit_sig) {
+            if validate_parallel_commit_map(
+                bfs_to_arena,
+                topology.get_arena_to_bfs().as_slice(),
+                valid_bfs_len,
+                valid_slot_cap,
+            )
+            .is_err()
+            {
+                *validated_commit_sig = None;
+                return;
+            }
+            *validated_commit_sig = Some(commit_sig);
         }
         if gpu_outputs.len() != bfs_to_arena.len() {
             gpu_outputs.resize(bfs_to_arena.len(), GpuLayoutNodeOutput::default());
@@ -885,7 +918,15 @@ impl ParallelLayoutSolver {
                     if node_res.hidden {
                         tree.remove_spatial_child_index(node_id);
                     } else {
-                        tree.rebuild_spatial_child_index(node_id, node_res.has_nonzero_z);
+                        let (c_start, c_end): (usize, usize) = topology.children_bfs_range(bfs_idx);
+                        tree.rebuild_spatial_child_index_from_bfs(
+                            node_id,
+                            node_res.has_nonzero_z,
+                            &bfs_to_arena[c_start..c_end],
+                            node_ids.as_slice(),
+                            layout_styles.as_slice(),
+                            node_kinds.as_slice(),
+                        );
                     }
                 }
                 tree.clear_dirty_layout_queue();
@@ -896,8 +937,8 @@ impl ParallelLayoutSolver {
         let soa_boxes: &mut [LayoutBox] = layout_boxes.as_mut_slice();
         let soa_dirty: &mut [u16] = dirty_masks.as_mut_slice();
         let gpu_out_slice: &mut [GpuLayoutNodeOutput] = gpu_outputs.as_mut_slice();
-        let mut wide_containers: [(NodeId, bool, bool); 32] =
-            [(NodeId::default(), false, false); 32];
+        let mut wide_containers: [(usize, NodeId, bool, bool); 32] =
+            [(0, NodeId::default(), false, false); 32];
         let mut wide_count: usize = 0;
         let mut wide_overflow: bool = false;
         for (bfs_idx, _) in bfs_to_arena.iter().enumerate().take(valid_bfs_len) {
@@ -991,7 +1032,7 @@ impl ParallelLayoutSolver {
             if c_count >= SPATIAL_INDEX_MIN_CHILDREN {
                 if wide_count < wide_containers.len() {
                     wide_containers[wide_count] =
-                        (node_id, node_res.hidden, node_res.has_nonzero_z);
+                        (bfs_idx, node_id, node_res.hidden, node_res.has_nonzero_z);
                     wide_count += 1;
                 } else {
                     wide_overflow = true;
@@ -999,11 +1040,19 @@ impl ParallelLayoutSolver {
             }
         }
         if !wide_overflow {
-            for &(node_id, is_hidden, has_nz) in wide_containers.iter().take(wide_count) {
+            for &(bfs_idx, node_id, is_hidden, has_nz) in wide_containers.iter().take(wide_count) {
                 if is_hidden {
                     tree.remove_spatial_child_index(node_id);
                 } else {
-                    tree.rebuild_spatial_child_index(node_id, has_nz);
+                    let (c_start, c_end): (usize, usize) = topology.children_bfs_range(bfs_idx);
+                    tree.rebuild_spatial_child_index_from_bfs(
+                        node_id,
+                        has_nz,
+                        &bfs_to_arena[c_start..c_end],
+                        node_ids.as_slice(),
+                        layout_styles.as_slice(),
+                        node_kinds.as_slice(),
+                    );
                 }
             }
         } else {
@@ -1021,7 +1070,15 @@ impl ParallelLayoutSolver {
                 if node_res.hidden {
                     tree.remove_spatial_child_index(node_id);
                 } else {
-                    tree.rebuild_spatial_child_index(node_id, node_res.has_nonzero_z);
+                    let (c_start, c_end): (usize, usize) = topology.children_bfs_range(bfs_idx);
+                    tree.rebuild_spatial_child_index_from_bfs(
+                        node_id,
+                        node_res.has_nonzero_z,
+                        &bfs_to_arena[c_start..c_end],
+                        node_ids.as_slice(),
+                        layout_styles.as_slice(),
+                        node_kinds.as_slice(),
+                    );
                 }
             }
         }

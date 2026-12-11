@@ -463,11 +463,16 @@ fn theme_provider_signal() -> Signal<u64> {
 ///
 /// - `UiThemeState` - Reactive theme controller to install as the ambient theme.
 pub fn provide_theme(theme: UiThemeState) {
+    let init_tokens: ThemeTokens = untracked(|| theme.get_tokens().get());
     ACTIVE_THEME_STATE.with(|slot: &RefCell<Option<UiThemeState>>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             *guard = Some(theme);
         }
     });
+    if has_context() {
+        let ctx: Context = current_context();
+        init_tokens.sync_touch_selection_theme(ctx.get_scene());
+    }
     let gen_sig: Signal<u64> = theme_provider_signal();
     let next_gen: u64 = gen_sig.get_untracked().wrapping_add(1);
     let _: bool = gen_sig.set(next_gen);

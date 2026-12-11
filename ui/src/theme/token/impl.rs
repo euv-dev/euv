@@ -564,6 +564,55 @@ impl ThemeTokens {
         *Self::resolve_static(ThemeKey::new(scheme, mode))
     }
 
+    /// Builds a project-aligned `TouchSelectionToolbarTheme` from these `ThemeTokens`, matching `EuvContextMenu`, `EuvDropdown`, and `EuvPopover` surface, border, shadow, concentric radii, and spacing rules.
+    ///
+    /// # Returns
+    ///
+    /// - `TouchSelectionToolbarTheme` - Complete floating selection toolbar theme synchronized to `(scheme, mode)`.
+    #[must_use]
+    pub fn touch_selection_toolbar_theme(&self) -> TouchSelectionToolbarTheme {
+        let palette: ThemePalette = self.get_palette();
+        let geometry: ThemeGeometry = self.get_geometry();
+        let outer_radius: f32 = geometry.get_radius_lg();
+        let inner_radius: f32 = concentric_radius(outer_radius, CONTROL_INSET);
+        let mut theme: TouchSelectionToolbarTheme = TouchSelectionToolbarTheme::default();
+        let _: &mut TouchSelectionToolbarTheme = theme
+            .set_background(palette.get_card())
+            .set_foreground(palette.get_card_foreground())
+            .set_border(palette.get_border())
+            .set_divider(palette.get_border())
+            .set_active_bg(palette.get_accent())
+            .set_active_fg(palette.get_card_foreground())
+            .set_shadow(geometry.get_shadow_md())
+            .set_accent(palette.get_primary())
+            .set_handle_core(palette.get_primary_foreground())
+            .set_outer_radius(outer_radius)
+            .set_inner_radius(inner_radius)
+            .set_border_width(geometry.get_border_width())
+            .set_inset(CONTROL_INSET)
+            .set_button_height(geometry.get_control_sm())
+            .set_button_padding_x(SPACE_MD)
+            .set_font_size(13.0)
+            .set_gap(SPACE_MD)
+            .set_margin(SPACE_SM);
+        theme
+    }
+
+    /// Synchronizes this theme's floating touch-selection toolbar tokens into `scene`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneHandle` - Active application scene handle.
+    pub fn sync_touch_selection_theme(&self, scene: &SceneHandle) {
+        let toolbar_theme: TouchSelectionToolbarTheme = self.touch_selection_toolbar_theme();
+        scene.with_write(
+            |tree: &mut SceneTree| {
+                let _: &mut SceneTree = tree.set_touch_selection_theme(toolbar_theme);
+            },
+            (),
+        );
+    }
+
     /// Returns a standard card surface `Style` honoring the active scheme and theme.
     ///
     /// # Arguments

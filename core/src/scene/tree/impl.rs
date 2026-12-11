@@ -136,6 +136,8 @@ impl Default for SceneTree {
             touch_selection_active: false,
             touch_selection_dragging: false,
             touch_selection_input_node: None,
+            touch_selection_theme: TouchSelectionToolbarTheme::default(),
+            touch_selection_pressed: None,
             backdrop_blur_nodes: Vec::new(),
             layout_invalidations: 1,
             last_collect_composite_only: false,
@@ -3309,9 +3311,12 @@ impl SceneTree {
             if let Some((opacity, transform)) = sample_opt {
                 self.record_node_logical_damage(target);
                 let mut is_portal_hide: bool = false;
+                let mut was_absolute_hide: bool = false;
                 if let Some(node) = self.get_node_mut(target) {
                     is_portal_hide = hide && matches!(node.get_kind(), NodeKind::Portal);
                     let style: &mut Style = node.get_mut_style();
+                    was_absolute_hide =
+                        hide && style.get_layout().get_position() == Position::Absolute;
                     style.get_mut_paint().set_opacity(opacity);
                     style.get_mut_paint().set_transform(transform);
                     if hide {
@@ -3327,8 +3332,12 @@ impl SceneTree {
                         self.set_active_webview_node(None);
                         let _: bool = close_webview_sheet_bridge();
                     }
-                    let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                    self.mark_dirty(target, layout_dirty | DIRTY_PAINT);
+                    if was_absolute_hide && !is_portal_hide {
+                        self.mark_dirty(target, DIRTY_PAINT);
+                    } else {
+                        let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        self.mark_dirty(target, layout_dirty | DIRTY_PAINT);
+                    }
                     if is_portal_hide {
                         self.set_full_damage_pending(true);
                         self.clear_dirty_paint_queue();
@@ -4664,6 +4673,181 @@ impl SceneTree {
         }
     }
 
+    /// Builds or updates an O(log N) monotonic `SpatialChildIndex` directly from dense BFS/SoA slices without linked-list traversal or `SceneNode` loads.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Laid-out container node handle.
+    /// - `bool` - `true` when any direct child has non-zero `z_index`.
+    /// - `&[u32]` - Contiguous arena slot indices of direct children in paint order from `FlatBfsTopology`.
+    /// - `&[NodeId]` - Dense arena-indexed `NodeId` table from `SceneLayoutSoa`.
+    /// - `&[LayoutStyle]` - Dense arena-indexed `LayoutStyle` table from `SceneLayoutSoa`.
+    /// - `&[SoaNodeKindTag]` - Dense arena-indexed `SoaNodeKindTag` table from `SceneLayoutSoa`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn rebuild_spatial_child_index_from_bfs(
+        &mut self,
+        container_id: NodeId,
+        has_nonzero_z: bool,
+        child_slots: &[u32],
+        node_ids: &[NodeId],
+        layout_styles: &[LayoutStyle],
+        node_kinds: &[SoaNodeKindTag],
+    ) {
+        if has_nonzero_z || child_slots.len() < SPATIAL_INDEX_MIN_CHILDREN {
+            self.remove_spatial_child_index(container_id);
+            return;
+        }
+        let container_slot: usize = container_id.as_usize();
+        let Some(parent_layout) = layout_styles.get(container_slot).copied() else {
+            self.remove_spatial_child_index(container_id);
+            return;
+        };
+        let Some(parent_bounds) = self
+            .get_node(container_id)
+            .map(|node: &SceneNode| node.get_layout_box().get_bounds())
+        else {
+            self.remove_spatial_child_index(container_id);
+            return;
+        };
+        let preferred_axis: u8 = if parent_layout.get_display() == Display::Flex
+            && matches!(parent_layout.get_flex_direction(), FlexDirection::Row)
+            && parent_layout.get_flex_wrap() != FlexWrap::Wrap
+        {
+            SPATIAL_AXIS_X
+        } else {
+            SPATIAL_AXIS_Y
+        };
+        let topo_rev: u64 = self.get_topology_revision();
+        let container_key: u32 = container_id.get_index();
+        let container_gen: u32 = container_id.get_generation();
+        let mut index_buf: SpatialChildIndex = {
+            let Self {
+                spatial_indices, ..
+            } = self;
+            spatial_indices.remove(&container_key).unwrap_or_default()
+        };
+        index_buf.child_ids.clear();
+        index_buf.starts.clear();
+        index_buf.prefix_max_ends.clear();
+        index_buf.child_ids.reserve(child_slots.len());
+        index_buf.starts.reserve(child_slots.len());
+        index_buf.prefix_max_ends.reserve(child_slots.len());
+        let mut built_axis: Option<u8> = None;
+        let candidate_axes: [u8; 2] = if preferred_axis == SPATIAL_AXIS_X {
+            [SPATIAL_AXIS_X, SPATIAL_AXIS_Y]
+        } else {
+            [SPATIAL_AXIS_Y, SPATIAL_AXIS_X]
+        };
+        let mut max_paint_halo: f32 = 0.0;
+        let mut disqualified: bool = false;
+        let compact_paints: &[CompactPaintStyle] = self.get_compact_paints().as_slice();
+        let effect_table: &EffectTable = self.get_effect_table();
+        let sub_bounds: &[Rect] = self.subtree_bounds.as_slice();
+        let sub_gen: &[u32] = self.subtree_bounds_gen.as_slice();
+        for &axis in candidate_axes.iter() {
+            index_buf.child_ids.clear();
+            index_buf.starts.clear();
+            index_buf.prefix_max_ends.clear();
+            let base_origin: f32 = if axis == SPATIAL_AXIS_Y {
+                parent_bounds.get_y()
+            } else {
+                parent_bounds.get_x()
+            };
+            let mut prev_start: f32 = f32::NEG_INFINITY;
+            let mut running_max_end: f32 = f32::NEG_INFINITY;
+            let mut monotonic: bool = true;
+            max_paint_halo = 0.0;
+            for &c_slot_u32 in child_slots.iter() {
+                let c_slot: usize = c_slot_u32 as usize;
+                let c_layout: LayoutStyle = layout_styles[c_slot];
+                if c_layout.get_display() == Display::None {
+                    continue;
+                }
+                if c_layout.get_z_index() != 0
+                    || node_kinds[c_slot] == SoaNodeKindTag::Portal
+                    || c_layout.get_position() == Position::Fixed
+                {
+                    disqualified = true;
+                    monotonic = false;
+                    break;
+                }
+                let cid: NodeId = node_ids[c_slot];
+                let child_sb: Rect = if c_slot < sub_gen.len()
+                    && sub_gen[c_slot] != 0
+                    && sub_gen[c_slot] == cid.get_generation()
+                {
+                    sub_bounds[c_slot]
+                } else if let Some(cnode) = self.get_node(cid) {
+                    shifted_node_bounds(
+                        cnode.get_layout_box().get_bounds(),
+                        Point::default(),
+                        cnode.style_ref().paint_ref().get_transform(),
+                    )
+                } else {
+                    continue;
+                };
+                let (rel_start, rel_end): (f32, f32) = if axis == SPATIAL_AXIS_Y {
+                    (
+                        child_sb.get_y() - base_origin,
+                        child_sb.bottom() - base_origin,
+                    )
+                } else {
+                    (
+                        child_sb.get_x() - base_origin,
+                        child_sb.right() - base_origin,
+                    )
+                };
+                if rel_start < prev_start {
+                    monotonic = false;
+                    break;
+                }
+                prev_start = rel_start;
+                if rel_end > running_max_end {
+                    running_max_end = rel_end;
+                }
+                let effect_id: u32 = compact_paints
+                    .get(c_slot)
+                    .map_or(EFFECT_ID_NONE, CompactPaintStyle::get_effect_id);
+                if effect_id != EFFECT_ID_NONE
+                    && let Some(effect) = effect_table.get(effect_id)
+                {
+                    let shadow_halo: f32 = effect.box_shadow().map_or(0.0, |shadow: Shadow| {
+                        shadow.get_blur_radius()
+                            + shadow.get_spread_radius().max(0.0)
+                            + shadow.get_offset_x().abs().max(shadow.get_offset_y().abs())
+                    });
+                    let focus_halo: f32 = effect
+                        .focus_ring_border()
+                        .map_or(0.0, |ring: Border| ring.get_width() + 2.0);
+                    let child_halo: f32 = shadow_halo.max(focus_halo);
+                    if child_halo > max_paint_halo {
+                        max_paint_halo = child_halo;
+                    }
+                }
+                index_buf.child_ids.push(cid);
+                index_buf.starts.push(rel_start);
+                index_buf.prefix_max_ends.push(running_max_end);
+            }
+            if disqualified {
+                break;
+            }
+            if monotonic && index_buf.child_ids.len() >= SPATIAL_INDEX_MIN_CHILDREN {
+                built_axis = Some(axis);
+                break;
+            }
+        }
+        if let Some(axis) = built_axis {
+            index_buf.node_gen = container_gen;
+            index_buf.topology_revision = topo_rev;
+            index_buf.axis = axis;
+            index_buf.max_paint_halo = max_paint_halo;
+            let Self {
+                spatial_indices, ..
+            } = self;
+            let _: Option<SpatialChildIndex> = spatial_indices.insert(container_key, index_buf);
+        }
+    }
+
     /// Returns the valid `SpatialChildIndex` for `container_id` when live and synchronized with `topology_revision`.
     ///
     /// # Arguments
@@ -5297,6 +5481,31 @@ impl SceneTree {
         self.get_touch_selection_active()
     }
 
+    /// Returns the currently pressed floating touch-selection toolbar action, if any.
+    #[must_use]
+    pub fn touch_selection_pressed(&self) -> Option<TouchSelectionToolbarAction> {
+        let Self {
+            touch_selection_pressed,
+            ..
+        } = self;
+        *touch_selection_pressed
+    }
+
+    /// Updates the currently pressed floating touch-selection toolbar action for concentric press feedback.
+    pub fn set_touch_selection_pressed(&mut self, action: Option<TouchSelectionToolbarAction>) {
+        let Self {
+            touch_selection_pressed,
+            ..
+        } = self;
+        if *touch_selection_pressed != action {
+            *touch_selection_pressed = action;
+            if self.get_touch_selection_active() {
+                let root: NodeId = self.get_root();
+                self.mark_dirty(root, DIRTY_PAINT);
+            }
+        }
+    }
+
     /// Dismisses mobile touch-selection handles, floating toolbar, and any active text or input selection.
     pub fn dismiss_touch_selection(&mut self) {
         let input_node: Option<NodeId> = self.touch_selection_input_node();
@@ -5304,6 +5513,7 @@ impl SceneTree {
         let _: &mut Self = self.set_touch_selection_active(false);
         let _: &mut Self = self.set_touch_selection_dragging(false);
         self.set_touch_selection_input_node(None);
+        self.set_touch_selection_pressed(None);
         if let Some(input_id) = input_node {
             let cleared: bool = self
                 .get_node_mut(input_id)
@@ -5531,14 +5741,20 @@ impl SceneTree {
                 (clamped_last_r - clamped_last_x).max(1.0),
                 last_raw.get_height(),
             );
-            let accent: Color =
-                selection_accent_from_highlight(self.effective_selection_color(input_id));
+            let theme: TouchSelectionToolbarTheme = self.get_touch_selection_theme();
+            let raw_sel: Color = self.effective_selection_color(input_id);
+            let accent: Color = if raw_sel == DEFAULT_TEXT_SELECTION_COLOR {
+                theme.get_accent()
+            } else {
+                selection_accent_from_highlight(raw_sel)
+            };
             return Some(build_touch_selection_overlay_geometry(
                 first_rect,
                 last_rect,
                 accent,
                 viewport,
                 toolbar_visible,
+                &theme,
             ));
         }
         let spans: &[(NodeId, usize, usize)] = self.text_selection_spans_ref();
@@ -5576,15 +5792,20 @@ impl SceneTree {
         }
         let f_rect: Rect = first_rect?;
         let l_rect: Rect = last_rect?;
-        let accent: Color = selection_accent_from_highlight(
-            self.effective_selection_color(accent_node.unwrap_or(self.get_root())),
-        );
+        let theme: TouchSelectionToolbarTheme = self.get_touch_selection_theme();
+        let raw_sel: Color = self.effective_selection_color(accent_node.unwrap_or(self.get_root()));
+        let accent: Color = if raw_sel == DEFAULT_TEXT_SELECTION_COLOR {
+            theme.get_accent()
+        } else {
+            selection_accent_from_highlight(raw_sel)
+        };
         Some(build_touch_selection_overlay_geometry(
             f_rect,
             l_rect,
             accent,
             viewport,
             toolbar_visible,
+            &theme,
         ))
     }
 

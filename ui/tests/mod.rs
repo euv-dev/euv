@@ -23,6 +23,7 @@ mod round2_virtual_list;
 mod scene_studio;
 mod streaming_md;
 mod theme;
+mod touch_selection_ui_consistency;
 mod uitc_1;
 mod uitc_2;
 mod uitc_3;

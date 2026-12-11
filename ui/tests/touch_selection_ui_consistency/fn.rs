@@ -1,0 +1,383 @@
+use super::*;
+
+fn headless_app(width: u32, height: u32) -> App {
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(width, height)
+        .set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    App::headless(cfg).expect("headless app")
+}
+
+fn srgb_luminance(c: Color) -> f64 {
+    let to_lin = |v: u8| -> f64 {
+        let s: f64 = f64::from(v) / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let [r, g, b, _]: [u8; 4] = c.to_rgba_bytes();
+    0.2126 * to_lin(r) + 0.7152 * to_lin(g) + 0.0722 * to_lin(b)
+}
+
+fn contrast_ratio(a: Color, b: Color) -> f64 {
+    let la: f64 = srgb_luminance(a);
+    let lb: f64 = srgb_luminance(b);
+    let hi: f64 = la.max(lb);
+    let lo: f64 = la.min(lb);
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn collect_descendants(tree: &SceneTree, root: NodeId, out: &mut Vec<NodeId>) {
+    let mut stack: Vec<NodeId> = vec![root];
+    while let Some(cur) = stack.pop() {
+        out.push(cur);
+        for ch in tree.children_iter(cur).rev() {
+            stack.push(ch);
+        }
+    }
+}
+
+/// Guarantees that across all 34 `(DesignScheme, ThemeMode)` combinations, `TouchSelectionToolbarTheme`
+/// matches project floating-overlay tokens (`card`, `card_foreground`, `border`, `accent`, `shadow_md`,
+/// `radius_lg`, concentric `inner_radius = concentric_radius(radius_lg, CONTROL_INSET)`, `CONTROL_INSET`,
+/// `control_sm`, `SPACE_MD`, `SPACE_SM`, `13.0px` typography) and passes WCAG AA `>= 4.5:1` contrast.
+#[test]
+fn touch_selection_toolbar_tokens_consistent_across_all_34_themes() {
+    for scheme in DesignScheme::all().into_iter() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark].into_iter() {
+            let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+            let palette: ThemePalette = tokens.get_palette();
+            let geometry: ThemeGeometry = tokens.get_geometry();
+            let tb: TouchSelectionToolbarTheme = tokens.touch_selection_toolbar_theme();
+            let expected_outer_r: f32 = geometry.get_radius_lg();
+            let expected_inner_r: f32 = concentric_radius(expected_outer_r, CONTROL_INSET);
+            assert_eq!(
+                tb.get_background(),
+                palette.get_card(),
+                "scheme={scheme:?} mode={mode:?} background must match palette.card"
+            );
+            assert_eq!(
+                tb.get_foreground(),
+                palette.get_card_foreground(),
+                "scheme={scheme:?} mode={mode:?} foreground must match palette.card_foreground"
+            );
+            assert_eq!(
+                tb.get_border(),
+                palette.get_border(),
+                "scheme={scheme:?} mode={mode:?} border must match palette.border"
+            );
+            assert_eq!(
+                tb.get_divider(),
+                palette.get_border(),
+                "scheme={scheme:?} mode={mode:?} divider must match palette.border"
+            );
+            assert_eq!(
+                tb.get_active_bg(),
+                palette.get_accent(),
+                "scheme={scheme:?} mode={mode:?} active_bg must match palette.accent"
+            );
+            assert_eq!(
+                tb.get_active_fg(),
+                palette.get_card_foreground(),
+                "scheme={scheme:?} mode={mode:?} active_fg must match palette.card_foreground"
+            );
+            assert_eq!(
+                tb.get_shadow(),
+                geometry.get_shadow_md(),
+                "scheme={scheme:?} mode={mode:?} shadow must match geometry.shadow_md"
+            );
+            assert_eq!(
+                tb.get_accent(),
+                palette.get_primary(),
+                "scheme={scheme:?} mode={mode:?} handle accent must match palette.primary"
+            );
+            assert_eq!(
+                tb.get_handle_core(),
+                palette.get_primary_foreground(),
+                "scheme={scheme:?} mode={mode:?} handle core must match palette.primary_foreground"
+            );
+            assert!(
+                (tb.get_outer_radius() - expected_outer_r).abs() < 1e-4,
+                "scheme={scheme:?} mode={mode:?} outer_radius must match geometry.radius_lg"
+            );
+            assert!(
+                (tb.get_inner_radius() - expected_inner_r).abs() < 1e-4,
+                "scheme={scheme:?} mode={mode:?} inner_radius must match concentric_radius(radius_lg, CONTROL_INSET)"
+            );
+            assert!(
+                (tb.get_border_width() - geometry.get_border_width()).abs() < 1e-4,
+                "scheme={scheme:?} mode={mode:?} border_width must match geometry.border_width"
+            );
+            assert!(
+                (tb.get_inset() - CONTROL_INSET).abs() < 1e-4,
+                "scheme={scheme:?} mode={mode:?} inset must match CONTROL_INSET"
+            );
+            assert!(
+                (tb.get_button_height() - geometry.get_control_sm()).abs() < 1e-4,
+                "scheme={scheme:?} mode={mode:?} button_height must match geometry.control_sm"
+            );
+            assert!(
+                (tb.get_button_padding_x() - SPACE_MD).abs() < 1e-4,
+                "scheme={scheme:?} mode={mode:?} button_padding_x must match SPACE_MD"
+            );
+            assert!(
+                (tb.get_gap() - SPACE_MD).abs() < 1e-4,
+                "scheme={scheme:?} mode={mode:?} gap must match SPACE_MD"
+            );
+            assert!(
+                (tb.get_margin() - SPACE_SM).abs() < 1e-4,
+                "scheme={scheme:?} mode={mode:?} margin must match SPACE_SM"
+            );
+            assert!(
+                (tb.get_font_size() - 13.0).abs() < 1e-4,
+                "scheme={scheme:?} mode={mode:?} font_size must be 13.0px"
+            );
+            let fg_ratio: f64 = contrast_ratio(tb.get_foreground(), tb.get_background());
+            assert!(
+                fg_ratio >= 4.5,
+                "scheme={scheme:?} mode={mode:?} toolbar text contrast {fg_ratio:.2} must be >= 4.5"
+            );
+        }
+    }
+}
+
+/// Verifies cross-component UI consistency between the rendered long-press touch selection toolbar
+/// (`DisplayList` commands) and `EuvContextMenu` across Light & Dark themes, including live theme
+/// switching via `provide_theme` + `toggle_mode()` and concentric inner pressed button highlights.
+#[test]
+fn touch_selection_toolbar_matches_context_menu_rendered_spec_in_light_and_dark() {
+    for scheme in DesignScheme::all().into_iter() {
+        reset_reactive_runtime();
+        clear_provided_theme();
+        let mut app: App = headless_app(640, 480);
+        let theme_state: UiThemeState = UiThemeState::new(scheme, ThemeMode::Light);
+        let menu_open: Signal<bool> = Signal::new(true);
+        let text_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let menu_root_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let text_capture: Rc<Cell<NodeId>> = Rc::clone(&text_ref);
+        let menu_capture: Rc<Cell<NodeId>> = Rc::clone(&menu_root_ref);
+        let theme_for_mount: UiThemeState = theme_state.clone();
+        let _: NodeId = app.mount(move || {
+            provide_theme(theme_for_mount.clone());
+            let tok: ThemeTokens = untracked(|| theme_for_mount.get_tokens().get());
+            let mut root_style: Style = Style::default().column();
+            root_style
+                .get_mut_layout()
+                .set_width(Length::Number(640.0))
+                .set_height(Length::Number(480.0))
+                .set_padding(Edges::all(80.0))
+                .set_row_gap(16.0);
+            let mut txt_style: Style = Style::default();
+            txt_style
+                .get_mut_text()
+                .set_font_size(16.0)
+                .set_color(tok.get_palette().get_foreground());
+            let mut ctx: Context = current_context();
+            let root: NodeId = ctx.view(root_style);
+            let txt: NodeId = ctx.text("Selectable long-press content".to_string(), txt_style);
+            text_capture.set(txt);
+            ctx.append(root, txt);
+            let cm: NodeId = EuvContextMenu::new(
+                "Context".to_string(),
+                vec!["Copy".to_string(), "Select All".to_string()],
+                tok,
+            )
+            .open(menu_open)
+            .mount();
+            menu_capture.set(cm);
+            ctx.append(root, cm);
+            root
+        });
+        let _: FrameStats = app.step_frame().expect("initial frame");
+
+        for expected_mode in [ThemeMode::Light, ThemeMode::Dark].into_iter() {
+            if expected_mode == ThemeMode::Dark {
+                with_context(app.get_context().clone(), || {
+                    theme_state.toggle_mode();
+                });
+                let _: FrameStats = app.step_frame().expect("dark frame");
+            }
+            let expected_tokens: ThemeTokens = ThemeTokens::resolve(scheme, expected_mode);
+            let expected_palette: ThemePalette = expected_tokens.get_palette();
+            let expected_geom: ThemeGeometry = expected_tokens.get_geometry();
+            let expected_outer_r: f32 = expected_geom.get_radius_lg();
+            let expected_inner_r: f32 = concentric_radius(expected_outer_r, CONTROL_INSET);
+            let txt_id: NodeId = text_ref.get();
+            app.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.set_text_selection(Some(SelectionState::single(txt_id, 0, 10)));
+                    let _: &mut SceneTree = tree.set_touch_selection_active(true);
+                    let _: &mut SceneTree = tree.set_touch_selection_dragging(false);
+                    tree.set_touch_selection_pressed(Some(TouchSelectionToolbarAction::Copy));
+                },
+                (),
+            );
+            let viewport: Size = Size::new(640.0, 480.0);
+            let (overlay_opt, dl, cm_panel_style): (
+                Option<TouchSelectionOverlayGeometry>,
+                DisplayList,
+                Option<Style>,
+            ) = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let ov: TouchSelectionOverlayGeometry = tree
+                        .compute_touch_selection_overlay(viewport)
+                        .expect("active touch selection overlay");
+                    let mut list: DisplayList = DisplayList::default();
+                    PaintPass::build(
+                        tree,
+                        viewport,
+                        2.0,
+                        expected_palette.get_background(),
+                        &mut list,
+                    );
+                    let mut nodes: Vec<NodeId> = Vec::new();
+                    collect_descendants(tree, menu_root_ref.get(), &mut nodes);
+                    let menu_style: Option<Style> = nodes.into_iter().find_map(|nid: NodeId| {
+                        let node: &SceneNode = tree.get_node(nid)?;
+                        if node
+                            .a11y_props_ref()
+                            .is_some_and(|p: &A11yProps| p.get_role() == A11yRole::Menu)
+                        {
+                            Some(*node.style_ref())
+                        } else {
+                            None
+                        }
+                    });
+                    (Some(ov), list, menu_style)
+                },
+                (None, DisplayList::default(), None),
+            );
+            let overlay: TouchSelectionOverlayGeometry = overlay_opt.expect("overlay");
+            let tb_rect: Rect = overlay.get_toolbar_rect();
+            let copy_rect: Rect = overlay.get_copy_rect();
+            let all_rect: Rect = overlay.get_select_all_rect();
+            assert!(
+                (copy_rect.get_x() - tb_rect.get_x() - CONTROL_INSET).abs() < 1e-3,
+                "copy button left inset must equal CONTROL_INSET"
+            );
+            assert!(
+                (copy_rect.get_y() - tb_rect.get_y() - CONTROL_INSET).abs() < 1e-3,
+                "copy button top inset must equal CONTROL_INSET"
+            );
+            assert!(
+                (tb_rect.right() - all_rect.right() - CONTROL_INSET).abs() < 1e-3,
+                "select_all button right inset must equal CONTROL_INSET"
+            );
+            assert!(
+                (copy_rect.get_height() - expected_geom.get_control_sm()).abs() < 1e-3,
+                "toolbar buttons must match geometry.control_sm height"
+            );
+            assert!(
+                (tb_rect.get_height() - (expected_geom.get_control_sm() + CONTROL_INSET * 2.0))
+                    .abs()
+                    < 1e-3,
+                "toolbar total height must equal control_sm + 2 * CONTROL_INSET"
+            );
+
+            let cmds: &[DrawCommand] = dl.get_commands().as_slice();
+            let has_matching_shadow: bool = cmds.iter().any(|cmd: &DrawCommand| {
+                matches!(
+                    cmd,
+                    DrawCommand::BoxShadow { rect, radius, shadow }
+                        if *rect == tb_rect
+                            && *radius == CornerRadius::all(expected_outer_r)
+                            && *shadow == expected_geom.get_shadow_md()
+                )
+            });
+            assert!(
+                has_matching_shadow,
+                "scheme={scheme:?} mode={expected_mode:?} toolbar BoxShadow must match geometry.shadow_md & radius_lg"
+            );
+
+            let has_matching_container: bool = cmds.iter().any(|cmd: &DrawCommand| {
+                matches!(
+                    cmd,
+                    DrawCommand::FillRoundedRect { rect, color, radius, border }
+                        if *rect == tb_rect
+                            && *color == expected_palette.get_card()
+                            && *radius == CornerRadius::all(expected_outer_r)
+                            && *border == Border::new(expected_geom.get_border_width(), expected_palette.get_border())
+                )
+            });
+            assert!(
+                has_matching_container,
+                "scheme={scheme:?} mode={expected_mode:?} toolbar container must match palette.card, palette.border, and radius_lg"
+            );
+
+            let has_concentric_pressed_copy: bool = cmds.iter().any(|cmd: &DrawCommand| {
+                matches!(
+                    cmd,
+                    DrawCommand::FillRoundedRect { rect, color, radius, .. }
+                        if *rect == copy_rect
+                            && *color == expected_palette.get_accent()
+                            && *radius == CornerRadius::all(expected_inner_r)
+                )
+            });
+            assert!(
+                has_concentric_pressed_copy,
+                "scheme={scheme:?} mode={expected_mode:?} pressed Copy button must use palette.accent and concentric inner_radius"
+            );
+
+            let has_copy_label: bool = cmds.iter().any(|cmd: &DrawCommand| {
+                matches!(
+                    cmd,
+                    DrawCommand::TextRun { text, style, .. }
+                        if text == "Copy"
+                            && (style.get_font_size() - 13.0).abs() < 1e-4
+                            && style.get_weight() == FontWeight::Medium
+                            && style.get_color() == expected_palette.get_card_foreground()
+                )
+            });
+            let has_select_all_label: bool = cmds.iter().any(|cmd: &DrawCommand| {
+                matches!(
+                    cmd,
+                    DrawCommand::TextRun { text, style, .. }
+                        if text == "Select All"
+                            && (style.get_font_size() - 13.0).abs() < 1e-4
+                            && style.get_weight() == FontWeight::Medium
+                            && style.get_color() == expected_palette.get_card_foreground()
+                )
+            });
+            assert!(
+                has_copy_label && has_select_all_label,
+                "scheme={scheme:?} mode={expected_mode:?} Copy and Select All labels must use 13px Medium palette.card_foreground"
+            );
+
+            if expected_mode == ThemeMode::Light
+                && let Some(cm_style) = cm_panel_style
+            {
+                assert_eq!(
+                    cm_style.get_paint().background_color(),
+                    Some(expected_palette.get_card()),
+                    "EuvContextMenu and TouchSelectionToolbar must share identical card background"
+                );
+                assert_eq!(
+                    cm_style.get_paint().get_border(),
+                    Border::new(
+                        expected_geom.get_border_width(),
+                        expected_palette.get_border()
+                    ),
+                    "EuvContextMenu and TouchSelectionToolbar must share identical border"
+                );
+                assert_eq!(
+                    cm_style.get_paint().get_radius(),
+                    CornerRadius::all(expected_outer_r),
+                    "EuvContextMenu and TouchSelectionToolbar must share identical outer corner radius"
+                );
+                assert_eq!(
+                    cm_style.get_paint().box_shadow(),
+                    Some(expected_geom.get_shadow_md()),
+                    "EuvContextMenu and TouchSelectionToolbar must share identical shadow_md"
+                );
+                assert_eq!(
+                    cm_style.get_layout().get_padding(),
+                    Edges::all(CONTROL_INSET),
+                    "EuvContextMenu and TouchSelectionToolbar must share identical CONTROL_INSET padding"
+                );
+            }
+        }
+    }
+}

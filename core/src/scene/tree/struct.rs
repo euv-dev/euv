@@ -118,6 +118,14 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) touch_selection_input_node: Option<NodeId>,
+    /// Active project-aligned theme tokens for the floating touch-selection Copy / Select All toolbar and handles.
+    #[get(type(copy))]
+    pub(crate) touch_selection_theme: TouchSelectionToolbarTheme,
+    /// Currently pressed action inside the floating touch-selection toolbar for concentric press-state highlight feedback.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) touch_selection_pressed: Option<TouchSelectionToolbarAction>,
     /// Registry of live nodes with active backdrop-blur radii `(node_id, blur_radius)` for effect-dependency damage propagation.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]

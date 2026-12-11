@@ -1248,6 +1248,7 @@ impl HardwareRenderer {
             retained_clear_color: COLOR_WHITE,
             retained_batch_hits: 0,
             line_glyphs_scratch: Vec::with_capacity(64),
+            text_run_cache: GpuTextRunCache::default(),
         }
     }
 
@@ -1264,9 +1265,12 @@ impl HardwareRenderer {
     pub fn set_font_provider(&mut self, font_provider: NativeSystemFont) -> &mut Self {
         let _: &mut SoftwareRenderer = self.get_mut_readback().set_font_provider(font_provider);
         let Self {
-            retained_batch_key, ..
+            retained_batch_key,
+            text_run_cache,
+            ..
         } = self;
         *retained_batch_key = None;
+        text_run_cache.clear();
         self
     }
 
@@ -1310,9 +1314,11 @@ impl HardwareRenderer {
             retained_batch_key,
             gpu_glyph_atlas,
             gpu_image_atlas,
+            text_run_cache,
             ..
         } = self;
         *retained_batch_key = None;
+        text_run_cache.clear();
         gpu_glyph_atlas.mark_full_upload();
         gpu_image_atlas.mark_full_upload();
     }
@@ -1329,9 +1335,12 @@ impl HardwareRenderer {
     /// - `usize` - Number of cold scroll tiles evicted to fence-deferred reclamation.
     pub fn trim_gpu_caches(&mut self, retain_ratio: f32) -> usize {
         let Self {
-            retained_batch_key, ..
+            retained_batch_key,
+            text_run_cache,
+            ..
         } = self;
         *retained_batch_key = None;
+        text_run_cache.clear();
         self.get_mut_resource_ring()
             .apply_retention_ratio(retain_ratio)
     }
@@ -1591,6 +1600,7 @@ impl HardwareRenderer {
             retained_clear_color,
             retained_batch_hits,
             line_glyphs_scratch,
+            text_run_cache,
         } = self;
         let layer_scroll: [f32; 2] = *active_scroll_offset;
         let layer_id: u8 = *active_layer_id;
@@ -2010,8 +2020,15 @@ impl HardwareRenderer {
                             let letter_sp: f32 = style.get_letter_spacing() * scale;
                             let text_color_u32: u32 =
                                 GpuPrimitiveInstance::pack_color_rgba8(style.get_color());
+                            let color_emoji_tint_u32: u32 = GpuPrimitiveInstance::pack_color_rgba8(
+                                Color::rgba(255, 255, 255, style.get_color().get_alpha()),
+                            );
                             let box_w_phys: f32 = rect.get_width() * scale;
                             let base_x_phys: f32 = (rect.get_x() * scale).round();
+                            let base_y_phys: f32 = rect.get_y() * scale;
+                            let base_y_phys_round: f32 = base_y_phys.round();
+                            let size_tenths: u16 =
+                                (phys_font_px.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
                             let SoftwareRenderer {
                                 font_provider,
                                 glyph_atlas: cpu_atlas,
@@ -2020,6 +2037,82 @@ impl HardwareRenderer {
                                 ..
                             } = readback;
                             let use_native_metrics: bool = !font_provider.get_deterministic_only();
+                            let cache_epoch: (u32, u32, u32, u32, u64, bool) = (
+                                scale.to_bits(),
+                                current_glyph_h,
+                                current_img_w,
+                                current_img_h,
+                                gpu_image_atlas.get_shelf_reset_epoch(),
+                                use_native_metrics,
+                            );
+                            text_run_cache.validate_epoch(cache_epoch);
+                            let tr_cache_key: GpuTextRunCacheKey = GpuTextRunCache::make_key(
+                                text,
+                                *style,
+                                size_tenths,
+                                rect.get_width(),
+                            );
+                            if let Some((cached_line_h, cached_glyphs)) =
+                                text_run_cache.lookup(tr_cache_key)
+                            {
+                                let alpha_kind_flags: u32 = GpuPrimitiveInstance::pack_kind_flags(
+                                    PrimKind::GlyphAlpha8,
+                                    0,
+                                    0,
+                                    tail_state.layer_id,
+                                );
+                                let img_kind_flags: u32 = GpuPrimitiveInstance::pack_kind_flags(
+                                    PrimKind::ImageTexture,
+                                    0,
+                                    0,
+                                    tail_state.layer_id,
+                                );
+                                for cached in cached_glyphs.iter() {
+                                    let line_y: f32 = if cached.line_idx == 0 {
+                                        base_y_phys_round
+                                    } else {
+                                        (base_y_phys + (cached.line_idx as f32) * cached_line_h)
+                                            .round()
+                                    };
+                                    let glyph_quad: [f32; 4] = [
+                                        base_x_phys + cached.rel_x,
+                                        line_y + cached.glyph_y_off,
+                                        cached.w,
+                                        cached.h,
+                                    ];
+                                    if Self::quad_intersects_clip(glyph_quad, active_clip) {
+                                        let (prim_color, kind_flags): (u32, u32) = match cached.kind
+                                        {
+                                            0 => (text_color_u32, alpha_kind_flags),
+                                            1 => (color_emoji_tint_u32, img_kind_flags),
+                                            _ => (text_color_u32, img_kind_flags),
+                                        };
+                                        let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+                                            rect: glyph_quad,
+                                            clip_rect: clip_arr,
+                                            color_rgba: prim_color,
+                                            aux_color_rgba: 0,
+                                            uv_rect: cached.uv_rect,
+                                            radii_border: [0; 4],
+                                            kind_flags,
+                                            extra_param: 0,
+                                        };
+                                        Self::push_primitive_coalesced(
+                                            batches,
+                                            active_batches,
+                                            &mut tail_state,
+                                            clip_entry,
+                                            prim,
+                                            false,
+                                            &mut coalesced_merges,
+                                        );
+                                        uploaded_instances += 1;
+                                    } else {
+                                        culled_instances += 1;
+                                    }
+                                }
+                                continue;
+                            }
                             let (single_line_opt, cached_layout_idx, space_adv_phys, tab_adv_phys): (
                                 Option<(&str, f32)>,
                                 u32,
@@ -2068,8 +2161,6 @@ impl HardwareRenderer {
                                         layout_ref.get_lines().len()
                                     })
                             };
-                            let size_tenths: u16 =
-                                (phys_font_px.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
                             let bold: bool = style.get_weight().is_bold();
                             let monospace: bool = style.get_family() == FontFamily::Monospace;
                             let italic: bool = style.get_italic();
@@ -2077,6 +2168,10 @@ impl HardwareRenderer {
                                 (size_tenths, bold, monospace, italic);
                             let ascii_table_idx: usize =
                                 cpu_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
+                            let run_start_glyph_h: u32 = current_glyph_h;
+                            let run_start_img_dims: (u32, u32) = (current_img_w, current_img_h);
+                            let run_cache_start: usize = text_run_cache.begin_record();
+                            let mut run_cache_ok: bool = line_count <= (u16::MAX as usize);
                             for line_idx in 0..line_count {
                                 let line_str: &str = if let Some((s_line, _)) = single_line_opt {
                                     s_line
@@ -2087,20 +2182,12 @@ impl HardwareRenderer {
                                 } else {
                                     break;
                                 };
-                                let line_y: f32 = (rect.get_y() * scale
-                                    + (line_idx as f32) * line_h_phys)
-                                    .round();
+                                let line_y: f32 =
+                                    (base_y_phys + (line_idx as f32) * line_h_phys).round();
                                 line_glyphs_scratch.clear();
                                 let mut actual_line_w: f32 = 0.0;
                                 let mut byte_idx: usize = 0;
                                 let line_total_len: usize = line_str.len();
-                                let color_emoji_tint_u32: u32 =
-                                    GpuPrimitiveInstance::pack_color_rgba8(Color::rgba(
-                                        255,
-                                        255,
-                                        255,
-                                        style.get_color().get_alpha(),
-                                    ));
                                 let mut repack_line_aborted: bool = false;
                                 while byte_idx < line_total_len {
                                     let next_idx: usize =
@@ -2282,9 +2369,25 @@ impl HardwareRenderer {
                                         {
                                             let gw: f32 = placement.get_width() as f32;
                                             let gh: f32 = placement.get_height() as f32;
-                                            let glyph_y: f32 =
-                                                line_y + ((line_h_phys - gh) * 0.5).round();
+                                            let glyph_y_off: f32 =
+                                                ((line_h_phys - gh) * 0.5).round();
+                                            let glyph_y: f32 = line_y + glyph_y_off;
                                             let glyph_quad: [f32; 4] = [draw_x, glyph_y, gw, gh];
+                                            let uv_rect: [u16; 4] = placement.get_uv_rect();
+                                            if run_cache_ok {
+                                                run_cache_ok = text_run_cache.push_recorded(
+                                                    run_cache_start,
+                                                    CachedGpuGlyph {
+                                                        rel_x: draw_x - base_x_phys,
+                                                        glyph_y_off,
+                                                        w: gw,
+                                                        h: gh,
+                                                        uv_rect,
+                                                        line_idx: line_idx as u16,
+                                                        kind: 0,
+                                                    },
+                                                );
+                                            }
                                             if Self::quad_intersects_clip(glyph_quad, active_clip) {
                                                 let kind_flags: u32 =
                                                     GpuPrimitiveInstance::pack_kind_flags(
@@ -2299,7 +2402,7 @@ impl HardwareRenderer {
                                                         clip_rect: clip_arr,
                                                         color_rgba: text_color_u32,
                                                         aux_color_rgba: 0,
-                                                        uv_rect: placement.get_uv_rect(),
+                                                        uv_rect,
                                                         radii_border: [0; 4],
                                                         kind_flags,
                                                         extra_param: 0,
@@ -2325,9 +2428,29 @@ impl HardwareRenderer {
                                         {
                                             let gw: f32 = img_slot.get_width() as f32;
                                             let gh: f32 = img_slot.get_height() as f32;
-                                            let glyph_y: f32 =
-                                                line_y + ((line_h_phys - gh) * 0.5).round();
+                                            let glyph_y_off: f32 =
+                                                ((line_h_phys - gh) * 0.5).round();
+                                            let glyph_y: f32 = line_y + glyph_y_off;
                                             let glyph_quad: [f32; 4] = [draw_x, glyph_y, gw, gh];
+                                            let uv_rect: [u16; 4] = img_slot.get_uv_rect();
+                                            let cached_kind: u8 = match slot_kind {
+                                                LineGlyphSlot::ColorImage(_) => 1,
+                                                _ => 2,
+                                            };
+                                            if run_cache_ok {
+                                                run_cache_ok = text_run_cache.push_recorded(
+                                                    run_cache_start,
+                                                    CachedGpuGlyph {
+                                                        rel_x: draw_x - base_x_phys,
+                                                        glyph_y_off,
+                                                        w: gw,
+                                                        h: gh,
+                                                        uv_rect,
+                                                        line_idx: line_idx as u16,
+                                                        kind: cached_kind,
+                                                    },
+                                                );
+                                            }
                                             if Self::quad_intersects_clip(glyph_quad, active_clip) {
                                                 let prim_color: u32 = match slot_kind {
                                                     LineGlyphSlot::ColorImage(_) => {
@@ -2348,7 +2471,7 @@ impl HardwareRenderer {
                                                         clip_rect: clip_arr,
                                                         color_rgba: prim_color,
                                                         aux_color_rgba: 0,
-                                                        uv_rect: img_slot.get_uv_rect(),
+                                                        uv_rect,
                                                         radii_border: [0; 4],
                                                         kind_flags,
                                                         extra_param: 0,
@@ -2371,6 +2494,18 @@ impl HardwareRenderer {
                                     }
                                     pen_x += adv_phys;
                                 }
+                            }
+                            let atlases_stable: bool = current_glyph_h == run_start_glyph_h
+                                && (current_img_w, current_img_h) == run_start_img_dims
+                                && !needs_image_repack;
+                            if run_cache_ok && atlases_stable {
+                                text_run_cache.commit_record(
+                                    tr_cache_key,
+                                    line_h_phys,
+                                    run_cache_start,
+                                );
+                            } else {
+                                text_run_cache.abort_record(run_cache_start);
                             }
                             if needs_image_repack {
                                 break;
@@ -3202,5 +3337,149 @@ impl HardwareRenderer {
                 }
             }
         }
+    }
+}
+
+impl Default for GpuTextRunCache {
+    fn default() -> Self {
+        Self {
+            epoch: (0, 0, 0, 0, 0, false),
+            slots: vec![GpuTextRunCacheSlot::default(); 512],
+            glyphs: Vec::with_capacity(4096),
+        }
+    }
+}
+
+impl GpuTextRunCache {
+    const MAX_SLAB_GLYPHS: usize = 16_384;
+    const MAX_RUN_GLYPHS: usize = 256;
+
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        for slot in self.slots.iter_mut() {
+            slot.valid = false;
+        }
+        self.glyphs.clear();
+    }
+
+    #[inline]
+    pub(crate) fn validate_epoch(&mut self, next_epoch: (u32, u32, u32, u32, u64, bool)) {
+        if self.epoch != next_epoch {
+            self.epoch = next_epoch;
+            self.clear();
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub(crate) fn make_key(
+        text: &str,
+        style: TextStyle,
+        size_tenths: u16,
+        box_w: f32,
+    ) -> GpuTextRunCacheKey {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for &b in text.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        let align_bits: u16 = match style.get_align() {
+            TextAlign::Left => 0,
+            TextAlign::Center => 1,
+            TextAlign::Right => 2,
+        };
+        let overflow_bits: u16 = match style.get_overflow() {
+            TextOverflow::Clip => 0,
+            TextOverflow::Wrap => 1,
+            TextOverflow::Ellipsis => 2,
+        };
+        let style_flags: u16 = u16::from(style.get_weight().is_bold())
+            | (u16::from(style.get_family() == FontFamily::Monospace) << 1)
+            | (u16::from(style.get_italic()) << 2)
+            | (align_bits << 3)
+            | (overflow_bits << 5);
+        let needs_w: bool = overflow_bits != 0 || align_bits != 0;
+        GpuTextRunCacheKey {
+            text_hash: h,
+            text_len: text.len() as u32,
+            size_tenths,
+            style_flags,
+            letter_spacing_bits: style.get_letter_spacing().to_bits(),
+            line_height_bits: style.get_line_height().to_bits(),
+            box_w_bits: if needs_w { box_w.to_bits() } else { 0 },
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    fn slot_index(key: GpuTextRunCacheKey) -> usize {
+        let mixed: u64 = key
+            .text_hash
+            .wrapping_add((key.size_tenths as u64) << 17)
+            .wrapping_add((key.style_flags as u64) << 29)
+            .wrapping_add(key.box_w_bits as u64);
+        ((mixed ^ (mixed >> 11)) as usize) & 511
+    }
+
+    #[inline]
+    #[must_use]
+    pub(crate) fn lookup(&self, key: GpuTextRunCacheKey) -> Option<(f32, &[CachedGpuGlyph])> {
+        let slot: GpuTextRunCacheSlot = self.slots[Self::slot_index(key)];
+        if !slot.valid || slot.key != key {
+            return None;
+        }
+        let start: usize = slot.start as usize;
+        let end: usize = start.saturating_add(slot.len as usize);
+        if end > self.glyphs.len() {
+            return None;
+        }
+        Some((slot.line_h_phys, &self.glyphs[start..end]))
+    }
+
+    #[inline]
+    #[must_use]
+    pub(crate) fn begin_record(&mut self) -> usize {
+        if self.glyphs.len().saturating_add(Self::MAX_RUN_GLYPHS) > Self::MAX_SLAB_GLYPHS {
+            self.clear();
+        }
+        self.glyphs.len()
+    }
+
+    #[inline]
+    #[must_use]
+    pub(crate) fn push_recorded(&mut self, start: usize, glyph: CachedGpuGlyph) -> bool {
+        let cur_len: usize = self.glyphs.len().saturating_sub(start);
+        if cur_len >= Self::MAX_RUN_GLYPHS || self.glyphs.len() >= Self::MAX_SLAB_GLYPHS {
+            return false;
+        }
+        self.glyphs.push(glyph);
+        true
+    }
+
+    #[inline]
+    pub(crate) fn commit_record(
+        &mut self,
+        key: GpuTextRunCacheKey,
+        line_h_phys: f32,
+        start: usize,
+    ) {
+        let len: usize = self.glyphs.len().saturating_sub(start);
+        if len > (u16::MAX as usize) {
+            self.glyphs.truncate(start);
+            return;
+        }
+        let idx: usize = Self::slot_index(key);
+        self.slots[idx] = GpuTextRunCacheSlot {
+            key,
+            line_h_phys,
+            start: start as u32,
+            len: len as u16,
+            valid: true,
+        };
+    }
+
+    #[inline]
+    pub(crate) fn abort_record(&mut self, start: usize) {
+        self.glyphs.truncate(start);
     }
 }

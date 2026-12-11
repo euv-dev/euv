@@ -322,4 +322,73 @@ pub struct HardwareRenderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) line_glyphs_scratch: Vec<(LineGlyphSlot, f32, i16)>,
+    /// Translation-invariant per-`TextRun` GPU glyph placement cache accelerating scroll and page-transition frames.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) text_run_cache: GpuTextRunCache,
+}
+
+/// Precomputed translation-invariant GPU glyph quad cached per `DrawCommand::TextRun` so scroll and slide transitions skip shaping and atlas lookups.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CachedGpuGlyph {
+    /// Horizontal offset relative to `base_x_phys` in physical pixels.
+    pub(crate) rel_x: f32,
+    /// Vertical offset relative to `line_y` in physical pixels (`((line_h_phys - gh) * 0.5).round()`).
+    pub(crate) glyph_y_off: f32,
+    /// Glyph quad width in physical pixels.
+    pub(crate) w: f32,
+    /// Glyph quad height in physical pixels.
+    pub(crate) h: f32,
+    /// Normalized atlas UV rectangle `[u0, v0, u1, v1]` in `[0..=65535]`.
+    pub(crate) uv_rect: [u16; 4],
+    /// Zero-based line index within the `TextRun`.
+    pub(crate) line_idx: u16,
+    /// Primitive kind tag (`0` = `GlyphAlpha8`, `1` = `ColorImage`, `2` = `TintedImage`).
+    pub(crate) kind: u8,
+}
+
+/// Translation-invariant lookup key identifying one shaped `DrawCommand::TextRun` at a fixed physical scale and box width.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct GpuTextRunCacheKey {
+    /// 64-bit FNV-1a hash of the UTF-8 text payload.
+    pub(crate) text_hash: u64,
+    /// Byte length of the UTF-8 text payload.
+    pub(crate) text_len: u32,
+    /// Physical font size in tenths of a pixel.
+    pub(crate) size_tenths: u16,
+    /// Packed style flags (`bold | monospace | italic | align | overflow`).
+    pub(crate) style_flags: u16,
+    /// `f32::to_bits()` of `style.get_letter_spacing()`.
+    pub(crate) letter_spacing_bits: u32,
+    /// `f32::to_bits()` of `style.get_line_height()`.
+    pub(crate) line_height_bits: u32,
+    /// `f32::to_bits()` of `rect.get_width()` when wrapping or non-left alignment applies, else `0`.
+    pub(crate) box_w_bits: u32,
+}
+
+/// Direct-mapped slot referencing a contiguous range inside `GpuTextRunCache::glyphs`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct GpuTextRunCacheSlot {
+    /// Entry key (`valid == false` when empty).
+    pub(crate) key: GpuTextRunCacheKey,
+    /// Physical line height in pixels for multi-line Y positioning.
+    pub(crate) line_h_phys: f32,
+    /// Starting index inside `GpuTextRunCache::glyphs`.
+    pub(crate) start: u32,
+    /// Number of cached glyph quads in this run.
+    pub(crate) len: u16,
+    /// Whether this slot holds a valid entry for the current cache epoch.
+    pub(crate) valid: bool,
+}
+
+/// Bounded zero-allocation steady-state direct-mapped cache of shaped GPU glyph quads per `DrawCommand::TextRun`.
+#[derive(Clone, Debug)]
+pub(crate) struct GpuTextRunCache {
+    /// Active invalidation epoch `(scale_bits, glyph_atlas_h, image_atlas_w, image_atlas_h, image_reset_epoch, use_native_metrics)`.
+    pub(crate) epoch: (u32, u32, u32, u32, u64, bool),
+    /// Fixed-size direct-mapped lookup table (512 slots).
+    pub(crate) slots: Vec<GpuTextRunCacheSlot>,
+    /// Contiguous flat slab storing cached relative glyph placements.
+    pub(crate) glyphs: Vec<CachedGpuGlyph>,
 }

@@ -2166,7 +2166,16 @@ impl EuvRouterOutlet {
                                     .set_opacity(1.0)
                                     .set_transform(Transform2D::default());
                             }
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            let needs_subtree_relayout: bool = theme_changed
+                                || tree.get_node(hit.wrapper).is_none_or(|n: &SceneNode| {
+                                    let b: Rect = n.get_layout_box().get_bounds();
+                                    b.get_width() <= 0.0 || b.get_height() <= 0.0
+                                });
+                            let dirty_l: u16 = if needs_subtree_relayout {
+                                DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT
+                            } else {
+                                DIRTY_LAYOUT
+                            };
                             tree.mark_dirty(hit.wrapper, dirty_l | DIRTY_PAINT);
                             if let Ok(mut reg) = router.get_retained_layers().try_borrow_mut() {
                                 let _: Option<RetainedScrollLayer> =
