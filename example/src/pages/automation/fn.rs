@@ -329,9 +329,7 @@ pub(crate) fn mount_automation_schema_card(
             }
         };
     };
-    let euv_card_style: Style = style! {
-        Text::SelectMode(TextSelectMode::SelectAndCopy)
-    };
+    let euv_card_style: Style = Style::default();
     let column_eighth_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Space::Gap(Length::Number(SPACE_SM))

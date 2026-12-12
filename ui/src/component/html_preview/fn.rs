@@ -64,8 +64,15 @@ fn is_html_block_tag(tag: &str) -> bool {
             | "main"
             | "nav"
             | "aside"
-            | "figure"
-            | "figcaption"
+            | HTML_TAG_FIGURE
+            | HTML_TAG_FIGCAPTION
+            | HTML_TAG_DETAILS
+            | HTML_TAG_SUMMARY
+            | "dl"
+            | "dt"
+            | "dd"
+            | HTML_TAG_PROGRESS
+            | HTML_TAG_METER
             | "form"
             | "p"
             | "h1"
@@ -530,8 +537,9 @@ fn push_html_node(root_nodes: &mut Vec<HtmlNode>, stack: &mut [HtmlElement], nod
 /// - `&str` - Raw CSS stylesheet text.
 /// - `&mut Vec<HtmlStyleRule>` - Destination rule list bounded by `HTML_PREVIEW_MAX_STYLE_RULES`.
 fn parse_css_stylesheet(css: &str, out: &mut Vec<HtmlStyleRule>) {
-    let cleaned: String = strip_css_comments(css);
-    let bytes: &[u8] = cleaned.as_bytes();
+    let cleaned: Cow<'_, str> = strip_css_comments(css);
+    let cleaned_ref: &str = cleaned.as_ref();
+    let bytes: &[u8] = cleaned_ref.as_bytes();
     let len: usize = bytes.len();
     let mut idx: usize = 0;
     while idx < len && out.len() < HTML_PREVIEW_MAX_STYLE_RULES {
@@ -546,7 +554,7 @@ fn parse_css_stylesheet(css: &str, out: &mut Vec<HtmlStyleRule>) {
             idx += 1;
             continue;
         }
-        let raw_selector: &str = cleaned[sel_start..idx].trim();
+        let raw_selector: &str = cleaned_ref[sel_start..idx].trim();
         idx += 1;
         let body_start: usize = idx;
         let mut brace_depth: usize = 1;
@@ -562,7 +570,7 @@ fn parse_css_stylesheet(css: &str, out: &mut Vec<HtmlStyleRule>) {
         if raw_selector.starts_with('@') || raw_selector.is_empty() {
             continue;
         }
-        let props: HtmlCssProps = parse_css_declarations(&cleaned[body_start..body_end]);
+        let props: HtmlCssProps = parse_css_declarations(&cleaned_ref[body_start..body_end]);
         for part in raw_selector.split(',') {
             if out.len() >= HTML_PREVIEW_MAX_STYLE_RULES {
                 break;
@@ -578,7 +586,7 @@ fn parse_css_stylesheet(css: &str, out: &mut Vec<HtmlStyleRule>) {
     }
 }
 
-/// Removes `/* ... */` block comments from CSS source text safely.
+/// Removes `/* ... */` block comments from CSS source text with a zero-alloc fast path.
 ///
 /// # Arguments
 ///
@@ -586,10 +594,10 @@ fn parse_css_stylesheet(css: &str, out: &mut Vec<HtmlStyleRule>) {
 ///
 /// # Returns
 ///
-/// - `String` - Comment-stripped CSS text.
-fn strip_css_comments(css: &str) -> String {
+/// - `Cow<'_, str>` - Borrowed original slice when no comments exist, or stripped text.
+fn strip_css_comments(css: &str) -> Cow<'_, str> {
     if !css.contains("/*") {
-        return css.to_string();
+        return Cow::Borrowed(css);
     }
     let bytes: &[u8] = css.as_bytes();
     let len: usize = bytes.len();
@@ -610,7 +618,7 @@ fn strip_css_comments(css: &str) -> String {
             out.push_str(&css[start..idx]);
         }
     }
-    out
+    Cow::Owned(out)
 }
 
 /// Checks whether a simple lowercase CSS selector (`tag`, `.class`, `#id`, `tag.class`) matches `elem`.
@@ -656,71 +664,154 @@ pub(crate) fn parse_css_declarations(decls: &str) -> HtmlCssProps {
         let Some((raw_key, raw_val)) = raw_decl.split_once(':') else {
             continue;
         };
-        let key: String = raw_key.trim().to_ascii_lowercase();
+        let key: &str = raw_key.trim();
         let val: &str = raw_val.trim().trim_end_matches("!important").trim();
-        if val.is_empty() {
+        if key.is_empty() || val.is_empty() {
             continue;
         }
-        match key.as_str() {
-            "color" => {
-                if let Some(col) = parse_css_color(val) {
-                    props.color = Some(col);
+        if key.eq_ignore_ascii_case("color") {
+            if let Some(col) = parse_css_color(val) {
+                props.color = Some(col);
+            }
+        } else if key.eq_ignore_ascii_case("background")
+            || key.eq_ignore_ascii_case("background-color")
+        {
+            if let Some(col) = parse_css_background_color(val) {
+                props.background = Some(col);
+            }
+        } else if key.eq_ignore_ascii_case("padding") {
+            if let Some(edges) = parse_css_edges(val, HTML_PREVIEW_MAX_PADDING) {
+                props.padding = Some(edges);
+            }
+        } else if key.eq_ignore_ascii_case("margin") {
+            if let Some(edges) = parse_css_edges(val, HTML_PREVIEW_MAX_MARGIN) {
+                props.margin = Some(edges);
+            }
+        } else if key.eq_ignore_ascii_case("border-radius") {
+            if let Some(px) = parse_css_length_px(val) {
+                props.border_radius = Some(px.clamp(0.0, HTML_PREVIEW_MAX_RADIUS));
+            }
+        } else if key.eq_ignore_ascii_case("border") {
+            for tok in val.split_ascii_whitespace() {
+                if let Some(px) = parse_css_length_px(tok) {
+                    props.border_width = Some(px.clamp(0.0, 8.0));
+                } else if let Some(col) = parse_css_color(tok) {
+                    props.border_color = Some(col);
                 }
             }
-            "background" | "background-color" => {
-                if let Some(col) = parse_css_background_color(val) {
-                    props.background = Some(col);
+        } else if key.eq_ignore_ascii_case("border-color") {
+            if let Some(col) = parse_css_color(val) {
+                props.border_color = Some(col);
+            }
+        } else if key.eq_ignore_ascii_case("border-width") {
+            if let Some(px) = parse_css_length_px(val) {
+                props.border_width = Some(px.clamp(0.0, 8.0));
+            }
+        } else if key.eq_ignore_ascii_case("font-size") {
+            if let Some(px) = parse_css_length_px(val) {
+                props.font_size =
+                    Some(px.clamp(HTML_PREVIEW_MIN_FONT_SIZE, HTML_PREVIEW_MAX_FONT_SIZE));
+            }
+        } else if key.eq_ignore_ascii_case("font-weight") {
+            props.font_weight = parse_css_font_weight(val);
+        } else if key.eq_ignore_ascii_case("font-style") {
+            if val.eq_ignore_ascii_case("italic") || val.eq_ignore_ascii_case("oblique") {
+                props.font_italic = Some(true);
+            } else if val.eq_ignore_ascii_case("normal") {
+                props.font_italic = Some(false);
+            }
+        } else if key.eq_ignore_ascii_case("text-decoration") {
+            if val.eq_ignore_ascii_case("none") {
+                props.text_underline = Some(false);
+                props.text_strikethrough = Some(false);
+            } else {
+                for tok in val.split_ascii_whitespace() {
+                    if tok.eq_ignore_ascii_case("underline") {
+                        props.text_underline = Some(true);
+                    } else if tok.eq_ignore_ascii_case("line-through") {
+                        props.text_strikethrough = Some(true);
+                    }
                 }
             }
-            "padding" => {
-                if let Some(edges) = parse_css_padding(val) {
-                    props.padding = Some(edges);
-                }
+        } else if key.eq_ignore_ascii_case("line-height") {
+            if let Ok(lh) = val.parse::<f32>()
+                && lh.is_finite()
+                && lh > 0.0
+            {
+                props.line_height =
+                    Some(lh.clamp(HTML_PREVIEW_MIN_LINE_HEIGHT, HTML_PREVIEW_MAX_LINE_HEIGHT));
             }
-            "border-radius" => {
-                if let Some(px) = parse_css_length_px(val) {
-                    props.border_radius = Some(px.clamp(0.0, HTML_PREVIEW_MAX_RADIUS));
-                }
+        } else if key.eq_ignore_ascii_case("opacity") {
+            if let Ok(op) = val.parse::<f32>()
+                && op.is_finite()
+            {
+                props.opacity = Some(op.clamp(0.0, 1.0));
             }
-            "font-size" => {
-                if let Some(px) = parse_css_length_px(val) {
-                    props.font_size =
-                        Some(px.clamp(HTML_PREVIEW_MIN_FONT_SIZE, HTML_PREVIEW_MAX_FONT_SIZE));
-                }
-            }
-            "font-weight" => {
-                props.font_weight = parse_css_font_weight(val);
-            }
-            "text-align" => {
-                props.text_align = match val.to_ascii_lowercase().as_str() {
-                    "center" => Some(TextAlign::Center),
-                    "right" | "end" => Some(TextAlign::Right),
-                    "left" | "start" => Some(TextAlign::Left),
-                    _ => None,
-                };
-            }
-            "display" => {
-                props.display = match val.to_ascii_lowercase().as_str() {
-                    "flex" | "inline-flex" => Some(HtmlDisplay::Flex),
-                    "block" => Some(HtmlDisplay::Block),
-                    "inline" | "inline-block" => Some(HtmlDisplay::Inline),
-                    "none" => Some(HtmlDisplay::None),
-                    _ => None,
-                };
-            }
-            "flex-direction" => {
-                props.flex_direction = match val.to_ascii_lowercase().as_str() {
-                    "column" | "column-reverse" => Some(FlexDirection::Column),
-                    "row" | "row-reverse" => Some(FlexDirection::Row),
-                    _ => None,
-                };
-            }
-            "gap" => {
-                if let Some(px) = parse_css_length_px(val) {
-                    props.gap = Some(px.clamp(0.0, HTML_PREVIEW_MAX_GAP));
-                }
-            }
-            _ => {}
+        } else if key.eq_ignore_ascii_case("text-align") {
+            props.text_align = if val.eq_ignore_ascii_case("center") {
+                Some(TextAlign::Center)
+            } else if val.eq_ignore_ascii_case("right") || val.eq_ignore_ascii_case("end") {
+                Some(TextAlign::Right)
+            } else if val.eq_ignore_ascii_case("left") || val.eq_ignore_ascii_case("start") {
+                Some(TextAlign::Left)
+            } else {
+                None
+            };
+        } else if key.eq_ignore_ascii_case("display") {
+            props.display = if val.eq_ignore_ascii_case("flex")
+                || val.eq_ignore_ascii_case("inline-flex")
+            {
+                Some(HtmlDisplay::Flex)
+            } else if val.eq_ignore_ascii_case("block") {
+                Some(HtmlDisplay::Block)
+            } else if val.eq_ignore_ascii_case("inline") || val.eq_ignore_ascii_case("inline-block")
+            {
+                Some(HtmlDisplay::Inline)
+            } else if val.eq_ignore_ascii_case("none") {
+                Some(HtmlDisplay::None)
+            } else {
+                None
+            };
+        } else if key.eq_ignore_ascii_case("flex-direction") {
+            props.flex_direction = if val.eq_ignore_ascii_case("column")
+                || val.eq_ignore_ascii_case("column-reverse")
+            {
+                Some(FlexDirection::Column)
+            } else if val.eq_ignore_ascii_case("row") || val.eq_ignore_ascii_case("row-reverse") {
+                Some(FlexDirection::Row)
+            } else {
+                None
+            };
+        } else if key.eq_ignore_ascii_case("justify-content") {
+            props.justify_content = if val.eq_ignore_ascii_case("center") {
+                Some(JustifyContent::Center)
+            } else if val.eq_ignore_ascii_case("flex-end") || val.eq_ignore_ascii_case("end") {
+                Some(JustifyContent::End)
+            } else if val.eq_ignore_ascii_case("space-between") {
+                Some(JustifyContent::SpaceBetween)
+            } else if val.eq_ignore_ascii_case("space-around") {
+                Some(JustifyContent::SpaceAround)
+            } else if val.eq_ignore_ascii_case("flex-start") || val.eq_ignore_ascii_case("start") {
+                Some(JustifyContent::Start)
+            } else {
+                None
+            };
+        } else if key.eq_ignore_ascii_case("align-items") {
+            props.align_items = if val.eq_ignore_ascii_case("center") {
+                Some(AlignItems::Center)
+            } else if val.eq_ignore_ascii_case("flex-end") || val.eq_ignore_ascii_case("end") {
+                Some(AlignItems::End)
+            } else if val.eq_ignore_ascii_case("stretch") {
+                Some(AlignItems::Stretch)
+            } else if val.eq_ignore_ascii_case("flex-start") || val.eq_ignore_ascii_case("start") {
+                Some(AlignItems::Start)
+            } else {
+                None
+            };
+        } else if key.eq_ignore_ascii_case("gap")
+            && let Some(px) = parse_css_length_px(val)
+        {
+            props.gap = Some(px.clamp(0.0, HTML_PREVIEW_MAX_GAP));
         }
     }
     props
@@ -919,13 +1010,18 @@ fn parse_css_length_px(raw: &str) -> Option<f32> {
 /// # Returns
 ///
 /// - `Option<Edges>` - Clamped edge insets.
-fn parse_css_padding(raw: &str) -> Option<Edges> {
-    let mut vals: Vec<f32> = Vec::new();
+fn parse_css_edges(raw: &str, max_px: f32) -> Option<Edges> {
+    let mut vals: [f32; 4] = [0.0; 4];
+    let mut count: usize = 0;
     for tok in raw.split_ascii_whitespace() {
-        let px: f32 = parse_css_length_px(tok)?.clamp(0.0, HTML_PREVIEW_MAX_PADDING);
-        vals.push(px);
+        if count >= 4 {
+            return None;
+        }
+        let px: f32 = parse_css_length_px(tok)?.clamp(0.0, max_px);
+        vals[count] = px;
+        count += 1;
     }
-    match vals.len() {
+    match count {
         1 => Some(Edges::all(vals[0])),
         2 => Some(Edges::symmetric(vals[0], vals[1])),
         3 => Some(Edges::new(vals[0], vals[1], vals[2], vals[1])),
@@ -934,7 +1030,7 @@ fn parse_css_padding(raw: &str) -> Option<Edges> {
     }
 }
 
-/// Maps a CSS `font-weight` value to an Euv `FontWeight`.
+/// Maps a CSS `font-weight` value to an Euv `FontWeight` without heap allocation.
 ///
 /// # Arguments
 ///
@@ -944,17 +1040,30 @@ fn parse_css_padding(raw: &str) -> Option<Edges> {
 ///
 /// - `Option<FontWeight>` - Resolved font weight.
 fn parse_css_font_weight(raw: &str) -> Option<FontWeight> {
-    let lower: String = raw.trim().to_ascii_lowercase();
-    match lower.as_str() {
-        "bold" | "bolder" | "700" | "800" | "900" => Some(FontWeight::Bold),
-        "semibold" | "600" => Some(FontWeight::SemiBold),
-        "medium" | "500" => Some(FontWeight::Medium),
-        "normal" | "lighter" | "300" | "400" => Some(FontWeight::Normal),
-        _ => None,
+    let trimmed: &str = raw.trim();
+    if trimmed.eq_ignore_ascii_case("bold")
+        || trimmed.eq_ignore_ascii_case("bolder")
+        || trimmed == "700"
+        || trimmed == "800"
+        || trimmed == "900"
+    {
+        Some(FontWeight::Bold)
+    } else if trimmed.eq_ignore_ascii_case("semibold") || trimmed == "600" {
+        Some(FontWeight::SemiBold)
+    } else if trimmed.eq_ignore_ascii_case("medium") || trimmed == "500" {
+        Some(FontWeight::Medium)
+    } else if trimmed.eq_ignore_ascii_case("normal")
+        || trimmed.eq_ignore_ascii_case("lighter")
+        || trimmed == "300"
+        || trimmed == "400"
+    {
+        Some(FontWeight::Normal)
+    } else {
+        None
     }
 }
 
-/// Collapses runs of ASCII whitespace into single spaces matching HTML flow text normalization.
+/// Collapses runs of ASCII whitespace into single spaces with a zero-alloc fast path for already-normalized slices.
 ///
 /// # Arguments
 ///
@@ -962,8 +1071,28 @@ fn parse_css_font_weight(raw: &str) -> Option<FontWeight> {
 ///
 /// # Returns
 ///
-/// - `String` - Normalized text with collapsed internal ASCII whitespace.
-fn collapse_html_whitespace(raw: &str) -> String {
+/// - `Cow<'_, str>` - Borrowed slice when already normalized, or collapsed string.
+fn collapse_html_whitespace(raw: &str) -> Cow<'_, str> {
+    let bytes: &[u8] = raw.as_bytes();
+    let mut needs_collapse: bool = false;
+    let mut prev_space: bool = false;
+    for &byte in bytes.iter() {
+        if byte == b' ' {
+            if prev_space {
+                needs_collapse = true;
+                break;
+            }
+            prev_space = true;
+        } else if byte.is_ascii_whitespace() {
+            needs_collapse = true;
+            break;
+        } else {
+            prev_space = false;
+        }
+    }
+    if !needs_collapse {
+        return Cow::Borrowed(raw);
+    }
     let mut out: String = String::with_capacity(raw.len());
     let mut prev_ws: bool = false;
     for ch in raw.chars() {
@@ -977,7 +1106,7 @@ fn collapse_html_whitespace(raw: &str) -> String {
             prev_ws = false;
         }
     }
-    out
+    Cow::Owned(out)
 }
 
 /// Collects raw text content recursively from a subtree (preserving formatting for `<pre>`).
@@ -998,7 +1127,7 @@ fn collect_plain_text(nodes: &[HtmlNode], preserve_ws: bool, out: &mut String, d
                 if preserve_ws {
                     out.push_str(txt.as_str());
                 } else {
-                    out.push_str(collapse_html_whitespace(txt.as_str()).as_str());
+                    out.push_str(collapse_html_whitespace(txt.as_str()).as_ref());
                 }
             }
             HtmlNode::Element(elem) => {
@@ -1168,9 +1297,9 @@ fn collect_inline_segments(
     }
     match node {
         HtmlNode::Text(raw) => {
-            let collapsed: String = collapse_html_whitespace(raw.as_str());
+            let collapsed: Cow<'_, str> = collapse_html_whitespace(raw.as_str());
             if !collapsed.is_empty() {
-                push_or_merge_text_segment(out, collapsed, inherited);
+                push_or_merge_text_segment(out, collapsed.into_owned(), inherited);
             }
         }
         HtmlNode::Element(elem) => {
@@ -1216,7 +1345,41 @@ fn collect_inline_segments(
                         collect_inline_segments(child, next, rctx, out, depth - 1);
                     }
                 }
-                "code" | "kbd" | "samp" => {
+                "mark" => {
+                    let mut next: HtmlInlineTextStyle = inherited;
+                    let mark_bg: Color = if rctx.tokens.get_mode() == ThemeMode::Dark {
+                        Color::rgb(113, 63, 18)
+                    } else {
+                        Color::rgb(254, 240, 138)
+                    };
+                    next.background = Some(mark_bg);
+                    next.color = palette.readable_foreground_on(mark_bg);
+                    next = next.with_css(&css, rctx.tokens);
+                    for child in elem.children.iter() {
+                        collect_inline_segments(child, next, rctx, out, depth - 1);
+                    }
+                }
+                "sup" | "sub" | "small" => {
+                    let mut next: HtmlInlineTextStyle = inherited;
+                    next.font_size = (inherited.font_size * 0.78).max(HTML_PREVIEW_MIN_FONT_SIZE);
+                    next = next.with_css(&css, rctx.tokens);
+                    for child in elem.children.iter() {
+                        collect_inline_segments(child, next, rctx, out, depth - 1);
+                    }
+                }
+                "kbd" => {
+                    let mut key_txt: String = String::new();
+                    collect_plain_text(elem.children.as_slice(), false, &mut key_txt, depth - 1);
+                    let trimmed: String = key_txt.trim().to_string();
+                    if !trimmed.is_empty() {
+                        let next: HtmlInlineTextStyle = inherited.with_css(&css, rctx.tokens);
+                        out.push(HtmlInlineSegment::Kbd {
+                            text: trimmed,
+                            style: next,
+                        });
+                    }
+                }
+                "code" | "samp" => {
                     let mut code_txt: String = String::new();
                     collect_plain_text(elem.children.as_slice(), false, &mut code_txt, depth - 1);
                     let trimmed: String = code_txt.trim().to_string();
@@ -1500,11 +1663,11 @@ fn build_text_node_style(ts: HtmlInlineTextStyle, full_width: bool) -> Style {
             .get_mut_layout()
             .set_padding(Edges::symmetric(1.0, 4.0));
     }
-    let line_height: f32 = if ts.font_size >= 18.0 {
+    let line_height: f32 = ts.line_height.unwrap_or(if ts.font_size >= 18.0 {
         HTML_PREVIEW_HEADING_LINE_HEIGHT
     } else {
         HTML_PREVIEW_LINE_HEIGHT
-    };
+    });
     node_style
         .get_mut_text()
         .set_font_size(ts.font_size)
@@ -1571,6 +1734,38 @@ fn mount_single_inline_segment(
                 };
                 let txt_id: NodeId = tree.create_text(text, code_txt_style);
                 tree.append_child(pill_id, txt_id);
+            }
+        }
+        HtmlInlineSegment::Kbd { text, style } => {
+            let kbd_bg: Color = style.background.unwrap_or(palette.get_background());
+            let kbd_fg: Color = palette.readable_foreground_on(kbd_bg);
+            let kbd_style: Style = style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::Shrink(FlexFactor::None)
+                Width::Max(Length::Percent(100.0))
+                Flex::AlignItems(AlignItems::Center)
+                Space::Padding(Edges::symmetric(1.5, 6.0))
+                Space::Margin(Edges::symmetric(0.0, 2.0))
+                Paint::Background(kbd_bg)
+                Paint::Border(Border::new(1.5, palette.get_border()))
+                Paint::Radius(Length::Number(geometry.get_radius_sm()))
+                Layout::Overflow(Overflow::Hidden)
+            };
+            let kbd_id: NodeId = tree.create_view(kbd_style);
+            tree.append_child(row_node, kbd_id);
+            if rctx.try_reserve_node() {
+                let kbd_txt_style: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Width::Max(Length::Percent(100.0))
+                    Text::Family(FontFamily::Monospace)
+                    Text::Size(Length::Number((style.font_size - 1.5).max(HTML_PREVIEW_MIN_FONT_SIZE)))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::LineHeight(LineHeight::Number(1.3))
+                    Text::Color(kbd_fg)
+                    Text::Overflow(TextOverflow::Wrap)
+                };
+                let txt_id: NodeId = tree.create_text(text, kbd_txt_style);
+                tree.append_child(kbd_id, txt_id);
             }
         }
         HtmlInlineSegment::Link { text, href, style } => {
@@ -1716,6 +1911,27 @@ fn render_block_element(
         }
         "table" => {
             render_table_element(tree, parent, elem, &css, next_text, rctx, depth);
+        }
+        HTML_TAG_DETAILS => {
+            render_details_element(tree, parent, elem, &css, next_text, rctx, depth);
+        }
+        "dl" => {
+            render_definition_list(tree, parent, elem, &css, next_text, rctx, depth);
+        }
+        HTML_TAG_FIGURE => {
+            render_figure_element(tree, parent, elem, &css, next_text, rctx, depth);
+        }
+        HTML_TAG_FIGCAPTION => {
+            let mut cap_ts: HtmlInlineTextStyle = next_text;
+            cap_ts.italic = true;
+            cap_ts.font_size = (cap_ts.font_size - 1.5).max(HTML_PREVIEW_MIN_FONT_SIZE);
+            if css.color.is_none() {
+                cap_ts.color = rctx.tokens.get_palette().get_muted_foreground();
+            }
+            render_paragraph_element(tree, parent, elem, &css, cap_ts, rctx, depth);
+        }
+        HTML_TAG_PROGRESS | HTML_TAG_METER => {
+            render_progress_element(tree, parent, elem, &css, rctx);
         }
         _ => {
             render_generic_container(tree, parent, elem, &css, next_text, rctx, depth);
@@ -1892,10 +2108,29 @@ fn render_generic_container(
     if let Some(pad) = css.padding {
         box_style.get_mut_layout().set_padding(pad);
     }
+    if let Some(margin) = css.margin {
+        box_style.get_mut_layout().set_margin(margin);
+    }
     if let Some(radius) = css.border_radius {
         box_style
             .get_mut_paint()
             .set_radius(CornerRadius::all(radius));
+    }
+    if css.border_color.is_some() || css.border_width.is_some() {
+        let bw: f32 = css.border_width.unwrap_or(1.0);
+        let bc: Color = css
+            .border_color
+            .unwrap_or_else(|| rctx.tokens.get_palette().get_border());
+        box_style.get_mut_paint().set_border(Border::new(bw, bc));
+    }
+    if let Some(opacity) = css.opacity {
+        box_style.get_mut_paint().set_opacity(opacity);
+    }
+    if let Some(justify) = css.justify_content {
+        box_style.get_mut_layout().set_justify_content(justify);
+    }
+    if let Some(align) = css.align_items {
+        box_style.get_mut_layout().set_align_items(align);
     }
     let box_id: NodeId = tree.create_view(box_style);
     tree.append_child(parent, box_id);
@@ -2224,6 +2459,8 @@ fn render_table_element(
         }
         let row_bg: Color = if is_header_row {
             palette.get_muted()
+        } else if row_idx % 2 == 1 {
+            palette.get_card()
         } else {
             palette.get_background()
         };
@@ -2297,5 +2534,323 @@ fn collect_table_rows<'a>(
                 _ => {}
             }
         }
+    }
+}
+
+/// Renders an HTML `<details>` disclosure block with a themed `<summary>` header and optional body.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Target scene tree.
+/// - `NodeId` - Parent container node.
+/// - `&HtmlElement` - `<details>` element.
+/// - `&HtmlCssProps` - Resolved CSS overrides.
+/// - `HtmlInlineTextStyle` - Inherited typography state.
+/// - `&mut HtmlRenderContext` - Shared render context.
+/// - `usize` - Remaining recursion depth budget.
+fn render_details_element(
+    tree: &mut SceneTree,
+    parent: NodeId,
+    elem: &HtmlElement,
+    css: &HtmlCssProps,
+    inherited: HtmlInlineTextStyle,
+    rctx: &mut HtmlRenderContext,
+    depth: usize,
+) {
+    let palette: ThemePalette = rctx.tokens.get_palette();
+    let geometry: ThemeGeometry = rctx.tokens.get_geometry();
+    let is_open: bool = elem.attr(HTML_ATTR_OPEN).is_some();
+    let mut summary_text: String = String::new();
+    let mut body_nodes: Vec<&HtmlNode> = Vec::new();
+    let mut found_summary: bool = false;
+    for child in elem.children.iter() {
+        if !found_summary
+            && let HtmlNode::Element(sub_elem) = child
+            && sub_elem.tag == HTML_TAG_SUMMARY
+        {
+            found_summary = true;
+            collect_plain_text(
+                sub_elem.children.as_slice(),
+                false,
+                &mut summary_text,
+                depth,
+            );
+            continue;
+        }
+        body_nodes.push(child);
+    }
+    let summary_label: String = if summary_text.trim().is_empty() {
+        "Details".to_string()
+    } else {
+        summary_text.trim().to_string()
+    };
+    let box_bg: Color = css.background.unwrap_or(palette.get_muted());
+    let box_fg: Color = css
+        .color
+        .unwrap_or_else(|| palette.readable_foreground_on(box_bg));
+    let box_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Space::Gap(Length::Number(SPACE_XS))
+        Space::Padding(css.padding.unwrap_or(Edges::symmetric(SPACE_SM, SPACE_MD)))
+        Paint::Background(box_bg)
+        Paint::Border(Border::new(1.0, css.border_color.unwrap_or(palette.get_border())))
+        Paint::Radius(Length::Number(css.border_radius.unwrap_or(geometry.get_radius_md())))
+        Layout::Overflow(Overflow::Hidden)
+    };
+    let box_id: NodeId = tree.create_view(box_style);
+    tree.append_child(parent, box_id);
+    if rctx.try_reserve_node() {
+        let head_row_style: Style = style! {
+            Flex::Direction(FlexDirection::Row)
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
+        };
+        let head_row: NodeId = tree.create_view(head_row_style);
+        tree.append_child(box_id, head_row);
+        if rctx.try_reserve_node() {
+            let glyph: &str = if is_open {
+                HTML_DISCLOSURE_OPEN
+            } else {
+                HTML_DISCLOSURE_CLOSED
+            };
+            let glyph_style: Style = style! {
+                Flex::Shrink(FlexFactor::None)
+                Text::Size(Length::Number(inherited.font_size))
+                Text::Weight(FontWeight::Bold)
+                Text::Color(palette.get_primary())
+            };
+            let glyph_id: NodeId = tree.create_text(glyph.to_string(), glyph_style);
+            tree.append_child(head_row, glyph_id);
+        }
+        if rctx.try_reserve_node() {
+            let lbl_style: Style = style! {
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Text::Size(Length::Number(inherited.font_size))
+                Text::Weight(FontWeight::SemiBold)
+                Text::LineHeight(LineHeight::Number(HTML_PREVIEW_LINE_HEIGHT))
+                Text::Color(box_fg)
+                Text::Overflow(TextOverflow::Wrap)
+            };
+            let lbl_id: NodeId = tree.create_text(summary_label, lbl_style);
+            tree.append_child(head_row, lbl_id);
+        }
+    }
+    if is_open && !body_nodes.is_empty() && rctx.try_reserve_node() {
+        let body_col_style: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, SPACE_MD))
+            Space::Gap(Length::Number(SPACE_XS))
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let body_col: NodeId = tree.create_view(body_col_style);
+        tree.append_child(box_id, body_col);
+        let mut body_ts: HtmlInlineTextStyle = inherited;
+        if css.color.is_none() {
+            let _: &mut HtmlInlineTextStyle = body_ts.set_color(box_fg);
+        }
+        let cloned_children: Vec<HtmlNode> = body_nodes.into_iter().cloned().collect();
+        render_node_slice(
+            tree,
+            body_col,
+            cloned_children.as_slice(),
+            body_ts,
+            rctx,
+            depth,
+        );
+    }
+}
+
+/// Renders an HTML `<dl>` definition list with bold `<dt>` terms and indented `<dd>` descriptions.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Target scene tree.
+/// - `NodeId` - Parent container node.
+/// - `&HtmlElement` - `<dl>` element.
+/// - `&HtmlCssProps` - Resolved CSS overrides.
+/// - `HtmlInlineTextStyle` - Inherited typography state.
+/// - `&mut HtmlRenderContext` - Shared render context.
+/// - `usize` - Remaining recursion depth budget.
+fn render_definition_list(
+    tree: &mut SceneTree,
+    parent: NodeId,
+    elem: &HtmlElement,
+    css: &HtmlCssProps,
+    inherited: HtmlInlineTextStyle,
+    rctx: &mut HtmlRenderContext,
+    depth: usize,
+) {
+    let palette: ThemePalette = rctx.tokens.get_palette();
+    let dl_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Space::Gap(Length::Number(css.gap.unwrap_or(SPACE_XS)))
+        Layout::Overflow(Overflow::Hidden)
+    };
+    let dl_id: NodeId = tree.create_view(dl_style);
+    tree.append_child(parent, dl_id);
+    for child in elem.children.iter() {
+        if let HtmlNode::Element(item_elem) = child {
+            if item_elem.tag == "dt" {
+                let item_css: HtmlCssProps = rctx.resolve_css(item_elem);
+                let mut dt_ts: HtmlInlineTextStyle = inherited.with_css(&item_css, rctx.tokens);
+                dt_ts.weight = item_css.font_weight.unwrap_or(FontWeight::SemiBold);
+                render_paragraph_element(tree, dl_id, item_elem, &item_css, dt_ts, rctx, depth);
+            } else if item_elem.tag == "dd" {
+                if !rctx.try_reserve_node() {
+                    return;
+                }
+                let item_css: HtmlCssProps = rctx.resolve_css(item_elem);
+                let mut dd_ts: HtmlInlineTextStyle = inherited.with_css(&item_css, rctx.tokens);
+                if item_css.color.is_none() {
+                    dd_ts.color = palette.get_muted_foreground();
+                }
+                let dd_box_style: Style = style! {
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Size(Length::Percent(100.0))
+                    Width::Min(Length::Number(0.0))
+                    Space::Padding(Edges::new(0.0, 0.0, SPACE_XS, SPACE_MD))
+                    Space::Gap(Length::Number(SPACE_XS))
+                    Layout::Overflow(Overflow::Hidden)
+                };
+                let dd_box: NodeId = tree.create_view(dd_box_style);
+                tree.append_child(dl_id, dd_box);
+                render_node_slice(
+                    tree,
+                    dd_box,
+                    item_elem.children.as_slice(),
+                    dd_ts,
+                    rctx,
+                    depth,
+                );
+            }
+        }
+    }
+}
+
+/// Renders an HTML `<figure>` container with subtle border framing and inner spacing.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Target scene tree.
+/// - `NodeId` - Parent container node.
+/// - `&HtmlElement` - `<figure>` element.
+/// - `&HtmlCssProps` - Resolved CSS overrides.
+/// - `HtmlInlineTextStyle` - Inherited typography state.
+/// - `&mut HtmlRenderContext` - Shared render context.
+/// - `usize` - Remaining recursion depth budget.
+fn render_figure_element(
+    tree: &mut SceneTree,
+    parent: NodeId,
+    elem: &HtmlElement,
+    css: &HtmlCssProps,
+    inherited: HtmlInlineTextStyle,
+    rctx: &mut HtmlRenderContext,
+    depth: usize,
+) {
+    let palette: ThemePalette = rctx.tokens.get_palette();
+    let geometry: ThemeGeometry = rctx.tokens.get_geometry();
+    let fig_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Space::Padding(css.padding.unwrap_or(Edges::all(SPACE_SM)))
+        Space::Gap(Length::Number(css.gap.unwrap_or(SPACE_XS)))
+        Paint::Background(css.background.unwrap_or(palette.get_background()))
+        Paint::Border(Border::new(1.0, css.border_color.unwrap_or(palette.get_border())))
+        Paint::Radius(Length::Number(css.border_radius.unwrap_or(geometry.get_radius_md())))
+        Layout::Overflow(Overflow::Hidden)
+    };
+    let fig_id: NodeId = tree.create_view(fig_style);
+    tree.append_child(parent, fig_id);
+    render_node_slice(
+        tree,
+        fig_id,
+        elem.children.as_slice(),
+        inherited,
+        rctx,
+        depth,
+    );
+}
+
+/// Renders an HTML `<progress>` or `<meter>` bar natively with a themed track, fill bar, and percentage readout.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Target scene tree.
+/// - `NodeId` - Parent container node.
+/// - `&HtmlElement` - `<progress>` or `<meter>` element.
+/// - `&HtmlCssProps` - Resolved CSS overrides.
+/// - `&mut HtmlRenderContext` - Shared render context.
+fn render_progress_element(
+    tree: &mut SceneTree,
+    parent: NodeId,
+    elem: &HtmlElement,
+    css: &HtmlCssProps,
+    rctx: &mut HtmlRenderContext,
+) {
+    let palette: ThemePalette = rctx.tokens.get_palette();
+    let max_val: f32 = elem
+        .attr("max")
+        .and_then(|raw: &str| raw.trim().parse::<f32>().ok())
+        .filter(|val: &f32| val.is_finite() && *val > 0.0)
+        .unwrap_or(100.0);
+    let cur_val: f32 = elem
+        .attr("value")
+        .and_then(|raw: &str| raw.trim().parse::<f32>().ok())
+        .filter(|val: &f32| val.is_finite() && *val >= 0.0)
+        .unwrap_or(0.0);
+    let pct: f32 = ((cur_val / max_val) * 100.0).clamp(0.0, 100.0);
+    let row_style: Style = style! {
+        Flex::Direction(FlexDirection::Row)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_SM))
+    };
+    let row_id: NodeId = tree.create_view(row_style);
+    tree.append_child(parent, row_id);
+    if rctx.try_reserve_node() {
+        let track_style: Style = style! {
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(40.0))
+            Height::Size(Length::Number(HTML_PREVIEW_PROGRESS_HEIGHT))
+            Paint::Background(css.background.unwrap_or(palette.get_muted()))
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let track_id: NodeId = tree.create_view(track_style);
+        tree.append_child(row_id, track_id);
+        if pct > 0.0 && rctx.try_reserve_node() {
+            let fill_style: Style = style! {
+                Width::Size(Length::Percent(pct))
+                Height::Size(Length::Percent(100.0))
+                Paint::Background(css.color.unwrap_or(palette.get_primary()))
+                Paint::Radius(Length::Number(RADIUS_PILL))
+            };
+            let fill_id: NodeId = tree.create_view(fill_style);
+            tree.append_child(track_id, fill_id);
+        }
+    }
+    if rctx.try_reserve_node() {
+        let pct_label: String = format!("{:.0}%", pct);
+        let lbl_style: Style = style! {
+            Flex::Shrink(FlexFactor::None)
+            Text::Size(Length::Number(12.0))
+            Text::Weight(FontWeight::Medium)
+            Text::Color(palette.get_muted_foreground())
+        };
+        let lbl_id: NodeId = tree.create_text(pct_label, lbl_style);
+        tree.append_child(row_id, lbl_id);
     }
 }

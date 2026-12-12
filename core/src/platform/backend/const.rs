@@ -669,9 +669,12 @@ uniform highp vec4 u_sky_horizon_tod;
 uniform highp vec4 u_sky_zenith_aspect;
 out vec4 out_color;
 vec3 euv_aces(vec3 hdr) {
-    vec3 x = max(hdr, vec3(0.0));
-    vec3 num = x * (2.51 * x + 0.03);
-    vec3 den = x * (2.43 * x + 0.59) + 0.14;
+    vec3 x = clamp(max(hdr, vec3(0.0)), vec3(0.0), vec3(64.0));
+    float luma = dot(x, vec3(0.2126, 0.7152, 0.0722));
+    float sat_roll = 1.0 / (1.0 + luma * 0.14);
+    vec3 agx_in = mix(vec3(luma), x, 0.78 + 0.22 * sat_roll);
+    vec3 num = agx_in * (2.51 * agx_in + 0.03);
+    vec3 den = agx_in * (2.43 * agx_in + 0.59) + 0.14;
     return pow(clamp(num / max(den, vec3(0.0001)), vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
 }
 float euv_sky_hash(vec2 cell) {
@@ -791,9 +794,12 @@ uniform highp vec4 u_sky_horizon_tod;
 uniform highp vec4 u_sky_zenith_aspect;
 out vec4 out_color;
 vec3 euv_aces(vec3 hdr) {
-    vec3 x = max(hdr, vec3(0.0));
-    vec3 num = x * (2.51 * x + 0.03);
-    vec3 den = x * (2.43 * x + 0.59) + 0.14;
+    vec3 x = clamp(max(hdr, vec3(0.0)), vec3(0.0), vec3(64.0));
+    float luma = dot(x, vec3(0.2126, 0.7152, 0.0722));
+    float sat_roll = 1.0 / (1.0 + luma * 0.14);
+    vec3 agx_in = mix(vec3(luma), x, 0.78 + 0.22 * sat_roll);
+    vec3 num = agx_in * (2.51 * agx_in + 0.03);
+    vec3 den = agx_in * (2.43 * agx_in + 0.59) + 0.14;
     return pow(clamp(num / max(den, vec3(0.0001)), vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
 }
 float euv_hash(vec2 cell) {
@@ -1706,9 +1712,9 @@ void main() {
         out_alpha = clamp(max(depth_t * 0.88 + 0.14, fres_r * 0.92 + water_foam * 0.90), 0.16, 0.95) * mouth_fade;
     } else if (v_detail_mode < 0.5 && v_submat_mode < 1.5) {
         contact_ao = mix(0.62, 1.0, smoothstep(0.05, 0.72, v_world_pos.y));
-        if (metallic > 0.20 || roughness < 0.38) {
-            clearcoat = 0.88;
-            env_boost = 1.65;
+        if (metallic > 0.22 || roughness < 0.36) {
+            clearcoat = 0.85;
+            env_boost = 0.95;
         }
     }
     vec3 dndx = dFdx(norm);
@@ -1744,15 +1750,17 @@ void main() {
         float cc_den = ndh * ndh * (cc_a2 - 1.0) + 1.0;
         float cc_ndf = min(cc_a2 / max(3.14159265 * cc_den * cc_den, 0.0001), 24.0);
         float cc_f = 0.04 + 0.96 * f_pow5;
-        spec += vec3(cc_ndf * cc_f * clearcoat * 0.28);
+        spec += vec3(cc_ndf * cc_f * clearcoat * 0.25);
     }
     vec3 kd = (vec3(1.0) - fresnel) * (1.0 - metallic);
     float contact_shadow = mix(0.68, 1.0, contact_ao);
     vec3 direct = (kd * base_col / 3.14159265 + spec) * u_sun_color_ambient.rgb * (ndl * 1.48 * contact_shadow);
     float sky_w = norm.y * 0.5 + 0.5;
+    float side_w = 1.0 - abs(norm.y);
     vec3 upper_gi = u_sky_zenith_aspect.rgb * 0.92 + u_sky_horizon_tod.rgb * 0.38;
-    vec3 ground_bounce = u_sky_horizon_tod.rgb * 0.36 + vec3(0.05, 0.045, 0.065);
-    vec3 hemi = mix(ground_bounce, upper_gi, sky_w);
+    vec3 lower_gi = u_sky_horizon_tod.rgb * 0.28 + vec3(0.07, 0.06, 0.08);
+    vec3 city_bounce = (vec3(0.20, 0.15, 0.14) + u_sky_horizon_tod.rgb * 0.22) * side_w;
+    vec3 hemi = mix(lower_gi, upper_gi, sky_w) + city_bounce * 0.45;
     vec3 refl_dir = reflect(-view_dir, norm);
     vec3 env_refl = euv_trace_city_reflection(
         v_world_pos,
@@ -1767,8 +1775,8 @@ void main() {
     float om_ndv2 = om_ndv * om_ndv;
     float ndv_pow5 = om_ndv2 * om_ndv2 * om_ndv;
     vec3 f_env = f0 + (max(vec3(1.0 - rough_aa), f0) - f0) * ndv_pow5;
-    vec3 cc_env = env_refl * (0.04 + 0.96 * ndv_pow5) * (clearcoat * 0.72);
-    vec3 ambient = (base_col * (1.0 - metallic * 0.65) * hemi + (env_refl * f_env * env_boost + cc_env)) * (0.46 + u_sun_color_ambient.w) * contact_ao;
+    vec3 cc_env = (clearcoat > 0.01) ? (env_refl * ((0.04 + 0.96 * ndv_pow5) * clearcoat * 0.62)) : vec3(0.0);
+    vec3 ambient = (base_col * (1.0 - metallic * 0.65) * hemi * contact_ao + (env_refl * f_env * env_boost + cc_env) * (0.65 + 0.35 * contact_ao)) * (0.46 + u_sun_color_ambient.w);
     vec3 hdr = direct + ambient + local_lamp_light + emissive;
     if (water_surface > 0.001) {
         float w_rough_aa = sqrt(clamp(water_rough * water_rough + min(wn_var * 0.65, 0.14) + clamp(dist * 0.00035, 0.0, 0.045), 0.0009, 0.55));
@@ -1817,11 +1825,13 @@ void main() {
         }
         hdr = mix(hdr, water_col + emissive, water_surface);
     }
-    float fog_t = 1.0 - exp(-dist * u_sun_dir_fog.w);
-    float sun_scatter = max(dot(-view_dir, sun_dir), 0.0);
-    float ss2 = sun_scatter * sun_scatter;
-    vec3 fog_col = mix(u_sky_horizon_tod.rgb, u_sun_color_ambient.rgb * 0.85, ss2 * ss2 * 0.38);
-    hdr = mix(hdr, fog_col, clamp(fog_t, 0.0, 0.86));
+    float v_sun = clamp(dot(-view_dir, sun_dir), 0.0, 1.0);
+    float vs2 = v_sun * v_sun;
+    float vs8 = (vs2 * vs2) * (vs2 * vs2);
+    vec3 haze_col = u_sky_horizon_tod.rgb + u_sun_color_ambient.rgb * (vs8 * 0.36);
+    float height_fog = exp(-max(v_world_pos.y, 0.0) * 0.022);
+    float fog_t = 1.0 - exp(-dist * u_sun_dir_fog.w * (0.72 + 0.45 * height_fog));
+    hdr = mix(hdr, haze_col, clamp(fog_t, 0.0, 0.88));
     out_color = vec4(euv_aces(hdr * u_camera_pos.w), out_alpha);
 }
 "#;

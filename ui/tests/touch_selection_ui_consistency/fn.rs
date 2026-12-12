@@ -76,13 +76,13 @@ fn touch_selection_toolbar_tokens_consistent_across_all_34_themes() {
             );
             assert_eq!(
                 tb.get_active_bg(),
-                palette.get_accent(),
-                "scheme={scheme:?} mode={mode:?} active_bg must match palette.accent"
+                palette.get_primary(),
+                "scheme={scheme:?} mode={mode:?} active_bg must match palette.primary"
             );
             assert_eq!(
                 tb.get_active_fg(),
-                palette.get_card_foreground(),
-                "scheme={scheme:?} mode={mode:?} active_fg must match palette.card_foreground"
+                palette.get_primary_foreground(),
+                "scheme={scheme:?} mode={mode:?} active_fg must match palette.primary_foreground"
             );
             assert_eq!(
                 tb.get_shadow(),
@@ -312,13 +312,13 @@ fn touch_selection_toolbar_matches_context_menu_rendered_spec_in_light_and_dark(
                     cmd,
                     DrawCommand::FillRoundedRect { rect, color, radius, .. }
                         if *rect == copy_rect
-                            && *color == expected_palette.get_accent()
+                            && *color == expected_palette.get_primary()
                             && *radius == CornerRadius::all(expected_inner_r)
                 )
             });
             assert!(
                 has_concentric_pressed_copy,
-                "scheme={scheme:?} mode={expected_mode:?} pressed Copy button must use palette.accent and concentric inner_radius"
+                "scheme={scheme:?} mode={expected_mode:?} pressed Copy button must use palette.primary and concentric inner_radius"
             );
 
             let has_copy_label: bool = cmds.iter().any(|cmd: &DrawCommand| {
@@ -328,7 +328,7 @@ fn touch_selection_toolbar_matches_context_menu_rendered_spec_in_light_and_dark(
                         if text == "Copy"
                             && (style.get_font_size() - 13.0).abs() < 1e-4
                             && style.get_weight() == FontWeight::Medium
-                            && style.get_color() == expected_palette.get_card_foreground()
+                            && style.get_color() == expected_palette.get_primary_foreground()
                 )
             });
             let has_select_all_label: bool = cmds.iter().any(|cmd: &DrawCommand| {

@@ -385,3 +385,70 @@ fn html_preview_covers_inputs_images_links_orphan_li_tables_pre_and_node_budget(
     );
     assert!(cap_count > 100 && cap_count < 4200);
 }
+
+#[test]
+fn html_preview_renders_semantic_html5_details_dl_figure_progress_kbd_mark_and_extended_css() {
+    let rich_html: &str = concat!(
+        "<style>",
+        ".panel { border: 2px solid #2563eb; margin: 4px 8px; padding: 10px; opacity: 0.92; }",
+        ".em-line { font-style: italic; text-decoration: underline; line-height: 1.6; }",
+        "</style>",
+        "<div class=\"panel\" style=\"display: flex; justify-content: space-between; align-items: center;\">",
+        "<p class=\"em-line\">Press <kbd>Cmd</kbd>+<kbd>K</kbd> to <mark>highlight</mark> H<sub>2</sub>O and x<sup>2</sup>.</p>",
+        "</div>",
+        "<details open><summary>Release Notes</summary><p>Opened disclosure body.</p></details>",
+        "<details><summary>Collapsed Section</summary><p>Hidden disclosure body.</p></details>",
+        "<dl><dt>Renderer</dt><dd>Zero-WebView Native Rust</dd></dl>",
+        "<figure><img src=\"/chart.png\" alt=\"Latency Chart\" /><figcaption>P99 frame time</figcaption></figure>",
+        "<progress value=\"75\" max=\"100\"></progress>",
+        "<meter value=\"0.6\" max=\"1\"></meter>"
+    );
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        let (app, root): (App, NodeId) = mount_and_step_html(rich_html, mode, 820, 960);
+        let mut texts: Vec<String> = Vec::new();
+        let mut rects: Vec<(String, Rect)> = Vec::new();
+        let mut styles: Vec<(String, Style)> = Vec::new();
+        app.get_context().get_scene().with_read(
+            |tree: &SceneTree| {
+                collect_html_preview_texts(tree, root, &mut texts);
+                collect_html_preview_text_rects(tree, root, &mut rects);
+                collect_html_preview_styles(tree, root, &mut styles);
+            },
+            (),
+        );
+        let joined: String = texts.join("\n");
+        assert!(joined.contains("Cmd"));
+        assert!(joined.contains("highlight"));
+        assert!(joined.contains("Release Notes"));
+        assert!(joined.contains("Opened disclosure body."));
+        assert!(joined.contains("Collapsed Section"));
+        assert!(!joined.contains("Hidden disclosure body."));
+        assert!(joined.contains("Renderer"));
+        assert!(joined.contains("Zero-WebView Native Rust"));
+        assert!(joined.contains("[IMG] Latency Chart"));
+        assert!(joined.contains("P99 frame time"));
+        assert!(joined.contains("75%"));
+        assert!(joined.contains("60%"));
+        assert!(styles.iter().any(|(txt, st): &(String, Style)| {
+            txt.contains("P99 frame time") && st.get_text().get_italic()
+        }));
+        for idx_a in 0..rects.len() {
+            for idx_b in (idx_a + 1)..rects.len() {
+                let (txt_a, rect_a): &(String, Rect) = &rects[idx_a];
+                let (txt_b, rect_b): &(String, Rect) = &rects[idx_b];
+                let ix0: f32 = rect_a.get_x().max(rect_b.get_x());
+                let iy0: f32 = rect_a.get_y().max(rect_b.get_y());
+                let ix1: f32 =
+                    (rect_a.get_x() + rect_a.get_width()).min(rect_b.get_x() + rect_b.get_width());
+                let iy1: f32 = (rect_a.get_y() + rect_a.get_height())
+                    .min(rect_b.get_y() + rect_b.get_height());
+                let overlap_w: f32 = (ix1 - ix0).max(0.0);
+                let overlap_h: f32 = (iy1 - iy0).max(0.0);
+                assert!(
+                    overlap_w <= 1.0 || overlap_h <= 1.0,
+                    "rich html preview overlap in {mode:?} between `{txt_a}` ({rect_a:?}) and `{txt_b}` ({rect_b:?})"
+                );
+            }
+        }
+    }
+}

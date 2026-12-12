@@ -1700,6 +1700,7 @@ impl HardwareRenderer {
             let attempt_img_reset_epoch: u64 = gpu_image_atlas.get_shelf_reset_epoch();
             let mut emitted_image_in_attempt: bool = false;
             let mut needs_image_repack: bool = false;
+            let mut rgba_scratch: Vec<u8> = Vec::new();
             clip_stack.clear();
             clip_stack.push(full_entry);
             blur_passes.clear();
@@ -2028,7 +2029,7 @@ impl HardwareRenderer {
                             let base_y_phys: f32 = rect.get_y() * scale;
                             let base_y_phys_round: f32 = base_y_phys.round();
                             let size_tenths: u16 =
-                                (phys_font_px.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
+                                (phys_font_px.clamp(6.0, 6553.0) * 10.0 + 0.5) as u16;
                             let SoftwareRenderer {
                                 font_provider,
                                 glyph_atlas: cpu_atlas,
@@ -2037,9 +2038,10 @@ impl HardwareRenderer {
                                 ..
                             } = readback;
                             let use_native_metrics: bool = !font_provider.get_deterministic_only();
-                            let cache_epoch: (u32, u32, u32, u32, u64, bool) = (
+                            let cache_epoch: (u32, u32, u64, u32, u32, u64, bool) = (
                                 scale.to_bits(),
                                 current_glyph_h,
+                                gpu_glyph_atlas.get_shelf_reset_epoch(),
                                 current_img_w,
                                 current_img_h,
                                 gpu_image_atlas.get_shelf_reset_epoch(),
@@ -2049,7 +2051,7 @@ impl HardwareRenderer {
                             let tr_cache_key: GpuTextRunCacheKey = GpuTextRunCache::make_key(
                                 text,
                                 *style,
-                                size_tenths,
+                                u32::from(size_tenths),
                                 rect.get_width(),
                             );
                             if let Some((cached_line_h, cached_glyphs)) =
@@ -2080,6 +2082,9 @@ impl HardwareRenderer {
                                         cached.w,
                                         cached.h,
                                     ];
+                                    if cached.kind != 0 {
+                                        emitted_image_in_attempt = true;
+                                    }
                                     if Self::quad_intersects_clip(glyph_quad, active_clip) {
                                         let (prim_color, kind_flags): (u32, u32) = match cached.kind
                                         {
@@ -2265,16 +2270,20 @@ impl HardwareRenderer {
                                             )
                                         } else {
                                             let cov: &[u8] = raster.get_coverage().as_slice();
-                                            let mut rgba_tmp: Vec<u8> =
-                                                Vec::with_capacity(cov.len().saturating_mul(4));
+                                            rgba_scratch.clear();
+                                            let needed: usize = cov.len().saturating_mul(4);
+                                            if rgba_scratch.capacity() < needed {
+                                                rgba_scratch
+                                                    .reserve(needed - rgba_scratch.capacity());
+                                            }
                                             for &alpha_b in cov.iter() {
-                                                rgba_tmp
+                                                rgba_scratch
                                                     .extend_from_slice(&[255, 255, 255, alpha_b]);
                                             }
                                             gpu_image_atlas.insert_or_get_with_max_dim(
                                                 raster.get_width(),
                                                 raster.get_height(),
-                                                rgba_tmp.as_slice(),
+                                                rgba_scratch.as_slice(),
                                                 img_slot_cap,
                                             )
                                         };
@@ -2636,7 +2645,13 @@ impl HardwareRenderer {
                         rect,
                         buffer,
                         radius,
+                        opacity,
                     } => {
+                        let eff_op: f32 = opacity.clamp(0.0, 1.0);
+                        if eff_op <= 0.001 {
+                            culled_instances += 1;
+                            continue;
+                        }
                         let snapped: Rect = snap_physical_rect(*rect, scale);
                         let quad: [f32; 4] = [
                             snapped.get_x(),
@@ -2689,7 +2704,9 @@ impl HardwareRenderer {
                                 active_clip.right(),
                                 active_clip.bottom(),
                             ],
-                            color_rgba: GpuPrimitiveInstance::pack_color_rgba8(COLOR_WHITE),
+                            color_rgba: GpuPrimitiveInstance::pack_color_rgba8(
+                                COLOR_WHITE.multiply_alpha(eff_op),
+                            ),
                             aux_color_rgba: 0,
                             uv_rect,
                             radii_border: [
@@ -2731,7 +2748,13 @@ impl HardwareRenderer {
                         height,
                         pixels,
                         radius,
+                        opacity,
                     } => {
+                        let eff_op: f32 = opacity.clamp(0.0, 1.0);
+                        if eff_op <= 0.001 {
+                            culled_instances += 1;
+                            continue;
+                        }
                         let snapped: Rect = snap_physical_rect(*rect, scale);
                         let quad: [f32; 4] = [
                             snapped.get_x(),
@@ -2784,7 +2807,9 @@ impl HardwareRenderer {
                                 active_clip.right(),
                                 active_clip.bottom(),
                             ],
-                            color_rgba: GpuPrimitiveInstance::pack_color_rgba8(COLOR_WHITE),
+                            color_rgba: GpuPrimitiveInstance::pack_color_rgba8(
+                                COLOR_WHITE.multiply_alpha(eff_op),
+                            ),
                             aux_color_rgba: 0,
                             uv_rect,
                             radii_border: [
@@ -3343,27 +3368,31 @@ impl HardwareRenderer {
 impl Default for GpuTextRunCache {
     fn default() -> Self {
         Self {
-            epoch: (0, 0, 0, 0, 0, false),
-            slots: vec![GpuTextRunCacheSlot::default(); 512],
+            epoch: (0, 0, 0, 0, 0, 0, false),
+            slots: vec![GpuTextRunCacheSlot::default(); Self::NUM_SETS * Self::WAYS],
+            set_cursor: vec![0u8; Self::NUM_SETS],
             glyphs: Vec::with_capacity(4096),
         }
     }
 }
 
 impl GpuTextRunCache {
-    const MAX_SLAB_GLYPHS: usize = 16_384;
-    const MAX_RUN_GLYPHS: usize = 256;
+    const NUM_SETS: usize = 512;
+    const WAYS: usize = 4;
+    const MAX_SLAB_GLYPHS: usize = 65_536;
+    const MAX_RUN_GLYPHS: usize = 1024;
 
     #[inline]
     pub(crate) fn clear(&mut self) {
         for slot in self.slots.iter_mut() {
             slot.valid = false;
         }
+        self.set_cursor.fill(0);
         self.glyphs.clear();
     }
 
     #[inline]
-    pub(crate) fn validate_epoch(&mut self, next_epoch: (u32, u32, u32, u32, u64, bool)) {
+    pub(crate) fn validate_epoch(&mut self, next_epoch: (u32, u32, u64, u32, u32, u64, bool)) {
         if self.epoch != next_epoch {
             self.epoch = next_epoch;
             self.clear();
@@ -3375,35 +3404,46 @@ impl GpuTextRunCache {
     pub(crate) fn make_key(
         text: &str,
         style: TextStyle,
-        size_tenths: u16,
+        size_tenths: u32,
         box_w: f32,
     ) -> GpuTextRunCacheKey {
-        let mut h: u64 = 0xcbf29ce484222325;
+        let mut h1: u64 = 0xcbf29ce484222325;
+        let mut h2: u64 = 0x9e3779b97f4a7c15;
         for &b in text.as_bytes() {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x100000001b3);
+            h1 ^= u64::from(b);
+            h1 = h1.wrapping_mul(0x100000001b3);
+            h2 = h2.rotate_left(7) ^ u64::from(b).wrapping_mul(0x517cc1b727220a95);
         }
-        let align_bits: u16 = match style.get_align() {
+        let family_bits: u32 = match style.get_family() {
+            FontFamily::Sans => 0,
+            FontFamily::Serif => 1,
+            FontFamily::Monospace => 2,
+        };
+        let align_bits: u32 = match style.get_align() {
             TextAlign::Left => 0,
             TextAlign::Center => 1,
             TextAlign::Right => 2,
         };
-        let overflow_bits: u16 = match style.get_overflow() {
+        let overflow_bits: u32 = match style.get_overflow() {
             TextOverflow::Clip => 0,
             TextOverflow::Wrap => 1,
             TextOverflow::Ellipsis => 2,
         };
-        let style_flags: u16 = u16::from(style.get_weight().is_bold())
-            | (u16::from(style.get_family() == FontFamily::Monospace) << 1)
-            | (u16::from(style.get_italic()) << 2)
+        let weight_bits: u32 = style.get_weight().numeric() as u32;
+        let style_flags: u32 = family_bits
+            | (u32::from(style.get_italic()) << 2)
             | (align_bits << 3)
-            | (overflow_bits << 5);
+            | (overflow_bits << 5)
+            | (weight_bits << 8);
+        let max_lines: u16 = 0;
         let needs_w: bool = overflow_bits != 0 || align_bits != 0;
         GpuTextRunCacheKey {
-            text_hash: h,
+            text_hash: h1,
+            text_hash_hi: h2,
             text_len: text.len() as u32,
             size_tenths,
             style_flags,
+            max_lines,
             letter_spacing_bits: style.get_letter_spacing().to_bits(),
             line_height_bits: style.get_line_height().to_bits(),
             box_w_bits: if needs_w { box_w.to_bits() } else { 0 },
@@ -3412,28 +3452,32 @@ impl GpuTextRunCache {
 
     #[inline]
     #[must_use]
-    fn slot_index(key: GpuTextRunCacheKey) -> usize {
+    fn set_base(key: GpuTextRunCacheKey) -> usize {
         let mixed: u64 = key
             .text_hash
+            .wrapping_add(key.text_hash_hi.rotate_left(13))
             .wrapping_add((key.size_tenths as u64) << 17)
             .wrapping_add((key.style_flags as u64) << 29)
             .wrapping_add(key.box_w_bits as u64);
-        ((mixed ^ (mixed >> 11)) as usize) & 511
+        (((mixed ^ (mixed >> 11)) as usize) & (Self::NUM_SETS - 1)) * Self::WAYS
     }
 
     #[inline]
     #[must_use]
     pub(crate) fn lookup(&self, key: GpuTextRunCacheKey) -> Option<(f32, &[CachedGpuGlyph])> {
-        let slot: GpuTextRunCacheSlot = self.slots[Self::slot_index(key)];
-        if !slot.valid || slot.key != key {
-            return None;
+        let base: usize = Self::set_base(key);
+        for offset in 0..Self::WAYS {
+            let slot: GpuTextRunCacheSlot = self.slots[base + offset];
+            if slot.valid && slot.key == key {
+                let start: usize = slot.start as usize;
+                let end: usize = start.saturating_add(slot.len as usize);
+                if end <= self.glyphs.len() {
+                    return Some((slot.line_h_phys, &self.glyphs[start..end]));
+                }
+                return None;
+            }
         }
-        let start: usize = slot.start as usize;
-        let end: usize = start.saturating_add(slot.len as usize);
-        if end > self.glyphs.len() {
-            return None;
-        }
-        Some((slot.line_h_phys, &self.glyphs[start..end]))
+        None
     }
 
     #[inline]
@@ -3468,7 +3512,24 @@ impl GpuTextRunCache {
             self.glyphs.truncate(start);
             return;
         }
-        let idx: usize = Self::slot_index(key);
+        let base: usize = Self::set_base(key);
+        let mut target_idx: Option<usize> = None;
+        for offset in 0..Self::WAYS {
+            let slot: GpuTextRunCacheSlot = self.slots[base + offset];
+            if !slot.valid || slot.key == key {
+                target_idx = Some(base + offset);
+                break;
+            }
+        }
+        let idx: usize = match target_idx {
+            Some(i) => i,
+            None => {
+                let set_idx: usize = base / Self::WAYS;
+                let way: usize = (self.set_cursor[set_idx] as usize) & (Self::WAYS - 1);
+                self.set_cursor[set_idx] = ((way + 1) & (Self::WAYS - 1)) as u8;
+                base + way
+            }
+        };
         self.slots[idx] = GpuTextRunCacheSlot {
             key,
             line_h_phys,

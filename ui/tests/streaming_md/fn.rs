@@ -1422,8 +1422,8 @@ fn diff_viewer_preserves_leading_and_inline_whitespace_in_layout() {
         (None, None, None, false),
     );
     assert!(
-        found_rust_badge,
-        "parenthesized filename title should resolve RUST language badge"
+        !found_rust_badge,
+        "EuvDiffViewer header must not render language badge button on the right"
     );
     assert!(
         found_indent_w.unwrap_or(0.0) > 20.0,
@@ -1874,4 +1874,109 @@ fn ai_chat_message_containers_auto_fit_text_width_height_and_streaming_growth() 
         user_grown_b.get_width() > user_short_b.get_width() * 2.0,
         "user bubble should grow when content_sig updates: before={user_short_b:?} after={user_grown_b:?}"
     );
+}
+
+#[test]
+fn streaming_markdown_supports_rich_inline_html_highlight_details_live_html_fence_and_in_place_tail_reuse()
+ {
+    let hl_heal: HealedMarkdownTail = heal_streaming_markdown("Key ==streaming highlight");
+    assert!(hl_heal.get_healed_inline_emphasis());
+    assert!(hl_heal.get_healed().ends_with("=="));
+    let partial_html_tag: HealedMarkdownTail = heal_streaming_markdown("Next block <detai");
+    assert!(!partial_html_tag.get_healed().contains("<detai"));
+    let math_lt: HealedMarkdownTail = heal_streaming_markdown("Check a < b");
+    assert!(math_lt.get_healed().contains("a < b"));
+    let html_fence_open: HealedMarkdownTail =
+        heal_streaming_markdown("```html\n<div>Streaming HTML");
+    assert!(html_fence_open.get_is_open_code_fence());
+    assert!(html_fence_open.get_is_open_diagram_fence());
+    assert_eq!(html_fence_open.get_open_fence_lang().as_str(), "html");
+    let details_open: HealedMarkdownTail =
+        heal_streaming_markdown("<details open><summary>Notes</summary>\nPending line");
+    assert!(details_open.get_healed().contains("</details>"));
+    let rich_doc: &str = concat!(
+        "# Rich ==Heading== with `code`\n\n",
+        "Use <kbd>Cmd</kbd>+<kbd>K</kbd>, ==highlighted==, <u>underlined</u>, <mark>marked</mark>, H<sub>2</sub>O, and 2<sup>10</sup>.\n\n",
+        "<details open>\n<summary>Architecture FAQ</summary>\nZero-churn in-place tail updates.\n</details>\n\n",
+        "```html\n<div style=\"padding: 8px; border: 1px solid #2563eb;\"><strong>Native Card</strong><progress value=\"80\" max=\"100\"></progress></div>\n```\n"
+    );
+    let parsed: StreamingMarkdownParser = StreamingMarkdownParser::parse_full(rich_doc);
+    assert!(
+        parsed
+            .get_committed_blocks()
+            .iter()
+            .any(|blk: &StreamingMdBlock| {
+                matches!(
+                    blk.get_kind(),
+                    StreamingMdBlockKind::Details { is_open: true, .. }
+                )
+            })
+    );
+    assert!(
+        parsed
+            .get_committed_blocks()
+            .iter()
+            .any(|blk: &StreamingMdBlock| {
+                matches!(blk.get_kind(), StreamingMdBlockKind::Html { .. })
+            })
+    );
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(900, 720).clone());
+    let mut app: App = App::headless(config).expect("headless app");
+    let content_sig: Signal<String> = Signal::new("# Title\n\nHello".to_string());
+    let streaming_sig: Signal<bool> = Signal::new(true);
+    let root_id: NodeId =
+        app.mount(move || EuvStreamingMarkdown::new(content_sig, streaming_sig, tokens).mount());
+    let _: FrameStats = app.step_frame().expect("in-place frame 1");
+    let first_tail_text_node: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let col_id: NodeId = tree.children_vec(root_id)[0];
+            let tail_host: NodeId = tree.children_vec(col_id)[1];
+            tree.children_vec(tail_host)[0]
+        },
+        NodeId::default(),
+    );
+    let _: bool = content_sig.set("# Title\n\nHello streaming world".to_string());
+    let _: FrameStats = app.step_frame().expect("in-place frame 2");
+    let (second_tail_text_node, tail_text_val): (NodeId, String) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let col_id: NodeId = tree.children_vec(root_id)[0];
+            let tail_host: NodeId = tree.children_vec(col_id)[1];
+            let tid: NodeId = tree.children_vec(tail_host)[0];
+            let val: String = tree
+                .get_node(tid)
+                .and_then(|n: &SceneNode| match n.get_kind() {
+                    NodeKind::Text(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            (tid, val)
+        },
+        (NodeId::default(), String::new()),
+    );
+    assert_eq!(
+        second_tail_text_node, first_tail_text_node,
+        "plain-text streaming tail must mutate NodeKind::Text in-place with zero node churn"
+    );
+    assert_eq!(tail_text_val, "Hello streaming world");
+    let _: bool = content_sig.set(rich_doc.to_string());
+    let _: bool = streaming_sig.set(false);
+    let _: FrameStats = app.step_frame().expect("rich doc frame");
+    let rendered_texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_all_scene_texts(tree, root_id, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    let joined: String = rendered_texts.join("\n");
+    assert!(joined.contains("Heading"));
+    assert!(joined.contains("Cmd"));
+    assert!(joined.contains("highlighted"));
+    assert!(joined.contains("Architecture FAQ"));
+    assert!(joined.contains("Native Card"));
+    assert!(joined.contains("80%"));
 }

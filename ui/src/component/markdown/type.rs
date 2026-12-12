@@ -16,8 +16,9 @@ pub(crate) type MarkdownBlockCallbacks<'a> = (
     Option<&'a MarkdownTaskCallback>,
 );
 
-/// Shared block-list rendering options `(text_select, code_block_size_mode, code_blocks_collapsed_by_default, allow_code_preview, asset_base)` forwarded across nested Markdown containers.
+/// Shared block-list rendering options `(text_select, code_text_select, code_block_size_mode, code_blocks_collapsed_by_default, allow_code_preview, asset_base)` forwarded across nested Markdown containers.
 pub(crate) type MarkdownBlockOptions<'a> = (
+    Option<TextSelectMode>,
     Option<TextSelectMode>,
     EuvCodeBlockSizeMode,
     bool,

@@ -386,7 +386,10 @@ impl ThemeTokens {
                 switch_thumb: Color::hex(0xFAFAFA),
                 media_surface: Color::hex(0x0B1120),
                 border: dark_border,
-                ring: primary,
+                ring: {
+                    let pr: [u8; 4] = primary.to_rgba_bytes();
+                    Color::rgba(pr[0], pr[1], pr[2], 192)
+                },
                 overlay: Color::rgba(0, 0, 0, 184),
             }
         } else {
@@ -412,7 +415,10 @@ impl ThemeTokens {
                 switch_thumb: Color::hex(0xFFFFFF),
                 media_surface: Color::hex(0x0F172A),
                 border: light_border,
-                ring: primary,
+                ring: {
+                    let pr: [u8; 4] = primary.to_rgba_bytes();
+                    Color::rgba(pr[0], pr[1], pr[2], 204)
+                },
                 overlay: Color::rgba(0, 0, 0, 128),
             }
         }
@@ -581,8 +587,8 @@ impl ThemeTokens {
             .set_foreground(palette.get_card_foreground())
             .set_border(palette.get_border())
             .set_divider(palette.get_border())
-            .set_active_bg(palette.get_accent())
-            .set_active_fg(palette.get_card_foreground())
+            .set_active_bg(palette.get_primary())
+            .set_active_fg(palette.get_primary_foreground())
             .set_shadow(geometry.get_shadow_md())
             .set_accent(palette.get_primary())
             .set_handle_core(palette.get_primary_foreground())
@@ -608,6 +614,8 @@ impl ThemeTokens {
         scene.with_write(
             |tree: &mut SceneTree| {
                 let _: &mut SceneTree = tree.set_touch_selection_theme(toolbar_theme);
+                let root: NodeId = tree.get_root();
+                tree.mark_dirty(root, DIRTY_PAINT);
             },
             (),
         );

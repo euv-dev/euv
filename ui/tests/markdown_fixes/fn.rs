@@ -2878,8 +2878,8 @@ fn code_block_collapsed_by_default_toggles_cleanly_and_preserves_copy_and_fullsc
             collapsed_h > 24.0 && collapsed_h < 64.0,
             "collapsed code block must be a single-line header with zero blank void, got {collapsed_h}"
         );
-        assert!(texts.iter().any(|t: &String| t == "src/greet.rs"));
-        assert!(texts.iter().any(|t: &String| t == "5 lines"));
+        assert!(!texts.iter().any(|t: &String| t == "src/greet.rs"));
+        assert!(!texts.iter().any(|t: &String| t == "5 lines"));
         assert!(texts.iter().any(|t: &String| t == CODE_BUTTON_EXPAND));
         for btn_lbl in [CODE_BUTTON_EXPAND, CODE_BUTTON_COPY, CODE_BUTTON_FULLSCREEN] {
             let btn_pt: Point =
@@ -3974,40 +3974,40 @@ fn euv_code_language_enum_aliases_and_custom_passthrough_work_across_code_and_di
         )
     };
     assert!(
-        collect_texts(code_enum_root)
+        !collect_texts(code_enum_root)
             .iter()
             .any(|t: &String| t == "RUST"),
-        "EuvCodeBlock must display canonical badge for EuvCodeLanguage::Rust"
+        "EuvCodeBlock header must not display language badge button"
     );
     assert!(
-        collect_texts(code_custom_root)
+        !collect_texts(code_custom_root)
             .iter()
             .any(|t: &String| t == "MY-CUSTOM-DSL"),
-        "EuvCodeBlock must pass through EuvCodeLanguage::Custom badge"
+        "EuvCodeBlock header must not display custom language badge button"
     );
     assert!(
-        collect_texts(code_str_custom_root)
+        !collect_texts(code_str_custom_root)
             .iter()
             .any(|t: &String| t == "PROPRIETARY-HDL"),
-        "EuvCodeBlock must accept unmaintained string tags via Into<EuvCodeLanguage>"
+        "EuvCodeBlock header must not display string language badge button"
     );
     assert!(
-        collect_texts(diff_custom_root)
+        !collect_texts(diff_custom_root)
             .iter()
             .any(|t: &String| t == "SHADER-IR"),
-        "EuvDiffViewer must pass through EuvCodeLanguage::Custom badge"
+        "EuvDiffViewer header must not display custom language badge button"
     );
     assert!(
-        collect_texts(diff_enum_root)
+        !collect_texts(diff_enum_root)
             .iter()
             .any(|t: &String| t == "TYPESCRIPT"),
-        "EuvDiffViewer must display canonical badge for EuvCodeLanguage::TypeScript"
+        "EuvDiffViewer header must not display language badge button"
     );
     assert!(
-        collect_texts(md_custom_root)
+        !collect_texts(md_custom_root)
             .iter()
             .any(|t: &String| t == "MY-CUSTOM-DSL"),
-        "EuvMarkdown fenced code blocks must pass through unmaintained language tags"
+        "EuvMarkdown fenced code block header must not display language badge button"
     );
 }
 

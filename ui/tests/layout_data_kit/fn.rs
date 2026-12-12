@@ -338,6 +338,21 @@ fn split_pane_and_grid_and_masonry_math_invariants_hold() {
         EuvResponsiveGrid::resolve_columns(Breakpoint::Compact, 0, 0, 0),
         1
     );
+    assert_eq!(EuvResponsiveGrid::resolve_balanced_columns(4, 3), 2);
+    assert_eq!(
+        EuvResponsiveGrid::partition_balanced_rows(4, 3),
+        vec![vec![0, 1], vec![2, 3]]
+    );
+    assert_eq!(EuvResponsiveGrid::resolve_balanced_columns(5, 4), 3);
+    assert_eq!(
+        EuvResponsiveGrid::partition_balanced_rows(5, 4),
+        vec![vec![0, 1, 2], vec![3, 4]]
+    );
+    assert_eq!(EuvResponsiveGrid::resolve_balanced_columns(3, 2), 2);
+    assert_eq!(
+        EuvResponsiveGrid::partition_balanced_rows(3, 2),
+        vec![vec![0, 1], vec![2]]
+    );
     let lanes: Vec<Vec<usize>> = EuvMasonry::distribute_indices(7, 3);
     assert_eq!(lanes.len(), 3);
     assert_eq!(lanes[0], vec![0, 3, 6]);

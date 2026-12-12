@@ -727,7 +727,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 }
             }
             { kpi_strip }
-            EuvCard {
+            EuvSection {
                 title: HOME_DIR_TITLE.to_string()
                 tokens: tokens
                 subtitle: HOME_DIR_SUBTITLE
@@ -736,7 +736,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     ..section_blocks
                 }
             }
-            EuvCard {
+            EuvSection {
                 title: HIGHLIGHTS_TITLE.to_string()
                 tokens: tokens
                 subtitle: HIGHLIGHTS_SUBTITLE

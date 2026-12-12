@@ -77,6 +77,8 @@ pub enum DrawCommand {
         buffer: ImageBuffer,
         /// Corner radii mask.
         radius: CornerRadius,
+        /// Effective opacity multiplier in `[0.0, 1.0]`.
+        opacity: f32,
     },
     /// Blits a reference-counted pooled RGBA8 pixel buffer into `rect` with zero per-frame copy.
     SharedImage {
@@ -90,6 +92,8 @@ pub enum DrawCommand {
         pixels: Arc<Vec<u8>>,
         /// Corner radii mask.
         radius: CornerRadius,
+        /// Effective opacity multiplier in `[0.0, 1.0]`.
+        opacity: f32,
     },
     /// Draws a straight anti-aliased line segment (used by custom canvases and dividers).
     Line {
@@ -234,6 +238,8 @@ pub(crate) enum CachedDrawCommand {
         buffer: ImageBuffer,
         /// Corner radii mask.
         radius: CornerRadius,
+        /// Effective opacity multiplier in `[0.0, 1.0]`.
+        opacity: f32,
     },
     /// Blits a reference-counted pooled RGBA8 pixel buffer into `rect` with zero per-frame copy.
     SharedImage {
@@ -247,6 +253,8 @@ pub(crate) enum CachedDrawCommand {
         pixels: Arc<Vec<u8>>,
         /// Corner radii mask.
         radius: CornerRadius,
+        /// Effective opacity multiplier in `[0.0, 1.0]`.
+        opacity: f32,
     },
     /// Draws a straight anti-aliased line segment.
     Line {

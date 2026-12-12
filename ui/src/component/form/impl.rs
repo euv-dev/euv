@@ -156,7 +156,8 @@ impl EuvInput {
         if borderless {
             style
                 .get_mut_paint()
-                .set_background(Some(COLOR_TRANSPARENT));
+                .set_background(Some(COLOR_TRANSPARENT))
+                .set_focus_ring(None);
         } else {
             style
                 .get_mut_paint()
@@ -165,12 +166,12 @@ impl EuvInput {
                     theme_geometry.get_border_width(),
                     input_surface.get_border(),
                 ))
-                .set_radius(CornerRadius::all(theme_geometry.get_radius_md().max(0.0)));
+                .set_radius(CornerRadius::all(theme_geometry.get_radius_md().max(0.0)))
+                .set_focus_ring(Some(Border::new(
+                    theme_geometry.get_ring_width(),
+                    theme_palette.get_ring(),
+                )));
         }
-        style.get_mut_paint().set_focus_ring(Some(Border::new(
-            theme_geometry.get_ring_width(),
-            theme_palette.get_ring(),
-        )));
         let style: Style = style.with_overrides(self.get_style());
         let on_input_change = move |ui_event: &Event| {
             if let EventKind::Change(val) = ui_event.get_kind() {
@@ -226,14 +227,14 @@ impl EuvInput {
                                     .set_border(Border::new(
                                         live_g.get_border_width(),
                                         surf.get_border(),
-                                    ));
+                                    ))
+                                    .set_focus_ring(Some(Border::new(
+                                        live_g.get_ring_width(),
+                                        live_p.get_ring(),
+                                    )));
+                            } else {
+                                computed_style.get_mut_paint().set_focus_ring(None);
                             }
-                            computed_style
-                                .get_mut_paint()
-                                .set_focus_ring(Some(Border::new(
-                                    live_g.get_ring_width(),
-                                    live_p.get_ring(),
-                                )));
                             changed = true;
                         }
                         if let Some(a11y) = item_count.get_mut_a11y().as_mut() {

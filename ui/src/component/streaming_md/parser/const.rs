@@ -2,6 +2,10 @@
 pub(crate) const SMD_THINK_OPEN: &str = "<think>";
 /// Closing tag for collapsible AI reasoning blocks.
 pub(crate) const SMD_THINK_CLOSE: &str = "</think>";
+/// Opening tag prefix for collapsible HTML `<details>` blocks.
+pub(crate) const SMD_DETAILS_OPEN: &str = "<details";
+/// Closing tag for collapsible HTML `<details>` blocks.
+pub(crate) const SMD_DETAILS_CLOSE: &str = "</details>";
 /// Display math delimiter token.
 pub(crate) const SMD_MATH_DISPLAY_DELIM: &str = "$$";
 /// GitHub Note alert marker.
@@ -20,6 +24,8 @@ pub(crate) const SMD_LANG_MERMAID: &str = "mermaid";
 pub(crate) const SMD_LANG_ECHART: &str = "echart";
 /// Alternate plural language tag identifying ECharts diagram fences.
 pub(crate) const SMD_LANG_ECHARTS: &str = "echarts";
+/// Lowercase language tag identifying live native HTML preview fences.
+pub(crate) const SMD_LANG_HTML: &str = "html";
 /// Lowercase language tag identifying LaTeX display math fences.
 pub(crate) const SMD_LANG_MATH: &str = "math";
 /// Alternate language tag identifying LaTeX display math fences.
@@ -76,6 +82,10 @@ pub(crate) const SMD_BYTE_DASH: u8 = b'-';
 pub(crate) const SMD_BYTE_UNDERSCORE: u8 = b'_';
 /// ASCII greater-than byte.
 pub(crate) const SMD_BYTE_GT: u8 = b'>';
+/// ASCII less-than byte.
+pub(crate) const SMD_BYTE_LT: u8 = b'<';
+/// ASCII equals byte.
+pub(crate) const SMD_BYTE_EQ: u8 = b'=';
 /// ASCII space byte.
 pub(crate) const SMD_BYTE_SPACE: u8 = b' ';
 /// ASCII newline byte.

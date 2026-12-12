@@ -830,7 +830,7 @@ pub(crate) fn mount_window_permissions_card(
         })
         .collect();
     view! {
-        EuvCard {
+        EuvSection {
             title: WINDOW_PERMS_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: WINDOW_PERMS_CARD_SUB

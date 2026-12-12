@@ -3041,11 +3041,13 @@ impl EuvWebViewSheet {
         };
         let path_summary_style = move || -> Style {
             let live_pal: ThemePalette = use_live_tokens(base_tokens).get_palette();
+            let readable_accent: Color =
+                live_pal.readable_foreground_with(live_pal.get_primary(), live_pal.get_card());
             style! {
                 Width::Size(Length::Percent(100.0))
                 Text::Size(Length::Number(12.5))
                 Text::Family(FontFamily::Monospace)
-                Text::Color(live_pal.get_primary())
+                Text::Color(readable_accent)
             }
         };
         let caption_text_style = move || -> Style {

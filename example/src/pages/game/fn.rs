@@ -52,16 +52,11 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         Width::Size(Length::Percent(100.0))
         Space::Gap(Length::Number(SPACE_SM))
     };
-    let arena_card: NodeId = view! {
-        EuvCard {
-            title: GAME_CARD_TITLE.to_string()
-            tokens: tokens
-            subtitle: GAME_CARD_SUB
-            column {
-                style: card_col_style
-                { viewport_frame }
-                { audio_bar }
-            }
+    let arena_col: NodeId = view! {
+        column {
+            style: card_col_style
+            { viewport_frame }
+            { audio_bar }
         }
     };
     view! {
@@ -69,7 +64,7 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             title: GAME_TITLE.to_string()
             subtitle: GAME_SUBTITLE.to_string()
             tokens: tokens
-            { arena_card }
+            { arena_col }
             { fs_2d_portal }
         }
     }
@@ -143,15 +138,19 @@ pub(crate) fn mount_game_fullscreen_portal(
     let init_dark: ThemeTokens =
         ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
     let init_dark_p: ThemePalette = init_dark.get_palette();
+    let audio_btn: NodeId = mount_game_audio_toggle_button(state, tokens, false);
     let exit_btn: NodeId = EuvFullscreenButton::exit(tokens)
         .fullscreen_sig(open)
         .mount();
-    let exit_wrap_style = move || -> Style {
+    let corner_cluster_style = move || -> Style {
         let (top_inset, right_inset): (f32, f32) =
             resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
         style! {
             Layout::Position(Position::Absolute)
             Space::Inset(Inset::new(Some(top_inset), Some(right_inset), None, None))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
             Layout::ZIndex(ZIndex::Layer(2))
         }
     };
@@ -177,8 +176,9 @@ pub(crate) fn mount_game_fullscreen_portal(
         portal {
             style: portal_style
             { fs_viewport }
-            view {
-                bind_style: exit_wrap_style
+            row {
+                bind_style: corner_cluster_style
+                { audio_btn }
                 { exit_btn }
             }
         }
@@ -282,47 +282,25 @@ pub(crate) fn mount_game_fullscreen_portal(
     portal
 }
 
-/// Mounts a compact game audio controls row with a reactive Sound On/Muted toggle, user-gesture Web Audio unlock, and automatic silence on route leave or app backgrounding.
+/// Mounts the shared theme-consistent `Sound On / Muted` toggle button used in both inline toolbars and fullscreen corner chrome across `/game`, `/game3d`, and `/water`.
 ///
 /// # Arguments
 ///
 /// - `&ShowcaseState` - Reactive showcase state owning the shared `GameAudioSession`.
-/// - `NodeId` - Interactive route frame whose first key gesture unlocks Web Audio.
-/// - `&'static str` - Route path owning this game page (`/game`, `/game3d`, or `/water`).
-/// - `&'static str` - Compact controls hint displayed alongside the mute toggle.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted controls row with attached audio lifecycle cleanup scope.
-pub(crate) fn mount_game_audio_controls_row(
+/// - `NodeId` - Mounted sound toggle button node.
+pub(crate) fn mount_game_audio_toggle_button(
     state: &ShowcaseState,
-    interaction_root: NodeId,
-    active_route: &'static str,
-    controls_hint: &'static str,
     tokens: ThemeTokens,
+    fill_width: bool,
 ) -> NodeId {
-    let mut ctx: Context = current_context();
-    let audio_session: GameAudioSession = state.get_game_audio().clone();
+    let audio_toggle: GameAudioSession = state.get_game_audio().clone();
     let muted_sig: Signal<bool> = state.get_game_audio_muted();
     let mute_hovered: Signal<bool> = Signal::new(false);
     let mute_pressed: Signal<bool> = Signal::new(false);
-    let route_sig: Signal<String> = state.get_route();
-    let app_state_sig: Signal<AppState> = ctx.get_app_state();
-    let unlock_key: GameAudioSession = audio_session.clone();
-    let mute_key_sig: Signal<bool> = muted_sig;
-    ctx.on_key(interaction_root, move |ui_event: &Event| {
-        unlock_key.unlock_from_user_gesture();
-        if matches!(
-            ui_event.get_kind(),
-            EventKind::KeyDown(KeyCode::Character('m') | KeyCode::Character('M'), _)
-        ) {
-            let next_muted: bool = !mute_key_sig.get_untracked();
-            let _: bool = mute_key_sig.set_if_changed(next_muted);
-            unlock_key.set_muted(next_muted);
-        }
-    });
-    let audio_toggle: GameAudioSession = audio_session.clone();
     let mute_label = move || -> String {
         if muted_sig.get() {
             GAME_AUDIO_LABEL_MUTED.to_string()
@@ -340,16 +318,22 @@ pub(crate) fn mount_game_audio_controls_row(
             mute_hovered.get(),
             mute_pressed.get(),
         );
+        let width_len: Length = if fill_width {
+            Length::Percent(100.0)
+        } else {
+            Length::FitContent
+        };
         style! {
             Flex::Direction(FlexDirection::Row)
+            Width::Size(width_len)
+            Height::Size(Length::Number(geo.get_control_sm()))
+            Flex::Shrink(FlexFactor::None)
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(JustifyContent::Center)
-            Flex::Shrink(FlexFactor::None)
-            Height::Size(Length::Number(geo.get_control_sm()))
             Space::Padding(Edges::symmetric(0.0, SPACE_SM))
-            Paint::Radius(Length::Number(geo.get_radius_sm()))
             Paint::Background(surf.get_bg())
             Paint::Border(Border::new(geo.get_border_width(), surf.get_border()))
+            Paint::Radius(Length::Number(geo.get_radius_md()))
             Interact::Cursor(CursorIcon::Pointer)
         }
     };
@@ -363,7 +347,7 @@ pub(crate) fn mount_game_audio_controls_row(
             mute_pressed.get(),
         );
         style! {
-            Text::Size(Length::Number(11.5))
+            Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(surf.get_fg())
         }
@@ -387,47 +371,63 @@ pub(crate) fn mount_game_audio_controls_row(
     let on_mute_up = move |_: &Event| {
         let _: bool = mute_pressed.set_if_changed(false);
     };
-    let hint_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
-        style! {
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Text::Size(Length::Number(12.0))
-            Text::Family(FontFamily::Monospace)
-            Text::Color(live.get_palette().get_muted_foreground())
-        }
-    };
-    let row_style: Style = style! {
-        Flex::Direction(FlexDirection::Row)
-        Width::Size(Length::Percent(100.0))
-        Flex::AlignItems(AlignItems::Center)
-        Space::Gap(Length::Number(SPACE_SM))
-    };
-    let row_node: NodeId = view! {
+    view! {
         row {
-            style: row_style
+            bind_style: mute_btn_style
+            focusable: true
+            role: A11yRole::Button
+            a11y_label: GAME_AUDIO_LABEL_ON.to_string()
+            on_pointer_enter: on_mute_enter
+            on_pointer_leave: on_mute_leave
+            on_pointer_down: on_mute_down
+            on_pointer_up: on_mute_up
+            on_click: on_mute_click
             text {
-                bind_style: hint_style
-                { controls_hint }
-            }
-            view {
-                bind_style: mute_btn_style
-                focusable: true
-                role: A11yRole::Button
-                a11y_label: GAME_AUDIO_LABEL_ON.to_string()
-                on_pointer_enter: on_mute_enter
-                on_pointer_leave: on_mute_leave
-                on_pointer_down: on_mute_down
-                on_pointer_up: on_mute_up
-                on_click: on_mute_click
-                text {
-                    bind_style: mute_text_style
-                    { mute_label }
-                }
+                bind_style: mute_text_style
+                { mute_label }
             }
         }
-    };
+    }
+}
+
+/// Mounts a unified game controls toolbar (left-aligned quick actions + right-aligned Sound On/Muted toggle) above a compact controls hint, with user-gesture Web Audio unlock and automatic silence on route leave or app backgrounding.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state owning the shared `GameAudioSession`.
+/// - `NodeId` - Interactive route frame whose first key gesture unlocks Web Audio.
+/// - `&'static str` - Route path owning this game page (`/game`, `/game3d`, or `/water`).
+/// - `&'static str` - Compact controls hint displayed beneath the action toolbar.
+/// - `ThemeTokens` - Active design tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted controls stack with attached audio lifecycle cleanup scope.
+pub(crate) fn mount_game_audio_controls_row(
+    state: &ShowcaseState,
+    interaction_root: NodeId,
+    active_route: &'static str,
+    controls_hint: &'static str,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let mut ctx: Context = current_context();
+    let audio_session: GameAudioSession = state.get_game_audio().clone();
+    let muted_sig: Signal<bool> = state.get_game_audio_muted();
+    let route_sig: Signal<String> = state.get_route();
+    let app_state_sig: Signal<AppState> = ctx.get_app_state();
+    let unlock_key: GameAudioSession = audio_session.clone();
+    let mute_key_sig: Signal<bool> = muted_sig;
+    ctx.on_key(interaction_root, move |ui_event: &Event| {
+        unlock_key.unlock_from_user_gesture();
+        if matches!(
+            ui_event.get_kind(),
+            EventKind::KeyDown(KeyCode::Character('m') | KeyCode::Character('M'), _)
+        ) {
+            let next_muted: bool = !mute_key_sig.get_untracked();
+            let _: bool = mute_key_sig.set_if_changed(next_muted);
+            unlock_key.set_muted(next_muted);
+        }
+    });
     let actions: &[GameQuickAction] = match active_route {
         ROUTE_GAME => &[
             GameQuickAction::Fire,
@@ -447,7 +447,27 @@ pub(crate) fn mount_game_audio_controls_row(
         ],
         _ => &[],
     };
-    let quick_action_bar: NodeId = mount_game_quick_actions(state, active_route, actions, tokens);
+    let mut toolbar_buttons: Vec<NodeId> =
+        mount_game_quick_action_buttons(state, active_route, actions, tokens);
+    let mute_btn: NodeId = mount_game_audio_toggle_button(state, tokens, true);
+    toolbar_buttons.push(mute_btn);
+    let expanded_cols: u16 = toolbar_buttons.len().clamp(2, 5) as u16;
+    let toolbar_node: NodeId = EuvResponsiveGrid::new(tokens)
+        .cols_compact(2)
+        .cols_medium(4)
+        .cols_expanded(expanded_cols)
+        .gap(SPACE_XS)
+        .children(toolbar_buttons)
+        .mount();
+    let hint_style = move || -> Style {
+        let live: ThemeTokens = use_live_tokens(tokens);
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
+            Text::Family(FontFamily::Monospace)
+            Text::Color(live.get_palette().get_muted_foreground())
+        }
+    };
     let fullscreen_sig: Signal<bool> = match active_route {
         ROUTE_GAME => state.get_game_fullscreen_open(),
         ROUTE_GAME_3D => state.get_engine3d_fullscreen_open(),
@@ -470,8 +490,11 @@ pub(crate) fn mount_game_audio_controls_row(
     let controls_node: NodeId = view! {
         column {
             bind_style: controls_col_style
-            { row_node }
-            { quick_action_bar }
+            { toolbar_node }
+            text {
+                bind_style: hint_style
+                { controls_hint }
+            }
         }
     };
     let audio_cleanup: GameAudioSession = audio_session.clone();
@@ -713,7 +736,7 @@ fn apply_game_quick_action(
     }
 }
 
-/// Mounts a wrapping row of theme-consistent OutlineSurface quick-action buttons.
+/// Builds theme-consistent OutlineSurface quick-action buttons for balanced toolbar distribution.
 ///
 /// # Arguments
 ///
@@ -724,21 +747,14 @@ fn apply_game_quick_action(
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted quick-action row.
-fn mount_game_quick_actions(
+/// - `Vec<NodeId>` - Mounted quick-action button nodes.
+fn mount_game_quick_action_buttons(
     state: &ShowcaseState,
     route: &'static str,
     actions: &[GameQuickAction],
     tokens: ThemeTokens,
-) -> NodeId {
-    let row_style: Style = style! {
-        Flex::Direction(FlexDirection::Row)
-        Flex::Wrap(FlexWrap::Wrap)
-        Width::Size(Length::Percent(100.0))
-        Space::Gap(Length::Number(SPACE_XS))
-        Flex::AlignItems(AlignItems::Center)
-    };
-    let buttons: Vec<NodeId> = actions
+) -> Vec<NodeId> {
+    actions
         .iter()
         .copied()
         .map(|action: GameQuickAction| {
@@ -759,7 +775,7 @@ fn mount_game_quick_actions(
                 );
                 style! {
                     Flex::Direction(FlexDirection::Row)
-                    Width::Size(Length::FitContent)
+                    Width::Size(Length::Percent(100.0))
                     Height::Size(Length::Number(geometry.get_control_sm()))
                     Flex::Shrink(FlexFactor::None)
                     Flex::AlignItems(AlignItems::Center)
@@ -851,13 +867,7 @@ fn mount_game_quick_actions(
             });
             mounted
         })
-        .collect();
-    view! {
-        row {
-            style: row_style
-            ..buttons
-        }
-    }
+        .collect()
 }
 
 /// Updates viewport-local pointer aim while preserving the last valid in-arena position.

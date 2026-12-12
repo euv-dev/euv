@@ -40,6 +40,24 @@ impl EuvDiffViewer {
         self
     }
 
+    /// Sets the interactive text selection mode for diff code lines (`TextSelectMode::None` by default).
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        let _: &mut Self = self.set_text_select(Some(mode));
+        self
+    }
+
+    /// Controls whether diff code lines are selectable (header and line-number gutters remain non-selectable).
+    #[must_use]
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
+    }
+
     /// Sets an explicit syntax highlighting language (`EuvCodeLanguage`, built-in variant, or custom string passthrough).
     ///
     /// # Arguments
@@ -144,7 +162,6 @@ impl EuvDiffViewer {
                 Text::LineHeight(LineHeight::Number(DIFF_CODE_LINE_HEIGHT))
                 Text::Color(eva.get_foreground())
                 Text::Overflow(TextOverflow::Clip)
-                Text::SelectMode(TextSelectMode::SelectAndCopy)
             };
             return vec![view! {
                 text {
@@ -171,7 +188,6 @@ impl EuvDiffViewer {
                         Text::Weight(tok_weight)
                         Text::Color(tok_fg)
                         Text::Overflow(TextOverflow::Clip)
-                        Text::SelectMode(TextSelectMode::SelectAndCopy)
                     };
                     if CodeThemePalette::token_is_italic(tok_kind) {
                         let _: &mut TextStyle = sp_st.get_mut_text().set_italic(true);
@@ -721,6 +737,7 @@ impl EuvDiffViewer {
         eva: CodeThemePalette,
         gutter_width: f32,
         half_width: bool,
+        select_mode: TextSelectMode,
     ) -> NodeId {
         let mut ctx: Context = current_context();
         let pane_st: Style = if half_width {
@@ -776,6 +793,7 @@ impl EuvDiffViewer {
             Flex::AlignItems(AlignItems::Stretch)
             Flex::Shrink(FlexFactor::None)
             Space::Gap(Length::Number(0.0))
+            Text::SelectMode(select_mode)
         };
         let mut gutter_col: NodeId = NodeId::default();
         let mut code_col: NodeId = NodeId::default();
@@ -826,6 +844,7 @@ impl EuvDiffViewer {
         expanded_hunks_sig: Signal<Vec<usize>>,
         code_lang: CodeLang,
         tokens: ThemeTokens,
+        select_mode: TextSelectMode,
     ) -> NodeId {
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let mut gutter_rows: Vec<NodeId> = Vec::new();
@@ -876,6 +895,7 @@ impl EuvDiffViewer {
             eva,
             DIFF_UNIFIED_GUTTER_COL_WIDTH,
             false,
+            select_mode,
         )
     }
 
@@ -898,6 +918,7 @@ impl EuvDiffViewer {
         expanded_hunks_sig: Signal<Vec<usize>>,
         code_lang: CodeLang,
         tokens: ThemeTokens,
+        select_mode: TextSelectMode,
     ) -> NodeId {
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let mut left_gutters: Vec<NodeId> = Vec::new();
@@ -1013,6 +1034,7 @@ impl EuvDiffViewer {
             eva,
             DIFF_SIDE_GUTTER_COL_WIDTH,
             true,
+            select_mode,
         );
         let right_pane: NodeId = Self::mount_split_diff_pane(
             right_gutters,
@@ -1020,6 +1042,7 @@ impl EuvDiffViewer {
             eva,
             DIFF_SIDE_GUTTER_COL_WIDTH,
             true,
+            select_mode,
         );
         let split_row_st: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -1074,6 +1097,8 @@ impl EuvDiffViewer {
         let context_lines: usize = self.get_context_lines();
         let collapse_unchanged: bool = self.get_collapse_unchanged();
         let init_mode: DiffViewMode = self.get_mode();
+        let diff_select_mode: TextSelectMode =
+            self.get_text_select().unwrap_or(TextSelectMode::None);
         let Self {
             old_text,
             new_text,
@@ -1093,13 +1118,12 @@ impl EuvDiffViewer {
         } else {
             new_title.clone()
         };
-        let header_title: String = format!("{left_title} -> {right_title}");
         let sample_src: &str = if new_text.is_empty() {
             old_text.as_str()
         } else {
             new_text.as_str()
         };
-        let (lang_badge_lbl, code_lang): (String, CodeLang) = resolve_diff_code_lang(
+        let (_lang_badge_lbl, code_lang): (String, CodeLang) = resolve_diff_code_lang(
             language,
             left_title.as_str(),
             right_title.as_str(),
@@ -1134,6 +1158,7 @@ impl EuvDiffViewer {
             Paint::Border(Border::new(border_width, init_pal.get_border()))
             Paint::Radius(Length::Number(outer_rad))
             Layout::Overflow(Overflow::Hidden)
+            Text::SelectMode(TextSelectMode::None)
         }
         .with_overrides(style_override);
         let mut header_st: Style = style! {
@@ -1141,7 +1166,7 @@ impl EuvDiffViewer {
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(JustifyContent::SpaceBetween)
-            Flex::Wrap(FlexWrap::Wrap)
+            Flex::Wrap(FlexWrap::NoWrap)
             Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
             Paint::Background(init_header_surface.get_bg())
@@ -1151,17 +1176,9 @@ impl EuvDiffViewer {
         let _: &mut PaintStyle = header_st
             .get_mut_paint()
             .set_radius(CornerRadius::new(inner_rad, inner_rad, 0.0, 0.0));
-        let title_group_st: Style = style! {
-            Flex::Direction(FlexDirection::Row)
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(SPACE_SM))
-            Layout::Overflow(Overflow::Hidden)
-        };
         let dots_st: Style = style! {
             Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::NoWrap)
             Flex::Shrink(FlexFactor::None)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
@@ -1170,41 +1187,31 @@ impl EuvDiffViewer {
             Width::Size(Length::Number(9.0))
             Height::Size(Length::Number(9.0))
             Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(Color::hex(CODE_DOT_RED))
+            Paint::Background(init_pal.get_destructive())
         };
         let dot_yellow_style: Style = style! {
             Width::Size(Length::Number(9.0))
             Height::Size(Length::Number(9.0))
             Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(Color::hex(CODE_DOT_YELLOW))
+            Paint::Background(init_pal.get_warning())
         };
         let dot_green_style: Style = style! {
             Width::Size(Length::Number(9.0))
             Height::Size(Length::Number(9.0))
             Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(Color::hex(CODE_DOT_GREEN))
-        };
-        let title_txt_st: Style = style! {
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Flex::AlignSelf(AlignSelf::Center)
-            Text::Size(Length::Number(12.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(init_header_surface.get_fg())
-            Layout::Overflow(Overflow::Hidden)
-            Text::Overflow(TextOverflow::Ellipsis)
+            Paint::Background(init_pal.get_success())
         };
         let controls_st: Style = style! {
             Flex::Direction(FlexDirection::Row)
-            Flex::Shrink(FlexFactor::None)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
             Flex::AlignItems(AlignItems::Center)
-            Flex::Wrap(FlexWrap::Wrap)
+            Flex::Wrap(FlexWrap::NoWrap)
             Space::Gap(Length::Number(SPACE_XS))
+            Layout::Overflow(Overflow::Hidden)
         };
         let pill_st: Style = toolbar_action_badge_style(init_tok);
         let init_pill_bg: Color = init_action_surface.get_bg();
-        let init_lang_fg: Color = init_action_surface.get_fg();
         let init_add_fg: Color =
             if contrast_ratio(init_eva.get_diff_add(), init_pill_bg) >= CONTRAST_MIN_TEXT {
                 init_eva.get_diff_add()
@@ -1217,12 +1224,6 @@ impl EuvDiffViewer {
             } else {
                 init_pal.readable_foreground_with(init_eva.get_diff_del(), init_pill_bg)
             };
-        let lang_txt_st: Style = style! {
-            Text::Size(Length::Number(10.5))
-            Text::Weight(FontWeight::Bold)
-            Text::Color(init_lang_fg)
-            Text::Overflow(TextOverflow::Clip)
-        };
         let add_txt_st: Style = style! {
             Text::Family(FontFamily::Monospace)
             Text::Size(Length::Number(11.0))
@@ -1256,9 +1257,9 @@ impl EuvDiffViewer {
         let removed_label: String = format!("-{}", summary.get_removed());
         let mut root_node: NodeId = NodeId::default();
         let mut header_node: NodeId = NodeId::default();
-        let mut title_node: NodeId = NodeId::default();
-        let mut lang_pill_node: NodeId = NodeId::default();
-        let mut lang_txt_node: NodeId = NodeId::default();
+        let mut dot_red_node: NodeId = NodeId::default();
+        let mut dot_yellow_node: NodeId = NodeId::default();
+        let mut dot_green_node: NodeId = NodeId::default();
         let mut add_pill_node: NodeId = NodeId::default();
         let mut add_txt_node: NodeId = NodeId::default();
         let mut del_pill_node: NodeId = NodeId::default();
@@ -1276,36 +1277,22 @@ impl EuvDiffViewer {
                     node_ref: header_node
                     style: header_st
                     row {
-                        style: title_group_st
-                        row {
-                            style: dots_st
-                            view {
-                                style: dot_red_style
-                            }
-                            view {
-                                style: dot_yellow_style
-                            }
-                            view {
-                                style: dot_green_style
-                            }
+                        style: dots_st
+                        view {
+                            node_ref: dot_red_node
+                            style: dot_red_style
                         }
-                        text {
-                            node_ref: title_node
-                            style: title_txt_st
-                            { header_title }
+                        view {
+                            node_ref: dot_yellow_node
+                            style: dot_yellow_style
+                        }
+                        view {
+                            node_ref: dot_green_node
+                            style: dot_green_style
                         }
                     }
                     row {
                         style: controls_st
-                        row {
-                            node_ref: lang_pill_node
-                            style: pill_st
-                            text {
-                                node_ref: lang_txt_node
-                                style: lang_txt_st
-                                { lang_badge_lbl }
-                            }
-                        }
                         row {
                             node_ref: add_pill_node
                             style: pill_st
@@ -1404,7 +1391,6 @@ impl EuvDiffViewer {
                 let live_action_surface: SurfaceColors =
                     resolve_toolbar_action_surface(live_pal, false, false);
                 let live_pill_bg: Color = live_action_surface.get_bg();
-                let safe_lang_fg: Color = live_action_surface.get_fg();
                 let safe_add_fg: Color =
                     if contrast_ratio(eva.get_diff_add(), live_pill_bg) >= CONTRAST_MIN_TEXT {
                         eva.get_diff_add()
@@ -1444,14 +1430,20 @@ impl EuvDiffViewer {
                                 ));
                             tree.mark_dirty(header_node, DIRTY_PAINT);
                         }
-                        if let Some(node) = tree.get_node_mut(title_node) {
-                            let _: &mut TextStyle = node
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(live_header_surface.get_fg());
-                            tree.mark_dirty(title_node, DIRTY_PAINT);
+                        for (dot_id, dot_c) in [
+                            (dot_red_node, live_pal.get_destructive()),
+                            (dot_yellow_node, live_pal.get_warning()),
+                            (dot_green_node, live_pal.get_success()),
+                        ] {
+                            if let Some(node) = tree.get_node_mut(dot_id) {
+                                let _: &mut PaintStyle = node
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(dot_c));
+                                tree.mark_dirty(dot_id, DIRTY_PAINT);
+                            }
                         }
-                        for pill_id in [lang_pill_node, add_pill_node, del_pill_node] {
+                        for pill_id in [add_pill_node, del_pill_node] {
                             if let Some(node) = tree.get_node_mut(pill_id) {
                                 let _: &mut PaintStyle = node
                                     .get_mut_style()
@@ -1464,11 +1456,6 @@ impl EuvDiffViewer {
                                     .set_radius(CornerRadius::all(geometry.get_radius_sm()));
                                 tree.mark_dirty(pill_id, DIRTY_PAINT);
                             }
-                        }
-                        if let Some(node) = tree.get_node_mut(lang_txt_node) {
-                            let _: &mut TextStyle =
-                                node.get_mut_style().get_mut_text().set_color(safe_lang_fg);
-                            tree.mark_dirty(lang_txt_node, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(add_txt_node) {
                             let _: &mut TextStyle =
@@ -1587,6 +1574,7 @@ impl EuvDiffViewer {
                             expanded_hunks_sig,
                             code_lang,
                             tok,
+                            diff_select_mode,
                         ));
                     } else {
                         built.push(Self::mount_unified_body(
@@ -1595,6 +1583,7 @@ impl EuvDiffViewer {
                             expanded_hunks_sig,
                             code_lang,
                             tok,
+                            diff_select_mode,
                         ));
                     }
                     built
@@ -1609,9 +1598,9 @@ impl EuvDiffViewer {
                     &[
                         root_node,
                         header_node,
-                        title_node,
-                        lang_pill_node,
-                        lang_txt_node,
+                        dot_red_node,
+                        dot_yellow_node,
+                        dot_green_node,
                         add_pill_node,
                         add_txt_node,
                         del_pill_node,

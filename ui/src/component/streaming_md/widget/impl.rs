@@ -336,6 +336,11 @@ impl EuvStreamingMarkdown {
         let last_raw: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
         let mounted_committed: Rc<Cell<usize>> = Rc::new(Cell::new(0));
         let prev_theme_key: Rc<Cell<ThemeKey>> = Rc::new(Cell::new(init_tok.key()));
+        let prev_committed_visible: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let prev_tail_visible: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let prev_tail_sig: Rc<RefCell<(Vec<StreamingMdBlock>, bool)>> =
+            Rc::new(RefCell::new((Vec::new(), false)));
+        let live_plain_tail_text: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
         let handle_stream: SceneHandle = ctx.get_scene().clone();
         let ctx_stream: Context = ctx.clone();
         let callbacks_stream: StreamingRenderCallbacks = (
@@ -521,60 +526,140 @@ impl EuvStreamingMarkdown {
                         (),
                     );
                 }
-                let tail_nodes: Vec<NodeId> = with_context(ctx_stream.clone(), || {
-                    let mut out: Vec<NodeId> = tail_blocks
-                        .iter()
-                        .map(|blk: &StreamingMdBlock| {
-                            mount_streaming_block(
-                                blk,
-                                tok,
-                                citations_sig,
-                                selected_citation,
-                                &callbacks_stream,
-                                cb_collapsed,
-                            )
-                        })
-                        .collect();
-                    if streaming_now {
-                        out.push(mount_streaming_caret(tok));
-                    }
-                    out
-                });
                 let has_committed: bool = next_committed_total > 0;
-                let has_tail: bool = !tail_nodes.is_empty();
-                handle_stream.replace_children_safe(tail_host, tail_nodes);
-                handle_stream.with_write(
-                    |tree: &mut SceneTree| {
-                        let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        let dirty_all: u16 = dirty_layout_sub | DIRTY_PAINT;
-                        if let Some(node) = tree.get_node_mut(committed_host) {
-                            let _: &mut LayoutStyle = node
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(if has_committed {
-                                    Display::Flex
+                let committed_vis_changed: bool =
+                    prev_committed_visible.replace(has_committed) != has_committed;
+                let committed_mutated: bool =
+                    full_reset || !new_committed_blocks.is_empty() || committed_vis_changed;
+                let (tail_changed, streaming_flag_changed): (bool, bool) = {
+                    if let Ok(mut sig_guard) = prev_tail_sig.try_borrow_mut() {
+                        let stream_diff: bool = sig_guard.1 != streaming_now;
+                        let changed: bool =
+                            theme_changed || stream_diff || sig_guard.0 != tail_blocks;
+                        if changed {
+                            sig_guard.0 = tail_blocks.clone();
+                            sig_guard.1 = streaming_now;
+                        }
+                        (changed, stream_diff)
+                    } else {
+                        (true, true)
+                    }
+                };
+                let plain_tail_text: Option<String> = if tail_blocks.len() == 1
+                    && let StreamingMdBlockKind::Paragraph(inlines) = tail_blocks[0].get_kind()
+                    && inlines
+                        .iter()
+                        .all(|sp: &StreamingMdInline| matches!(sp, StreamingMdInline::Text(_)))
+                {
+                    let mut buf: String = String::new();
+                    for sp in inlines.iter() {
+                        if let StreamingMdInline::Text(s) = sp {
+                            buf.push_str(s.as_str());
+                        }
+                    }
+                    Some(buf)
+                } else {
+                    None
+                };
+                let mut tail_in_place_updated: bool = false;
+                let mut has_tail: bool = !tail_blocks.is_empty() || streaming_now;
+                if tail_changed {
+                    if !theme_changed
+                        && !streaming_flag_changed
+                        && let Some(existing_text_node) = live_plain_tail_text.get()
+                        && let Some(next_plain) = plain_tail_text.as_ref()
+                    {
+                        let updated: bool = handle_stream.with_write(
+                            |tree: &mut SceneTree| -> bool {
+                                if let Some(node) = tree.get_node_mut(existing_text_node) {
+                                    let _: &mut SceneNode =
+                                        node.set_kind(NodeKind::Text(next_plain.clone()));
+                                    tree.mark_dirty(
+                                        existing_text_node,
+                                        DIRTY_TEXT | DIRTY_LAYOUT | DIRTY_PAINT,
+                                    );
+                                    true
                                 } else {
-                                    Display::None
-                                });
-                            tree.mark_dirty(committed_host, dirty_all);
+                                    false
+                                }
+                            },
+                            false,
+                        );
+                        tail_in_place_updated = updated;
+                    }
+                    if !tail_in_place_updated {
+                        let tail_nodes: Vec<NodeId> = with_context(ctx_stream.clone(), || {
+                            let mut out: Vec<NodeId> = tail_blocks
+                                .iter()
+                                .map(|blk: &StreamingMdBlock| {
+                                    mount_streaming_block(
+                                        blk,
+                                        tok,
+                                        citations_sig,
+                                        selected_citation,
+                                        &callbacks_stream,
+                                        cb_collapsed,
+                                    )
+                                })
+                                .collect();
+                            if streaming_now {
+                                out.push(mount_streaming_caret(tok));
+                            }
+                            out
+                        });
+                        has_tail = !tail_nodes.is_empty();
+                        if plain_tail_text.is_some() {
+                            live_plain_tail_text.set(tail_nodes.first().copied());
+                        } else {
+                            live_plain_tail_text.set(None);
                         }
-                        if let Some(node) = tree.get_node_mut(tail_host) {
-                            let _: &mut LayoutStyle = node
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(if has_tail {
-                                    Display::Flex
-                                } else {
-                                    Display::None
-                                });
-                            tree.mark_dirty(tail_host, dirty_all);
-                        }
-                        if use_inner_scroll && sticky_bottom.get_untracked() {
-                            tree.request_scroll_into_view(tail_anchor);
-                        }
-                    },
-                    (),
-                );
+                        handle_stream.replace_children_safe(tail_host, tail_nodes);
+                    }
+                }
+                let tail_vis_changed: bool = prev_tail_visible.replace(has_tail) != has_tail;
+                let tail_needs_host_dirty: bool =
+                    (tail_changed && !tail_in_place_updated) || tail_vis_changed;
+                if committed_mutated
+                    || tail_needs_host_dirty
+                    || (use_inner_scroll && sticky_bottom.get_untracked())
+                {
+                    handle_stream.with_write(
+                        |tree: &mut SceneTree| {
+                            let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            let dirty_all: u16 = dirty_layout_sub | DIRTY_PAINT;
+                            if committed_mutated
+                                && let Some(node) = tree.get_node_mut(committed_host)
+                            {
+                                let _: &mut LayoutStyle = node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(if has_committed {
+                                        Display::Flex
+                                    } else {
+                                        Display::None
+                                    });
+                                tree.mark_dirty(committed_host, dirty_all);
+                            }
+                            if tail_needs_host_dirty
+                                && let Some(node) = tree.get_node_mut(tail_host)
+                            {
+                                let _: &mut LayoutStyle = node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(if has_tail {
+                                        Display::Flex
+                                    } else {
+                                        Display::None
+                                    });
+                                tree.mark_dirty(tail_host, dirty_all);
+                            }
+                            if use_inner_scroll && sticky_bottom.get_untracked() {
+                                tree.request_scroll_into_view(tail_anchor);
+                            }
+                        },
+                        (),
+                    );
+                }
             })
         });
         ctx.get_scene().with_write(

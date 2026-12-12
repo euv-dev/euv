@@ -313,22 +313,17 @@ fn mount_water_viewport_card(
         Layout::Overflow(Overflow::Hidden)
     };
     view! {
-        EuvCard {
-            title: WATER_VESSEL_TITLE.to_string()
-            tokens: tokens
-            subtitle: WATER_VESSEL_SUB
-            column {
-                style: column_style
-                { viewport_frame }
-                { audio_bar }
-                text {
-                    bind_style: permission_style
-                    { permission_text }
-                }
-                text {
-                    bind_style: telemetry_style
-                    { telemetry_text }
-                }
+        column {
+            style: column_style
+            { viewport_frame }
+            { audio_bar }
+            text {
+                bind_style: permission_style
+                { permission_text }
+            }
+            text {
+                bind_style: telemetry_style
+                { telemetry_text }
             }
         }
     }
@@ -375,6 +370,9 @@ fn mount_water_fullscreen_portal(
         request_web_motion_permission,
     );
     let hud_telemetry = move || -> String {
+        if !open.get() {
+            return String::new();
+        }
         let source_val: GyroLiquidStats = stats_sig.get();
         format!(
             "{} · {:+.1}°",
@@ -442,15 +440,19 @@ fn mount_water_fullscreen_portal(
             Interact::PointerEvents(PointerEvents::None)
         }
     };
+    let audio_btn: NodeId = mount_game_audio_toggle_button(state, tokens, false);
     let exit_btn: NodeId = EuvFullscreenButton::exit(tokens)
         .fullscreen_sig(open)
         .mount();
-    let exit_wrap_style = move || -> Style {
+    let corner_cluster_style = move || -> Style {
         let (top_inset, right_inset): (f32, f32) =
             resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
         style! {
             Layout::Position(Position::Absolute)
             Space::Inset(Inset::new(Some(top_inset), Some(right_inset), None, None))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_XS))
             Layout::ZIndex(ZIndex::Layer(2))
         }
     };
@@ -490,8 +492,9 @@ fn mount_water_fullscreen_portal(
                 bind_style: hud_permission_style
                 { hud_permission }
             }
-            view {
-                bind_style: exit_wrap_style
+            row {
+                bind_style: corner_cluster_style
+                { audio_btn }
                 { exit_btn }
             }
         }

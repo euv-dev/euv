@@ -109,10 +109,10 @@ pub fn mount_media_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             title: MEDIA_PAGE_TITLE.to_string()
             subtitle: MEDIA_PAGE_SUBTITLE.to_string()
             tokens: tokens
-            EuvCard {
+            EuvSection {
                 title: MEDIA_STATUS_CARD_TITLE.to_string()
+                subtitle: MEDIA_STATUS_CARD_SUB.to_string()
                 tokens: tokens
-                subtitle: MEDIA_STATUS_CARD_SUB
                 text {
                     bind_style: status_style
                     { media_status_text }

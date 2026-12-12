@@ -534,13 +534,13 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
     assert_eq!(q3d.get_preset(), QualityPreset::Cinematic);
     assert_eq!(q3d.get_resolution_preset(), ResolutionPreset::Uhd4k);
     assert!((q3d.get_resolution_scale() - 1.0).abs() < 0.001);
-    assert!(!q3d.get_dynamic_resolution());
-    assert!((q3d.get_target_fps() - 480.0).abs() < 0.1);
+    assert!(q3d.get_dynamic_resolution());
+    assert!((q3d.get_target_fps() - 60.0).abs() < 0.1);
     assert_eq!(q3d.get_ray_tracing(), RayTracingMode::FullPathTracedGi);
     assert_eq!(q3d.get_reflection_bounces(), 3);
     assert_eq!(q3d.get_upscaler(), UpscalerMode::Native);
     assert_eq!(q3d.get_anti_aliasing(), AntiAliasingMode::Tsr);
-    assert!((q3d.get_draw_distance() - 640.0).abs() < 0.1);
+    assert!((q3d.get_draw_distance() - 520.0).abs() < 0.1);
     assert!((q3d.get_lod_bias() - 0.5).abs() < 0.01);
     assert!(q3d.get_volumetric_fog());
     assert!(q3d.get_virtual_shadow_maps());
@@ -555,31 +555,31 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
             ROUTE_GAME,
             &[
                 FULLSCREEN_BTN_ENTER_LABEL,
-                "Sound: On",
                 "Fire",
                 "Dash",
                 "Pause",
                 "Reset",
+                "Sound: On",
             ],
         ),
         (
             ROUTE_GAME_3D,
             &[
                 FULLSCREEN_BTN_ENTER_LABEL,
-                "Sound: On",
                 "Boost",
                 "Camera",
                 "Vehicle",
+                "Sound: On",
             ],
         ),
         (
             ROUTE_WATER,
             &[
                 FULLSCREEN_BTN_ENTER_LABEL,
-                "Sound: On",
                 "Tilt L",
                 "Tilt R",
                 "Splash",
+                "Sound: On",
             ],
         ),
     ];
@@ -618,8 +618,8 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
         let fs_buttons: Vec<String> = visible_content_button_labels(&app);
         assert_eq!(
             fs_buttons,
-            vec!["Exit Fullscreen".to_string()],
-            "route {route_path} must show ONLY one exit fullscreen button in fullscreen mode, got {fs_buttons:?}"
+            vec!["Sound: On".to_string(), "Exit Fullscreen".to_string()],
+            "route {route_path} must show Sound toggle and Exit Fullscreen button in fullscreen mode, got {fs_buttons:?}"
         );
         let fs_exit_pt: Point = find_a11y_center(&app, "Exit Fullscreen");
         let _: FrameStats = click_at(&mut app, fs_exit_pt);
@@ -657,8 +657,8 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
     }
     let water_stats: GyroLiquidStats = state.get_water_stats().get_untracked();
     assert!(
-        water_stats.get_particle_count() >= 900,
-        "expected maxed water particle density (>=900), got {}",
+        water_stats.get_particle_count() >= 450,
+        "expected balanced high-FPS water particle density (>=450), got {}",
         water_stats.get_particle_count()
     );
     assert!(water_stats.get_buoyant_body_count() > 0);

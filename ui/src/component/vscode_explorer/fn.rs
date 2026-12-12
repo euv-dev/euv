@@ -1476,6 +1476,7 @@ where
                     height: icon.get_height(),
                     pixels: icon.get_pixels().clone(),
                     radius: CornerRadius::all(0.0),
+                    opacity: 1.0,
                 });
             } else {
                 draw_vscode_fallback_icon(is_dir, is_expanded, bounds, dl, fallback_icon_fg);

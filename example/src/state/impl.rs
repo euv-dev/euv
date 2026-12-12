@@ -261,18 +261,22 @@ impl Engine3dSignals {
     /// - `RenderQualityConfig` - Maximum-quality 3D rendering configuration.
     #[must_use]
     pub(crate) fn max_quality_config() -> RenderQualityConfig {
+        #[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
+        let draw_distance: f32 = 380.0;
+        #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
+        let draw_distance: f32 = 520.0;
         let mut config_spec: RenderQualityConfig =
             RenderQualityConfig::from_preset(QualityPreset::Cinematic);
         config_spec
             .set_resolution_preset(ResolutionPreset::Uhd4k)
             .set_resolution_scale(1.0)
-            .set_dynamic_resolution(false)
-            .set_target_fps(480.0)
+            .set_dynamic_resolution(true)
+            .set_target_fps(60.0)
             .set_ray_tracing(RayTracingMode::FullPathTracedGi)
             .set_reflection_bounces(3)
             .set_upscaler(UpscalerMode::Native)
             .set_anti_aliasing(AntiAliasingMode::Tsr)
-            .set_draw_distance(640.0)
+            .set_draw_distance(draw_distance)
             .set_lod_bias(0.5)
             .set_frustum_culling(true)
             .set_chunk_streaming(true)
@@ -648,11 +652,15 @@ impl LazyWaterScene {
     /// - `GyroLiquidConfig` - Maximum-quality liquid simulation configuration.
     #[must_use]
     pub(crate) fn max_quality_config() -> GyroLiquidConfig {
+        #[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
+        let (substeps, solver_iters, particle_count): (u32, u32, usize) = (2, 3, 360);
+        #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
+        let (substeps, solver_iters, particle_count): (u32, u32, usize) = (2, 4, 480);
         let mut config_spec: GyroLiquidConfig = GyroLiquidConfig::default();
         config_spec
-            .set_substeps(4)
-            .set_solver_iterations(6)
-            .set_base_particle_count(FLUID_MAX_PARTICLES)
+            .set_substeps(substeps)
+            .set_solver_iterations(solver_iters)
+            .set_base_particle_count(particle_count)
             .set_buoyant_bodies_enabled(true);
         config_spec
     }
@@ -7289,14 +7297,16 @@ impl GameScene for DemoOpenWorld3DScene {
             dpr,
         );
         let (mut vw, mut vh): (u32, u32) = (phys_w.clamp(160, 16_384), phys_h.clamp(160, 16_384));
-        if !direct_gpu_active {
-            let pixel_area: u64 = u64::from(vw).saturating_mul(u64::from(vh));
-            if pixel_area > SOFTWARE_3D_MAX_PIXELS {
-                let down_ratio: f64 =
-                    ((SOFTWARE_3D_MAX_PIXELS as f64) / (pixel_area as f64)).sqrt();
-                vw = (((vw as f64) * down_ratio).floor() as u32).clamp(160, 16_384);
-                vh = (((vh as f64) * down_ratio).floor() as u32).clamp(160, 16_384);
-            }
+        let max_pixels: u64 = if direct_gpu_active {
+            DIRECT_GPU_3D_MAX_PIXELS
+        } else {
+            SOFTWARE_3D_MAX_PIXELS
+        };
+        let pixel_area: u64 = u64::from(vw).saturating_mul(u64::from(vh));
+        if pixel_area > max_pixels {
+            let down_ratio: f64 = ((max_pixels as f64) / (pixel_area as f64)).sqrt();
+            vw = (((vw as f64) * down_ratio).floor() as u32).clamp(160, 16_384);
+            vh = (((vh as f64) * down_ratio).floor() as u32).clamp(160, 16_384);
         }
         let next_fence: u64 = self.get_frame_fence().saturating_add(1);
         self.set_frame_fence(next_fence);

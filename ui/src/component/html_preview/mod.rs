@@ -6,4 +6,7 @@ mod r#struct;
 
 pub(crate) use {r#const::*, r#enum::*, r#fn::*, r#struct::*};
 
-use super::*;
+use {
+    super::*,
+    std::{borrow::Cow, collections::HashMap},
+};

@@ -488,10 +488,10 @@ pub(crate) fn mount_data_file_explorer_card(tokens: ThemeTokens) -> NodeId {
         Space::Gap(Length::Number(SPACE_XS))
     };
     view! {
-        EuvCard {
+        EuvSection {
             title: DATA_EXPLORER_TITLE.to_string()
+            subtitle: DATA_EXPLORER_SUB.to_string()
             tokens: tokens
-            subtitle: DATA_EXPLORER_SUB
             column {
                 style: wrap_style
                 { explorer_node }

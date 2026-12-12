@@ -628,20 +628,22 @@ impl GameScene for GyroLiquidGameScene {
             LiquidOpticalRenderer::resolve_render_dimensions_with_scale(
                 raw_phys_w, raw_phys_h, res_scale,
             );
-        if !ctx.is_direct_gpu_active() {
-            let total_px: u64 = (target_phys_w as u64).saturating_mul(target_phys_h as u64);
-            if total_px > FLUID_SOFTWARE_FALLBACK_MAX_PIXELS {
-                let cap_scale: f32 =
-                    ((FLUID_SOFTWARE_FALLBACK_MAX_PIXELS as f64) / (total_px as f64)).sqrt() as f32;
-                target_phys_w = ((target_phys_w as f32) * cap_scale)
-                    .round()
-                    .clamp(FLUID_RENDER_MIN_DIM as f32, FLUID_RENDER_MAX_DIM as f32)
-                    as u32;
-                target_phys_h = ((target_phys_h as f32) * cap_scale)
-                    .round()
-                    .clamp(FLUID_RENDER_MIN_DIM as f32, FLUID_RENDER_MAX_DIM as f32)
-                    as u32;
-            }
+        let max_pixels: u64 = if ctx.is_direct_gpu_active() {
+            FLUID_DIRECT_GPU_MAX_PIXELS
+        } else {
+            FLUID_SOFTWARE_FALLBACK_MAX_PIXELS
+        };
+        let total_px: u64 = (target_phys_w as u64).saturating_mul(target_phys_h as u64);
+        if total_px > max_pixels {
+            let cap_scale: f32 = ((max_pixels as f64) / (total_px as f64)).sqrt() as f32;
+            target_phys_w = ((target_phys_w as f32) * cap_scale)
+                .round()
+                .clamp(FLUID_RENDER_MIN_DIM as f32, FLUID_RENDER_MAX_DIM as f32)
+                as u32;
+            target_phys_h = ((target_phys_h as f32) * cap_scale)
+                .round()
+                .clamp(FLUID_RENDER_MIN_DIM as f32, FLUID_RENDER_MAX_DIM as f32)
+                as u32;
         }
         node_style.set_last_viewport_bounds(bounds);
         if node_style

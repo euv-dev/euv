@@ -41,7 +41,12 @@ fn to_standard_inline(span: &StreamingMdInline) -> EuvMarkdownInline {
         StreamingMdInline::Bold(val) => EuvMarkdownInline::Bold(val.clone()),
         StreamingMdInline::Italic(val) => EuvMarkdownInline::Italic(val.clone()),
         StreamingMdInline::BoldItalic(val) => EuvMarkdownInline::BoldItalic(val.clone()),
+        StreamingMdInline::Underline(val) => EuvMarkdownInline::Text(val.clone()),
         StreamingMdInline::Strike(val) => EuvMarkdownInline::Strike(val.clone()),
+        StreamingMdInline::Highlight(val) => EuvMarkdownInline::Text(val.clone()),
+        StreamingMdInline::Kbd(val) => EuvMarkdownInline::Code(val.clone()),
+        StreamingMdInline::Sup(val) => EuvMarkdownInline::Text(val.clone()),
+        StreamingMdInline::Sub(val) => EuvMarkdownInline::Text(val.clone()),
         StreamingMdInline::Code(val) => EuvMarkdownInline::Code(val.clone()),
         StreamingMdInline::InlineMath(val) => EuvMarkdownInline::Math(format_latex_math(val)),
         StreamingMdInline::Link { label, url } => EuvMarkdownInline::Link {
@@ -58,20 +63,35 @@ fn to_standard_inline(span: &StreamingMdInline) -> EuvMarkdownInline {
     }
 }
 
-/// Mounts a heading block (`H1`–`H6`) featuring a stretched 4px primary accent bar on `H1`/`H2`.
+/// Resolves the theme-adaptive highlight pill background and high-contrast foreground colors.
+fn resolve_highlight_colors(tokens: ThemeTokens) -> (Color, Color) {
+    match tokens.get_mode() {
+        ThemeMode::Dark => (Color::rgba(133, 77, 14, 220), Color::rgb(254, 249, 195)),
+        ThemeMode::Light => (Color::rgba(254, 240, 138, 235), Color::rgb(66, 32, 6)),
+    }
+}
+
+/// Mounts a heading block (`H1`–`H6`) featuring a stretched 4px primary accent bar on `H1`/`H2` and rich inline span rendering.
 ///
 /// # Arguments
 ///
 /// - `u8` - Heading depth (`1..=6`).
 /// - `&str` - Heading plain text.
+/// - `&[StreamingMdInline]` - Parsed inline spans inside the heading.
 /// - `ThemeTokens` - Active theme tokens.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted heading node handle.
-pub(crate) fn mount_streaming_heading(level: u8, text: &str, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_streaming_heading(
+    level: u8,
+    text: &str,
+    inlines: &[StreamingMdInline],
+    tokens: ThemeTokens,
+) -> NodeId {
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let palette: ThemePalette = live_tok.get_palette();
+    let geom: ThemeGeometry = live_tok.get_geometry();
     let bg_surface: SurfaceColors = palette.surface(SurfaceRole::Background);
     let font_size: f32 = match level {
         1 => 22.0,
@@ -96,31 +116,337 @@ pub(crate) fn mount_streaming_heading(level: u8, text: &str, tokens: ThemeTokens
         Paint::Background(palette.get_primary())
         Paint::Radius(Length::Number(RADIUS_PILL))
     };
-    let text_st: Style = style! {
+    let is_plain: bool = inlines.is_empty()
+        || inlines
+            .iter()
+            .all(|sp: &StreamingMdInline| matches!(sp, StreamingMdInline::Text(_)));
+    if is_plain {
+        let text_st: Style = style! {
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(font_size))
+            Text::Weight(FontWeight::Bold)
+            Text::Color(bg_surface.get_fg())
+            Text::Overflow(TextOverflow::Wrap)
+        };
+        return view! {
+            row {
+                style: row_st
+                role: A11yRole::Heading
+                a11y_label: heading_label.clone()
+                if show_bar {
+                    view {
+                        style: bar_st
+                    }
+                }
+                text {
+                    style: text_st
+                    { heading_label }
+                }
+            }
+        };
+    }
+    let mut ctx: Context = current_context();
+    let wrap_st: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
         Width::Min(Length::Number(0.0))
-        Text::Size(Length::Number(font_size))
-        Text::Weight(FontWeight::Bold)
-        Text::Color(bg_surface.get_fg())
-        Text::Overflow(TextOverflow::Wrap)
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::RowGap(Length::Number(2.0))
     };
-    view! {
+    let (hl_bg, hl_fg): (Color, Color) = resolve_highlight_colors(live_tok);
+    let mut span_nodes: Vec<NodeId> = Vec::with_capacity(inlines.len());
+    for span in inlines.iter() {
+        match span {
+            StreamingMdInline::Code(snippet) => {
+                span_nodes.push(EuvMarkdownInlineCode::new(snippet.clone(), tokens).mount());
+            }
+            StreamingMdInline::Highlight(val) => {
+                let pill_st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Space::Padding(Edges::symmetric(1.0, 5.0))
+                    Paint::Background(hl_bg)
+                    Paint::Radius(Length::Number(geom.get_radius_sm()))
+                };
+                let txt_st: Style = style! {
+                    Text::Size(Length::Number(font_size))
+                    Text::Weight(FontWeight::Bold)
+                    Text::Color(hl_fg)
+                };
+                let s: String = val.clone();
+                span_nodes.push(view! {
+                    view {
+                        style: pill_st
+                        text {
+                            style: txt_st
+                            { s }
+                        }
+                    }
+                });
+            }
+            StreamingMdInline::Italic(val) | StreamingMdInline::BoldItalic(val) => {
+                let mut st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Text::Size(Length::Number(font_size))
+                    Text::Weight(FontWeight::Bold)
+                    Text::Color(bg_surface.get_fg())
+                };
+                let _: &mut TextStyle = st.get_mut_text().set_italic(true);
+                let s: String = val.clone();
+                span_nodes.push(view! {
+                    text {
+                        style: st
+                        { s }
+                    }
+                });
+            }
+            StreamingMdInline::Text(val)
+            | StreamingMdInline::Bold(val)
+            | StreamingMdInline::Underline(val)
+            | StreamingMdInline::Strike(val)
+            | StreamingMdInline::Kbd(val)
+            | StreamingMdInline::Sup(val)
+            | StreamingMdInline::Sub(val)
+            | StreamingMdInline::InlineMath(val) => {
+                let st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Text::Size(Length::Number(font_size))
+                    Text::Weight(FontWeight::Bold)
+                    Text::Color(bg_surface.get_fg())
+                };
+                let s: String = val.clone();
+                span_nodes.push(view! {
+                    text {
+                        style: st
+                        { s }
+                    }
+                });
+            }
+            StreamingMdInline::Link { label, .. } => {
+                let st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Text::Size(Length::Number(font_size))
+                    Text::Weight(FontWeight::Bold)
+                    Text::Color(palette.get_primary())
+                };
+                let s: String = label.clone();
+                span_nodes.push(view! {
+                    text {
+                        style: st
+                        { s }
+                    }
+                });
+            }
+            StreamingMdInline::Citation(idx) => {
+                let st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Text::Size(Length::Number((font_size * 0.78).max(11.0)))
+                    Text::Weight(FontWeight::Bold)
+                    Text::Color(palette.get_primary())
+                };
+                let s: String = format!("[{idx}]");
+                span_nodes.push(view! {
+                    text {
+                        style: st
+                        { s }
+                    }
+                });
+            }
+            StreamingMdInline::FootnoteRef(id) => {
+                let st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Text::Size(Length::Number((font_size * 0.78).max(11.0)))
+                    Text::Weight(FontWeight::Bold)
+                    Text::Color(palette.get_primary())
+                };
+                let s: String = format!("[^{id}]");
+                span_nodes.push(view! {
+                    text {
+                        style: st
+                        { s }
+                    }
+                });
+            }
+            StreamingMdInline::Image { alt, .. } => {
+                let st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Text::Size(Length::Number(font_size))
+                    Text::Weight(FontWeight::Bold)
+                    Text::Color(bg_surface.get_fg())
+                };
+                let s: String = alt.clone();
+                span_nodes.push(view! {
+                    text {
+                        style: st
+                        { s }
+                    }
+                });
+            }
+            StreamingMdInline::HardBreak => {}
+        }
+    }
+    let mut wrap_node: NodeId = NodeId::default();
+    let root: NodeId = view! {
         row {
             style: row_st
             role: A11yRole::Heading
-            a11y_label: heading_label.clone()
+            a11y_label: heading_label
             if show_bar {
                 view {
                     style: bar_st
                 }
             }
-            text {
-                style: text_st
-                { heading_label }
+            row {
+                node_ref: wrap_node
+                style: wrap_st
             }
         }
+    };
+    if !span_nodes.is_empty() {
+        ctx.append_many(wrap_node, span_nodes.as_slice());
     }
+    root
+}
+
+/// Mounts a collapsible `<details><summary>...</summary>...</details>` disclosure card with interactive Show/Hide toggle.
+pub(crate) fn mount_details_card(
+    summary: &str,
+    body: &str,
+    is_open: bool,
+    tokens: ThemeTokens,
+    citations: Option<Signal<Vec<CitationSource>>>,
+    selected_citation: Signal<Option<usize>>,
+    callbacks: &StreamingRenderCallbacks,
+) -> NodeId {
+    let ctx: Context = current_context();
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let palette: ThemePalette = live_tok.get_palette();
+    let geom: ThemeGeometry = live_tok.get_geometry();
+    let card_surf: SurfaceColors = palette.surface(SurfaceRole::Card);
+    let expanded_sig: Signal<bool> = Signal::new(is_open);
+    let summary_text: String = if summary.is_empty() {
+        "Details".to_string()
+    } else {
+        summary.to_string()
+    };
+    let toggle_label: String = if is_open {
+        SMD_BTN_COLLAPSE.to_string()
+    } else {
+        SMD_BTN_EXPAND.to_string()
+    };
+    let card_st: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::all(SPACE_MD))
+        Paint::Background(card_surf.get_bg())
+        Paint::Border(Border::new(geom.get_border_width(), card_surf.get_border()))
+        Paint::Radius(Length::Number(geom.get_radius_md()))
+    };
+    let head_row_st: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
+    };
+    let title_st: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Text::Size(Length::Number(13.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(card_surf.get_fg())
+        Text::Overflow(TextOverflow::Wrap)
+    };
+    let body_wrap_st: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Layout::Display(if is_open { Display::Flex } else { Display::None })
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, SPACE_SM))
+    };
+    let toggle_btn_node: NodeId = EuvButton::new(toggle_label, tokens)
+        .ghost()
+        .small()
+        .on_click(move |_: &Event| {
+            let cur: bool = expanded_sig.get_untracked();
+            let _: bool = expanded_sig.set_if_changed(!cur);
+        })
+        .mount();
+    let body_inlines: Vec<StreamingMdInline> = parse_streaming_inlines(body);
+    let body_content_node: NodeId = mount_streaming_paragraph(
+        body_inlines.as_slice(),
+        tokens,
+        citations,
+        selected_citation,
+        callbacks,
+    );
+    let mut body_node: NodeId = NodeId::default();
+    let root: NodeId = view! {
+        column {
+            style: card_st
+            role: A11yRole::Region
+            a11y_label: SMD_A11Y_DETAILS.to_string()
+            row {
+                style: head_row_st
+                text {
+                    style: title_st
+                    { summary_text }
+                }
+                { toggle_btn_node }
+            }
+            column {
+                node_ref: body_node
+                style: body_wrap_st
+                { body_content_node }
+            }
+        }
+    };
+    let handle: SceneHandle = ctx.get_scene().clone();
+    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let show_body: bool = expanded_sig.get();
+            let next_btn_lbl: &'static str = if show_body {
+                SMD_BTN_COLLAPSE
+            } else {
+                SMD_BTN_EXPAND
+            };
+            handle.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(body_node) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_display(if show_body {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            });
+                        let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(body_node, dirty_layout_sub | DIRTY_PAINT);
+                    }
+                    if let Some(lbl_child) = tree.first_child(toggle_btn_node)
+                        && let Some(lbl_node) = tree.get_node_mut(lbl_child)
+                    {
+                        let _: &mut SceneNode =
+                            lbl_node.set_kind(NodeKind::Text(next_btn_lbl.to_string()));
+                        tree.mark_dirty(lbl_child, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root, scope);
+        },
+        (),
+    );
+    root
 }
 
 /// Mounts a collapsible `<think>...</think>` reasoning trace card with live status header and expand/collapse toggle.
@@ -326,7 +652,6 @@ pub(crate) fn mount_streaming_paragraph(
             Text::LineHeight(LineHeight::Number(1.45))
             Text::Color(bg_surface.get_fg())
             Text::Overflow(TextOverflow::Wrap)
-            Text::SelectMode(TextSelectMode::SelectAndCopy)
         };
         return view! {
             text {
@@ -338,7 +663,13 @@ pub(crate) fn mount_streaming_paragraph(
     let has_special: bool = inlines.iter().any(|item: &StreamingMdInline| {
         matches!(
             item,
-            StreamingMdInline::Citation(_) | StreamingMdInline::InlineMath(_)
+            StreamingMdInline::Citation(_)
+                | StreamingMdInline::InlineMath(_)
+                | StreamingMdInline::Underline(_)
+                | StreamingMdInline::Highlight(_)
+                | StreamingMdInline::Kbd(_)
+                | StreamingMdInline::Sup(_)
+                | StreamingMdInline::Sub(_)
         )
     });
     let (on_link_opt, on_citation_opt, _): &StreamingRenderCallbacks = callbacks;
@@ -409,7 +740,6 @@ pub(crate) fn mount_streaming_paragraph(
                         Text::Size(Length::Number(geom.get_font_body()))
                         Text::LineHeight(LineHeight::Number(1.45))
                         Text::Color(bg_surface.get_fg())
-                        Text::SelectMode(TextSelectMode::SelectAndCopy)
                     };
                     let mut styled: Style = st;
                     let _: &mut TextStyle = styled
@@ -432,7 +762,6 @@ pub(crate) fn mount_streaming_paragraph(
                         Text::LineHeight(LineHeight::Number(1.45))
                         Text::Weight(FontWeight::Bold)
                         Text::Color(bg_surface.get_fg())
-                        Text::SelectMode(TextSelectMode::SelectAndCopy)
                     };
                     let mut styled: Style = st;
                     let _: &mut TextStyle = styled
@@ -454,7 +783,6 @@ pub(crate) fn mount_streaming_paragraph(
                         Text::Size(Length::Number(geom.get_font_body()))
                         Text::LineHeight(LineHeight::Number(1.45))
                         Text::Color(bg_surface.get_fg())
-                        Text::SelectMode(TextSelectMode::SelectAndCopy)
                     };
                     let _: &mut TextStyle = styled
                         .get_mut_text()
@@ -477,11 +805,31 @@ pub(crate) fn mount_streaming_paragraph(
                         Text::LineHeight(LineHeight::Number(1.45))
                         Text::Weight(FontWeight::Bold)
                         Text::Color(bg_surface.get_fg())
-                        Text::SelectMode(TextSelectMode::SelectAndCopy)
                     };
                     let _: &mut TextStyle = styled
                         .get_mut_text()
                         .set_italic(true)
+                        .set_overflow(inline_word_overflow(piece.as_str()));
+                    child_nodes.push(view! {
+                        text {
+                            style: styled
+                            { piece }
+                        }
+                    });
+                }
+            }
+            StreamingMdInline::Underline(txt) => {
+                for piece in split_inline_wrap_pieces(txt.as_str()).into_iter() {
+                    let mut styled: Style = style! {
+                        Flex::Shrink(FlexFactor::None)
+                        Width::Max(Length::Percent(100.0))
+                        Text::Size(Length::Number(geom.get_font_body()))
+                        Text::LineHeight(LineHeight::Number(1.45))
+                        Text::Color(bg_surface.get_fg())
+                    };
+                    let _: &mut TextStyle = styled
+                        .get_mut_text()
+                        .set_underline(true)
                         .set_overflow(inline_word_overflow(piece.as_str()));
                     child_nodes.push(view! {
                         text {
@@ -499,7 +847,6 @@ pub(crate) fn mount_streaming_paragraph(
                         Text::Size(Length::Number(geom.get_font_body()))
                         Text::LineHeight(LineHeight::Number(1.45))
                         Text::Color(palette.get_muted_foreground())
-                        Text::SelectMode(TextSelectMode::SelectAndCopy)
                     };
                     let _: &mut TextStyle = styled
                         .get_mut_text()
@@ -512,6 +859,88 @@ pub(crate) fn mount_streaming_paragraph(
                         }
                     });
                 }
+            }
+            StreamingMdInline::Highlight(txt) => {
+                let (hl_bg, hl_fg): (Color, Color) = resolve_highlight_colors(live_tok);
+                let pill_st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Space::Padding(Edges::symmetric(1.0, 5.0))
+                    Space::Margin(Edges::symmetric(0.0, 2.0))
+                    Paint::Background(hl_bg)
+                    Paint::Radius(Length::Number(geom.get_radius_sm()))
+                };
+                let txt_st: Style = style! {
+                    Text::Size(Length::Number(geom.get_font_body()))
+                    Text::LineHeight(LineHeight::Number(1.35))
+                    Text::Color(hl_fg)
+                };
+                let label: String = txt.clone();
+                child_nodes.push(view! {
+                    view {
+                        style: pill_st
+                        text {
+                            style: txt_st
+                            { label }
+                        }
+                    }
+                });
+            }
+            StreamingMdInline::Kbd(key_txt) => {
+                let sec_surf: SurfaceColors = palette.surface(SurfaceRole::Secondary);
+                let sec_fg: Color = sec_surf.get_fg();
+                let kbd_st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Space::Padding(Edges::symmetric(1.0, 6.0))
+                    Space::Margin(Edges::symmetric(0.0, 2.0))
+                    Paint::Background(sec_surf.get_bg())
+                    Paint::Border(Border::new(geom.get_border_width(), sec_surf.get_border()))
+                    Paint::Radius(Length::Number(geom.get_radius_sm()))
+                };
+                let kbd_txt_st: Style = style! {
+                    Text::Size(Length::Number((geom.get_font_body() * 0.85).max(11.0)))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::Color(sec_fg)
+                };
+                let label: String = key_txt.clone();
+                child_nodes.push(view! {
+                    view {
+                        style: kbd_st
+                        text {
+                            style: kbd_txt_st
+                            { label }
+                        }
+                    }
+                });
+            }
+            StreamingMdInline::Sup(txt) => {
+                let sup_st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Flex::AlignSelf(AlignSelf::Start)
+                    Text::Size(Length::Number((geom.get_font_body() * 0.78).max(10.0)))
+                    Text::Color(bg_surface.get_fg())
+                };
+                let label: String = txt.clone();
+                child_nodes.push(view! {
+                    text {
+                        style: sup_st
+                        { label }
+                    }
+                });
+            }
+            StreamingMdInline::Sub(txt) => {
+                let sub_st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Flex::AlignSelf(AlignSelf::End)
+                    Text::Size(Length::Number((geom.get_font_body() * 0.78).max(10.0)))
+                    Text::Color(bg_surface.get_fg())
+                };
+                let label: String = txt.clone();
+                child_nodes.push(view! {
+                    text {
+                        style: sub_st
+                        { label }
+                    }
+                });
             }
             StreamingMdInline::Code(snippet) => {
                 child_nodes.push(EuvMarkdownInlineCode::new(snippet.clone(), tokens).mount());
@@ -640,9 +1069,11 @@ pub(crate) fn mount_streaming_block(
 ) -> NodeId {
     let (on_link_opt, _, on_copy_opt): &StreamingRenderCallbacks = callbacks;
     match block.get_kind() {
-        StreamingMdBlockKind::Heading { level, text, .. } => {
-            mount_streaming_heading(*level, text.as_str(), tokens)
-        }
+        StreamingMdBlockKind::Heading {
+            level,
+            text,
+            inlines,
+        } => mount_streaming_heading(*level, text.as_str(), inlines.as_slice(), tokens),
         StreamingMdBlockKind::Paragraph(inlines) => mount_streaming_paragraph(
             inlines.as_slice(),
             tokens,
@@ -688,6 +1119,43 @@ pub(crate) fn mount_streaming_block(
             };
             EuvEChart::new(opt, tokens).style(chart_st).mount()
         }
+        StreamingMdBlockKind::Html { source } => {
+            let ctx: Context = current_context();
+            let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+            let palette: ThemePalette = live_tok.get_palette();
+            let geom: ThemeGeometry = live_tok.get_geometry();
+            let card_surf: SurfaceColors = palette.surface(SurfaceRole::Card);
+            let preview_node: NodeId = render_html_preview(&ctx, source.as_str(), tokens);
+            let frame_st: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Padding(Edges::all(SPACE_SM))
+                Paint::Background(card_surf.get_bg())
+                Paint::Border(Border::new(geom.get_border_width(), card_surf.get_border()))
+                Paint::Radius(Length::Number(geom.get_radius_md()))
+            };
+            view! {
+                column {
+                    style: frame_st
+                    role: A11yRole::Region
+                    a11y_label: SMD_A11Y_HTML_PREVIEW.to_string()
+                    { preview_node }
+                }
+            }
+        }
+        StreamingMdBlockKind::Details {
+            summary,
+            body,
+            is_open,
+        } => mount_details_card(
+            summary.as_str(),
+            body.as_str(),
+            *is_open,
+            tokens,
+            citations,
+            selected_citation,
+            callbacks,
+        ),
         StreamingMdBlockKind::Alert { kind, title, lines } => {
             let mut quote: EuvMarkdownQuote = EuvMarkdownQuote::new(*kind, lines.clone(), tokens);
             let _: &mut EuvMarkdownQuote = quote.set_title(title.clone());

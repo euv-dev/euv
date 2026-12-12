@@ -241,11 +241,85 @@ impl EuvResponsiveGrid {
         };
         raw.max(1)
     }
+
+    /// Resolves a balanced column count for `item_count` homogeneous items capped at `max_cols`.
+    ///
+    /// Prefers even column counts when wrapping and avoids leaving a single orphan item on the final row
+    /// whenever a balanced column count `>= 2` exists. Any remaining odd/partial final row automatically
+    /// stretches its item(s) across the full container width in [`EuvResponsiveGrid::render`].
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Total number of homogeneous grid items.
+    /// - `u16` - Maximum column count allowed at the active breakpoint.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Balanced column count in `1..=max_cols.max(1)`.
+    #[must_use]
+    pub fn resolve_balanced_columns(item_count: usize, max_cols: u16) -> u16 {
+        let cap: usize = usize::from(max_cols.max(1));
+        if item_count <= 1 || cap <= 1 {
+            return 1;
+        }
+        if item_count <= cap {
+            return item_count as u16;
+        }
+        let mut best_even_no_orphan: Option<usize> = None;
+        for cols in (2..=cap).rev() {
+            if cols % 2 == 0 && item_count % cols != 1 {
+                best_even_no_orphan = Some(cols);
+                break;
+            }
+        }
+        if let Some(cols) = best_even_no_orphan {
+            return cols as u16;
+        }
+        if item_count % cap != 1 {
+            return cap as u16;
+        }
+        for cols in (2..=cap).rev() {
+            if cols % 2 == 0 {
+                return cols as u16;
+            }
+        }
+        cap as u16
+    }
+
+    /// Partitions `item_count` sequential item indices into balanced rows using [`Self::resolve_balanced_columns`].
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Total number of homogeneous grid items.
+    /// - `u16` - Maximum column count allowed at the active breakpoint.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<Vec<usize>>` - Ordered per-row child index slices.
+    #[must_use]
+    pub fn partition_balanced_rows(item_count: usize, max_cols: u16) -> Vec<Vec<usize>> {
+        if item_count == 0 {
+            return Vec::new();
+        }
+        let cols: usize = usize::from(Self::resolve_balanced_columns(item_count, max_cols)).max(1);
+        let row_count: usize = item_count.div_ceil(cols);
+        let mut rows: Vec<Vec<usize>> = Vec::with_capacity(row_count);
+        let mut idx: usize = 0;
+        while idx < item_count {
+            let end: usize = (idx + cols).min(item_count);
+            rows.push((idx..end).collect());
+            idx = end;
+        }
+        rows
+    }
 }
 
 /// Component rendering implementation for [`EuvResponsiveGrid`].
 impl EuvResponsiveGrid {
     /// Renders `EuvResponsiveGrid` into the ambient framework-managed `Context`.
+    ///
+    /// Arranges homogeneous children into balanced equal-width horizontal rows that prefer even column counts,
+    /// avoid single-item orphan wraps, and stretch any remaining odd/partial final row across the full width.
     ///
     /// # Arguments
     ///
@@ -255,6 +329,7 @@ impl EuvResponsiveGrid {
     ///
     /// - `NodeId` - Mounted responsive grid root node handle.
     pub fn render(&self) -> NodeId {
+        let ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let bp_sig: Signal<Breakpoint> = use_breakpoint();
@@ -271,26 +346,129 @@ impl EuvResponsiveGrid {
         let cols_expanded: u16 = cols_expanded.unwrap_or(3);
         let gap_val: f32 = gap.unwrap_or(SPACE_MD).max(0.0);
         let children_vec: Vec<NodeId> = children.clone();
+        let child_count: usize = children_vec.len();
+        let handle: SceneHandle = ctx.get_scene().clone();
+        let cell_style: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Stretch)
+        };
+        let cell_nodes: Vec<NodeId> = children_vec
+            .into_iter()
+            .map(|child_id: NodeId| {
+                view! {
+                    column {
+                        style: cell_style
+                        { child_id }
+                    }
+                }
+            })
+            .collect();
+        let init_raw_cols: u16 = Self::resolve_columns(
+            bp_sig.get_untracked(),
+            cols_compact,
+            cols_medium,
+            cols_expanded,
+        );
+        let init_rows: Vec<Vec<usize>> = Self::partition_balanced_rows(child_count, init_raw_cols);
+        let max_rows: usize = child_count.max(1);
+        let mut row_nodes: Vec<NodeId> = Vec::with_capacity(max_rows);
+        for row_idx in 0..max_rows {
+            let row_items: Vec<NodeId> = init_rows
+                .get(row_idx)
+                .map(|idxs: &Vec<usize>| {
+                    idxs.iter()
+                        .filter_map(|i: &usize| cell_nodes.get(*i).copied())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let visible_row: bool = !row_items.is_empty();
+            let row_style: Style = style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Stretch)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(gap_val))
+                Layout::Display(if visible_row { Display::Flex } else { Display::None })
+            };
+            let row_id: NodeId = view! {
+                row {
+                    style: row_style
+                    ..row_items
+                }
+            };
+            row_nodes.push(row_id);
+        }
         let grid_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
-            let cols: u16 =
-                Self::resolve_columns(bp_sig.get(), cols_compact, cols_medium, cols_expanded);
             let st: Style = style! {
-                Layout::GridColumns(GridTracks::Count(cols))
+                Flex::Direction(FlexDirection::Column)
                 Width::Size(Length::Percent(100.0))
                 Space::Gap(Length::Number(gap_val))
                 Text::Color(live.get_palette().surface(SurfaceRole::Background).get_fg())
             };
             st.with_overrides(opt_style)
         };
-        view! {
-            grid {
+        let rows_for_view: Vec<NodeId> = row_nodes.clone();
+        let root: NodeId = view! {
+            column {
                 bind_style: grid_style
                 role: A11yRole::Group
                 a11y_label: RESPONSIVE_GRID_A11Y_LABEL.to_string()
-                ..children_vec
+                ..rows_for_view
             }
-        }
+        };
+        let prev_cols: Cell<u16> =
+            Cell::new(Self::resolve_balanced_columns(child_count, init_raw_cols));
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let raw_cols: u16 =
+                    Self::resolve_columns(bp_sig.get(), cols_compact, cols_medium, cols_expanded);
+                let balanced_cols: u16 = Self::resolve_balanced_columns(child_count, raw_cols);
+                if prev_cols.replace(balanced_cols) == balanced_cols {
+                    return;
+                }
+                let rows: Vec<Vec<usize>> = Self::partition_balanced_rows(child_count, raw_cols);
+                handle.with_write(
+                    |tree: &mut SceneTree| {
+                        for (row_idx, row_id) in row_nodes.iter().copied().enumerate() {
+                            let active_row: bool = rows
+                                .get(row_idx)
+                                .is_some_and(|idxs: &Vec<usize>| !idxs.is_empty());
+                            if let Some(node) = tree.get_node_mut(row_id) {
+                                let _: &mut LayoutStyle = node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(if active_row {
+                                        Display::Flex
+                                    } else {
+                                        Display::None
+                                    });
+                            }
+                            if let Some(idxs) = rows.get(row_idx) {
+                                for child_idx in idxs.iter().copied() {
+                                    if let Some(cell_id) = cell_nodes.get(child_idx).copied() {
+                                        tree.append_child(row_id, cell_id);
+                                    }
+                                }
+                            }
+                            tree.mark_dirty(row_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                        tree.mark_dirty(root, DIRTY_LAYOUT | DIRTY_PAINT);
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root, scope);
+            },
+            (),
+        );
+        root
     }
 }
 

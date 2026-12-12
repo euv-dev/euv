@@ -351,14 +351,18 @@ pub(crate) struct CachedGpuGlyph {
 /// Translation-invariant lookup key identifying one shaped `DrawCommand::TextRun` at a fixed physical scale and box width.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct GpuTextRunCacheKey {
-    /// 64-bit FNV-1a hash of the UTF-8 text payload.
+    /// Lower 64 bits of 128-bit hash of the UTF-8 text payload.
     pub(crate) text_hash: u64,
+    /// Upper 64 bits of 128-bit hash of the UTF-8 text payload.
+    pub(crate) text_hash_hi: u64,
     /// Byte length of the UTF-8 text payload.
     pub(crate) text_len: u32,
-    /// Physical font size in tenths of a pixel.
-    pub(crate) size_tenths: u16,
-    /// Packed style flags (`bold | monospace | italic | align | overflow`).
-    pub(crate) style_flags: u16,
+    /// Unclamped physical font size in tenths of a pixel.
+    pub(crate) size_tenths: u32,
+    /// Packed style flags (`family | italic | align | overflow | weight`).
+    pub(crate) style_flags: u32,
+    /// Maximum line clamp (`0` = unbounded).
+    pub(crate) max_lines: u16,
     /// `f32::to_bits()` of `style.get_letter_spacing()`.
     pub(crate) letter_spacing_bits: u32,
     /// `f32::to_bits()` of `style.get_line_height()`.
@@ -367,7 +371,7 @@ pub(crate) struct GpuTextRunCacheKey {
     pub(crate) box_w_bits: u32,
 }
 
-/// Direct-mapped slot referencing a contiguous range inside `GpuTextRunCache::glyphs`.
+/// Set-associative slot referencing a contiguous range inside `GpuTextRunCache::glyphs`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct GpuTextRunCacheSlot {
     /// Entry key (`valid == false` when empty).
@@ -382,13 +386,15 @@ pub(crate) struct GpuTextRunCacheSlot {
     pub(crate) valid: bool,
 }
 
-/// Bounded zero-allocation steady-state direct-mapped cache of shaped GPU glyph quads per `DrawCommand::TextRun`.
+/// Bounded zero-allocation steady-state 4-way set-associative cache of shaped GPU glyph quads per `DrawCommand::TextRun`.
 #[derive(Clone, Debug)]
 pub(crate) struct GpuTextRunCache {
-    /// Active invalidation epoch `(scale_bits, glyph_atlas_h, image_atlas_w, image_atlas_h, image_reset_epoch, use_native_metrics)`.
-    pub(crate) epoch: (u32, u32, u32, u32, u64, bool),
-    /// Fixed-size direct-mapped lookup table (512 slots).
+    /// Active invalidation epoch `(scale_bits, glyph_atlas_h, glyph_reset_epoch, image_atlas_w, image_atlas_h, image_reset_epoch, use_native_metrics)`.
+    pub(crate) epoch: (u32, u32, u64, u32, u32, u64, bool),
+    /// Fixed-size 4-way set-associative lookup table (2048 slots = 512 sets × 4 ways).
     pub(crate) slots: Vec<GpuTextRunCacheSlot>,
+    /// Round-robin replacement cursor per set (512 sets).
+    pub(crate) set_cursor: Vec<u8>,
     /// Contiguous flat slab storing cached relative glyph placements.
     pub(crate) glyphs: Vec<CachedGpuGlyph>,
 }
