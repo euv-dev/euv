@@ -352,7 +352,7 @@ fn markdown_fullscreen_dots_use_semantic_status_colors_in_dark_light() {
             },
             (),
         );
-        assert_eq!(dot_colors.len(), 3, "{mode:?}");
+        assert_eq!(dot_colors.len(), 6, "{mode:?}");
         assert!(dot_colors.contains(&palette.get_destructive()), "{mode:?}");
         assert!(dot_colors.contains(&palette.get_warning()), "{mode:?}");
         assert!(dot_colors.contains(&palette.get_success()), "{mode:?}");

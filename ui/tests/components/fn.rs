@@ -1531,6 +1531,64 @@ fn floating_bottom_nav_is_centered_with_side_margins_and_bottom_lift() {
 }
 
 #[test]
+fn compact_desktop_routes_glide_vertically_without_sliding() {
+    for platform in [
+        PlatformKind::MacOs,
+        PlatformKind::Windows,
+        PlatformKind::Linux,
+    ] {
+        reset_reactive_runtime();
+        set_reduced_motion(false);
+        let router: EuvRouter = EuvRouter::new("/").with_default_retention(PageRetention::Freeze);
+        let mounted: EuvRouter = router.clone();
+        let mut window: WindowConfig = WindowConfig::default();
+        window
+            .set_size(390, 844)
+            .set_render(RenderConfig::software());
+        let mut config: AppConfig = AppConfig::default();
+        config.set_window(window);
+        let mut app: App = App::with_platform(
+            config,
+            Box::new(HeadlessPlatform::emulating(
+                platform,
+                1.0,
+                SafeAreaInsets::default(),
+            )),
+        )
+        .unwrap();
+        let outlet: NodeId = app.mount(move || {
+            mounted
+                .outlet(|_: &EuvRouteMatch| view! { column {} })
+                .with_route_order(vec!["/".to_string(), "/next".to_string()])
+                .mount()
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        router.push("/next");
+        for _ in 0..4 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let visible: Vec<PaintStyle> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.children_iter(outlet)
+                    .filter_map(|id: NodeId| {
+                        let node: &SceneNode = tree.get_node(id)?;
+                        let style: &Style = node.style_ref();
+                        (style.get_layout().get_display() != Display::None)
+                            .then(|| style.get_paint())
+                    })
+                    .collect()
+            },
+            Vec::new(),
+        );
+        assert_eq!(visible.len(), 1, "{platform:?}");
+        let paint: PaintStyle = visible[0];
+        assert_eq!(paint.get_transform().get_translate_x(), 0.0);
+        assert!(paint.get_transform().get_translate_y() > 0.0);
+        assert!(paint.get_opacity() > 0.0 && paint.get_opacity() < 1.0);
+    }
+}
+
+#[test]
 fn coupled_route_transition_moves_outgoing_and_incoming_edge_to_edge_1_to_1() {
     reset_reactive_runtime();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
@@ -1543,7 +1601,15 @@ fn coupled_route_transition_moves_outgoing_and_incoming_edge_to_edge_1_to_1() {
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::with_platform(
+        config_spec,
+        Box::new(HeadlessPlatform::emulating(
+            PlatformKind::Ios,
+            1.0,
+            SafeAreaInsets::default(),
+        )),
+    )
+    .unwrap();
     let outlet_id: NodeId = app.mount(move || {
         router_c
             .outlet(move |matrix_elems: &EuvRouteMatch| {

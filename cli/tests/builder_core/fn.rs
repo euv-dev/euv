@@ -477,6 +477,40 @@ fn web_zero_js_packaging_preserves_css_preload_export_stripping_and_404_parity()
 }
 
 #[test]
+fn desktop_archive_carries_the_built_project_version() {
+    let root: PathBuf = make_temp_test_dir("desktop-version");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = 'version-probe'\nversion = '3.14.15'\nedition = '2024'\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let out: PathBuf = root.join("staged");
+    let archive: PathBuf = root.join("client.tar.gz");
+    let mut config: DesktopBuildConfig = DesktopBuildConfig::default();
+    let _: &mut DesktopBuildConfig = config
+        .set_repo_root(root.clone())
+        .set_target(DesktopTargetKind::Tui)
+        .set_release(false)
+        .set_out_dir(out.clone())
+        .set_archive_path(Some(archive.clone()));
+    let report: DesktopBuildReport = build_desktop_client(&config).unwrap();
+    assert_eq!(report.get_version(), "3.14.15");
+    assert!(report.get_staged_files().contains(&out.join("VERSION")));
+    assert_eq!(fs::read_to_string(out.join("VERSION")).unwrap(), "3.14.15");
+    let packed: Output = Command::new("tar")
+        .arg("-xOzf")
+        .arg(&archive)
+        .arg("VERSION")
+        .output()
+        .unwrap();
+    assert!(packed.status.success());
+    assert_eq!(packed.stdout, b"3.14.15");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn desktop_staging_emits_platform_icons_archives_and_ci_release_names() {
     assert_eq!(
         DesktopTargetKind::Macos.default_release_asset_name("0.49.4"),

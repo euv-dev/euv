@@ -254,8 +254,14 @@ pub(crate) const HUD_FPS_WINDOW_SECS: f32 = 0.25;
 pub(crate) const HUD_FPS_PROVISIONAL_MIN_SECS: f32 = 0.025;
 /// Minimum accumulated frames before publishing an initial provisional HUD FPS reading.
 pub(crate) const HUD_FPS_PROVISIONAL_MIN_FRAMES: u32 = 3;
-/// Maximum offscreen pixel budget for CPU software 3D fallback (`1280x720`) so `--software` stays smooth without melting at 4K.
-pub(crate) const SOFTWARE_3D_MAX_PIXELS: u64 = 921_600;
+/// Maximum offscreen pixel budget for Direct GPU 3D rendering on mobile/Web (`~786K` px, e.g. `1024×768`) to maintain smooth 60 FPS on high-DPR phones and simulators.
+#[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
+pub(crate) const DIRECT_GPU_3D_MAX_PIXELS: u64 = 786_432;
+/// Maximum offscreen pixel budget for Direct GPU 3D rendering on desktop (`1920×1080`) so 4K/5K Retina displays stay fluid without fragment-shader bottlenecking.
+#[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
+pub(crate) const DIRECT_GPU_3D_MAX_PIXELS: u64 = 2_073_600;
+/// Maximum offscreen pixel budget for CPU software 3D fallback (`~640×576`) so `--software` stays smooth without melting on high-DPI displays.
+pub(crate) const SOFTWARE_3D_MAX_PIXELS: u64 = 368_640;
 /// Maximum draw distance in meters applied locally during CPU software 3D fallback.
 pub(crate) const SOFTWARE_3D_MAX_DRAW_DISTANCE: f32 = 240.0;
 /// Maximum reflection bounce depth applied locally during CPU software 3D fallback.

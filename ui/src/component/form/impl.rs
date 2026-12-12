@@ -156,7 +156,8 @@ impl EuvInput {
         if borderless {
             style
                 .get_mut_paint()
-                .set_background(Some(COLOR_TRANSPARENT));
+                .set_background(Some(COLOR_TRANSPARENT))
+                .set_focus_ring(None);
         } else {
             style
                 .get_mut_paint()
@@ -165,12 +166,12 @@ impl EuvInput {
                     theme_geometry.get_border_width(),
                     input_surface.get_border(),
                 ))
-                .set_radius(CornerRadius::all(theme_geometry.get_radius_md().max(0.0)));
+                .set_radius(CornerRadius::all(theme_geometry.get_radius_md().max(0.0)))
+                .set_focus_ring(Some(Border::new(
+                    theme_geometry.get_ring_width(),
+                    theme_palette.get_ring(),
+                )));
         }
-        style.get_mut_paint().set_focus_ring(Some(Border::new(
-            theme_geometry.get_ring_width(),
-            theme_palette.get_ring(),
-        )));
         let style: Style = style.with_overrides(self.get_style());
         let on_input_change = move |ui_event: &Event| {
             if let EventKind::Change(val) = ui_event.get_kind() {
@@ -186,6 +187,7 @@ impl EuvInput {
                 password: password
                 multiline: false
                 disabled: disabled
+                focusable: !disabled
                 role: A11yRole::TextInput
                 a11y_label: a11y_label.clone()
                 a11y_value: initial_a11y
@@ -226,14 +228,14 @@ impl EuvInput {
                                     .set_border(Border::new(
                                         live_g.get_border_width(),
                                         surf.get_border(),
-                                    ));
+                                    ))
+                                    .set_focus_ring(Some(Border::new(
+                                        live_g.get_ring_width(),
+                                        live_p.get_ring(),
+                                    )));
+                            } else {
+                                computed_style.get_mut_paint().set_focus_ring(None);
                             }
-                            computed_style
-                                .get_mut_paint()
-                                .set_focus_ring(Some(Border::new(
-                                    live_g.get_ring_width(),
-                                    live_p.get_ring(),
-                                )));
                             changed = true;
                         }
                         if let Some(a11y) = item_count.get_mut_a11y().as_mut() {
@@ -322,7 +324,6 @@ impl EuvField {
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let theme_palette: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
         let control: NodeId = self.get_control();
         let error_signal_opt: Option<Signal<Option<String>>> = self.get_error_signal();
         let Self { label, error, .. } = self;
@@ -330,10 +331,13 @@ impl EuvField {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(SPACE_XS))
         };
-        let text_quaternary_style: Style = style! {
-            Text::Size(Length::Number(13.0))
-            Text::Weight(FontWeight::Medium)
-            Text::Color(theme_palette.get_foreground())
+        let label_style = move || -> Style {
+            let live_palette: ThemePalette = use_live_tokens(base_tokens).get_palette();
+            style! {
+                Text::Size(Length::Number(13.0))
+                Text::Weight(FontWeight::Medium)
+                Text::Color(live_palette.get_foreground())
+            }
         };
         if let Some(error_sig) = error_signal_opt {
             let err_style = move || -> Style {
@@ -361,7 +365,7 @@ impl EuvField {
                 column {
                     style: column_style
                     text {
-                        style: text_quaternary_style
+                        bind_style: label_style
                         { label.clone() }
                     }
                     { control }
@@ -372,24 +376,27 @@ impl EuvField {
                 }
             };
         }
-        let text_fifth_style: Style = style! {
-            Text::Size(Length::Number(12.0))
-            Text::Color(theme_palette.readable_foreground_with(
-                theme_palette.get_destructive(),
-                theme_palette.get_card(),
-            ))
+        let error_style = move || -> Style {
+            let live_palette: ThemePalette = use_live_tokens(base_tokens).get_palette();
+            style! {
+                Text::Size(Length::Number(12.0))
+                Text::Color(live_palette.readable_foreground_with(
+                    live_palette.get_destructive(),
+                    live_palette.get_card(),
+                ))
+            }
         };
         view! {
             column {
                 style: column_style
                 text {
-                    style: text_quaternary_style
+                    bind_style: label_style
                     { label.clone() }
                 }
                 { control }
                 if !error.is_empty() {
                     text {
-                        style: text_fifth_style
+                        bind_style: error_style
                         { error.clone() }
                     }
                 }

@@ -450,6 +450,7 @@ impl LayoutEngine {
         self.get_mut_flex_lines_scratch().clear();
         self.get_mut_translate_scratch().clear();
         if !self.try_compute_dirty_boundaries(tree, root_id, space, &mut stats) {
+            tree.set_has_stale_hidden_dirty(false);
             let _: (Size, u8, f32) = self.layout_node_mode(
                 tree,
                 root_id,

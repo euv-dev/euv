@@ -57,6 +57,13 @@ pub(crate) enum HtmlInlineSegment {
         /// Inherited inline text styling.
         style: HtmlInlineTextStyle,
     },
+    /// Inline `<kbd>` tactile keycap badge run.
+    Kbd {
+        /// Keyboard shortcut or key label.
+        text: String,
+        /// Inherited inline text styling.
+        style: HtmlInlineTextStyle,
+    },
     /// Inline `<a>` hyperlink run.
     Link {
         /// Visible anchor label.

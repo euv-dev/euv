@@ -259,6 +259,54 @@ fn android_stored_zip_appender_and_ai_schema_gate() {
 }
 
 #[test]
+fn custom_mobile_identifiers_preserve_version_and_host_bindings() {
+    let root: PathBuf = create_temp_workspace("custom-client", "3.4.5");
+    let mut android: AndroidBuildConfig = AndroidBuildConfig::default();
+    let _: &mut AndroidBuildConfig = android
+        .set_workspace_root(root.clone())
+        .set_package_id("dev.euv.client_one".to_string())
+        .set_shell_only(true);
+    let phone: AndroidBuildReport = build_android_apk(&android, None).unwrap();
+    let staging: &Path = phone.get_build_dir();
+    let manifest: String = fs::read_to_string(staging.join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains("package=\"dev.euv.client_one\""));
+    assert!(manifest.contains("android:versionName=\"3.4.5\""));
+    assert!(manifest.contains("android:versionCode=\"30405\""));
+    for file in ["EuvActivity.java", "EuvNativeBridge.java"] {
+        let java: String =
+            fs::read_to_string(staging.join("java/dev/euv/client_one").join(file)).unwrap();
+        assert!(java.contains("package dev.euv.client_one;"));
+    }
+    let bindings: String = fs::read_to_string(staging.join("rust/src/lib.rs")).unwrap();
+    assert!(bindings.contains("Java_dev_euv_client_1one_EuvNativeBridge_"));
+    assert!(!bindings.contains("Java_dev_euv_showcase_EuvNativeBridge_"));
+    for (id, name, scheme) in [
+        ("dev.euv.agent", "Euv Agent", "deveuvagent"),
+        ("com.example.catalog", "Catalog", "comexamplecatalog"),
+    ] {
+        let mut apple: AppleBuildConfig = AppleBuildConfig::default();
+        let _: &mut AppleBuildConfig = apple
+            .set_workspace_root(root.clone())
+            .set_target_kind(AppleTargetKind::IosSim)
+            .set_bundle_id(Some(id.to_string()))
+            .set_shell_only(true);
+        let bundle: AppleBuildReport = build_apple_bundle(&apple, None).unwrap();
+        let plist: String =
+            fs::read_to_string(bundle.get_app_bundle_path().join("Info.plist")).unwrap();
+        assert!(plist.contains(&format!(
+            "<key>CFBundleIdentifier</key><string>{id}</string>"
+        )));
+        assert!(plist.contains(&format!(
+            "<key>CFBundleDisplayName</key><string>{name}</string>"
+        )));
+        assert!(plist.contains(&format!("<string>{scheme}</string>")));
+        assert!(plist.contains("<key>CFBundleShortVersionString</key><string>3.4.5</string>"));
+        assert!(plist.contains("<key>CFBundleVersion</key><string>30405</string>"));
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn apple_ios_and_watchos_host_generation_preserves_plist_and_dynamic_version() {
     let root: PathBuf = create_temp_workspace("apple-gen", "2.5.9");
     let ios_sizes: Arc<Mutex<Vec<u32>>> = Arc::new(Mutex::new(Vec::new()));
@@ -524,6 +572,31 @@ fn miniapp_quickapp_and_wearable_projects_generate_all_ecosystems() {
             .is_file()
     );
     let _: io::Result<()> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn project_version_inherited_by_nested_mobile_and_ecosystem_builds() {
+    let root: PathBuf = create_temp_workspace("nested-version", "1.2.3");
+    let member: PathBuf = root.join("example");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = ['example']\n[workspace.package]\nversion = '2.7.9' # release\n",
+    )
+    .unwrap();
+    fs::write(
+        member.join("Cargo.toml"),
+        "[package]\nname = 'mobile-client'\nversion.workspace = true\n",
+    )
+    .unwrap();
+    assert_eq!(resolve_workspace_semver(&member), "2.7.9");
+    assert_eq!(resolve_workspace_semver(&root), "2.7.9");
+    let mut config: AndroidBuildConfig = AndroidBuildConfig::default();
+    let _: &mut AndroidBuildConfig = config.set_workspace_root(member).set_shell_only(true);
+    let report: AndroidBuildReport = build_android_apk(&config, None).unwrap();
+    assert_eq!(report.get_version(), "2.7.9");
+    assert_eq!(report.get_version_code(), 20709);
+    fs::remove_dir_all(&root).unwrap();
+    assert_eq!(resolve_workspace_semver(&root), "0.1.0");
 }
 
 #[test]

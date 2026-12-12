@@ -23,6 +23,9 @@ pub(crate) const RELEASE_MANIFEST_RESERVED_NAMES: [&str; 6] = [
     "active",
 ];
 
+/// Project version marker included in native and raw WASM archives.
+pub(crate) const PACKAGE_VERSION_FILE: &str = "VERSION";
+
 /// Required root HTML entry filename checked when generating `euv-release.json`.
 pub(crate) const RELEASE_MANIFEST_INDEX_HTML: &str = "index.html";
 

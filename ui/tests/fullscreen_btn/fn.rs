@@ -986,41 +986,9 @@ fn code_block_and_mermaid_top_right_buttons_share_radius_colors_icon_size_order_
                 (),
             );
         };
-    let assert_toolbar_badge_spec: fn(&App, NodeId, NodeId, ThemeTokens) =
-        |host: &App, badge_id: NodeId, txt_id: NodeId, expected_tok: ThemeTokens| {
-            let pal: ThemePalette = expected_tok.get_palette();
-            let geo: ThemeGeometry = expected_tok.get_geometry();
-            let idle_surf: SurfaceColors = resolve_toolbar_action_surface(pal, false, false);
-            host.get_scene().with_read(
-                |tree: &SceneTree| {
-                    let badge_node: &SceneNode = tree.get_node(badge_id).expect("badge node");
-                    let st: &Style = badge_node.style_ref();
-                    assert_eq!(
-                        st.get_layout().get_height(),
-                        Length::Number(geo.get_control_sm())
-                    );
-                    assert_eq!(
-                        st.get_paint().get_radius(),
-                        CornerRadius::all(geo.get_radius_sm())
-                    );
-                    assert_eq!(st.get_paint().background_color(), Some(idle_surf.get_bg()));
-                    assert_eq!(
-                        st.get_paint().get_border(),
-                        Border::new(geo.get_border_width(), idle_surf.get_border())
-                    );
-                    let txt_node: &SceneNode = tree.get_node(txt_id).expect("badge text node");
-                    assert_eq!(
-                        txt_node.style_ref().get_text().get_color(),
-                        idle_surf.get_fg()
-                    );
-                },
-                (),
-            );
-        };
     let code_root: NodeId = code_root_cell.get();
     let mermaid_root: NodeId = mermaid_root_cell.get();
-    let (lang_badge_id, lang_txt_id): (NodeId, NodeId) =
-        find_badge_by_text_under(&app, code_root, "RUST").expect("code lang badge");
+    assert!(find_badge_by_text_under(&app, code_root, "RUST").is_none());
     let code_copy_btn: NodeId =
         find_button_under(&app, code_root, "Copy").expect("inline code copy btn");
     let code_fs_btn: NodeId =
@@ -1031,10 +999,6 @@ fn code_block_and_mermaid_top_right_buttons_share_radius_colors_icon_size_order_
         .expect("inline mermaid fs btn");
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            let badge_x: f32 = tree
-                .node_screen_bounds(lang_badge_id)
-                .expect("badge bounds")
-                .get_x();
             let copy_x: f32 = tree
                 .node_screen_bounds(code_copy_btn)
                 .expect("copy bounds")
@@ -1043,7 +1007,7 @@ fn code_block_and_mermaid_top_right_buttons_share_radius_colors_icon_size_order_
                 .node_screen_bounds(code_fs_btn)
                 .expect("fs bounds")
                 .get_x();
-            assert!(badge_x < copy_x && copy_x < fs_x);
+            assert!(copy_x < fs_x);
             let m_copy_x: f32 = tree
                 .node_screen_bounds(mermaid_copy_btn)
                 .expect("mermaid copy bounds")
@@ -1067,7 +1031,6 @@ fn code_block_and_mermaid_top_right_buttons_share_radius_colors_icon_size_order_
         let _: bool = theme_state.get_mode().set_if_changed(mode);
         let _: FrameStats = app.step_frame().expect("theme switch frame");
         let expected_tok: ThemeTokens = ThemeTokens::resolve(scheme, mode);
-        assert_toolbar_badge_spec(&app, lang_badge_id, lang_txt_id, expected_tok);
         assert_toolbar_icon_btn_spec(&app, code_copy_btn, expected_tok);
         assert_toolbar_icon_btn_spec(&app, code_fs_btn, expected_tok);
         assert_toolbar_icon_btn_spec(&app, mermaid_copy_btn, expected_tok);
@@ -1153,10 +1116,8 @@ fn code_block_and_mermaid_top_right_buttons_share_radius_colors_icon_size_order_
         find_button_under(&app, code_portal, "Copy").expect("modal code copy btn");
     let modal_close_btn: NodeId =
         find_button_under(&app, code_portal, "Close").expect("modal code close btn");
-    let (modal_lang_badge, modal_lang_txt): (NodeId, NodeId) =
-        find_badge_by_text_under(&app, code_portal, "RUST").expect("modal lang badge");
-    let (modal_lines_badge, modal_lines_txt): (NodeId, NodeId) =
-        find_badge_by_text_under(&app, code_portal, "3 L").expect("modal lines badge");
+    assert!(find_badge_by_text_under(&app, code_portal, "RUST").is_none());
+    assert!(find_badge_by_text_under(&app, code_portal, "3 L").is_none());
     app.get_scene().with_read(
         |tree: &SceneTree| {
             let copy_x: f32 = tree
@@ -1171,16 +1132,12 @@ fn code_block_and_mermaid_top_right_buttons_share_radius_colors_icon_size_order_
         },
         (),
     );
-    assert_toolbar_badge_spec(&app, modal_lang_badge, modal_lang_txt, active_tok);
-    assert_toolbar_badge_spec(&app, modal_lines_badge, modal_lines_txt, active_tok);
     assert_toolbar_icon_btn_spec(&app, modal_copy_btn, active_tok);
     assert_toolbar_icon_btn_spec(&app, modal_close_btn, active_tok);
     let modal_next_tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     theme_state.select_scheme(DesignScheme::Shadcn);
     let _: bool = theme_state.get_mode().set_if_changed(ThemeMode::Light);
     let _: FrameStats = app.step_frame().expect("modal live theme switch");
-    assert_toolbar_badge_spec(&app, modal_lang_badge, modal_lang_txt, modal_next_tok);
-    assert_toolbar_badge_spec(&app, modal_lines_badge, modal_lines_txt, modal_next_tok);
     assert_toolbar_icon_btn_spec(&app, modal_copy_btn, modal_next_tok);
     assert_toolbar_icon_btn_spec(&app, modal_close_btn, modal_next_tok);
     click_node_center(&mut app, modal_close_btn);
@@ -1355,8 +1312,6 @@ fn diff_viewer_json_tree_and_success_icon_align_with_code_block_toolbar_spec() {
         let geo: ThemeGeometry = expected_tok.get_geometry();
         let hdr_surf: SurfaceColors = resolve_toolbar_header_surface(pal);
         let act_surf: SurfaceColors = resolve_toolbar_action_surface(pal, false, false);
-        let (diff_lang_pill, diff_lang_txt): (NodeId, NodeId) =
-            find_text_parent(&app, diff_cell.get(), "RUST");
         let (diff_add_pill, diff_add_txt): (NodeId, NodeId) =
             find_text_parent(&app, diff_cell.get(), "+1");
         let (diff_del_pill, diff_del_txt): (NodeId, NodeId) =
@@ -1379,7 +1334,6 @@ fn diff_viewer_json_tree_and_success_icon_align_with_code_block_toolbar_spec() {
                     );
                 }
                 for (pill_id, txt_id, exact_action_fg) in [
-                    (diff_lang_pill, diff_lang_txt, true),
                     (diff_add_pill, diff_add_txt, false),
                     (diff_del_pill, diff_del_txt, false),
                     (json_lang_pill, json_lang_txt, true),

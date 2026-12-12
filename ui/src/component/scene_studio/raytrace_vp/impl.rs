@@ -467,6 +467,7 @@ impl EuvRaytraceViewport {
                     rect: bounds,
                     buffer: img,
                     radius: CornerRadius::all(0.0),
+                    opacity: 1.0,
                 });
                 paint_raytrace_canvas_hud(canvas_dl, bounds, hud.as_str(), RT_VP_KEYS_HINT);
             }

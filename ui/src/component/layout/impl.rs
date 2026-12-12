@@ -889,6 +889,7 @@ impl EuvAppShell {
             rect,
             buffer: euv_brand_logo_image(),
             radius: CornerRadius::default(),
+            opacity: 1.0,
         });
     }
 
@@ -1293,7 +1294,8 @@ impl ShellChromePreRevealTargets {
         let suppress_ticks: u8 = if revealed_any {
             SHELL_ROUTE_REVEAL_SUPPRESS_TICKS
         } else {
-            0
+            // Repeated shell and router hooks must preserve route-reveal suppression.
+            self.get_scroll_hide_state().get().get_suppress_hide_ticks()
         };
         let mut next_tracker: ChromeScrollAutoHideState = ChromeScrollAutoHideState::default();
         next_tracker.reset_with_suppression(suppress_ticks);
@@ -4750,6 +4752,7 @@ impl EuvActionRow {
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
         let mut ctx: Context = current_context();
+        let bp_sig: Signal<Breakpoint> = ctx.get_breakpoint();
         let Self { children } = self;
         let row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -4763,47 +4766,53 @@ impl EuvActionRow {
             }
         };
         if !children.is_empty() {
+            let init_max_per_row: u16 = match bp_sig.get_untracked() {
+                Breakpoint::Compact => 2,
+                Breakpoint::Medium => 4,
+                Breakpoint::Expanded => 6,
+            };
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
-                    for child_node_id in children.iter().copied() {
-                        let is_switch_like: bool = tree
-                            .get_node(child_node_id)
-                            .map(|node_ref: &SceneNode| {
-                                tree.child_count(child_node_id) > 1
-                                    || matches!(
-                                        node_ref
-                                            .a11y_props()
-                                            .map(|a11y: A11yProps| a11y.get_role()),
-                                        Some(A11yRole::Switch | A11yRole::Checkbox)
-                                    )
-                            })
-                            .unwrap_or(false);
-                        if let Some(node_mut) = tree.get_node_mut(child_node_id) {
-                            let child_layout: &mut LayoutStyle =
-                                node_mut.get_mut_style().get_mut_layout();
-                            let has_explicit_width: bool =
-                                !matches!(child_layout.get_width(), Length::Auto);
-                            if !has_explicit_width {
-                                let _: &mut LayoutStyle = child_layout
-                                    .set_flex_grow(1.0)
-                                    .set_flex_shrink(1.0)
-                                    .set_flex_basis(Length::Number(0.0));
-                                if matches!(child_layout.get_min_width(), Length::Auto) {
-                                    let min_width_px: f32 = if is_switch_like {
-                                        ACTION_ROW_SWITCH_MIN_WIDTH
-                                    } else {
-                                        ACTION_ROW_MIN_BUTTON_WIDTH.min(ACTION_ROW_MAX_BUTTON_WIDTH)
-                                    };
-                                    let _: &mut LayoutStyle =
-                                        child_layout.set_min_width(Length::Number(min_width_px));
-                                }
-                            }
-                        }
-                    }
+                    let _: bool =
+                        apply_balanced_row_basis(tree, children.as_slice(), init_max_per_row);
                 },
                 (),
             );
             ctx.append_many(root, children.as_slice());
+            let handle: SceneHandle = ctx.get_scene().clone();
+            let tracked_children: Vec<NodeId> = children.clone();
+            let previous: Cell<u16> = Cell::new(init_max_per_row);
+            let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let max_per_row: u16 = match bp_sig.get() {
+                        Breakpoint::Compact => 2,
+                        Breakpoint::Medium => 4,
+                        Breakpoint::Expanded => 6,
+                    };
+                    if previous.replace(max_per_row) == max_per_row {
+                        return;
+                    }
+                    handle.with_write(
+                        |tree: &mut SceneTree| {
+                            if apply_balanced_row_basis(
+                                tree,
+                                tracked_children.as_slice(),
+                                max_per_row,
+                            ) {
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(root, dirty_l | DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
+                })
+            });
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(root, scope);
+                },
+                (),
+            );
         }
         root
     }
@@ -4840,66 +4849,13 @@ impl EuvStatGrid {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
-        let bp_sig: Signal<Breakpoint> = ctx.get_breakpoint();
         let Self { cards } = self;
-        let max_cols: u16 = (cards.len() as u16).clamp(1, 3);
-        let init_cols: u16 = match bp_sig.get_untracked() {
-            Breakpoint::Compact => 1,
-            Breakpoint::Medium => max_cols.min(2),
-            Breakpoint::Expanded => max_cols,
-        };
-        let grid_style: Style = style! {
-            Layout::GridColumns(GridTracks::Count(init_cols))
-            Width::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(SPACE_MD))
-        };
-        let root: NodeId = view! {
-            grid {
-                style: grid_style
-            }
-        };
-        if !cards.is_empty() {
-            ctx.append_many(root, cards.as_slice());
-        }
-        let handle: SceneHandle = ctx.get_scene().clone();
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            Effect::new(move || {
-                let cols: u16 = match bp_sig.get() {
-                    Breakpoint::Compact => 1,
-                    Breakpoint::Medium => max_cols.min(2),
-                    Breakpoint::Expanded => max_cols,
-                };
-                handle.with_write(
-                    |tree: &mut SceneTree| {
-                        let changed: bool = if let Some(item_count) = tree.get_node_mut(root) {
-                            if item_count.style_ref().get_layout().get_grid_columns() != cols {
-                                item_count
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_grid_columns(cols);
-                                true
-                            } else {
-                                false
-                            }
-                        } else {
-                            false
-                        };
-                        if changed {
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(root, dirty_l | DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            })
-        });
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.attach_scope(root, scope);
-            },
-            (),
-        );
-        root
+        EuvResponsiveGrid::new(ThemeTokens::default())
+            .cols_compact(1)
+            .cols_medium(2)
+            .cols_expanded(4)
+            .gap(SPACE_MD)
+            .children(cards.clone())
+            .render()
     }
 }

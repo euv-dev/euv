@@ -7,6 +7,7 @@ pub(crate) const TIME_HOUR_LABEL: &str = "HH";
 pub(crate) const TIME_MIN_LABEL: &str = "MM";
 pub(crate) const TIME_PRESETS: [(u8, u8); 4] = [(9, 0), (12, 30), (18, 0), (21, 0)];
 pub(crate) const SELECT_OVERLAY_NAME: &str = "EuvSelect";
+pub(crate) const SELECT_TRIGGER_A11Y: &str = "Select";
 pub(crate) const SLIDER_A11Y_LABEL: &str = "Slider";
 pub(crate) const SLIDER_TRACK_HEIGHT: f32 = 6.0;
 pub(crate) const SLIDER_THUMB_RADIUS: f32 = 9.0;

@@ -228,7 +228,119 @@ fn find_closing_emph(bytes: &[u8], from: usize, marker: u8, count: usize) -> Opt
     None
 }
 
-/// Parses inline Markdown spans including bold, italic, strike, code, inline math, links, images, `[1]` citations, and `[^id]` footnotes.
+/// Returns `true` when an ASCII byte can start an inline Markdown or HTML span.
+///
+/// # Arguments
+///
+/// - `u8` - ASCII byte to classify.
+///
+/// # Returns
+///
+/// - `bool` - Whether the byte starts an inline span.
+#[inline]
+fn is_inline_special_byte(b: u8) -> bool {
+    matches!(
+        b,
+        SMD_BYTE_NEWLINE
+            | SMD_BYTE_BACKSLASH
+            | SMD_BYTE_BACKTICK
+            | SMD_BYTE_DOLLAR
+            | SMD_BYTE_BANG
+            | SMD_BYTE_LBRACKET
+            | SMD_BYTE_STAR
+            | SMD_BYTE_TILDE
+            | SMD_BYTE_EQ
+            | SMD_BYTE_LT
+    )
+}
+
+/// Attempts to parse an inline HTML tag (`<br>`, `<b>`, `<i>`, `<u>`, `<s>`, `<code>`, `<kbd>`, `<mark>`, `<sup>`, `<sub>`, `<a href>`).
+///
+/// # Arguments
+///
+/// - `&str` - Source Markdown text.
+/// - `usize` - Byte offset of the candidate opening angle bracket.
+///
+/// # Returns
+///
+/// - `Option<(StreamingMdInline, usize)>` - Parsed inline node and ending byte offset, or `None`.
+fn try_parse_inline_html(text: &str, start: usize) -> Option<(StreamingMdInline, usize)> {
+    let rest: &str = &text[start..];
+    let close_open: usize = rest.find('>')?;
+    let tag_inner: &str = rest[1..close_open].trim();
+    if tag_inner.is_empty() || tag_inner.starts_with('/') {
+        return None;
+    }
+    let self_closing: bool = tag_inner.ends_with('/');
+    let tag_core: &str = tag_inner.trim_end_matches('/').trim();
+    let tag_name: &str = tag_core.split_whitespace().next()?;
+    if tag_name.eq_ignore_ascii_case("br") {
+        return Some((StreamingMdInline::HardBreak, start + close_open + 1));
+    }
+    if self_closing {
+        return None;
+    }
+    let lower_tag: String = tag_name.to_ascii_lowercase();
+    let is_supported: bool = matches!(
+        lower_tag.as_str(),
+        "b" | SMD_INLINE_TAG_STRONG
+            | "i"
+            | "em"
+            | "u"
+            | "ins"
+            | "s"
+            | "del"
+            | SMD_INLINE_TAG_CODE
+            | "kbd"
+            | SMD_INLINE_TAG_MARK
+            | "sup"
+            | "sub"
+            | "a"
+    );
+    if !is_supported {
+        return None;
+    }
+    let close_needle: String = format!("</{lower_tag}>");
+    let after_open_pos: usize = start + close_open + 1;
+    let tail_lower: String = text[after_open_pos..].to_ascii_lowercase();
+    let rel_close: usize = tail_lower.find(close_needle.as_str())?;
+    let inner_text: &str = &text[after_open_pos..after_open_pos + rel_close];
+    let next_pos: usize = after_open_pos + rel_close + close_needle.len();
+    let span: StreamingMdInline = match lower_tag.as_str() {
+        "b" | SMD_INLINE_TAG_STRONG => StreamingMdInline::Bold(inner_text.to_string()),
+        "i" | "em" => StreamingMdInline::Italic(inner_text.to_string()),
+        "u" | "ins" => StreamingMdInline::Underline(inner_text.to_string()),
+        "s" | "del" => StreamingMdInline::Strike(inner_text.to_string()),
+        SMD_INLINE_TAG_CODE => StreamingMdInline::Code(inner_text.to_string()),
+        "kbd" => StreamingMdInline::Kbd(inner_text.to_string()),
+        SMD_INLINE_TAG_MARK => StreamingMdInline::Highlight(inner_text.to_string()),
+        "sup" => StreamingMdInline::Sup(inner_text.to_string()),
+        "sub" => StreamingMdInline::Sub(inner_text.to_string()),
+        "a" => {
+            let lower_attrs: String = tag_core.to_ascii_lowercase();
+            let url: String = if let Some(href_idx) = lower_attrs.find("href=") {
+                let val_part: &str = tag_core[href_idx + 5..].trim_start();
+                if let Some(stripped) = val_part.strip_prefix('"') {
+                    stripped.split('"').next().unwrap_or("").to_string()
+                } else if let Some(stripped) = val_part.strip_prefix('\'') {
+                    stripped.split('\'').next().unwrap_or("").to_string()
+                } else {
+                    val_part.split_whitespace().next().unwrap_or("").to_string()
+                }
+            } else {
+                String::new()
+            };
+            StreamingMdInline::Link {
+                label: inner_text.to_string(),
+                url,
+            }
+        }
+        _ => return None,
+    };
+    Some((span, next_pos))
+}
+
+/// Parses inline Markdown spans including bold, italic, strike, highlight, inline HTML tags, code, inline math, links, images, `[1]` citations, and `[^id]` footnotes.
 ///
 /// # Arguments
 ///
@@ -391,10 +503,35 @@ pub fn parse_streaming_inlines(text: &str) -> Vec<StreamingMdInline> {
             idx = close_pos + 2;
             continue;
         }
-        let ch: char = text[idx..].chars().next().unwrap_or(' ');
-        let next_idx: usize = idx + ch.len_utf8();
-        push_inline_text(&mut out, &text[idx..next_idx]);
-        idx = next_idx;
+        if cur == SMD_BYTE_EQ
+            && idx + 1 < bytes.len()
+            && bytes[idx + 1] == SMD_BYTE_EQ
+            && let Some(close_pos) = find_closing_emph(bytes, idx + 2, SMD_BYTE_EQ, 2)
+        {
+            out.push(StreamingMdInline::Highlight(
+                text[idx + 2..close_pos].to_string(),
+            ));
+            idx = close_pos + 2;
+            continue;
+        }
+        if cur == SMD_BYTE_LT
+            && let Some((html_inline, next_pos)) = try_parse_inline_html(text, idx)
+        {
+            out.push(html_inline);
+            idx = next_pos;
+            continue;
+        }
+        if is_inline_special_byte(cur) {
+            push_inline_text(&mut out, &text[idx..idx + 1]);
+            idx += 1;
+            continue;
+        }
+        let plain_start: usize = idx;
+        idx += 1;
+        while idx < bytes.len() && !is_inline_special_byte(bytes[idx]) {
+            idx += 1;
+        }
+        push_inline_text(&mut out, &text[plain_start..idx]);
     }
     out
 }
@@ -588,7 +725,7 @@ fn parse_list_item_line(line: &str) -> Option<(bool, usize, usize, Option<bool>,
     let trimmed: &str = line.trim_start();
     let bytes: &[u8] = trimmed.as_bytes();
     if bytes.len() >= 2
-        && (bytes[0] == SMD_BYTE_DASH || bytes[0] == SMD_BYTE_STAR || bytes[0] == b'+')
+        && (bytes[0] == SMD_BYTE_DASH || bytes[0] == SMD_BYTE_STAR || bytes[0] == SMD_BYTE_PLUS)
         && bytes[1] == SMD_BYTE_SPACE
     {
         let body: &str = &trimmed[2..];
@@ -601,7 +738,7 @@ fn parse_list_item_line(line: &str) -> Option<(bool, usize, usize, Option<bool>,
     }
     if digits_end > 0
         && digits_end + 1 < bytes.len()
-        && (bytes[digits_end] == b'.' || bytes[digits_end] == SMD_BYTE_RPAREN)
+        && (bytes[digits_end] == SMD_BYTE_DOT || bytes[digits_end] == SMD_BYTE_RPAREN)
         && bytes[digits_end + 1] == SMD_BYTE_SPACE
     {
         let start_num: usize = trimmed[..digits_end].parse::<usize>().unwrap_or(1);
@@ -685,9 +822,13 @@ fn starts_new_block_construct(line: &str, next_line: Option<&str>) -> bool {
     if trimmed.is_empty() {
         return true;
     }
-    let lower: String = trimmed.to_ascii_lowercase();
-    if lower.starts_with(SMD_THINK_OPEN)
-        || detect_fence_open(line).is_some()
+    if trimmed.as_bytes().first().copied() == Some(SMD_BYTE_LT) {
+        let lower: String = trimmed.to_ascii_lowercase();
+        if lower.starts_with(SMD_THINK_OPEN) || lower.starts_with(SMD_DETAILS_OPEN) {
+            return true;
+        }
+    }
+    if detect_fence_open(line).is_some()
         || trimmed.starts_with(SMD_MATH_DISPLAY_DELIM)
         || parse_atx_heading_line(line).is_some()
         || is_horizontal_rule_line(line)
@@ -736,60 +877,137 @@ pub(crate) fn try_parse_one_block(
     }
     let line0: &str = line_slice(tail, spans[first_idx]);
     let trimmed0: &str = line0.trim();
-    let lower0: String = trimmed0.to_ascii_lowercase();
-    if lower0.starts_with(SMD_THINK_OPEN) {
-        let block_start: usize = spans[first_idx].get_start();
-        let rem_lower: String = tail[block_start..].to_ascii_lowercase();
-        if let Some(open_rel) = rem_lower.find(SMD_THINK_OPEN) {
-            let content_start_rel: usize = open_rel + SMD_THINK_OPEN.len();
-            if let Some(close_rel_after) = rem_lower[content_start_rel..].find(SMD_THINK_CLOSE) {
-                let close_rel: usize = content_start_rel + close_rel_after;
-                let close_end_abs: usize = block_start + close_rel + SMD_THINK_CLOSE.len();
-                let mut consumed: usize = close_end_abs;
-                let mut found_nl: bool = false;
-                let bytes: &[u8] = tail.as_bytes();
-                while consumed < bytes.len()
-                    && (bytes[consumed] == SMD_BYTE_SPACE || bytes[consumed] == SMD_BYTE_CR)
+    if trimmed0.as_bytes().first().copied() == Some(SMD_BYTE_LT) {
+        let lower0: String = trimmed0.to_ascii_lowercase();
+        if lower0.starts_with(SMD_THINK_OPEN) {
+            let block_start: usize = spans[first_idx].get_start();
+            let rem_lower: String = tail[block_start..].to_ascii_lowercase();
+            if let Some(open_rel) = rem_lower.find(SMD_THINK_OPEN) {
+                let content_start_rel: usize = open_rel + SMD_THINK_OPEN.len();
+                if let Some(close_rel_after) = rem_lower[content_start_rel..].find(SMD_THINK_CLOSE)
                 {
-                    consumed += 1;
+                    let close_rel: usize = content_start_rel + close_rel_after;
+                    let close_end_abs: usize = block_start + close_rel + SMD_THINK_CLOSE.len();
+                    let mut consumed: usize = close_end_abs;
+                    let mut found_nl: bool = false;
+                    let bytes: &[u8] = tail.as_bytes();
+                    while consumed < bytes.len()
+                        && (bytes[consumed] == SMD_BYTE_SPACE || bytes[consumed] == SMD_BYTE_CR)
+                    {
+                        consumed += 1;
+                    }
+                    if consumed < bytes.len() && bytes[consumed] == SMD_BYTE_NEWLINE {
+                        consumed += 1;
+                        found_nl = true;
+                    } else if consumed < bytes.len() {
+                        consumed = close_end_abs;
+                        found_nl = true;
+                    }
+                    if !is_eof && !found_nl {
+                        return None;
+                    }
+                    let content: String = tail
+                        [block_start + content_start_rel..block_start + close_rel]
+                        .trim()
+                        .to_string();
+                    return Some((
+                        StreamingMdBlockKind::Thinking {
+                            content,
+                            is_open: false,
+                            elapsed_ms: thinking_elapsed_ms,
+                        },
+                        consumed,
+                        None,
+                    ));
                 }
-                if consumed < bytes.len() && bytes[consumed] == SMD_BYTE_NEWLINE {
-                    consumed += 1;
-                    found_nl = true;
-                } else if consumed < bytes.len() {
-                    consumed = close_end_abs;
-                    found_nl = true;
-                }
-                if !is_eof && !found_nl {
+                if !is_eof {
                     return None;
                 }
-                let content: String = tail
-                    [block_start + content_start_rel..block_start + close_rel]
-                    .trim()
-                    .to_string();
+                let content: String = tail[block_start + content_start_rel..].trim().to_string();
                 return Some((
                     StreamingMdBlockKind::Thinking {
                         content,
                         is_open: false,
                         elapsed_ms: thinking_elapsed_ms,
                     },
+                    tail.len(),
+                    None,
+                ));
+            }
+        }
+        if lower0.starts_with(SMD_DETAILS_OPEN) {
+            let block_start: usize = spans[first_idx].get_start();
+            let rem_slice: &str = &tail[block_start..];
+            let rem_lower: String = rem_slice.to_ascii_lowercase();
+            if let Some(open_end_rel) = rem_slice.find('>') {
+                let open_tag_lower: &str = &rem_lower[..open_end_rel];
+                let initially_open: bool = open_tag_lower
+                    .split_whitespace()
+                    .skip(1)
+                    .any(|attr: &str| attr == "open" || attr.starts_with("open="));
+                let inner_start_rel: usize = open_end_rel + 1;
+                let (inner_raw, consumed): (&str, usize) = if let Some(close_rel_after) =
+                    rem_lower[inner_start_rel..].find(SMD_DETAILS_CLOSE)
+                {
+                    let close_rel: usize = inner_start_rel + close_rel_after;
+                    let close_end_abs: usize = block_start + close_rel + SMD_DETAILS_CLOSE.len();
+                    let mut end_pos: usize = close_end_abs;
+                    let mut found_nl: bool = false;
+                    let bytes: &[u8] = tail.as_bytes();
+                    while end_pos < bytes.len()
+                        && (bytes[end_pos] == SMD_BYTE_SPACE || bytes[end_pos] == SMD_BYTE_CR)
+                    {
+                        end_pos += 1;
+                    }
+                    if end_pos < bytes.len() && bytes[end_pos] == SMD_BYTE_NEWLINE {
+                        end_pos += 1;
+                        found_nl = true;
+                    } else if end_pos < bytes.len() {
+                        end_pos = close_end_abs;
+                        found_nl = true;
+                    }
+                    if !is_eof && !found_nl {
+                        return None;
+                    }
+                    (&rem_slice[inner_start_rel..close_rel], end_pos)
+                } else {
+                    if !is_eof {
+                        return None;
+                    }
+                    (&rem_slice[inner_start_rel..], tail.len())
+                };
+                let inner_lower: String = inner_raw.to_ascii_lowercase();
+                let (summary, body): (String, String) = if let Some(sum_open) =
+                    inner_lower.find(SMD_SUMMARY_OPEN)
+                    && let Some(sum_gt_rel) = inner_raw[sum_open..].find('>')
+                    && let Some(sum_close_rel) =
+                        inner_lower[sum_open + sum_gt_rel + 1..].find(SMD_SUMMARY_CLOSE)
+                {
+                    let sum_start: usize = sum_open + sum_gt_rel + 1;
+                    let sum_end: usize = sum_start + sum_close_rel;
+                    let sum_text: String = inner_raw[sum_start..sum_end].trim().to_string();
+                    let after_sum: usize = sum_end + SMD_SUMMARY_CLOSE.len();
+                    let mut body_text: String = String::new();
+                    let before_sum: &str = inner_raw[..sum_open].trim();
+                    if !before_sum.is_empty() {
+                        body_text.push_str(before_sum);
+                        body_text.push('\n');
+                    }
+                    body_text.push_str(inner_raw[after_sum..].trim());
+                    (sum_text, body_text.trim().to_string())
+                } else {
+                    ("Details".to_string(), inner_raw.trim().to_string())
+                };
+                return Some((
+                    StreamingMdBlockKind::Details {
+                        summary,
+                        body,
+                        is_open: initially_open,
+                    },
                     consumed,
                     None,
                 ));
             }
-            if !is_eof {
-                return None;
-            }
-            let content: String = tail[block_start + content_start_rel..].trim().to_string();
-            return Some((
-                StreamingMdBlockKind::Thinking {
-                    content,
-                    is_open: false,
-                    elapsed_ms: thinking_elapsed_ms,
-                },
-                tail.len(),
-                None,
-            ));
         }
     }
     if let Some((marker, min_len, lang_lower)) = detect_fence_open(line0) {
@@ -843,6 +1061,8 @@ pub(crate) fn try_parse_one_block(
                 StreamingMdBlockKind::Mermaid { source: code_body }
             } else if lang_lower == SMD_LANG_ECHART || lang_lower == SMD_LANG_ECHARTS {
                 StreamingMdBlockKind::EChart { source: code_body }
+            } else if lang_lower == SMD_LANG_HTML {
+                StreamingMdBlockKind::Html { source: code_body }
             } else if lang_lower == SMD_LANG_MATH || lang_lower == SMD_LANG_LATEX {
                 StreamingMdBlockKind::DisplayMath {
                     expression: code_body,

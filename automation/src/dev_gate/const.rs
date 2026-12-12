@@ -120,13 +120,25 @@ pub(crate) const HTTP_PATH_RUNTIME_TELEMETRY: &str = "/euv/runtime-telemetry";
     not(target_arch = "wasm32")
 ))]
 pub(crate) const HTTP_PATH_PANIC_FORENSICS: &str = "/euv/panic-forensics";
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
 pub(crate) const HTTP_QUERY_SUITE_PREFIX: &str = "suite=";
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
 pub(crate) const HTTP_QUERY_VIEWPORTS_PREFIX: &str = "viewports=";
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
 pub(crate) const HTTP_QUERY_FAIL_FAST_PREFIX: &str = "fail_fast=";
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
 pub(crate) const HTTP_QUERY_TRUE: &str = "true";
 #[cfg(all(
     any(debug_assertions, feature = "devtools"),

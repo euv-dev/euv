@@ -44,6 +44,36 @@ pub(crate) struct HtmlCssProps {
     /// Spacing gap override in logical pixels.
     #[get(skip)]
     pub(crate) gap: Option<f32>,
+    /// Container outer margin override.
+    #[get(skip)]
+    pub(crate) margin: Option<Edges>,
+    /// Explicit border stroke color override.
+    #[get(skip)]
+    pub(crate) border_color: Option<Color>,
+    /// Explicit border stroke width override in logical pixels.
+    #[get(skip)]
+    pub(crate) border_width: Option<f32>,
+    /// Explicit italic style override.
+    #[get(skip)]
+    pub(crate) font_italic: Option<bool>,
+    /// Explicit underline decoration override.
+    #[get(skip)]
+    pub(crate) text_underline: Option<bool>,
+    /// Explicit strikethrough decoration override.
+    #[get(skip)]
+    pub(crate) text_strikethrough: Option<bool>,
+    /// Explicit line-height multiplier override.
+    #[get(skip)]
+    pub(crate) line_height: Option<f32>,
+    /// Explicit element opacity override (`0.0..=1.0`).
+    #[get(skip)]
+    pub(crate) opacity: Option<f32>,
+    /// Explicit flex main-axis alignment override.
+    #[get(skip)]
+    pub(crate) justify_content: Option<JustifyContent>,
+    /// Explicit flex cross-axis alignment override.
+    #[get(skip)]
+    pub(crate) align_items: Option<AlignItems>,
 }
 
 /// Single simple CSS rule extracted from an embedded `<style>` block.
@@ -91,16 +121,27 @@ pub(crate) struct HtmlInlineTextStyle {
     /// Active text alignment.
     #[get(type(copy))]
     pub(crate) align: TextAlign,
+    /// Optional explicit line-height multiplier override.
+    #[get(skip)]
+    pub(crate) line_height: Option<f32>,
 }
 
-/// Shared rendering state passed through the HTML-to-SceneTree builder.
+/// Shared rendering state passed through the HTML-to-SceneTree builder with O(1) indexed stylesheet lookup.
 #[derive(Clone, Data, Debug)]
 pub(crate) struct HtmlRenderContext {
     /// Active design-system theme tokens for Light and Dark modes.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Embedded CSS rules parsed from `<style>` blocks.
+    /// Embedded CSS rules parsed from `<style>` blocks in source cascade order.
     pub(crate) rules: Vec<HtmlStyleRule>,
+    /// Indices into `rules` keyed by lowercase tag name (`div`, `h1`, or `tag.class`).
+    pub(crate) rules_by_tag: HashMap<String, Vec<usize>>,
+    /// Indices into `rules` keyed by lowercase class name (`.card`).
+    pub(crate) rules_by_class: HashMap<String, Vec<usize>>,
+    /// Indices into `rules` keyed by lowercase element id (`#hero`).
+    pub(crate) rules_by_id: HashMap<String, Vec<usize>>,
+    /// Indices into `rules` for universal `*` rules.
+    pub(crate) wildcard_rules: Vec<usize>,
     /// Running count of emitted scene nodes capped by `HTML_PREVIEW_MAX_NODES`.
     #[get(type(copy))]
     pub(crate) node_count: usize,

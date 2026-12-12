@@ -370,19 +370,15 @@ pub fn compute_clamped_scissor_rect(
     let vw: u32 = viewport_width.max(1);
     let vh: u32 = viewport_height.max(1);
     if scissor.get_width() > 0.0 && scissor.get_height() > 0.0 {
-        let sx: u32 = (scissor.get_x().max(0.0).floor() as u32).min(vw.saturating_sub(1));
-        let sy: u32 = (scissor.get_y().max(0.0).floor() as u32).min(vh.saturating_sub(1));
-        let sw: u32 = scissor
-            .get_width()
-            .max(1.0)
-            .ceil()
-            .min((vw.saturating_sub(sx)) as f32) as u32;
-        let sh: u32 = scissor
-            .get_height()
-            .max(1.0)
-            .ceil()
-            .min((vh.saturating_sub(sy)) as f32) as u32;
-        (sx, sy, sw.max(1), sh.max(1))
+        let sx0: u32 = (scissor.get_x().max(0.0).floor() as u32).min(vw);
+        let sy0: u32 = (scissor.get_y().max(0.0).floor() as u32).min(vh);
+        let sx1: u32 = (scissor.right().max(0.0).ceil() as u32).min(vw);
+        let sy1: u32 = (scissor.bottom().max(0.0).ceil() as u32).min(vh);
+        let sx: u32 = sx0.min(vw.saturating_sub(1));
+        let sy: u32 = sy0.min(vh.saturating_sub(1));
+        let sw: u32 = sx1.saturating_sub(sx).max(1).min(vw.saturating_sub(sx));
+        let sh: u32 = sy1.saturating_sub(sy).max(1).min(vh.saturating_sub(sy));
+        (sx, sy, sw, sh)
     } else {
         (0, 0, vw, vh)
     }

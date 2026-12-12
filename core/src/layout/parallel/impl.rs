@@ -713,6 +713,14 @@ impl ParallelLayoutSolver {
     }
 
     /// Commits computed `ParallelOutputArena` geometry using a cached bijection validation signature across unchanged topology revisions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Retained scene receiving layout bounds.
+    /// - `&mut SceneLayoutSoa` - Dense layout snapshot to synchronize.
+    /// - `&ParallelOutputArena` - Completed layout outputs.
+    /// - `&mut SplitLayoutCache` - Caches updated by this commit.
+    /// - `&mut Option<(u64, usize, usize)>` - Last validated topology signature.
     fn commit_arena_to_tree_with_sig(
         tree: &mut SceneTree,
         soa: &mut SceneLayoutSoa,

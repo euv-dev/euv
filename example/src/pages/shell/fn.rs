@@ -465,6 +465,32 @@ pub(crate) fn mount_native_app_shell(
         let _: bool = brand_route_sig.set_if_changed(ROUTE_OVERVIEW.to_string());
         request_shell_chrome_reveal();
     };
+    let vp_sig_shell: Signal<Size> = ui_context.get_viewport_size();
+    let host: PlatformKind = ui_context.get_platform();
+    let touch_host: bool = host.is_mobile_or_tablet()
+        || matches!(
+            host,
+            PlatformKind::Web
+                | PlatformKind::MiniApp
+                | PlatformKind::QuickApp
+                | PlatformKind::Wearable
+        );
+    let init_auto_hide_effective: bool = touch_host
+        && (host != PlatformKind::Web
+            || vp_sig_shell.get_untracked().get_width() < DESKTOP_LAYOUT_BREAKPOINT)
+        && state_shell.get_auto_hide_chrome().get_untracked();
+    let effective_auto_hide_sig: Signal<bool> = Signal::new(init_auto_hide_effective);
+    let state_auto_hide_pref: Signal<bool> = state_shell.get_auto_hide_chrome();
+    let (auto_hide_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let vp_w: f32 = vp_sig_shell.get().get_width();
+            let pref_enabled: bool = state_auto_hide_pref.get();
+            let next_effective: bool = touch_host
+                && (host != PlatformKind::Web || vp_w < DESKTOP_LAYOUT_BREAKPOINT)
+                && pref_enabled;
+            let _: bool = effective_auto_hide_sig.set_if_changed(next_effective);
+        })
+    });
     let shell_node: NodeId = view! {
         EuvAppShell {
             brand: SHOWCASE_BRAND.to_string()
@@ -483,10 +509,16 @@ pub(crate) fn mount_native_app_shell(
             swipe_routes_enabled: state_shell.get_swipe_routing()
             show_fps: true
             show_fps_signal: state_shell.get_show_fps_hud()
-            auto_hide_chrome_on_scroll: true
-            auto_hide_chrome_signal: state_shell.get_auto_hide_chrome()
+            auto_hide_chrome_on_scroll: init_auto_hide_effective
+            auto_hide_chrome_signal: effective_auto_hide_sig
         }
     };
+    ui_context.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(shell_node, auto_hide_scope);
+        },
+        (),
+    );
     let scheme_portal: NodeId = mount_topbar_scheme_dropdown_portal(
         state_shell,
         scheme_menu_open,

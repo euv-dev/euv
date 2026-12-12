@@ -217,6 +217,38 @@ pub(crate) fn draw_viewport3d_selection_overlay(
 ///
 /// # Arguments
 ///
+/// Clamps raw `(width, height)` uniformly to fit within `(max_w, max_h)` while strictly preserving aspect ratio.
+///
+/// # Arguments
+///
+/// - `f32` - Desired raw width in pixels.
+/// - `f32` - Desired raw height in pixels.
+/// - `u32` - Maximum allowed width in pixels.
+/// - `u32` - Maximum allowed height in pixels.
+///
+/// # Returns
+///
+/// - `(u32, u32)` - Aspect-preserving clamped `(width, height)` with each dimension `>= 64`.
+#[inline]
+#[must_use]
+fn clamp_viewport3d_aspect_preserving(
+    raw_w: f32,
+    raw_h: f32,
+    max_w: u32,
+    max_h: u32,
+) -> (u32, u32) {
+    let w: f32 = raw_w.max(64.0);
+    let h: f32 = raw_h.max(64.0);
+    let scale_down: f32 = ((max_w as f32) / w).min((max_h as f32) / h).min(1.0);
+    let out_w: u32 = ((w * scale_down).round().max(64.0) as u32).min(max_w);
+    let out_h: u32 = ((h * scale_down).round().max(64.0) as u32).min(max_h);
+    (out_w, out_h)
+}
+
+/// Renders one `World3D` frame into `display_list`, preferring hardware GPU `DirectGpuScenePass::PbrScene` with automatic CPU `Renderer3D` fallback.
+///
+/// # Arguments
+///
 /// - `&Rc<RefCell<World3D>>` - Shared mutable 3D scene graph.
 /// - `&Rc<RefCell<Option<Box<Renderer3D>>>>` - Shared lazily allocated CPU fallback renderer.
 /// - `&Rc<RefCell<GpuUploadBelt>>` - Shared frame-budgeted GPU staging upload belt.
@@ -244,10 +276,12 @@ pub fn render_viewport3d_world_frame(
     let mut selection_overlay: Option<(AxisAlignedBox3D, Mat4)> = None;
     if direct_gpu {
         let scale: f32 = display_list.get_scale_factor().clamp(0.5, 4.0);
-        let phys_w: u32 =
-            ((bounds.get_width() * scale).round().max(64.0) as u32).min(VIEWPORT3D_GPU_MAX_WIDTH);
-        let phys_h: u32 =
-            ((bounds.get_height() * scale).round().max(64.0) as u32).min(VIEWPORT3D_GPU_MAX_HEIGHT);
+        let (phys_w, phys_h): (u32, u32) = clamp_viewport3d_aspect_preserving(
+            bounds.get_width() * scale,
+            bounds.get_height() * scale,
+            VIEWPORT3D_GPU_MAX_WIDTH,
+            VIEWPORT3D_GPU_MAX_HEIGHT,
+        );
         let pass_opt: Option<(Box<GpuPbrScenePass>, GpuPbrCullStats)> = {
             let world_borrow: Result<RefMut<'_, World3D>, _> = world_rc.try_borrow_mut();
             let belt_borrow: Result<RefMut<'_, GpuUploadBelt>, _> = belt_rc.try_borrow_mut();
@@ -292,10 +326,12 @@ pub fn render_viewport3d_world_frame(
             return;
         }
     }
-    let width_u32: u32 =
-        (bounds.get_width().round().max(64.0) as u32).min(VIEWPORT3D_CPU_MAX_WIDTH);
-    let height_u32: u32 =
-        (bounds.get_height().round().max(64.0) as u32).min(VIEWPORT3D_CPU_MAX_HEIGHT);
+    let (width_u32, height_u32): (u32, u32) = clamp_viewport3d_aspect_preserving(
+        bounds.get_width(),
+        bounds.get_height(),
+        VIEWPORT3D_CPU_MAX_WIDTH,
+        VIEWPORT3D_CPU_MAX_HEIGHT,
+    );
     let rendered_opt: Option<ImageBuffer> = {
         let world_borrow: Result<RefMut<'_, World3D>, _> = world_rc.try_borrow_mut();
         let renderer_borrow: Result<RefMut<'_, Option<Box<Renderer3D>>>, _> =
@@ -324,6 +360,7 @@ pub fn render_viewport3d_world_frame(
             rect: bounds,
             buffer,
             radius: CornerRadius::all(0.0),
+            opacity: 1.0,
         });
         if let Some((sel_bounds, vp)) = selection_overlay {
             draw_viewport3d_selection_overlay(sel_bounds, &vp, bounds, display_list, tokens);
@@ -764,11 +801,20 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
                     .try_borrow()
                     .ok()
                     .and_then(|slot: Ref<'_, Option<ImageBuffer>>| slot.clone());
-                if let Some(buffer) = cached_opt {
+                let cached_matches_aspect: bool =
+                    cached_opt.as_ref().is_some_and(|buf: &ImageBuffer| {
+                        let bw: f32 = buf.get_width().max(1) as f32;
+                        let bh: f32 = buf.get_height().max(1) as f32;
+                        let target_aspect: f32 =
+                            bounds.get_width().max(1.0) / bounds.get_height().max(1.0);
+                        ((bw / bh) - target_aspect).abs() <= target_aspect * 0.03
+                    });
+                if cached_matches_aspect && let Some(buffer) = cached_opt {
                     display_list.push(DrawCommand::Image {
                         rect: bounds,
                         buffer,
                         radius: CornerRadius::all(0.0),
+                        opacity: 1.0,
                     });
                 } else {
                     draw_viewport3d_studio_grid(cam, bounds, display_list, live_tokens);
@@ -1205,11 +1251,13 @@ fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
         Text::Size(Length::Number(11.5))
         Text::Color(palette.get_muted_foreground())
     };
+    let pick_color: Color =
+        palette.readable_foreground_with(palette.get_primary(), palette.get_card());
     let pick_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Text::Size(Length::Number(11.5))
         Text::Family(FontFamily::Monospace)
-        Text::Color(palette.get_primary())
+        Text::Color(pick_color)
     };
     let section_heading_style: Style = style! {
         Width::Size(Length::Percent(100.0))

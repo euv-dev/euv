@@ -557,3 +557,16 @@ pub(crate) const VSCODE_ICONS_MANIFEST_SRC_DIR: &str = "src";
 
 /// Relative `icons` subdirectory referenced by `../../icons/<name>.svg` manifest links.
 pub(crate) const VSCODE_ICONS_SUBDIR_NAME: &str = "icons";
+pub(crate) const JSONC_QUOTE: u8 = b'"';
+pub(crate) const JSONC_SLASH: u8 = b'/';
+pub(crate) const JSONC_STAR: u8 = b'*';
+pub(crate) const JSONC_COMMA: u8 = b',';
+pub(crate) const JSONC_OBJECT_END: u8 = b'}';
+pub(crate) const JSONC_ARRAY_END: u8 = b']';
+pub(crate) const PORCELAIN_IGNORED: u8 = b'!';
+pub(crate) const PORCELAIN_UNTRACKED: u8 = b'?';
+pub(crate) const PORCELAIN_UNMERGED: u8 = b'U';
+pub(crate) const PORCELAIN_ADDED: u8 = b'A';
+pub(crate) const PORCELAIN_DELETED: u8 = b'D';
+pub(crate) const PORCELAIN_RENAMED: u8 = b'R';
+pub(crate) const PORCELAIN_MODIFIED: u8 = b'M';

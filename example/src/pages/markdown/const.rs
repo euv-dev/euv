@@ -1,3 +1,4 @@
+pub(crate) const SHORTCODE_UNDERSCORE: u8 = b'_';
 pub(crate) const MD_STUDIO_TITLE: &str = "Markdown & Code";
 pub(crate) const MD_STUDIO_SUBTITLE: &str =
     "Native GFM prose, alerts, math, footnotes, no-ellipsis tables & Eva Bold code blocks.";
@@ -239,7 +240,6 @@ pub(crate) const MD_SAMPLE_HTML: &str = r##"<!DOCTYPE html>
 </body>
 </html>"##;
 pub(crate) const MD_CODE_MAX_HEIGHT: f32 = 220.0;
-
 pub(crate) const MD_LINK_BENCH_TITLE: &str = "Hyperlink & WebView Test Bench";
 pub(crate) const MD_LINK_BENCH_SUB: &str = "Test opening links inside an embedded bottom half-sheet WebView drawer or launching via the system default browser.";
 pub(crate) const MD_LINK_MODE_WEBVIEW: &str = "WebView Sheet";

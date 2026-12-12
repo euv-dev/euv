@@ -37,6 +37,7 @@ fn android_ios_direct_gpu_batch_emission_covers_all_primitives_with_zero_cpu_mir
         rect: Rect::new(24.0, 320.0, 64.0, 64.0),
         buffer: img,
         radius: CornerRadius::all(6.0),
+        opacity: 1.0,
     });
     display_list.push(DrawCommand::Circle {
         center: Point::new(120.0, 420.0),

@@ -3502,29 +3502,24 @@ fn macos_ime_transient_contention_never_drops_state_or_composition() {
             *reset = MacOsImeState::default();
         }
         let expected_rect: Rect = Rect::new(12.0, 24.0, 120.0, 22.0);
-        let (locked_tx, locked_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
-        let holder: thread::JoinHandle<()> = thread::spawn(move || {
-            let guard: RwLockWriteGuard<'_, MacOsImeState> = MACOS_IME_STATE.blocking_write();
-            let _: Result<(), mpsc::SendError<()>> = locked_tx.send(());
-            thread::sleep(Duration::from_millis(200));
-            drop(guard);
-        });
-        locked_rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("macOS IME write lock acquired");
+        let state_guard: RwLockWriteGuard<'_, MacOsImeState> = MACOS_IME_STATE.blocking_write();
+        let (started_tx, started_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
         let (state_done_tx, state_done_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) =
             mpsc::channel();
         let state_writer: thread::JoinHandle<()> = thread::spawn(move || {
+            started_tx.send(()).expect("SetIme writer started");
             macos_set_ime_state(0, 0, true, expected_rect);
             let _: Result<(), mpsc::SendError<()>> = state_done_tx.send(());
         });
-        assert!(
-            state_done_rx
-                .recv_timeout(Duration::from_millis(100))
-                .is_err(),
+        started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("SetIme writer reached the contended path");
+        assert_eq!(
+            state_done_rx.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout),
             "SetIme must wait for transient IME contention instead of dropping its state transition"
         );
-        holder.join().expect("macOS IME lock holder joined");
+        drop(state_guard);
         state_writer.join().expect("contended SetIme writer joined");
         state_done_rx
             .recv_timeout(Duration::from_secs(2))

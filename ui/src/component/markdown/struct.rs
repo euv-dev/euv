@@ -206,7 +206,7 @@ pub struct EuvCodeBlock {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) language: EuvCodeLanguage,
-    /// Optional filename displayed in the header bar (e.g. `"src/main.rs"`).
+    /// Optional filename for automatic preview detection, not a visible toolbar label.
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]
@@ -645,6 +645,11 @@ pub struct EuvMarkdown {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) text_select: Option<TextSelectMode>,
+    /// Optional explicit text selection mode forwarded exclusively to fenced `EuvCodeBlock` blocks (`None` defaults to `TextSelectMode::None`).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) code_text_select: Option<TextSelectMode>,
     /// Optional relative asset base prefix used when resolving local Markdown image URLs (e.g. `"./"` or `"../"`).
     #[new(skip)]
     #[prop(custom)]

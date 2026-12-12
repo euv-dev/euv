@@ -14,6 +14,14 @@ pub(crate) const HEAL_LANG_MERMAID: &str = "mermaid";
 pub(crate) const HEAL_LANG_ECHART: &str = "echart";
 /// Alternate plural language tag for ECharts diagrams held as live code while streaming.
 pub(crate) const HEAL_LANG_ECHARTS: &str = "echarts";
+/// Language tag for HTML preview blocks held as live code while streaming.
+pub(crate) const HEAL_LANG_HTML: &str = "html";
+/// Opening collapsible details tag token.
+pub(crate) const HEAL_DETAILS_OPEN: &str = "<details";
+/// Closing collapsible details tag token.
+pub(crate) const HEAL_DETAILS_CLOSE: &str = "</details>";
+/// Newline plus closing details tag appended while `<details>` is still streaming.
+pub(crate) const HEAL_DETAILS_CLOSE_LINE: &str = "\n</details>";
 /// Default table column separator cell inserted when healing incomplete GFM tables.
 pub(crate) const HEAL_TABLE_SEP_CELL: &str = " --- |";
 /// Empty table cell padded onto incomplete trailing GFM table rows.
@@ -26,12 +34,16 @@ pub(crate) const HEAL_IMAGE_PLACEHOLDER_PREFIX: &str = "[Image: ";
 pub(crate) const HEAL_EMPH_BOLD: &str = "**";
 /// Strikethrough emphasis delimiter.
 pub(crate) const HEAL_EMPH_STRIKE: &str = "~~";
+/// Highlight emphasis delimiter.
+pub(crate) const HEAL_EMPH_HIGHLIGHT: &str = "==";
 /// Italic emphasis delimiter.
 pub(crate) const HEAL_EMPH_ITALIC: &str = "*";
 /// ASCII byte for backtick fence or inline code.
 pub(crate) const HEAL_BYTE_BACKTICK: u8 = b'`';
 /// ASCII byte for tilde fence or strikethrough.
 pub(crate) const HEAL_BYTE_TILDE: u8 = b'~';
+/// ASCII byte for equals highlight delimiter.
+pub(crate) const HEAL_BYTE_EQ: u8 = b'=';
 /// ASCII byte for dollar math delimiter.
 pub(crate) const HEAL_BYTE_DOLLAR: u8 = b'$';
 /// ASCII byte for asterisk emphasis.
@@ -60,3 +72,4 @@ pub(crate) const HEAL_BYTE_LT: u8 = b'<';
 pub(crate) const HEAL_BYTE_NEWLINE: u8 = b'\n';
 /// ASCII byte for space.
 pub(crate) const HEAL_BYTE_SPACE: u8 = b' ';
+pub(crate) const HEAL_BYTE_GT: u8 = b'>';

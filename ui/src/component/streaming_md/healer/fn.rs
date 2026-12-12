@@ -70,7 +70,7 @@ pub(crate) fn is_fence_close(line: &str, marker: u8, min_len: usize) -> bool {
     line[idx..].trim().is_empty()
 }
 
-/// Returns `true` when a lowercase fence language tag names a visual diagram block (`mermaid`, `echart`, or `echarts`).
+/// Returns `true` when a lowercase fence language tag names a visual diagram or live HTML block (`mermaid`, `echart`, `echarts`, or `html`).
 ///
 /// # Arguments
 ///
@@ -78,13 +78,16 @@ pub(crate) fn is_fence_close(line: &str, marker: u8, min_len: usize) -> bool {
 ///
 /// # Returns
 ///
-/// - `bool` - `true` for diagram languages held as live code while streaming.
+/// - `bool` - `true` for rich visual languages held as live code while streaming.
 #[must_use]
 pub fn is_diagram_fence_lang(lang: &str) -> bool {
-    lang == HEAL_LANG_MERMAID || lang == HEAL_LANG_ECHART || lang == HEAL_LANG_ECHARTS
+    lang == HEAL_LANG_MERMAID
+        || lang == HEAL_LANG_ECHART
+        || lang == HEAL_LANG_ECHARTS
+        || lang == HEAL_LANG_HTML
 }
 
-/// Strips a dangling partial `<think>` or `</think>` prefix at the very end of `text`.
+/// Strips a dangling partial HTML or `<think>`/`<details>` tag prefix at the very end of `text` (without touching math comparisons like `a < b`).
 ///
 /// # Arguments
 ///
@@ -92,22 +95,36 @@ pub fn is_diagram_fence_lang(lang: &str) -> bool {
 ///
 /// # Returns
 ///
-/// - `&str` - Slice with any incomplete trailing reasoning tag prefix removed.
-fn strip_partial_trailing_think_tag(text: &str) -> &str {
+/// - `&str` - Slice with any incomplete trailing tag prefix removed.
+fn strip_partial_trailing_html_tag(text: &str) -> &str {
     let bytes: &[u8] = text.as_bytes();
-    let max_lookback: usize = HEAL_THINK_CLOSE.len().saturating_sub(1);
+    let max_lookback: usize = 32;
     let start_scan: usize = bytes.len().saturating_sub(max_lookback);
     let mut pos: usize = bytes.len();
     while pos > start_scan {
         pos -= 1;
-        if bytes[pos] == HEAL_BYTE_LT {
-            let suffix_lower: String = text[pos..].to_ascii_lowercase();
-            if (HEAL_THINK_OPEN.starts_with(suffix_lower.as_str())
-                && suffix_lower.len() < HEAL_THINK_OPEN.len())
-                || (HEAL_THINK_CLOSE.starts_with(suffix_lower.as_str())
-                    && suffix_lower.len() < HEAL_THINK_CLOSE.len())
-            {
-                return &text[..pos];
+        let b: u8 = bytes[pos];
+        if b == HEAL_BYTE_GT || b == HEAL_BYTE_NEWLINE {
+            break;
+        }
+        if b == HEAL_BYTE_LT {
+            let after_lt: &[u8] = &bytes[pos + 1..];
+            if after_lt.is_empty() {
+                return text;
+            }
+            let first: u8 = after_lt[0];
+            let looks_like_tag_start: bool = first == b'/' || first.is_ascii_alphabetic();
+            if looks_like_tag_start {
+                let rest_after_slash: &[u8] = if first == b'/' {
+                    &after_lt[1..]
+                } else {
+                    after_lt
+                };
+                let valid_tag_prefix: bool =
+                    rest_after_slash.is_empty() || rest_after_slash[0].is_ascii_alphabetic();
+                if valid_tag_prefix {
+                    return &text[..pos];
+                }
             }
             break;
         }
@@ -234,6 +251,9 @@ fn build_table_separator_row(cols: usize) -> String {
 ///
 /// - `(String, bool)` - Potentially repaired tail and `true` if table healing ran.
 fn heal_partial_gfm_table(text: &str) -> (String, bool) {
+    if !text.as_bytes().contains(&HEAL_BYTE_PIPE) {
+        return (text.to_string(), false);
+    }
     let lines: Vec<&str> = text.split('\n').collect();
     if lines.len() < 2 {
         return (text.to_string(), false);
@@ -312,6 +332,9 @@ fn heal_partial_gfm_table(text: &str) -> (String, bool) {
 /// - `(String, bool)` - Repaired line and whether a dangling link or image was healed.
 fn heal_partial_inline_link_or_image(line: &str) -> (String, bool) {
     let bytes: &[u8] = line.as_bytes();
+    if !bytes.contains(&HEAL_BYTE_LBRACKET) {
+        return (line.to_string(), false);
+    }
     let mut idx: usize = 0;
     let mut in_code_ticks: usize = 0;
     let mut last_open_bracket: Option<(usize, bool)> = None;
@@ -489,6 +512,16 @@ fn heal_inline_spans_on_line(line: &str) -> (String, bool, bool) {
             idx += 2;
             continue;
         }
+        if cur == HEAL_BYTE_EQ && idx + 1 < bytes.len() && bytes[idx + 1] == HEAL_BYTE_EQ {
+            if emph_stack.last().copied() == Some(HEAL_EMPH_HIGHLIGHT) {
+                let _: Option<&'static str> = emph_stack.pop();
+            } else {
+                emph_stack.push(HEAL_EMPH_HIGHLIGHT);
+            }
+            non_space_seen = true;
+            idx += 2;
+            continue;
+        }
         if cur == HEAL_BYTE_STAR {
             let prev_ws: bool = idx == 0 || bytes[idx - 1].is_ascii_whitespace();
             let next_ws: bool = idx + 1 >= bytes.len() || bytes[idx + 1].is_ascii_whitespace();
@@ -538,7 +571,7 @@ fn heal_inline_spans_on_line(line: &str) -> (String, bool, bool) {
     (out, healed_math, healed_emph)
 }
 
-/// Scans `text` outside fenced code blocks to track open code fences, `<think>` blocks, and `$$` display math.
+/// Scans `text` outside fenced code blocks to track open code fences, `<think>` blocks, `<details>` blocks, and `$$` display math.
 ///
 /// # Arguments
 ///
@@ -546,10 +579,11 @@ fn heal_inline_spans_on_line(line: &str) -> (String, bool, bool) {
 ///
 /// # Returns
 ///
-/// - `(Option<(u8, usize, String)>, bool, bool)` - `(open_fence, open_think, open_display_math)`.
-fn scan_block_open_states(text: &str) -> (Option<(u8, usize, String)>, bool, bool) {
+/// - `(Option<(u8, usize, String)>, bool, bool, bool)` - `(open_fence, open_think, open_details, open_display_math)`.
+fn scan_block_open_states(text: &str) -> (Option<(u8, usize, String)>, bool, bool, bool) {
     let mut open_fence: Option<(u8, usize, String)> = None;
     let mut open_think: bool = false;
+    let mut open_details: bool = false;
     let mut open_display_math: bool = false;
     for raw_line in text.split('\n') {
         let line: &str = raw_line.strip_suffix('\r').unwrap_or(raw_line);
@@ -563,24 +597,36 @@ fn scan_block_open_states(text: &str) -> (Option<(u8, usize, String)>, bool, boo
             open_fence = Some(fence_info);
             continue;
         }
-        let lower: String = line.to_ascii_lowercase();
-        let mut cursor: usize = 0;
-        while cursor < lower.len() {
-            if lower[cursor..].starts_with(HEAL_THINK_OPEN) {
-                open_think = true;
-                cursor += HEAL_THINK_OPEN.len();
-                continue;
+        if line.as_bytes().contains(&HEAL_BYTE_LT) {
+            let lower: String = line.to_ascii_lowercase();
+            let mut cursor: usize = 0;
+            while cursor < lower.len() {
+                if lower[cursor..].starts_with(HEAL_THINK_OPEN) {
+                    open_think = true;
+                    cursor += HEAL_THINK_OPEN.len();
+                    continue;
+                }
+                if lower[cursor..].starts_with(HEAL_THINK_CLOSE) {
+                    open_think = false;
+                    cursor += HEAL_THINK_CLOSE.len();
+                    continue;
+                }
+                if lower[cursor..].starts_with(HEAL_DETAILS_OPEN) {
+                    open_details = true;
+                    cursor += HEAL_DETAILS_OPEN.len();
+                    continue;
+                }
+                if lower[cursor..].starts_with(HEAL_DETAILS_CLOSE) {
+                    open_details = false;
+                    cursor += HEAL_DETAILS_CLOSE.len();
+                    continue;
+                }
+                cursor += lower[cursor..]
+                    .chars()
+                    .next()
+                    .map(char::len_utf8)
+                    .unwrap_or(1);
             }
-            if lower[cursor..].starts_with(HEAL_THINK_CLOSE) {
-                open_think = false;
-                cursor += HEAL_THINK_CLOSE.len();
-                continue;
-            }
-            cursor += lower[cursor..]
-                .chars()
-                .next()
-                .map(char::len_utf8)
-                .unwrap_or(1);
         }
         let trimmed: &str = line.trim();
         if trimmed == HEAL_MATH_DISPLAY_DELIM {
@@ -593,7 +639,7 @@ fn scan_block_open_states(text: &str) -> (Option<(u8, usize, String)>, bool, boo
             open_display_math = false;
         }
     }
-    (open_fence, open_think, open_display_math)
+    (open_fence, open_think, open_details, open_display_math)
 }
 
 /// Deterministically heals an unfinalized streaming Markdown tail into syntactically closed Markdown without panicking on any UTF-8 or token boundary.
@@ -610,9 +656,13 @@ pub fn heal_streaming_markdown(tail: &str) -> HealedMarkdownTail {
     if tail.is_empty() {
         return HealedMarkdownTail::default();
     }
-    let clean_tail: &str = strip_partial_trailing_think_tag(tail);
-    let (open_fence, open_think, open_display_math): (Option<(u8, usize, String)>, bool, bool) =
-        scan_block_open_states(clean_tail);
+    let clean_tail: &str = strip_partial_trailing_html_tag(tail);
+    let (open_fence, open_think, open_details, open_display_math): (
+        Option<(u8, usize, String)>,
+        bool,
+        bool,
+        bool,
+    ) = scan_block_open_states(clean_tail);
     if let Some((marker, count, lang)) = open_fence {
         let mut healed: String = clean_tail.to_string();
         if !healed.ends_with('\n') {
@@ -623,6 +673,9 @@ pub fn heal_streaming_markdown(tail: &str) -> HealedMarkdownTail {
         while rem > 0 {
             healed.push(fence_char);
             rem -= 1;
+        }
+        if open_details {
+            healed.push_str(HEAL_DETAILS_CLOSE_LINE);
         }
         if open_think {
             healed.push_str(HEAL_THINK_CLOSE_LINE);
@@ -644,6 +697,9 @@ pub fn heal_streaming_markdown(tail: &str) -> HealedMarkdownTail {
     if open_display_math {
         let mut healed: String = clean_tail.to_string();
         healed.push_str(HEAL_MATH_DISPLAY_CLOSE_LINE);
+        if open_details {
+            healed.push_str(HEAL_DETAILS_CLOSE_LINE);
+        }
         if open_think {
             healed.push_str(HEAL_THINK_CLOSE_LINE);
         }
@@ -687,6 +743,9 @@ pub fn heal_streaming_markdown(tail: &str) -> HealedMarkdownTail {
             combined.push_str(after_inline.as_str());
             working = combined;
         }
+    }
+    if open_details {
+        working.push_str(HEAL_DETAILS_CLOSE_LINE);
     }
     if open_think {
         working.push_str(HEAL_THINK_CLOSE_LINE);

@@ -1344,6 +1344,7 @@ fn game_viewport_opaque_swar_bilinear_and_nearest_blit_fidelity() {
         rect: Rect::new(0.0, 0.0, 160.0, 90.0),
         buffer: opaque_img,
         radius: CornerRadius::default(),
+        opacity: 1.0,
     });
     let mut stroke_width: SoftwareRenderer =
         SoftwareRenderer::with_config(160, 90, RenderConfig::software());
@@ -1392,6 +1393,7 @@ fn game_viewport_opaque_swar_bilinear_and_nearest_blit_fidelity() {
         rect: Rect::new(0.0, 0.0, 160.0, 90.0),
         buffer: semi_img,
         radius: CornerRadius::default(),
+        opacity: 1.0,
     });
     let _: (usize, usize) = stroke_width.render(&dl_semi, DamageRegion::full());
     let mid_off: usize = ((45 * 160) + 80) * 4;
@@ -2766,7 +2768,7 @@ fn platform_direct_gpu_scene_pass_capability_and_frame_budget_stabilizer() {
         let _: f32 = stab.record_frame(13.5, 11.0, 120.0);
     }
     let reduced: f32 = stab.get_workload_scale();
-    assert!((0.50..1.0).contains(&reduced));
+    assert!((FRAME_BUDGET_MIN_SCALE_GPU..1.0).contains(&reduced));
     for _ in 0..1_200_usize {
         let _: f32 = stab.record_frame(4.0, 2.5, 120.0);
     }

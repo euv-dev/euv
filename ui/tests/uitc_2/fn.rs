@@ -1148,6 +1148,7 @@ fn text_select_mode_defaults_disabled_on_components_and_code_block_supports_part
                     language: "rust"
                     filename: "math.rs"
                     line_numbers: true
+                    selectable: true
                     on_copy: on_copy_cb
                 }
                 EuvCard {
@@ -1178,6 +1179,7 @@ fn text_select_mode_defaults_disabled_on_components_and_code_block_supports_part
                 }
                 EuvMarkdown {
                     source: sample_md
+                    code_selectable: true
                     tokens: tokens
                 }
             }
@@ -1229,7 +1231,7 @@ fn text_select_mode_defaults_disabled_on_components_and_code_block_supports_part
                         "Default paragraph body." => matrix_elems[3] = mode,
                         "OptInCardTitle" => matrix_elems[5] = mode,
                         "OptInTableVal" => matrix_elems[6] = mode,
-                        "math.rs" => matrix_elems[7] = mode,
+                        "DefaultAlertTitle" => matrix_elems[7] = mode,
                         "1" if matrix_elems[8] == TextSelectMode::SelectAndCopy => {
                             matrix_elems[8] = mode
                         }

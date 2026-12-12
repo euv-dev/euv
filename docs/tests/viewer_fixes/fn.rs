@@ -1581,7 +1581,15 @@ fn wasm_docs_route_switch_always_reveals_hidden_top_and_bottom_nav_chrome() {
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("headless docs mobile app");
+    let mut app: App = App::with_platform(
+        cfg,
+        Box::new(HeadlessPlatform::emulating(
+            PlatformKind::Web,
+            1.0,
+            SafeAreaInsets::default(),
+        )),
+    )
+    .expect("headless docs mobile app");
     let wid: WindowId = app.get_window_state().get_id();
     let st_mount: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -3416,6 +3424,28 @@ fn docs_home_tiles_have_uniform_fixed_height_and_exact_card_hover_bounds() {
                         let paint: PaintStyle = node.style_ref().get_paint();
                         let bg: Color = paint.background_color().unwrap_or(COLOR_TRANSPARENT);
                         found = Some((nid, rect, bg, paint.get_border(), paint.get_radius()));
+                        tree.for_each_child(nid, |child_id: NodeId| {
+                            let Some(child) = tree.get_node(child_id) else {
+                                return;
+                            };
+                            let NodeKind::Text(text) = child.get_kind() else {
+                                return;
+                            };
+                            if text.contains("Very long feature description") {
+                                let text_style: TextStyle = child.style_ref().get_text();
+                                let text_rect: Rect = tree
+                                    .node_screen_bounds(child_id)
+                                    .expect("long feature text bounds");
+                                let minimum_three_line_height: f32 =
+                                    text_style.get_font_size() * text_style.get_line_height() * 3.0;
+                                assert!(
+                                    text_rect.get_height() + 0.5 >= minimum_three_line_height,
+                                    "long feature text must keep at least three unclipped lines: height={}, minimum={}",
+                                    text_rect.get_height(),
+                                    minimum_three_line_height
+                                );
+                            }
+                        });
                         break;
                     }
                 }
@@ -4168,6 +4198,118 @@ fn docs_viewer_resizes_across_legacy_viewports_without_root_overflow() {
         assert!(
             (root_bounds.get_width() - (vw as f32)).abs() <= 1.0,
             "docs viewer root width mismatch at {vw}x{vh}: {root_bounds:?}"
+        );
+    }
+}
+
+#[test]
+fn docs_wide_native_mobile_and_web_chrome_auto_hide_contract() {
+    let mut page_home: DocPage = DocPage::new(
+        "/".to_string(),
+        "Home".to_string(),
+        0,
+        "Home".to_string(),
+        "Home".to_string(),
+        Vec::new(),
+        Vec::new(),
+    );
+    page_home
+        .set_markdown_body("# Home\n\nWide native mobile chrome regression coverage.".repeat(40));
+    let site: DocSite = DocSite::new("Euv Docs".to_string(), "Docs".to_string(), vec![page_home]);
+    for platform in [
+        PlatformKind::Ios,
+        PlatformKind::IpadOs,
+        PlatformKind::Android,
+        PlatformKind::MacOs,
+        PlatformKind::Web,
+        PlatformKind::MiniApp,
+        PlatformKind::Headless,
+    ] {
+        reset_reactive_runtime();
+        set_reduced_motion(true);
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let state: DocsViewerState = DocsViewerState::new(
+            site.clone(),
+            Signal::new("/".to_string()),
+            Signal::new(String::new()),
+            tokens,
+        );
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut WindowConfig = cfg
+            .get_mut_window()
+            .set_size(1280, 800)
+            .set_render(RenderConfig::software());
+        let mut app: App = App::with_platform(
+            cfg,
+            Box::new(HeadlessPlatform::emulating(
+                platform,
+                1.0,
+                SafeAreaInsets::default(),
+            )),
+        )
+        .unwrap();
+        let mount_state: DocsViewerState = state.clone();
+        let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
+        let _: FrameStats = app.step_frame().unwrap();
+        let top_chrome_visible: fn(&App) -> bool = |app_ref: &App| -> bool {
+            app_ref.get_scene().with_read(
+                |tree: &SceneTree| {
+                    tree.get_nodes()
+                        .iter()
+                        .enumerate()
+                        .any(|(idx, node): (usize, &SceneNode)| {
+                            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                            let lay: LayoutStyle = node.style_ref().get_layout();
+                            let paint: PaintStyle = node.style_ref().get_paint();
+                            node.get_alive()
+                                && lay.get_z_index() == Z_INDEX_CHROME
+                                && lay.get_display() == Display::Flex
+                                && paint.get_pointer_events() == PointerEvents::Auto
+                                && paint.get_opacity() > 0.5
+                                && tree.is_node_visible(nid)
+                                && tree.node_screen_bounds(nid).is_some_and(|bounds: Rect| {
+                                    bounds.get_y() <= 1.0
+                                        && bounds.get_height() >= 40.0
+                                        && bounds.get_height() <= 120.0
+                                })
+                        })
+                },
+                false,
+            )
+        };
+        assert!(
+            top_chrome_visible(&app),
+            "{platform:?} initial wide docs chrome"
+        );
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(195.0, 420.0),
+        ));
+        app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(
+            top_chrome_visible(&app),
+            "{platform:?} resize must reveal narrow docs chrome"
+        );
+        for _ in 0..5_usize {
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+            let _: FrameStats = app.step_frame().unwrap();
+        }
+        assert_eq!(
+            top_chrome_visible(&app),
+            matches!(platform, PlatformKind::MacOs | PlatformKind::Headless),
+            "{platform:?} narrow docs chrome auto-hide"
+        );
+        app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+        let _: FrameStats = app.step_frame().unwrap();
+        for _ in 0..5_usize {
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+            let _: FrameStats = app.step_frame().unwrap();
+        }
+        assert!(
+            top_chrome_visible(&app),
+            "{platform:?} reactive wide docs chrome must remain visible"
         );
     }
 }

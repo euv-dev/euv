@@ -106,4 +106,9 @@ pub struct EuvDiffViewer {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional explicit text selection mode for diff code lines (`None` defaults to `TextSelectMode::None`).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) text_select: Option<TextSelectMode>,
 }

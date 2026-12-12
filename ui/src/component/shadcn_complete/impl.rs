@@ -210,6 +210,9 @@ impl EuvCombobox {
         let selected: Signal<usize> = *selected;
         let open: Signal<bool> = *open;
         let query: Signal<String> = query_opt.unwrap_or_else(|| Signal::new(String::new()));
+        let active_idx: Signal<usize> = Signal::new(selected.get_untracked());
+        let combo_trigger_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let combo_panel_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
         let resolved_ph: String = if placeholder.is_empty() {
             COMBOBOX_DEFAULT_PLACEHOLDER.to_string()
         } else {
@@ -218,9 +221,13 @@ impl EuvCombobox {
         let opts_shared: Rc<[String]> = Rc::from(options.as_slice());
         let opts_trigger: Rc<[String]> = Rc::clone(&opts_shared);
         let opts_filter: Rc<[String]> = opts_shared;
+        let opts_key: Rc<[String]> = Rc::clone(&opts_filter);
         let init_open: bool = open.get_untracked();
         let mut panel: NodeId = NodeId::default();
         let on_toggle = move |_: &Event| {
+            if !open.get_untracked() {
+                let _: bool = active_idx.set_if_changed(selected.get_untracked());
+            }
             let _: bool = open.set(!open.get_untracked());
         };
         let trigger_text = move || -> String {
@@ -249,6 +256,26 @@ impl EuvCombobox {
                 width: 1.6,
             });
         };
+        let blur_trigger: Rc<Cell<NodeId>> = Rc::clone(&combo_trigger_ref);
+        let blur_panel: Rc<Cell<NodeId>> = Rc::clone(&combo_panel_ref);
+        let blur_scene: SceneHandle = ctx.get_scene().clone();
+        let close_on_focus_exit: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+            let trigger: NodeId = blur_trigger.get();
+            let panel: NodeId = blur_panel.get();
+            let should_close: bool = blur_scene.with_read(
+                |tree: &SceneTree| match tree.get_focus().focused_node() {
+                    Some(focused) => {
+                        !tree.is_in_subtree(focused, trigger) && !tree.is_in_subtree(focused, panel)
+                    }
+                    None => true,
+                },
+                true,
+            );
+            if should_close {
+                let _: bool = open.set_if_changed(false);
+            }
+        }));
+        let blur_build: EventHandler = Rc::clone(&close_on_focus_exit);
         let build_filtered = move || -> Vec<NodeId> {
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
@@ -263,7 +290,7 @@ impl EuvCombobox {
             } else {
                 text_value.to_lowercase()
             };
-            let cur_sel: usize = selected.get();
+            let cur_active: usize = active_idx.get();
             let mut nodes: Vec<NodeId> = Vec::with_capacity(opts_filter.len());
             for (idx, opt) in opts_filter.iter().enumerate() {
                 if !text_value.is_empty() {
@@ -276,7 +303,7 @@ impl EuvCombobox {
                         continue;
                     }
                 }
-                let is_sel: bool = idx == cur_sel;
+                let is_sel: bool = idx == cur_active;
                 let row_bg: Color = if is_sel {
                     accent.get_bg()
                 } else {
@@ -294,6 +321,7 @@ impl EuvCombobox {
                 };
                 let on_pick = move |_: &Event| {
                     let _: bool = selected.set_if_changed(idx);
+                    let _: bool = active_idx.set_if_changed(idx);
                     let _: bool = open.set_if_changed(false);
                 };
                 nodes.push({
@@ -342,6 +370,14 @@ impl EuvCombobox {
                         },
                         (),
                     );
+                    let mut row_ctx: Context = current_context();
+                    let row_blur: EventHandler = Rc::clone(&blur_build);
+                    row_ctx.on_blur(row_id, move |event: &Event| {
+                        if let Ok(mut handler) = row_blur.try_borrow_mut() {
+                            handler(event);
+                        }
+                    });
+                    attach_floating_portal_close_keys(&mut row_ctx, open, &[row_id]);
                     row_id
                 });
             }
@@ -402,18 +438,25 @@ impl EuvCombobox {
         let backdrop: NodeId =
             mount_floating_portal_backdrop(&mut ctx, open, Z_INDEX_FLOATING, init_open);
         let mut combo_trigger: NodeId = NodeId::default();
+        let mut combo_trigger_text: NodeId = NodeId::default();
+        let mut combo_chevron: NodeId = NodeId::default();
+        let mut combo_input: NodeId = NodeId::default();
         let wrap: NodeId = view! {
             column {
                 style: column_nineteenth_style
                 row {
                     node_ref: combo_trigger
                     style: row_nineteenth_style
+                    role: A11yRole::Button
+                    a11y_label: COMBOBOX_TRIGGER_A11Y.to_string()
                     on_click: on_toggle
                     text {
+                        node_ref: combo_trigger_text
                         style: text_group_epsilon_style
                         { trigger_text }
                     }
                     canvas {
+                        node_ref: combo_chevron
                         style: canvas_tertiary_style
                         painter: paint_chevron
                     }
@@ -422,6 +465,7 @@ impl EuvCombobox {
                     node_ref: panel
                     style: column_twentieth_style
                     EuvInput {
+                        node_ref: combo_input
                         value: query
                         placeholder: resolved_ph
                         tokens: init_tok
@@ -434,6 +478,79 @@ impl EuvCombobox {
                 { backdrop }
             }
         };
+        combo_trigger_ref.set(combo_trigger);
+        combo_panel_ref.set(panel);
+        let on_input_key = move |ui_event: &Event| {
+            let EventKind::KeyDown(code, _) = ui_event.get_kind() else {
+                return;
+            };
+            let text_value: String = query.get_untracked();
+            let q_ascii: bool = text_value.is_ascii();
+            let needle_unicode: String = if q_ascii || text_value.is_empty() {
+                String::new()
+            } else {
+                text_value.to_lowercase()
+            };
+            let matches: Vec<usize> = opts_key
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, opt): (usize, &String)| {
+                    let matched: bool = if text_value.is_empty() {
+                        true
+                    } else if q_ascii {
+                        contains_ascii_ignore_case(opt.as_str(), text_value.as_str())
+                    } else {
+                        opt.to_lowercase().contains(&needle_unicode)
+                    };
+                    matched.then_some(idx)
+                })
+                .collect();
+            match code {
+                KeyCode::ArrowDown | KeyCode::ArrowUp if !matches.is_empty() => {
+                    let current: usize = active_idx.get_untracked();
+                    let next: usize =
+                        if let Some(pos) = matches.iter().position(|idx: &usize| *idx == current) {
+                            if *code == KeyCode::ArrowDown {
+                                matches[(pos + 1) % matches.len()]
+                            } else {
+                                matches[(pos + matches.len() - 1) % matches.len()]
+                            }
+                        } else {
+                            matches[0]
+                        };
+                    let _: bool = open.set_if_changed(true);
+                    let _: bool = active_idx.set_if_changed(next);
+                }
+                KeyCode::Enter if open.get_untracked() && !matches.is_empty() => {
+                    let current: usize = active_idx.get_untracked();
+                    let chosen: usize = if matches.contains(&current) {
+                        current
+                    } else {
+                        matches[0]
+                    };
+                    let _: bool = selected.set_if_changed(chosen);
+                    let _: bool = active_idx.set_if_changed(chosen);
+                    let _: bool = open.set_if_changed(false);
+                }
+                KeyCode::Escape | KeyCode::Back => {
+                    let _: bool = open.set_if_changed(false);
+                }
+                _ => {}
+            }
+        };
+        ctx.on_key(combo_input, on_input_key);
+        let trigger_blur: EventHandler = Rc::clone(&close_on_focus_exit);
+        ctx.on_blur(combo_trigger, move |event: &Event| {
+            if let Ok(mut handler) = trigger_blur.try_borrow_mut() {
+                handler(event);
+            }
+        });
+        let input_blur: EventHandler = Rc::clone(&close_on_focus_exit);
+        ctx.on_blur(combo_input, move |event: &Event| {
+            if let Ok(mut handler) = input_blur.try_borrow_mut() {
+                handler(event);
+            }
+        });
         attach_floating_portal_close_keys(&mut ctx, open, &[combo_trigger, panel]);
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
@@ -451,10 +568,72 @@ impl EuvCombobox {
             (),
         );
         let handle_panel: SceneHandle = ctx.get_scene().clone();
+        let handle_theme: SceneHandle = handle_panel.clone();
+        let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
+        let has_live_theme: bool = active_theme_state().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open, COMBOBOX_OVERLAY_NAME, Z_INDEX_FLOATING);
+            let prev_selected: Cell<usize> = Cell::new(selected.get_untracked());
+            let _: Effect = Effect::new(move || {
+                let next_selected: usize = selected.get();
+                if prev_selected.replace(next_selected) != next_selected {
+                    let _: bool = active_idx.set_if_changed(next_selected);
+                }
+            });
+            let _: Effect = Effect::new(move || {
+                let tok: ThemeTokens = use_live_tokens(base_tokens);
+                let previous: ThemeKey = prev_theme.replace(tok.key());
+                if previous == tok.key() {
+                    return;
+                }
+                let live_p: ThemePalette = tok.get_palette();
+                let live_g: ThemeGeometry = tok.get_geometry();
+                let hover: SurfaceColors =
+                    live_p.interaction_colors(InteractionRole::OutlineSurface, false, true, false);
+                handle_theme.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(trigger) = tree.get_node_mut(combo_trigger) {
+                            let paint: &mut PaintStyle = trigger.get_mut_style().get_mut_paint();
+                            let _: &mut PaintStyle = paint
+                                .set_background(Some(live_p.get_background()))
+                                .set_border(Border::new(
+                                    live_g.get_border_width(),
+                                    live_p.get_border(),
+                                ));
+                            let mut hover_paint: PaintStyle = *paint;
+                            let _: &mut PaintStyle =
+                                hover_paint.set_background(Some(hover.get_bg()));
+                            let _: &mut SceneNode = trigger.set_hover_style(Some(hover_paint));
+                            tree.mark_dirty(combo_trigger, DIRTY_PAINT);
+                        }
+                        if let Some(text) = tree.get_node_mut(combo_trigger_text) {
+                            let _: &mut TextStyle = text
+                                .get_mut_style()
+                                .get_mut_text()
+                                .set_color(live_p.get_foreground());
+                            tree.mark_dirty(combo_trigger_text, DIRTY_PAINT);
+                        }
+                        if let Some(panel_node) = tree.get_node_mut(panel) {
+                            let _: &mut PaintStyle = panel_node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(live_p.get_card()))
+                                .set_border(Border::new(
+                                    live_g.get_border_width(),
+                                    live_p.get_border(),
+                                ))
+                                .set_shadow(Some(live_g.get_shadow_md()))
+                                .set_radius(CornerRadius::all(live_g.get_radius_lg()));
+                            tree.mark_dirty(panel, DIRTY_PAINT);
+                        }
+                        tree.mark_dirty(combo_chevron, DIRTY_PAINT);
+                    },
+                    (),
+                );
+            });
             bind_floating_portal_effect(
+                ctx.clone(),
                 handle_panel,
                 open,
                 vp_sig,
@@ -472,6 +651,12 @@ impl EuvCombobox {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                if has_live_theme {
+                    mark_theme_owned(
+                        tree,
+                        &[combo_trigger, combo_trigger_text, combo_chevron, panel],
+                    );
+                }
                 tree.attach_scope(panel, scope);
             },
             (),
@@ -1110,6 +1295,8 @@ impl EuvDatePicker {
         let backdrop: NodeId =
             mount_floating_portal_backdrop(&mut ctx, open, Z_INDEX_FLOATING, init_open);
         let mut date_trigger: NodeId = NodeId::default();
+        let mut date_trigger_text: NodeId = NodeId::default();
+        let mut date_chevron: NodeId = NodeId::default();
         let wrap: NodeId = view! {
             column {
                 style: column_fifteenth_style
@@ -1120,10 +1307,12 @@ impl EuvDatePicker {
                     a11y_label: DATEPICKER_TRIGGER_LABEL.to_string()
                     on_click: on_toggle
                     text {
+                        node_ref: date_trigger_text
                         style: text_group_delta_style
                         { trigger_text }
                     }
                     canvas {
+                        node_ref: date_chevron
                         style: canvas_secondary_style
                         painter: paint_chevron
                     }
@@ -1158,10 +1347,52 @@ impl EuvDatePicker {
             (),
         );
         let handle_cal: SceneHandle = ctx.get_scene().clone();
+        let handle_theme: SceneHandle = handle_cal.clone();
+        let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
+        let has_live_theme: bool = active_theme_state().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open, DATEPICKER_OVERLAY_NAME, Z_INDEX_FLOATING);
+            let _: Effect = Effect::new(move || {
+                let tok: ThemeTokens = use_live_tokens(base_tokens);
+                let previous: ThemeKey = prev_theme.replace(tok.key());
+                if previous == tok.key() {
+                    return;
+                }
+                let live_p: ThemePalette = tok.get_palette();
+                let live_g: ThemeGeometry = tok.get_geometry();
+                let hover: SurfaceColors =
+                    live_p.interaction_colors(InteractionRole::OutlineSurface, false, true, false);
+                handle_theme.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(trigger) = tree.get_node_mut(date_trigger) {
+                            let paint: &mut PaintStyle = trigger.get_mut_style().get_mut_paint();
+                            let _: &mut PaintStyle = paint
+                                .set_background(Some(live_p.get_background()))
+                                .set_border(Border::new(
+                                    live_g.get_border_width(),
+                                    live_p.get_border(),
+                                ));
+                            let mut hover_paint: PaintStyle = *paint;
+                            let _: &mut PaintStyle =
+                                hover_paint.set_background(Some(hover.get_bg()));
+                            let _: &mut SceneNode = trigger.set_hover_style(Some(hover_paint));
+                            tree.mark_dirty(date_trigger, DIRTY_PAINT);
+                        }
+                        if let Some(text) = tree.get_node_mut(date_trigger_text) {
+                            let _: &mut TextStyle = text
+                                .get_mut_style()
+                                .get_mut_text()
+                                .set_color(live_p.get_foreground());
+                            tree.mark_dirty(date_trigger_text, DIRTY_PAINT);
+                        }
+                        tree.mark_dirty(date_chevron, DIRTY_PAINT);
+                    },
+                    (),
+                );
+            });
             bind_floating_portal_effect(
+                ctx.clone(),
                 handle_cal,
                 open,
                 vp_sig,
@@ -1179,6 +1410,9 @@ impl EuvDatePicker {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
+                if has_live_theme {
+                    mark_theme_owned(tree, &[date_trigger, date_trigger_text, date_chevron]);
+                }
                 tree.attach_scope(cal_wrap, scope);
             },
             (),
@@ -1259,10 +1493,7 @@ impl EuvInputGroup {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
-        let palette: ThemePalette = tokens.get_palette();
-        let geometry: ThemeGeometry = tokens.get_geometry();
-        let muted_surface: SurfaceColors = palette.surface(SurfaceRole::Muted);
+        let base_tokens: ThemeTokens = self.get_tokens();
         let value: Signal<String> = self.get_value();
         let Self {
             prefix,
@@ -1270,30 +1501,51 @@ impl EuvInputGroup {
             suffix,
             ..
         } = self.clone();
-        let row_fifteenth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::AlignItems(AlignItems::Center)
-            Paint::Background(palette.get_card())
-            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(Length::Number(geometry.get_radius_md()))
-            Layout::Overflow(Overflow::Hidden)
+        let root_style = move || -> Style {
+            let live_tokens: ThemeTokens = use_live_tokens(base_tokens);
+            let live_palette: ThemePalette = live_tokens.get_palette();
+            let live_geometry: ThemeGeometry = live_tokens.get_geometry();
+            style! {
+                Flex::Direction(FlexDirection::Row)
+                Width::Size(Length::Percent(100.0))
+                Flex::AlignItems(AlignItems::Center)
+                Paint::Background(live_palette.get_card())
+                Paint::Border(Border::new(live_geometry.get_border_width(), live_palette.get_border()))
+                Paint::Radius(Length::Number(live_geometry.get_radius_md()))
+                Layout::Overflow(Overflow::Hidden)
+            }
         };
-        let row_sixteenth_style: Style = style! {
-            Height::Size(Length::Number(geometry.get_control_md()))
-            Flex::Shrink(FlexFactor::None)
-            Space::Padding(Edges::symmetric(0.0, SPACE_SM))
-            Flex::AlignItems(AlignItems::Center)
-            Paint::Background(muted_surface.get_bg())
+        let addon_row_style = move || -> Style {
+            let live_tokens: ThemeTokens = use_live_tokens(base_tokens);
+            let live_palette: ThemePalette = live_tokens.get_palette();
+            let live_geometry: ThemeGeometry = live_tokens.get_geometry();
+            let muted_surface: SurfaceColors = live_palette.surface(SurfaceRole::Muted);
+            style! {
+                Height::Size(Length::Number(live_geometry.get_control_md()))
+                Flex::Shrink(FlexFactor::None)
+                Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+                Flex::AlignItems(AlignItems::Center)
+                Paint::Background(muted_surface.get_bg())
+            }
         };
-        let text_group_gamma_style: Style = style! {
-            Text::Size(Length::Number(12.0))
-            Text::Color(muted_surface.get_fg())
+        let addon_text_style = move || -> Style {
+            let live_palette: ThemePalette = use_live_tokens(base_tokens).get_palette();
+            let muted_surface: SurfaceColors = live_palette.surface(SurfaceRole::Muted);
+            style! {
+                Text::Size(Length::Number(12.0))
+                Text::Color(muted_surface.get_fg())
+            }
         };
-        let view_quaternary_style: Style = style! {
-            Width::Size(Length::Number(geometry.get_border_width().max(1.0)))
-            Height::Size(Length::Number(geometry.get_control_md()))
-            Flex::Shrink(FlexFactor::None)
-            Paint::Background(palette.get_border())
+        let divider_style = move || -> Style {
+            let live_tokens: ThemeTokens = use_live_tokens(base_tokens);
+            let live_palette: ThemePalette = live_tokens.get_palette();
+            let live_geometry: ThemeGeometry = live_tokens.get_geometry();
+            style! {
+                Width::Size(Length::Number(live_geometry.get_border_width().max(1.0)))
+                Height::Size(Length::Number(live_geometry.get_control_md()))
+                Flex::Shrink(FlexFactor::None)
+                Paint::Background(live_palette.get_border())
+            }
         };
         let column_fourteenth_style: Style = style! {
             Flex::Grow(FlexFactor::One)
@@ -1302,17 +1554,17 @@ impl EuvInputGroup {
         };
         view! {
             row {
-                style: row_fifteenth_style
+                bind_style: root_style
                 if !prefix.is_empty() {
                     row {
-                        style: row_sixteenth_style
+                        bind_style: addon_row_style
                         text {
-                            style: text_group_gamma_style
+                            bind_style: addon_text_style
                             { prefix }
                         }
                     }
                     view {
-                        style: view_quaternary_style
+                        bind_style: divider_style
                     }
                 }
                 column {
@@ -1320,18 +1572,18 @@ impl EuvInputGroup {
                     EuvInput {
                         value: value
                         placeholder: placeholder
-                        tokens: tokens
+                        tokens: base_tokens
                         borderless: true
                     }
                 }
                 if !suffix.is_empty() {
                     view {
-                        style: view_quaternary_style
+                        bind_style: divider_style
                     }
                     row {
-                        style: row_sixteenth_style
+                        bind_style: addon_row_style
                         text {
-                            style: text_group_gamma_style
+                            bind_style: addon_text_style
                             { suffix }
                         }
                     }
@@ -3161,6 +3413,7 @@ impl EuvContextMenu {
             });
             let handle_anim: SceneHandle = ctx.get_scene().clone();
             bind_floating_portal_effect(
+                ctx.clone(),
                 handle_anim,
                 open,
                 vp_sig,

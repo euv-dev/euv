@@ -173,14 +173,20 @@ pub fn build_desktop_client(config: &DesktopBuildConfig) -> io::Result<DesktopBu
         .try_get_archive_path()
         .as_ref()
         .map(|rel: &PathBuf| resolve_desktop_path(repo_root, rel));
-    let (staged_files, icon_path, archive_path): (Vec<PathBuf>, Option<PathBuf>, Option<PathBuf>) =
+    let (mut staged_files, icon_path, _): (Vec<PathBuf>, Option<PathBuf>, Option<PathBuf>) =
         stage_desktop_artifacts(
             target,
             &binaries,
             &out_dir,
             config.try_get_icon_path().as_deref(),
-            archive_dest.as_deref(),
+            None,
         )?;
+    let marker: PathBuf = out_dir.join(PACKAGE_VERSION_FILE);
+    fs::write(&marker, &version)?;
+    staged_files.push(marker);
+    if let Some(dest) = archive_dest.as_deref() {
+        let _: u64 = archive_directory_auto(&out_dir, dest, None)?;
+    }
     let elapsed_ms: u64 = started
         .elapsed()
         .map(|dur: Duration| dur.as_millis() as u64)
@@ -192,7 +198,7 @@ pub fn build_desktop_client(config: &DesktopBuildConfig) -> io::Result<DesktopBu
         out_dir,
         staged_files,
         icon_path,
-        archive_path,
+        archive_path: archive_dest,
         smoke_passed,
         ai_schema_clean,
         elapsed_ms,

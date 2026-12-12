@@ -55,15 +55,6 @@ pub(crate) const SHELL_BRAND_A11Y_LABEL: &str = "Euv Studio";
 /// Shared square dimension in logical pixels for the unified navbar and sidebar brand logo mark.
 pub(crate) const SHELL_BRAND_BADGE_SIZE: f32 = SHELL_TOPBAR_CONTROL_HEIGHT;
 
-/// Minimum auto-fill child width in logical pixels inside `EuvActionRow`.
-pub(crate) const ACTION_ROW_MIN_BUTTON_WIDTH: f32 = 88.0;
-
-/// Maximum auto-synthesized child minimum width in logical pixels inside `EuvActionRow`.
-pub(crate) const ACTION_ROW_MAX_BUTTON_WIDTH: f32 = 210.0;
-
-/// Minimum auto-fill width in logical pixels for compound controls (switches/checkboxes) inside `EuvActionRow`.
-pub(crate) const ACTION_ROW_SWITCH_MIN_WIDTH: f32 = 136.0;
-
 /// Compact mobile header drawer toggle button label.
 pub(crate) const SHELL_MENU_LABEL: &str = "Menu";
 

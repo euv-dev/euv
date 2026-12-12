@@ -11932,6 +11932,14 @@ impl World3D {
                 .get_position()
                 .sub(interp_cam.forward().scale(pull_back));
             interp_cam.set_position(shifted_pos);
+        } else if aspect < 1.0 && !is_interior_cam {
+            let pull_back: f32 = ((1.0 - aspect) * 4.8).min(3.2);
+            let lift_up: f32 = ((1.0 - aspect) * 0.95).min(0.65);
+            let shifted_pos: Vec3 = interp_cam
+                .get_position()
+                .sub(interp_cam.forward().scale(pull_back))
+                .add(Vec3::new(0.0, lift_up, 0.0));
+            interp_cam.set_position(shifted_pos);
         }
         let cam_moving: bool =
             !curr_snap.get_camera_cut() && prev_snap.get_camera() != curr_snap.get_camera();

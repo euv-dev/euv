@@ -1204,8 +1204,15 @@ impl EuvViewport3D {
                                         .set_background(Some(live_p.get_media_surface()))
                                         .set_pointer_events(PointerEvents::Auto);
                                 }
+                                if let Some(node) = tree.get_node_mut(inline_canvas) {
+                                    let _: &mut LayoutStyle = node
+                                        .get_mut_style()
+                                        .get_mut_layout()
+                                        .set_display(Display::None);
+                                }
                                 animate_fullscreen_portal_enter(tree, fs_portal);
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(inline_canvas, DIRTY_LAYOUT | DIRTY_PAINT);
                                 tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
                                 notify_frame_needed();
                                 true
@@ -1219,6 +1226,18 @@ impl EuvViewport3D {
                         fs_acquired.set(true);
                     } else {
                         handle.dismiss_portal_immediate(fs_portal);
+                        ctx_build.get_scene().with_write(
+                            |tree: &mut SceneTree| {
+                                if let Some(node) = tree.get_node_mut(inline_canvas) {
+                                    let _: &mut LayoutStyle = node
+                                        .get_mut_style()
+                                        .get_mut_layout()
+                                        .set_display(Display::Flex);
+                                    tree.mark_dirty(inline_canvas, DIRTY_LAYOUT | DIRTY_PAINT);
+                                }
+                            },
+                            (),
+                        );
                         if fs_acquired.replace(false) {
                             exit_fullscreen();
                         }
@@ -1230,6 +1249,18 @@ impl EuvViewport3D {
                     if fs_acquired.replace(false) {
                         exit_fullscreen();
                     }
+                    ctx_build.get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node) = tree.get_node_mut(inline_canvas) {
+                                let _: &mut LayoutStyle = node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(Display::Flex);
+                                tree.mark_dirty(inline_canvas, DIRTY_LAYOUT | DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
                     animate_fullscreen_portal_exit(&ctx_build, fs_portal, true);
                 }
             })

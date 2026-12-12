@@ -693,7 +693,7 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let main: NodeId = view! {
         column {
             style: column_style
-            EuvCard {
+            EuvSection {
                 title: THEMES_PALETTE_TITLE.to_string()
                 tokens: tokens
                 subtitle: THEMES_PALETTE_SUB

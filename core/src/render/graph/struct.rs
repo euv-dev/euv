@@ -49,6 +49,9 @@ pub struct IncrementalGpuGlyphAtlas {
     /// Last `GlyphAtlas::revision` synchronized into this GPU atlas.
     #[get(type(copy))]
     pub(crate) synced_revision: u64,
+    /// Monotonic counter incremented strictly when `reset_shelves` wipes existing placements.
+    #[get(type(copy))]
+    pub(crate) shelf_reset_epoch: u64,
     /// Number of entries synchronized at `synced_revision` to detect evictions/clears.
     #[get(type(copy))]
     pub(crate) synced_entry_count: usize,

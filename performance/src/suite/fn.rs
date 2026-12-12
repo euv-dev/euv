@@ -1439,11 +1439,13 @@ pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
                 rect: Rect::new(bx + 516.0, by + 8.0, 128.0, 128.0),
                 buffer: img_canvas_opaque.clone(),
                 radius: CornerRadius::all(0.0),
+                opacity: 1.0,
             });
             display_list.push(DrawCommand::Image {
                 rect: Rect::new(bx + 654.0, by + 8.0, 130.0, 116.0),
                 buffer: img_canvas_scaled.clone(),
                 radius: CornerRadius::all(18.0),
+                opacity: 1.0,
             });
             for idx in 0..8usize {
                 let fx: f32 = bx + 12.0 + (idx as f32) * 94.0;

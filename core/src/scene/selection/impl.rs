@@ -123,6 +123,11 @@ impl SelectionState {
 
 /// Default project-aligned Neutral Light floating toolbar theme for `TouchSelectionToolbarTheme`.
 impl Default for TouchSelectionToolbarTheme {
+    /// Builds the neutral light toolbar tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Theme for an uncustomized selection toolbar.
     fn default() -> Self {
         Self {
             background: TOUCH_SELECTION_TOOLBAR_BG,

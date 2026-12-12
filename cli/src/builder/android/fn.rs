@@ -1,5 +1,30 @@
 use super::*;
 
+/// Resolves the Java source package directory under `build_dir/java` for `package_id`.
+///
+/// # Arguments
+///
+/// - `&Path` - Host staging directory.
+/// - `&str` - Android package identifier.
+///
+/// # Returns
+///
+/// - `PathBuf` - Directory for generated Java sources.
+#[must_use]
+fn resolve_android_java_pkg_dir(build_dir: &Path, package_id: &str) -> PathBuf {
+    let mut pkg_dir: PathBuf = build_dir.join("java");
+    let mut has_segment: bool = false;
+    for segment in package_id.split('.').filter(|seg: &&str| !seg.is_empty()) {
+        pkg_dir.push(segment);
+        has_segment = true;
+    }
+    if has_segment {
+        pkg_dir
+    } else {
+        build_dir.join(ANDROID_JAVA_PKG_REL)
+    }
+}
+
 /// Parses a user-supplied Android ABI string into an `AndroidAbi` discriminant.
 ///
 /// # Arguments
@@ -47,53 +72,9 @@ pub fn parse_android_abi(raw: &str) -> io::Result<AndroidAbi> {
 /// - `String` - Parsed semantic version string, falling back to `0.1.0` when unavailable.
 #[must_use]
 pub fn resolve_workspace_semver(workspace_root: &Path) -> String {
-    let manifest_path: PathBuf = workspace_root.join(MOBILE_FILE_CARGO_TOML);
-    let Ok(manifest_text) = fs::read_to_string(&manifest_path) else {
-        return MOBILE_FALLBACK_VERSION.to_string();
-    };
-    if let Some(found) = extract_toml_section_version(&manifest_text, TOML_SECTION_WORKSPACE_PKG) {
-        return found;
-    }
-    if let Some(found) = extract_toml_section_version(&manifest_text, TOML_SECTION_PKG) {
-        return found;
-    }
-    MOBILE_FALLBACK_VERSION.to_string()
-}
-
-/// Extracts `version = "..."` from a named TOML table section.
-///
-/// # Arguments
-///
-/// - `&str` - Full TOML manifest contents.
-/// - `&str` - Exact table header such as `[workspace.package]`.
-///
-/// # Returns
-///
-/// - `Option<String>` - Trimmed version string when found inside the target section.
-fn extract_toml_section_version(manifest_text: &str, section_header: &str) -> Option<String> {
-    let mut in_section: bool = false;
-    for raw_line in manifest_text.lines() {
-        let trimmed: &str = raw_line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            in_section = trimmed == section_header;
-            continue;
-        }
-        if !in_section {
-            continue;
-        }
-        if let Some((key_raw, val_raw)) = trimmed.split_once('=')
-            && key_raw.trim() == TOML_VERSION_KEY
-        {
-            let cleaned: &str = val_raw.trim().trim_matches('"');
-            if !cleaned.is_empty() {
-                return Some(cleaned.to_string());
-            }
-        }
-    }
-    None
+    resolve_workspace_metadata(workspace_root)
+        .map(|metadata: WorkspaceMetadata| metadata.get_version().clone())
+        .unwrap_or_else(|_| MOBILE_FALLBACK_VERSION.to_string())
 }
 
 /// Computes a deterministic monotonic numeric version code (`major * 10000 + minor * 100 + patch`).
@@ -526,6 +507,7 @@ pub fn generate_android_host_project(
 ) -> io::Result<AndroidBuildReport> {
     let workspace_root: PathBuf = resolve_absolute_path(config.get_workspace_root());
     let target_kind: AndroidTargetKind = config.get_target_kind();
+    let package_id: &str = config.get_package_id();
     let version: String = config
         .try_get_app_version()
         .clone()
@@ -545,7 +527,7 @@ pub fn generate_android_host_project(
             .join(target_kind.default_apk_name())
     });
     let rust_src_dir: PathBuf = build_dir.join(MOBILE_DIR_RUST).join(MOBILE_DIR_SRC);
-    let java_pkg_dir: PathBuf = build_dir.join(ANDROID_JAVA_PKG_REL);
+    let java_pkg_dir: PathBuf = resolve_android_java_pkg_dir(&build_dir, package_id);
     let res_dir: PathBuf = build_dir.join(DIR_RES);
     fs::create_dir_all(&rust_src_dir)?;
     fs::create_dir_all(&java_pkg_dir)?;
@@ -554,6 +536,16 @@ pub fn generate_android_host_project(
     }
     let host_config_src: String = render_android_host_config(target_kind, config.get_render_mode());
     let cargo_toml_src: String = render_android_host_cargo_toml(&workspace_root, &version);
+    let jni_pkg: String = package_id.replace('_', "_1").replace('.', "_");
+    let lib_rs_src: String = ANDROID_HOST_LIB_RS_TEMPLATE.replace(
+        "Java_dev_euv_showcase_EuvNativeBridge_",
+        &format!("Java_{jni_pkg}_EuvNativeBridge_"),
+    );
+    let java_pkg_decl: String = format!("package {package_id};");
+    let bridge_java_src: String =
+        ANDROID_JAVA_BRIDGE_TEMPLATE.replace(ANDROID_TEMPLATE_PACKAGE_DECL, &java_pkg_decl);
+    let activity_java_src: String =
+        ANDROID_JAVA_ACTIVITY_TEMPLATE.replace(ANDROID_TEMPLATE_PACKAGE_DECL, &java_pkg_decl);
     fs::write(
         rust_src_dir.join(MOBILE_FILE_HOST_CONFIG_RS),
         host_config_src,
@@ -562,17 +554,11 @@ pub fn generate_android_host_project(
         build_dir.join(MOBILE_DIR_RUST).join(MOBILE_FILE_CARGO_TOML),
         cargo_toml_src,
     )?;
-    fs::write(
-        rust_src_dir.join(MOBILE_FILE_LIB_RS),
-        ANDROID_HOST_LIB_RS_TEMPLATE,
-    )?;
-    fs::write(
-        java_pkg_dir.join(ANDROID_JAVA_BRIDGE_FILE),
-        ANDROID_JAVA_BRIDGE_TEMPLATE,
-    )?;
+    fs::write(rust_src_dir.join(MOBILE_FILE_LIB_RS), lib_rs_src)?;
+    fs::write(java_pkg_dir.join(ANDROID_JAVA_BRIDGE_FILE), bridge_java_src)?;
     fs::write(
         java_pkg_dir.join(ANDROID_JAVA_ACTIVITY_FILE),
-        ANDROID_JAVA_ACTIVITY_TEMPLATE,
+        activity_java_src,
     )?;
     let manifest_xml: String = render_android_manifest_xml(config, &version, version_code);
     fs::write(build_dir.join(ANDROID_MANIFEST_FILE), manifest_xml)?;
@@ -626,7 +612,8 @@ pub fn build_android_apk(
         let entry_name: String = format!("lib/{}/{}", abi_item.as_abi_dir(), ANDROID_HOST_SO_NAME);
         staged_so_files.push((entry_name, so_bytes));
     }
-    let dex_bytes: Vec<u8> = compile_android_java_dex(build_dir, &toolchain)?;
+    let dex_bytes: Vec<u8> =
+        compile_android_java_dex(build_dir, config.get_package_id(), &toolchain)?;
     let res_dir: PathBuf = build_dir.join(DIR_RES);
     let res_zip: PathBuf = build_dir.join(FILE_RES_ZIP);
     let unaligned_apk: PathBuf = build_dir.join(FILE_UNALIGNED_APK);
@@ -1118,12 +1105,17 @@ fn compile_android_rust_abi(
 /// # Arguments
 ///
 /// - `&Path` - Android host build staging directory.
+/// - `&str` - Application package identifier.
 /// - `&AndroidToolchain` - Resolved Android SDK toolchain paths.
 ///
 /// # Returns
 ///
 /// - `io::Result<Vec<u8>>` - Compiled `classes.dex` bytes.
-fn compile_android_java_dex(build_dir: &Path, toolchain: &AndroidToolchain) -> io::Result<Vec<u8>> {
+fn compile_android_java_dex(
+    build_dir: &Path,
+    package_id: &str,
+    toolchain: &AndroidToolchain,
+) -> io::Result<Vec<u8>> {
     let classes_dir: PathBuf = build_dir.join(DIR_CLASSES);
     let dex_dir: PathBuf = build_dir.join(DIR_DEX);
     if classes_dir.exists() {
@@ -1134,12 +1126,9 @@ fn compile_android_java_dex(build_dir: &Path, toolchain: &AndroidToolchain) -> i
     }
     fs::create_dir_all(&classes_dir)?;
     fs::create_dir_all(&dex_dir)?;
-    let bridge_java: PathBuf = build_dir
-        .join(ANDROID_JAVA_PKG_REL)
-        .join(ANDROID_JAVA_BRIDGE_FILE);
-    let activity_java: PathBuf = build_dir
-        .join(ANDROID_JAVA_PKG_REL)
-        .join(ANDROID_JAVA_ACTIVITY_FILE);
+    let java_pkg_dir: PathBuf = resolve_android_java_pkg_dir(build_dir, package_id);
+    let bridge_java: PathBuf = java_pkg_dir.join(ANDROID_JAVA_BRIDGE_FILE);
+    let activity_java: PathBuf = java_pkg_dir.join(ANDROID_JAVA_ACTIVITY_FILE);
     run_checked_command(
         Path::new(CMD_JAVAC),
         &[

@@ -386,7 +386,6 @@ impl EuvChatMessage {
                 Text::LineHeight(LineHeight::Number(1.45))
                 Text::Color(card_surf.get_fg())
                 Text::Overflow(TextOverflow::Wrap)
-                Text::SelectMode(TextSelectMode::SelectAndCopy)
             };
             let initial_text: String = content_sig.get_untracked();
             let mut txt_node: NodeId = NodeId::default();

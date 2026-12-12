@@ -218,7 +218,7 @@ pub fn paint_svg_document_lossless(
                 (parse_svg_attr_f32(tag, SVG_ATTR_STROKE_WIDTH, 1.0) * uniform_scale).max(0.75);
             let stroke_col: Color = parse_svg_hex_color(
                 extract_svg_attr(tag, SVG_ATTR_STROKE).unwrap_or(SVG_DEFAULT_LINE_STROKE),
-                COLOR_WHITE,
+                Color::hex(0x64748B),
             );
             display_list.push(DrawCommand::Line {
                 from: Point::new(x1, y1),
@@ -234,6 +234,7 @@ pub fn paint_svg_document_lossless(
             rect: bounds,
             buffer: document.get_rasterized().clone(),
             radius: CornerRadius::default(),
+            opacity: 1.0,
         });
     }
     emitted

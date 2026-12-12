@@ -1768,12 +1768,24 @@ fn multi_platform_proxy_hot_update_across_all_13_hosts_and_headless_chrome_passe
     }
     let (wasm_m2, wasm_b2): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
         build_wasm_track_release(2, "Multi OTA v2");
+    let (decl_m2, decl_b2): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
+        build_decl_track_release(2, "Multi OTA v2");
+    for slot in host_slots.iter() {
+        let sse_ready_deadline: Instant = Instant::now() + Duration::from_secs(2);
+        while !slot.worker.is_sse_live() {
+            assert!(
+                Instant::now() < sse_ready_deadline,
+                "platform {:?} SSE subscription was not ready before v2 publish; last_error={:?}",
+                slot.platform,
+                slot.worker.last_error()
+            );
+            thread::yield_now();
+        }
+    }
     let _: PublishReport = server
         .store()
         .publish_direct(wasm_m2, &wasm_b2, signing_key)
         .unwrap();
-    let (decl_m2, decl_b2): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
-        build_decl_track_release(2, "Multi OTA v2");
     let _: PublishReport = server
         .store()
         .publish_direct(decl_m2, &decl_b2, signing_key)

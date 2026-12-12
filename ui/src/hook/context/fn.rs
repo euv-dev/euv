@@ -566,7 +566,21 @@ fn remap_color_from_pairs(color: Color, pairs: &[(Color, Color)]) -> Option<Colo
     let green_val: u8 = color.get_green();
     let blue_val: u8 = color.get_blue();
     let alpha_val: u8 = color.get_alpha();
+    // Pass 1: exact RGBA match prevents opaque tokens (e.g. `#000000` dark bg) from hijacking translucent tokens (e.g. `overlay` or `ring`).
     for &(old_c, new_c) in pairs.iter() {
+        if old_c.get_red() == red_val
+            && old_c.get_green() == green_val
+            && old_c.get_blue() == blue_val
+            && old_c.get_alpha() == alpha_val
+        {
+            return Some(new_c);
+        }
+    }
+    // Pass 2: RGB fallback preserving custom alpha, skipping translucent-specific source tokens when matching opaque colors.
+    for &(old_c, new_c) in pairs.iter() {
+        if old_c.get_alpha() != 255 && alpha_val == 255 {
+            continue;
+        }
         if old_c.get_red() == red_val
             && old_c.get_green() == green_val
             && old_c.get_blue() == blue_val

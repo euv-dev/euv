@@ -74,7 +74,8 @@ fn count_selectable_text_nodes(app: &App) -> usize {
                     let nid: NodeId = NodeId::new(*idx as u32, item_count.get_generation());
                     item_count.get_alive()
                         && tree.is_node_visible(nid)
-                        && item_count.style_ref().get_text().get_selectable()
+                        && matches!(item_count.get_kind(), NodeKind::Text(_))
+                        && tree.effective_text_select_mode(nid) != TextSelectMode::None
                 })
                 .count()
         },

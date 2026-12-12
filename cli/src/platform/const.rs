@@ -37,11 +37,9 @@ pub(crate) const HOST_WINDOWS_TRIPLE: &str = TRIPLE_WINDOWS;
 pub(crate) const HOST_LINUX_TRIPLE: &str = TRIPLE_LINUX_ARM64;
 #[cfg(not(all(target_os = "linux", target_arch = "aarch64")))]
 pub(crate) const HOST_LINUX_TRIPLE: &str = TRIPLE_LINUX;
-
 pub(crate) const HOST_OS_MACOS: &str = "macos";
 pub(crate) const HOST_OS_WINDOWS: &str = "windows";
 pub(crate) const HOST_OS_LINUX: &str = "linux";
-
 pub(crate) const NAME_WEB: &str = "web";
 pub(crate) const NAME_ANDROID: &str = "android";
 pub(crate) const NAME_IOS: &str = "ios";
@@ -80,7 +78,6 @@ pub(crate) const NAME_HARMONY_ATOMIC: &str = "harmony-atomic";
 pub(crate) const NAME_QUICKAPP: &str = "quickapp";
 pub(crate) const NAME_QUICKAPP_ALLIANCE: &str = "quickapp-alliance";
 pub(crate) const NAME_QUICKAPP_HUAWEI: &str = "quickapp-huawei";
-
 pub(crate) const API_WEB: &str = "DOM Canvas / WebGPU / WebGL2";
 pub(crate) const API_ANDROID: &str = "NDK ANativeWindow / Vulkan / GLES";
 pub(crate) const API_IOS: &str = "UIKit / CoreGraphics / Metal";
@@ -124,7 +121,6 @@ pub(crate) const API_HARMONY_ATOMIC: &str = "HarmonyOS Atomic Service ArkUI XCom
 pub(crate) const API_QUICKAPP: &str = "QuickApp Alliance @system.* / Huawei QuickApp Canvas + WASM";
 pub(crate) const API_QUICKAPP_ALLIANCE: &str = "QuickApp Alliance @system.* 750px Canvas + WASM";
 pub(crate) const API_QUICKAPP_HUAWEI: &str = "Huawei QuickApp @system.* + @service.* Canvas + WASM";
-
 pub(crate) const ARTIFACT_WEB: &str = "dist/web/euv_app.wasm";
 pub(crate) const ARTIFACT_ANDROID: &str = "dist/android/EuvShowcase.apk";
 pub(crate) const ARTIFACT_IOS: &str = "dist/ios/EuvApp.app";
@@ -165,7 +161,6 @@ pub(crate) const ARTIFACT_HARMONY_ATOMIC: &str =
 pub(crate) const ARTIFACT_QUICKAPP: &str = "dist/quickapp/alliance/src/manifest.json";
 pub(crate) const ARTIFACT_QUICKAPP_ALLIANCE: &str = "dist/quickapp/alliance/src/manifest.json";
 pub(crate) const ARTIFACT_QUICKAPP_HUAWEI: &str = "dist/quickapp/huawei/src/manifest.json";
-
 pub(crate) const KIND_IOS_SIM: &str = "IosSimulator";
 pub(crate) const KIND_IPAD_SIM: &str = "IpadSimulator";
 pub(crate) const KIND_TUI: &str = "TerminalTui";
@@ -183,13 +178,11 @@ pub(crate) const KIND_HARMONY: &str = "HarmonyOs";
 pub(crate) const KIND_HARMONY_PC: &str = "HarmonyOsPc";
 pub(crate) const KIND_MINIAPP: &str = "MiniApp";
 pub(crate) const KIND_QUICKAPP: &str = "QuickApp";
-
 pub(crate) const GPU_TERMINAL: &str = "TerminalCells";
 pub(crate) const GPU_GLES3: &str = "OpenGLES3";
 pub(crate) const GPU_METAL: &str = "Metal";
 pub(crate) const GPU_SOFTWARE: &str = "SoftwareCpu";
 pub(crate) const GPU_WEBGL2: &str = "WebGL2";
-
 pub(crate) const CATEGORY_WEB: &str = "web";
 pub(crate) const CATEGORY_DESKTOP: &str = "desktop";
 pub(crate) const CATEGORY_MOBILE: &str = "mobile";
@@ -198,7 +191,6 @@ pub(crate) const CATEGORY_HARMONY: &str = "harmony";
 pub(crate) const CATEGORY_WEARABLE: &str = "wearable";
 pub(crate) const CATEGORY_MINIAPP: &str = "miniapp";
 pub(crate) const CATEGORY_QUICKAPP: &str = "quickapp";
-
 pub(crate) const BIN_CARGO: &str = "cargo";
 pub(crate) const BIN_EUV: &str = "euv";
 pub(crate) const BIN_WASM_PACK: &str = "wasm-pack";
@@ -223,7 +215,6 @@ pub(crate) const ENV_ANDROID_SDK_ROOT: &str = "ANDROID_SDK_ROOT";
 pub(crate) const DIR_BUILD_TOOLS: &str = "build-tools";
 pub(crate) const DIR_PLATFORM_TOOLS: &str = "platform-tools";
 pub(crate) const DIR_NDK_SUBDIR: &str = "ndk";
-
 pub(crate) const ARG_BUILD: &str = "build";
 pub(crate) const ARG_TARGET: &str = "--target";
 pub(crate) const ARG_RELEASE: &str = "--release";
@@ -239,7 +230,6 @@ pub(crate) const ARG_OUT_DIR: &str = "--out-dir";
 pub(crate) const ARG_SIMCTL: &str = "simctl";
 pub(crate) const ARG_HELP: &str = "help";
 pub(crate) const ARG_SHORT_VERSION: &str = "-version";
-
 pub(crate) const STEP_COMPILE_DESC: &str = "Compile native Rust binary via Cargo";
 pub(crate) const STEP_PACKAGE_DESC: &str =
     "Build and package zero-JS WebAssembly bundle via native euv builder";
@@ -255,13 +245,11 @@ pub(crate) const STEP_PACKAGE_MINIAPP_DESC: &str =
     "Native euv Mini-Program WASM host builder (replaces scripts/build/build-miniapp.sh)";
 pub(crate) const STEP_PACKAGE_QUICKAPP_DESC: &str =
     "Native euv QuickApp host builder (replaces scripts/build/build-quickapp.sh)";
-
 pub(crate) const OUT_DIR_WEB: &str = "dist/web";
 pub(crate) const OUT_DIR_MINIAPP: &str = "dist/miniapp";
 pub(crate) const OUT_DIR_QUICKAPP: &str = "dist/quickapp";
 pub(crate) const OUT_DIR_HARMONY: &str = "dist/harmony";
 pub(crate) const OUT_DIR_WEARABLE: &str = "dist/wearable";
-
 pub(crate) const HINT_MACOS_HOST_ONLY: &str =
     "Requires a macOS host with Xcode Command Line Tools installed";
 pub(crate) const HINT_WINDOWS_HOST_ONLY: &str =

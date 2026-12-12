@@ -1,5 +1,80 @@
 use super::*;
 
+#[cfg(target_os = "ios")]
+#[link(name = "AVFoundation", kind = "framework")]
+unsafe extern "C" {
+    /// Shared iOS `AVAudioSession` playback category constant (`AVAudioSessionCategoryPlayback`).
+    static AVAudioSessionCategoryPlayback: *mut c_void;
+}
+
+#[cfg(target_os = "ios")]
+#[link(name = "objc")]
+unsafe extern "C" {
+    /// Looks up an Objective-C class by NUL-terminated ASCII name.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const i8` - NUL-terminated class name.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Class object or a null pointer.
+    fn objc_getClass(name: *const i8) -> *mut c_void;
+    /// Registers or retrieves an Objective-C selector by NUL-terminated ASCII name.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const i8` - NUL-terminated selector name.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Registered selector.
+    fn sel_registerName(name: *const i8) -> *mut c_void;
+    /// Objective-C message dispatch entry point cast to typed function pointers per call.
+    fn objc_msgSend();
+}
+
+/// Activates the shared iOS `AVAudioSession` in `Playback` category so RemoteIO outputs audible sound.
+#[cfg(target_os = "ios")]
+fn activate_ios_audio_session() {
+    // SAFETY: Standard Objective-C runtime dispatch on `AVAudioSession.sharedInstance`.
+    unsafe {
+        let cls: *mut c_void = objc_getClass(c"AVAudioSession".as_ptr());
+        if cls.is_null() {
+            return;
+        }
+        let shared_sel: *mut c_void = sel_registerName(c"sharedInstance".as_ptr());
+        let msg_shared: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            transmute(objc_msgSend as *const ());
+        let session: *mut c_void = msg_shared(cls, shared_sel);
+        if session.is_null() {
+            return;
+        }
+        let cat_sel: *mut c_void = sel_registerName(c"setCategory:withOptions:error:".as_ptr());
+        let msg_cat: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            usize,
+            *mut *mut c_void,
+        ) -> u8 = transmute(objc_msgSend as *const ());
+        let mut err_ptr: *mut c_void = null_mut();
+        // `0x1` = `AVAudioSessionCategoryOptionMixWithOthers`.
+        let _: u8 = msg_cat(
+            session,
+            cat_sel,
+            AVAudioSessionCategoryPlayback,
+            0x1,
+            &mut err_ptr,
+        );
+        let active_sel: *mut c_void = sel_registerName(c"setActive:error:".as_ptr());
+        let msg_active: unsafe extern "C" fn(*mut c_void, *mut c_void, u8, *mut *mut c_void) -> u8 =
+            transmute(objc_msgSend as *const ());
+        err_ptr = null_mut();
+        let _: u8 = msg_active(session, active_sel, 1u8, &mut err_ptr);
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
@@ -581,6 +656,8 @@ pub(crate) fn open_coreaudio_auhal(
     config: AudioOutputConfig,
     core: Arc<RwLock<AudioMixerCore>>,
 ) -> Result<CoreAudioAuhalHandle, AudioOutputError> {
+    #[cfg(target_os = "ios")]
+    activate_ios_audio_session();
     let desc: AudioComponentDescriptionC = AudioComponentDescriptionC {
         component_type: COREAUDIO_UNIT_TYPE_OUTPUT,
         component_sub_type: COREAUDIO_SUBTYPE_OUTPUT,
@@ -598,6 +675,26 @@ pub(crate) fn open_coreaudio_auhal(
     let new_status: i32 = unsafe { AudioComponentInstanceNew(component, &mut unit) };
     if new_status != 0 || unit.is_null() {
         return Err(AudioOutputError::InitializationFailed(new_status));
+    }
+    #[cfg(target_os = "ios")]
+    {
+        let enable_io: u32 = 1;
+        // SAFETY: `unit` is a valid RemoteIO `AudioUnit`; enable speaker output on bus 0.
+        let io_status: i32 = unsafe {
+            AudioUnitSetProperty(
+                unit,
+                COREAUDIO_PROP_ENABLE_IO,
+                COREAUDIO_SCOPE_OUTPUT,
+                COREAUDIO_BUS_OUTPUT,
+                (&enable_io as *const u32).cast::<c_void>(),
+                size_of::<u32>() as u32,
+            )
+        };
+        if io_status != 0 {
+            // SAFETY: `unit` was created by `AudioComponentInstanceNew`.
+            let _: i32 = unsafe { AudioComponentInstanceDispose(unit) };
+            return Err(AudioOutputError::InitializationFailed(io_status));
+        }
     }
     let asbd: AudioStreamBasicDescriptionC = AudioStreamBasicDescriptionC {
         sample_rate: config.get_sample_rate_hz() as f64,

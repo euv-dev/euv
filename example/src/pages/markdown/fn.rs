@@ -156,9 +156,9 @@ fn clean_markdown_heading_label(raw: &str) -> String {
         if let Some(close_idx) = after_open.find(':') {
             let token: &str = &after_open[..close_idx];
             if !token.is_empty()
-                && token
-                    .bytes()
-                    .all(|byte_val: u8| byte_val.is_ascii_alphanumeric() || byte_val == b'_')
+                && token.bytes().all(|byte_val: u8| {
+                    byte_val.is_ascii_alphanumeric() || byte_val == SHORTCODE_UNDERSCORE
+                })
             {
                 rest = &after_open[close_idx + 1..];
                 continue;
@@ -520,9 +520,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     };
     let live_tok_doc: ThemeTokens = live_tokens_untracked(tokens);
     let md_doc_node: NodeId = EuvMarkdown::new(MD_FULL_DOCUMENT.to_string(), live_tok_doc)
-        .style(style! {
-            Text::SelectMode(TextSelectMode::SelectAndCopy)
-        })
+        .code_selectable(true)
         .on_link(move |url: &str| {
             if link_open_mode_sig.get_untracked() == 0 {
                 let _: bool = webview_sheet_url_sig.set(url.to_string());
@@ -590,7 +588,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let doc_card: NodeId = view! {
-        EuvCard {
+        EuvSection {
             title: MD_DOC_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: MD_DOC_CARD_SUB
@@ -601,7 +599,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let code_card: NodeId = view! {
-        EuvCard {
+        EuvSection {
             title: MD_CODE_CARD_TITLE.to_string()
             tokens: tokens
             subtitle: MD_CODE_CARD_SUB

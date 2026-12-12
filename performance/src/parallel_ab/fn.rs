@@ -820,7 +820,7 @@ pub fn run_parallel_ab5_mixed_dashboard(
 /// # Arguments
 ///
 /// - `&mut GpuComputeLayoutEngine` - Active hardware Metal or CPU-reference compute engine for real GPU fence execution.
-/// - `usize` - Number of timed iterations per arm.
+/// - `usize` - Requested frames per arm, with a minimum of 128 on Metal or 8 on CPU.
 ///
 /// # Returns
 ///
@@ -830,7 +830,13 @@ pub fn run_parallel_ab6_pipelined_dirty_span(
     gpu_engine: &mut GpuComputeLayoutEngine,
     iterations: usize,
 ) -> ParallelAbCaseResult {
-    let iters: usize = iterations.max(8);
+    // Both arms must span more than a single scheduling or GPU wake-up stall.
+    // Keep every frame and fence in the mean, including the final drain.
+    let iters: usize = if gpu_engine.is_hardware_compute_ready() {
+        iterations.max(AB_PIPELINED_METAL_MIN_FRAMES)
+    } else {
+        iterations.max(8)
+    };
     let mut primitives: Vec<GpuPrimitiveInstance> = Vec::with_capacity(AB_PIPELINED_PRIMITIVES);
     for idx in 0..AB_PIPELINED_PRIMITIVES {
         let mut quad: GpuQuadInstance = GpuQuadInstance::default();
@@ -907,6 +913,14 @@ pub fn run_parallel_ab6_pipelined_dirty_span(
     let mut upload_savings: f32 = 0.0;
     let mut draw_calls: usize = 0;
     let mut pending_cmd: usize = 0;
+    // Restore the same initial scene in the shared device buffer and touch
+    // the second staging slot before timing the two-slot pipeline.
+    let _: Option<(usize, u64)> = gpu_engine.upload_primitive_spans_metal(
+        batch_dirty[0].get_primitives().as_slice(),
+        &warmup_span,
+        1,
+        true,
+    );
     let start_dirty: Instant = Instant::now();
     for iter_idx in 0..iters {
         for dirty_idx in 0..AB_PIPELINED_DIRTY_PRIMITIVES {

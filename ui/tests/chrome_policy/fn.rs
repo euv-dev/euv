@@ -3718,29 +3718,31 @@ fn chrome_pre_reveal_respects_fullscreen_soft_keyboard_and_keeps_same_page_scrol
     reset_reactive_runtime();
 }
 
-fn ime_bridge_test_lock() -> MutexGuard<'static, ()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+fn begin_ime_capture() {
+    fn capture(kind: &str, arg1: &str, _arg2: &str) -> bool {
+        if kind != NATIVE_ACTION_IME {
+            return false;
+        }
+        IME_CALLS.with_borrow_mut(|calls: &mut Option<Vec<(String, String)>>| {
+            if let Some(log) = calls {
+                log.push((kind.to_string(), arg1.to_string()));
+                return true;
+            }
+            false
+        })
+    }
+    IME_CALLS.set(Some(Vec::new()));
+    register_native_action_bridge(capture);
+}
+
+fn finish_ime_capture() -> Vec<(String, String)> {
+    IME_CALLS.take().expect("IME observer must be active")
 }
 
 #[test]
 fn router_route_switch_clears_text_input_focus_and_hides_ime() {
-    let _serial: MutexGuard<'static, ()> = ime_bridge_test_lock();
-    static IME_HIDE_CALLS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-    fn capture_ime_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
-        if kind == NATIVE_ACTION_IME {
-            if let Ok(mut guard) = IME_HIDE_CALLS.lock() {
-                guard.push((kind.to_string(), arg1.to_string()));
-            }
-            return true;
-        }
-        false
-    }
     reset_reactive_runtime();
-    if let Ok(mut guard) = IME_HIDE_CALLS.lock() {
-        guard.clear();
-    }
-    register_native_action_bridge(capture_ime_bridge);
+    begin_ime_capture();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let router: EuvRouter = EuvRouter::new("/forms")
         .with_default_retention(PageRetention::Freeze)
@@ -3813,14 +3815,9 @@ fn router_route_switch_clears_text_input_focus_and_hides_ime() {
         focused_after.is_none(),
         "route change must blur active text input focus"
     );
-    let saw_ime_hide: bool = IME_HIDE_CALLS
-        .lock()
-        .map(|guard: MutexGuard<'_, Vec<(String, String)>>| {
-            guard
-                .iter()
-                .any(|(kind, arg): &(String, String)| kind == NATIVE_ACTION_IME && arg == "hide")
-        })
-        .unwrap_or(false);
+    let saw_ime_hide: bool = finish_ime_capture()
+        .iter()
+        .any(|(kind, arg): &(String, String)| kind == NATIVE_ACTION_IME && arg == "hide");
     assert!(
         saw_ime_hide,
         "route change must dispatch native ime hide action when leaving focused text input"
@@ -3830,22 +3827,8 @@ fn router_route_switch_clears_text_input_focus_and_hides_ime() {
 
 #[test]
 fn outside_tap_dispatches_ime_hide_even_after_hardware_kb_hide() {
-    let _serial: MutexGuard<'static, ()> = ime_bridge_test_lock();
-    static IME_OUTSIDE_CALLS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-    fn capture_outside_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
-        if kind == NATIVE_ACTION_IME {
-            if let Ok(mut guard) = IME_OUTSIDE_CALLS.lock() {
-                guard.push((kind.to_string(), arg1.to_string()));
-            }
-            return true;
-        }
-        false
-    }
     reset_reactive_runtime();
-    if let Ok(mut guard) = IME_OUTSIDE_CALLS.lock() {
-        guard.clear();
-    }
-    register_native_action_bridge(capture_outside_bridge);
+    begin_ime_capture();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg
@@ -3901,9 +3884,7 @@ fn outside_tap_dispatches_ime_hide_even_after_hardware_kb_hide() {
     assert!(app.is_ime_active());
     app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Disabled));
     assert!(!app.is_ime_active());
-    if let Ok(mut guard) = IME_OUTSIDE_CALLS.lock() {
-        guard.clear();
-    }
+    begin_ime_capture();
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
         PointerEvent::touch(2, 120.0, 24.0),
@@ -3917,14 +3898,9 @@ fn outside_tap_dispatches_ime_hide_even_after_hardware_kb_hide() {
         .get_scene()
         .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
     assert!(focused_after.is_none());
-    let saw_hide: bool = IME_OUTSIDE_CALLS
-        .lock()
-        .map(|guard: MutexGuard<'_, Vec<(String, String)>>| {
-            guard
-                .iter()
-                .any(|(kind, arg): &(String, String)| kind == NATIVE_ACTION_IME && arg == "hide")
-        })
-        .unwrap_or(false);
+    let saw_hide: bool = finish_ime_capture()
+        .iter()
+        .any(|(kind, arg): &(String, String)| kind == NATIVE_ACTION_IME && arg == "hide");
     assert!(
         saw_hide,
         "tapping outside focused input after ImeEvent::Disabled must still dispatch native ime hide"
@@ -3934,22 +3910,15 @@ fn outside_tap_dispatches_ime_hide_even_after_hardware_kb_hide() {
 
 #[test]
 fn frozen_route_reentry_does_not_restore_input_focus_or_pop_ime() {
-    let _serial: MutexGuard<'static, ()> = ime_bridge_test_lock();
-    static IME_REENTRY_CALLS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-    fn capture_reentry_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
-        if kind == NATIVE_ACTION_IME {
-            if let Ok(mut guard) = IME_REENTRY_CALLS.lock() {
-                guard.push((kind.to_string(), arg1.to_string()));
-            }
-            return true;
-        }
-        false
-    }
     reset_reactive_runtime();
-    if let Ok(mut guard) = IME_REENTRY_CALLS.lock() {
-        guard.clear();
-    }
-    register_native_action_bridge(capture_reentry_bridge);
+    begin_ime_capture();
+    assert!(dispatch_native_action(NATIVE_ACTION_IME, "hide", ""));
+    assert!(
+        !spawn(|| dispatch_native_action(NATIVE_ACTION_IME, "show", ""))
+            .join()
+            .unwrap(),
+        "an unrelated UI thread must not dispatch into the current IME observer"
+    );
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let router: EuvRouter = EuvRouter::new("/forms")
         .with_default_retention(PageRetention::Freeze)
@@ -4018,9 +3987,7 @@ fn frozen_route_reentry_does_not_restore_input_focus_or_pop_ime() {
         .get_scene()
         .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
     assert!(focused_on_settings.is_none());
-    if let Ok(mut guard) = IME_REENTRY_CALLS.lock() {
-        guard.clear();
-    }
+    begin_ime_capture();
     router.push("/forms");
     for _ in 0..12_usize {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
@@ -4032,14 +3999,9 @@ fn frozen_route_reentry_does_not_restore_input_focus_or_pop_ime() {
         focused_after_reentry.is_none(),
         "re-entering frozen /forms route without tap must not restore input focus"
     );
-    let saw_spontaneous_show: bool = IME_REENTRY_CALLS
-        .lock()
-        .map(|guard: MutexGuard<'_, Vec<(String, String)>>| {
-            guard
-                .iter()
-                .any(|(kind, arg): &(String, String)| kind == NATIVE_ACTION_IME && arg == "show")
-        })
-        .unwrap_or(false);
+    let saw_spontaneous_show: bool = finish_ime_capture()
+        .iter()
+        .any(|(kind, arg): &(String, String)| kind == NATIVE_ACTION_IME && arg == "show");
     assert!(
         !saw_spontaneous_show,
         "re-entering frozen /forms route without tap must not pop IME"

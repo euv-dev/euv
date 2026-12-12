@@ -296,6 +296,55 @@ fn redesign_all_routes_mount_cleanly_with_zero_overflow_across_viewports() {
 }
 
 #[test]
+fn narrow_phone_postures_keep_every_route_clipped_and_shell_controls_reachable() {
+    reset_reactive_runtime();
+    set_reduced_motion(true);
+    let mut failures: Vec<String> = Vec::new();
+    for platform in [PlatformKind::Ios, PlatformKind::Web] {
+        let (mut app, state): (App, ShowcaseState) =
+            create_showcase_app_for_platform_with_viewport(
+                platform,
+                RenderMode::Software,
+                320,
+                568,
+                1.0,
+                SafeAreaInsets::default(),
+            )
+            .unwrap();
+        let wid: WindowId = app.get_window_state().get_id();
+        for (vw, vh) in [(320_u32, 568_u32), (568_u32, 320_u32), (320_u32, 568_u32)] {
+            app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+            app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+            let _: FrameStats = app.step_frame().unwrap();
+            for spec in SHOWCASE_ROUTES.iter() {
+                let route: &str = spec.get_path();
+                let _: bool = state.get_route().set_if_changed(route.to_string());
+                for _ in 0..24 {
+                    let _: FrameStats = app.step_frame().unwrap();
+                }
+                let overflows: Vec<String> = collect_unclipped_overflows(&app, vw as f32);
+                if !overflows.is_empty() {
+                    failures.push(format!(
+                        "{platform:?} route `{route}` overflowed at {vw}x{vh}: {overflows:?}"
+                    ));
+                }
+                let menu: Point = find_a11y_center(&app, "Menu");
+                if menu.get_x() < 0.0
+                    || menu.get_x() > vw as f32
+                    || menu.get_y() < 0.0
+                    || menu.get_y() > vh as f32
+                {
+                    failures.push(format!(
+                        "{platform:?} menu unreachable at {vw}x{vh}: {menu:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn redesign_topbar_action_controls_share_uniform_32px_height() {
     reset_reactive_runtime();
     let (mut app, _state): (App, ShowcaseState) =

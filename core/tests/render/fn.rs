@@ -5329,6 +5329,7 @@ fn premultiplied_bilinear_image_filter_avoids_dark_edge_halo() {
         rect: Rect::new(2.0, 2.0, 16.0, 16.0),
         buffer: img,
         radius: CornerRadius::default(),
+        opacity: 1.0,
     });
     let mut renderer: SoftwareRenderer =
         SoftwareRenderer::with_config(40, 40, RenderConfig::software());
@@ -5675,6 +5676,7 @@ fn text_selection_rects_are_continuous_flush_and_square_across_lines_and_spans()
             COLOR_TRANSPARENT,
             &mut display_list,
         );
+        let expected_sel_color: Color = tree.effective_selection_color(para_id);
         let sel_rects: Vec<(Rect, CornerRadius)> = display_list
             .get_commands()
             .iter()
@@ -5684,7 +5686,7 @@ fn text_selection_rects_are_continuous_flush_and_square_across_lines_and_spans()
                     color,
                     radius,
                     ..
-                } if *color == DEFAULT_TEXT_SELECTION_COLOR => Some((*rect, *radius)),
+                } if *color == expected_sel_color => Some((*rect, *radius)),
                 _ => None,
             })
             .collect();
@@ -5719,6 +5721,7 @@ fn text_selection_rects_are_continuous_flush_and_square_across_lines_and_spans()
         COLOR_TRANSPARENT,
         &mut dl_spans,
     );
+    let expected_span_color: Color = tree.effective_selection_color(s0);
     let span_rects: Vec<(Rect, CornerRadius)> = dl_spans
         .get_commands()
         .iter()
@@ -5728,7 +5731,7 @@ fn text_selection_rects_are_continuous_flush_and_square_across_lines_and_spans()
                 color,
                 radius,
                 ..
-            } if *color == DEFAULT_TEXT_SELECTION_COLOR => Some((*rect, *radius)),
+            } if *color == expected_span_color => Some((*rect, *radius)),
             _ => None,
         })
         .collect();
@@ -6102,6 +6105,7 @@ fn hardware_renderer_mid_frame_glyph_and_image_atlas_growth_preserves_exact_uvs(
             height: 240,
             pixels: Arc::from(pixels),
             radius: CornerRadius::default(),
+            opacity: 1.0,
         });
     }
     let init_img_h: u32 = hw.get_gpu_image_atlas().get_height();
@@ -7740,6 +7744,7 @@ fn hardware_renderer_mid_frame_image_atlas_shelf_reset_preserves_all_visible_ima
             height: tile_h,
             pixels: make_solid(r, g, b),
             radius: CornerRadius::default(),
+            opacity: 1.0,
         });
     }
     let _: (usize, usize) = hw.render(&scroll_dl, DamageRegion::full()).unwrap();
@@ -8042,11 +8047,13 @@ fn hardware_renderer_full_command_lowering_culling_caret_and_cache_paths() {
         rect: Rect::new(280.0, 20.0, 64.0, 64.0),
         buffer: img_buf.clone(),
         radius: CornerRadius::all(6.0),
+        opacity: 1.0,
     });
     dl.push(DrawCommand::Image {
         rect: Rect::new(900.0, 900.0, 64.0, 64.0),
         buffer: img_buf.clone(),
         radius: CornerRadius::default(),
+        opacity: 1.0,
     });
     dl.push(DrawCommand::SharedImage {
         rect: Rect::new(360.0, 20.0, 64.0, 64.0),
@@ -8054,6 +8061,7 @@ fn hardware_renderer_full_command_lowering_culling_caret_and_cache_paths() {
         height: 64,
         pixels: shared_px.clone(),
         radius: CornerRadius::all(4.0),
+        opacity: 1.0,
     });
     dl.push(DrawCommand::SharedImage {
         rect: Rect::new(900.0, 900.0, 64.0, 64.0),
@@ -8061,6 +8069,7 @@ fn hardware_renderer_full_command_lowering_culling_caret_and_cache_paths() {
         height: 64,
         pixels: shared_px,
         radius: CornerRadius::default(),
+        opacity: 1.0,
     });
     dl.push(DrawCommand::Circle {
         center: Point::new(480.0, 50.0),
@@ -8155,6 +8164,7 @@ fn hardware_renderer_full_command_lowering_culling_caret_and_cache_paths() {
                 rect: Rect::new(10.0, 10.0 + f32::from(idx) * 120.0, 100.0, 100.0),
                 buffer: buf,
                 radius: CornerRadius::default(),
+                opacity: 1.0,
             });
         } else {
             big_dl.push(DrawCommand::SpriteRegion {
@@ -9289,6 +9299,7 @@ fn direct_gpu_image_atlas_caps_extreme_tall_sheets_without_oom() {
             height: 2048,
             pixels: tall_pixels,
             radius: CornerRadius::default(),
+            opacity: 1.0,
         });
     }
     let mut atlas: GlyphAtlas = GlyphAtlas::default();
@@ -9699,9 +9710,9 @@ fn hardware_gpu_text_run_cache_warm_hit_multiline_clipping_and_slab_limits() {
         .unwrap();
     assert!(inst_cold > 0);
     assert_eq!(inst_cold, inst_warm);
-    const MAX_RUN: usize = 256;
+    const MAX_RUN: usize = 1024;
     let mut cache: GpuTextRunCache = GpuTextRunCache::default();
-    cache.validate_epoch((1, 512, 512, 1, 0, false));
+    cache.validate_epoch((1, 512, 512, 1, 0, 0, false));
     let key: GpuTextRunCacheKey = GpuTextRunCache::make_key("slab-test", style, 140, 200.0);
     assert!(cache.lookup(key).is_none());
     let start: usize = cache.begin_record();
@@ -9732,7 +9743,7 @@ fn hardware_gpu_text_run_cache_warm_hit_multiline_clipping_and_slab_limits() {
         }
         cache.commit_record(k, 18.0, s);
     }
-    cache.validate_epoch((2, 512, 512, 1, 0, false));
+    cache.validate_epoch((1, 512, 512, 1, 0, 1, false));
     assert!(cache.lookup(key).is_none());
 }
 

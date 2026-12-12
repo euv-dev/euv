@@ -87,6 +87,7 @@ fn serve_report_once(report_json: &str, base_path: &str) -> (String, JoinHandle<
                 Err(err) => panic!("failed to accept live verify request: {err}"),
             }
         };
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -106,6 +107,33 @@ fn serve_report_once(report_json: &str, base_path: &str) -> (String, JoinHandle<
     });
     let url: String = format!("http://{address}{base_path}");
     (url, server)
+}
+
+#[test]
+fn live_report_server_waits_for_fragmented_request_headers() {
+    let (url, server): (String, JoinHandle<String>) = serve_report_once("{}", "");
+    let mut client: TcpStream = TcpStream::connect(url.strip_prefix("http://").unwrap()).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    let line: &str = "GET /euv/verify-protocol HTTP/1.1\r\n";
+    client.write_all(line.as_bytes()).unwrap();
+    client.write_all(b"Host: local").unwrap();
+    let mut probe: [u8; 1] = [0];
+    let pending: io::Error = client.peek(&mut probe).unwrap_err();
+    assert!(matches!(
+        pending.kind(),
+        ErrorKind::WouldBlock | ErrorKind::TimedOut
+    ));
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    client.write_all(b"host\r\n\r\n").unwrap();
+    let mut reader: BufReader<TcpStream> = BufReader::new(client);
+    let mut status: String = String::new();
+    reader.read_line(&mut status).unwrap();
+    assert_eq!(status, "HTTP/1.1 200 OK\r\n");
+    assert_eq!(server.join().unwrap(), line);
 }
 
 #[test]
