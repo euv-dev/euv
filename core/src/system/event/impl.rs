@@ -412,7 +412,7 @@ impl SystemEventNormalizer {
         if self.get_state() == AppState::Terminated {
             return (out, count);
         }
-        let mut push_ev = |ev: SystemEvent| {
+        let push_ev: &mut dyn FnMut(SystemEvent) = &mut |ev: SystemEvent| {
             if count < out.len() {
                 out[count] = Some(ev);
                 count += 1;

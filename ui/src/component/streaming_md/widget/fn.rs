@@ -64,6 +64,14 @@ fn to_standard_inline(span: &StreamingMdInline) -> EuvMarkdownInline {
 }
 
 /// Resolves the theme-adaptive highlight pill background and high-contrast foreground colors.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Active theme tokens.
+///
+/// # Returns
+///
+/// - `(Color, Color)` - Highlight background and foreground colors.
 fn resolve_highlight_colors(tokens: ThemeTokens) -> (Color, Color) {
     match tokens.get_mode() {
         ThemeMode::Dark => (Color::rgba(133, 77, 14, 220), Color::rgb(254, 249, 195)),
@@ -312,6 +320,20 @@ pub(crate) fn mount_streaming_heading(
 }
 
 /// Mounts a collapsible `<details><summary>...</summary>...</details>` disclosure card with interactive Show/Hide toggle.
+///
+/// # Arguments
+///
+/// - `&str` - Summary label.
+/// - `&str` - Disclosure body Markdown.
+/// - `bool` - Initial expanded state.
+/// - `ThemeTokens` - Active theme tokens.
+/// - `Option<Signal<Vec<CitationSource>>>` - Optional citation sources.
+/// - `Signal<Option<usize>>` - Selected citation index.
+/// - `&StreamingRenderCallbacks` - Render callbacks.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted disclosure card node.
 pub(crate) fn mount_details_card(
     summary: &str,
     body: &str,

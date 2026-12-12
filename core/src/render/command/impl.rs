@@ -369,8 +369,7 @@ impl DisplayList {
                 DrawCommand::SpriteRegion { tint, .. } => {
                     *tint = tint.multiply_alpha(clamped);
                 }
-                DrawCommand::Image { opacity, .. }
-                | DrawCommand::SharedImage { opacity, .. } => {
+                DrawCommand::Image { opacity, .. } | DrawCommand::SharedImage { opacity, .. } => {
                     *opacity = (*opacity * clamped).clamp(0.0, 1.0);
                 }
                 DrawCommand::BackdropBlur { .. }

@@ -23,7 +23,6 @@ pub(crate) const STRESS_GAME3D_240HZ_GPU_NAME: &str = "stress_game3d_240hz_stabi
 pub(crate) const STRESS_GAME3D_480HZ_CITY_HUD_NAME: &str = "stress_game3d_480hz_city_hud_pacing";
 pub(crate) const STRESS_GAME3D_UE5_DENSE_HIZ_NAME: &str = "stress_game3d_ue5_dense_city_240hz";
 pub(crate) const STRESS_COLD_START_TTFF_NAME: &str = "stress_cold_start_ttff";
-
 pub(crate) const BUDGET_144HZ_US: f64 = 6_944.444_444_444_444;
 pub(crate) const BUDGET_60HZ_US: f64 = 16_666.666_666_666_668;
 pub(crate) const STRESS_PERIOD_480HZ_NS: u64 = 2_083_333;

@@ -104,7 +104,7 @@ fn strip_partial_trailing_html_tag(text: &str) -> &str {
     while pos > start_scan {
         pos -= 1;
         let b: u8 = bytes[pos];
-        if b == b'>' || b == HEAL_BYTE_NEWLINE {
+        if b == HEAL_BYTE_GT || b == HEAL_BYTE_NEWLINE {
             break;
         }
         if b == HEAL_BYTE_LT {

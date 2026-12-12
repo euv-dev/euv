@@ -206,7 +206,7 @@ pub struct EuvCodeBlock {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) language: EuvCodeLanguage,
-    /// Optional filename displayed in the header bar (e.g. `"src/main.rs"`).
+    /// Optional filename for automatic preview detection, not a visible toolbar label.
     #[new(skip)]
     #[get(skip)]
     #[prop(custom)]

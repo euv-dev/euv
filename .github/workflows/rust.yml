@@ -9,6 +9,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  RUST_TEST_THREADS: '4'
 
 concurrency:
   group: rust-${{ github.workflow }}-${{ github.ref }}
@@ -28,12 +29,18 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
       - name: read cargo metadata
         id: read
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
         run: |
-          VERSION=$(grep -E '^version = ' Cargo.toml | head -1 | sed -E 's/^version = "([^"]+)".*/\1/')
-          PACKAGE_NAME=$(grep -E '^name = ' Cargo.toml | head -1 | sed -E 's/^name = "([^"]+)".*/\1/')
-          BRANCH_NAME="${{ github.ref_name }}"
+          set -euo pipefail
+          VERSION="$(python3 -B scripts/package_version.py)"
+          PACKAGE_NAME="euv"
           if [ -z "$VERSION" ] || [ -z "$PACKAGE_NAME" ]; then
             echo "Failed to read package info from Cargo.toml"
             exit 1
@@ -53,6 +60,10 @@ jobs:
     steps:
       - name: checkout
         uses: actions/checkout@v4
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
       - name: setup rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -75,20 +86,39 @@ jobs:
           crate fmt --check
           cargo run -p euv-cli -- fmt --check
           cargo fmt --all -- --check
+          python3 -B scripts/package_version.py
 
   tests:
     runs-on: ubuntu-latest
     steps:
       - name: checkout
         uses: actions/checkout@v4
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
       - name: prepare environment
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
       - name: run tests
         run: |
+          bash -n .githooks/pre-commit
+          bash -n .githooks/commit-msg
           python3 scripts/test/test-githooks.py
-          cargo test --all-features --workspace -- --nocapture
+          python3 -B scripts/test/test-ui-verify.py
+      - name: verify showcase interactions and component behavior
+        timeout-minutes: 20
+        run: python3 -B scripts/test/ui_verify.py example --suite quick --json-out target/ui/quick.json --timeout 900
+      - name: upload ui verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-ui-quick
+          path: target/ui/quick.json
+          if-no-files-found: error
+      - name: run all workspace tests
+        run: cargo test --all-features --workspace -- --nocapture
 
   coverage:
     runs-on: ubuntu-latest
@@ -171,12 +201,12 @@ jobs:
     steps:
       - name: checkout
         uses: actions/checkout@v4
-      - name: setup 7-platform rust targets
+      - name: setup rust targets
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-linux-android,wasm32-unknown-unknown,x86_64-pc-windows-msvc,x86_64-unknown-linux-gnu
-      - name: check all 7 targets with warnings denied
+          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-linux-android,armv7-linux-androideabi,wasm32-unknown-unknown,x86_64-linux-android,x86_64-pc-windows-msvc,x86_64-unknown-linux-gnu
+      - name: check platform targets with warnings denied
         run: |
           set -euo pipefail
           cargo build --profile cli-fast -p euv-cli
@@ -184,6 +214,12 @@ jobs:
             --target macos,ios,ios-sim,android,web,windows,linux \
             -p euv-core -p euv -p euv-ui \
             --deny-warnings
+      - name: check all android abis with warnings denied
+        run: |
+          set -euo pipefail
+          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
+            RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv -p euv-ui --lib --target "$target"
+          done
       - name: run headless smoke, cli verification, and stress benchmark suite
         run: |
           set -euo pipefail
@@ -277,6 +313,7 @@ jobs:
             --release \
             --version "${VERSION}" \
             --out-file "dist/release-assets/EuvShowcase-${VERSION}-android-arm64.apk"
+          aapt2 dump badging "dist/release-assets/EuvShowcase-${VERSION}-android-arm64.apk" | grep -F "versionName='$VERSION'"
           ls -lh dist/release-assets
       - name: upload android release asset
         uses: actions/upload-artifact@v4
@@ -331,6 +368,7 @@ jobs:
             --version "${VERSION}" \
             --out-dir "dist/client-${{ matrix.platform }}" \
             --archive "dist/release-assets/${ASSET_NAME}"
+          test "$(cat "dist/client-${{ matrix.platform }}/VERSION")" = "$VERSION"
           ls -lh "dist/release-assets/${ASSET_NAME}"
       - name: upload ${{ matrix.platform }} release asset
         uses: actions/upload-artifact@v4
@@ -366,6 +404,7 @@ jobs:
             --version "${VERSION}" \
             --out-dir dist/web \
             --archive "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz"
+          test "$(cat "dist/web/VERSION")" = "$VERSION"
           ls -lh "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz"
       - name: upload web wasm release asset
         uses: actions/upload-artifact@v4
@@ -401,6 +440,7 @@ jobs:
             --no-launch \
             --version "${VERSION}" \
             --archive "dist/release-assets/EuvShowcase-${VERSION}-ios-sim.tar.gz"
+          test "$(tar -xOzf "dist/release-assets/EuvShowcase-${VERSION}-ios-sim.tar.gz" EuvShowcase.app/Info.plist | plutil -extract CFBundleShortVersionString raw -o - -)" = "$VERSION"
           ls -lh "dist/release-assets/EuvShowcase-${VERSION}-ios-sim.tar.gz"
       - name: upload ios simulator release asset
         uses: actions/upload-artifact@v4

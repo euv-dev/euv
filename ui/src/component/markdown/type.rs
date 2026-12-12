@@ -26,11 +26,10 @@ pub(crate) type MarkdownBlockOptions<'a> = (
     &'a str,
 );
 
-/// Metadata tuple `(code_lang, show_nums, line_count, fs_open, (inline_copy_btn, inline_copy_icon), select_mode)` for `EuvCodeBlock` fullscreen modal cards.
+/// Metadata tuple `(code_lang, show_nums, fs_open, (inline_copy_btn, inline_copy_icon), select_mode)` for `EuvCodeBlock` fullscreen modal cards.
 pub(crate) type CodeBlockFullscreenMeta = (
     CodeLang,
     bool,
-    usize,
     Signal<bool>,
     (NodeId, NodeId),
     TextSelectMode,

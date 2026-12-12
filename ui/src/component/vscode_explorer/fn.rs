@@ -191,27 +191,27 @@ pub fn strip_jsonc(raw: &str) -> String {
                 escaped = false;
             } else if cur == b'\\' {
                 escaped = true;
-            } else if cur == b'"' {
+            } else if cur == JSONC_QUOTE {
                 in_string = false;
             }
             continue;
         }
-        if cur == b'"' {
+        if cur == JSONC_QUOTE {
             in_string = true;
             no_comments.push('"');
             idx += 1;
             continue;
         }
-        if cur == b'/' && idx + 1 < len && bytes[idx + 1] == b'/' {
+        if cur == JSONC_SLASH && idx + 1 < len && bytes[idx + 1] == JSONC_SLASH {
             idx += 2;
             while idx < len && bytes[idx] != b'\n' {
                 idx += 1;
             }
             continue;
         }
-        if cur == b'/' && idx + 1 < len && bytes[idx + 1] == b'*' {
+        if cur == JSONC_SLASH && idx + 1 < len && bytes[idx + 1] == JSONC_STAR {
             idx += 2;
-            while idx + 1 < len && !(bytes[idx] == b'*' && bytes[idx + 1] == b'/') {
+            while idx + 1 < len && !(bytes[idx] == JSONC_STAR && bytes[idx + 1] == JSONC_SLASH) {
                 idx += 1;
             }
             idx = (idx + 2).min(len);
@@ -249,23 +249,25 @@ pub fn strip_jsonc(raw: &str) -> String {
                 escaped = false;
             } else if cur == b'\\' {
                 escaped = true;
-            } else if cur == b'"' {
+            } else if cur == JSONC_QUOTE {
                 in_string = false;
             }
             continue;
         }
-        if cur == b'"' {
+        if cur == JSONC_QUOTE {
             in_string = true;
             out.push('"');
             pos += 1;
             continue;
         }
-        if cur == b',' {
+        if cur == JSONC_COMMA {
             let mut look: usize = pos + 1;
             while look < clean_len && clean_bytes[look].is_ascii_whitespace() {
                 look += 1;
             }
-            if look < clean_len && (clean_bytes[look] == b'}' || clean_bytes[look] == b']') {
+            if look < clean_len
+                && (clean_bytes[look] == JSONC_OBJECT_END || clean_bytes[look] == JSONC_ARRAY_END)
+            {
                 pos += 1;
                 continue;
             }
@@ -426,17 +428,17 @@ pub fn parse_vscode_git_porcelain(porcelain_output: &str) -> BTreeMap<String, Vs
 /// - `VscodeGitStatus` - Classified Git decoration status.
 pub(crate) fn classify_porcelain_xy(idx_code: u8, work_code: u8) -> VscodeGitStatus {
     match (idx_code, work_code) {
-        (b'!', b'!') => VscodeGitStatus::Ignored,
-        (b'?', b'?') => VscodeGitStatus::Untracked,
-        (b'U', _) => VscodeGitStatus::Conflicting,
-        (_, b'U') => VscodeGitStatus::Conflicting,
-        (b'A', b'A') => VscodeGitStatus::Conflicting,
-        (b'D', b'D') => VscodeGitStatus::Conflicting,
-        (b'R', _) | (_, b'R') => VscodeGitStatus::Renamed,
-        (b'D', _) | (_, b'D') => VscodeGitStatus::Deleted,
-        (b'A', _) => VscodeGitStatus::Added,
-        (_, b'M') => VscodeGitStatus::Modified,
-        (b'M', _) => VscodeGitStatus::StagedModified,
+        (PORCELAIN_IGNORED, PORCELAIN_IGNORED) => VscodeGitStatus::Ignored,
+        (PORCELAIN_UNTRACKED, PORCELAIN_UNTRACKED) => VscodeGitStatus::Untracked,
+        (PORCELAIN_UNMERGED, _) => VscodeGitStatus::Conflicting,
+        (_, PORCELAIN_UNMERGED) => VscodeGitStatus::Conflicting,
+        (PORCELAIN_ADDED, PORCELAIN_ADDED) => VscodeGitStatus::Conflicting,
+        (PORCELAIN_DELETED, PORCELAIN_DELETED) => VscodeGitStatus::Conflicting,
+        (PORCELAIN_RENAMED, _) | (_, PORCELAIN_RENAMED) => VscodeGitStatus::Renamed,
+        (PORCELAIN_DELETED, _) | (_, PORCELAIN_DELETED) => VscodeGitStatus::Deleted,
+        (PORCELAIN_ADDED, _) => VscodeGitStatus::Added,
+        (_, PORCELAIN_MODIFIED) => VscodeGitStatus::Modified,
+        (PORCELAIN_MODIFIED, _) => VscodeGitStatus::StagedModified,
         _ => VscodeGitStatus::Clean,
     }
 }

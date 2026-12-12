@@ -2428,7 +2428,7 @@ impl SceneTree {
         }
     }
 
-    /// Updates active soft-keyboard inset geometry on `SceneTree`, immediately revealing the focused input when shown or cleanly re-clamping scroll offsets when hidden.
+    /// Updates active soft-keyboard inset geometry on `SceneTree`, scheduling focused-input revelation after layout or cleanly re-clamping scroll offsets when hidden.
     ///
     /// # Arguments
     ///
@@ -2440,7 +2440,7 @@ impl SceneTree {
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when scroll offsets or lifted overlay transforms changed.
+    /// - `bool` - `true` when keyboard geometry changed and a post-layout avoidance frame is required.
     pub fn set_keyboard_inset(
         &mut self,
         visible: bool,
@@ -2463,6 +2463,12 @@ impl SceneTree {
         } else {
             0.0
         };
+        let geometry_changed: bool = self.get_keyboard_inset_height() != next_h
+            || self.get_keyboard_viewport_height() != next_vp
+            || self.get_keyboard_safe_top() != next_top;
+        if !geometry_changed {
+            return false;
+        }
         let _: &mut Self = self
             .set_keyboard_inset_height(next_h)
             .set_keyboard_viewport_height(next_vp)
@@ -2474,7 +2480,7 @@ impl SceneTree {
             return restored || clamped;
         }
         let _: &mut Self = self.set_keyboard_avoidance_pending(true);
-        false
+        true
     }
 
     /// Marks keyboard visibility adjustment pending so the newly focused editable input clears the active soft keyboard after layout.
@@ -4679,7 +4685,6 @@ impl SceneTree {
     /// - `&[NodeId]` - Dense arena-indexed `NodeId` table from `SceneLayoutSoa`.
     /// - `&[LayoutStyle]` - Dense arena-indexed `LayoutStyle` table from `SceneLayoutSoa`.
     /// - `&[SoaNodeKindTag]` - Dense arena-indexed `SoaNodeKindTag` table from `SceneLayoutSoa`.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn rebuild_spatial_child_index_from_bfs(
         &mut self,
         container_id: NodeId,
@@ -4738,8 +4743,13 @@ impl SceneTree {
         let mut disqualified: bool = false;
         let compact_paints: &[CompactPaintStyle] = self.get_compact_paints().as_slice();
         let effect_table: &EffectTable = self.get_effect_table();
-        let sub_bounds: &[Rect] = self.subtree_bounds.as_slice();
-        let sub_gen: &[u32] = self.subtree_bounds_gen.as_slice();
+        let Self {
+            subtree_bounds,
+            subtree_bounds_gen,
+            ..
+        } = &*self;
+        let sub_bounds: &[Rect] = subtree_bounds.as_slice();
+        let sub_gen: &[u32] = subtree_bounds_gen.as_slice();
         for &axis in candidate_axes.iter() {
             index_buf.child_ids.clear();
             index_buf.starts.clear();
@@ -5483,6 +5493,10 @@ impl SceneTree {
     }
 
     /// Returns the currently pressed floating touch-selection toolbar action, if any.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<TouchSelectionToolbarAction>` - Active press, or `None` once released.
     #[must_use]
     pub fn touch_selection_pressed(&self) -> Option<TouchSelectionToolbarAction> {
         let Self {
@@ -5493,6 +5507,10 @@ impl SceneTree {
     }
 
     /// Updates the currently pressed floating touch-selection toolbar action for concentric press feedback.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<TouchSelectionToolbarAction>` - Pressed action, or `None` on release.
     pub fn set_touch_selection_pressed(&mut self, action: Option<TouchSelectionToolbarAction>) {
         let Self {
             touch_selection_pressed,
@@ -8318,7 +8336,7 @@ impl Context {
                         let _: &mut NodeId = next_map.entry(key).or_insert(mounted_id);
                     }
                 }
-                std::mem::swap(&mut live_nodes, &mut next_map);
+                swap(&mut live_nodes, &mut next_map);
                 next_map.clear();
                 let order_changed: bool = next_children != prev_children;
                 if order_changed {

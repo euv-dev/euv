@@ -541,6 +541,7 @@ impl EuvMultiSelect {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open_sig, MULTI_SELECT_OVERLAY_NAME, Z_INDEX_FLOATING);
             let _: Effect = bind_floating_portal_effect(
+                ctx.clone(),
                 handle_open,
                 open_sig,
                 vp_sig,
@@ -1183,6 +1184,7 @@ impl EuvRichSelect {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open_sig, RICH_SELECT_OVERLAY_NAME, Z_INDEX_FLOATING);
             let _: Effect = bind_floating_portal_effect(
+                ctx.clone(),
                 handle_open,
                 open_sig,
                 vp_sig,
@@ -1686,6 +1688,7 @@ impl EuvCascader {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open_sig, CASCADER_OVERLAY_NAME, Z_INDEX_FLOATING);
             let _: Effect = bind_floating_portal_effect(
+                ctx.clone(),
                 handle_open,
                 open_sig,
                 vp_sig,

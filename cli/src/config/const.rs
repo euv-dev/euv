@@ -6,7 +6,6 @@ pub const CARGO_LOCK_NAME: &str = "Cargo.lock";
 pub const CRATE_WASM_BINDGEN: &str = "wasm-bindgen";
 
 pub(crate) const FALLBACK_CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
-
 pub(crate) const SECTION_APP: &str = "app";
 pub(crate) const SECTION_BUILD: &str = "build";
 pub(crate) const SECTION_OTA: &str = "ota";

@@ -387,7 +387,7 @@ pub(crate) struct GpuTextRunCacheSlot {
 }
 
 /// Bounded zero-allocation steady-state 4-way set-associative cache of shaped GPU glyph quads per `DrawCommand::TextRun`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Data, Debug)]
 pub(crate) struct GpuTextRunCache {
     /// Active invalidation epoch `(scale_bits, glyph_atlas_h, glyph_reset_epoch, image_atlas_w, image_atlas_h, image_reset_epoch, use_native_metrics)`.
     pub(crate) epoch: (u32, u32, u64, u32, u32, u64, bool),

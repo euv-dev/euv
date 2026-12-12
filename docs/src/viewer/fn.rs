@@ -1996,12 +1996,12 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
             };
             let feat_card_style = move || -> Style {
                 let tok: ThemeTokens = use_live_tokens(tokens);
-                let mut style: Style =
-                    docs_interactive_card_style(tok, has_link, card_hov.get(), None);
-                style
-                    .get_mut_layout()
-                    .set_min_height(Length::Number(DOCS_HOME_FEATURE_CARD_HEIGHT));
-                style
+                docs_interactive_card_style(
+                    tok,
+                    has_link,
+                    card_hov.get(),
+                    Some(DOCS_HOME_FEATURE_CARD_HEIGHT),
+                )
             };
             let feat_title_style = move || -> Style {
                 let tok: ThemeTokens = use_live_tokens(tokens);
@@ -2102,12 +2102,12 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
             };
             let card_st = move || -> Style {
                 let tok: ThemeTokens = use_live_tokens(tokens);
-                let mut style: Style =
-                    docs_interactive_card_style(tok, has_target, card_hov.get(), None);
-                style
-                    .get_mut_layout()
-                    .set_min_height(Length::Number(DOCS_HOME_PROJECT_CARD_HEIGHT));
-                style
+                docs_interactive_card_style(
+                    tok,
+                    has_target,
+                    card_hov.get(),
+                    Some(DOCS_HOME_PROJECT_CARD_HEIGHT),
+                )
             };
             let head_row_st: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -8401,23 +8401,18 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let home_for_sync: String = home_route_path.clone();
     let home_for_brand: String = home_route_path;
     let vp_for_drawer: Signal<Size> = rctx.get_viewport_size();
-    let is_mobile_auto_hide_env = |vp_w: f32| -> bool {
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        {
-            vp_w < DESKTOP_LAYOUT_BREAKPOINT
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            vp_w < DESKTOP_LAYOUT_BREAKPOINT
-        }
-        #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
-        {
-            let _: f32 = vp_w;
-            false
-        }
-    };
-    let init_mobile_auto_hide: bool =
-        is_mobile_auto_hide_env(vp_for_drawer.get_untracked().get_width());
+    let host: PlatformKind = rctx.get_platform();
+    let touch_host: bool = host.is_mobile_or_tablet()
+        || matches!(
+            host,
+            PlatformKind::Web
+                | PlatformKind::MiniApp
+                | PlatformKind::QuickApp
+                | PlatformKind::Wearable
+        );
+    let init_mobile_auto_hide: bool = touch_host
+        && (host != PlatformKind::Web
+            || vp_for_drawer.get_untracked().get_width() < DESKTOP_LAYOUT_BREAKPOINT);
     let auto_hide_chrome_sig: Signal<bool> = Signal::new(init_mobile_auto_hide);
     let state_bnav: DocsViewerState = state.clone();
     let (bnav_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -8466,8 +8461,11 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         Effect::new(move || {
             let box_size: Size = vp_for_drawer.get();
             let is_desktop: bool = box_size.get_width() >= DESKTOP_LAYOUT_BREAKPOINT;
-            let _: bool =
-                auto_hide_chrome_sig.set_if_changed(is_mobile_auto_hide_env(box_size.get_width()));
+            let _: bool = auto_hide_chrome_sig.set_if_changed(
+                touch_host
+                    && (host != PlatformKind::Web
+                        || box_size.get_width() < DESKTOP_LAYOUT_BREAKPOINT),
+            );
             if is_desktop {
                 let _: bool = catalog_open.set_if_changed(false);
             }

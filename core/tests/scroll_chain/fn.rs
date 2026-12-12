@@ -1252,7 +1252,27 @@ fn focused_input_lifts_above_soft_keyboard_with_clearance_and_clamps_on_hide() {
     let rect_a: Rect = app.get_scene().node_screen_bounds(input_a).unwrap();
     assert!(rect_a.bottom() <= max_allowed_bottom + 0.5);
     assert!(rect_a.get_y() >= KEYBOARD_INPUT_TOP_CLEARANCE_DP - 0.5);
-    assert!(read_scroll_offset(&app, scroll_id).get_y() > base_max_y);
+    let lifted_offset: f32 = read_scroll_offset(&app, scroll_id).get_y();
+    assert!(lifted_offset > base_max_y);
+    let _: FrameStats = app
+        .step_game_frame(1.0 / 60.0)
+        .expect("settle keyboard avoidance paint");
+    assert!(
+        !app.has_dirty_scene(),
+        "settled keyboard avoidance must not leave a pending frame"
+    );
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: true,
+        height: 320.0,
+    });
+    assert!(
+        !app.has_dirty_scene(),
+        "duplicate keyboard notifications must not schedule another frame"
+    );
+    let _: FrameStats = app
+        .step_game_frame(1.0 / 60.0)
+        .expect("duplicate keyboard open");
+    assert!((read_scroll_offset(&app, scroll_id).get_y() - lifted_offset).abs() <= 0.01);
     app.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.get_mut_focus().set_focused(Some(input_b));

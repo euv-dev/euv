@@ -535,7 +535,7 @@ impl EuvStreamingMarkdown {
                     if let Ok(mut sig_guard) = prev_tail_sig.try_borrow_mut() {
                         let stream_diff: bool = sig_guard.1 != streaming_now;
                         let changed: bool =
-                            theme_changed || stream_diff || sig_guard.0 != tail_blocks;
+                            (theme_changed || stream_diff) || sig_guard.0 != tail_blocks;
                         if changed {
                             sig_guard.0 = tail_blocks.clone();
                             sig_guard.1 = streaming_now;
@@ -576,7 +576,7 @@ impl EuvStreamingMarkdown {
                                         node.set_kind(NodeKind::Text(next_plain.clone()));
                                     tree.mark_dirty(
                                         existing_text_node,
-                                        DIRTY_TEXT | DIRTY_LAYOUT | DIRTY_PAINT,
+                                        (DIRTY_TEXT | DIRTY_LAYOUT) | DIRTY_PAINT,
                                     );
                                     true
                                 } else {

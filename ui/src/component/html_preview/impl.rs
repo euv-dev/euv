@@ -31,7 +31,7 @@ impl HtmlElement {
     ///
     /// - `bool` - `true` when `class_name` is present in the element's `class` list.
     pub(crate) fn has_class(&self, class_name: &str) -> bool {
-        let Some(classes) = self.attr("class") else {
+        let Some(classes) = self.attr(HTML_ATTR_CLASS) else {
             return false;
         };
         classes
@@ -262,19 +262,21 @@ impl HtmlRenderContext {
     /// - `HtmlCssProps` - Merged CSS properties.
     pub(crate) fn resolve_css(&self, elem: &HtmlElement) -> HtmlCssProps {
         let mut resolved: HtmlCssProps = HtmlCssProps::default();
-        if !self.rules.is_empty() {
+        let rules: &[HtmlStyleRule] = self.get_rules();
+        if !rules.is_empty() {
             let mut matched_indices: Vec<usize> = Vec::new();
-            if !self.wildcard_rules.is_empty() {
-                matched_indices.extend(self.wildcard_rules.iter().copied());
+            let wildcard_rules: &[usize] = self.get_wildcard_rules();
+            if !wildcard_rules.is_empty() {
+                matched_indices.extend(wildcard_rules.iter().copied());
             }
-            if let Some(tag_bucket) = self.rules_by_tag.get(elem.tag.as_str()) {
+            if let Some(tag_bucket) = self.get_rules_by_tag().get(elem.tag.as_str()) {
                 for &rule_idx in tag_bucket.iter() {
-                    if css_selector_matches(self.rules[rule_idx].selector.as_str(), elem) {
+                    if css_selector_matches(rules[rule_idx].selector.as_str(), elem) {
                         matched_indices.push(rule_idx);
                     }
                 }
             }
-            if let Some(classes) = elem.attr("class") {
+            if let Some(classes) = elem.attr(HTML_ATTR_CLASS) {
                 for class_tok in classes.split_ascii_whitespace() {
                     let lower_owned: String;
                     let lookup: &str =
@@ -284,7 +286,7 @@ impl HtmlRenderContext {
                             lower_owned = class_tok.to_ascii_lowercase();
                             lower_owned.as_str()
                         };
-                    if let Some(cls_bucket) = self.rules_by_class.get(lookup) {
+                    if let Some(cls_bucket) = self.get_rules_by_class().get(lookup) {
                         matched_indices.extend(cls_bucket.iter().copied());
                     }
                 }
@@ -297,7 +299,7 @@ impl HtmlRenderContext {
                     lower_owned = id_val.to_ascii_lowercase();
                     lower_owned.as_str()
                 };
-                if let Some(id_bucket) = self.rules_by_id.get(lookup) {
+                if let Some(id_bucket) = self.get_rules_by_id().get(lookup) {
                     matched_indices.extend(id_bucket.iter().copied());
                 }
             }
@@ -306,7 +308,7 @@ impl HtmlRenderContext {
                 matched_indices.dedup();
             }
             for rule_idx in matched_indices.into_iter() {
-                resolved.merge_from(&self.rules[rule_idx].props);
+                resolved.merge_from(&rules[rule_idx].props);
             }
         }
         if let Some(inline_css) = elem.attr("style") {

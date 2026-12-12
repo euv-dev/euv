@@ -229,6 +229,14 @@ fn find_closing_emph(bytes: &[u8], from: usize, marker: u8, count: usize) -> Opt
 }
 
 /// Returns `true` when an ASCII byte can start an inline Markdown or HTML span.
+///
+/// # Arguments
+///
+/// - `u8` - ASCII byte to classify.
+///
+/// # Returns
+///
+/// - `bool` - Whether the byte starts an inline span.
 #[inline]
 fn is_inline_special_byte(b: u8) -> bool {
     matches!(
@@ -247,6 +255,15 @@ fn is_inline_special_byte(b: u8) -> bool {
 }
 
 /// Attempts to parse an inline HTML tag (`<br>`, `<b>`, `<i>`, `<u>`, `<s>`, `<code>`, `<kbd>`, `<mark>`, `<sup>`, `<sub>`, `<a href>`).
+///
+/// # Arguments
+///
+/// - `&str` - Source Markdown text.
+/// - `usize` - Byte offset of the candidate opening angle bracket.
+///
+/// # Returns
+///
+/// - `Option<(StreamingMdInline, usize)>` - Parsed inline node and ending byte offset, or `None`.
 fn try_parse_inline_html(text: &str, start: usize) -> Option<(StreamingMdInline, usize)> {
     let rest: &str = &text[start..];
     let close_open: usize = rest.find('>')?;
@@ -266,16 +283,16 @@ fn try_parse_inline_html(text: &str, start: usize) -> Option<(StreamingMdInline,
     let lower_tag: String = tag_name.to_ascii_lowercase();
     let is_supported: bool = matches!(
         lower_tag.as_str(),
-        "b" | "strong"
+        "b" | SMD_INLINE_TAG_STRONG
             | "i"
             | "em"
             | "u"
             | "ins"
             | "s"
             | "del"
-            | "code"
+            | SMD_INLINE_TAG_CODE
             | "kbd"
-            | "mark"
+            | SMD_INLINE_TAG_MARK
             | "sup"
             | "sub"
             | "a"
@@ -290,13 +307,13 @@ fn try_parse_inline_html(text: &str, start: usize) -> Option<(StreamingMdInline,
     let inner_text: &str = &text[after_open_pos..after_open_pos + rel_close];
     let next_pos: usize = after_open_pos + rel_close + close_needle.len();
     let span: StreamingMdInline = match lower_tag.as_str() {
-        "b" | "strong" => StreamingMdInline::Bold(inner_text.to_string()),
+        "b" | SMD_INLINE_TAG_STRONG => StreamingMdInline::Bold(inner_text.to_string()),
         "i" | "em" => StreamingMdInline::Italic(inner_text.to_string()),
         "u" | "ins" => StreamingMdInline::Underline(inner_text.to_string()),
         "s" | "del" => StreamingMdInline::Strike(inner_text.to_string()),
-        "code" => StreamingMdInline::Code(inner_text.to_string()),
+        SMD_INLINE_TAG_CODE => StreamingMdInline::Code(inner_text.to_string()),
         "kbd" => StreamingMdInline::Kbd(inner_text.to_string()),
-        "mark" => StreamingMdInline::Highlight(inner_text.to_string()),
+        SMD_INLINE_TAG_MARK => StreamingMdInline::Highlight(inner_text.to_string()),
         "sup" => StreamingMdInline::Sup(inner_text.to_string()),
         "sub" => StreamingMdInline::Sub(inner_text.to_string()),
         "a" => {
@@ -708,7 +725,7 @@ fn parse_list_item_line(line: &str) -> Option<(bool, usize, usize, Option<bool>,
     let trimmed: &str = line.trim_start();
     let bytes: &[u8] = trimmed.as_bytes();
     if bytes.len() >= 2
-        && (bytes[0] == SMD_BYTE_DASH || bytes[0] == SMD_BYTE_STAR || bytes[0] == b'+')
+        && (bytes[0] == SMD_BYTE_DASH || bytes[0] == SMD_BYTE_STAR || bytes[0] == SMD_BYTE_PLUS)
         && bytes[1] == SMD_BYTE_SPACE
     {
         let body: &str = &trimmed[2..];
@@ -721,7 +738,7 @@ fn parse_list_item_line(line: &str) -> Option<(bool, usize, usize, Option<bool>,
     }
     if digits_end > 0
         && digits_end + 1 < bytes.len()
-        && (bytes[digits_end] == b'.' || bytes[digits_end] == SMD_BYTE_RPAREN)
+        && (bytes[digits_end] == SMD_BYTE_DOT || bytes[digits_end] == SMD_BYTE_RPAREN)
         && bytes[digits_end + 1] == SMD_BYTE_SPACE
     {
         let start_num: usize = trimmed[..digits_end].parse::<usize>().unwrap_or(1);
@@ -961,15 +978,15 @@ pub(crate) fn try_parse_one_block(
                 };
                 let inner_lower: String = inner_raw.to_ascii_lowercase();
                 let (summary, body): (String, String) = if let Some(sum_open) =
-                    inner_lower.find("<summary")
+                    inner_lower.find(SMD_SUMMARY_OPEN)
                     && let Some(sum_gt_rel) = inner_raw[sum_open..].find('>')
                     && let Some(sum_close_rel) =
-                        inner_lower[sum_open + sum_gt_rel + 1..].find("</summary>")
+                        inner_lower[sum_open + sum_gt_rel + 1..].find(SMD_SUMMARY_CLOSE)
                 {
                     let sum_start: usize = sum_open + sum_gt_rel + 1;
                     let sum_end: usize = sum_start + sum_close_rel;
                     let sum_text: String = inner_raw[sum_start..sum_end].trim().to_string();
-                    let after_sum: usize = sum_end + "</summary>".len();
+                    let after_sum: usize = sum_end + SMD_SUMMARY_CLOSE.len();
                     let mut body_text: String = String::new();
                     let before_sum: &str = inner_raw[..sum_open].trim();
                     if !before_sum.is_empty() {

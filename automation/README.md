@@ -43,6 +43,8 @@ fn verify_button_visible(automator: &mut UiAutomator<'_>) -> Result<(), Automati
 
 ## Verification
 
+From the workspace root, run `python3 -B scripts/test/ui_verify.py example` for quick UI and interaction checks. Use `both` with the sibling `euv-agent` checkout. See the [UI test matrix and failure replay guide](../scripts/test/UI-AUTOMATION.md) for expanded coverage.
+
 ```sh
 cargo run -p euv-cli -- fmt --check
 cargo clippy -p euv-automation --all-features --all-targets -- -D warnings

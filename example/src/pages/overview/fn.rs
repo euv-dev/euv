@@ -213,7 +213,7 @@ pub(crate) fn mount_overview_section_block(
         return None;
     }
     let count_badge: String = format!("{}", tiles.len());
-    let grid_node: NodeId = mount_responsive_grid(tiles, 4);
+    let grid_node: NodeId = mount_responsive_grid(tiles, 5);
     let header_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {

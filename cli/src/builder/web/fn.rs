@@ -549,6 +549,7 @@ pub fn build_web_bundle(config: &WebBuildConfig) -> io::Result<WebBuildReport> {
         let plan_json: String = to_string_pretty(&plans)
             .map_err(|err: serde_json::Error| Error::other(err.to_string()))?;
         fs::write(out_dir.join(WEB_BUILD_PLAN_JSON), plan_json.as_bytes())?;
+        fs::write(out_dir.join(PACKAGE_VERSION_FILE), &version)?;
         let archive_written: Option<PathBuf> = maybe_archive_web_dir(repo_root, &out_dir, config)?;
         let elapsed_ms: u64 = elapsed_millis(started);
         return Ok(WebBuildReport {
@@ -560,7 +561,7 @@ pub fn build_web_bundle(config: &WebBuildConfig) -> io::Result<WebBuildReport> {
             wasm_bytes,
             wasm_opt_applied: false,
             raw_wasm: true,
-            file_count: icon_paths.len() + 2,
+            file_count: icon_paths.len() + 3,
             elapsed_ms,
             manifest_path: None,
             archive_path: archive_written,

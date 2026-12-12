@@ -115,13 +115,16 @@ pub(crate) fn decode_html_entities(input: &str) -> String {
     let mut out: String = String::with_capacity(len);
     let mut idx: usize = 0;
     while idx < len {
-        if bytes[idx] == b'&' {
+        if bytes[idx] == HTML_BYTE_AMPERSAND {
             let mut semi: usize = idx + 1;
             let limit: usize = (idx + 14).min(len);
-            while semi < limit && bytes[semi] != b';' && bytes[semi] != b'&' {
+            while semi < limit
+                && bytes[semi] != HTML_BYTE_SEMICOLON
+                && bytes[semi] != HTML_BYTE_AMPERSAND
+            {
                 semi += 1;
             }
-            if semi < limit && bytes[semi] == b';' {
+            if semi < limit && bytes[semi] == HTML_BYTE_SEMICOLON {
                 let entity: &str = &input[(idx + 1)..semi];
                 if let Some(decoded) = decode_single_html_entity(entity) {
                     out.push_str(decoded.as_str());
@@ -133,7 +136,7 @@ pub(crate) fn decode_html_entities(input: &str) -> String {
             idx += 1;
         } else {
             let start: usize = idx;
-            while idx < len && bytes[idx] != b'&' {
+            while idx < len && bytes[idx] != HTML_BYTE_AMPERSAND {
                 idx += 1;
             }
             out.push_str(&input[start..idx]);
@@ -209,7 +212,7 @@ fn find_raw_close_tag(html: &str, from: usize, tag: &str) -> Option<(usize, usiz
     let len: usize = bytes.len();
     let mut idx: usize = from;
     while idx + 2 + tag_bytes.len() <= len {
-        if bytes[idx] == b'<' && bytes[idx + 1] == b'/' {
+        if bytes[idx] == HTML_BYTE_LT && bytes[idx + 1] == HTML_BYTE_SLASH {
             let name_start: usize = idx + 2;
             let name_end: usize = name_start + tag_bytes.len();
             if bytes[name_start..name_end].eq_ignore_ascii_case(tag_bytes) {
@@ -217,7 +220,7 @@ fn find_raw_close_tag(html: &str, from: usize, tag: &str) -> Option<(usize, usiz
                 while close_idx < len && bytes[close_idx].is_ascii_whitespace() {
                     close_idx += 1;
                 }
-                if close_idx < len && bytes[close_idx] == b'>' {
+                if close_idx < len && bytes[close_idx] == HTML_BYTE_GT {
                     return Some((idx, close_idx + 1));
                 }
             }
@@ -243,9 +246,9 @@ fn tokenize_html(html: &str, style_blocks: &mut Vec<String>) -> Vec<HtmlToken> {
     let mut tokens: Vec<HtmlToken> = Vec::new();
     let mut idx: usize = 0;
     while idx < len {
-        if bytes[idx] != b'<' {
+        if bytes[idx] != HTML_BYTE_LT {
             let start: usize = idx;
-            while idx < len && bytes[idx] != b'<' {
+            while idx < len && bytes[idx] != HTML_BYTE_LT {
                 idx += 1;
             }
             let decoded: String = decode_html_entities(&html[start..idx]);
@@ -254,7 +257,7 @@ fn tokenize_html(html: &str, style_blocks: &mut Vec<String>) -> Vec<HtmlToken> {
             }
             continue;
         }
-        if idx + 3 < len && &bytes[idx..(idx + 4)] == b"<!--" {
+        if idx + 3 < len && &bytes[idx..(idx + 4)] == HTML_COMMENT_PREFIX {
             let search_start: usize = idx + 4;
             if let Some(rel) = html[search_start..].find("-->") {
                 idx = search_start + rel + 3;
@@ -263,7 +266,9 @@ fn tokenize_html(html: &str, style_blocks: &mut Vec<String>) -> Vec<HtmlToken> {
             }
             continue;
         }
-        if idx + 1 < len && (bytes[idx + 1] == b'!' || bytes[idx + 1] == b'?') {
+        if idx + 1 < len
+            && (bytes[idx + 1] == HTML_BYTE_BANG || bytes[idx + 1] == HTML_BYTE_QUESTION)
+        {
             if let Some(rel) = html[(idx + 1)..].find('>') {
                 idx = idx + 1 + rel + 1;
             } else {
@@ -271,19 +276,21 @@ fn tokenize_html(html: &str, style_blocks: &mut Vec<String>) -> Vec<HtmlToken> {
             }
             continue;
         }
-        if idx + 1 < len && bytes[idx + 1] == b'/' {
+        if idx + 1 < len && bytes[idx + 1] == HTML_BYTE_SLASH {
             let mut pos: usize = idx + 2;
             while pos < len && bytes[pos].is_ascii_whitespace() {
                 pos += 1;
             }
             let name_start: usize = pos;
             while pos < len
-                && (bytes[pos].is_ascii_alphanumeric() || bytes[pos] == b'-' || bytes[pos] == b'_')
+                && (bytes[pos].is_ascii_alphanumeric()
+                    || bytes[pos] == HTML_BYTE_DASH
+                    || bytes[pos] == HTML_BYTE_UNDERSCORE)
             {
                 pos += 1;
             }
             let name: String = html[name_start..pos].to_ascii_lowercase();
-            while pos < len && bytes[pos] != b'>' {
+            while pos < len && bytes[pos] != HTML_BYTE_GT {
                 pos += 1;
             }
             idx = if pos < len { pos + 1 } else { len };
@@ -297,9 +304,9 @@ fn tokenize_html(html: &str, style_blocks: &mut Vec<String>) -> Vec<HtmlToken> {
             let mut pos: usize = name_start;
             while pos < len
                 && (bytes[pos].is_ascii_alphanumeric()
-                    || bytes[pos] == b'-'
-                    || bytes[pos] == b'_'
-                    || bytes[pos] == b':')
+                    || bytes[pos] == HTML_BYTE_DASH
+                    || bytes[pos] == HTML_BYTE_UNDERSCORE
+                    || bytes[pos] == HTML_BYTE_COLON)
             {
                 pos += 1;
             }
@@ -360,12 +367,12 @@ fn parse_html_tag_attrs(html: &str, from: usize) -> (Vec<(String, String)>, bool
         if pos >= len {
             break;
         }
-        if bytes[pos] == b'>' {
+        if bytes[pos] == HTML_BYTE_GT {
             pos += 1;
             break;
         }
-        if bytes[pos] == b'/' {
-            if pos + 1 < len && bytes[pos + 1] == b'>' {
+        if bytes[pos] == HTML_BYTE_SLASH {
+            if pos + 1 < len && bytes[pos + 1] == HTML_BYTE_GT {
                 self_closing = true;
                 pos += 2;
                 break;
@@ -376,9 +383,9 @@ fn parse_html_tag_attrs(html: &str, from: usize) -> (Vec<(String, String)>, bool
         let key_start: usize = pos;
         while pos < len
             && !bytes[pos].is_ascii_whitespace()
-            && bytes[pos] != b'='
-            && bytes[pos] != b'>'
-            && bytes[pos] != b'/'
+            && bytes[pos] != HTML_BYTE_EQUALS
+            && bytes[pos] != HTML_BYTE_GT
+            && bytes[pos] != HTML_BYTE_SLASH
         {
             pos += 1;
         }
@@ -390,12 +397,12 @@ fn parse_html_tag_attrs(html: &str, from: usize) -> (Vec<(String, String)>, bool
         while pos < len && bytes[pos].is_ascii_whitespace() {
             pos += 1;
         }
-        let value: String = if pos < len && bytes[pos] == b'=' {
+        let value: String = if pos < len && bytes[pos] == HTML_BYTE_EQUALS {
             pos += 1;
             while pos < len && bytes[pos].is_ascii_whitespace() {
                 pos += 1;
             }
-            if pos < len && (bytes[pos] == b'"' || bytes[pos] == b'\'') {
+            if pos < len && (bytes[pos] == HTML_BYTE_QUOTE || bytes[pos] == HTML_BYTE_APOSTROPHE) {
                 let quote: u8 = bytes[pos];
                 pos += 1;
                 let val_start: usize = pos;
@@ -411,8 +418,10 @@ fn parse_html_tag_attrs(html: &str, from: usize) -> (Vec<(String, String)>, bool
                 let val_start: usize = pos;
                 while pos < len
                     && !bytes[pos].is_ascii_whitespace()
-                    && bytes[pos] != b'>'
-                    && !(bytes[pos] == b'/' && pos + 1 < len && bytes[pos + 1] == b'>')
+                    && bytes[pos] != HTML_BYTE_GT
+                    && !(bytes[pos] == HTML_BYTE_SLASH
+                        && pos + 1 < len
+                        && bytes[pos + 1] == HTML_BYTE_GT)
                 {
                     pos += 1;
                 }
@@ -520,7 +529,7 @@ pub(crate) fn parse_html_document(html: &str) -> HtmlPreviewDocument {
 /// # Arguments
 ///
 /// - `&mut Vec<HtmlNode>` - Root node list.
-/// - `&mut Vec<HtmlElement>` - Active open element stack.
+/// - `&mut [HtmlElement]` - Active open element stack.
 /// - `HtmlNode` - Node to attach.
 fn push_html_node(root_nodes: &mut Vec<HtmlNode>, stack: &mut [HtmlElement], node: HtmlNode) {
     if let Some(parent) = stack.last_mut() {
@@ -544,13 +553,14 @@ fn parse_css_stylesheet(css: &str, out: &mut Vec<HtmlStyleRule>) {
     let mut idx: usize = 0;
     while idx < len && out.len() < HTML_PREVIEW_MAX_STYLE_RULES {
         let sel_start: usize = idx;
-        while idx < len && bytes[idx] != b'{' && bytes[idx] != b'}' {
+        while idx < len && bytes[idx] != HTML_BYTE_OPEN_BRACE && bytes[idx] != HTML_BYTE_CLOSE_BRACE
+        {
             idx += 1;
         }
         if idx >= len {
             break;
         }
-        if bytes[idx] == b'}' {
+        if bytes[idx] == HTML_BYTE_CLOSE_BRACE {
             idx += 1;
             continue;
         }
@@ -559,9 +569,9 @@ fn parse_css_stylesheet(css: &str, out: &mut Vec<HtmlStyleRule>) {
         let body_start: usize = idx;
         let mut brace_depth: usize = 1;
         while idx < len && brace_depth > 0 {
-            if bytes[idx] == b'{' {
+            if bytes[idx] == HTML_BYTE_OPEN_BRACE {
                 brace_depth += 1;
-            } else if bytes[idx] == b'}' {
+            } else if bytes[idx] == HTML_BYTE_CLOSE_BRACE {
                 brace_depth -= 1;
             }
             idx += 1;
@@ -604,15 +614,21 @@ fn strip_css_comments(css: &str) -> Cow<'_, str> {
     let mut out: String = String::with_capacity(len);
     let mut idx: usize = 0;
     while idx < len {
-        if idx + 1 < len && bytes[idx] == b'/' && bytes[idx + 1] == b'*' {
+        if idx + 1 < len && bytes[idx] == HTML_BYTE_SLASH && bytes[idx + 1] == HTML_BYTE_STAR {
             idx += 2;
-            while idx + 1 < len && !(bytes[idx] == b'*' && bytes[idx + 1] == b'/') {
+            while idx + 1 < len
+                && !(bytes[idx] == HTML_BYTE_STAR && bytes[idx + 1] == HTML_BYTE_SLASH)
+            {
                 idx += 1;
             }
             idx = if idx + 1 < len { idx + 2 } else { len };
         } else {
             let start: usize = idx;
-            while idx < len && !(idx + 1 < len && bytes[idx] == b'/' && bytes[idx + 1] == b'*') {
+            while idx < len
+                && !(idx + 1 < len
+                    && bytes[idx] == HTML_BYTE_SLASH
+                    && bytes[idx + 1] == HTML_BYTE_STAR)
+            {
                 idx += 1;
             }
             out.push_str(&css[start..idx]);
@@ -717,11 +733,11 @@ pub(crate) fn parse_css_declarations(decls: &str) -> HtmlCssProps {
         } else if key.eq_ignore_ascii_case("font-style") {
             if val.eq_ignore_ascii_case("italic") || val.eq_ignore_ascii_case("oblique") {
                 props.font_italic = Some(true);
-            } else if val.eq_ignore_ascii_case("normal") {
+            } else if val.eq_ignore_ascii_case(HTML_CSS_NORMAL) {
                 props.font_italic = Some(false);
             }
         } else if key.eq_ignore_ascii_case("text-decoration") {
-            if val.eq_ignore_ascii_case("none") {
+            if val.eq_ignore_ascii_case(HTML_CSS_NONE) {
                 props.text_underline = Some(false);
                 props.text_strikethrough = Some(false);
             } else {
@@ -752,7 +768,7 @@ pub(crate) fn parse_css_declarations(decls: &str) -> HtmlCssProps {
                 Some(TextAlign::Center)
             } else if val.eq_ignore_ascii_case("right") || val.eq_ignore_ascii_case("end") {
                 Some(TextAlign::Right)
-            } else if val.eq_ignore_ascii_case("left") || val.eq_ignore_ascii_case("start") {
+            } else if val.eq_ignore_ascii_case("left") || val.eq_ignore_ascii_case(HTML_CSS_START) {
                 Some(TextAlign::Left)
             } else {
                 None
@@ -767,7 +783,7 @@ pub(crate) fn parse_css_declarations(decls: &str) -> HtmlCssProps {
             } else if val.eq_ignore_ascii_case("inline") || val.eq_ignore_ascii_case("inline-block")
             {
                 Some(HtmlDisplay::Inline)
-            } else if val.eq_ignore_ascii_case("none") {
+            } else if val.eq_ignore_ascii_case(HTML_CSS_NONE) {
                 Some(HtmlDisplay::None)
             } else {
                 None
@@ -791,7 +807,9 @@ pub(crate) fn parse_css_declarations(decls: &str) -> HtmlCssProps {
                 Some(JustifyContent::SpaceBetween)
             } else if val.eq_ignore_ascii_case("space-around") {
                 Some(JustifyContent::SpaceAround)
-            } else if val.eq_ignore_ascii_case("flex-start") || val.eq_ignore_ascii_case("start") {
+            } else if val.eq_ignore_ascii_case(HTML_CSS_FLEX_START)
+                || val.eq_ignore_ascii_case(HTML_CSS_START)
+            {
                 Some(JustifyContent::Start)
             } else {
                 None
@@ -803,7 +821,9 @@ pub(crate) fn parse_css_declarations(decls: &str) -> HtmlCssProps {
                 Some(AlignItems::End)
             } else if val.eq_ignore_ascii_case("stretch") {
                 Some(AlignItems::Stretch)
-            } else if val.eq_ignore_ascii_case("flex-start") || val.eq_ignore_ascii_case("start") {
+            } else if val.eq_ignore_ascii_case(HTML_CSS_FLEX_START)
+                || val.eq_ignore_ascii_case(HTML_CSS_START)
+            {
                 Some(AlignItems::Start)
             } else {
                 None
@@ -1006,6 +1026,7 @@ fn parse_css_length_px(raw: &str) -> Option<f32> {
 /// # Arguments
 ///
 /// - `&str` - Raw CSS `padding` declaration value.
+/// - `f32` - Maximum clamped padding edge in pixels.
 ///
 /// # Returns
 ///
@@ -1052,7 +1073,7 @@ fn parse_css_font_weight(raw: &str) -> Option<FontWeight> {
         Some(FontWeight::SemiBold)
     } else if trimmed.eq_ignore_ascii_case("medium") || trimmed == "500" {
         Some(FontWeight::Medium)
-    } else if trimmed.eq_ignore_ascii_case("normal")
+    } else if trimmed.eq_ignore_ascii_case(HTML_CSS_NORMAL)
         || trimmed.eq_ignore_ascii_case("lighter")
         || trimmed == "300"
         || trimmed == "400"
@@ -1359,7 +1380,7 @@ fn collect_inline_segments(
                         collect_inline_segments(child, next, rctx, out, depth - 1);
                     }
                 }
-                "sup" | "sub" | "small" => {
+                HTML_TAG_SUB | "sup" | "small" => {
                     let mut next: HtmlInlineTextStyle = inherited;
                     next.font_size = (inherited.font_size * 0.78).max(HTML_PREVIEW_MIN_FONT_SIZE);
                     next = next.with_css(&css, rctx.tokens);
@@ -1520,7 +1541,7 @@ fn format_input_preview_label(elem: &HtmlElement) -> String {
             "( ) Radio".to_string()
         };
     }
-    let val: &str = elem.attr("value").unwrap_or("").trim();
+    let val: &str = elem.attr(HTML_ATTR_VALUE).unwrap_or("").trim();
     let placeholder: &str = elem.attr("placeholder").unwrap_or("").trim();
     if input_type == "submit" || input_type == HTML_TAG_BUTTON {
         return if !val.is_empty() {
@@ -2805,7 +2826,7 @@ fn render_progress_element(
         .filter(|val: &f32| val.is_finite() && *val > 0.0)
         .unwrap_or(100.0);
     let cur_val: f32 = elem
-        .attr("value")
+        .attr(HTML_ATTR_VALUE)
         .and_then(|raw: &str| raw.trim().parse::<f32>().ok())
         .filter(|val: &f32| val.is_finite() && *val >= 0.0)
         .unwrap_or(0.0);

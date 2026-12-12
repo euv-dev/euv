@@ -1258,6 +1258,70 @@ fn all_buttons_and_backgrounded_text_components_vertically_center_labels() {
 }
 
 #[test]
+fn bottom_nav_icon_paint_is_allocation_free_and_case_invariant() {
+    let cases: [(&str, &str, usize); 7] = [
+        ("/", "Home", 6),
+        ("/other", "☰❖ HOME", 6),
+        ("/MARKDOWN", "Docs", 4),
+        ("/Lab", "Cases", 4),
+        ("/stress", "Stress", 6),
+        ("/game3d", "3D", 9),
+        ("/unknown", "Other", 5),
+    ];
+    for (path, label, expected_commands) in cases {
+        let mut lower: DisplayList = DisplayList::default();
+        let mut mixed: DisplayList = DisplayList::default();
+        lower.reset(Size::new(20.0, 18.0), 1.0);
+        mixed.reset(Size::new(20.0, 18.0), 1.0);
+        draw_bottom_nav_icon(
+            Rect::new(0.0, 0.0, 20.0, 18.0),
+            &mut lower,
+            path,
+            label,
+            Color::rgb(24, 24, 27),
+        );
+        draw_bottom_nav_icon(
+            Rect::new(0.0, 0.0, 20.0, 18.0),
+            &mut mixed,
+            &path.to_ascii_uppercase(),
+            &label.to_ascii_uppercase(),
+            Color::rgb(24, 24, 27),
+        );
+        assert_eq!(lower.get_commands().len(), expected_commands);
+        assert_eq!(lower.get_commands(), mixed.get_commands());
+    }
+    let mut display_list: DisplayList = DisplayList::default();
+    let bounds: Rect = Rect::new(0.0, 0.0, 20.0, 18.0);
+    display_list.reset(Size::new(20.0, 18.0), 1.0);
+    for _ in 0..4_usize {
+        draw_bottom_nav_icon(
+            bounds,
+            &mut display_list,
+            "/markdown",
+            "Docs",
+            Color::rgb(24, 24, 27),
+        );
+        display_list.reset(Size::new(20.0, 18.0), 1.0);
+    }
+    super::virtual_list::begin_allocation_tracking();
+    for _ in 0..100_usize {
+        draw_bottom_nav_icon(
+            bounds,
+            &mut display_list,
+            "/markdown",
+            "Docs",
+            Color::rgb(24, 24, 27),
+        );
+        display_list.reset(Size::new(20.0, 18.0), 1.0);
+    }
+    let allocations: usize = super::virtual_list::end_allocation_tracking();
+    assert_eq!(
+        allocations, 0,
+        "bottom-nav icon repaint must not allocate after command-buffer warmup"
+    );
+}
+
+#[test]
 fn all_euv_and_bottom_nav_vector_icons_render_continuous_in_bounds_geometry() {
     let icon_names: [EuvIconName; 16] = [
         EuvIconName::Copy,

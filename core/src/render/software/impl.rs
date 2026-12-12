@@ -9393,6 +9393,7 @@ impl SoftwareRenderer {
     /// - `CornerRadius` - Physical corner radii.
     /// - `Rect` - Active clip bounds.
     /// - `AntialiasingMode` - Active AA policy.
+    /// - `f32` - Overall image opacity.
     ///
     /// # Returns
     ///
@@ -9497,6 +9498,20 @@ impl SoftwareRenderer {
         shaded
     }
 
+    /// Blits a decoded RGBA8 pixel slice into `band` with 1:1 scanline fast paths, reusable `x_lut` bilinear filtering, and corner-only SDF clipping.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut PixelBand<'_>` - Target pixel band.
+    /// - `Rect` - Physical destination bounds.
+    /// - `(u32, u32, &[u8])` - Source `(width, height, rgba_bytes)` tuple.
+    /// - `CornerRadius` - Physical corner radii.
+    /// - `Rect` - Active clip bounds.
+    /// - `AntialiasingMode` - Active AA policy.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Shaded pixel count.
     fn raster_rgba_bytes(
         band: &mut PixelBand<'_>,
         rect: Rect,

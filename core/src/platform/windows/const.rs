@@ -2303,7 +2303,7 @@ float4 Mesh3dPS(MeshOut input, bool is_front : SV_IsFrontFace) : SV_TARGET {
     float g_v = ndv / (ndv * (1.0 - k_g) + k_g);
     float g_l = ndl / (ndl * (1.0 - k_g) + k_g);
     float3 spec = (ndf * g_v * g_l * fresnel) / max(4.0 * ndv * ndl, 0.001);
-    float clearcoat = (detail_mode < 0.5 && (metallic > 0.22 || roughness < 0.36)) ? 0.85 : 0.0;
+    float clearcoat = (detail_mode < 0.5 && submat_mode < 1.5 && (metallic > 0.22 || roughness < 0.36)) ? 0.85 : 0.0;
     if (clearcoat > 0.01) {
         float cc_a2 = clamp(0.0045 + norm_var * 0.45, 0.0045, 0.25);
         float cc_den = ndh * ndh * (cc_a2 - 1.0) + 1.0;

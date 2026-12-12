@@ -72,3 +72,4 @@ pub(crate) const HEAL_BYTE_LT: u8 = b'<';
 pub(crate) const HEAL_BYTE_NEWLINE: u8 = b'\n';
 /// ASCII byte for space.
 pub(crate) const HEAL_BYTE_SPACE: u8 = b' ';
+pub(crate) const HEAL_BYTE_GT: u8 = b'>';

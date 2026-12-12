@@ -106,29 +106,31 @@ fn panic_forensics_contended_write_waits_and_retains_the_record() {
     install_panic_forensics_hook();
     let _: Vec<PanicForensicsRecord> = drain_panic_forensics();
     let expected_message: &str = "panic forensics contended write retention probe";
-    let (locked_tx, locked_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
-    let holder: thread::JoinHandle<()> = thread::spawn(move || {
-        let guard: RwLockWriteGuard<'_, VecDeque<PanicForensicsRecord>> =
-            PANIC_FORENSICS_RING.blocking_write();
-        let _: Result<(), mpsc::SendError<()>> = locked_tx.send(());
-        thread::sleep(Duration::from_millis(200));
-        drop(guard);
-    });
-    locked_rx
-        .recv_timeout(Duration::from_secs(2))
-        .expect("panic ring write lock acquired");
+    let guard: RwLockWriteGuard<'_, VecDeque<PanicForensicsRecord>> =
+        PANIC_FORENSICS_RING.blocking_write();
+    let (started_tx, started_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
     let (done_tx, done_rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
     let writer: thread::JoinHandle<()> = thread::spawn(move || {
+        let _: Result<(), mpsc::SendError<()>> = started_tx.send(());
         let _: Result<(), String> = run_isolated(|| {
             panic!("{expected_message}");
         });
         let _: Result<(), mpsc::SendError<()>> = done_tx.send(());
     });
-    assert!(
-        done_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+    let started: Result<(), mpsc::RecvTimeoutError> =
+        started_rx.recv_timeout(Duration::from_secs(2));
+    let blocked: Result<(), mpsc::RecvTimeoutError> =
+        done_rx.recv_timeout(Duration::from_millis(100));
+    drop(guard);
+    started.expect("contended panic writer started");
+    assert_eq!(
+        blocked,
+        Err(mpsc::RecvTimeoutError::Timeout),
         "panic recording must wait for the contended ring instead of dropping its record"
     );
-    holder.join().expect("panic ring lock holder joined");
+    done_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("panic writer resumed after unlock");
     writer.join().expect("contended panic writer joined");
     let records: Vec<PanicForensicsRecord> = all_panic_forensics();
     assert!(

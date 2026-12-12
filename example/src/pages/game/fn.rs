@@ -288,6 +288,7 @@ pub(crate) fn mount_game_fullscreen_portal(
 ///
 /// - `&ShowcaseState` - Reactive showcase state owning the shared `GameAudioSession`.
 /// - `ThemeTokens` - Active design tokens.
+/// - `bool` - Whether to fill the available toolbar width.
 ///
 /// # Returns
 ///

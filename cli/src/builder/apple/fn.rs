@@ -20,7 +20,7 @@ pub fn render_ios_info_plist(version: &str, build_number: &str, bundle_id: &str)
             .rsplit('.')
             .find(|seg: &&str| !seg.trim().is_empty())
             .unwrap_or("app");
-        let mut chars = last_seg.chars();
+        let mut chars: Chars<'_> = last_seg.chars();
         let title_seg: String = match chars.next() {
             Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
             None => "App".to_string(),

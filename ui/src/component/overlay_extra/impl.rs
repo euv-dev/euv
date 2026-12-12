@@ -1426,6 +1426,7 @@ impl EuvPopover {
                 );
             });
             bind_floating_portal_effect(
+                ctx.clone(),
                 handle,
                 open,
                 vp_sig,
@@ -1804,8 +1805,51 @@ impl EuvDropdown {
         let mut trigger_label: NodeId = NodeId::default();
         let mut chevron_node: NodeId = NodeId::default();
         let mut menu: NodeId = NodeId::default();
+        let suppress_trigger_click: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let suppress_toggle_click: Rc<Cell<bool>> = Rc::clone(&suppress_trigger_click);
         let on_toggle = move |_: &Event| {
+            if suppress_toggle_click.replace(false) {
+                return;
+            }
+            if !open.get_untracked() {
+                let _: bool =
+                    hovered_idx.set_if_changed(Some(last_selected.get_untracked().unwrap_or(0)));
+            }
             let _: bool = open.set(!open.get_untracked());
+        };
+        let option_count: usize = items.len();
+        let suppress_key_click: Rc<Cell<bool>> = Rc::clone(&suppress_trigger_click);
+        let on_trigger_key = move |ui_event: &Event| {
+            let EventKind::KeyDown(code, _) = ui_event.get_kind() else {
+                return;
+            };
+            match code {
+                KeyCode::ArrowDown | KeyCode::ArrowUp if option_count > 0 => {
+                    let current: usize = hovered_idx
+                        .get_untracked()
+                        .or(last_selected.get_untracked())
+                        .unwrap_or(0);
+                    let next: usize = if *code == KeyCode::ArrowDown {
+                        (current + 1) % option_count
+                    } else {
+                        (current + option_count - 1) % option_count
+                    };
+                    let _: bool = open.set_if_changed(true);
+                    let _: bool = hovered_idx.set_if_changed(Some(next));
+                }
+                KeyCode::Enter | KeyCode::Space if open.get_untracked() => {
+                    if let Some(idx) = hovered_idx.get_untracked() {
+                        let _: bool = last_selected.set_if_changed(Some(idx));
+                        let _: bool = hovered_idx.set_if_changed(None);
+                        let _: bool = open.set_if_changed(false);
+                        suppress_key_click.set(true);
+                    }
+                }
+                KeyCode::Escape | KeyCode::Back => {
+                    let _: bool = open.set_if_changed(false);
+                }
+                _ => {}
+            }
         };
         let on_escape = move |ui_event: &Event| {
             if matches!(
@@ -1904,6 +1948,7 @@ impl EuvDropdown {
             Paint::Radius(Length::Number(menu_r))
             Layout::Overflow(Overflow::Hidden)
             Interact::Cursor(CursorIcon::Pointer)
+            Interact::StopScroll(Toggle::On)
         };
         let text_quaternary_style: Style = style! {
             Flex::Grow(FlexFactor::One)
@@ -1968,7 +2013,7 @@ impl EuvDropdown {
                 { backdrop }
             }
         };
-        ctx.on_key(trigger_node, on_escape);
+        ctx.on_key(trigger_node, on_trigger_key);
         ctx.on_key(menu, on_escape);
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
@@ -2074,6 +2119,7 @@ impl EuvDropdown {
                 );
             });
             bind_floating_portal_effect(
+                ctx.clone(),
                 handle,
                 open,
                 vp_sig,

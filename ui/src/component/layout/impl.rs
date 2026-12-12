@@ -1294,7 +1294,8 @@ impl ShellChromePreRevealTargets {
         let suppress_ticks: u8 = if revealed_any {
             SHELL_ROUTE_REVEAL_SUPPRESS_TICKS
         } else {
-            0
+            // Repeated shell and router hooks must preserve route-reveal suppression.
+            self.get_scroll_hide_state().get().get_suppress_hide_ticks()
         };
         let mut next_tracker: ChromeScrollAutoHideState = ChromeScrollAutoHideState::default();
         next_tracker.reset_with_suppression(suppress_ticks);
@@ -4738,110 +4739,6 @@ impl EuvActionRow {
     }
 }
 
-/// Computes balanced per-row item counts for `item_count` homogeneous controls or cards.
-///
-/// Prefers even row capacities, avoids single-item orphan trailing rows whenever possible
-/// (for example `4` items with `max_per_row = 3` becomes `[2, 2]` instead of `[3, 1]`),
-/// and lets any unavoidable trailing row stretch across `100%` width cleanly.
-#[must_use]
-fn resolve_balanced_row_counts(item_count: usize, max_per_row: usize) -> Vec<usize> {
-    if item_count == 0 {
-        return Vec::new();
-    }
-    let cap: usize = max_per_row.max(1).min(item_count);
-    if cap == 1 {
-        return vec![1; item_count];
-    }
-    if item_count <= cap {
-        return vec![item_count];
-    }
-    let mut best_cols: usize = cap;
-    let mut found_exact: bool = false;
-    for candidate in (2..=cap).rev() {
-        if item_count.is_multiple_of(candidate) {
-            best_cols = candidate;
-            found_exact = true;
-            break;
-        }
-    }
-    if !found_exact && item_count % best_cols == 1 {
-        let mut even_fallback: Option<usize> = None;
-        let mut any_fallback: Option<usize> = None;
-        for candidate in (2..cap).rev() {
-            if item_count % candidate != 1 {
-                if candidate % 2 == 0 && even_fallback.is_none() {
-                    even_fallback = Some(candidate);
-                }
-                if any_fallback.is_none() {
-                    any_fallback = Some(candidate);
-                }
-            }
-        }
-        if let Some(chosen) = even_fallback.or(any_fallback) {
-            best_cols = chosen;
-        }
-    }
-    let mut counts: Vec<usize> = Vec::with_capacity(item_count.div_ceil(best_cols));
-    let mut remaining: usize = item_count;
-    while remaining > 0 {
-        let take: usize = remaining.min(best_cols);
-        counts.push(take);
-        remaining -= take;
-    }
-    counts
-}
-
-/// Computes a wrap-safe `flex_basis` percentage so exactly `row_len` flex-grow items fit per line.
-#[must_use]
-fn balanced_row_flex_basis_pct(row_len: usize) -> f32 {
-    if row_len <= 1 {
-        100.0
-    } else {
-        (100.0 / ((row_len + 1) as f32) + 2.0).min(48.0)
-    }
-}
-
-/// Applies balanced flex-basis sizing to `children` inside a wrapping row container.
-fn apply_balanced_row_basis(
-    tree: &mut SceneTree,
-    children: &[NodeId],
-    max_per_row: usize,
-    respect_explicit_width: bool,
-) -> bool {
-    let counts: Vec<usize> = resolve_balanced_row_counts(children.len(), max_per_row);
-    let mut changed: bool = false;
-    let mut idx: usize = 0;
-    for row_len in counts {
-        let basis_pct: f32 = balanced_row_flex_basis_pct(row_len);
-        for _ in 0..row_len {
-            if let Some(&child_id) = children.get(idx)
-                && let Some(node_mut) = tree.get_node_mut(child_id)
-            {
-                let child_layout: &mut LayoutStyle = node_mut.get_mut_style().get_mut_layout();
-                let has_explicit_width: bool =
-                    respect_explicit_width && !matches!(child_layout.get_width(), Length::Auto);
-                if !has_explicit_width {
-                    let target_basis: Length = Length::Percent(basis_pct);
-                    if child_layout.get_flex_grow() != 1.0
-                        || child_layout.get_flex_shrink() != 1.0
-                        || child_layout.get_flex_basis() != target_basis
-                        || child_layout.get_min_width() != Length::Number(0.0)
-                    {
-                        let _: &mut LayoutStyle = child_layout
-                            .set_flex_grow(1.0)
-                            .set_flex_shrink(1.0)
-                            .set_flex_basis(target_basis)
-                            .set_min_width(Length::Number(0.0));
-                        changed = true;
-                    }
-                }
-            }
-            idx += 1;
-        }
-    }
-    changed
-}
-
 /// Component rendering implementation for [`EuvActionRow`].
 impl EuvActionRow {
     /// Renders `EuvActionRow` into the ambient framework-managed `Context`.
@@ -4869,7 +4766,7 @@ impl EuvActionRow {
             }
         };
         if !children.is_empty() {
-            let init_max_per_row: usize = match bp_sig.get_untracked() {
+            let init_max_per_row: u16 = match bp_sig.get_untracked() {
                 Breakpoint::Compact => 2,
                 Breakpoint::Medium => 4,
                 Breakpoint::Expanded => 6,
@@ -4877,27 +4774,30 @@ impl EuvActionRow {
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     let _: bool =
-                        apply_balanced_row_basis(tree, children.as_slice(), init_max_per_row, true);
+                        apply_balanced_row_basis(tree, children.as_slice(), init_max_per_row);
                 },
                 (),
             );
             ctx.append_many(root, children.as_slice());
             let handle: SceneHandle = ctx.get_scene().clone();
             let tracked_children: Vec<NodeId> = children.clone();
+            let previous: Cell<u16> = Cell::new(init_max_per_row);
             let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
-                    let max_per_row: usize = match bp_sig.get() {
+                    let max_per_row: u16 = match bp_sig.get() {
                         Breakpoint::Compact => 2,
                         Breakpoint::Medium => 4,
                         Breakpoint::Expanded => 6,
                     };
+                    if previous.replace(max_per_row) == max_per_row {
+                        return;
+                    }
                     handle.with_write(
                         |tree: &mut SceneTree| {
                             if apply_balanced_row_basis(
                                 tree,
                                 tracked_children.as_slice(),
                                 max_per_row,
-                                true,
                             ) {
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree.mark_dirty(root, dirty_l | DIRTY_PAINT);
@@ -4949,66 +4849,13 @@ impl EuvStatGrid {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
-        let bp_sig: Signal<Breakpoint> = ctx.get_breakpoint();
         let Self { cards } = self;
-        let grid_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Wrap(FlexWrap::Wrap)
-            Flex::AlignItems(AlignItems::Stretch)
-            Space::Gap(Length::Number(SPACE_MD))
-        };
-        let root: NodeId = view! {
-            row {
-                style: grid_style
-            }
-        };
-        if !cards.is_empty() {
-            let init_max_per_row: usize = match bp_sig.get_untracked() {
-                Breakpoint::Compact => 1,
-                Breakpoint::Medium => 2,
-                Breakpoint::Expanded => 4,
-            };
-            ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    let _: bool =
-                        apply_balanced_row_basis(tree, cards.as_slice(), init_max_per_row, false);
-                },
-                (),
-            );
-            ctx.append_many(root, cards.as_slice());
-            let handle: SceneHandle = ctx.get_scene().clone();
-            let tracked_cards: Vec<NodeId> = cards.clone();
-            let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                Effect::new(move || {
-                    let max_per_row: usize = match bp_sig.get() {
-                        Breakpoint::Compact => 1,
-                        Breakpoint::Medium => 2,
-                        Breakpoint::Expanded => 4,
-                    };
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            if apply_balanced_row_basis(
-                                tree,
-                                tracked_cards.as_slice(),
-                                max_per_row,
-                                false,
-                            ) {
-                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                tree.mark_dirty(root, dirty_l | DIRTY_PAINT);
-                            }
-                        },
-                        (),
-                    );
-                })
-            });
-            ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    tree.attach_scope(root, scope);
-                },
-                (),
-            );
-        }
-        root
+        EuvResponsiveGrid::new(ThemeTokens::default())
+            .cols_compact(1)
+            .cols_medium(2)
+            .cols_expanded(4)
+            .gap(SPACE_MD)
+            .children(cards.clone())
+            .render()
     }
 }

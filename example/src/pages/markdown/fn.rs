@@ -156,9 +156,9 @@ fn clean_markdown_heading_label(raw: &str) -> String {
         if let Some(close_idx) = after_open.find(':') {
             let token: &str = &after_open[..close_idx];
             if !token.is_empty()
-                && token
-                    .bytes()
-                    .all(|byte_val: u8| byte_val.is_ascii_alphanumeric() || byte_val == b'_')
+                && token.bytes().all(|byte_val: u8| {
+                    byte_val.is_ascii_alphanumeric() || byte_val == SHORTCODE_UNDERSCORE
+                })
             {
                 rest = &after_open[close_idx + 1..];
                 continue;

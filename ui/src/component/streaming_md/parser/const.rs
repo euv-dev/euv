@@ -42,6 +42,14 @@ pub(crate) const SMD_TASK_UNCHECKED_BARE: &str = "[ ]";
 pub(crate) const SMD_TASK_CHECKED_BARE_LOWER: &str = "[x]";
 /// Checked task checkbox exact token (uppercase) without trailing text.
 pub(crate) const SMD_TASK_CHECKED_BARE_UPPER: &str = "[X]";
+/// Opening `<summary>` tag prefix for collapsible HTML `<details>` blocks.
+pub(crate) const SMD_SUMMARY_OPEN: &str = "<summary";
+/// Closing `</summary>` tag for collapsible HTML `<details>` blocks.
+pub(crate) const SMD_SUMMARY_CLOSE: &str = "</summary>";
+/// Lowercase inline HTML tag identifying code spans.
+pub(crate) const SMD_INLINE_TAG_CODE: &str = "code";
+/// Lowercase inline HTML tag identifying highlighted spans.
+pub(crate) const SMD_INLINE_TAG_MARK: &str = "mark";
 /// Footnote definition opening prefix.
 pub(crate) const SMD_FOOTNOTE_PREFIX: &str = "[^";
 /// Footnote definition separator between identifier and content.
@@ -92,3 +100,6 @@ pub(crate) const SMD_BYTE_SPACE: u8 = b' ';
 pub(crate) const SMD_BYTE_NEWLINE: u8 = b'\n';
 /// ASCII carriage return byte.
 pub(crate) const SMD_BYTE_CR: u8 = b'\r';
+pub(crate) const SMD_INLINE_TAG_STRONG: &str = "strong";
+pub(crate) const SMD_BYTE_PLUS: u8 = b'+';
+pub(crate) const SMD_BYTE_DOT: u8 = b'.';

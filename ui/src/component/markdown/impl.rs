@@ -530,7 +530,7 @@ impl EuvCodeBlock {
         self
     }
 
-    /// Sets an optional filename displayed in the code block header bar.
+    /// Sets the filename used for automatic preview detection. Display it in the surrounding section when needed.
     ///
     /// # Arguments
     ///
@@ -682,7 +682,7 @@ impl EuvCodeBlock {
     /// # Arguments
     ///
     /// - `&EuvCodeLanguage` - Explicit or `Auto` language configuration.
-    /// - `Option<&str>` - Optional header filename used when `language` is `Auto`.
+    /// - `Option<&str>` - Optional filename used when `language` is `Auto`.
     ///
     /// # Returns
     ///
@@ -767,9 +767,7 @@ impl EuvCodeBlock {
     /// - `&Context` - Active build context.
     /// - `ThemeTokens` - Base theme tokens.
     /// - `&Rc<str>` - Shared raw code string.
-    /// - `&Rc<str>` - Uppercase language badge label.
-    /// - `Option<&str>` - Optional display filename.
-    /// - `CodeBlockFullscreenMeta` - Modal metadata `(code_lang, show_nums, line_count, fs_open, (inline_copy_btn, inline_copy_icon), select_mode)`.
+    /// - `CodeBlockFullscreenMeta` - Modal metadata `(code_lang, show_nums, fs_open, (inline_copy_btn, inline_copy_icon), select_mode)`.
     /// - `CodeBlockFullscreenExtra<'_>` - Highlight lines, shared copied flag, shared copy reset timer slot, active modal copy node handles, and optional copy callback.
     ///
     /// # Returns
@@ -779,15 +777,12 @@ impl EuvCodeBlock {
         ctx: &Context,
         tokens: ThemeTokens,
         modal_code_rc: &Rc<str>,
-        modal_lang: &Rc<str>,
-        modal_filename: Option<&str>,
         meta: CodeBlockFullscreenMeta,
         extra: CodeBlockFullscreenExtra<'_>,
     ) -> NodeId {
         let (
             code_lang,
             show_nums,
-            line_count,
             fs_open,
             (inline_copy_btn, inline_copy_txt),
             select_mode,
@@ -916,9 +911,6 @@ impl EuvCodeBlock {
             .a11y_label(CODE_BUTTON_CLOSE)
             .on_click(on_close_btn)
             .mount();
-        let _: Option<&str> = modal_filename;
-        let _: &str = modal_lang;
-        let _: usize = line_count;
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let init_fs: FullscreenSafeLayout =
@@ -1225,17 +1217,14 @@ impl EuvCodeBlock {
         } else {
             CODE_DEFAULT_MAX_HEIGHT
         };
-        let (resolved_lang, code_lang): (&str, CodeLang) = if language.is_auto() {
-            let inferred: &str = infer_code_language(code);
-            (inferred, CodeLang::from_name(inferred))
+        let code_lang: CodeLang = if language.is_auto() {
+            CodeLang::from_name(infer_code_language(code))
         } else {
-            (language.as_str(), language.to_code_lang())
+            language.to_code_lang()
         };
-        let display_lang_rc: Rc<str> = Rc::from(resolved_lang.to_ascii_uppercase());
-        let filename_rc: Option<Rc<str>> = filename.as_deref().map(Rc::from);
         let code_rc: Rc<str> = Rc::from(code.as_str());
         let show_nums: bool = *show_line_numbers || code.lines().nth(1).is_some();
-        let (natural_w, gutter_w, line_count, gutter_nodes, code_nodes): (
+        let (natural_w, gutter_w, _, gutter_nodes, code_nodes): (
             f32,
             f32,
             usize,
@@ -1343,19 +1332,20 @@ impl EuvCodeBlock {
             .set_align_items(AlignItems::Center)
             .set_column_gap(SPACE_XS);
         let left_row: NodeId = tree.create_view(left_st);
-        let make_dot = |tree_ref: &mut SceneTree, color: Color| -> NodeId {
-            let mut dot_st: Style = Style::default();
-            dot_st
-                .get_mut_layout()
-                .set_width(Length::Number(9.0))
-                .set_height(Length::Number(9.0))
-                .set_flex_shrink(0.0);
-            dot_st
-                .get_mut_paint()
-                .set_radius(CornerRadius::all(RADIUS_PILL))
-                .set_background(Some(color));
-            tree_ref.create_view(dot_st)
-        };
+        let make_dot: fn(&mut SceneTree, Color) -> NodeId =
+            |tree_ref: &mut SceneTree, color: Color| -> NodeId {
+                let mut dot_st: Style = Style::default();
+                dot_st
+                    .get_mut_layout()
+                    .set_width(Length::Number(9.0))
+                    .set_height(Length::Number(9.0))
+                    .set_flex_shrink(0.0);
+                dot_st
+                    .get_mut_paint()
+                    .set_radius(CornerRadius::all(RADIUS_PILL))
+                    .set_background(Some(color));
+                tree_ref.create_view(dot_st)
+            };
         let dot_red: NodeId = make_dot(tree, palette.get_destructive());
         let dot_yellow: NodeId = make_dot(tree, palette.get_warning());
         let dot_green: NodeId = make_dot(tree, palette.get_success());
@@ -1787,8 +1777,6 @@ impl EuvCodeBlock {
         } else {
             highlight_lines.clone()
         };
-        let modal_filename: Option<Rc<str>> = filename_rc;
-        let modal_lang: Rc<str> = display_lang_rc;
         let modal_code_rc: Rc<str> = code_rc;
         let modal_on_copy: Option<MarkdownStrCallback> = on_copy.clone();
         let ctx_fs: Context = ctx.clone();
@@ -1811,8 +1799,6 @@ impl EuvCodeBlock {
             let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
             let ctx_build: Context = ctx_fs.clone();
             let code_build: Rc<str> = Rc::clone(&modal_code_rc);
-            let lang_build: Rc<str> = Rc::clone(&modal_lang);
-            let file_build: Option<Rc<str>> = modal_filename.clone();
             let hl_build: Vec<usize> = modal_hl.clone();
             let cb_build: Option<MarkdownStrCallback> = modal_on_copy.clone();
             let copied_build: Rc<Cell<bool>> = Rc::clone(&copied_cell);
@@ -1927,12 +1913,9 @@ impl EuvCodeBlock {
                                 &ctx_build,
                                 base_tokens,
                                 &code_build,
-                                &lang_build,
-                                file_build.as_deref(),
                                 (
                                     code_lang,
                                     show_nums,
-                                    line_count,
                                     fs_open,
                                     (copy_btn, copy_txt_node),
                                     select_mode,
@@ -6888,6 +6871,15 @@ impl EuvMarkdown {
     }
 
     /// Sets the text selection mode applied exclusively to fenced `EuvCodeBlock` blocks inside this Markdown document.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source Markdown renderer.
+    /// - `TextSelectMode` - Selection mode for fenced code blocks.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated Markdown renderer.
     #[must_use]
     pub fn code_text_select(mut self, mode: TextSelectMode) -> Self {
         self.set_code_text_select(Some(mode));
@@ -6895,6 +6887,15 @@ impl EuvMarkdown {
     }
 
     /// Controls whether fenced `EuvCodeBlock` blocks inside this Markdown document are selectable without enabling selection on surrounding prose.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source Markdown renderer.
+    /// - `bool` - `true` to enable code block selection, `false` to disable it.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated Markdown renderer.
     #[must_use]
     pub fn code_selectable(self, enabled: bool) -> Self {
         let mode: TextSelectMode = if enabled {

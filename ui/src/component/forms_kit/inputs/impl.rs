@@ -169,6 +169,9 @@ impl EuvAutocomplete {
         let cb_for_list: Option<EuvInputStrCallback> = on_select_cb.clone();
         let empty_for_list: String = resolved_empty;
         let build_suggestions = move || -> Vec<NodeId> {
+            if disabled {
+                return Vec::new();
+            }
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
@@ -309,6 +312,7 @@ impl EuvAutocomplete {
                     password: false
                     multiline: false
                     disabled: disabled
+                    focusable: !disabled
                     role: A11yRole::TextInput
                     a11y_label: a11y_lbl
                     a11y_value: init_val
@@ -371,8 +375,10 @@ impl EuvAutocomplete {
                 _ => {}
             }
         };
-        ctx.on_key(input_node, on_key_nav.clone());
-        ctx.on_key(popover_node, on_key_nav);
+        if !disabled {
+            ctx.on_key(input_node, on_key_nav.clone());
+            ctx.on_key(popover_node, on_key_nav);
+        }
         let handle_open: SceneHandle = ctx.get_scene().clone();
         let handle_sync: SceneHandle = ctx.get_scene().clone();
         let prev_open: Cell<bool> = Cell::new(false);
@@ -658,6 +664,7 @@ impl EuvSearchBar {
                     password: false
                     multiline: false
                     disabled: disabled
+                    focusable: !disabled
                     role: A11yRole::TextInput
                     a11y_label: a11y_lbl
                     a11y_value: init_val
@@ -692,6 +699,25 @@ impl EuvSearchBar {
                 }
             }
         };
+        if disabled {
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(clear) = tree.get_node_mut(clear_node) {
+                        let _: &mut EventHandlers = clear.get_mut_handlers().set_on_click(None);
+                        let _: &mut InteractionState =
+                            clear.get_mut_interaction().set_focusable(false);
+                        let _: &mut PaintStyle = clear
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_cursor(CursorIcon::NotAllowed);
+                        if let Some(props) = clear.get_mut_a11y().as_mut() {
+                            let _: &mut A11yProps = props.set_disabled(true);
+                        }
+                    }
+                },
+                (),
+            );
+        }
         let on_key = move |ui_event: &Event| {
             if disabled {
                 return;
@@ -719,7 +745,9 @@ impl EuvSearchBar {
                 _ => {}
             }
         };
-        ctx.on_key(input_node, on_key);
+        if !disabled {
+            ctx.on_key(input_node, on_key);
+        }
         let handle_sync: SceneHandle = ctx.get_scene().clone();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
@@ -1030,7 +1058,8 @@ impl EuvMentionInput {
         let on_mention_cb: Option<EuvInputStrCallback> = on_mention.clone();
         let init_val: String = value_sig.get_untracked();
         let init_caret: usize = init_val.len();
-        let init_active: bool = Self::detect_active_mention(&init_val, trigger).is_some();
+        let init_active: bool =
+            !disabled && Self::detect_active_mention(&init_val, trigger).is_some();
         let popup_open_sig: Signal<bool> = Signal::new(init_active);
         let active_pos_sig: Signal<usize> = Signal::new(0);
         let card_surface: SurfaceColors = init_palette.surface(SurfaceRole::Card);
@@ -1087,6 +1116,9 @@ impl EuvMentionInput {
         let cands_for_list: Rc<[EuvMentionCandidate]> = Rc::clone(&candidates_rc);
         let cb_for_list: Option<EuvInputStrCallback> = on_mention_cb.clone();
         let build_candidates = move || -> Vec<NodeId> {
+            if disabled {
+                return Vec::new();
+            }
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
@@ -1233,6 +1265,7 @@ impl EuvMentionInput {
                     password: false
                     multiline: multiline
                     disabled: disabled
+                    focusable: !disabled
                     role: A11yRole::TextInput
                     a11y_label: a11y_lbl
                     a11y_value: init_val
@@ -1297,8 +1330,10 @@ impl EuvMentionInput {
                 _ => {}
             }
         };
-        ctx.on_key(input_node, on_key_nav.clone());
-        ctx.on_key(popover_node, on_key_nav);
+        if !disabled {
+            ctx.on_key(input_node, on_key_nav.clone());
+            ctx.on_key(popover_node, on_key_nav);
+        }
         let handle_open: SceneHandle = ctx.get_scene().clone();
         let handle_sync: SceneHandle = ctx.get_scene().clone();
         let prev_open: Cell<bool> = Cell::new(init_active);

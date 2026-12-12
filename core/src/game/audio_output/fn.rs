@@ -11,8 +11,24 @@ unsafe extern "C" {
 #[link(name = "objc")]
 unsafe extern "C" {
     /// Looks up an Objective-C class by NUL-terminated ASCII name.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const i8` - NUL-terminated class name.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Class object or a null pointer.
     fn objc_getClass(name: *const i8) -> *mut c_void;
     /// Registers or retrieves an Objective-C selector by NUL-terminated ASCII name.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const i8` - NUL-terminated selector name.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Registered selector.
     fn sel_registerName(name: *const i8) -> *mut c_void;
     /// Objective-C message dispatch entry point cast to typed function pointers per call.
     fn objc_msgSend();
@@ -21,7 +37,6 @@ unsafe extern "C" {
 /// Activates the shared iOS `AVAudioSession` in `Playback` category so RemoteIO outputs audible sound.
 #[cfg(target_os = "ios")]
 fn activate_ios_audio_session() {
-    use std::mem::transmute;
     // SAFETY: Standard Objective-C runtime dispatch on `AVAudioSession.sharedInstance`.
     unsafe {
         let cls: *mut c_void = objc_getClass(c"AVAudioSession".as_ptr());

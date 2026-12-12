@@ -26,7 +26,7 @@ pub use {
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::thread::{self, Builder};
+use std::thread::Builder;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::{BorrowMutError, Cell, RefCell, RefMut},
@@ -54,7 +54,7 @@ use std::{
     slice::from_raw_parts,
     str::{Lines, SplitWhitespace},
     sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel},
-    thread::{JoinHandle, sleep},
+    thread::{self, JoinHandle, sleep},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 

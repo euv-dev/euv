@@ -42,6 +42,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
       - name: setup java 17
         uses: actions/setup-java@v5
         with:
@@ -102,19 +107,24 @@ jobs:
           echo "${SDK_ROOT}/build-tools/${BUILD_TOOLS}" >> "$GITHUB_PATH"
 
       - name: verify android ndk target compilation and build signed release apk
+        id: package
         run: |
           set -euo pipefail
+          VERSION="$(python3 -B scripts/package_version.py)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           cargo build --profile cli-fast -p euv-cli
           ./target/cli-fast/euv build \
             --target android \
             --abi "${{ matrix.abi }}" \
             --release \
-            --out-file "dist/android/EuvShowcase-${{ matrix.abi }}.apk"
-          ls -lh "dist/android/EuvShowcase-${{ matrix.abi }}.apk"
+            --version "$VERSION" \
+            --out-file "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk"
+          aapt2 dump badging "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk" | grep -F "versionName='$VERSION'"
+          ls -lh "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk"
 
       - name: upload android apk artifact
         uses: actions/upload-artifact@v4
         with:
-          name: euv-android-apk-${{ matrix.abi }}
-          path: dist/android/EuvShowcase-${{ matrix.abi }}.apk
+          name: euv-${{ steps.package.outputs.version }}-android-apk-${{ matrix.abi }}
+          path: dist/android/EuvShowcase-${{ steps.package.outputs.version }}-${{ matrix.abi }}.apk
           if-no-files-found: error

@@ -3366,6 +3366,11 @@ impl HardwareRenderer {
 }
 
 impl Default for GpuTextRunCache {
+    /// Creates an empty set-associative glyph cache.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Cache with a preallocated glyph slab.
     fn default() -> Self {
         Self {
             epoch: (0, 0, 0, 0, 0, 0, false),
@@ -3382,23 +3387,41 @@ impl GpuTextRunCache {
     const MAX_SLAB_GLYPHS: usize = 65_536;
     const MAX_RUN_GLYPHS: usize = 1024;
 
+    /// Invalidates run slots and resets the slab without releasing capacity.
     #[inline]
     pub(crate) fn clear(&mut self) {
-        for slot in self.slots.iter_mut() {
+        for slot in self.get_mut_slots().iter_mut() {
             slot.valid = false;
         }
-        self.set_cursor.fill(0);
-        self.glyphs.clear();
+        self.get_mut_set_cursor().fill(0);
+        self.get_mut_glyphs().clear();
     }
 
+    /// Invalidates runs when rendering parameters change.
+    ///
+    /// # Arguments
+    ///
+    /// - `(u32, u32, u64, u32, u32, u64, bool)` - Next rendering epoch.
     #[inline]
     pub(crate) fn validate_epoch(&mut self, next_epoch: (u32, u32, u64, u32, u32, u64, bool)) {
-        if self.epoch != next_epoch {
-            self.epoch = next_epoch;
+        if *self.get_epoch() != next_epoch {
+            let _: &mut Self = self.set_epoch(next_epoch);
             self.clear();
         }
     }
 
+    /// Builds the cache key for a shaped text run.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Run contents.
+    /// - `TextStyle` - Font and wrapping style.
+    /// - `u32` - Font size in tenths.
+    /// - `f32` - Available line width.
+    ///
+    /// # Returns
+    ///
+    /// - `GpuTextRunCacheKey` - Key for lookup or recording.
     #[inline]
     #[must_use]
     pub(crate) fn make_key(
@@ -3450,6 +3473,15 @@ impl GpuTextRunCache {
         }
     }
 
+    /// Locates the first slot of a cache set.
+    ///
+    /// # Arguments
+    ///
+    /// - `GpuTextRunCacheKey` - Identity of the shaped text run.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - First slot index.
     #[inline]
     #[must_use]
     fn set_base(key: GpuTextRunCacheKey) -> usize {
@@ -3462,17 +3494,26 @@ impl GpuTextRunCache {
         (((mixed ^ (mixed >> 11)) as usize) & (Self::NUM_SETS - 1)) * Self::WAYS
     }
 
+    /// Looks up the physical line height and recorded glyph span.
+    ///
+    /// # Arguments
+    ///
+    /// - `GpuTextRunCacheKey` - Identity of the shaped text run.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(f32, &[CachedGpuGlyph])>` - Borrowed run on a hit, or `None` on a miss.
     #[inline]
     #[must_use]
     pub(crate) fn lookup(&self, key: GpuTextRunCacheKey) -> Option<(f32, &[CachedGpuGlyph])> {
         let base: usize = Self::set_base(key);
         for offset in 0..Self::WAYS {
-            let slot: GpuTextRunCacheSlot = self.slots[base + offset];
+            let slot: GpuTextRunCacheSlot = self.get_slots()[base + offset];
             if slot.valid && slot.key == key {
                 let start: usize = slot.start as usize;
                 let end: usize = start.saturating_add(slot.len as usize);
-                if end <= self.glyphs.len() {
-                    return Some((slot.line_h_phys, &self.glyphs[start..end]));
+                if end <= self.get_glyphs().len() {
+                    return Some((slot.line_h_phys, &self.get_glyphs()[start..end]));
                 }
                 return None;
             }
@@ -3480,26 +3521,48 @@ impl GpuTextRunCache {
         None
     }
 
+    /// Reserves space for a run, recycling a full slab.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - First glyph offset for this recording.
     #[inline]
     #[must_use]
     pub(crate) fn begin_record(&mut self) -> usize {
-        if self.glyphs.len().saturating_add(Self::MAX_RUN_GLYPHS) > Self::MAX_SLAB_GLYPHS {
+        if self.get_glyphs().len().saturating_add(Self::MAX_RUN_GLYPHS) > Self::MAX_SLAB_GLYPHS {
             self.clear();
         }
-        self.glyphs.len()
+        self.get_glyphs().len()
     }
 
+    /// Appends one glyph if the run and slab both have room.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Slab offset returned by `begin_record`.
+    /// - `CachedGpuGlyph` - Glyph to append.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the append succeeded.
     #[inline]
     #[must_use]
     pub(crate) fn push_recorded(&mut self, start: usize, glyph: CachedGpuGlyph) -> bool {
-        let cur_len: usize = self.glyphs.len().saturating_sub(start);
-        if cur_len >= Self::MAX_RUN_GLYPHS || self.glyphs.len() >= Self::MAX_SLAB_GLYPHS {
+        let cur_len: usize = self.get_glyphs().len().saturating_sub(start);
+        if cur_len >= Self::MAX_RUN_GLYPHS || self.get_glyphs().len() >= Self::MAX_SLAB_GLYPHS {
             return false;
         }
-        self.glyphs.push(glyph);
+        self.get_mut_glyphs().push(glyph);
         true
     }
 
+    /// Publishes a recorded run in its cache set.
+    ///
+    /// # Arguments
+    ///
+    /// - `GpuTextRunCacheKey` - Identity of the shaped text run.
+    /// - `f32` - Line height in physical pixels.
+    /// - `usize` - Slab offset returned by `begin_record`.
     #[inline]
     pub(crate) fn commit_record(
         &mut self,
@@ -3507,15 +3570,15 @@ impl GpuTextRunCache {
         line_h_phys: f32,
         start: usize,
     ) {
-        let len: usize = self.glyphs.len().saturating_sub(start);
+        let len: usize = self.get_glyphs().len().saturating_sub(start);
         if len > (u16::MAX as usize) {
-            self.glyphs.truncate(start);
+            self.get_mut_glyphs().truncate(start);
             return;
         }
         let base: usize = Self::set_base(key);
         let mut target_idx: Option<usize> = None;
         for offset in 0..Self::WAYS {
-            let slot: GpuTextRunCacheSlot = self.slots[base + offset];
+            let slot: GpuTextRunCacheSlot = self.get_slots()[base + offset];
             if !slot.valid || slot.key == key {
                 target_idx = Some(base + offset);
                 break;
@@ -3525,12 +3588,12 @@ impl GpuTextRunCache {
             Some(i) => i,
             None => {
                 let set_idx: usize = base / Self::WAYS;
-                let way: usize = (self.set_cursor[set_idx] as usize) & (Self::WAYS - 1);
-                self.set_cursor[set_idx] = ((way + 1) & (Self::WAYS - 1)) as u8;
+                let way: usize = (self.get_set_cursor()[set_idx] as usize) & (Self::WAYS - 1);
+                self.get_mut_set_cursor()[set_idx] = ((way + 1) & (Self::WAYS - 1)) as u8;
                 base + way
             }
         };
-        self.slots[idx] = GpuTextRunCacheSlot {
+        self.get_mut_slots()[idx] = GpuTextRunCacheSlot {
             key,
             line_h_phys,
             start: start as u32,
@@ -3539,8 +3602,13 @@ impl GpuTextRunCache {
         };
     }
 
+    /// Discards an unfinished run without invalidating prior runs.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Slab offset returned by `begin_record`.
     #[inline]
     pub(crate) fn abort_record(&mut self, start: usize) {
-        self.glyphs.truncate(start);
+        self.get_mut_glyphs().truncate(start);
     }
 }

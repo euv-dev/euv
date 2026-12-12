@@ -40,10 +40,6 @@ fn collect_descendants(tree: &SceneTree, root: NodeId, out: &mut Vec<NodeId>) {
     }
 }
 
-/// Guarantees that across all 34 `(DesignScheme, ThemeMode)` combinations, `TouchSelectionToolbarTheme`
-/// matches project floating-overlay tokens (`card`, `card_foreground`, `border`, `accent`, `shadow_md`,
-/// `radius_lg`, concentric `inner_radius = concentric_radius(radius_lg, CONTROL_INSET)`, `CONTROL_INSET`,
-/// `control_sm`, `SPACE_MD`, `SPACE_SM`, `13.0px` typography) and passes WCAG AA `>= 4.5:1` contrast.
 #[test]
 fn touch_selection_toolbar_tokens_consistent_across_all_34_themes() {
     for scheme in DesignScheme::all().into_iter() {
@@ -144,9 +140,6 @@ fn touch_selection_toolbar_tokens_consistent_across_all_34_themes() {
     }
 }
 
-/// Verifies cross-component UI consistency between the rendered long-press touch selection toolbar
-/// (`DisplayList` commands) and `EuvContextMenu` across Light & Dark themes, including live theme
-/// switching via `provide_theme` + `toggle_mode()` and concentric inner pressed button highlights.
 #[test]
 fn touch_selection_toolbar_matches_context_menu_rendered_spec_in_light_and_dark() {
     for scheme in DesignScheme::all().into_iter() {

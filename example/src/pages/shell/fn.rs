@@ -466,32 +466,28 @@ pub(crate) fn mount_native_app_shell(
         request_shell_chrome_reveal();
     };
     let vp_sig_shell: Signal<Size> = ui_context.get_viewport_size();
-    let is_mobile_auto_hide_env = |vp_w: f32| -> bool {
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        {
-            let _: f32 = vp_w;
-            true
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            vp_w < DESKTOP_LAYOUT_BREAKPOINT
-        }
-        #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
-        {
-            let _: f32 = vp_w;
-            false
-        }
-    };
-    let init_auto_hide_effective: bool =
-        is_mobile_auto_hide_env(vp_sig_shell.get_untracked().get_width())
-            && state_shell.get_auto_hide_chrome().get_untracked();
+    let host: PlatformKind = ui_context.get_platform();
+    let touch_host: bool = host.is_mobile_or_tablet()
+        || matches!(
+            host,
+            PlatformKind::Web
+                | PlatformKind::MiniApp
+                | PlatformKind::QuickApp
+                | PlatformKind::Wearable
+        );
+    let init_auto_hide_effective: bool = touch_host
+        && (host != PlatformKind::Web
+            || vp_sig_shell.get_untracked().get_width() < DESKTOP_LAYOUT_BREAKPOINT)
+        && state_shell.get_auto_hide_chrome().get_untracked();
     let effective_auto_hide_sig: Signal<bool> = Signal::new(init_auto_hide_effective);
     let state_auto_hide_pref: Signal<bool> = state_shell.get_auto_hide_chrome();
     let (auto_hide_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let vp_w: f32 = vp_sig_shell.get().get_width();
             let pref_enabled: bool = state_auto_hide_pref.get();
-            let next_effective: bool = is_mobile_auto_hide_env(vp_w) && pref_enabled;
+            let next_effective: bool = touch_host
+                && (host != PlatformKind::Web || vp_w < DESKTOP_LAYOUT_BREAKPOINT)
+                && pref_enabled;
             let _: bool = effective_auto_hide_sig.set_if_changed(next_effective);
         })
     });

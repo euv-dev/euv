@@ -229,6 +229,185 @@ fn real_interactive_e2e_clicking_navigates_all_nine_routes_and_exercises_every_f
 }
 
 #[test]
+fn compact_route_menu_theme_scroll_focus_and_resize_regression_flow() {
+    reset_reactive_runtime();
+    set_reduced_motion(true);
+    let (mut app, state): (App, ShowcaseState) = create_showcase_app_for_platform_with_viewport(
+        PlatformKind::Ios,
+        RenderMode::Software,
+        320,
+        568,
+        2.0,
+        SafeAreaInsets::default(),
+    )
+    .unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let initial_mode: ThemeMode = state.get_theme().get_mode().get_untracked();
+    let _: FrameStats = app.step_frame().unwrap();
+    let menu_button: Point = find_a11y_center(&app, "Menu");
+    let _: FrameStats = click_at(&mut app, menu_button);
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = click_label(&mut app, NAV_LABEL_THEMES);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_THEMES);
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(160.0, 400.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 2600.0)));
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let find_theme_input: fn(&App) -> Point = |app: &App| -> Point {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if let NodeKind::Input(input_state) = node.get_kind()
+                        && input_state.get_placeholder().as_str() == THEMES_PREVIEW_INPUT
+                        && let Some(bounds) =
+                            tree.node_screen_bounds(NodeId::new(idx as u32, node.get_generation()))
+                    {
+                        return Point::new(
+                            bounds.get_x() + bounds.get_width() * 0.5,
+                            bounds.get_y() + bounds.get_height() * 0.5,
+                        );
+                    }
+                }
+                Point::new(-1.0, -1.0)
+            },
+            Point::new(-1.0, -1.0),
+        )
+    };
+    let input: Point = find_theme_input(&app);
+    assert!(
+        input.get_x() >= 0.0 && input.get_y() >= 0.0 && input.get_y() <= 568.0,
+        "theme preview input was not visible after scrolling: {input:?}"
+    );
+    let _: FrameStats = click_at(&mut app, input);
+    let focused_before: Option<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
+    assert!(focused_before.is_some());
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let scroll_before: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .filter(|node: &&SceneNode| {
+                    node.get_alive() && matches!(node.get_kind(), NodeKind::ScrollView)
+                })
+                .map(|node: &SceneNode| node.get_layout_box().get_scroll_offset().get_y())
+                .fold(0.0_f32, f32::max)
+        },
+        0.0,
+    );
+    assert!(scroll_before > 0.0);
+    state.toggle_theme_mode();
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_ne!(state.get_theme().get_mode().get_untracked(), initial_mode);
+    assert_eq!(
+        app.get_scene()
+            .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None),
+        focused_before
+    );
+    let scheme_button: Point = find_a11y_center(&app, BTN_SCHEME_A11Y);
+    let _: FrameStats = click_at(&mut app, scheme_button);
+    let focus_before_resize: Option<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
+    let assert_menu_inside: fn(&App, u32, u32) = |app: &App, vw: u32, vh: u32| {
+        let menus: Vec<Rect> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_nodes()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, node): (usize, &SceneNode)| {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        if !node.get_alive()
+                            || !tree.is_node_visible(nid)
+                            || !node
+                                .a11y_props_ref()
+                                .is_some_and(|props: &A11yProps| props.get_role() == A11yRole::Menu)
+                        {
+                            return None;
+                        }
+                        tree.node_screen_bounds(nid)
+                    })
+                    .collect()
+            },
+            Vec::new(),
+        );
+        assert_eq!(
+            menus.len(),
+            1,
+            "expected one visible scheme menu at {vw}x{vh}"
+        );
+        let menu: Rect = menus[0];
+        assert!(
+            menu.get_x() >= -0.5
+                && menu.get_y() >= -0.5
+                && menu.right() <= vw as f32 + 0.5
+                && menu.bottom() <= vh as f32 + 0.5,
+            "scheme menu outside {vw}x{vh}: {menu:?}"
+        );
+    };
+    assert_menu_inside(&app, 320, 568);
+    app.queue_window_command(WindowCommand::SetSize(wid, 568, 320));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 568, 320, 2.0));
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert_menu_inside(&app, 568, 320);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_THEMES);
+    let focused_after: Option<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
+    assert_eq!(focused_after, focus_before_resize);
+    state.toggle_theme_mode();
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(state.get_theme().get_mode().get_untracked(), initial_mode);
+    assert_menu_inside(&app, 568, 320);
+    let pick_label: &str = scheme_display_label(DesignScheme::Cupertino);
+    let pick_point: Point = find_a11y_center(&app, pick_label);
+    assert!(pick_point.get_x() >= 0.0 && pick_point.get_y() <= 320.0);
+    let _: FrameStats = click_at(&mut app, pick_point);
+    assert_eq!(
+        state.get_theme().get_scheme().get_untracked(),
+        DesignScheme::Cupertino
+    );
+    assert_eq!(state.get_route().get_untracked(), ROUTE_THEMES);
+    let scroll_after: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .filter(|node: &&SceneNode| {
+                    node.get_alive() && matches!(node.get_kind(), NodeKind::ScrollView)
+                })
+                .map(|node: &SceneNode| node.get_layout_box().get_scroll_offset().get_y())
+                .fold(0.0_f32, f32::max)
+        },
+        0.0,
+    );
+    assert!((scroll_after - scroll_before).abs() <= 1.0);
+    app.queue_window_command(WindowCommand::SetSize(wid, 959, 568));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 959, 568, 2.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(find_a11y_center(&app, "Menu").get_x() >= 0.0);
+    app.queue_window_command(WindowCommand::SetSize(wid, 960, 568));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 960, 568, 2.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(find_a11y_center(&app, "Menu").get_x(), -1.0);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_THEMES);
+}
+
+#[test]
 fn showcase_supports_render_mode_switching_and_theme_cycling() {
     reset_reactive_runtime();
     let sw_stats: FrameStats = run_headless_smoke(RenderMode::Software).unwrap();
@@ -2737,11 +2916,125 @@ fn showcase_cases_architecture_tab_persists_across_routes_with_uniform_spacing()
     assert!(((chart_b2.get_y() - panel_b2.bottom()) - SPACE_MD).abs() <= 1.0);
 }
 
+fn inspect_shell_autohide_state(
+    alpha_val: &App,
+) -> (Display, PointerEvents, Display, PointerEvents, f32) {
+    alpha_val.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found_top: bool = false;
+            let mut top_disp: Display = Display::None;
+            let mut top_pe: PointerEvents = PointerEvents::None;
+            let mut bot_disp: Display = Display::None;
+            let mut bot_pe: PointerEvents = PointerEvents::None;
+            let mut outlet_h: f32 = 0.0;
+            for (idx, item_count) in tree.get_nodes().iter().enumerate() {
+                if !item_count.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
+                let lay: LayoutStyle = item_count.style_ref().get_layout();
+                let paint: PaintStyle = item_count.style_ref().get_paint();
+                if !found_top && lay.get_z_index() == Z_INDEX_CHROME && tree.child_count(nid) == 2 {
+                    found_top = true;
+                    top_disp = lay.get_display();
+                    top_pe = paint.get_pointer_events();
+                }
+                if lay.get_z_index() == Z_INDEX_CHROME && lay.get_position() == Position::Fixed {
+                    bot_disp = lay.get_display();
+                    bot_pe = paint.get_pointer_events();
+                }
+                if matches!(item_count.get_kind(), NodeKind::ScrollView)
+                    && lay.get_z_index() != Z_INDEX_CHROME
+                    && tree.is_node_visible(nid)
+                {
+                    let mut has_scroll_ancestor: bool = false;
+                    let mut cur: Option<NodeId> = item_count.parent_id();
+                    while let Some(pid) = cur {
+                        if let Some(pnode) = tree.get_node(pid) {
+                            if matches!(pnode.get_kind(), NodeKind::ScrollView) {
+                                has_scroll_ancestor = true;
+                                break;
+                            }
+                            cur = pnode.parent_id();
+                        } else {
+                            break;
+                        }
+                    }
+                    if !has_scroll_ancestor {
+                        let height_val: f32 = item_count.get_layout_box().get_bounds().get_height();
+                        if height_val > outlet_h {
+                            outlet_h = height_val;
+                        }
+                    }
+                }
+            }
+            (top_disp, top_pe, bot_disp, bot_pe, outlet_h)
+        },
+        (
+            Display::None,
+            PointerEvents::None,
+            Display::None,
+            PointerEvents::None,
+            0.0,
+        ),
+    )
+}
+
+#[test]
+fn narrow_desktop_keeps_both_navigation_bars_interactive_while_scrolling() {
+    for platform in [
+        PlatformKind::MacOs,
+        PlatformKind::Windows,
+        PlatformKind::Linux,
+    ] {
+        reset_reactive_runtime();
+        let (mut app, state): (App, ShowcaseState) =
+            create_showcase_app_for_platform_with_viewport(
+                platform,
+                RenderMode::Software,
+                390,
+                844,
+                1.0,
+                SafeAreaInsets::default(),
+            )
+            .unwrap();
+        let wid: WindowId = app.get_window_state().get_id();
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: bool = state.get_route().set_if_changed(ROUTE_MARKDOWN.to_string());
+        for _ in 0..24 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let before: (Display, PointerEvents, Display, PointerEvents, f32) =
+            inspect_shell_autohide_state(&app);
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(195.0, 220.0),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 220.0)));
+        for _ in 0..24 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let after: (Display, PointerEvents, Display, PointerEvents, f32) =
+            inspect_shell_autohide_state(&app);
+        assert_eq!(before, after, "{platform:?}");
+        assert_eq!(
+            (after.0, after.1, after.2, after.3),
+            (
+                Display::Flex,
+                PointerEvents::Auto,
+                Display::Flex,
+                PointerEvents::Auto
+            )
+        );
+        assert!(after.4 > 0.0 && after.4 < 844.0);
+    }
+}
+
 #[test]
 fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
     reset_reactive_runtime();
     let (mut app, state): (App, ShowcaseState) =
-        create_showcase_app(true, RenderMode::Software).unwrap();
+        create_showcase_app_for_platform(PlatformKind::Ios, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     app.queue_window_command(WindowCommand::SetSize(wid, 390, 844));
     app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
@@ -2825,74 +3118,7 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
     for _ in 0..24 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    fn inspect_shell_autohide_state(
-        alpha_val: &App,
-    ) -> (Display, PointerEvents, Display, PointerEvents, f32) {
-        alpha_val.get_scene().with_read(
-            |tree: &SceneTree| {
-                let mut found_top: bool = false;
-                let mut top_disp: Display = Display::None;
-                let mut top_pe: PointerEvents = PointerEvents::None;
-                let mut bot_disp: Display = Display::None;
-                let mut bot_pe: PointerEvents = PointerEvents::None;
-                let mut outlet_h: f32 = 0.0;
-                for (idx, item_count) in tree.get_nodes().iter().enumerate() {
-                    if !item_count.get_alive() {
-                        continue;
-                    }
-                    let nid: NodeId = NodeId::new(idx as u32, item_count.get_generation());
-                    let lay: LayoutStyle = item_count.style_ref().get_layout();
-                    let paint: PaintStyle = item_count.style_ref().get_paint();
-                    if !found_top
-                        && lay.get_z_index() == Z_INDEX_CHROME
-                        && tree.child_count(nid) == 2
-                    {
-                        found_top = true;
-                        top_disp = lay.get_display();
-                        top_pe = paint.get_pointer_events();
-                    }
-                    if lay.get_z_index() == Z_INDEX_CHROME && lay.get_position() == Position::Fixed
-                    {
-                        bot_disp = lay.get_display();
-                        bot_pe = paint.get_pointer_events();
-                    }
-                    if matches!(item_count.get_kind(), NodeKind::ScrollView)
-                        && lay.get_z_index() != Z_INDEX_CHROME
-                        && tree.is_node_visible(nid)
-                    {
-                        let mut has_scroll_ancestor: bool = false;
-                        let mut cur: Option<NodeId> = item_count.parent_id();
-                        while let Some(pid) = cur {
-                            if let Some(pnode) = tree.get_node(pid) {
-                                if matches!(pnode.get_kind(), NodeKind::ScrollView) {
-                                    has_scroll_ancestor = true;
-                                    break;
-                                }
-                                cur = pnode.parent_id();
-                            } else {
-                                break;
-                            }
-                        }
-                        if !has_scroll_ancestor {
-                            let height_val: f32 =
-                                item_count.get_layout_box().get_bounds().get_height();
-                            if height_val > outlet_h {
-                                outlet_h = height_val;
-                            }
-                        }
-                    }
-                }
-                (top_disp, top_pe, bot_disp, bot_pe, outlet_h)
-            },
-            (
-                Display::None,
-                PointerEvents::None,
-                Display::None,
-                PointerEvents::None,
-                0.0,
-            ),
-        )
-    }
+
     let (td0, tp0, bd0, bp0, h0): (Display, PointerEvents, Display, PointerEvents, f32) =
         inspect_shell_autohide_state(&app);
     assert_eq!(td0, Display::Flex);
@@ -3018,7 +3244,12 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
             wid,
             Point::new(0.0, (overview_table_fs.get_y() - 280.0).max(0.0)),
         ));
-        let _: FrameStats = app.step_frame().unwrap();
+        for _ in 0..36 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            if !app.has_active_animations() && !app.has_dirty_scene() {
+                break;
+            }
+        }
     }
     let fs_pt_visible: Point = app.get_scene().with_read(
         |tree: &SceneTree| {
@@ -4886,6 +5117,118 @@ fn all_showcase_routes_have_zero_canvas_graphic_over_text_overlaps_across_viewpo
         "Showcase canvas/blur audit failures:\n{}",
         violations.join("\n")
     );
+}
+
+fn showcase_top_chrome_visible(app_ref: &App) -> bool {
+    app_ref.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .enumerate()
+                .any(|(idx, node): (usize, &SceneNode)| {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    let lay: LayoutStyle = node.style_ref().get_layout();
+                    let paint: PaintStyle = node.style_ref().get_paint();
+                    node.get_alive()
+                        && lay.get_z_index() == Z_INDEX_CHROME
+                        && lay.get_display() == Display::Flex
+                        && paint.get_pointer_events() == PointerEvents::Auto
+                        && paint.get_opacity() > 0.5
+                        && tree.is_node_visible(nid)
+                        && tree.node_screen_bounds(nid).is_some_and(|bounds: Rect| {
+                            bounds.get_y() <= 1.0
+                                && bounds.get_height() >= 40.0
+                                && bounds.get_height() <= 120.0
+                        })
+                })
+        },
+        false,
+    )
+}
+
+#[test]
+fn showcase_wide_native_mobile_and_web_chrome_auto_hide_contract() {
+    let wide_cases: [(PlatformKind, bool); 7] = [
+        (PlatformKind::Ios, true),
+        (PlatformKind::IpadOs, true),
+        (PlatformKind::Android, true),
+        (PlatformKind::MacOs, true),
+        (PlatformKind::Web, true),
+        (PlatformKind::MiniApp, true),
+        (PlatformKind::Headless, true),
+    ];
+    for (platform, expected_visible) in wide_cases {
+        reset_reactive_runtime();
+        set_reduced_motion(true);
+        let (mut app, state): (App, ShowcaseState) =
+            create_showcase_app_for_platform_with_viewport(
+                platform,
+                RenderMode::Software,
+                1280,
+                800,
+                1.0,
+                SafeAreaInsets::default(),
+            )
+            .unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            showcase_top_chrome_visible(&app),
+            expected_visible,
+            "{platform:?} initial wide chrome"
+        );
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(195.0, 420.0),
+        ));
+        app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
+        let _: FrameStats = app.step_frame().unwrap();
+        let narrow_visible: bool = showcase_top_chrome_visible(&app);
+        assert!(
+            narrow_visible,
+            "{platform:?} resize must reveal narrow chrome"
+        );
+        for _ in 0..5_usize {
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+            let _: FrameStats = app.step_frame().unwrap();
+        }
+        assert_eq!(
+            showcase_top_chrome_visible(&app),
+            narrow_visible
+                && !matches!(
+                    platform,
+                    PlatformKind::Ios
+                        | PlatformKind::IpadOs
+                        | PlatformKind::Android
+                        | PlatformKind::Web
+                        | PlatformKind::MiniApp
+                ),
+            "{platform:?} narrow chrome auto-hide"
+        );
+        app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+        let _: FrameStats = app.step_frame().unwrap();
+        for _ in 0..5_usize {
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+            let _: FrameStats = app.step_frame().unwrap();
+        }
+        assert_eq!(
+            showcase_top_chrome_visible(&app),
+            expected_visible,
+            "{platform:?} reactive wide chrome must remain visible"
+        );
+        let _: bool = state.get_auto_hide_chrome().set(false);
+        let _: FrameStats = app.step_frame().unwrap();
+        app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
+        let _: FrameStats = app.step_frame().unwrap();
+        for _ in 0..5_usize {
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+            let _: FrameStats = app.step_frame().unwrap();
+        }
+        assert!(
+            showcase_top_chrome_visible(&app),
+            "{platform:?} disabled preference must keep narrow chrome visible"
+        );
+    }
 }
 
 #[test]

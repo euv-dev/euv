@@ -1,6 +1,15 @@
 use super::*;
 
 /// Resolves the Java source package directory under `build_dir/java` for `package_id`.
+///
+/// # Arguments
+///
+/// - `&Path` - Host staging directory.
+/// - `&str` - Android package identifier.
+///
+/// # Returns
+///
+/// - `PathBuf` - Directory for generated Java sources.
 #[must_use]
 fn resolve_android_java_pkg_dir(build_dir: &Path, package_id: &str) -> PathBuf {
     let mut pkg_dir: PathBuf = build_dir.join("java");
@@ -63,53 +72,9 @@ pub fn parse_android_abi(raw: &str) -> io::Result<AndroidAbi> {
 /// - `String` - Parsed semantic version string, falling back to `0.1.0` when unavailable.
 #[must_use]
 pub fn resolve_workspace_semver(workspace_root: &Path) -> String {
-    let manifest_path: PathBuf = workspace_root.join(MOBILE_FILE_CARGO_TOML);
-    let Ok(manifest_text) = fs::read_to_string(&manifest_path) else {
-        return MOBILE_FALLBACK_VERSION.to_string();
-    };
-    if let Some(found) = extract_toml_section_version(&manifest_text, TOML_SECTION_WORKSPACE_PKG) {
-        return found;
-    }
-    if let Some(found) = extract_toml_section_version(&manifest_text, TOML_SECTION_PKG) {
-        return found;
-    }
-    MOBILE_FALLBACK_VERSION.to_string()
-}
-
-/// Extracts `version = "..."` from a named TOML table section.
-///
-/// # Arguments
-///
-/// - `&str` - Full TOML manifest contents.
-/// - `&str` - Exact table header such as `[workspace.package]`.
-///
-/// # Returns
-///
-/// - `Option<String>` - Trimmed version string when found inside the target section.
-fn extract_toml_section_version(manifest_text: &str, section_header: &str) -> Option<String> {
-    let mut in_section: bool = false;
-    for raw_line in manifest_text.lines() {
-        let trimmed: &str = raw_line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            in_section = trimmed == section_header;
-            continue;
-        }
-        if !in_section {
-            continue;
-        }
-        if let Some((key_raw, val_raw)) = trimmed.split_once('=')
-            && key_raw.trim() == TOML_VERSION_KEY
-        {
-            let cleaned: &str = val_raw.trim().trim_matches('"');
-            if !cleaned.is_empty() {
-                return Some(cleaned.to_string());
-            }
-        }
-    }
-    None
+    resolve_workspace_metadata(workspace_root)
+        .map(|metadata: WorkspaceMetadata| metadata.get_version().clone())
+        .unwrap_or_else(|_| MOBILE_FALLBACK_VERSION.to_string())
 }
 
 /// Computes a deterministic monotonic numeric version code (`major * 10000 + minor * 100 + patch`).
@@ -578,9 +543,9 @@ pub fn generate_android_host_project(
     );
     let java_pkg_decl: String = format!("package {package_id};");
     let bridge_java_src: String =
-        ANDROID_JAVA_BRIDGE_TEMPLATE.replace("package dev.euv.showcase;", &java_pkg_decl);
+        ANDROID_JAVA_BRIDGE_TEMPLATE.replace(ANDROID_TEMPLATE_PACKAGE_DECL, &java_pkg_decl);
     let activity_java_src: String =
-        ANDROID_JAVA_ACTIVITY_TEMPLATE.replace("package dev.euv.showcase;", &java_pkg_decl);
+        ANDROID_JAVA_ACTIVITY_TEMPLATE.replace(ANDROID_TEMPLATE_PACKAGE_DECL, &java_pkg_decl);
     fs::write(
         rust_src_dir.join(MOBILE_FILE_HOST_CONFIG_RS),
         host_config_src,
@@ -590,10 +555,7 @@ pub fn generate_android_host_project(
         cargo_toml_src,
     )?;
     fs::write(rust_src_dir.join(MOBILE_FILE_LIB_RS), lib_rs_src)?;
-    fs::write(
-        java_pkg_dir.join(ANDROID_JAVA_BRIDGE_FILE),
-        bridge_java_src,
-    )?;
+    fs::write(java_pkg_dir.join(ANDROID_JAVA_BRIDGE_FILE), bridge_java_src)?;
     fs::write(
         java_pkg_dir.join(ANDROID_JAVA_ACTIVITY_FILE),
         activity_java_src,
@@ -1143,6 +1105,7 @@ fn compile_android_rust_abi(
 /// # Arguments
 ///
 /// - `&Path` - Android host build staging directory.
+/// - `&str` - Application package identifier.
 /// - `&AndroidToolchain` - Resolved Android SDK toolchain paths.
 ///
 /// # Returns

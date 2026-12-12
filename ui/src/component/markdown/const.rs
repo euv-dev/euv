@@ -366,9 +366,7 @@ pub(crate) const MD_TABLE_HEADER_FONT_SIZE: f32 = 12.5;
 pub(crate) const MD_TABLE_BODY_FONT_SIZE: f32 = 13.0;
 pub(crate) const MD_TABLE_HEADER_TITLE: &str = "Table";
 pub(crate) const MD_TABLE_FULLSCREEN_OVERLAY_NAME: &str = "EuvMarkdownTableFullscreen";
-
 pub(crate) const MD_EMOJI_MAX_LEN: usize = 18;
-
 pub(crate) const MD_EMOJI_TABLE: &[(&str, &str)] = &[
     ("+1", "👍"),
     ("100", "💯"),
@@ -401,7 +399,6 @@ pub(crate) const MD_EMOJI_TABLE: &[(&str, &str)] = &[
     ("x", "❌"),
     ("zap", "⚡"),
 ];
-
 pub(crate) const MD_LATEX_SYMBOLS: &[(&str, &str)] = &[
     ("Delta", "Δ"),
     ("Gamma", "Γ"),
@@ -499,7 +496,6 @@ pub(crate) const MD_LATEX_SYMBOLS: &[(&str, &str)] = &[
     ("xi", "ξ"),
     ("zeta", "ζ"),
 ];
-
 pub(crate) const KW_FN: &str = "fn";
 pub(crate) const KW_LET: &str = "let";
 pub(crate) const KW_MUT: &str = "mut";
@@ -883,7 +879,6 @@ pub(crate) const MD_HTML_ENTITY_HELLIP: &str = "hellip";
 pub(crate) const MD_LINK_HOVER_ALPHA: u8 = 28;
 /// Maximum character count for rendering an inline highlight as a single cohesive pill before word-splitting across lines.
 pub(crate) const MD_HIGHLIGHT_SINGLE_SPAN_MAX_CHARS: usize = 24;
-
 pub(crate) const MD_INLINE_TRIGGER_LUT: [bool; 256] = {
     let mut lut: [bool; 256] = [false; 256];
     lut[CODE_BYTE_BACKSLASH as usize] = true;
@@ -902,7 +897,6 @@ pub(crate) const MD_INLINE_TRIGGER_LUT: [bool; 256] = {
     lut[MD_BYTE_AMP as usize] = true;
     lut
 };
-
 pub(crate) const MD_ESCAPABLE_BYTE_LUT: [bool; 256] = {
     let mut lut: [bool; 256] = [false; 256];
     lut[b'\\' as usize] = true;

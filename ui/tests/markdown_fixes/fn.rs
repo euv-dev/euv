@@ -4484,3 +4484,252 @@ fn code_block_preview_toggle_supports_markdown_html_recursion_guard_and_hides_fo
     assert_eq!(count_a11y_buttons(&app_disabled, "Code"), 0);
     reset_reactive_runtime();
 }
+
+#[test]
+fn markdown_hyperlink_click_dispatches_url_and_code_selection_can_be_disabled_independently() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let clicked: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let clicked_mount: Rc<RefCell<Vec<String>>> = Rc::clone(&clicked);
+    let doc: String = concat!(
+        "# Runtime heading[^1]\n\n",
+        "Read [Runtime docs](https://euv.dev/runtime) before `inline_code()`.\n\n",
+        "```rust\n",
+        "let code_value = 1;\n",
+        "```\n\n",
+        "[^1]: Runtime footnote.\n"
+    )
+    .to_string();
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(960, 720).clone());
+    let mut app: App = App::headless(cfg).expect("markdown runtime app");
+    let _: NodeId = app.mount(move || {
+        EuvMarkdown::new(doc, tokens)
+            .selectable(true)
+            .code_selectable(false)
+            .on_link(move |url: &str| {
+                clicked_mount.borrow_mut().push(url.to_string());
+            })
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("markdown runtime frame");
+    let link_point: Point =
+        find_a11y_center_in_app(&app, A11yRole::Link, "Runtime docs").expect("runtime hyperlink");
+    click_in_app(&mut app, link_point);
+    assert_eq!(
+        clicked.borrow().as_slice(),
+        &["https://euv.dev/runtime".to_string()]
+    );
+    let (footnote_heading_style, code_modes, prose_mode): (
+        Option<(Color, f32)>,
+        Vec<TextSelectMode>,
+        TextSelectMode,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut footnote_style: Option<(Color, f32)> = None;
+            let mut modes: Vec<TextSelectMode> = Vec::new();
+            let mut prose: TextSelectMode = TextSelectMode::None;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let NodeKind::Text(text) = node.get_kind() {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if text == "[1]" && footnote_style.is_none() {
+                        footnote_style = Some((
+                            node.style_ref().get_text().get_color(),
+                            node.style_ref().get_text().get_font_size(),
+                        ));
+                    } else if text.contains("code_value") || text == "let" {
+                        modes.push(tree.effective_text_select_mode(nid));
+                    } else if text.contains("Read") {
+                        prose = tree.effective_text_select_mode(nid);
+                    }
+                }
+            }
+            (footnote_style, modes, prose)
+        },
+        (None, Vec::new(), TextSelectMode::None),
+    );
+    let expected_footnote: Color = tokens.get_palette().readable_foreground_with(
+        tokens.get_palette().get_primary(),
+        tokens.get_palette().get_background(),
+    );
+    assert!(
+        footnote_heading_style.is_some_and(|(color, size): (Color, f32)| {
+            color == expected_footnote && (size - 15.6).abs() < 0.001
+        })
+    );
+    assert!(!code_modes.is_empty());
+    assert!(
+        code_modes
+            .iter()
+            .all(|mode: &TextSelectMode| *mode == TextSelectMode::None)
+    );
+    assert_eq!(prose_mode, TextSelectMode::SelectAndCopy);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn markdown_code_block_live_theme_switch_updates_inline_preview_and_fullscreen_chrome() {
+    reset_reactive_runtime();
+    reset_fullscreen_state();
+    EuvOverlayStack::dismiss_all();
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let tokens: ThemeTokens = theme_state.current_tokens();
+    let theme_mount: UiThemeState = theme_state.clone();
+    let code: String = "# Runtime preview\n\nLive **Markdown** preview body.".to_string();
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(960, 720).clone());
+    let mut app: App = App::headless(cfg).expect("themed markdown code app");
+    let root_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let root_mount: Rc<Cell<NodeId>> = Rc::clone(&root_slot);
+    let _: NodeId = app.mount(move || {
+        provide_theme(theme_mount);
+        let root: NodeId = EuvCodeBlock::new(code, tokens)
+            .language(EuvCodeLanguage::Markdown)
+            .default_preview(true)
+            .mount();
+        root_mount.set(root);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("light markdown code frame");
+    let root: NodeId = root_slot.get();
+    let fullscreen_point: Point =
+        find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_FULLSCREEN)
+            .expect("fullscreen button");
+    click_in_app(&mut app, fullscreen_point);
+    for _ in 0..8 {
+        let _: FrameStats = app
+            .step_game_frame(1.0 / 60.0)
+            .expect("fullscreen enter frame");
+    }
+    assert!(is_fullscreen_active());
+    let _: bool = theme_state.get_mode().set_if_changed(ThemeMode::Dark);
+    let _: FrameStats = app.step_frame().expect("dark markdown code frame");
+    let dark: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let dark_header: SurfaceColors = resolve_toolbar_header_surface(dark.get_palette());
+    let dark_action: SurfaceColors =
+        resolve_toolbar_action_surface(dark.get_palette(), false, false);
+    let dark_eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Dark);
+    let checks: (bool, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let root_children: Vec<NodeId> = tree.children_vec(root);
+            let header: NodeId = root_children[0];
+            let divider: NodeId = root_children[1];
+            let preview_host: NodeId = root_children[3];
+            let header_children: Vec<NodeId> = tree.children_vec(header);
+            let dots: Vec<NodeId> = tree.children_vec(header_children[0]);
+            let actions: Vec<NodeId> = tree.children_vec(header_children[1]);
+            let preview_button: NodeId = actions[0];
+            let toggle_button: NodeId = actions[1];
+            let preview_label: NodeId = tree.first_child(preview_button).unwrap_or_default();
+            let toggle_label: NodeId = tree.first_child(toggle_button).unwrap_or_default();
+            let inline_ok: bool = tree.get_node(header).is_some_and(|node: &SceneNode| {
+                node.style_ref().get_paint().background_color() == Some(dark_header.get_bg())
+            }) && tree.get_node(divider).is_some_and(|node: &SceneNode| {
+                node.style_ref().get_paint().background_color()
+                    == Some(dark.get_palette().get_border())
+            }) && dots.len() == 3
+                && tree.get_node(dots[0]).is_some_and(|node: &SceneNode| {
+                    node.style_ref().get_paint().background_color()
+                        == Some(dark.get_palette().get_destructive())
+                })
+                && tree.get_node(dots[1]).is_some_and(|node: &SceneNode| {
+                    node.style_ref().get_paint().background_color()
+                        == Some(dark.get_palette().get_warning())
+                })
+                && tree.get_node(dots[2]).is_some_and(|node: &SceneNode| {
+                    node.style_ref().get_paint().background_color()
+                        == Some(dark.get_palette().get_success())
+                })
+                && tree
+                    .get_node(preview_button)
+                    .is_some_and(|node: &SceneNode| {
+                        let paint: PaintStyle = node.style_ref().get_paint();
+                        paint.background_color() == Some(dark_action.get_bg())
+                            && paint.get_border().get_color() == dark_action.get_border()
+                            && node.hover_paint().is_some()
+                    })
+                && tree
+                    .get_node(toggle_button)
+                    .is_some_and(|node: &SceneNode| {
+                        node.style_ref().get_paint().background_color()
+                            == Some(dark_action.get_bg())
+                    })
+                && tree
+                    .get_node(preview_label)
+                    .is_some_and(|node: &SceneNode| {
+                        node.style_ref().get_text().get_color() == dark_action.get_fg()
+                    })
+                && tree.get_node(toggle_label).is_some_and(|node: &SceneNode| {
+                    node.style_ref().get_text().get_color() == dark_action.get_fg()
+                })
+                && tree.get_node(preview_host).is_some_and(|node: &SceneNode| {
+                    node.style_ref().get_paint().background_color()
+                        == Some(dark.get_palette().get_card())
+                });
+            let portal: NodeId = root_children[4];
+            let modal: NodeId = tree.first_child(portal).unwrap_or_default();
+            let modal_children: Vec<NodeId> = tree.children_vec(modal);
+            let modal_header: NodeId = modal_children[0];
+            let modal_divider: NodeId = modal_children[1];
+            let modal_header_children: Vec<NodeId> = tree.children_vec(modal_header);
+            let modal_dots: Vec<NodeId> = tree.children_vec(modal_header_children[0]);
+            let modal_ok: bool = tree.get_node(modal).is_some_and(|node: &SceneNode| {
+                node.style_ref().get_paint().background_color() == Some(dark_eva.get_background())
+            }) && tree.get_node(modal_header).is_some_and(
+                |node: &SceneNode| {
+                    node.style_ref().get_paint().background_color() == Some(dark_header.get_bg())
+                },
+            ) && tree.get_node(modal_divider).is_some_and(
+                |node: &SceneNode| {
+                    node.style_ref().get_paint().background_color()
+                        == Some(dark.get_palette().get_border())
+                },
+            ) && modal_dots.len() == 3
+                && tree
+                    .get_node(modal_dots[0])
+                    .is_some_and(|node: &SceneNode| {
+                        node.style_ref().get_paint().background_color()
+                            == Some(dark.get_palette().get_destructive())
+                    })
+                && tree
+                    .get_node(modal_dots[1])
+                    .is_some_and(|node: &SceneNode| {
+                        node.style_ref().get_paint().background_color()
+                            == Some(dark.get_palette().get_warning())
+                    })
+                && tree
+                    .get_node(modal_dots[2])
+                    .is_some_and(|node: &SceneNode| {
+                        node.style_ref().get_paint().background_color()
+                            == Some(dark.get_palette().get_success())
+                    });
+            (inline_ok, modal_ok)
+        },
+        (false, false),
+    );
+    assert!(
+        checks.0,
+        "inline preview header and actions must adopt dark theme tokens"
+    );
+    assert!(
+        checks.1,
+        "fullscreen modal chrome must adopt dark theme tokens"
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    for _ in 0..24 {
+        let _: FrameStats = app
+            .step_game_frame(1.0 / 60.0)
+            .expect("fullscreen exit frame");
+    }
+    assert!(!is_fullscreen_active());
+    clear_provided_theme();
+    reset_fullscreen_state();
+    reset_reactive_runtime();
+}

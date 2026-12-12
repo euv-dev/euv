@@ -735,6 +735,85 @@ fn trigger_key_on(app: &App, node_id: NodeId, code: KeyCode) {
     callback.borrow_mut()(&ev);
 }
 
+fn dispatch_keyboard_event(app: &mut App, code: KeyCode) {
+    let window_id: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        window_id,
+        KeyEvent::new(code, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+}
+
+fn point_at_node_center(app: &App, node_id: NodeId) -> Point {
+    let bounds: Rect = node_screen_bounds(app, node_id);
+    Point::new(
+        bounds.get_x() + bounds.get_width() * 0.5,
+        bounds.get_y() + bounds.get_height() * 0.5,
+    )
+}
+
+fn move_pointer_to_node(app: &mut App, node_id: NodeId) {
+    let window_id: WindowId = app.get_window_state().get_id();
+    let point: Point = point_at_node_center(app, node_id);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        window_id,
+        PointerEvent::mouse(point.get_x(), point.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+}
+
+fn click_node_with_pointer(app: &mut App, node_id: NodeId) {
+    let window_id: WindowId = app.get_window_state().get_id();
+    let point: Point = point_at_node_center(app, node_id);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        window_id,
+        PointerEvent::mouse(point.get_x(), point.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        window_id,
+        PointerEvent::mouse(point.get_x(), point.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        window_id,
+        PointerEvent::mouse(point.get_x(), point.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+}
+
+fn focused_node(app: &App) -> Option<NodeId> {
+    app.get_scene()
+        .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None)
+}
+
+fn node_screen_bounds(app: &App, node_id: NodeId) -> Rect {
+    app.get_scene().with_read(
+        |tree: &SceneTree| tree.node_screen_bounds(node_id).unwrap_or_default(),
+        Rect::default(),
+    )
+}
+
+fn scroll_offset_y(app: &App, node_id: NodeId) -> f32 {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(node_id)
+                .map(|node: &SceneNode| node.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or_default()
+        },
+        0.0,
+    )
+}
+
+fn scroll_content_height(app: &App, node_id: NodeId) -> f32 {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(node_id)
+                .map(|node: &SceneNode| node.get_layout_box().get_content_size().get_height())
+                .unwrap_or_default()
+        },
+        0.0,
+    )
+}
+
 #[test]
 fn rich_select_cascader_and_date_range_picker_interactive_handlers_work() {
     reset_reactive_runtime();
@@ -923,6 +1002,219 @@ fn search_bar_autocomplete_and_mention_input_interactive_handlers_work() {
     trigger_key_on(&app, mention_input, KeyCode::Enter);
     assert_eq!(mention_sig.get_untracked(), "Assign @bob ");
     assert_eq!(mentioned_handle.borrow().as_str(), "bob");
+}
+
+#[test]
+fn select_and_dropdown_arrow_navigation_keeps_scrollable_parent_stationary() {
+    reset_reactive_runtime();
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let select_selected: Signal<usize> = Signal::new(0);
+    let select_open: Signal<bool> = Signal::new(false);
+    let dropdown_selected: Signal<Option<usize>> = Signal::new(None);
+    let dropdown_open: Signal<bool> = Signal::new(false);
+    let scroll_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let mut scroll_capture: Rc<Cell<NodeId>> = Rc::clone(&scroll_ref);
+    let mut app: App = headless_test_app();
+    let _: NodeId = app.mount(move || {
+        let select: NodeId = EuvSelect::new(
+            vec!["Alpha".to_string(), "Beta".to_string(), "Gamma".to_string()],
+            select_selected,
+            select_open,
+            tokens,
+        )
+        .mount();
+        let dropdown: NodeId = EuvDropdown::new(
+            "Actions".to_string(),
+            vec![
+                "Edit".to_string(),
+                "Duplicate".to_string(),
+                "Archive".to_string(),
+            ],
+            tokens,
+        )
+        .open(dropdown_open)
+        .selected(dropdown_selected)
+        .mount();
+        let outside: NodeId = EuvButton::new("Outside".to_string(), tokens).mount();
+        let scroll_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(180.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        let filler_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(420.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let scroll: NodeId = view! {
+            scroll {
+                node_ref: scroll_capture
+                style: scroll_style
+                { select }
+                { dropdown }
+                { outside }
+                row {
+                    style: filler_style
+                    text { "Filler" }
+                }
+            }
+        };
+        scroll
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let scroll: NodeId = scroll_ref.get();
+    let select_trigger: NodeId = find_node_by_a11y_label(&app, "Select");
+    let dropdown_trigger: NodeId = find_node_by_a11y_label(&app, "Actions");
+    let outside: NodeId = find_node_by_a11y_label(&app, "Outside");
+    let select_bounds: Rect = node_screen_bounds(&app, select_trigger);
+    let dropdown_bounds: Rect = node_screen_bounds(&app, dropdown_trigger);
+    assert!(
+        scroll_content_height(&app, scroll) > 180.0,
+        "scroll {scroll:?} content height {}",
+        scroll_content_height(&app, scroll)
+    );
+    assert_eq!(scroll_offset_y(&app, scroll), 0.0);
+
+    move_pointer_to_node(&mut app, select_trigger);
+    dispatch_keyboard_event(&mut app, KeyCode::Tab);
+    assert_eq!(focused_node(&app), Some(select_trigger));
+    dispatch_keyboard_event(&mut app, KeyCode::ArrowDown);
+    assert!(select_open.get_untracked());
+    assert_eq!(select_selected.get_untracked(), 0);
+    assert_eq!(scroll_offset_y(&app, scroll), 0.0);
+    assert_eq!(node_screen_bounds(&app, select_trigger), select_bounds);
+    dispatch_keyboard_event(&mut app, KeyCode::Enter);
+    assert_eq!(select_selected.get_untracked(), 1);
+    assert!(!select_open.get_untracked());
+    assert_eq!(scroll_offset_y(&app, scroll), 0.0);
+    assert_eq!(node_screen_bounds(&app, select_trigger), select_bounds);
+
+    click_node_with_pointer(&mut app, dropdown_trigger);
+    assert_eq!(focused_node(&app), Some(dropdown_trigger));
+    assert!(dropdown_open.get_untracked());
+    dispatch_keyboard_event(&mut app, KeyCode::ArrowUp);
+    assert!(dropdown_open.get_untracked());
+    assert_eq!(dropdown_selected.get_untracked(), None);
+    assert_eq!(scroll_offset_y(&app, scroll), 0.0);
+    assert_eq!(node_screen_bounds(&app, dropdown_trigger), dropdown_bounds);
+    dispatch_keyboard_event(&mut app, KeyCode::Enter);
+    assert_eq!(dropdown_selected.get_untracked(), Some(2));
+    assert!(!dropdown_open.get_untracked());
+    assert_eq!(scroll_offset_y(&app, scroll), 0.0);
+    assert_eq!(node_screen_bounds(&app, dropdown_trigger), dropdown_bounds);
+
+    click_node_with_pointer(&mut app, outside);
+    assert_eq!(focused_node(&app), Some(outside));
+    dispatch_keyboard_event(&mut app, KeyCode::ArrowDown);
+    assert!((scroll_offset_y(&app, scroll) - 48.0).abs() < 0.01);
+}
+
+#[test]
+fn disabled_autocomplete_and_mention_are_skipped_by_tab_focus() {
+    reset_reactive_runtime();
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let autocomplete_value: Signal<String> = Signal::new("auto".to_string());
+    let mention_value: Signal<String> = Signal::new("mention".to_string());
+    let mut app: App = headless_test_app();
+    let _: NodeId = app.mount(move || {
+        let autocomplete: NodeId = EuvAutocomplete::new(
+            autocomplete_value,
+            vec!["Alpha".to_string(), "Beta".to_string()],
+            tokens,
+        )
+        .placeholder("Disabled autocomplete".to_string())
+        .disabled(true)
+        .mount();
+        let mention: NodeId = EuvMentionInput::new(
+            mention_value,
+            vec![EuvMentionCandidate::new(
+                "alice".to_string(),
+                "Alice".to_string(),
+            )],
+            tokens,
+        )
+        .placeholder("Disabled mention".to_string())
+        .disabled(true)
+        .mount();
+        let button: NodeId = EuvButton::new("Enabled".to_string(), tokens).mount();
+        let column_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        view! {
+            column {
+                style: column_style
+                { autocomplete }
+                { mention }
+                { button }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let autocomplete: NodeId = find_node_by_a11y_label(&app, "Disabled autocomplete");
+    let mention: NodeId = find_node_by_a11y_label(&app, "Disabled mention");
+    let button: NodeId = find_node_by_a11y_label(&app, "Enabled");
+    click_node_with_pointer(&mut app, autocomplete);
+    assert_ne!(focused_node(&app), Some(autocomplete));
+    click_node_with_pointer(&mut app, mention);
+    assert_ne!(focused_node(&app), Some(mention));
+    dispatch_keyboard_event(&mut app, KeyCode::Tab);
+    assert_eq!(focused_node(&app), Some(button));
+    assert_eq!(autocomplete_value.get_untracked(), "auto");
+    assert_eq!(mention_value.get_untracked(), "mention");
+}
+
+#[test]
+fn disabled_suggestion_panels_are_hidden_and_not_focusable_with_initial_matches() {
+    reset_reactive_runtime();
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut app: App = headless_test_app();
+    let _: NodeId = app.mount(move || {
+        let autocomplete: NodeId = EuvAutocomplete::new(
+            Signal::new("Al".to_string()),
+            vec!["Alpha".to_string()],
+            tokens,
+        )
+        .disabled(true)
+        .mount();
+        let mention: NodeId = EuvMentionInput::new(
+            Signal::new("Assign @al".to_string()),
+            vec![EuvMentionCandidate::new(
+                "alice".to_string(),
+                "Alice".to_string(),
+            )],
+            tokens,
+        )
+        .disabled(true)
+        .mount();
+        view! {
+            column {
+                { autocomplete }
+                { mention }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    for label in ["MentionInput", "Autocomplete"] {
+        let panel: NodeId = find_node_by_a11y_label(&app, label);
+        let info: Option<(Display, bool)> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(panel).map(|node: &SceneNode| {
+                    (
+                        node.style_ref().get_layout().get_display(),
+                        node.get_interaction().get_focusable(),
+                    )
+                })
+            },
+            None,
+        );
+        assert_eq!(info, Some((Display::None, false)), "{label}");
+    }
+    assert_eq!(EuvOverlayStack::dismiss_all(), 0);
 }
 
 #[test]

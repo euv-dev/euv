@@ -1,5 +1,69 @@
 use super::*;
 
+/// Applies the responsive grid policy to a wrapped action row without allocating row vectors.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Retained tree containing the controls.
+/// - `&[NodeId]` - Ordered child handles.
+/// - `u16` - Maximum columns at this breakpoint.
+///
+/// # Returns
+///
+/// - `bool` - Whether any flex sizing changed.
+pub(crate) fn apply_balanced_row_basis(
+    tree: &mut SceneTree,
+    children: &[NodeId],
+    max_per_row: u16,
+) -> bool {
+    let cols: usize = usize::from(EuvResponsiveGrid::resolve_balanced_columns(
+        children.len(),
+        max_per_row,
+    ));
+    let mut remaining: &[NodeId] = children;
+    let mut changed: bool = false;
+    while !remaining.is_empty() {
+        let count: usize = EuvResponsiveGrid::balanced_row_len(remaining.len(), cols);
+        let (row, rest): (&[NodeId], &[NodeId]) = remaining.split_at(count);
+        remaining = rest;
+        let basis: Length = Length::Percent(if count == 1 {
+            100.0
+        } else {
+            (100.0 / ((count + 1) as f32) + 2.0).min(48.0)
+        });
+        for &child_id in row {
+            let Some(node) = tree.get_node_mut(child_id) else {
+                continue;
+            };
+            let layout: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+            if !matches!(layout.get_width(), Length::Auto) {
+                continue;
+            }
+            let min_width: Length = layout.get_min_width();
+            let constrained: bool = matches!(min_width, Length::Number(px) if px > 0.0);
+            let target_basis: Length = if constrained { min_width } else { basis };
+            let target_min: Length = if constrained {
+                min_width
+            } else {
+                Length::Number(0.0)
+            };
+            if layout.get_flex_grow() != 1.0
+                || layout.get_flex_shrink() != 1.0
+                || layout.get_flex_basis() != target_basis
+                || min_width != target_min
+            {
+                let _: &mut LayoutStyle = layout
+                    .set_flex_grow(1.0)
+                    .set_flex_shrink(1.0)
+                    .set_flex_basis(target_basis)
+                    .set_min_width(target_min);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 /// Computes the next quantized integer FPS HUD bucket, suppressing sub-1 FPS jitter and idle updates.
 ///
 /// # Arguments

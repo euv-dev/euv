@@ -41,6 +41,10 @@ impl EuvDiffViewer {
     }
 
     /// Sets the interactive text selection mode for diff code lines (`TextSelectMode::None` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `TextSelectMode` - Interaction policy for code text.
     #[must_use]
     pub fn text_select(mut self, mode: TextSelectMode) -> Self {
         let _: &mut Self = self.set_text_select(Some(mode));
@@ -48,6 +52,10 @@ impl EuvDiffViewer {
     }
 
     /// Controls whether diff code lines are selectable (header and line-number gutters remain non-selectable).
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether code text supports selection and copying.
     #[must_use]
     pub fn selectable(self, enabled: bool) -> Self {
         let mode: TextSelectMode = if enabled {
@@ -727,6 +735,7 @@ impl EuvDiffViewer {
     /// - `CodeThemePalette` - Resolved Eva palette.
     /// - `f32` - Exact fixed pinned gutter width in logical pixels.
     /// - `bool` - `true` when mounted as a 50% flex half-pane inside Side-by-Side mode; `false` for full-width Unified mode.
+    /// - `TextSelectMode` - Selection behavior for code rows.
     ///
     /// # Returns
     ///
@@ -834,6 +843,7 @@ impl EuvDiffViewer {
     /// - `Signal<Vec<usize>>` - Expanded hunk index list signal.
     /// - `CodeLang` - Resolved syntax highlighting language.
     /// - `ThemeTokens` - Active theme tokens.
+    /// - `TextSelectMode` - Selection behavior for code rows.
     ///
     /// # Returns
     ///
@@ -908,6 +918,7 @@ impl EuvDiffViewer {
     /// - `Signal<Vec<usize>>` - Expanded hunk index list signal.
     /// - `CodeLang` - Resolved syntax highlighting language.
     /// - `ThemeTokens` - Active theme tokens.
+    /// - `TextSelectMode` - Selection behavior for code rows.
     ///
     /// # Returns
     ///

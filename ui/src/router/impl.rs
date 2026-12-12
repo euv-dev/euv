@@ -816,31 +816,25 @@ impl EuvRouterOutlet {
 
     /// Returns `true` when the active runtime uses the mobile coupled horizontal route slide transition.
     ///
-    /// Native mobile (`ios` / `android`) and narrow web viewports use the coupled horizontal slide;
-    /// non-mobile desktop targets and wide web viewports align to `euv-agent`'s upward fade-glide transition.
+    /// Desktop hosts retain the vertical fade even in narrow windows. Touch hosts
+    /// slide; Web and platform-neutral headless hosts adapt to viewport width.
     ///
     /// # Arguments
     ///
+    /// - `PlatformKind` - Runtime host, including an explicitly emulated platform.
     /// - `f32` - Current viewport width in logical pixels.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` for mobile horizontal slide transitions, `false` for non-mobile upward fade-glide.
+    /// - `bool` - Whether to animate both pages edge to edge.
     #[must_use]
-    fn is_mobile_transition_mode(viewport_width: f32) -> bool {
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        {
-            let _: f32 = viewport_width;
-            true
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            viewport_width < DESKTOP_LAYOUT_BREAKPOINT
-        }
-        #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
-        {
-            let _: f32 = viewport_width;
-            false
+    fn is_mobile_transition_mode(platform: PlatformKind, viewport_width: f32) -> bool {
+        match platform {
+            PlatformKind::Web | PlatformKind::Headless => {
+                viewport_width < DESKTOP_LAYOUT_BREAKPOINT
+            }
+            PlatformKind::MiniApp | PlatformKind::QuickApp | PlatformKind::Wearable => true,
+            _ => platform.is_mobile_or_tablet(),
         }
     }
 
@@ -1226,6 +1220,7 @@ impl EuvRouterOutlet {
         let host: NodeId = ctx.view(host_style);
         let router: EuvRouter = self.get_router().clone();
         let route_order: Vec<String> = self.get_route_order().clone();
+        let host_platform: PlatformKind = ctx.get_platform();
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let safe_area_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let swipe_drag_sig: Signal<f32> = ctx.get_swipe_drag_offset();
@@ -2040,7 +2035,10 @@ impl EuvRouterOutlet {
                     .map(|event_ref_next: &EuvCachedPage| event_ref_next.dynamic_rev == cur_dyn_rev)
                     .unwrap_or(false);
                 let use_mobile_slide: bool = active_drag_opt.is_some()
-                    || Self::is_mobile_transition_mode(vp_sig.get_untracked().get_width());
+                    || Self::is_mobile_transition_mode(
+                        host_platform,
+                        vp_sig.get_untracked().get_width(),
+                    );
                 let fast_fused_swap: bool = route_changed
                     && reusable
                     && cached_hit.is_some()
@@ -2212,7 +2210,7 @@ impl EuvRouterOutlet {
                                 }
                                 tree.mark_dirty(
                                     prev_entry.wrapper,
-                                    DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT,
+                                    (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT,
                                 );
                                 obs
                             } else {
@@ -2314,7 +2312,7 @@ impl EuvRouterOutlet {
                                                 .set_transform(Transform2D::default());
                                             tree.mark_dirty(
                                                 sib_id,
-                                                DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT,
+                                                (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT,
                                             );
                                         }
                                     }
@@ -2322,7 +2320,7 @@ impl EuvRouterOutlet {
                             }
                             tree.mark_dirty(
                                 hit.wrapper,
-                                DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT | DIRTY_PAINT,
+                                (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT,
                             );
                             if let Ok(mut reg) = router.get_retained_layers().try_borrow_mut() {
                                 let _: Option<RetainedScrollLayer> =

@@ -60,6 +60,39 @@ fn find_node_by_role(tree: &SceneTree, id: NodeId, role: A11yRole) -> Option<Nod
     None
 }
 
+fn find_node_by_a11y_label(tree: &SceneTree, id: NodeId, label: &str) -> Option<NodeId> {
+    if let Some(node) = tree.get_node(id)
+        && node
+            .a11y_props_ref()
+            .is_some_and(|a11y: &A11yProps| a11y.get_label() == label)
+    {
+        return Some(id);
+    }
+    let kids: Vec<NodeId> = tree.children_vec(id);
+    for child in kids.into_iter() {
+        if let Some(found) = find_node_by_a11y_label(tree, child, label) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_text_node_by_value(tree: &SceneTree, id: NodeId, value: &str) -> Option<NodeId> {
+    if let Some(node) = tree.get_node(id)
+        && let NodeKind::Text(text) = node.get_kind()
+        && text == value
+    {
+        return Some(id);
+    }
+    let kids: Vec<NodeId> = tree.children_vec(id);
+    for child in kids.into_iter() {
+        if let Some(found) = find_text_node_by_value(tree, child, value) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 fn fire_node_event(app: &App, event: Event) -> bool {
     let handler_opt: Option<EventHandler> = app.get_scene().with_read(
         |tree: &SceneTree| {
@@ -1979,4 +2012,410 @@ fn streaming_markdown_supports_rich_inline_html_highlight_details_live_html_fenc
     assert!(joined.contains("Architecture FAQ"));
     assert!(joined.contains("Native Card"));
     assert!(joined.contains("80%"));
+}
+
+#[test]
+fn streaming_inline_html_parses_nested_markup_and_anchor_attribute_forms() {
+    let cases: Vec<(&str, Vec<StreamingMdInline>)> = vec![
+        (
+            "<b>Bold <em>nested</em></b>",
+            vec![StreamingMdInline::Bold("Bold <em>nested</em>".to_string())],
+        ),
+        (
+            "<em>Italic</em>",
+            vec![StreamingMdInline::Italic("Italic".to_string())],
+        ),
+        (
+            "<del>Deleted</del>",
+            vec![StreamingMdInline::Strike("Deleted".to_string())],
+        ),
+        (
+            "<code>let x = 1;</code>",
+            vec![StreamingMdInline::Code("let x = 1;".to_string())],
+        ),
+        (
+            "<a href=\"https://example.com/double\">Double</a>",
+            vec![StreamingMdInline::Link {
+                label: "Double".to_string(),
+                url: "https://example.com/double".to_string(),
+            }],
+        ),
+        (
+            "<a href='https://example.com/single'>Single</a>",
+            vec![StreamingMdInline::Link {
+                label: "Single".to_string(),
+                url: "https://example.com/single".to_string(),
+            }],
+        ),
+        (
+            "<a href=https://example.com/bare>Bare</a>",
+            vec![StreamingMdInline::Link {
+                label: "Bare".to_string(),
+                url: "https://example.com/bare".to_string(),
+            }],
+        ),
+        (
+            "<a>No target</a>",
+            vec![StreamingMdInline::Link {
+                label: "No target".to_string(),
+                url: String::new(),
+            }],
+        ),
+        ("<br>", vec![StreamingMdInline::HardBreak]),
+        (
+            "<> <mark/> <custom>literal</custom>",
+            vec![StreamingMdInline::Text(
+                "<> <mark/> <custom>literal</custom>".to_string(),
+            )],
+        ),
+    ];
+    for (source, expected) in cases.into_iter() {
+        assert_eq!(parse_streaming_inlines(source), expected, "{source}");
+    }
+}
+
+#[test]
+fn streaming_parser_preserves_text_around_closed_and_unclosed_reasoning_details() {
+    let think_crlf: StreamingMarkdownParser =
+        StreamingMarkdownParser::parse_full("<think>Done</think>  \r\nAfter think\n");
+    assert_eq!(think_crlf.get_committed_blocks().len(), 2);
+    match think_crlf.get_committed_blocks()[0].get_kind() {
+        StreamingMdBlockKind::Thinking {
+            content,
+            is_open,
+            elapsed_ms,
+        } => {
+            assert_eq!(content.as_str(), "Done");
+            assert!(!is_open);
+            assert_eq!(*elapsed_ms, 0);
+        }
+        other => panic!("expected thinking block, got {other:?}"),
+    }
+    match think_crlf.get_committed_blocks()[1].get_kind() {
+        StreamingMdBlockKind::Paragraph(inlines) => assert_eq!(
+            inlines,
+            &vec![StreamingMdInline::Text("After think".to_string())]
+        ),
+        other => panic!("expected following paragraph, got {other:?}"),
+    }
+    let think_same_line: StreamingMarkdownParser =
+        StreamingMarkdownParser::parse_full("<think>Done</think>rest\n");
+    assert_eq!(think_same_line.get_committed_blocks().len(), 2);
+    assert!(matches!(
+        think_same_line.get_committed_blocks()[1].get_kind(),
+        StreamingMdBlockKind::Paragraph(inlines)
+            if inlines == &vec![StreamingMdInline::Text("rest".to_string())]
+    ));
+    let think_open: StreamingMarkdownParser =
+        StreamingMarkdownParser::parse_full("<think>Open reasoning");
+    assert_eq!(think_open.get_committed_blocks().len(), 1);
+    assert!(matches!(
+        think_open.get_committed_blocks()[0].get_kind(),
+        StreamingMdBlockKind::Thinking {
+            content,
+            is_open: false,
+            ..
+        } if content == "Open reasoning"
+    ));
+    let details_summary: StreamingMarkdownParser = StreamingMarkdownParser::parse_full(
+        "<details open>Before<summary>Summary</summary>After</details> \r\nAfter details\n",
+    );
+    assert_eq!(details_summary.get_committed_blocks().len(), 2);
+    match details_summary.get_committed_blocks()[0].get_kind() {
+        StreamingMdBlockKind::Details {
+            summary,
+            body,
+            is_open,
+        } => {
+            assert_eq!(summary.as_str(), "Summary");
+            assert_eq!(body.as_str(), "Before\nAfter");
+            assert!(is_open);
+        }
+        other => panic!("expected details block, got {other:?}"),
+    }
+    let details_same_line: StreamingMarkdownParser =
+        StreamingMarkdownParser::parse_full("<details>Body</details>rest\n");
+    assert_eq!(details_same_line.get_committed_blocks().len(), 2);
+    assert!(matches!(
+        details_same_line.get_committed_blocks()[0].get_kind(),
+        StreamingMdBlockKind::Details {
+            summary,
+            body,
+            is_open: false,
+        } if summary == "Details" && body == "Body"
+    ));
+    assert!(matches!(
+        details_same_line.get_committed_blocks()[1].get_kind(),
+        StreamingMdBlockKind::Paragraph(inlines)
+            if inlines == &vec![StreamingMdInline::Text("rest".to_string())]
+    ));
+    let details_open: StreamingMarkdownParser =
+        StreamingMarkdownParser::parse_full("<details open>Pending body");
+    assert_eq!(details_open.get_committed_blocks().len(), 1);
+    assert!(matches!(
+        details_open.get_committed_blocks()[0].get_kind(),
+        StreamingMdBlockKind::Details {
+            summary,
+            body,
+            is_open: true,
+        } if summary == "Details" && body == "Pending body"
+    ));
+    let paragraph_then_details: StreamingMarkdownParser =
+        StreamingMarkdownParser::parse_full("Intro\n<details open>Body</details>\n");
+    assert_eq!(paragraph_then_details.get_committed_blocks().len(), 2);
+    assert!(matches!(
+        paragraph_then_details.get_committed_blocks()[0].get_kind(),
+        StreamingMdBlockKind::Paragraph(_)
+    ));
+    assert!(matches!(
+        paragraph_then_details.get_committed_blocks()[1].get_kind(),
+        StreamingMdBlockKind::Details { .. }
+    ));
+    let paragraph_then_literal_tag: StreamingMarkdownParser =
+        StreamingMarkdownParser::parse_full("Intro\n<custom>literal</custom>\n");
+    assert_eq!(paragraph_then_literal_tag.get_committed_blocks().len(), 1);
+    assert!(matches!(
+        paragraph_then_literal_tag.get_committed_blocks()[0].get_kind(),
+        StreamingMdBlockKind::Paragraph(inlines)
+            if inlines
+                == &vec![StreamingMdInline::Text(
+                    "Intro <custom>literal</custom>".to_string()
+                )]
+    ));
+}
+
+#[test]
+fn streaming_parser_waits_for_details_newline_and_requires_matching_fence_length() {
+    let mut details_parser: StreamingMarkdownParser = StreamingMarkdownParser::new();
+    let before_newline: StreamingParseDelta = details_parser.push_chunk("<details>Body</details>");
+    assert_eq!(before_newline.get_newly_committed_count(), 0);
+    assert!(details_parser.get_committed_blocks().is_empty());
+    assert_eq!(details_parser.get_healed_tail_blocks().len(), 1);
+    let after_newline: StreamingParseDelta = details_parser.push_chunk("\n");
+    assert_eq!(after_newline.get_newly_committed_count(), 1);
+    assert!(matches!(
+        details_parser.get_committed_blocks()[0].get_kind(),
+        StreamingMdBlockKind::Details {
+            summary,
+            body,
+            is_open: false,
+        } if summary == "Details" && body == "Body"
+    ));
+    let mut fence_parser: StreamingMarkdownParser = StreamingMarkdownParser::new();
+    let open_delta: StreamingParseDelta = fence_parser.push_chunk("````rust\nfn main() {");
+    assert_eq!(open_delta.get_newly_committed_count(), 0);
+    assert!(fence_parser.get_committed_blocks().is_empty());
+    assert!(matches!(
+        fence_parser.get_healed_tail_blocks()[0].get_kind(),
+        StreamingMdBlockKind::CodeFence {
+            language,
+            code,
+            is_streaming_open: true,
+            ..
+        } if language == "rust" && code == "fn main() {"
+    ));
+    let short_close_delta: StreamingParseDelta = fence_parser.push_chunk("\n```\n");
+    assert_eq!(short_close_delta.get_newly_committed_count(), 0);
+    assert!(fence_parser.get_committed_blocks().is_empty());
+    let matching_close_delta: StreamingParseDelta = fence_parser.push_chunk("````\n");
+    assert_eq!(matching_close_delta.get_newly_committed_count(), 1);
+    assert!(matches!(
+        fence_parser.get_committed_blocks()[0].get_kind(),
+        StreamingMdBlockKind::CodeFence {
+            language,
+            code,
+            is_streaming_open: false,
+            ..
+        } if language == "rust" && code == "fn main() {\n```"
+    ));
+}
+
+#[test]
+fn healer_closes_details_inside_fences_and_math_and_ignores_broken_tag_prefixes() {
+    let closed_details: HealedMarkdownTail =
+        heal_streaming_markdown("<details><summary>S</summary>Body</details>");
+    assert_eq!(
+        closed_details.get_healed(),
+        "<details><summary>S</summary>Body</details>"
+    );
+    let fenced_details: HealedMarkdownTail =
+        heal_streaming_markdown("<details open>\n```rust\nlet x: usize = 1;");
+    assert!(fenced_details.get_is_open_code_fence());
+    assert!(fenced_details.get_healed().ends_with("```\n</details>"));
+    let math_details: HealedMarkdownTail = heal_streaming_markdown("<details open>\n$$\nx + y");
+    assert!(math_details.get_is_open_display_math());
+    assert!(math_details.get_healed().ends_with("$$\n</details>"));
+    let balanced_highlight: HealedMarkdownTail = heal_streaming_markdown("Key ==highlight== done");
+    assert!(!balanced_highlight.get_healed_inline_emphasis());
+    assert_eq!(balanced_highlight.get_healed(), "Key ==highlight== done");
+    let partial_closing_tag: HealedMarkdownTail = heal_streaming_markdown("Hello </thi");
+    assert_eq!(partial_closing_tag.get_healed(), "Hello ");
+    let invalid_closing_tag: HealedMarkdownTail = heal_streaming_markdown("Hello </1");
+    assert_eq!(invalid_closing_tag.get_healed(), "Hello </1");
+    let bare_less_than: HealedMarkdownTail = heal_streaming_markdown("<");
+    assert_eq!(bare_less_than.get_healed(), "<");
+    let comparison: HealedMarkdownTail = heal_streaming_markdown("Check a < b");
+    assert_eq!(comparison.get_healed(), "Check a < b");
+    let non_tag: HealedMarkdownTail = heal_streaming_markdown("Value <3 remains");
+    assert_eq!(non_tag.get_healed(), "Value <3 remains");
+}
+
+#[test]
+fn streaming_widget_renders_rich_headings_and_toggles_details_and_links() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let primary: Color = tokens.get_palette().get_primary();
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(900, 720).clone());
+    let mut app: App = App::headless(config).expect("headless app");
+    let content_sig: Signal<String> = Signal::new(
+        concat!(
+            "# *Italic* ***BoldItalic*** [Docs](https://example.com) Note[^f1] ![Alt](https://example.com/a.png)\n\n",
+            "Visit [Guide](https://example.com/guide) and ==highlight==.\n\n",
+            "<details>\n<summary>Collapsed</summary>\nHidden body\n</details>\n\n",
+            "<details open>\n<summary></summary>\nNo summary body\n</details>\n"
+        )
+        .to_string(),
+    );
+    let streaming_sig: Signal<bool> = Signal::new(false);
+    let clicked_link: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let clicked_link_cb: Rc<RefCell<Option<String>>> = Rc::clone(&clicked_link);
+    let root_id: NodeId = app.mount(move || {
+        EuvStreamingMarkdown::new(content_sig, streaming_sig, tokens)
+            .on_link_click(move |url: &str| {
+                if let Ok(mut guard) = clicked_link_cb.try_borrow_mut() {
+                    *guard = Some(url.to_string());
+                }
+            })
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("rich heading frame");
+    let rendered_texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_all_scene_texts(tree, root_id, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    for expected in [
+        "Italic",
+        "BoldItalic",
+        "Docs",
+        "[^f1]",
+        "Alt",
+        "Guide",
+        "highlight",
+        "Collapsed",
+        "Hidden body",
+        "Details",
+        "No summary body",
+    ] {
+        assert!(
+            rendered_texts.iter().any(|text: &String| text == expected),
+            "missing rendered text {expected:?}: {rendered_texts:?}"
+        );
+    }
+    let heading_styles: (bool, bool, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let italic: bool =
+                find_text_node_by_value(tree, root_id, "Italic").is_some_and(|id: NodeId| {
+                    tree.get_node(id)
+                        .is_some_and(|node: &SceneNode| node.style_ref().get_text().get_italic())
+                });
+            let bold_italic: bool = find_text_node_by_value(tree, root_id, "BoldItalic")
+                .is_some_and(|id: NodeId| {
+                    tree.get_node(id).is_some_and(|node: &SceneNode| {
+                        node.style_ref().get_text().get_italic()
+                            && node.style_ref().get_text().get_weight() == FontWeight::Bold
+                    })
+                });
+            let link_primary: bool =
+                find_text_node_by_value(tree, root_id, "Docs").is_some_and(|id: NodeId| {
+                    tree.get_node(id).is_some_and(|node: &SceneNode| {
+                        node.style_ref().get_text().get_color() == primary
+                    })
+                });
+            (italic, bold_italic, link_primary)
+        },
+        (false, false, false),
+    );
+    assert_eq!(heading_styles, (true, true, true));
+    let guide_button: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| find_button_by_label(tree, root_id, "Guide"),
+            None,
+        )
+        .expect("guide link button");
+    let _: bool = fire_node_event(
+        &app,
+        Event::new(guide_button, EventKind::Click(Point::default())),
+    );
+    assert_eq!(
+        clicked_link.borrow().as_deref(),
+        Some("https://example.com/guide")
+    );
+    let (details_id, body_id, show_button): (NodeId, NodeId, NodeId) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let details: NodeId = find_node_by_a11y_label(tree, root_id, "Collapsible details")
+                .expect("details card");
+            let body_text: NodeId =
+                find_text_node_by_value(tree, details, "Hidden body").expect("details body text");
+            let body: NodeId = tree
+                .get_node(body_text)
+                .and_then(SceneNode::parent_id)
+                .expect("details body container");
+            let show: NodeId = find_button_by_label(tree, details, "Show").expect("show button");
+            (details, body, show)
+        },
+        (NodeId::default(), NodeId::default(), NodeId::default()),
+    );
+    let initial_display: Display = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(body_id)
+                .map(|node: &SceneNode| node.style_ref().get_layout().get_display())
+                .unwrap_or(Display::None)
+        },
+        Display::None,
+    );
+    assert_eq!(initial_display, Display::None);
+    let _: bool = fire_node_event(
+        &app,
+        Event::new(show_button, EventKind::Click(Point::default())),
+    );
+    let _: FrameStats = app.step_frame().expect("details expanded frame");
+    let expanded_state: (Display, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut texts: Vec<String> = Vec::new();
+            collect_all_scene_texts(tree, details_id, &mut texts);
+            (
+                tree.get_node(body_id)
+                    .map(|node: &SceneNode| node.style_ref().get_layout().get_display())
+                    .unwrap_or(Display::None),
+                texts.iter().any(|text: &String| text == "Hide"),
+            )
+        },
+        (Display::None, false),
+    );
+    assert_eq!(expanded_state, (Display::Flex, true));
+    let _: bool = fire_node_event(
+        &app,
+        Event::new(show_button, EventKind::Click(Point::default())),
+    );
+    let _: FrameStats = app.step_frame().expect("details collapsed frame");
+    let collapsed_state: (Display, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut texts: Vec<String> = Vec::new();
+            collect_all_scene_texts(tree, details_id, &mut texts);
+            (
+                tree.get_node(body_id)
+                    .map(|node: &SceneNode| node.style_ref().get_layout().get_display())
+                    .unwrap_or(Display::None),
+                texts.iter().any(|text: &String| text == "Show"),
+            )
+        },
+        (Display::None, false),
+    );
+    assert_eq!(collapsed_state, (Display::None, true));
 }
