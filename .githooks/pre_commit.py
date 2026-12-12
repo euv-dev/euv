@@ -9,7 +9,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
+import time
 
 ANDROID_TARGETS = (
     "aarch64-linux-android",
@@ -75,7 +75,10 @@ def git_paths(repo: Path, env: dict[str, str], *args: str) -> list[str]:
 
 def run_gate(label: str, argv: list[str], cwd: Path, env: dict[str, str]) -> None:
     print(f"pre-commit ({label}): {shlex.join(argv)}", flush=True)
+    started = time.monotonic_ns()
     result = subprocess.run(argv, cwd=str(cwd), env=env, check=False)
+    elapsed_ms = (time.monotonic_ns() - started) // 1_000_000
+    print(f"gate-time {label} {elapsed_ms}ms exit={result.returncode}", flush=True)
     if result.returncode != 0:
         raise GateFailure(f"gate failed: {label}", result.returncode)
 
@@ -116,30 +119,6 @@ def index_modes(repo: Path, env: dict[str, str]) -> dict[str, str]:
     return modes
 
 
-def make_snapshot(repo: Path, env: dict[str, str], tree: str, head: str, flavor: str) -> tuple[tempfile.TemporaryDirectory[str], Path]:
-    temporary = tempfile.TemporaryDirectory(prefix=f"{flavor}-githook-")
-    snapshot = Path(temporary.name) / "repo"
-    snapshot.mkdir()
-    subprocess.run(
-        ["git", "init", "--quiet", "--template="],
-        cwd=str(snapshot),
-        env=env,
-        check=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    objects = Path(os.fsdecode(git(repo, env, "rev-parse", "--git-path", "objects").stdout).strip())
-    if not objects.is_absolute():
-        objects = repo / objects
-    alternates = snapshot / ".git" / "objects" / "info" / "alternates"
-    alternates.parent.mkdir(parents=True, exist_ok=True)
-    alternates.write_text(str(objects.resolve()) + "\n", encoding="utf-8")
-    git(snapshot, env, "update-ref", "HEAD", head)
-    git(snapshot, env, "read-tree", tree)
-    git(snapshot, env, "checkout-index", "--all", f"--prefix={snapshot}{os.sep}")
-    return temporary, snapshot
-
-
 def format_and_stage(repo: Path, snapshot: Path, env: dict[str, str], staged: list[str], dirty: set[str], original_tree: str, index_env: dict[str, str]) -> str:
     format_scope = {path for path in staged if is_format_source(path)}
     if not format_scope:
@@ -150,7 +129,7 @@ def format_and_stage(repo: Path, snapshot: Path, env: dict[str, str], staged: li
     print("pre-commit (euv): formatting staged snapshot (crate fmt + euv fmt, double-pass) ...", flush=True)
     for _ in range(2):
         run_gate("euv format", ["crate", "fmt"], snapshot, env)
-        run_gate("euv format", ["cargo", "run", "-p", "euv-cli", "--", "fmt"], snapshot, env)
+        run_gate("euv format", ["cargo", "run", "--profile", "cli-fast", "-p", "euv-cli", "--", "fmt"], snapshot, env)
     run_gate("euv format", ["cargo", "fmt", "--all"], snapshot, env)
     modified = set(git_paths(snapshot, env, "diff", "--name-only", "-z"))
     to_stage = sorted(modified & format_scope)
@@ -233,7 +212,7 @@ def run_global_rust_gates(snapshot: Path, env: dict[str, str]) -> None:
 def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Path) -> None:
     print("pre-commit (euv): [ci check] verifying formatting ...", flush=True)
     run_gate("ci check", ["crate", "fmt", "--check"], snapshot, env)
-    run_gate("ci check", ["cargo", "run", "-p", "euv-cli", "--", "fmt", "--check"], snapshot, env)
+    run_gate("ci check", ["cargo", "run", "--profile", "cli-fast", "-p", "euv-cli", "--", "fmt", "--check"], snapshot, env)
     run_gate("ci check", ["cargo", "fmt", "--all", "--", "--check"], snapshot, env)
     python_gate("package versions", "scripts/package_version.py", snapshot, env)
 
@@ -241,6 +220,8 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
     test_env = dict(env)
     test_env["EUV_GITHOOKS_SELF_TEST_ACTIVE"] = "1"
     run_gate("hook fixtures", [sys.executable, "-B", "scripts/test/test-githooks.py"], snapshot, test_env)
+    for fixture in ("test-cache-cargo.py", "test-staged-snapshot.py", "test-workspace-tests.py", "test-coverage-runner.py"):
+        python_gate(fixture, f"scripts/test/{fixture}", snapshot, test_env)
     python_gate("UI verification fixtures", "scripts/test/test-ui-verify.py", snapshot, test_env)
     run_gate(
         "UI interactions",
@@ -264,13 +245,14 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
     run_gate("ci clippy", ["cargo", "clippy", "--manifest-path", "performance/Cargo.toml", "--all-targets", "--no-default-features", "--", "-D", "warnings"], snapshot, env)
 
     print("pre-commit (euv): [ci tests] running workspace tests ...", flush=True)
-    run_gate("ci tests", ["cargo", "test", "--all-features", "--workspace", "--", "--nocapture"], snapshot, env)
+    run_gate("ci tests", [sys.executable, "-B", "scripts/test/workspace_tests.py", "cli-fast"], snapshot, env)
 
     print(f"pre-commit (euv): [ci coverage] running crate coverage (base: {base}) ...", flush=True)
     coverage_env = dict(env)
     coverage_env["RUSTUP_TOOLCHAIN"] = "nightly"
     coverage_json = artifacts / "coverage.json"
     coverage_argv = [
+        sys.executable, "-B", "scripts/test/coverage_runner.py",
         "crate", "coverage", "--profile", "coverage",
         *[argument for threshold in COVERAGE_THRESHOLDS for argument in shlex.split(threshold)],
         "--base-ref", base, "--json-out", str(coverage_json), "--show-missed",
@@ -298,8 +280,8 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
         run_gate("ci test targets", ["cargo", "check", "-p", "euv-core", "-p", "euv-ui", "--all-features", "--lib", "--tests", "--target", target], snapshot, test_target_env)
 
     print("pre-commit (euv): [ci build] running headless smoke, cli checks, and stress benchmarks ...", flush=True)
-    run_gate("ci smoke", ["cargo", "run", "-p", "euv-example", "--", "--headless", "--software"], snapshot, env)
-    run_gate("ci smoke", ["cargo", "run", "-p", "euv-docs", "--", "--headless"], snapshot, env)
+    run_gate("ci smoke", ["cargo", "run", "--profile", "cli-fast", "-p", "euv-example", "--", "--headless", "--software"], snapshot, env)
+    run_gate("ci smoke", ["cargo", "run", "--profile", "cli-fast", "-p", "euv-docs", "--", "--headless"], snapshot, env)
     run_gate("ci doctor", [str(cli), "doctor"], snapshot, env)
     run_gate("ci build plan", [str(cli), "build", "--target", "all", "--plan"], snapshot, env)
     run_gate("ci stress", ["bash", str(snapshot / "scripts" / "bench" / "stress-bench.sh")], snapshot, env)
@@ -314,6 +296,7 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
 
 def main() -> int:
     flavor = "euv"
+    started = time.monotonic_ns()
     env = clean_env()
     root = Path(git_text(Path.cwd(), env, "rev-parse", "--show-toplevel")).resolve()
     # git commit --only and -a can use a temporary index. Never export it
@@ -339,7 +322,14 @@ def main() -> int:
     env["CARGO_TARGET_DIR"] = str(target_dir)
     require_targets(env)
 
-    temporary, snapshot = make_snapshot(root, env, original_tree, head, flavor)
+    from staged_snapshot import SnapshotError, create_snapshot
+
+    checkout_started = time.monotonic_ns()
+    try:
+        temporary, snapshot = create_snapshot(root, env, original_tree, head, flavor)
+    except (OSError, SnapshotError) as exc:
+        raise GateFailure(f"cannot isolate staged sources: {exc}") from exc
+    print(f"gate-time snapshot {(time.monotonic_ns() - checkout_started) // 1_000_000}ms exit=0", flush=True)
     try:
         artifacts = Path(temporary.name) / "artifacts"
         artifacts.mkdir()
@@ -351,7 +341,8 @@ def main() -> int:
             raise GateFailure("the index changed during validation; rerun the commit")
     finally:
         temporary.cleanup()
-    print(f"pre-commit ({flavor}): all staged CI gates passed", flush=True)
+    elapsed_ms = (time.monotonic_ns() - started) // 1_000_000
+    print(f"pre-commit ({flavor}): all staged CI gates passed in {elapsed_ms}ms", flush=True)
     return 0
 
 

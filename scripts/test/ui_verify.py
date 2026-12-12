@@ -444,7 +444,7 @@ def combine(parts):
 
 
 def test_batch(exe, cwd, crate, lane, names, timeout, deadline=None):
-    threads = 1 if crate == "euv_agent_app" else 4
+    threads = 1 if crate == "euv_agent_app" or lane == "coverage" else 4
     cmd = [exe, "--color", "never", f"--test-threads={threads}"]
     if lane != "full":
         cmd.extend(["--exact", *names])

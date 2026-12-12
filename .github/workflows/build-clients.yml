@@ -69,6 +69,11 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
+      - name: cache rust dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: clients-native-${{ matrix.target }}-release
+
       - name: build release native showcase and cli
         id: package
         shell: bash
@@ -113,6 +118,14 @@ jobs:
           toolchain: stable
           targets: wasm32-unknown-unknown
 
+      - name: cache rust dependencies
+        uses: ./.github/actions/cache-cargo
+        env:
+          RUSTFLAGS: '-C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js" -C target-feature=+simd128'
+          CARGO_PROFILE_RELEASE_PANIC: abort
+        with:
+          lane: clients-web-wasm32-unknown-unknown-release
+
       - name: build release web wasm module
         id: package
         run: |
@@ -153,6 +166,11 @@ jobs:
         with:
           toolchain: stable
           targets: aarch64-apple-ios-sim
+
+      - name: cache rust dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: clients-ios-sim-aarch64-apple-ios-sim-cli-fast-release
 
       - name: build signed release euvshowcase.app bundle
         id: package
@@ -204,6 +222,11 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
+
+      - name: cache rust dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: clients-ios-${{ matrix.label }}-${{ matrix.target }}-release
 
       - name: build release ios showcase library
         id: package

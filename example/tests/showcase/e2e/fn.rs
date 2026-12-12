@@ -4891,6 +4891,222 @@ fn all_game_routes_entry_zero_hitch_and_hydrate_via_deferred_scene() {
     reset_reactive_runtime();
 }
 
+fn water_pixel_ptr(app: &App, width: u32, height: u32) -> Option<usize> {
+    app.get_renderer()
+        .get_display_list()
+        .get_commands()
+        .iter()
+        .find_map(|command: &DrawCommand| match command {
+            DrawCommand::SharedImage {
+                width: command_width,
+                height: command_height,
+                pixels,
+                ..
+            } if *command_width == width && *command_height == height => {
+                Some(pixels.as_ptr() as usize)
+            }
+            _ => None,
+        })
+}
+
+#[test]
+fn cached_water_reentry_reuses_last_optical_frame_without_rerasterizing() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 900, 1.0));
+    let _: bool = state.get_route().set(ROUTE_WATER.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    for _ in 0..4_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let water_stats: GyroLiquidStats = state.get_or_init_water_scene().stats();
+    let render_width: u32 = water_stats.get_render_width();
+    let render_height: u32 = water_stats.get_render_height();
+    let cached_render_time_ms: f32 = water_stats.get_render_time_ms();
+    assert!(render_width > 0 && render_height > 0);
+    let cached_pixels: Option<usize> = app
+        .get_renderer()
+        .get_display_list()
+        .get_commands()
+        .iter()
+        .find_map(|command: &DrawCommand| match command {
+            DrawCommand::SharedImage {
+                width,
+                height,
+                pixels,
+                ..
+            } if *width == render_width && *height == render_height => {
+                Some(pixels.as_ptr() as usize)
+            }
+            _ => None,
+        });
+    let cached_pixels: usize = cached_pixels.expect("water optical frame command");
+    let _: bool = state.get_route().set(ROUTE_OVERVIEW.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let _: bool = state.get_route().set(ROUTE_WATER.to_string());
+    let reentry_frame: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert_ne!(reentry_frame.get_frame_hash(), 0);
+    assert!(!state.get_water_host().is_paused());
+    let reentry_pixels: Option<usize> = app
+        .get_renderer()
+        .get_display_list()
+        .get_commands()
+        .iter()
+        .find_map(|command: &DrawCommand| match command {
+            DrawCommand::SharedImage {
+                width,
+                height,
+                pixels,
+                ..
+            } if *width == render_width && *height == render_height => {
+                Some(pixels.as_ptr() as usize)
+            }
+            _ => None,
+        });
+    assert_eq!(
+        reentry_pixels,
+        Some(cached_pixels),
+        "cached /water re-entry must replay the last optical frame instead of rasterizing it again"
+    );
+    let reentry_stats: GyroLiquidStats = state.get_or_init_water_scene().stats();
+    assert_eq!(
+        reentry_stats.get_render_time_ms(),
+        cached_render_time_ms,
+        "cached /water re-entry must not invoke the optical rasterizer"
+    );
+    reset_reactive_runtime();
+}
+
+#[test]
+fn cached_water_reentry_invalidates_resolution_scale_during_deferred_resume() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 900, 1.0));
+    let _: bool = state.get_route().set(ROUTE_WATER.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    for _ in 0..4_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let water_scene: GyroLiquidGameScene = state.get_or_init_water_scene();
+    let cached_stats: GyroLiquidStats = water_scene.stats();
+    let cached_width: u32 = cached_stats.get_render_width();
+    let cached_height: u32 = cached_stats.get_render_height();
+    assert!(cached_width > 0 && cached_height > 0);
+    let cached_pixels: usize = water_pixel_ptr(&app, cached_width, cached_height)
+        .expect("cached water optical frame command");
+    let _: bool = state.get_route().set(ROUTE_OVERVIEW.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    water_scene.set_resolution_scale(0.5);
+    assert!((water_scene.resolution_scale() - 0.5).abs() < 0.001);
+    let _: bool = state.get_route().set(ROUTE_WATER.to_string());
+    let reentry_frame: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(state.get_water_host().is_resume_defer_active());
+    assert_ne!(reentry_frame.get_frame_hash(), 0);
+    let scaled_stats: GyroLiquidStats = water_scene.stats();
+    assert!(
+        scaled_stats.get_render_width() < cached_width
+            && scaled_stats.get_render_height() < cached_height,
+        "resolution changes must invalidate deferred resume paint: cached={cached_width}x{cached_height}, scaled={}x{}",
+        scaled_stats.get_render_width(),
+        scaled_stats.get_render_height()
+    );
+    let scaled_pixels: usize = water_pixel_ptr(
+        &app,
+        scaled_stats.get_render_width(),
+        scaled_stats.get_render_height(),
+    )
+    .expect("resolution-scaled water optical frame command");
+    assert_ne!(scaled_pixels, cached_pixels);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn cached_water_reentry_invalidates_size_and_dpi_changes_during_deferred_resume() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 900, 1.0));
+    let _: bool = state.get_route().set(ROUTE_WATER.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    for _ in 0..4_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let water_scene: GyroLiquidGameScene = state.get_or_init_water_scene();
+    let initial_stats: GyroLiquidStats = water_scene.stats();
+    let initial_pixels: usize = water_pixel_ptr(
+        &app,
+        initial_stats.get_render_width(),
+        initial_stats.get_render_height(),
+    )
+    .expect("initial water optical frame command");
+    let _: bool = state.get_route().set(ROUTE_OVERVIEW.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.queue_window_command(WindowCommand::SetSize(wid, 1100, 800));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1100, 800, 1.0));
+    let _: bool = state.get_route().set(ROUTE_WATER.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(state.get_water_host().is_resume_defer_active());
+    let resized_stats: GyroLiquidStats = water_scene.stats();
+    assert!(
+        resized_stats.get_render_width() != initial_stats.get_render_width()
+            || resized_stats.get_render_height() != initial_stats.get_render_height()
+    );
+    let resized_pixels: usize = water_pixel_ptr(
+        &app,
+        resized_stats.get_render_width(),
+        resized_stats.get_render_height(),
+    )
+    .expect("resized water optical frame command");
+    assert_ne!(resized_pixels, initial_pixels);
+    let _: bool = state.get_route().set(ROUTE_OVERVIEW.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1100, 800, 2.0));
+    let _: bool = state.get_route().set(ROUTE_WATER.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(state.get_water_host().is_resume_defer_active());
+    let dpi_stats: GyroLiquidStats = water_scene.stats();
+    assert!(
+        dpi_stats.get_render_width() != resized_stats.get_render_width()
+            || dpi_stats.get_render_height() != resized_stats.get_render_height()
+    );
+    let dpi_pixels: usize = water_pixel_ptr(
+        &app,
+        dpi_stats.get_render_width(),
+        dpi_stats.get_render_height(),
+    )
+    .expect("DPI-scaled water optical frame command");
+    assert_ne!(dpi_pixels, resized_pixels);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn cached_water_gpu_reentry_bypasses_software_resume_paint_cache() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Hardware).expect("create_showcase_app");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 900, 1.0));
+    let _: bool = state.get_route().set(ROUTE_WATER.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    for _ in 0..4_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(state.has_water_scene_initialized());
+    let _: bool = state.get_route().set(ROUTE_OVERVIEW.to_string());
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let _: bool = state.get_route().set(ROUTE_WATER.to_string());
+    let reentry_frame: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(state.get_water_host().is_resume_defer_active());
+    assert!(reentry_frame.get_gpu_direct_draw());
+    assert_eq!(reentry_frame.get_cpu_rgba_upload_bytes(), 0);
+    reset_reactive_runtime();
+}
+
 #[test]
 fn render_page_has_zero_graphic_over_text_overlaps_and_strict_blur_zorder_below_chrome() {
     reset_reactive_runtime();

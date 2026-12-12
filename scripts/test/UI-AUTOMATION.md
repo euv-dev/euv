@@ -23,6 +23,14 @@ python3 -B scripts/test/test-ui-verify.py
 
 The quick feedback goal is one second on a warm developer machine; it is not a release threshold. Report wall time and test time separately. Compare at least three warm runs on the same hardware, inputs and profiles. Use only runs with `cargo_fresh` true for every selected crate for warm timings, retain slow and failed runs, and report cold builds separately. Keep profiling and release latency gates out of concurrent compilation. Preserve coverage and the same time budgets when optimizing. Remove external waits with temporary local services, not by dropping assertions or increasing timeouts.
 
+## Local and CI scheduling
+
+Run `python3 -B scripts/test/workspace_tests.py --dry-run` from either workspace to inspect its complete test plan. Remove `--dry-run` to execute the same phases as the pre-commit hook and the pull request. The fast profiles are for checks, not distribution builds. Latency probes run in isolation; a failure in any phase fails the command.
+
+For coverage, prefix the full `crate coverage` command from the Rust workflow with `python3 -B scripts/test/coverage_runner.py` (from the Agent checkout, use `python3 -B ../euv/scripts/test/coverage_runner.py`). The native CLI builds the instrumented workspace and evaluates line and branch coverage against the base revision. The runner partitions complete Example and Agent app inventories, not just the quick list. Each batch uses one test thread and its own temporary directory. A failed, missing, duplicated or ignored selected test fails the run. Other binaries and filtered invocations retain native execution. Compare timing only for the same inventory, build profile, target and cache state.
+
+Local checks materialize the index independently of unstaged edits. Reuse is limited to unchanged source timestamps and build artifacts, never test results. A concurrent hook that cannot acquire its checkout lock fails rather than sharing a mutable tree. Use the `gate-time` lines to distinguish validation time from compilation time.
+
 ## Contract for every scenario
 
 1. Identify the page, viewport, runtime platform, device scale, theme, locale and initial state in the fixture. Use isolated temporary state and loopback services on ephemeral ports. No user settings, production credentials, fixed LAN endpoints or live model calls.

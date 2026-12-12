@@ -70,6 +70,11 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
+      - name: reuse cargo dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: ci-format
+
       - name: install crate-cli
         run: |
           set -euo pipefail
@@ -85,7 +90,7 @@ jobs:
       - name: format check
         run: |
           crate fmt --check
-          cargo run -p euv-cli -- fmt --check
+          cargo run --profile cli-fast -p euv-cli -- fmt --check
           cargo fmt --all -- --check
           python3 -B scripts/package_version.py
 
@@ -102,11 +107,20 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
+      - name: reuse cargo dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: ci-tests
+
       - name: run tests
         run: |
           bash -n .githooks/pre-commit
           bash -n .githooks/commit-msg
           python3 scripts/test/test-githooks.py
+          python3 -B scripts/test/test-cache-cargo.py
+          python3 -B scripts/test/test-staged-snapshot.py
+          python3 -B scripts/test/test-workspace-tests.py
+          python3 -B scripts/test/test-coverage-runner.py
           python3 -B scripts/test/test-ui-verify.py
       - name: verify showcase interactions and component behavior
         timeout-minutes: 20
@@ -119,7 +133,7 @@ jobs:
           path: target/ui/quick.json
           if-no-files-found: error
       - name: run all workspace tests
-        run: cargo test --all-features --workspace -- --nocapture
+        run: python3 -B scripts/test/workspace_tests.py cli-fast
 
   coverage:
     runs-on: ubuntu-latest
@@ -138,6 +152,11 @@ jobs:
         with:
           toolchain: nightly
           components: llvm-tools-preview
+      - name: reuse cargo dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: ci-coverage
+
       - name: install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
       - name: install crate-cli
@@ -164,7 +183,7 @@ jobs:
             BASE_REF="HEAD"
           fi
           mkdir -p dist/coverage
-          crate coverage \
+          python3 -B scripts/test/coverage_runner.py crate coverage \
             --profile coverage \
             --line-threshold 78 \
             --branch-threshold 58 \
@@ -191,13 +210,18 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+      - name: reuse cargo dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: ci-clippy
+
       - name: run clippy
         run: |
           cargo clippy -p euv-ui --no-default-features --all-targets -- -D warnings
           cargo clippy --all-features --workspace --all-targets -- -D warnings
           cargo clippy --manifest-path performance/Cargo.toml --all-targets --no-default-features -- -D warnings
 
-  build:
+  platform-checks:
     runs-on: ubuntu-latest
     steps:
       - name: checkout
@@ -207,6 +231,11 @@ jobs:
         with:
           toolchain: stable
           targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-linux-android,armv7-linux-androideabi,wasm32-unknown-unknown,x86_64-linux-android,x86_64-pc-windows-msvc,x86_64-unknown-linux-gnu
+      - name: reuse cargo dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: ci-platforms
+
       - name: check platform targets with warnings denied
         run: |
           set -euo pipefail
@@ -221,13 +250,52 @@ jobs:
           for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
             RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv -p euv-ui --lib --target "$target"
           done
-      - name: run headless smoke, cli verification, and stress benchmark suite
+      - name: check desktop test targets with warnings denied
         run: |
           set -euo pipefail
-          cargo run -p euv-example -- --headless --software
-          cargo run -p euv-docs -- --headless
+          for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+            RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv-ui --all-features --lib --tests --target "$target"
+          done
+
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+      - name: setup rust targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-linux-android,armv7-linux-androideabi,wasm32-unknown-unknown,x86_64-linux-android,x86_64-pc-windows-msvc,x86_64-unknown-linux-gnu
+      - name: reuse cargo dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: ci-smoke
+
+      - name: run headless smoke and verify cli plans
+        run: |
+          set -euo pipefail
+          cargo build --profile cli-fast -p euv-cli
+          cargo run --profile cli-fast -p euv-example -- --headless --software
+          cargo run --profile cli-fast -p euv-docs -- --headless
           ./target/cli-fast/euv doctor
           ./target/cli-fast/euv build --target all --plan
+
+  stress:
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+      - name: setup rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: reuse cargo dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: ci-stress
+
+      - name: verify release performance and stress budgets
+        run: |
+          set -euo pipefail
           bash scripts/bench/stress-bench.sh
           mkdir -p dist/bench
           cargo run --release -p euv-performance -- --json > dist/bench/stress-report.json
@@ -237,6 +305,22 @@ jobs:
           name: euv-stress-benchmark-report
           path: dist/bench/stress-report.json
           if-no-files-found: error
+
+  build:
+    if: always()
+    needs: [platform-checks, smoke, stress]
+    runs-on: ubuntu-latest
+    steps:
+      - name: require every build lane to succeed
+        env:
+          PLATFORMS: ${{ needs.platform-checks.result }}
+          SMOKE: ${{ needs.smoke.result }}
+          STRESS: ${{ needs.stress.result }}
+        run: |
+          set -euo pipefail
+          test "$PLATFORMS" = success
+          test "$SMOKE" = success
+          test "$STRESS" = success
 
   package-android:
     needs: setup

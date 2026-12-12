@@ -1,5 +1,132 @@
 use super::*;
 
+/// Replays the last software-rendered water paint while a route resume defers simulation, avoiding a redundant full-resolution optical raster pass without changing the displayed pixels.
+///
+/// # Arguments
+///
+/// - `&GameEngineHost` - Water engine host whose resume-defer state gates cache replay.
+/// - `&Rc<RefCell<Option<GyroLiquidGameScene>>>` - Shared lazy water scene cell used to invalidate replay after physical state changes.
+/// - `NodeId` - Water viewport canvas whose original painter is wrapped.
+fn cache_water_viewport_resume_paint(
+    host: &GameEngineHost,
+    scene_cell: &Rc<RefCell<Option<GyroLiquidGameScene>>>,
+    viewport: NodeId,
+) {
+    let scene: SceneHandle = current_context().get_scene().clone();
+    let original_painter: Option<CanvasDrawCallback> = scene.with_read(
+        |tree: &SceneTree| {
+            tree.get_node(viewport)
+                .and_then(|node: &SceneNode| node.canvas_callback())
+        },
+        None,
+    );
+    let Some(original_painter) = original_painter else {
+        return;
+    };
+    let cache: Rc<RefCell<Option<WaterResumePaintCache>>> = Rc::new(RefCell::new(None));
+    let cache_paint: Rc<RefCell<Option<WaterResumePaintCache>>> = Rc::clone(&cache);
+    let host_paint: GameEngineHost = host.clone();
+    let scene_cell_paint: Rc<RefCell<Option<GyroLiquidGameScene>>> = Rc::clone(scene_cell);
+    let wrapped_painter: CanvasDrawCallback = Rc::new(RefCell::new(
+        move |bounds: Rect, display_list: &mut DisplayList| {
+            let current_state: Option<(GyroLiquidStats, f32)> = match scene_cell_paint.try_borrow()
+            {
+                Ok(guard) => guard
+                    .as_ref()
+                    .map(|scene: &GyroLiquidGameScene| (scene.stats(), scene.resolution_scale())),
+                Err(_) => None,
+            };
+            if current_state.is_none() {
+                *cache_paint.borrow_mut() = None;
+            }
+            let render_scale: f32 = display_list.get_scale_factor();
+            let workload_scale: f32 =
+                GameRenderContext::new(bounds, display_list).scene_workload_scale();
+            let direct_gpu: bool = display_list.get_direct_gpu_scene_enabled();
+            if direct_gpu {
+                *cache_paint.borrow_mut() = None;
+            } else if host_paint.is_resume_defer_active()
+                && let Some(cached) = cache_paint.as_ref().borrow().as_ref()
+                && let Some((current_stats, current_resolution_scale)) = current_state
+                && cached.get_bounds().get_width() == bounds.get_width()
+                && cached.get_bounds().get_height() == bounds.get_height()
+                && cached.get_render_scale() == render_scale
+                && cached.get_workload_scale() == workload_scale
+                && cached.get_resolution_scale() == current_resolution_scale
+                && cached.get_stats() == current_stats
+            {
+                let dx: f32 = bounds.get_x() - cached.get_bounds().get_x();
+                let dy: f32 = bounds.get_y() - cached.get_bounds().get_y();
+                for command in cached.get_commands() {
+                    let mut replayed: DrawCommand = command.clone();
+                    if let DrawCommand::SharedImage { rect, .. } = &mut replayed {
+                        *rect = Rect::new(
+                            rect.get_x() + dx,
+                            rect.get_y() + dy,
+                            rect.get_width(),
+                            rect.get_height(),
+                        );
+                    }
+                    display_list.push(replayed);
+                }
+                return;
+            }
+            let command_start: usize = display_list.get_commands().len();
+            original_painter.borrow_mut()(bounds, display_list);
+            if direct_gpu || display_list.get_direct_gpu_scene_enabled() {
+                *cache_paint.borrow_mut() = None;
+                return;
+            }
+            let commands: &[DrawCommand] = &display_list.get_commands()[command_start..];
+            let cacheable: bool = !commands.is_empty()
+                && commands.iter().all(|command: &DrawCommand| {
+                    matches!(command, DrawCommand::SharedImage { .. })
+                });
+            if !cacheable {
+                *cache_paint.borrow_mut() = None;
+                return;
+            }
+            let painted_state: Option<(GyroLiquidStats, f32)> = match scene_cell_paint.try_borrow()
+            {
+                Ok(guard) => guard
+                    .as_ref()
+                    .map(|scene: &GyroLiquidGameScene| (scene.stats(), scene.resolution_scale())),
+                Err(_) => None,
+            };
+            let Some((painted_stats, painted_resolution_scale)) = painted_state else {
+                *cache_paint.borrow_mut() = None;
+                return;
+            };
+            if let Some(cached) = cache_paint.borrow_mut().as_mut() {
+                cached.set_bounds(bounds);
+                cached.set_render_scale(render_scale);
+                cached.set_workload_scale(workload_scale);
+                cached.set_resolution_scale(painted_resolution_scale);
+                cached.set_stats(painted_stats);
+                cached.get_mut_commands().clear();
+                cached.get_mut_commands().extend_from_slice(commands);
+            } else {
+                *cache_paint.borrow_mut() = Some(WaterResumePaintCache {
+                    bounds,
+                    render_scale,
+                    workload_scale,
+                    resolution_scale: painted_resolution_scale,
+                    stats: painted_stats,
+                    commands: commands.to_vec(),
+                });
+            }
+        },
+    ));
+    scene.with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(viewport) {
+                node.set_canvas_painter(Some(wrapped_painter));
+            }
+        },
+        (),
+    );
+}
+
 /// Mounts the real-time Gyroscope Liquid Water Studio page with a full-width interactive liquid vessel, single fullscreen toggle button, 6-DOF `use_device_motion()` synchronization, and read-only live telemetry.
 ///
 /// # Arguments
@@ -32,6 +159,7 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         Width::Size(Length::Percent(100.0))
         Height::Size(Length::Percent(100.0))
     });
+    cache_water_viewport_resume_paint(&host, &scene_cell, viewport);
     state.record_primary_game_viewport(ROUTE_WATER, viewport);
     bind_node_input_focus_handler(state, viewport, false);
     let fs_enter_btn: NodeId = mount_game_fullscreen_enter_button(fs_open_sig, tokens);
@@ -347,6 +475,8 @@ fn mount_water_fullscreen_portal(
 ) -> NodeId {
     let open: Signal<bool> = state.get_water_fullscreen_open();
     let host: GameEngineHost = state.get_water_host().clone();
+    let scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>> =
+        Rc::clone(state.get_water_scene_cell());
     let stats_sig: Signal<GyroLiquidStats> = state.get_water_stats();
     let permission_sig: Signal<String> = state.get_water_sensor_perm_status();
     let mut ctx: Context = current_context();
@@ -362,6 +492,7 @@ fn mount_water_fullscreen_portal(
         Interact::StopScroll(Toggle::On)
         Interact::StopEvent(Toggle::On)
     });
+    cache_water_viewport_resume_paint(&host, &scene_cell, fs_viewport);
     bind_node_input_focus_handler(state, fs_viewport, false);
     mount_water_motion_permission(
         state,

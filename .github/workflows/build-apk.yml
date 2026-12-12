@@ -106,6 +106,11 @@ jobs:
           echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
           echo "${SDK_ROOT}/build-tools/${BUILD_TOOLS}" >> "$GITHUB_PATH"
 
+      - name: cache rust dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: android-${{ matrix.abi }}-${{ matrix.target }}-check-cli-fast-release
+
       - name: verify android ndk target compilation and build signed release apk
         id: package
         run: |
