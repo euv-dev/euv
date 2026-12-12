@@ -48,8 +48,8 @@ def clean_env() -> dict[str, str]:
             path_parts.append(extra)
     env["PATH"] = os.pathsep.join(path_parts)
     env["RUSTUP_TOOLCHAIN"] = "stable"
-    # Match CI: simultaneous scene renders otherwise skew wall-clock budgets.
-    env["RUST_TEST_THREADS"] = "4"
+    # Isolate wall-clock probes from other workspace tests, as on the CI runners.
+    env["RUST_TEST_THREADS"] = "1"
     return env
 
 

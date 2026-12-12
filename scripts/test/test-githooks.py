@@ -393,10 +393,10 @@ class EuvGitHooksTests(unittest.TestCase):
         result = self.run_pre_commit({"RUST_TEST_THREADS": "18"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         commands = self.logged_commands()
-        self.assertIn("cargo test threads: 4", commands)
-        self.assertIn("crate test threads: 4", commands)
+        self.assertIn("cargo test threads: 1", commands)
+        self.assertIn("crate test threads: 1", commands)
         workflow = RUST_WORKFLOW.read_text(encoding="utf-8").split("\njobs:", 1)[0]
-        self.assertRegex(workflow, r"(?m)^  RUST_TEST_THREADS: (['\"])4\1$")
+        self.assertRegex(workflow, r"(?m)^  RUST_TEST_THREADS: (['\"])1\1$")
 
     def test_pre_commit_executes_every_pre_publish_ci_gate_and_leaves_tree_clean(self) -> None:
         self.write("core/src/lib.rs", "//! core updated\n")

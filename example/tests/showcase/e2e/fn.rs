@@ -3118,7 +3118,6 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
     for _ in 0..24 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-
     let (td0, tp0, bd0, bp0, h0): (Display, PointerEvents, Display, PointerEvents, f32) =
         inspect_shell_autohide_state(&app);
     assert_eq!(td0, Display::Flex);

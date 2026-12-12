@@ -1076,7 +1076,6 @@ fn select_and_dropdown_arrow_navigation_keeps_scrollable_parent_stationary() {
         scroll_content_height(&app, scroll)
     );
     assert_eq!(scroll_offset_y(&app, scroll), 0.0);
-
     move_pointer_to_node(&mut app, select_trigger);
     dispatch_keyboard_event(&mut app, KeyCode::Tab);
     assert_eq!(focused_node(&app), Some(select_trigger));
@@ -1090,7 +1089,6 @@ fn select_and_dropdown_arrow_navigation_keeps_scrollable_parent_stationary() {
     assert!(!select_open.get_untracked());
     assert_eq!(scroll_offset_y(&app, scroll), 0.0);
     assert_eq!(node_screen_bounds(&app, select_trigger), select_bounds);
-
     click_node_with_pointer(&mut app, dropdown_trigger);
     assert_eq!(focused_node(&app), Some(dropdown_trigger));
     assert!(dropdown_open.get_untracked());
@@ -1104,7 +1102,6 @@ fn select_and_dropdown_arrow_navigation_keeps_scrollable_parent_stationary() {
     assert!(!dropdown_open.get_untracked());
     assert_eq!(scroll_offset_y(&app, scroll), 0.0);
     assert_eq!(node_screen_bounds(&app, dropdown_trigger), dropdown_bounds);
-
     click_node_with_pointer(&mut app, outside);
     assert_eq!(focused_node(&app), Some(outside));
     dispatch_keyboard_event(&mut app, KeyCode::ArrowDown);

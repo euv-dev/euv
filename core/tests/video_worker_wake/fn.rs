@@ -68,12 +68,34 @@ fn wait_for_worker_park(pipeline: &VideoPlaybackPipeline) -> (u64, u64) {
 }
 
 fn wait_for_worker_park_after(pipeline: &VideoPlaybackPipeline, previous_parks: u64) -> (u64, u64) {
+    wait_for_settled_park(previous_parks, || pipeline.worker_wake_stats())
+}
+
+#[test]
+fn park_probe_requires_a_new_stable_snapshot_after_a_pending_wake() {
+    let samples: [(u64, u64); 5] = [(4, 2), (4, 2), (5, 2), (6, 2), (6, 2)];
+    let mut observations: usize = 0;
+    let settled: (u64, u64) = wait_for_settled_park(4, || {
+        let stats: (u64, u64) = samples[observations];
+        observations += 1;
+        stats
+    });
+    assert_eq!(settled, (6, 2));
+    assert_eq!(observations, samples.len());
+}
+
+fn wait_for_settled_park<ReadStats>(previous_parks: u64, mut read_stats: ReadStats) -> (u64, u64)
+where
+    ReadStats: FnMut() -> (u64, u64),
+{
     let deadline: Instant = Instant::now() + Duration::from_secs(1);
+    let mut last: Option<(u64, u64)> = None;
     loop {
-        let stats: (u64, u64) = pipeline.worker_wake_stats();
-        if stats.0 > previous_parks {
+        let stats: (u64, u64) = read_stats();
+        if stats.0 > previous_parks && last == Some(stats) {
             return stats;
         }
+        last = Some(stats);
         assert!(
             Instant::now() < deadline,
             "worker did not park after {} previous parks: {:?}",
@@ -114,8 +136,10 @@ fn video_worker_pause_parks_without_idle_polling_and_play_resumes_promptly() {
     assert_eq!(pipeline.worker_wake_stats(), settled_stats);
     let resume_started: Instant = Instant::now();
     pipeline.play();
-    let _: Instant = decoded_rx.recv_timeout(Duration::from_secs(1)).unwrap();
-    let resume_latency: Duration = Instant::now().saturating_duration_since(resume_started);
+    let worker_at: Instant = decoded_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    let resume_latency: Duration = worker_at
+        .checked_duration_since(resume_started)
+        .expect("worker event predates its trigger");
     assert!(resume_latency < Duration::from_millis(1));
     let resumed_stats: (u64, u64) = pipeline.worker_wake_stats();
     assert!(resumed_stats.1 > settled_stats.1);
@@ -154,8 +178,10 @@ fn video_worker_seek_wakes_paused_worker_and_flushes_promptly() {
     let settled_stats: (u64, u64) = wait_for_worker_park(&pipeline);
     let seek_started: Instant = Instant::now();
     let generation: u64 = pipeline.seek_us(33_333);
-    let _: Instant = flushed_rx.recv_timeout(Duration::from_millis(250)).unwrap();
-    let seek_latency: Duration = Instant::now().saturating_duration_since(seek_started);
+    let worker_at: Instant = flushed_rx.recv_timeout(Duration::from_millis(250)).unwrap();
+    let seek_latency: Duration = worker_at
+        .checked_duration_since(seek_started)
+        .expect("worker event predates its trigger");
     assert!(seek_latency < Duration::from_millis(1));
     assert_eq!(generation, 2);
     assert_eq!(pipeline.queued_frame_count(), 0);
@@ -207,8 +233,10 @@ fn video_worker_frame_consumption_wakes_queue_full_worker_promptly() {
             ..
         }
     ));
-    let _: Instant = decoded_rx.recv_timeout(Duration::from_millis(250)).unwrap();
-    let consume_latency: Duration = Instant::now().saturating_duration_since(consume_started);
+    let worker_at: Instant = decoded_rx.recv_timeout(Duration::from_millis(250)).unwrap();
+    let consume_latency: Duration = worker_at
+        .checked_duration_since(consume_started)
+        .expect("worker event predates its trigger");
     assert!(consume_latency < Duration::from_millis(1));
     let consumed_stats: (u64, u64) = pipeline.worker_wake_stats();
     assert!(consumed_stats.1 > settled_stats.1);
@@ -330,8 +358,10 @@ fn video_worker_rapid_pause_play_cycles_never_lose_wakeups() {
         thread::sleep(Duration::from_micros(25));
         let resume_started: Instant = Instant::now();
         pipeline.play();
-        let _: Instant = decoded_rx.recv_timeout(Duration::from_secs(1)).unwrap();
-        let resume_latency: Duration = Instant::now().saturating_duration_since(resume_started);
+        let worker_at: Instant = decoded_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        let resume_latency: Duration = worker_at
+            .checked_duration_since(resume_started)
+            .expect("worker event predates its trigger");
         assert!(resume_latency < Duration::from_millis(1));
         worst_resume = worst_resume.max(resume_latency);
         assert!(pipeline.worker_wake_stats().1 > paused_stats.1);
