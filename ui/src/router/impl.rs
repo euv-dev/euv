@@ -814,6 +814,74 @@ impl EuvRouterOutlet {
             .unwrap_or_else(|| vp_sig.get_untracked().get_width().max(320.0))
     }
 
+    /// Returns `true` when the active runtime uses the mobile coupled horizontal route slide transition.
+    ///
+    /// Desktop hosts retain the vertical fade even in narrow windows. Touch hosts
+    /// slide; Web and platform-neutral headless hosts adapt to viewport width.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Runtime host, including an explicitly emulated platform.
+    /// - `f32` - Current viewport width in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether to animate both pages edge to edge.
+    #[must_use]
+    fn is_mobile_transition_mode(platform: PlatformKind, viewport_width: f32) -> bool {
+        match platform {
+            PlatformKind::Web | PlatformKind::Headless => {
+                viewport_width < DESKTOP_LAYOUT_BREAKPOINT
+            }
+            PlatformKind::MiniApp | PlatformKind::QuickApp | PlatformKind::Wearable => true,
+            _ => platform.is_mobile_or_tablet(),
+        }
+    }
+
+    /// Plays the non-mobile upward fade-glide page transition aligned 1-to-1 with `euv-agent`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable retained scene tree.
+    /// - `NodeId` - Incoming page wrapper node handle.
+    fn start_non_mobile_route_enter(tree: &mut SceneTree, wrapper: NodeId) {
+        let dur: f32 = motion_duration(MOTION_MICRO_SECS);
+        if dur <= 0.0 {
+            if let Some(node) = tree.get_node_mut(wrapper) {
+                let _: &mut PaintStyle = node
+                    .get_mut_style()
+                    .get_mut_paint()
+                    .set_opacity(1.0)
+                    .set_transform(Transform2D::default());
+                tree.mark_dirty(wrapper, DIRTY_PAINT);
+            }
+            return;
+        }
+        if let Some(node) = tree.get_node_mut(wrapper) {
+            let _: &mut PaintStyle = node
+                .get_mut_style()
+                .get_mut_paint()
+                .set_opacity(0.0)
+                .set_transform(Transform2D::new(
+                    0.0,
+                    ROUTER_NON_MOBILE_ENTER_Y_PX,
+                    1.0,
+                    1.0,
+                    0.0,
+                ));
+            tree.mark_dirty(wrapper, DIRTY_PAINT);
+        }
+        let transition: NodeTransition = NodeTransition::for_node(wrapper)
+            .with_duration(dur)
+            .with_easing(MOTION_EASE_ENTER)
+            .with_opacity(0.0, 1.0)
+            .with_offset(
+                Point::new(0.0, ROUTER_NON_MOBILE_ENTER_Y_PX),
+                Point::new(0.0, 0.0),
+            );
+        tree.start_transition(transition);
+    }
+
     /// Checks in a single early-exit iterative pass whether any node inside `root`'s subtree has attached `Lifecycle` observers.
     ///
     /// # Arguments
@@ -876,17 +944,20 @@ impl EuvRouterOutlet {
                 Interact::PointerEvents(PointerEvents::None)
                 Layout::ZIndex(ZIndex::Layer(Z_INDEX_EXIT_TOAST))
             };
+            let toast_tokens: ThemeTokens = live_tokens_untracked(ThemeTokens::default());
+            let toast_palette: ThemePalette = toast_tokens.get_palette();
+            let toast_geo: ThemeGeometry = toast_tokens.get_geometry();
             let row_style: Style = style! {
                 Space::Padding(Edges::symmetric(10.0, 20.0))
-                Paint::Background(Color::rgba(17, 24, 39, 236))
-                Paint::Border(Border::new(1.0, Color::rgba(255, 255, 255, 36)))
+                Paint::Background(toast_palette.get_card())
+                Paint::Border(Border::new(toast_geo.get_border_width(), toast_palette.get_border()))
                 Paint::Radius(Length::Number(EXIT_TOAST_RADIUS))
-                Paint::Shadow(Shadow::new(0.0, 8.0, 24.0, 0.0, Color::rgba(0, 0, 0, 84)))
+                Paint::Shadow(toast_geo.get_shadow_lg())
             };
             let text_style: Style = style! {
                 Text::Size(Length::Number(13.5))
                 Text::Weight(FontWeight::Medium)
-                Text::Color(Color::rgb(248, 250, 252))
+                Text::Color(toast_palette.get_card_foreground())
                 Text::Align(TextAlign::Center)
             };
             view! {
@@ -1149,6 +1220,7 @@ impl EuvRouterOutlet {
         let host: NodeId = ctx.view(host_style);
         let router: EuvRouter = self.get_router().clone();
         let route_order: Vec<String> = self.get_route_order().clone();
+        let host_platform: PlatformKind = ctx.get_platform();
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let safe_area_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let swipe_drag_sig: Signal<f32> = ctx.get_swipe_drag_offset();
@@ -1962,6 +2034,11 @@ impl EuvRouterOutlet {
                     .as_ref()
                     .map(|event_ref_next: &EuvCachedPage| event_ref_next.dynamic_rev == cur_dyn_rev)
                     .unwrap_or(false);
+                let use_mobile_slide: bool = active_drag_opt.is_some()
+                    || Self::is_mobile_transition_mode(
+                        host_platform,
+                        vp_sig.get_untracked().get_width(),
+                    );
                 let fast_fused_swap: bool = route_changed
                     && reusable
                     && cached_hit.is_some()
@@ -2092,47 +2169,94 @@ impl EuvRouterOutlet {
                                 if has_trans {
                                     tree.cancel_node_transitions(prev_entry.wrapper);
                                 }
-                                if let Some(item_count_cur) = tree.get_node_mut(prev_entry.wrapper)
+                                if use_mobile_slide {
+                                    if let Some(item_count_cur) =
+                                        tree.get_node_mut(prev_entry.wrapper)
+                                    {
+                                        let computed_style_next: &mut Style =
+                                            item_count_cur.get_mut_style();
+                                        computed_style_next
+                                            .get_mut_layout()
+                                            .set_position(Position::Absolute)
+                                            .set_top(Some(0.0))
+                                            .set_right(Some(0.0))
+                                            .set_bottom(Some(0.0))
+                                            .set_left(Some(0.0))
+                                            .set_z_index(0);
+                                        computed_style_next
+                                            .get_mut_paint()
+                                            .set_pointer_events(PointerEvents::None);
+                                    }
+                                    tree.start_transition(coupled_exit.with_hide_on_complete(true));
+                                } else if let Some(item_count_cur) =
+                                    tree.get_node_mut(prev_entry.wrapper)
                                 {
                                     let computed_style_next: &mut Style =
                                         item_count_cur.get_mut_style();
                                     computed_style_next
                                         .get_mut_layout()
-                                        .set_position(Position::Absolute)
-                                        .set_top(Some(0.0))
-                                        .set_right(Some(0.0))
+                                        .set_display(Display::None)
+                                        .set_position(Position::Relative)
+                                        .set_top(None)
+                                        .set_right(None)
                                         .set_bottom(None)
-                                        .set_left(Some(0.0))
+                                        .set_left(None)
                                         .set_z_index(0);
                                     computed_style_next
                                         .get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None);
+                                        .set_pointer_events(PointerEvents::None)
+                                        .set_opacity(1.0)
+                                        .set_transform(Transform2D::default());
                                 }
-                                tree.start_transition(coupled_exit.with_hide_on_complete(true));
-                                tree.mark_dirty(prev_entry.wrapper, DIRTY_LAYOUT | DIRTY_PAINT);
+                                tree.mark_dirty(
+                                    prev_entry.wrapper,
+                                    (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT,
+                                );
                                 obs
                             } else {
                                 if has_trans {
                                     tree.cancel_node_transitions(prev_entry.wrapper);
                                 }
-                                if let Some(item_count_slot) = tree.get_node_mut(prev_entry.wrapper)
+                                if use_mobile_slide {
+                                    if let Some(item_count_slot) =
+                                        tree.get_node_mut(prev_entry.wrapper)
+                                    {
+                                        let computed_style_alt: &mut Style =
+                                            item_count_slot.get_mut_style();
+                                        computed_style_alt
+                                            .get_mut_layout()
+                                            .set_position(Position::Absolute)
+                                            .set_top(Some(0.0))
+                                            .set_right(Some(0.0))
+                                            .set_bottom(Some(0.0))
+                                            .set_left(Some(0.0))
+                                            .set_z_index(0);
+                                        computed_style_alt
+                                            .get_mut_paint()
+                                            .set_pointer_events(PointerEvents::None)
+                                            .set_opacity(1.0);
+                                    }
+                                    tree.start_transition(coupled_exit);
+                                } else if let Some(item_count_slot) =
+                                    tree.get_node_mut(prev_entry.wrapper)
                                 {
                                     let computed_style_alt: &mut Style =
                                         item_count_slot.get_mut_style();
                                     computed_style_alt
                                         .get_mut_layout()
-                                        .set_position(Position::Absolute)
-                                        .set_top(Some(0.0))
-                                        .set_right(Some(0.0))
-                                        .set_bottom(Some(0.0))
-                                        .set_left(Some(0.0))
+                                        .set_display(Display::None)
+                                        .set_position(Position::Relative)
+                                        .set_top(None)
+                                        .set_right(None)
+                                        .set_bottom(None)
+                                        .set_left(None)
                                         .set_z_index(0);
                                     computed_style_alt
                                         .get_mut_paint()
                                         .set_pointer_events(PointerEvents::None)
-                                        .set_opacity(1.0);
+                                        .set_opacity(1.0)
+                                        .set_transform(Transform2D::default());
                                 }
-                                tree.start_transition(coupled_exit);
                                 tree.mark_dirty(prev_entry.wrapper, DIRTY_LAYOUT | DIRTY_PAINT);
                                 Vec::new()
                             };
@@ -2166,17 +2290,38 @@ impl EuvRouterOutlet {
                                     .set_opacity(1.0)
                                     .set_transform(Transform2D::default());
                             }
-                            let needs_subtree_relayout: bool = theme_changed
-                                || tree.get_node(hit.wrapper).is_none_or(|n: &SceneNode| {
-                                    let b: Rect = n.get_layout_box().get_bounds();
-                                    b.get_width() <= 0.0 || b.get_height() <= 0.0
-                                });
-                            let dirty_l: u16 = if needs_subtree_relayout {
-                                DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT
-                            } else {
-                                DIRTY_LAYOUT
-                            };
-                            tree.mark_dirty(hit.wrapper, dirty_l | DIRTY_PAINT);
+                            let _: bool = theme_changed;
+                            let siblings: Vec<NodeId> = tree.children_vec(host);
+                            for sib_id in siblings.into_iter() {
+                                if sib_id != hit.wrapper && sib_id != prev_entry.wrapper {
+                                    tree.cancel_subtree_transitions(sib_id);
+                                    if let Some(sib_node) = tree.get_node_mut(sib_id) {
+                                        let st: &mut Style = sib_node.get_mut_style();
+                                        if st.get_layout().get_display() != Display::None {
+                                            st.get_mut_layout()
+                                                .set_display(Display::None)
+                                                .set_position(Position::Relative)
+                                                .set_top(None)
+                                                .set_right(None)
+                                                .set_bottom(None)
+                                                .set_left(None)
+                                                .set_z_index(0);
+                                            st.get_mut_paint()
+                                                .set_pointer_events(PointerEvents::None)
+                                                .set_opacity(1.0)
+                                                .set_transform(Transform2D::default());
+                                            tree.mark_dirty(
+                                                sib_id,
+                                                (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            tree.mark_dirty(
+                                hit.wrapper,
+                                (DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT) | DIRTY_PAINT,
+                            );
                             if let Ok(mut reg) = router.get_retained_layers().try_borrow_mut() {
                                 let _: Option<RetainedScrollLayer> =
                                     reg.restore_page_state(tree, &active_path);
@@ -2204,23 +2349,27 @@ impl EuvRouterOutlet {
                             {
                                 remap_subtree_theme_in_place(tree, hit.wrapper, old_t, new_t);
                             }
-                            let transform_val: NodeTransition = if slide_dir.abs() > 0.01 {
-                                NodeTransition::slide_fade(
-                                    hit.wrapper,
-                                    Point::new(start_enter_tx, 0.0),
-                                    Point::new(0.0, 0.0),
-                                    1.0,
-                                    1.0,
-                                    slide_dur,
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_EXIT)
+                            if !use_mobile_slide {
+                                Self::start_non_mobile_route_enter(tree, hit.wrapper);
                             } else {
-                                NodeTransition::route_enter(hit.wrapper)
-                                    .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
-                                    .with_easing(MOTION_EASE_ENTER)
-                            };
-                            tree.start_transition(transform_val);
+                                let transform_val: NodeTransition = if slide_dir.abs() > 0.01 {
+                                    NodeTransition::slide_fade(
+                                        hit.wrapper,
+                                        Point::new(start_enter_tx, 0.0),
+                                        Point::new(0.0, 0.0),
+                                        1.0,
+                                        1.0,
+                                        slide_dur,
+                                        false,
+                                    )
+                                    .with_easing(MOTION_EASE_EXIT)
+                                } else {
+                                    NodeTransition::route_enter(hit.wrapper)
+                                        .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
+                                        .with_easing(MOTION_EASE_ENTER)
+                                };
+                                tree.start_transition(transform_val);
+                            }
                             let entering_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> =
                                 if hit.has_lifecycle {
                                     tree.collect_subtree_lifecycles(hit.page_node)
@@ -2439,31 +2588,56 @@ impl EuvRouterOutlet {
                                 let _: Vec<u64> = ctrl.freeze_page(prev_entry.page_id, Some(snap));
                             }
                             prev_entry.scope.freeze();
-                            scene.freeze_subtree_animated(prev_entry.wrapper, coupled_exit);
+                            if use_mobile_slide {
+                                scene.freeze_subtree_animated(prev_entry.wrapper, coupled_exit);
+                            } else {
+                                scene.freeze_subtree(prev_entry.wrapper);
+                            }
                         }
                         PageRetention::Alive => {
                             scene.with_write(
                                 |tree: &mut SceneTree| {
                                     tree.cancel_subtree_transitions(prev_entry.wrapper);
-                                    if let Some(item_count_4) =
+                                    if use_mobile_slide {
+                                        if let Some(item_count_4) =
+                                            tree.get_node_mut(prev_entry.wrapper)
+                                        {
+                                            let computed_style_cur: &mut Style =
+                                                item_count_4.get_mut_style();
+                                            computed_style_cur
+                                                .get_mut_layout()
+                                                .set_position(Position::Absolute)
+                                                .set_top(Some(0.0))
+                                                .set_right(Some(0.0))
+                                                .set_bottom(Some(0.0))
+                                                .set_left(Some(0.0))
+                                                .set_z_index(0);
+                                            computed_style_cur
+                                                .get_mut_paint()
+                                                .set_pointer_events(PointerEvents::None)
+                                                .set_opacity(1.0);
+                                        }
+                                        tree.start_transition(coupled_exit);
+                                    } else if let Some(item_count_4) =
                                         tree.get_node_mut(prev_entry.wrapper)
                                     {
                                         let computed_style_cur: &mut Style =
                                             item_count_4.get_mut_style();
                                         computed_style_cur
                                             .get_mut_layout()
-                                            .set_position(Position::Absolute)
-                                            .set_top(Some(0.0))
-                                            .set_right(Some(0.0))
-                                            .set_bottom(Some(0.0))
-                                            .set_left(Some(0.0))
+                                            .set_display(Display::None)
+                                            .set_position(Position::Relative)
+                                            .set_top(None)
+                                            .set_right(None)
+                                            .set_bottom(None)
+                                            .set_left(None)
                                             .set_z_index(0);
                                         computed_style_cur
                                             .get_mut_paint()
                                             .set_pointer_events(PointerEvents::None)
-                                            .set_opacity(1.0);
+                                            .set_opacity(1.0)
+                                            .set_transform(Transform2D::default());
                                     }
-                                    tree.start_transition(coupled_exit);
                                     tree.mark_dirty(prev_entry.wrapper, DIRTY_LAYOUT | DIRTY_PAINT);
                                 },
                                 (),
@@ -2541,23 +2715,28 @@ impl EuvRouterOutlet {
                                 remap_subtree_theme_in_place(tree, hit.wrapper, old_t, new_t);
                             }
                             if route_changed {
-                                let object_transform: NodeTransition = if slide_dir.abs() > 0.01 {
-                                    NodeTransition::slide_fade(
-                                        hit.wrapper,
-                                        Point::new(start_enter_tx, 0.0),
-                                        Point::new(0.0, 0.0),
-                                        1.0,
-                                        1.0,
-                                        slide_dur,
-                                        false,
-                                    )
-                                    .with_easing(MOTION_EASE_EXIT)
+                                if !use_mobile_slide {
+                                    Self::start_non_mobile_route_enter(tree, hit.wrapper);
                                 } else {
-                                    NodeTransition::route_enter(hit.wrapper)
-                                        .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
-                                        .with_easing(MOTION_EASE_ENTER)
-                                };
-                                tree.start_transition(object_transform);
+                                    let object_transform: NodeTransition = if slide_dir.abs() > 0.01
+                                    {
+                                        NodeTransition::slide_fade(
+                                            hit.wrapper,
+                                            Point::new(start_enter_tx, 0.0),
+                                            Point::new(0.0, 0.0),
+                                            1.0,
+                                            1.0,
+                                            slide_dur,
+                                            false,
+                                        )
+                                        .with_easing(MOTION_EASE_EXIT)
+                                    } else {
+                                        NodeTransition::route_enter(hit.wrapper)
+                                            .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
+                                            .with_easing(MOTION_EASE_ENTER)
+                                    };
+                                    tree.start_transition(object_transform);
+                                }
                                 if hit.has_lifecycle {
                                     tree.collect_subtree_lifecycles(hit.page_node)
                                 } else {
@@ -2641,23 +2820,32 @@ impl EuvRouterOutlet {
                         .map(|text_value_next: Ref<'_, Option<String>>| text_value_next.is_none())
                         .unwrap_or(true);
                     if !is_initial {
-                        let transform_val_primary: NodeTransition = if slide_dir.abs() > 0.01 {
-                            NodeTransition::slide_fade(
-                                wrapper,
-                                Point::new(start_enter_tx, 0.0),
-                                Point::new(0.0, 0.0),
-                                1.0,
-                                1.0,
-                                slide_dur,
-                                false,
-                            )
-                            .with_easing(MOTION_EASE_EXIT)
+                        if !use_mobile_slide {
+                            scene.with_write(
+                                |tree: &mut SceneTree| {
+                                    Self::start_non_mobile_route_enter(tree, wrapper);
+                                },
+                                (),
+                            );
                         } else {
-                            NodeTransition::route_enter(wrapper)
-                                .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
-                                .with_easing(MOTION_EASE_ENTER)
-                        };
-                        scene.start_transition(transform_val_primary);
+                            let transform_val_primary: NodeTransition = if slide_dir.abs() > 0.01 {
+                                NodeTransition::slide_fade(
+                                    wrapper,
+                                    Point::new(start_enter_tx, 0.0),
+                                    Point::new(0.0, 0.0),
+                                    1.0,
+                                    1.0,
+                                    slide_dur,
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_EXIT)
+                            } else {
+                                NodeTransition::route_enter(wrapper)
+                                    .with_duration(motion_duration(MOTION_EMPHASIZED_SECS))
+                                    .with_easing(MOTION_EASE_ENTER)
+                            };
+                            scene.start_transition(transform_val_primary);
+                        }
                     }
                 }
                 if route_changed {

@@ -4,6 +4,9 @@ pub(crate) const COMBOBOX_DEFAULT_PLACEHOLDER: &str = "Search options...";
 /// Default fallback label when no option is selected in `EuvCombobox`.
 pub(crate) const COMBOBOX_EMPTY_SELECTION: &str = "Select option...";
 
+/// Accessible trigger label for `EuvCombobox`.
+pub(crate) const COMBOBOX_TRIGGER_A11Y: &str = "Combobox";
+
 /// Default filter placeholder shown inside `EuvDataTable`.
 pub(crate) const DATATABLE_FILTER_PLACEHOLDER: &str = "Filter table rows...";
 

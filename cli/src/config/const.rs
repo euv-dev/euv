@@ -6,7 +6,6 @@ pub const CARGO_LOCK_NAME: &str = "Cargo.lock";
 pub const CRATE_WASM_BINDGEN: &str = "wasm-bindgen";
 
 pub(crate) const FALLBACK_CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
-
 pub(crate) const SECTION_APP: &str = "app";
 pub(crate) const SECTION_BUILD: &str = "build";
 pub(crate) const SECTION_OTA: &str = "ota";
@@ -22,6 +21,8 @@ pub(crate) const KEY_NAME: &str = "name";
 pub(crate) const KEY_VERSION: &str = "version";
 pub(crate) const KEY_VERSION_WORKSPACE: &str = "version.workspace";
 pub(crate) const KEY_BUNDLE_ID: &str = "bundle_id";
+pub(crate) const KEY_PACKAGE_ID: &str = "package_id";
+pub(crate) const KEY_ID: &str = "id";
 pub(crate) const KEY_PACKAGE: &str = "package";
 pub(crate) const KEY_ICON: &str = "icon";
 pub(crate) const KEY_DEFAULT_TARGETS: &str = "default_targets";

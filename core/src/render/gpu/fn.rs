@@ -5862,7 +5862,12 @@ pub fn compile_display_list_direct_gpu_batch(
                 rect,
                 buffer,
                 radius,
+                opacity,
             } => {
+                let eff_op: f32 = opacity.clamp(0.0, 1.0);
+                if eff_op <= 0.001 {
+                    continue;
+                }
                 let snapped: Rect = snap_physical_rect(*rect, scale);
                 let img_w: u32 = buffer.get_width();
                 let img_h: u32 = buffer.get_height();
@@ -5888,7 +5893,7 @@ pub fn compile_display_list_direct_gpu_batch(
                         snapped.get_height(),
                     ],
                     clip: clip_arr,
-                    color: [1.0, 1.0, 1.0, 1.0],
+                    color: [1.0, 1.0, 1.0, eff_op],
                     secondary_color: [0.0; 4],
                     radii: [
                         radius.get_top_left() * scale,
@@ -5922,7 +5927,12 @@ pub fn compile_display_list_direct_gpu_batch(
                 height,
                 pixels,
                 radius,
+                opacity,
             } => {
+                let eff_op: f32 = opacity.clamp(0.0, 1.0);
+                if eff_op <= 0.001 {
+                    continue;
+                }
                 let snapped: Rect = snap_physical_rect(*rect, scale);
                 if *width == 0
                     || *height == 0
@@ -5946,7 +5956,7 @@ pub fn compile_display_list_direct_gpu_batch(
                         snapped.get_height(),
                     ],
                     clip: clip_arr,
-                    color: [1.0, 1.0, 1.0, 1.0],
+                    color: [1.0, 1.0, 1.0, eff_op],
                     secondary_color: [0.0; 4],
                     radii: [
                         radius.get_top_left() * scale,

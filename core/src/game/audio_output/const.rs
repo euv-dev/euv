@@ -71,6 +71,14 @@ pub(crate) const COREAUDIO_PROP_SET_RENDER_CALLBACK: u32 = 23;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const COREAUDIO_SCOPE_INPUT: u32 = 1;
 
+/// CoreAudio output scope identifier `kAudioUnitScope_Output` (`2`).
+#[cfg(target_os = "ios")]
+pub(crate) const COREAUDIO_SCOPE_OUTPUT: u32 = 2;
+
+/// CoreAudio property identifier `kAudioOutputUnitProperty_EnableIO` (`2003`) for iOS RemoteIO.
+#[cfg(target_os = "ios")]
+pub(crate) const COREAUDIO_PROP_ENABLE_IO: u32 = 2003;
+
 /// CoreAudio output bus index `0`.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const COREAUDIO_BUS_OUTPUT: u32 = 0;

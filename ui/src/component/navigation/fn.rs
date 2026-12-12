@@ -1,5 +1,47 @@
 use super::*;
 
+/// Returns whether `haystack` contains `needle` using ASCII case-insensitive matching without allocating.
+///
+/// # Arguments
+///
+/// - `&str` - Text searched for the needle.
+/// - `&str` - ASCII needle to find.
+///
+/// # Returns
+///
+/// - `bool` - Whether a case-insensitive match exists.
+#[must_use]
+pub(crate) fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window: &[u8]| window.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+/// Returns whether `haystack` ends with `needle` using ASCII case-insensitive matching without allocating.
+///
+/// # Arguments
+///
+/// - `&str` - Text searched for the suffix.
+/// - `&str` - ASCII suffix to find.
+///
+/// # Returns
+///
+/// - `bool` - Whether a case-insensitive suffix match exists.
+#[must_use]
+pub(crate) fn ends_with_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack
+        .as_bytes()
+        .get(haystack.len().saturating_sub(needle.len())..)
+        .is_some_and(|suffix: &[u8]| suffix.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
 /// Draws a crisp anti-aliased vector icon for a floating `EuvBottomNav` tab item.
 ///
 /// # Arguments
@@ -19,12 +61,10 @@ pub(crate) fn draw_bottom_nav_icon(
     let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
     let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
     let stroke: f32 = 1.65;
-    let p_low: String = path.to_ascii_lowercase();
-    let l_low: String = label.to_ascii_lowercase();
-    if p_low == "/"
-        || p_low.contains(NAV_ICON_HOME)
-        || p_low.contains(NAV_ICON_OVERVIEW)
-        || l_low.contains(NAV_ICON_HOME)
+    if path.eq_ignore_ascii_case("/")
+        || contains_ascii_ignore_case(path, NAV_ICON_HOME)
+        || contains_ascii_ignore_case(path, NAV_ICON_OVERVIEW)
+        || contains_ascii_ignore_case(label, NAV_ICON_HOME)
     {
         let top: Point = Point::new(cx, cy - 6.5);
         let roof_l: Point = Point::new(cx - 7.0, cy - 0.5);
@@ -71,9 +111,9 @@ pub(crate) fn draw_bottom_nav_icon(
         });
         return;
     }
-    if p_low.contains(NAV_ICON_MARKDOWN)
-        || p_low.contains(NAV_ICON_DOCS)
-        || l_low.contains(NAV_ICON_DOCS)
+    if contains_ascii_ignore_case(path, NAV_ICON_MARKDOWN)
+        || contains_ascii_ignore_case(path, NAV_ICON_DOCS)
+        || contains_ascii_ignore_case(label, NAV_ICON_DOCS)
     {
         display_list.push(DrawCommand::FillRoundedRect {
             rect: Rect::new(cx - 5.5, cy - 6.5, 11.0, 13.0),
@@ -101,10 +141,10 @@ pub(crate) fn draw_bottom_nav_icon(
         });
         return;
     }
-    if p_low.contains(NAV_ICON_CASES)
-        || p_low.contains(NAV_ICON_FORMS)
-        || p_low.ends_with(NAV_ICON_LAB_SUFFIX)
-        || l_low.contains(NAV_ICON_CASES)
+    if contains_ascii_ignore_case(path, NAV_ICON_CASES)
+        || contains_ascii_ignore_case(path, NAV_ICON_FORMS)
+        || ends_with_ascii_ignore_case(path, NAV_ICON_LAB_SUFFIX)
+        || contains_ascii_ignore_case(label, NAV_ICON_CASES)
     {
         let sz: f32 = 5.2;
         let gap: f32 = 1.6;
@@ -122,9 +162,9 @@ pub(crate) fn draw_bottom_nav_icon(
         }
         return;
     }
-    if p_low.contains(NAV_ICON_STRESS)
-        || p_low.contains(NAV_ICON_PERF)
-        || l_low.contains(NAV_ICON_STRESS)
+    if contains_ascii_ignore_case(path, NAV_ICON_STRESS)
+        || contains_ascii_ignore_case(path, NAV_ICON_PERF)
+        || contains_ascii_ignore_case(label, NAV_ICON_STRESS)
     {
         let p0: Point = Point::new(cx + 1.2, cy - 6.5);
         let p1: Point = Point::new(cx - 5.0, cy + 0.6);
@@ -144,7 +184,10 @@ pub(crate) fn draw_bottom_nav_icon(
         }
         return;
     }
-    if p_low.contains(NAV_ICON_GAME) || p_low.contains("3d") || l_low.contains("3d") {
+    if contains_ascii_ignore_case(path, NAV_ICON_GAME)
+        || contains_ascii_ignore_case(path, "3d")
+        || contains_ascii_ignore_case(label, "3d")
+    {
         let top: Point = Point::new(cx, cy - 6.6);
         let mid: Point = Point::new(cx, cy);
         let bot: Point = Point::new(cx, cy + 6.6);

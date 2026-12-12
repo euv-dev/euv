@@ -1019,10 +1019,39 @@ fn gpu_ocean_and_racing_shaders_enforce_nyquist_toksvig_and_realistic_palette_pa
     ] {
         assert!(standalone_ocean.contains("fresnel"));
     }
-    assert!(MSL_GPU_SCENE_SHADER.contains("0.25 * clearcoat"));
-    assert!(MSL_GPU_SCENE_SHADER.contains("clearcoat * 0.62"));
-    assert!(GLSL_ES3_SCENE_3D_MESH_FRAG.contains("clearcoat * 0.28"));
-    assert!(GLSL_ES3_SCENE_3D_MESH_FRAG.contains("clearcoat * 0.72"));
+    let windows_mesh: &str = include_str!("../../src/platform/windows/const.rs")
+        .split_once("HLSL_SCENE_3D_SHADER: &str = r#\"")
+        .unwrap()
+        .1
+        .split_once("\"#;")
+        .unwrap()
+        .0;
+    for (shader, eligibility, direct, strength) in [
+        (
+            MSL_GPU_SCENE_SHADER,
+            "in.detail_mode < 0.5 && in.submat_mode < 1.5",
+            "cc_ndf * cc_f * 0.25 * clearcoat",
+            "? 0.85 : 0.0",
+        ),
+        (
+            GLSL_ES3_SCENE_3D_MESH_FRAG,
+            "v_detail_mode < 0.5 && v_submat_mode < 1.5",
+            "cc_ndf * cc_f * clearcoat * 0.25",
+            "clearcoat = 0.85",
+        ),
+        (
+            windows_mesh,
+            "detail_mode < 0.5 && submat_mode < 1.5",
+            "cc_ndf * cc_f * clearcoat * 0.25",
+            "? 0.85 : 0.0",
+        ),
+    ] {
+        assert!(shader.contains(eligibility), "missing {eligibility}");
+        assert!(shader.contains("metallic > 0.22 || roughness < 0.36"));
+        assert!(shader.contains(strength));
+        assert!(shader.contains(direct));
+        assert!(shader.contains("clearcoat * 0.62"));
+    }
     for racing_src in [MSL_GPU_SCENE_SHADER, GLSL_ES3_SCENE_3D_MESH_FRAG] {
         assert!(racing_src.contains("base_col * 1.38"));
         assert!(racing_src.contains("0.036, 0.038, 0.042"));

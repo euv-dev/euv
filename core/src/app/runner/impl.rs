@@ -2331,14 +2331,16 @@ impl App {
                     0.0
                 };
                 let effective_visible: bool = *visible && safe_height > 0.0;
-                let _: bool = self
-                    .get_context()
-                    .get_keyboard_visible()
-                    .set_if_changed(effective_visible);
-                let _: bool = self
-                    .get_context()
-                    .get_keyboard_height()
-                    .set_if_changed(safe_height);
+                batch(|| {
+                    let _: bool = self
+                        .get_context()
+                        .get_keyboard_visible()
+                        .set_if_changed(effective_visible);
+                    let _: bool = self
+                        .get_context()
+                        .get_keyboard_height()
+                        .set_if_changed(safe_height);
+                });
                 if !effective_visible {
                     self.set_last_ime_active(false);
                 }
@@ -4399,7 +4401,10 @@ impl App {
                             if full_reason == FullRedrawReason::None {
                                 full_reason = FullRedrawReason::Forced;
                             }
-                        } else if contained_in_scroll {
+                        } else if contained_in_scroll
+                            && !anim_ticked
+                            && !tree.has_active_transitions()
+                        {
                             let mut tight_scroll: DamageRegion = DamageRegion::default();
                             for &(sid, _) in frame_arena.stashed_scroll_nodes.iter() {
                                 if let Some(logical_rect) = tree.node_conservative_logical_rect(sid)
@@ -4414,6 +4419,18 @@ impl App {
                             }
                             if tight_scroll.bounds_rect().is_some() {
                                 damage = tight_scroll;
+                            }
+                        } else if contained_in_scroll {
+                            for &(sid, _) in frame_arena.stashed_scroll_nodes.iter() {
+                                if let Some(logical_rect) = tree.node_conservative_logical_rect(sid)
+                                {
+                                    damage.add_rect(Rect::new(
+                                        (logical_rect.get_x() * scale).floor(),
+                                        (logical_rect.get_y() * scale).floor(),
+                                        (logical_rect.get_width() * scale).ceil() + 2.0,
+                                        (logical_rect.get_height() * scale).ceil() + 2.0,
+                                    ));
+                                }
                             }
                         } else if l_report.fallback_kind != LAYOUT_FALLBACK_NONE {
                             damage = DamageRegion::full();

@@ -20,3 +20,5 @@ pub(crate) const ROUTER_MAX_RETAINED_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const ROUTER_MAX_SNAPSHOT_BYTES: usize = 64 * 1024;
 /// Native IME bridge action argument dismissing the mobile soft keyboard on route navigation.
 pub(crate) const ROUTER_IME_ACTION_HIDE: &str = "hide";
+/// Upward glide offset in logical pixels for non-mobile route transitions (aligned with `euv-agent`).
+pub(crate) const ROUTER_NON_MOBILE_ENTER_Y_PX: f32 = 14.0;

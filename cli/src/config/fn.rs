@@ -475,7 +475,9 @@ fn apply_euv_toml_entry(
             let _: &mut EuvAppConfig = app.set_name(Some(parse_toml_string_value(raw_value)?));
         } else if key == KEY_VERSION {
             let _: &mut EuvAppConfig = app.set_version(Some(parse_toml_string_value(raw_value)?));
-        } else if key == KEY_BUNDLE_ID {
+        } else if key == KEY_BUNDLE_ID
+            || ((key == KEY_PACKAGE_ID || key == KEY_ID) && app.try_get_bundle_id().is_none())
+        {
             let _: &mut EuvAppConfig = app.set_bundle_id(Some(parse_toml_string_value(raw_value)?));
         } else if key == KEY_PACKAGE {
             let _: &mut EuvAppConfig = app.set_package(Some(parse_toml_string_value(raw_value)?));

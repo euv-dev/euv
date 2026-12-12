@@ -1348,7 +1348,7 @@ pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             title: CHARTS_PAGE_TITLE.to_string()
             subtitle: CHARTS_PAGE_SUBTITLE.to_string()
             tokens: tokens
-            EuvCard {
+            EuvSection {
                 title: CHARTS_FILTER_TITLE.to_string()
                 tokens: tokens
                 subtitle: CHARTS_FILTER_SUBTITLE

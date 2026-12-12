@@ -13,6 +13,16 @@ pub enum StreamingMdInline {
     BoldItalic(String),
     /// Strikethrough emphasis (`~~text~~`).
     Strike(String),
+    /// Underline emphasis (`<u>text</u>`).
+    Underline(String),
+    /// Highlighted inline span (`==text==` or `<mark>text</mark>`).
+    Highlight(String),
+    /// Tactile keyboard shortcut badge (`<kbd>Cmd+K</kbd>`).
+    Kbd(String),
+    /// Superscript inline annotation (`<sup>2</sup>`).
+    Sup(String),
+    /// Subscript inline annotation (`<sub>i</sub>`).
+    Sub(String),
     /// Inline monospace code span (`` `code` ``).
     Code(String),
     /// Inline LaTeX math expression (`$expr$`).
@@ -75,6 +85,20 @@ pub enum StreamingMdBlockKind {
     EChart {
         /// Raw ECharts option definition.
         source: String,
+    },
+    /// Finalized native zero-WebView HTML preview upgraded once its closing fence arrives.
+    Html {
+        /// Raw HTML5 markup source.
+        source: String,
+    },
+    /// Interactive collapsible `<details><summary>...</summary>...</details>` disclosure block.
+    Details {
+        /// Visible disclosure header label.
+        summary: String,
+        /// Body Markdown/text content inside the disclosure.
+        body: String,
+        /// Whether the disclosure starts expanded.
+        is_open: bool,
     },
     /// GitHub-flavored alert callout (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`).
     Alert {

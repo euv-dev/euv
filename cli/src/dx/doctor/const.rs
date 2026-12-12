@@ -4,7 +4,6 @@ pub(crate) const TOOL_CAT_ANDROID: &str = "android";
 pub(crate) const TOOL_CAT_APPLE: &str = "apple";
 pub(crate) const TOOL_CAT_HARMONY: &str = "harmony";
 pub(crate) const TOOL_CAT_DX: &str = "dx";
-
 pub(crate) const REQ_ALL_TARGETS: &str = "all targets";
 pub(crate) const REQ_WEB_MINIAPP: &str = "web, miniapps, quickapps";
 pub(crate) const REQ_WEB_SIZE_OPT: &str = "web release size optimization";
@@ -17,7 +16,6 @@ pub(crate) const REQ_HARMONY_TARGETS: &str =
     "harmony, harmony-pc, harmony-wearable, harmony-atomic";
 pub(crate) const REQ_FMT_STANDARDS: &str = "euv fmt / crate fmt";
 pub(crate) const REQ_ECOSYSTEM_TOOLS: &str = "miniapp / quickapp packaging";
-
 pub(crate) const HINT_RUSTUP_INSTALL: &str = "https://rustup.rs";
 pub(crate) const HINT_WASM_OPT: &str =
     "Install binaryen (brew install binaryen / apt install binaryen)";
@@ -31,7 +29,6 @@ pub(crate) const HINT_HARMONY_TOOLS: &str =
     "Install DevEco Studio / OpenHarmony command-line-tools";
 pub(crate) const HINT_CRATE_CLI: &str = "cargo install crate-cli";
 pub(crate) const HINT_NODE: &str = "Install Node.js LTS (https://nodejs.org)";
-
 pub(crate) const DOCTOR_HDR_TOOL: &str = "TOOL";
 pub(crate) const DOCTOR_HDR_CATEGORY: &str = "CATEGORY";
 pub(crate) const DOCTOR_HDR_DETAIL: &str = "DETAIL";

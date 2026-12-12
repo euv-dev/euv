@@ -32,7 +32,6 @@ pub(crate) const RULE_CODE_REACTIVE_RENDER_COHERENCY: &str = "reactive_render_co
 pub(crate) const RULE_CODE_SCROLL_TRAP_WITHOUT_CHAINING: &str = "scroll_trap_without_chaining";
 pub(crate) const RULE_CODE_CLIPPED_OR_OVERFLOWING_CONTENT: &str = "clipped_or_overflowing_content";
 pub(crate) const RULE_CODE_SIBLING_CONTROL_HEIGHT_PARITY: &str = "sibling_control_height_parity";
-
 pub(crate) const CMD_LABEL_IMAGE: &str = "Image";
 pub(crate) const CMD_LABEL_LINE: &str = "Line";
 pub(crate) const CMD_LABEL_CIRCLE: &str = "Circle";
@@ -42,13 +41,10 @@ pub(crate) const CMD_LABEL_SHARED_IMAGE: &str = "SharedImage";
 pub(crate) const CMD_LABEL_SPRITE_REGION: &str = "SpriteRegion";
 pub(crate) const CMD_LABEL_FILL_ROUNDED_RECT: &str = "FillRoundedRect";
 pub(crate) const CMD_LABEL_LINEAR_GRADIENT_RECT: &str = "LinearGradientRect";
-
 pub(crate) const SEVERITY_LABEL_ERROR: &str = "ERROR";
 pub(crate) const SEVERITY_LABEL_WARNING: &str = "WARNING";
-
 pub(crate) const ERR_NO_FRAMEBUFFER: &str =
     "Reactive render coherency check requires an active software/readback RGBA framebuffer";
-
 pub(crate) const ANOMALY_MIN_PARENT_CARD_W: f32 = 48.0;
 pub(crate) const ANOMALY_MIN_PARENT_CARD_H: f32 = 32.0;
 pub(crate) const ANOMALY_MIN_CHILD_PANEL_W: f32 = 24.0;

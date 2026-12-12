@@ -2428,7 +2428,7 @@ impl SceneTree {
         }
     }
 
-    /// Updates active soft-keyboard inset geometry on `SceneTree`, immediately revealing the focused input when shown or cleanly re-clamping scroll offsets when hidden.
+    /// Updates active soft-keyboard inset geometry on `SceneTree`, scheduling focused-input revelation after layout or cleanly re-clamping scroll offsets when hidden.
     ///
     /// # Arguments
     ///
@@ -2440,7 +2440,7 @@ impl SceneTree {
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when scroll offsets or lifted overlay transforms changed.
+    /// - `bool` - `true` when keyboard geometry changed and a post-layout avoidance frame is required.
     pub fn set_keyboard_inset(
         &mut self,
         visible: bool,
@@ -2463,6 +2463,12 @@ impl SceneTree {
         } else {
             0.0
         };
+        let geometry_changed: bool = self.get_keyboard_inset_height() != next_h
+            || self.get_keyboard_viewport_height() != next_vp
+            || self.get_keyboard_safe_top() != next_top;
+        if !geometry_changed {
+            return false;
+        }
         let _: &mut Self = self
             .set_keyboard_inset_height(next_h)
             .set_keyboard_viewport_height(next_vp)
@@ -2474,7 +2480,7 @@ impl SceneTree {
             return restored || clamped;
         }
         let _: &mut Self = self.set_keyboard_avoidance_pending(true);
-        self.ensure_focused_input_visible_above_keyboard()
+        true
     }
 
     /// Marks keyboard visibility adjustment pending so the newly focused editable input clears the active soft keyboard after layout.
@@ -3332,13 +3338,9 @@ impl SceneTree {
                         self.set_active_webview_node(None);
                         let _: bool = close_webview_sheet_bridge();
                     }
-                    if was_absolute_hide && !is_portal_hide {
-                        self.mark_dirty(target, DIRTY_PAINT);
-                    } else {
-                        let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        self.mark_dirty(target, layout_dirty | DIRTY_PAINT);
-                    }
-                    if is_portal_hide {
+                    let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                    self.mark_dirty(target, layout_dirty | DIRTY_PAINT);
+                    if is_portal_hide || was_absolute_hide {
                         self.set_full_damage_pending(true);
                         self.clear_dirty_paint_queue();
                     }
@@ -4683,7 +4685,6 @@ impl SceneTree {
     /// - `&[NodeId]` - Dense arena-indexed `NodeId` table from `SceneLayoutSoa`.
     /// - `&[LayoutStyle]` - Dense arena-indexed `LayoutStyle` table from `SceneLayoutSoa`.
     /// - `&[SoaNodeKindTag]` - Dense arena-indexed `SoaNodeKindTag` table from `SceneLayoutSoa`.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn rebuild_spatial_child_index_from_bfs(
         &mut self,
         container_id: NodeId,
@@ -4742,8 +4743,13 @@ impl SceneTree {
         let mut disqualified: bool = false;
         let compact_paints: &[CompactPaintStyle] = self.get_compact_paints().as_slice();
         let effect_table: &EffectTable = self.get_effect_table();
-        let sub_bounds: &[Rect] = self.subtree_bounds.as_slice();
-        let sub_gen: &[u32] = self.subtree_bounds_gen.as_slice();
+        let Self {
+            subtree_bounds,
+            subtree_bounds_gen,
+            ..
+        } = &*self;
+        let sub_bounds: &[Rect] = subtree_bounds.as_slice();
+        let sub_gen: &[u32] = subtree_bounds_gen.as_slice();
         for &axis in candidate_axes.iter() {
             index_buf.child_ids.clear();
             index_buf.starts.clear();
@@ -5373,7 +5379,12 @@ impl SceneTree {
             }
             cursor = node.parent_id();
         }
-        DEFAULT_TEXT_SELECTION_COLOR
+        let accent: Color = self.get_touch_selection_theme().get_accent();
+        if accent.get_alpha() > 0 {
+            Color::rgba(accent.get_red(), accent.get_green(), accent.get_blue(), 84)
+        } else {
+            DEFAULT_TEXT_SELECTION_COLOR
+        }
     }
 
     /// Returns the active text selection state, if any.
@@ -5482,6 +5493,10 @@ impl SceneTree {
     }
 
     /// Returns the currently pressed floating touch-selection toolbar action, if any.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<TouchSelectionToolbarAction>` - Active press, or `None` once released.
     #[must_use]
     pub fn touch_selection_pressed(&self) -> Option<TouchSelectionToolbarAction> {
         let Self {
@@ -5492,6 +5507,10 @@ impl SceneTree {
     }
 
     /// Updates the currently pressed floating touch-selection toolbar action for concentric press feedback.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<TouchSelectionToolbarAction>` - Pressed action, or `None` on release.
     pub fn set_touch_selection_pressed(&mut self, action: Option<TouchSelectionToolbarAction>) {
         let Self {
             touch_selection_pressed,
@@ -8295,10 +8314,12 @@ impl Context {
         let handle: SceneHandle = self.get_scene().clone();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let mut live_nodes: HashMap<KeyType, NodeId> = HashMap::new();
+            let mut next_map: HashMap<KeyType, NodeId> = HashMap::new();
+            let mut prev_children: Vec<NodeId> = Vec::new();
             Effect::new(move || {
                 let next_items: Vec<ValueType> = items_fn();
-                let mut next_map: HashMap<KeyType, NodeId> =
-                    HashMap::with_capacity(next_items.len());
+                next_map.clear();
+                next_map.reserve(next_items.len());
                 let mut next_children: Vec<NodeId> = Vec::with_capacity(next_items.len());
                 let mut new_scopes: Vec<(NodeId, Scope)> = Vec::new();
                 for item in next_items.into_iter() {
@@ -8315,8 +8336,13 @@ impl Context {
                         let _: &mut NodeId = next_map.entry(key).or_insert(mounted_id);
                     }
                 }
-                live_nodes = next_map;
-                handle.replace_children_safe(host, next_children);
+                swap(&mut live_nodes, &mut next_map);
+                next_map.clear();
+                let order_changed: bool = next_children != prev_children;
+                if order_changed {
+                    prev_children = next_children.clone();
+                    handle.replace_children_safe(host, next_children);
+                }
                 if !new_scopes.is_empty() {
                     handle.mutate(move |tree: &mut SceneTree| {
                         for (nid, item_scope) in new_scopes.into_iter() {

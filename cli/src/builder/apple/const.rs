@@ -95,7 +95,7 @@ pub(crate) const APPLE_WATCHOS_HOST_LIB_RS_TEMPLATE: &str =
 pub(crate) const APPLE_WATCHOS_BRIDGE_H_TEMPLATE: &str = include_str!("watchos_bridge.h.tmpl");
 /// Embedded watchOS SwiftUI app template.
 pub(crate) const APPLE_WATCHOS_APP_SWIFT_TEMPLATE: &str = include_str!("watchos_app.swift.tmpl");
-/// All 12 Apple system frameworks linked into the iOS/iPadOS host executable.
+/// All 13 Apple system frameworks linked into the iOS/iPadOS host executable.
 pub(crate) const APPLE_IOS_FRAMEWORKS: &[&str] = &[
     "UIKit",
     "WebKit",
@@ -103,6 +103,7 @@ pub(crate) const APPLE_IOS_FRAMEWORKS: &[&str] = &[
     "CoreMotion",
     "Metal",
     "AudioToolbox",
+    "AVFoundation",
     "CoreGraphics",
     "QuartzCore",
     "CoreText",

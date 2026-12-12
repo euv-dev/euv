@@ -213,7 +213,7 @@ pub(crate) fn mount_overview_section_block(
         return None;
     }
     let count_badge: String = format!("{}", tiles.len());
-    let grid_node: NodeId = mount_responsive_grid(tiles, 4);
+    let grid_node: NodeId = mount_responsive_grid(tiles, 5);
     let header_style = move || -> Style {
         let live: ThemeTokens = use_live_tokens(tokens);
         style! {
@@ -727,7 +727,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 }
             }
             { kpi_strip }
-            EuvCard {
+            EuvSection {
                 title: HOME_DIR_TITLE.to_string()
                 tokens: tokens
                 subtitle: HOME_DIR_SUBTITLE
@@ -736,7 +736,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                     ..section_blocks
                 }
             }
-            EuvCard {
+            EuvSection {
                 title: HIGHLIGHTS_TITLE.to_string()
                 tokens: tokens
                 subtitle: HIGHLIGHTS_SUBTITLE

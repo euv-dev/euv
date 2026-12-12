@@ -26,6 +26,10 @@ pub(crate) const SMD_A11Y_CARET: &str = "Streaming active indicator";
 pub(crate) const SMD_A11Y_THINKING: &str = "Reasoning trace";
 /// Accessible role label for a citation source preview card.
 pub(crate) const SMD_A11Y_CITATION_CARD: &str = "Citation source preview";
+/// Accessible role label for a collapsible `<details>` disclosure card.
+pub(crate) const SMD_A11Y_DETAILS: &str = "Collapsible details";
+/// Accessible role label for an embedded live HTML preview block.
+pub(crate) const SMD_A11Y_HTML_PREVIEW: &str = "Embedded HTML preview";
 /// Width of stretched heading left accent bar in logical pixels.
 pub(crate) const SMD_HEADING_BAR_WIDTH: f32 = 4.0;
 /// Width of the blinking streaming caret indicator bar in logical pixels.

@@ -1386,10 +1386,10 @@ fn mount_blender_studio_tab(
     let main_card: NodeId = view! {
         column {
             style: main_col_style
-            EuvCard {
+            EuvSection {
                 title: BLENDER_STUDIO_CARD_TITLE.to_string()
+                subtitle: BLENDER_STUDIO_CARD_SUB.to_string()
                 tokens: tokens
-                subtitle: BLENDER_STUDIO_CARD_SUB
                 column {
                     style: vp_box_col
                     row {
@@ -1842,10 +1842,10 @@ fn mount_blender_stress_tab(
         Space::Gap(Length::Number(SPACE_SM))
     };
     let stress_vp_card: NodeId = view! {
-        EuvCard {
+        EuvSection {
             title: BLENDER_STRESS_CARD_TITLE.to_string()
+            subtitle: BLENDER_STRESS_CARD_SUB.to_string()
             tokens: tokens
-            subtitle: BLENDER_STRESS_CARD_SUB
             column {
                 style: vp_col
                 column {
@@ -2116,7 +2116,7 @@ fn mount_blender_stress_tab(
         Space::Gap(Length::Number(SPACE_SM))
     };
     let hud_card: NodeId = view! {
-        EuvCard {
+        EuvSection {
             title: BLENDER_TELEMETRY_TITLE.to_string()
             tokens: tokens
             subtitle: BLENDER_TELEMETRY_SUB

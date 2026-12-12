@@ -252,7 +252,7 @@ impl DisplayList {
         let Self {
             commands, arena, ..
         } = self;
-        Self::fold_command_fast(&mut arena.running_fast_hash, &command);
+        Self::fold_command_full(&mut arena.running_fast_hash, &command);
         if !arena.base_layer_finalized {
             Self::fold_command_full(&mut arena.cur_base_digest, &command);
         }
@@ -369,9 +369,10 @@ impl DisplayList {
                 DrawCommand::SpriteRegion { tint, .. } => {
                     *tint = tint.multiply_alpha(clamped);
                 }
+                DrawCommand::Image { opacity, .. } | DrawCommand::SharedImage { opacity, .. } => {
+                    *opacity = (*opacity * clamped).clamp(0.0, 1.0);
+                }
                 DrawCommand::BackdropBlur { .. }
-                | DrawCommand::Image { .. }
-                | DrawCommand::SharedImage { .. }
                 | DrawCommand::ExternalSurface { .. }
                 | DrawCommand::PushClip(_)
                 | DrawCommand::PushRoundedClip { .. }
@@ -449,7 +450,7 @@ impl DisplayList {
                 arena.cur_base_digest = saved_digest.1;
             }
             for cmd in commands[start..].iter() {
-                Self::fold_command_fast(&mut arena.running_fast_hash, cmd);
+                Self::fold_command_full(&mut arena.running_fast_hash, cmd);
                 if !arena.base_layer_finalized {
                     Self::fold_command_full(&mut arena.cur_base_digest, cmd);
                 }
@@ -537,165 +538,6 @@ impl DisplayList {
     fn mix_hash(hash: &mut u64, value: u64) {
         *hash ^= value;
         *hash = hash.wrapping_mul(FNV1A_PRIME);
-    }
-
-    /// Folds a single `DrawCommand` into the lightweight O(1)-per-push fast frame digest.
-    ///
-    /// # Arguments
-    ///
-    /// - `&mut u64` - Running FNV-1a accumulator.
-    /// - `&DrawCommand` - Command to fold.
-    #[inline]
-    fn fold_command_fast(hash: &mut u64, cmd: &DrawCommand) {
-        match cmd {
-            DrawCommand::Clear(char_item) => {
-                Self::mix_hash(hash, 1);
-                Self::mix_hash(hash, u32::from_le_bytes(char_item.to_rgba_bytes()) as u64);
-            }
-            DrawCommand::FillRoundedRect {
-                rect,
-                color,
-                border,
-                ..
-            } => {
-                Self::mix_hash(hash, 2);
-                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
-                Self::mix_hash(hash, rect.get_y().to_bits() as u64);
-                Self::mix_hash(hash, rect.get_width().to_bits() as u64);
-                Self::mix_hash(hash, rect.get_height().to_bits() as u64);
-                Self::mix_hash(hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-                Self::mix_hash(hash, border.get_width().to_bits() as u64);
-            }
-            DrawCommand::LinearGradientRect { rect, gradient, .. } => {
-                Self::mix_hash(hash, 3);
-                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
-                Self::mix_hash(hash, rect.get_y().to_bits() as u64);
-                Self::mix_hash(
-                    hash,
-                    u32::from_le_bytes(gradient.get_start_color().to_rgba_bytes()) as u64,
-                );
-            }
-            DrawCommand::BoxShadow { rect, shadow, .. } => {
-                Self::mix_hash(hash, 4);
-                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
-                Self::mix_hash(hash, shadow.get_blur_radius().to_bits() as u64);
-            }
-            DrawCommand::BackdropBlur {
-                rect, blur_radius, ..
-            } => {
-                Self::mix_hash(hash, 15);
-                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
-                Self::mix_hash(hash, rect.get_y().to_bits() as u64);
-                Self::mix_hash(hash, blur_radius.to_bits() as u64);
-            }
-            DrawCommand::TextRun { rect, text, style } => {
-                Self::mix_hash(hash, 5);
-                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
-                Self::mix_hash(hash, rect.get_y().to_bits() as u64);
-                Self::mix_hash(hash, text.len() as u64);
-                let bytes: &[u8] = text.as_bytes();
-                let prefix_len: usize = bytes.len().min(16);
-                for &byte in bytes[..prefix_len].iter() {
-                    Self::mix_hash(hash, byte as u64);
-                }
-                Self::mix_hash(
-                    hash,
-                    u32::from_le_bytes(style.get_color().to_rgba_bytes()) as u64,
-                );
-            }
-            DrawCommand::TextCaret {
-                text_rect,
-                text,
-                color,
-                ..
-            } => {
-                Self::mix_hash(hash, 13);
-                Self::mix_hash(hash, text_rect.get_x().to_bits() as u64);
-                Self::mix_hash(hash, text_rect.get_y().to_bits() as u64);
-                Self::mix_hash(hash, text.len() as u64);
-                Self::mix_hash(hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-            }
-            DrawCommand::Image { rect, buffer, .. } => {
-                Self::mix_hash(hash, 6);
-                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
-                Self::mix_hash(hash, buffer.get_width() as u64);
-                Self::mix_hash(hash, buffer.get_height() as u64);
-            }
-            DrawCommand::SharedImage {
-                rect,
-                width,
-                height,
-                ..
-            } => {
-                Self::mix_hash(hash, 6);
-                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
-                Self::mix_hash(hash, *width as u64);
-                Self::mix_hash(hash, *height as u64);
-            }
-            DrawCommand::Line {
-                from,
-                to,
-                color,
-                width,
-            } => {
-                Self::mix_hash(hash, 7);
-                Self::mix_hash(hash, from.get_x().to_bits() as u64);
-                Self::mix_hash(hash, to.get_y().to_bits() as u64);
-                Self::mix_hash(hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-                Self::mix_hash(hash, width.to_bits() as u64);
-            }
-            DrawCommand::Circle {
-                center,
-                radius,
-                color,
-            } => {
-                Self::mix_hash(hash, 8);
-                Self::mix_hash(hash, center.get_x().to_bits() as u64);
-                Self::mix_hash(hash, center.get_y().to_bits() as u64);
-                Self::mix_hash(hash, radius.to_bits() as u64);
-                Self::mix_hash(hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-            }
-            DrawCommand::Triangle { p0, p1, p2, color } => {
-                Self::mix_hash(hash, 9);
-                Self::mix_hash(hash, p0.get_x().to_bits() as u64);
-                Self::mix_hash(hash, p1.get_y().to_bits() as u64);
-                Self::mix_hash(hash, p2.get_x().to_bits() as u64);
-                Self::mix_hash(hash, u32::from_le_bytes(color.to_rgba_bytes()) as u64);
-            }
-            DrawCommand::SpriteRegion {
-                rect,
-                src_rect,
-                tint,
-                ..
-            } => {
-                Self::mix_hash(hash, 10);
-                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
-                Self::mix_hash(hash, src_rect.get_x().to_bits() as u64);
-                Self::mix_hash(hash, u32::from_le_bytes(tint.to_rgba_bytes()) as u64);
-            }
-            DrawCommand::ExternalSurface { rect, radius } => {
-                Self::mix_hash(hash, 15);
-                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
-                Self::mix_hash(hash, rect.get_y().to_bits() as u64);
-                Self::mix_hash(hash, rect.get_width().to_bits() as u64);
-                Self::mix_hash(hash, rect.get_height().to_bits() as u64);
-                Self::mix_hash(hash, radius.max_radius().to_bits() as u64);
-            }
-            DrawCommand::PushClip(red_val) => {
-                Self::mix_hash(hash, 11);
-                Self::mix_hash(hash, red_val.get_x().to_bits() as u64);
-                Self::mix_hash(hash, red_val.get_y().to_bits() as u64);
-            }
-            DrawCommand::PushRoundedClip { rect, radius } => {
-                Self::mix_hash(hash, 14);
-                Self::mix_hash(hash, rect.get_x().to_bits() as u64);
-                Self::mix_hash(hash, rect.get_y().to_bits() as u64);
-                Self::mix_hash(hash, radius.max_radius().to_bits() as u64);
-            }
-            DrawCommand::PopClip => {
-                Self::mix_hash(hash, 12);
-            }
-        }
     }
 
     /// Folds a byte slice into an FNV-1a accumulator 8 bytes at a time for fast base-layer digesting.
@@ -895,6 +737,7 @@ impl DisplayList {
                 rect,
                 buffer,
                 radius,
+                opacity,
             } => {
                 Self::mix_hash(hash, 6);
                 Self::mix_hash(
@@ -911,7 +754,10 @@ impl DisplayList {
                     ((buffer.get_width() as u64) << 32) | (buffer.get_height() as u64),
                 );
                 Self::mix_hash(hash, buffer.get_pixels().as_ptr() as usize as u64);
-                Self::mix_hash(hash, radius.max_radius().to_bits() as u64);
+                Self::mix_hash(
+                    hash,
+                    ((radius.max_radius().to_bits() as u64) << 32) | (opacity.to_bits() as u64),
+                );
             }
             DrawCommand::SharedImage {
                 rect,
@@ -919,6 +765,7 @@ impl DisplayList {
                 height,
                 pixels,
                 radius,
+                opacity,
             } => {
                 Self::mix_hash(hash, 6);
                 Self::mix_hash(
@@ -932,7 +779,10 @@ impl DisplayList {
                 );
                 Self::mix_hash(hash, ((*width as u64) << 32) | (*height as u64));
                 Self::mix_hash(hash, pixels.as_ptr() as usize as u64);
-                Self::mix_hash(hash, radius.max_radius().to_bits() as u64);
+                Self::mix_hash(
+                    hash,
+                    ((radius.max_radius().to_bits() as u64) << 32) | (opacity.to_bits() as u64),
+                );
             }
             DrawCommand::Line {
                 from,
@@ -1289,10 +1139,12 @@ impl PaintFragmentCache {
                 rect,
                 buffer,
                 radius,
+                opacity,
             } => CachedDrawCommand::Image {
                 rect: *rect,
                 buffer: buffer.clone(),
                 radius: *radius,
+                opacity: *opacity,
             },
             DrawCommand::SharedImage {
                 rect,
@@ -1300,12 +1152,14 @@ impl PaintFragmentCache {
                 height,
                 pixels,
                 radius,
+                opacity,
             } => CachedDrawCommand::SharedImage {
                 rect: *rect,
                 width: *width,
                 height: *height,
                 pixels: Arc::clone(pixels),
                 radius: *radius,
+                opacity: *opacity,
             },
             DrawCommand::Line {
                 from,
@@ -1972,6 +1826,12 @@ impl PaintPass {
         );
         let mut style_h: u64 =
             ((node_id.get_index() as u64) << 32) | (node_id.get_generation() as u64);
+        Self::fx_fold(
+            &mut style_h,
+            ((style.layout.get_display() as u64) << 40)
+                | ((style.layout.get_overflow() as u64) << 32)
+                | (style.layout.get_z_index() as u32 as u64),
+        );
         Self::fx_fold_paint(&mut style_h, &style.paint);
         let mut acc: (usize, u64, u64) = (0, geom_h, style_h);
         if !Self::fingerprint_subtree_children(
@@ -2166,10 +2026,12 @@ impl PaintPass {
                 rect,
                 buffer,
                 radius,
+                opacity,
             } => DrawCommand::Image {
                 rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
                 buffer: buffer.clone(),
                 radius: *radius,
+                opacity: *opacity,
             },
             CachedDrawCommand::SharedImage {
                 rect,
@@ -2177,12 +2039,14 @@ impl PaintPass {
                 height,
                 pixels,
                 radius,
+                opacity,
             } => DrawCommand::SharedImage {
                 rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
                 width: *width,
                 height: *height,
                 pixels: Arc::clone(pixels),
                 radius: *radius,
+                opacity: *opacity,
             },
             CachedDrawCommand::Line {
                 from,
@@ -3379,31 +3243,13 @@ impl PaintPass {
             && bounds.get_height() > 0.0
             && self_vis_rect.intersect(cull_rect).is_some();
         if clipped && clipped_cull.is_none() {
-            if self_visible {
-                if let Some(mut shadow) = prelim_paint.box_shadow() {
-                    shadow.set_color(shadow.get_color().multiply_alpha(opacity));
-                    display_list.push(DrawCommand::BoxShadow {
-                        rect: bounds,
-                        radius: prelim_paint.get_radius(),
-                        shadow,
-                    });
-                }
-                if focused && let Some(mut ring) = prelim_paint.focus_ring_border() {
-                    ring.set_color(ring.get_color().multiply_alpha(opacity));
-                    let ring_w: f32 = ring.get_width();
-                    let ring_rect: Rect = Rect::new(
-                        bounds.get_x() - ring_w,
-                        bounds.get_y() - ring_w,
-                        bounds.get_width() + ring_w * 2.0,
-                        bounds.get_height() + ring_w * 2.0,
-                    );
-                    display_list.push(DrawCommand::FillRoundedRect {
-                        rect: ring_rect,
-                        color: COLOR_TRANSPARENT,
-                        radius: CornerRadius::all(prelim_paint.get_radius().max_radius() + ring_w),
-                        border: ring,
-                    });
-                }
+            if self_visible && let Some(mut shadow) = prelim_paint.box_shadow() {
+                shadow.set_color(shadow.get_color().multiply_alpha(opacity));
+                display_list.push(DrawCommand::BoxShadow {
+                    rect: bounds,
+                    radius: prelim_paint.get_radius(),
+                    shadow,
+                });
             }
             if scratch.portals.is_some()
                 && Self::is_portal_ancestor(scratch.portal_ancestors, node_id)
@@ -3655,19 +3501,22 @@ impl PaintPass {
                             text_run_rect,
                             sel_range,
                         );
-                        let sel_single_to_end: bool = sel_rects.len() == 1
-                            && text_style.get_align() == TextAlign::Left
-                            && sel_range.1 >= text.chars().count();
-                        let exact_span_right: f32 =
+                        let exact_content_right: f32 =
                             ((content_b.right() * scale).round() + total_off_x) * inv_scale;
+                        let sel_to_end: bool =
+                            sel_rects.len() == 1 && sel_range.1 >= text.chars().count();
                         for sel_rect in sel_rects.into_iter() {
+                            let raw_r: f32 = if sel_to_end
+                                && (sel_rect.right() > exact_content_right
+                                    || (exact_content_right - sel_rect.right()).abs() <= 1.0)
+                            {
+                                exact_content_right
+                            } else {
+                                sel_rect.right().min(exact_content_right)
+                            };
                             let sx0: f32 = (sel_rect.get_x() * scale).round() * inv_scale;
                             let sy0: f32 = (sel_rect.get_y() * scale).round() * inv_scale;
-                            let sx1: f32 = if sel_single_to_end {
-                                exact_span_right.max(sx0 + inv_scale)
-                            } else {
-                                (sel_rect.right() * scale).round() * inv_scale
-                            };
+                            let sx1: f32 = (raw_r * scale).round() * inv_scale;
                             let sy1: f32 = (sel_rect.bottom() * scale).round() * inv_scale;
                             display_list.push(DrawCommand::FillRoundedRect {
                                 rect: Rect::new(
@@ -3909,13 +3758,17 @@ impl PaintPass {
                         let caret_h: f32 = (text_style.get_font_size() * 1.18)
                             .min(max_caret_h)
                             .max(min_caret_h);
+                        let caret_color: Color = tree
+                            .get_touch_selection_theme()
+                            .get_accent()
+                            .multiply_alpha(opacity);
                         display_list.push(DrawCommand::TextCaret {
                             text_rect: caret_text_rect,
                             content_rect: shifted_content,
                             text: caret_text,
                             style: text_style,
                             caret_height: caret_h,
-                            color: style.text.get_color().multiply_alpha(opacity),
+                            color: caret_color,
                             multiline: input_state.get_multiline(),
                         });
                     }
@@ -3926,6 +3779,7 @@ impl PaintPass {
                         rect: bounds,
                         buffer: buffer.clone(),
                         radius: paint.get_radius(),
+                        opacity: 1.0,
                     });
                 }
                 NodeKind::Canvas(caching) => {

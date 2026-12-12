@@ -288,9 +288,7 @@ pub(crate) fn mount_system_event_card(
     };
     let sys_log_box: NodeId =
         mount_stable_log_box(sys_log_sig, SYSTEM_LOG_EMPTY, SYSTEM_LOG_MAX, tokens);
-    let euv_card_style: Style = style! {
-        Text::SelectMode(TextSelectMode::SelectAndCopy)
-    };
+    let euv_card_style: Style = Style::default();
     let column_fifth_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Space::Gap(Length::Number(SPACE_SM))

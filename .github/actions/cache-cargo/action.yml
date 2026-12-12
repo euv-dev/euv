@@ -1,0 +1,52 @@
+name: Cache Cargo dependencies
+description: Cache only Rust dependency compilations for a clean, source-identified job lane.
+
+inputs:
+  lane:
+    description: Job profile, target triple, and ABI cache lane.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: verify source identity
+      id: source
+      shell: bash
+      env:
+        LANE: ${{ inputs.lane }}
+      run: |
+        set -euo pipefail
+        if [[ ! "${LANE}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+          echo "Invalid cache lane: ${LANE}" >&2
+          exit 1
+        fi
+        repo="$(cd "${GITHUB_ACTION_PATH}/../../.." && pwd -P)"
+        cd "${repo}"
+        test "$(git rev-parse --is-inside-work-tree)" = true
+        test -z "$(git rev-parse --show-prefix)"
+        git ls-files --error-unmatch Cargo.toml >/dev/null
+        status="$(git status --porcelain --untracked-files=all)"
+        test -z "${status}"
+        workspace=.
+        # This library intentionally ignores Cargo.lock. Fingerprint all tracked manifests.
+        manifest_id="$(git ls-files --stage -z -- Cargo.toml ':(glob)**/Cargo.toml' Cargo.lock .cargo/config.toml rust-toolchain.toml | git hash-object --stdin)"
+        source_key="${LANE}-${manifest_id}"
+        {
+          echo "key=${source_key}"
+          echo "workspace=${workspace}"
+        } >> "${GITHUB_OUTPUT}"
+
+    - name: restore and save cargo dependency cache
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      with:
+        prefix-key: v1-rust-deps
+        key: ${{ steps.source.outputs.key }}
+        workspaces: ${{ steps.source.outputs.workspace }} -> target
+        env-vars: ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_LATEST_HOME ANDROID_API_LEVEL ANDROID_BUILD_TOOLS SDKROOT DEVELOPER_DIR IPHONEOS_DEPLOYMENT_TARGET MACOSX_DEPLOYMENT_TARGET
+        add-job-id-key: 'false'
+        cache-bin: 'false'
+        cache-targets: 'true'
+        cache-all-crates: 'false'
+        cache-workspace-crates: 'false'
+        cache-on-failure: 'false'
+        save-if: ${{ github.ref == 'refs/heads/master' }}

@@ -316,6 +316,117 @@ fn layout_kit_all_components_mount_and_render_cleanly() {
 }
 
 #[test]
+fn stat_grid_constrains_card_content_and_reflows_on_resize() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1280, 820).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let saved: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+    let capture: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&saved);
+    let _: NodeId = app.mount(move || {
+        let mut grid: EuvStatGrid = EuvStatGrid::default();
+        for value in ["100,000", "No Ellipsis", "Zero VDOM"] {
+            let id: NodeId = EuvStatCard::new(
+                "Rows".to_string(),
+                value.to_string(),
+                "Details".to_string(),
+                ThemeTokens::default(),
+            )
+            .mount();
+            capture.borrow_mut().push(id);
+            grid = grid.card(id);
+        }
+        grid.mount()
+    });
+    let wid: WindowId = app.get_window_state().get_id();
+    for (width, cols) in [(1280, 3), (820, 2), (390, 1), (1280, 3)] {
+        app.dispatch_window_event(WindowEvent::Resized(wid, width, 820, 1.0));
+        let _: FrameStats = app.step_frame().unwrap();
+        let rects: Vec<Rect> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                saved
+                    .borrow()
+                    .iter()
+                    .map(|id: &NodeId| {
+                        let bounds: Rect = tree.node_screen_bounds(*id).unwrap();
+                        for child in tree.children_iter(*id) {
+                            let inner: Rect = tree.node_screen_bounds(child).unwrap();
+                            assert!(
+                                inner.right() <= bounds.right() + 0.5,
+                                "{width}: {inner:?} beyond {bounds:?}"
+                            );
+                        }
+                        bounds
+                    })
+                    .collect()
+            },
+            Vec::new(),
+        );
+        for row in rects.chunks(cols) {
+            assert!((row.last().unwrap().right() - width as f32).abs() <= 1.0);
+            for cell in row {
+                assert!((cell.get_y() - row[0].get_y()).abs() <= 1.0);
+                assert!((cell.get_width() - row[0].get_width()).abs() <= 1.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn responsive_grid_keeps_order_and_avoids_orphans_when_three_columns_fit() {
+    for count in 0..=96_usize {
+        for limit in 0..=12_u16 {
+            let rows: Vec<Vec<usize>> = EuvResponsiveGrid::partition_balanced_rows(count, limit);
+            let flat: Vec<usize> = rows.iter().flatten().copied().collect();
+            assert_eq!(flat, (0..count).collect::<Vec<usize>>());
+            for row in &rows {
+                assert!((1..=usize::from(limit.max(1))).contains(&row.len()));
+                if count > 1 && limit >= 3 {
+                    assert!(
+                        row.len() > 1,
+                        "orphan for {count} items at {limit}: {rows:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn responsive_grid_only_mounts_rows_reachable_by_its_breakpoints() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1280, 820).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let root: NodeId = app.mount(|| {
+        let mut grid: EuvResponsiveGrid = EuvResponsiveGrid::new(ThemeTokens::default())
+            .cols_compact(4)
+            .cols_medium(4)
+            .cols_expanded(4);
+        for _ in 0..120 {
+            let cell: NodeId = view! { column {} };
+            grid = grid.child(cell);
+        }
+        grid.mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let sizes: Vec<usize> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.children_iter(root)
+                .map(|id: NodeId| tree.children_iter(id).count())
+                .collect()
+        },
+        Vec::new(),
+    );
+    assert_eq!(sizes.len(), 30);
+    assert!(sizes.iter().all(|size: &usize| *size == 4));
+}
+
+#[test]
 fn split_pane_and_grid_and_masonry_math_invariants_hold() {
     assert_eq!(EuvSplitPane::clamp_ratio(0.01, 0.2, 0.8), 0.2);
     assert_eq!(EuvSplitPane::clamp_ratio(0.99, 0.2, 0.8), 0.8);
@@ -337,6 +448,21 @@ fn split_pane_and_grid_and_masonry_math_invariants_hold() {
     assert_eq!(
         EuvResponsiveGrid::resolve_columns(Breakpoint::Compact, 0, 0, 0),
         1
+    );
+    assert_eq!(EuvResponsiveGrid::resolve_balanced_columns(4, 3), 2);
+    assert_eq!(
+        EuvResponsiveGrid::partition_balanced_rows(4, 3),
+        vec![vec![0, 1], vec![2, 3]]
+    );
+    assert_eq!(EuvResponsiveGrid::resolve_balanced_columns(5, 4), 3);
+    assert_eq!(
+        EuvResponsiveGrid::partition_balanced_rows(5, 4),
+        vec![vec![0, 1, 2], vec![3, 4]]
+    );
+    assert_eq!(EuvResponsiveGrid::resolve_balanced_columns(3, 2), 2);
+    assert_eq!(
+        EuvResponsiveGrid::partition_balanced_rows(3, 2),
+        vec![vec![0, 1], vec![2]]
     );
     let lanes: Vec<Vec<usize>> = EuvMasonry::distribute_indices(7, 3);
     assert_eq!(lanes.len(), 3);

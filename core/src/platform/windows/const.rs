@@ -1186,9 +1186,12 @@ SkyOut SceneFsVS(uint vid : SV_VertexID) {
     return o;
 }
 float3 euv_aces(float3 hdr) {
-    float3 x = max(hdr, float3(0.0, 0.0, 0.0));
-    float3 num = x * (2.51 * x + 0.03);
-    float3 den = x * (2.43 * x + 0.59) + 0.14;
+    float3 x = clamp(max(hdr, float3(0.0, 0.0, 0.0)), float3(0.0, 0.0, 0.0), float3(64.0, 64.0, 64.0));
+    float luma = dot(x, float3(0.2126, 0.7152, 0.0722));
+    float sat_roll = 1.0 / (1.0 + luma * 0.14);
+    float3 agx_in = lerp(float3(luma, luma, luma), x, 0.78 + 0.22 * sat_roll);
+    float3 num = agx_in * (2.51 * agx_in + 0.03);
+    float3 den = agx_in * (2.43 * agx_in + 0.59) + 0.14;
     return pow(clamp(num / max(den, float3(0.0001, 0.0001, 0.0001)), float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0)), float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
 }
 float euv_hash(float2 cell) {
@@ -2300,13 +2303,13 @@ float4 Mesh3dPS(MeshOut input, bool is_front : SV_IsFrontFace) : SV_TARGET {
     float g_v = ndv / (ndv * (1.0 - k_g) + k_g);
     float g_l = ndl / (ndl * (1.0 - k_g) + k_g);
     float3 spec = (ndf * g_v * g_l * fresnel) / max(4.0 * ndv * ndl, 0.001);
-    float clearcoat = (detail_mode < 0.5 && (metallic > 0.30 || roughness < 0.22)) ? 0.55 : 0.0;
-    if (clearcoat > 0.0) {
+    float clearcoat = (detail_mode < 0.5 && submat_mode < 1.5 && (metallic > 0.22 || roughness < 0.36)) ? 0.85 : 0.0;
+    if (clearcoat > 0.01) {
         float cc_a2 = clamp(0.0045 + norm_var * 0.45, 0.0045, 0.25);
         float cc_den = ndh * ndh * (cc_a2 - 1.0) + 1.0;
         float cc_ndf = min(cc_a2 / max(3.14159265 * cc_den * cc_den, 0.0001), 24.0);
         float cc_f = 0.04 + 0.96 * f_pow5;
-        float cc_val = cc_ndf * cc_f * clearcoat * 0.32;
+        float cc_val = cc_ndf * cc_f * clearcoat * 0.25;
         spec += float3(cc_val, cc_val, cc_val);
     }
     float canyon_shadow = 1.0 - smoothstep(10.8, 22.0, loop_abs_u) * (1.0 - smoothstep(0.0, 14.0, v_world_pos.y)) * (1.0 - smoothstep(138.0, 144.0, v_world_pos.x)) * 0.38;
@@ -2330,14 +2333,20 @@ float4 Mesh3dPS(MeshOut input, bool is_front : SV_IsFrontFace) : SV_TARGET {
         float win_grid = euv_box_pulse(win_u, 0.14, 0.86, refl_blur);
         env_refl += lerp(float3(0.68, 0.58, 0.56), win_col, win_coh) * (facade_refl_w * win_grid * (0.42 + 0.55 * (1.0 - rough_aa)));
     }
-    float3 upper_gi = u_sky_zenith_aspect.rgb * 0.92 + u_sky_horizon_tod.rgb * 0.36;
+    float3 upper_gi = u_sky_zenith_aspect.rgb * 0.92 + u_sky_horizon_tod.rgb * 0.38;
     float sky_w = norm.y * 0.5 + 0.5;
-    float3 hemi = lerp(u_sky_horizon_tod.rgb * 0.44 + float3(0.05, 0.06, 0.09), upper_gi, sky_w);
+    float side_w = 1.0 - abs(norm.y);
+    float3 lower_gi = u_sky_horizon_tod.rgb * 0.28 + float3(0.07, 0.06, 0.08);
+    float3 city_bounce = (float3(0.20, 0.15, 0.14) + u_sky_horizon_tod.rgb * 0.22) * side_w;
+    float3 hemi = lerp(lower_gi, upper_gi, sky_w) + city_bounce * 0.45;
     float one_minus_r = 1.0 - rough_aa;
     float om_ndv = 1.0 - ndv;
     float om_ndv2 = om_ndv * om_ndv;
-    float3 f_env = f0 + (max(float3(one_minus_r, one_minus_r, one_minus_r), f0) - f0) * (om_ndv2 * om_ndv2 * om_ndv);
-    float3 ambient = (base_col * (1.0 - metallic * 0.65) * hemi + env_refl * f_env * env_boost) * (0.46 + u_sun_color_ambient.w) * contact_ao;
+    float ndv_pow5 = om_ndv2 * om_ndv2 * om_ndv;
+    float3 f_env = f0 + (max(float3(one_minus_r, one_minus_r, one_minus_r), f0) - f0) * ndv_pow5;
+    float3 cc_refl = (clearcoat > 0.01) ? (env_refl * ((0.04 + 0.96 * ndv_pow5) * clearcoat * 0.62)) : float3(0.0, 0.0, 0.0);
+    float eff_env_boost = (clearcoat > 0.01) ? 0.95 : env_boost;
+    float3 ambient = (base_col * (1.0 - metallic * 0.65) * hemi * contact_ao + (env_refl * f_env * eff_env_boost + cc_refl) * (0.65 + 0.35 * contact_ao)) * (0.46 + u_sun_color_ambient.w);
     float3 hdr = direct + ambient + local_lamp_light + emissive;
     if (water_surface > 0.001) {
         float w_rough_aa = sqrt(clamp(water_rough * water_rough + min(wn_var * 0.65, 0.14) + clamp(dist * 0.00035, 0.0, 0.045), 0.0009, 0.55));
@@ -2386,10 +2395,13 @@ float4 Mesh3dPS(MeshOut input, bool is_front : SV_IsFrontFace) : SV_TARGET {
         }
         hdr = lerp(hdr, water_col + emissive, water_surface);
     }
-    float fog_t = 1.0 - exp(-dist * u_sun_dir_fog.w);
-    float sun_scatter = pow(max(dot(-view_dir, sun_dir), 1.0e-5), 6.0);
-    float3 fog_color = u_sky_horizon_tod.rgb + u_sun_color_ambient.rgb * (sun_scatter * 0.36);
-    hdr = lerp(hdr, fog_color, clamp(fog_t, 0.0, 0.86));
+    float v_sun = clamp(dot(-view_dir, sun_dir), 0.0, 1.0);
+    float vs2 = v_sun * v_sun;
+    float vs8 = (vs2 * vs2) * (vs2 * vs2);
+    float3 haze_col = u_sky_horizon_tod.rgb + u_sun_color_ambient.rgb * (vs8 * 0.36);
+    float height_fog = exp(-max(v_world_pos.y, 0.0) * 0.022);
+    float fog_t = 1.0 - exp(-dist * u_sun_dir_fog.w * (0.72 + 0.45 * height_fog));
+    hdr = lerp(hdr, haze_col, clamp(fog_t, 0.0, 0.88));
     return float4(euv_aces(hdr * u_camera_pos.w), out_alpha);
 }
 "#;

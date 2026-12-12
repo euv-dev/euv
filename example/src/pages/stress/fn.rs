@@ -1970,7 +1970,7 @@ pub fn mount_stress_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     { summary_text }
                 }
             }
-            EuvCard {
+            EuvSection {
                 title: STRESS_SCENARIOS_TITLE.to_string()
                 tokens: tokens
                 subtitle: STRESS_SCENARIOS_SUB

@@ -606,7 +606,7 @@ pub(crate) fn mount_settings_adaptive_render_card(
         Text::Color(palette.get_foreground())
     };
     let card_node: NodeId = view! {
-        EuvCard {
+        EuvSection {
             title: SETTINGS_ADAPTIVE_TITLE.to_string()
             tokens: tokens
             subtitle: SETTINGS_ADAPTIVE_SUB

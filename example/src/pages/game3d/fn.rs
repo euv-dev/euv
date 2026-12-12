@@ -150,24 +150,19 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         Width::Size(Length::Percent(100.0))
         Space::Gap(Length::Number(SPACE_SM))
     };
-    let main_card: NodeId = view! {
-        EuvCard {
-            title: GAME3D_CARD_TITLE.to_string()
-            tokens: tokens
-            subtitle: GAME3D_CARD_SUB
-            column {
-                node_ref: sync_host_id
-                style: column_style
-                { viewport_frame }
-                text {
-                    bind_style: telemetry_style
-                    { telemetry_text }
-                }
-                { audio_bar }
-                text {
-                    bind_style: hint_style
-                    { status_text }
-                }
+    let main_col: NodeId = view! {
+        column {
+            node_ref: sync_host_id
+            style: column_style
+            { viewport_frame }
+            { audio_bar }
+            text {
+                bind_style: telemetry_style
+                { telemetry_text }
+            }
+            text {
+                bind_style: hint_style
+                { status_text }
             }
         }
     };
@@ -176,7 +171,7 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             title: GAME3D_TITLE.to_string()
             subtitle: GAME3D_SUBTITLE.to_string()
             tokens: tokens
-            { main_card }
+            { main_col }
             { fs_3d_portal }
         }
     };

@@ -13,13 +13,42 @@ use super::*;
 /// - `String` - Complete XML `Info.plist` contents.
 #[must_use]
 pub fn render_ios_info_plist(version: &str, build_number: &str, bundle_id: &str) -> String {
+    let (display_name, url_scheme): (String, String) = if bundle_id == "dev.euv.showcase" {
+        ("Euv Studio".to_string(), "euv".to_string())
+    } else {
+        let last_seg: &str = bundle_id
+            .rsplit('.')
+            .find(|seg: &&str| !seg.trim().is_empty())
+            .unwrap_or("app");
+        let mut chars: Chars<'_> = last_seg.chars();
+        let title_seg: String = match chars.next() {
+            Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+            None => "App".to_string(),
+        };
+        let display: String = if bundle_id.starts_with("dev.euv.") {
+            format!("Euv {title_seg}")
+        } else {
+            title_seg
+        };
+        let scheme: String = bundle_id
+            .chars()
+            .filter(|ch: &char| ch.is_ascii_alphanumeric())
+            .map(|ch: char| ch.to_ascii_lowercase())
+            .collect();
+        let clean_scheme: String = if scheme.is_empty() {
+            "euvapp".to_string()
+        } else {
+            scheme
+        };
+        (display, clean_scheme)
+    };
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
 <plist version=\"1.0\">\n\
 <dict>\n\
     <key>CFBundleDevelopmentRegion</key><string>en</string>\n\
-    <key>CFBundleDisplayName</key><string>Euv Studio</string>\n\
+    <key>CFBundleDisplayName</key><string>{display_name}</string>\n\
     <key>CFBundleExecutable</key><string>EuvShowcase</string>\n\
     <key>CFBundleIconFiles</key>\n\
     <array>\n\
@@ -53,7 +82,7 @@ pub fn render_ios_info_plist(version: &str, build_number: &str, bundle_id: &str)
     </dict>\n\
     <key>CFBundleIdentifier</key><string>{bundle_id}</string>\n\
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>\n\
-    <key>CFBundleName</key><string>Euv Studio</string>\n\
+    <key>CFBundleName</key><string>{display_name}</string>\n\
     <key>CFBundlePackageType</key><string>APPL</string>\n\
     <key>CFBundleShortVersionString</key><string>{version}</string>\n\
     <key>CFBundleVersion</key><string>{build_number}</string>\n\
@@ -63,7 +92,7 @@ pub fn render_ios_info_plist(version: &str, build_number: &str, bundle_id: &str)
             <key>CFBundleURLName</key><string>{bundle_id}</string>\n\
             <key>CFBundleURLSchemes</key>\n\
             <array>\n\
-                <string>euv</string>\n\
+                <string>{url_scheme}</string>\n\
             </array>\n\
         </dict>\n\
     </array>\n\

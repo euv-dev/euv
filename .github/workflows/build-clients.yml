@@ -24,39 +24,79 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: linux
+          - platform: linux-x86_64
             os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
             ext: ''
-          - platform: macos
+            smoke: 'true'
+          - platform: linux-aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            ext: ''
+            smoke: 'true'
+          - platform: macos-aarch64
             os: macos-latest
+            target: aarch64-apple-darwin
             ext: ''
-          - platform: windows
+            smoke: 'true'
+          - platform: macos-x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            ext: ''
+            smoke: 'false'
+          - platform: windows-x86_64
             os: windows-latest
+            target: x86_64-pc-windows-msvc
             ext: '.exe'
+            smoke: 'true'
+          - platform: windows-aarch64
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            ext: '.exe'
+            smoke: 'false'
     steps:
       - name: checkout
         uses: actions/checkout@v4
 
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
       - name: install rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: cache rust dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: clients-native-${{ matrix.target }}-release
 
       - name: build release native showcase and cli
+        id: package
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --profile cli-fast -p euv-cli
-          "./target/cli-fast/euv${{ matrix.ext }}" build \
-            --target "${{ matrix.platform }}" \
-            --release \
-            --include-cli \
-            --smoke \
-            --out-dir "dist/client-${{ matrix.platform }}"
-          ls -lh "dist/client-${{ matrix.platform }}"
+          VERSION="$(python -B scripts/package_version.py)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example
+          cargo build --release --target "${{ matrix.target }}" -p euv-cli --bin euv
+          OUT_DIR="dist/client-${{ matrix.platform }}"
+          mkdir -p "${OUT_DIR}"
+          cp "target/${{ matrix.target }}/release/euv-example${{ matrix.ext }}" "${OUT_DIR}/euv-example${{ matrix.ext }}"
+          cp "target/${{ matrix.target }}/release/euv${{ matrix.ext }}" "${OUT_DIR}/euv${{ matrix.ext }}"
+          if [ "${{ matrix.smoke }}" = "true" ]; then
+            "${OUT_DIR}/euv-example${{ matrix.ext }}" --headless --software
+          fi
+          printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
+          ls -lh "${OUT_DIR}"
 
       - name: upload ${{ matrix.platform }} client artifact
         uses: actions/upload-artifact@v4
         with:
-          name: euv-client-${{ matrix.platform }}
+          name: euv-${{ steps.package.outputs.version }}-client-${{ matrix.platform }}
           path: dist/client-${{ matrix.platform }}
           if-no-files-found: error
 
@@ -67,27 +107,45 @@ jobs:
       - name: checkout
         uses: actions/checkout@v4
 
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
       - name: install rust webassembly target
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
 
+      - name: cache rust dependencies
+        uses: ./.github/actions/cache-cargo
+        env:
+          RUSTFLAGS: '-C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js" -C target-feature=+simd128'
+          CARGO_PROFILE_RELEASE_PANIC: abort
+        with:
+          lane: clients-web-wasm32-unknown-unknown-release
+
       - name: build release web wasm module
+        id: package
         run: |
           set -euo pipefail
+          VERSION="$(python3 -B scripts/package_version.py)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           cargo build --profile cli-fast -p euv-cli
           ./target/cli-fast/euv build \
             --target web \
             --release \
+            --version "$VERSION" \
             --raw-wasm \
             --out-dir dist/web
+          test "$(cat dist/web/VERSION)" = "$VERSION"
           ls -lh dist/web
 
       - name: upload web wasm client artifact
         uses: actions/upload-artifact@v4
         with:
-          name: euv-client-web-wasm
+          name: euv-${{ steps.package.outputs.version }}-client-web-wasm
           path: dist/web
           if-no-files-found: error
 
@@ -98,27 +156,94 @@ jobs:
       - name: checkout
         uses: actions/checkout@v4
 
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
       - name: install rust ios simulator target
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           targets: aarch64-apple-ios-sim
 
+      - name: cache rust dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: clients-ios-sim-aarch64-apple-ios-sim-cli-fast-release
+
       - name: build signed release euvshowcase.app bundle
+        id: package
         run: |
           set -euo pipefail
+          VERSION="$(python3 -B scripts/package_version.py)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           cargo build --profile cli-fast -p euv-cli
           ./target/cli-fast/euv build \
             --target ios-sim \
             --render hardware \
             --release \
+            --version "$VERSION" \
             --no-launch \
-            --archive dist/ios/EuvShowcase-ios-sim.tar.gz
-          ls -lh dist/ios/EuvShowcase-ios-sim.tar.gz
+            --archive dist/ios/EuvShowcase-${VERSION}-ios-sim-arm64.tar.gz
+          test "$(tar -xOzf "dist/ios/EuvShowcase-${VERSION}-ios-sim-arm64.tar.gz" EuvShowcase.app/Info.plist | plutil -extract CFBundleShortVersionString raw -o - -)" = "$VERSION"
+          ls -lh dist/ios/EuvShowcase-${VERSION}-ios-sim-arm64.tar.gz
 
       - name: upload ios simulator client artifact
         uses: actions/upload-artifact@v4
         with:
-          name: euv-client-ios-sim
-          path: dist/ios/EuvShowcase-ios-sim.tar.gz
+          name: euv-${{ steps.package.outputs.version }}-client-ios-sim-arm64
+          path: dist/ios/EuvShowcase-${{ steps.package.outputs.version }}-ios-sim-arm64.tar.gz
+          if-no-files-found: error
+
+  build-ios-targets:
+    name: build-${{ matrix.label }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: ios-arm64
+            target: aarch64-apple-ios
+          - label: ios-sim-x86_64
+            target: x86_64-apple-ios
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: install rust ios target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: cache rust dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: clients-ios-${{ matrix.label }}-${{ matrix.target }}-release
+
+      - name: build release ios showcase library
+        id: package
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -B scripts/package_version.py)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          cargo build --release --target "${{ matrix.target }}" -p euv-example --lib
+          OUT_DIR="dist/ios-${{ matrix.label }}"
+          mkdir -p "${OUT_DIR}"
+          cp "target/${{ matrix.target }}/release/libeuv_example.rlib" "${OUT_DIR}/"
+          printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
+          ls -lh "${OUT_DIR}"
+
+      - name: upload ${{ matrix.label }} artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-${{ steps.package.outputs.version }}-client-${{ matrix.label }}
+          path: dist/ios-${{ matrix.label }}
           if-no-files-found: error

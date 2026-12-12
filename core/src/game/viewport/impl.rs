@@ -136,6 +136,7 @@ impl<'a> GameRenderContext<'a> {
             height: frame.get_height(),
             pixels: frame.shared_pixels(),
             radius: CornerRadius::default(),
+            opacity: 1.0,
         });
     }
 
@@ -355,6 +356,7 @@ impl<'a> GameRenderContext<'a> {
             rect: world,
             buffer,
             radius: CornerRadius::default(),
+            opacity: 1.0,
         });
     }
 
@@ -465,6 +467,7 @@ impl<'a> GameRenderContext<'a> {
             rect: world,
             buffer,
             radius: CornerRadius::default(),
+            opacity: 1.0,
         });
     }
 

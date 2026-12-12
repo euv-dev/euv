@@ -224,6 +224,9 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 @property (nonatomic, assign) CGFloat lastWebContainerAlpha;
 @property (nonatomic, assign) BOOL lastWebContainerVisible;
 @property (nonatomic, assign) NSUInteger idleSettleGeneration;
+@property (nonatomic, assign) BOOL hasDispatchedKeyboard;
+@property (nonatomic, assign) BOOL lastDispatchedKeyboardVisible;
+@property (nonatomic, assign) CGFloat lastDispatchedKeyboardHeight;
 @end
 
 @implementation EuvCanvasView
@@ -491,38 +494,41 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     return fmax(0.0, CGRectGetMaxY(self.bounds) - CGRectGetMinY(kbInView));
 }
 
-- (void)onKeyboardWillShow:(NSNotification *)note {
-    CGFloat kbH = [self keyboardOverlapHeightFromNotification:note];
-    _keyboardVisible = (kbH > 0.5);
+- (void)dispatchKeyboardStateIfChanged:(BOOL)visible height:(CGFloat)kbH {
+    CGFloat clampedH = visible ? fmax(0.0, kbH) : 0.0;
+    BOOL effVisible = visible && (clampedH > 0.5);
+    if (_hasDispatchedKeyboard && effVisible == _lastDispatchedKeyboardVisible && fabs(clampedH - _lastDispatchedKeyboardHeight) <= 0.5) {
+        return;
+    }
+    _hasDispatchedKeyboard = YES;
+    _lastDispatchedKeyboardVisible = effVisible;
+    _lastDispatchedKeyboardHeight = clampedH;
+    _keyboardVisible = effVisible;
     if (_handle) {
-        euv_ios_keyboard(_handle, _keyboardVisible ? 1 : 0, (float)kbH);
+        euv_ios_keyboard(_handle, effVisible ? 1 : 0, (float)clampedH);
         [self wakeDisplayLink];
     }
+}
+
+- (void)onKeyboardWillShow:(NSNotification *)note {
+    CGFloat kbH = [self keyboardOverlapHeightFromNotification:note];
+    [self dispatchKeyboardStateIfChanged:(kbH > 0.5) height:kbH];
 }
 
 - (void)onKeyboardWillChangeFrame:(NSNotification *)note {
     CGFloat kbH = [self keyboardOverlapHeightFromNotification:note];
-    _keyboardVisible = (kbH > 0.5);
-    if (_handle) {
-        euv_ios_keyboard(_handle, _keyboardVisible ? 1 : 0, (float)kbH);
-        [self wakeDisplayLink];
-    }
+    [self dispatchKeyboardStateIfChanged:(kbH > 0.5) height:kbH];
 }
 
 - (void)onKeyboardWillHide:(NSNotification *)note {
     (void)note;
-    _keyboardVisible = NO;
-    if (_handle) {
-        euv_ios_keyboard(_handle, 0, 0.0f);
-        [self wakeDisplayLink];
-    }
+    [self dispatchKeyboardStateIfChanged:NO height:0.0];
 }
 
 - (void)onKeyboardDidHide:(NSNotification *)note {
     (void)note;
-    _keyboardVisible = NO;
+    [self dispatchKeyboardStateIfChanged:NO height:0.0];
     if (_handle) {
-        euv_ios_keyboard(_handle, 0, 0.0f);
         euv_ios_ime_disabled(_handle);
         [self wakeDisplayLink];
     }
@@ -654,6 +660,9 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         self.multipleTouchEnabled = YES;
         gEuvActiveCanvasView = self;
         _keyboardVisible = NO;
+        _hasDispatchedKeyboard = NO;
+        _lastDispatchedKeyboardVisible = NO;
+        _lastDispatchedKeyboardHeight = -1.0;
         _immersiveFullscreen = NO;
         _lastDispatchedSafeArea = UIEdgeInsetsMake(-1, -1, -1, -1);
         _cachedHardwareSafeArea = UIEdgeInsetsZero;

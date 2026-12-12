@@ -1168,6 +1168,7 @@ impl EuvHoverCard {
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = EuvOverlayStack::bind_signal(open, "EuvHoverCard", Z_INDEX_FLOATING);
             bind_floating_portal_effect(
+                ctx.clone(),
                 handle,
                 open,
                 vp_sig,
@@ -1211,13 +1212,11 @@ impl EuvCalendar {
         let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let theme_palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
         let selected_day: Signal<u32> = self.get_selected_day();
         let total_days: u32 = self.get_days_in_month().clamp(28, 31);
         let Self { month_label, .. } = self;
         let init_day: u32 = selected_day.get_untracked();
-        let border_w: f32 = geometry.get_border_width();
         let cell_h: f32 = geometry.get_control_sm();
         let cell_radius: f32 = geometry.get_radius_md();
         let mut days_grid: NodeId = NodeId::default();
@@ -1270,21 +1269,30 @@ impl EuvCalendar {
             owned_nodes.push(lbl_id);
             bound_days.push((cell_id, lbl_id));
         }
-        let column_quaternary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(Length::Number(SPACE_SM))
-            Paint::Background(theme_palette.get_card())
-            Paint::Border(Border::new(border_w, theme_palette.get_border()))
-            Paint::Radius(Length::Number(geometry.get_radius_lg()))
-            Layout::Overflow(Overflow::Hidden)
+        let calendar_style = move || -> Style {
+            let live_tokens: ThemeTokens = use_live_tokens(base_tokens);
+            let live_palette: ThemePalette = live_tokens.get_palette();
+            let live_geometry: ThemeGeometry = live_tokens.get_geometry();
+            style! {
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_MD))
+                Space::Gap(Length::Number(SPACE_SM))
+                Paint::Background(live_palette.get_card())
+                Paint::Border(Border::new(live_geometry.get_border_width(), live_palette.get_border()))
+                Paint::Radius(Length::Number(live_geometry.get_radius_lg()))
+                Layout::Overflow(Overflow::Hidden)
+            }
         };
-        let text_quaternary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(14.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(theme_palette.get_card_foreground())
-            Text::Align(TextAlign::Center)
+        let month_style = move || -> Style {
+            let live_palette: ThemePalette = use_live_tokens(base_tokens).get_palette();
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(14.0))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(live_palette.get_card_foreground())
+                Text::Align(TextAlign::Center)
+            }
         };
         let grid_style: Style = style! {
             Layout::GridColumns(GridTracks::Count(7))
@@ -1296,17 +1304,20 @@ impl EuvCalendar {
             Flex::AlignItems(AlignItems::Center)
             Space::Padding(Edges::symmetric(2.0, 0.0))
         };
-        let text_fifth_style: Style = style! {
-            Text::Size(Length::Number(11.0))
-            Text::Weight(FontWeight::Medium)
-            Text::Color(theme_palette.get_muted_foreground())
-            Text::Align(TextAlign::Center)
+        let weekday_style = move || -> Style {
+            let live_palette: ThemePalette = use_live_tokens(base_tokens).get_palette();
+            style! {
+                Text::Size(Length::Number(11.0))
+                Text::Weight(FontWeight::Medium)
+                Text::Color(live_palette.get_muted_foreground())
+                Text::Align(TextAlign::Center)
+            }
         };
         let root: NodeId = view! {
             column {
-                style: column_quaternary_style
+                bind_style: calendar_style
                 text {
-                    style: text_quaternary_style
+                    bind_style: month_style
                     { month_label.as_str() }
                 }
                 grid {
@@ -1315,7 +1326,7 @@ impl EuvCalendar {
                         row {
                             style: row_sixth_style
                             text {
-                                style: text_fifth_style
+                                bind_style: weekday_style
                                 { wd }
                             }
                         }

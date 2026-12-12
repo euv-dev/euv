@@ -385,3 +385,290 @@ fn html_preview_covers_inputs_images_links_orphan_li_tables_pre_and_node_budget(
     );
     assert!(cap_count > 100 && cap_count < 4200);
 }
+
+#[test]
+fn html_preview_renders_semantic_html5_details_dl_figure_progress_kbd_mark_and_extended_css() {
+    let rich_html: &str = concat!(
+        "<style>",
+        ".panel { border: 2px solid #2563eb; margin: 4px 8px; padding: 10px; opacity: 0.92; }",
+        ".em-line { font-style: italic; text-decoration: underline; line-height: 1.6; }",
+        "</style>",
+        "<div class=\"panel\" style=\"display: flex; justify-content: space-between; align-items: center;\">",
+        "<p class=\"em-line\">Press <kbd>Cmd</kbd>+<kbd>K</kbd> to <mark>highlight</mark> H<sub>2</sub>O and x<sup>2</sup>.</p>",
+        "</div>",
+        "<details open><summary>Release Notes</summary><p>Opened disclosure body.</p></details>",
+        "<details><summary>Collapsed Section</summary><p>Hidden disclosure body.</p></details>",
+        "<dl><dt>Renderer</dt><dd>Zero-WebView Native Rust</dd></dl>",
+        "<figure><img src=\"/chart.png\" alt=\"Latency Chart\" /><figcaption>P99 frame time</figcaption></figure>",
+        "<progress value=\"75\" max=\"100\"></progress>",
+        "<meter value=\"0.6\" max=\"1\"></meter>"
+    );
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        let (app, root): (App, NodeId) = mount_and_step_html(rich_html, mode, 820, 960);
+        let mut texts: Vec<String> = Vec::new();
+        let mut rects: Vec<(String, Rect)> = Vec::new();
+        let mut styles: Vec<(String, Style)> = Vec::new();
+        app.get_context().get_scene().with_read(
+            |tree: &SceneTree| {
+                collect_html_preview_texts(tree, root, &mut texts);
+                collect_html_preview_text_rects(tree, root, &mut rects);
+                collect_html_preview_styles(tree, root, &mut styles);
+            },
+            (),
+        );
+        let joined: String = texts.join("\n");
+        assert!(joined.contains("Cmd"));
+        assert!(joined.contains("highlight"));
+        assert!(joined.contains("Release Notes"));
+        assert!(joined.contains("Opened disclosure body."));
+        assert!(joined.contains("Collapsed Section"));
+        assert!(!joined.contains("Hidden disclosure body."));
+        assert!(joined.contains("Renderer"));
+        assert!(joined.contains("Zero-WebView Native Rust"));
+        assert!(joined.contains("[IMG] Latency Chart"));
+        assert!(joined.contains("P99 frame time"));
+        assert!(joined.contains("75%"));
+        assert!(joined.contains("60%"));
+        assert!(styles.iter().any(|(txt, st): &(String, Style)| {
+            txt.contains("P99 frame time") && st.get_text().get_italic()
+        }));
+        for idx_a in 0..rects.len() {
+            for idx_b in (idx_a + 1)..rects.len() {
+                let (txt_a, rect_a): &(String, Rect) = &rects[idx_a];
+                let (txt_b, rect_b): &(String, Rect) = &rects[idx_b];
+                let ix0: f32 = rect_a.get_x().max(rect_b.get_x());
+                let iy0: f32 = rect_a.get_y().max(rect_b.get_y());
+                let ix1: f32 =
+                    (rect_a.get_x() + rect_a.get_width()).min(rect_b.get_x() + rect_b.get_width());
+                let iy1: f32 = (rect_a.get_y() + rect_a.get_height())
+                    .min(rect_b.get_y() + rect_b.get_height());
+                let overlap_w: f32 = (ix1 - ix0).max(0.0);
+                let overlap_h: f32 = (iy1 - iy0).max(0.0);
+                assert!(
+                    overlap_w <= 1.0 || overlap_h <= 1.0,
+                    "rich html preview overlap in {mode:?} between `{txt_a}` ({rect_a:?}) and `{txt_b}` ({rect_b:?})"
+                );
+            }
+        }
+    }
+}
+
+fn collect_html_preview_node_styles(tree: &SceneTree, id: NodeId, out: &mut Vec<(NodeId, Style)>) {
+    if let Some(node) = tree.get_node(id) {
+        out.push((id, node.get_style()));
+    }
+    let kids: Vec<NodeId> = tree.children_vec(id);
+    for child in kids.into_iter() {
+        collect_html_preview_node_styles(tree, child, out);
+    }
+}
+
+#[test]
+fn html_preview_runtime_css_cascade_covers_box_model_alignment_and_decoration_branches() {
+    let html: &str = concat!(
+        "<style>",
+        "/* leading */ .mixed { margin: 3px 4px; border-color: #123456; border-width: 2px; }",
+        "/* between */ .mixed { font-style: normal; text-decoration: none; line-height: 1.4; opacity: 0.65; }",
+        "#Banner { background: #102030; }",
+        ".row { display: flex; flex-direction: row; justify-content: space-between; align-items: stretch; }",
+        ".center { display: flex; justify-content: center; align-items: center; }",
+        ".end { display: flex; justify-content: flex-end; align-items: flex-end; }",
+        ".around { display: flex; justify-content: space-around; }",
+        ".start { display: flex; justify-content: flex-start; align-items: flex-start; }",
+        ".invalid { display: flex; justify-content: bogus; align-items: bogus; }",
+        "</style>",
+        "<div id=\"Banner\" class=\"MiXeD row\" style=\"gap: 7px;\"><span>Styled runtime box</span></div>",
+        "<div class=\"center\"><span>Center runtime</span></div>",
+        "<div class=\"end\"><span>End runtime</span></div>",
+        "<div class=\"around\"><span>Around runtime</span></div>",
+        "<div class=\"start\"><span>Start runtime</span></div>",
+        "<div class=\"invalid\"><span>Invalid runtime</span></div>",
+        "<div style=\"margin: bogus;\"><span>Invalid margin runtime</span></div>",
+        "<div style=\"opacity: bogus;\"><span>Invalid opacity runtime</span></div>",
+        "<p><em style=\"font-style: normal;\">Normal runtime</em> ",
+        "<u style=\"text-decoration: none;\">No underline runtime</u> ",
+        "<span style=\"text-decoration: underline line-through;\">Decorated runtime</span> ",
+        "<span style=\"text-decoration: overline;\">Overline runtime</span> ",
+        "<span style=\"line-height: 1.75;\">Line height runtime</span> ",
+        "<span style=\"line-height: bogus;\">Invalid line height runtime</span> ",
+        "<kbd></kbd><kbd>Runtime key</kbd></p>",
+        "<div style=\"border-width: 3px;\"><span>Default border runtime</span></div>",
+        "<div id=\"Unmatched\"><span>Unmatched id runtime</span></div>",
+        "<img src=compact.png/>",
+        "<p>Whitespace\n\t  collapses   at runtime.</p>"
+    );
+    let (app, root): (App, NodeId) = mount_and_step_html(html, ThemeMode::Light, 920, 960);
+    let (texts, node_styles): (Vec<String>, Vec<(NodeId, Style)>) =
+        app.get_context().get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut out_texts: Vec<String> = Vec::new();
+                let mut out_styles: Vec<(NodeId, Style)> = Vec::new();
+                collect_html_preview_texts(tree, root, &mut out_texts);
+                collect_html_preview_node_styles(tree, root, &mut out_styles);
+                (out_texts, out_styles)
+            },
+            (Vec::new(), Vec::new()),
+        );
+    let joined: String = texts.join("\n");
+    assert!(joined.contains("Styled runtime box"));
+    assert!(joined.contains("[IMG] compact.png"));
+    assert!(joined.contains("Whitespace collapses at runtime."));
+    assert!(joined.contains("Runtime key"));
+    assert!(joined.contains("Invalid margin runtime"));
+    assert!(joined.contains("Invalid opacity runtime"));
+    assert!(joined.contains("Overline runtime"));
+    assert!(joined.contains("Invalid line height runtime"));
+    assert!(joined.contains("Unmatched id runtime"));
+    assert!(node_styles.iter().any(|(_, style): &(NodeId, Style)| {
+        let layout: LayoutStyle = style.get_layout();
+        let paint: PaintStyle = style.get_paint();
+        layout.get_margin() == Edges::new(3.0, 4.0, 3.0, 4.0)
+            && paint.get_border().get_width() == 2.0
+            && paint.get_border().get_color() == Color::rgb(0x12, 0x34, 0x56)
+            && paint.background_color() == Some(Color::rgb(0x10, 0x20, 0x30))
+            && layout.get_flex_direction() == FlexDirection::Row
+            && layout.get_justify_content() == JustifyContent::SpaceBetween
+            && layout.get_align_items() == AlignItems::Stretch
+            && layout.get_column_gap() == 7.0
+            && (paint.get_opacity() - 0.65).abs() < 0.001
+    }));
+    assert!(node_styles.iter().any(|(_, style): &(NodeId, Style)| {
+        style.get_layout().get_justify_content() == JustifyContent::Center
+            && style.get_layout().get_align_items() == AlignItems::Center
+    }));
+    assert!(node_styles.iter().any(|(_, style): &(NodeId, Style)| {
+        style.get_layout().get_justify_content() == JustifyContent::End
+            && style.get_layout().get_align_items() == AlignItems::End
+    }));
+    assert!(node_styles.iter().any(|(_, style): &(NodeId, Style)| {
+        style.get_layout().get_justify_content() == JustifyContent::SpaceAround
+    }));
+    assert!(node_styles.iter().any(|(_, style): &(NodeId, Style)| {
+        style.get_layout().get_justify_content() == JustifyContent::Start
+            && style.get_layout().get_align_items() == AlignItems::Start
+    }));
+    let invalid_fallback: bool = app.get_context().get_scene().with_read(
+        |tree: &SceneTree| {
+            for node in tree.get_nodes().iter() {
+                if let NodeKind::Text(text) = node.get_kind()
+                    && text == "Invalid runtime"
+                    && let Some(parent) = node.parent_id()
+                    && let Some(container_node) = tree.get_node(parent)
+                {
+                    let layout: LayoutStyle = container_node.style_ref().get_layout();
+                    return layout.get_justify_content() == JustifyContent::Start
+                        && layout.get_align_items() == AlignItems::Center;
+                }
+            }
+            false
+        },
+        false,
+    );
+    assert!(invalid_fallback);
+    let text_styles: Vec<(String, Style)> = app.get_context().get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<(String, Style)> = Vec::new();
+            collect_html_preview_styles(tree, root, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    assert!(text_styles.iter().any(|(text, style): &(String, Style)| {
+        text.contains("Normal runtime") && !style.get_text().get_italic()
+    }));
+    assert!(text_styles.iter().any(|(text, style): &(String, Style)| {
+        text.contains("No underline runtime") && !style.get_text().get_underline()
+    }));
+    assert!(text_styles.iter().any(|(text, style): &(String, Style)| {
+        text == "Decorated runtime"
+            && style.get_text().get_underline()
+            && style.get_text().get_strikethrough()
+    }));
+    assert!(text_styles.iter().any(|(text, style): &(String, Style)| {
+        text.contains("Overline runtime")
+            && !style.get_text().get_underline()
+            && !style.get_text().get_strikethrough()
+    }));
+    assert!(text_styles.iter().any(|(text, style): &(String, Style)| {
+        text == "Line height runtime" && (style.get_text().get_line_height() - 1.75).abs() < 0.001
+    }));
+    assert!(text_styles.iter().any(|(text, style): &(String, Style)| {
+        text.contains("Invalid line height runtime")
+            && (style.get_text().get_line_height() - 1.55).abs() < 0.001
+    }));
+}
+
+#[test]
+fn html_preview_runtime_semantic_fallbacks_cover_details_definitions_figcaptions_and_progress() {
+    let html: &str = concat!(
+        "<details open><summary></summary><p>Details fallback runtime body</p></details>",
+        "<dl><dt>Runtime term</dt><dd>Runtime definition</dd></dl>",
+        "<figure><img src=\"runtime-chart.png\" alt=\"Runtime chart\" />",
+        "<figcaption>Runtime caption</figcaption></figure>",
+        "<figure><figcaption style=\"color: #abcdef;\">Explicit runtime caption</figcaption></figure>",
+        "<details open style=\"color: #fedcba;\"><summary>Explicit details</summary><p>Explicit details body</p></details>",
+        "<dl><span>Ignored definition child</span>Ignored definition text<dt>Explicit term</dt><dd style=\"color: #112233;\">Explicit definition</dd></dl>",
+        "<progress value=\"25\" max=\"100\"></progress>",
+        "<meter value=\"0\" max=\"1\"></meter>"
+    );
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let (app, root): (App, NodeId) = mount_and_step_html(html, ThemeMode::Dark, 760, 720);
+    let (texts, node_styles): (Vec<String>, Vec<(NodeId, Style)>) =
+        app.get_context().get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut out_texts: Vec<String> = Vec::new();
+                let mut out_styles: Vec<(NodeId, Style)> = Vec::new();
+                collect_html_preview_texts(tree, root, &mut out_texts);
+                collect_html_preview_node_styles(tree, root, &mut out_styles);
+                (out_texts, out_styles)
+            },
+            (Vec::new(), Vec::new()),
+        );
+    let joined: String = texts.join("\n");
+    assert!(joined.contains("Details"));
+    assert!(joined.contains("Details fallback runtime body"));
+    assert!(joined.contains("Runtime term"));
+    assert!(joined.contains("Runtime definition"));
+    assert!(joined.contains("[IMG] Runtime chart"));
+    assert!(joined.contains("Runtime caption"));
+    assert!(joined.contains("Explicit runtime caption"));
+    assert!(joined.contains("Explicit details body"));
+    assert!(joined.contains("Explicit definition"));
+    assert!(!joined.contains("Ignored definition child"));
+    assert!(!joined.contains("Ignored definition text"));
+    assert!(joined.contains("25%"));
+    assert!(joined.contains("0%"));
+    assert!(node_styles.iter().any(|(_, style): &(NodeId, Style)| {
+        style.get_layout().get_width() == Length::Percent(25.0)
+            && style.get_layout().get_height() == Length::Percent(100.0)
+    }));
+    let text_styles: Vec<(String, Style)> = app.get_context().get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<(String, Style)> = Vec::new();
+            collect_html_preview_styles(tree, root, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    assert!(text_styles.iter().any(|(text, style): &(String, Style)| {
+        text == "Runtime caption"
+            && style.get_text().get_italic()
+            && style.get_text().get_color() == tokens.get_palette().get_muted_foreground()
+    }));
+    assert!(text_styles.iter().any(|(text, style): &(String, Style)| {
+        text == "Runtime definition"
+            && style.get_text().get_color() == tokens.get_palette().get_muted_foreground()
+    }));
+    assert!(text_styles.iter().any(|(text, style): &(String, Style)| {
+        text.contains("Explicit runtime caption")
+            && style.get_text().get_color() == Color::rgb(0xAB, 0xCD, 0xEF)
+    }));
+    assert!(text_styles.iter().any(|(text, style): &(String, Style)| {
+        text.contains("Explicit details body")
+            && style.get_text().get_color() == Color::rgb(0xFE, 0xDC, 0xBA)
+    }));
+    assert!(text_styles.iter().any(|(text, style): &(String, Style)| {
+        text.contains("Explicit definition")
+            && style.get_text().get_color() == Color::rgb(0x11, 0x22, 0x33)
+    }));
+}

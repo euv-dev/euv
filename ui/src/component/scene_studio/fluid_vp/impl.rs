@@ -674,6 +674,7 @@ impl EuvFluidViewport {
                     rect: bounds,
                     buffer: img,
                     radius: CornerRadius::all(0.0),
+                    opacity: 1.0,
                 });
                 paint_raytrace_canvas_hud(display_list, bounds, hud.as_str(), FLUID_VP_KEYS_HINT);
             }

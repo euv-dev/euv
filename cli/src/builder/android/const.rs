@@ -6,6 +6,8 @@ pub(crate) const ANDROID_DEFAULT_BUILD_TOOLS: &str = "35.0.0";
 pub(crate) const ANDROID_MIN_SDK_LEVEL: &str = "30";
 /// Default Android application package identifier.
 pub(crate) const ANDROID_DEFAULT_PACKAGE_ID: &str = "dev.euv.showcase";
+/// Package declaration replaced when specializing the Java host templates.
+pub(crate) const ANDROID_TEMPLATE_PACKAGE_DECL: &str = "package dev.euv.showcase;";
 /// Default Android launcher activity component suffix.
 pub(crate) const ANDROID_ACTIVITY_COMPONENT: &str = ".EuvActivity";
 /// Default Android phone application display label.
@@ -363,12 +365,6 @@ pub(crate) const DIR_VALUES_V31: &str = "values-v31";
 pub(crate) const DIR_VALUES_NIGHT_V31: &str = "values-night-v31";
 /// Android styles XML filename.
 pub(crate) const FILE_STYLES_XML: &str = "styles.xml";
-/// Workspace package section header searched in root `Cargo.toml`.
-pub(crate) const TOML_SECTION_WORKSPACE_PKG: &str = "[workspace.package]";
-/// Package section header searched in `Cargo.toml`.
-pub(crate) const TOML_SECTION_PKG: &str = "[package]";
-/// Version key prefix searched in `Cargo.toml`.
-pub(crate) const TOML_VERSION_KEY: &str = "version";
 /// Host operating system label for macOS.
 pub(crate) const MOBILE_HOST_OS_MACOS: &str = "macos";
 /// Host operating system label for Windows.

@@ -25,6 +25,7 @@ impl Default for IncrementalGpuGlyphAtlas {
             needs_full_upload: false,
             submission_needs_full_upload: true,
             total_uploaded_bytes: 0,
+            shelf_reset_epoch: 0,
             ascii_cache_style: u32::MAX,
             ascii_cache_slots: [None; 128],
         }
@@ -193,6 +194,7 @@ impl IncrementalGpuGlyphAtlas {
         let dirty: PixelDirtyRect = PixelDirtyRect::new(dst_x, dst_y, glyph_w, glyph_h);
         self.get_mut_pending_dirty_rects().push(dirty);
         self.get_mut_submission_dirty_rects().push(dirty);
+        self.set_synced_revision(self.get_synced_revision().wrapping_add(1).max(1));
         placement
     }
 
@@ -371,6 +373,8 @@ impl IncrementalGpuGlyphAtlas {
         self.get_mut_submission_dirty_rects().clear();
         self.set_needs_full_upload(true);
         self.set_submission_needs_full_upload(true);
+        self.set_synced_revision(self.get_synced_revision().wrapping_add(1).max(1));
+        self.set_shelf_reset_epoch(self.get_shelf_reset_epoch().wrapping_add(1));
         let Self {
             ascii_cache_style,
             ascii_cache_slots,

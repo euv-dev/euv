@@ -2,6 +2,10 @@
 pub(crate) const SMD_THINK_OPEN: &str = "<think>";
 /// Closing tag for collapsible AI reasoning blocks.
 pub(crate) const SMD_THINK_CLOSE: &str = "</think>";
+/// Opening tag prefix for collapsible HTML `<details>` blocks.
+pub(crate) const SMD_DETAILS_OPEN: &str = "<details";
+/// Closing tag for collapsible HTML `<details>` blocks.
+pub(crate) const SMD_DETAILS_CLOSE: &str = "</details>";
 /// Display math delimiter token.
 pub(crate) const SMD_MATH_DISPLAY_DELIM: &str = "$$";
 /// GitHub Note alert marker.
@@ -20,6 +24,8 @@ pub(crate) const SMD_LANG_MERMAID: &str = "mermaid";
 pub(crate) const SMD_LANG_ECHART: &str = "echart";
 /// Alternate plural language tag identifying ECharts diagram fences.
 pub(crate) const SMD_LANG_ECHARTS: &str = "echarts";
+/// Lowercase language tag identifying live native HTML preview fences.
+pub(crate) const SMD_LANG_HTML: &str = "html";
 /// Lowercase language tag identifying LaTeX display math fences.
 pub(crate) const SMD_LANG_MATH: &str = "math";
 /// Alternate language tag identifying LaTeX display math fences.
@@ -36,6 +42,14 @@ pub(crate) const SMD_TASK_UNCHECKED_BARE: &str = "[ ]";
 pub(crate) const SMD_TASK_CHECKED_BARE_LOWER: &str = "[x]";
 /// Checked task checkbox exact token (uppercase) without trailing text.
 pub(crate) const SMD_TASK_CHECKED_BARE_UPPER: &str = "[X]";
+/// Opening `<summary>` tag prefix for collapsible HTML `<details>` blocks.
+pub(crate) const SMD_SUMMARY_OPEN: &str = "<summary";
+/// Closing `</summary>` tag for collapsible HTML `<details>` blocks.
+pub(crate) const SMD_SUMMARY_CLOSE: &str = "</summary>";
+/// Lowercase inline HTML tag identifying code spans.
+pub(crate) const SMD_INLINE_TAG_CODE: &str = "code";
+/// Lowercase inline HTML tag identifying highlighted spans.
+pub(crate) const SMD_INLINE_TAG_MARK: &str = "mark";
 /// Footnote definition opening prefix.
 pub(crate) const SMD_FOOTNOTE_PREFIX: &str = "[^";
 /// Footnote definition separator between identifier and content.
@@ -76,9 +90,16 @@ pub(crate) const SMD_BYTE_DASH: u8 = b'-';
 pub(crate) const SMD_BYTE_UNDERSCORE: u8 = b'_';
 /// ASCII greater-than byte.
 pub(crate) const SMD_BYTE_GT: u8 = b'>';
+/// ASCII less-than byte.
+pub(crate) const SMD_BYTE_LT: u8 = b'<';
+/// ASCII equals byte.
+pub(crate) const SMD_BYTE_EQ: u8 = b'=';
 /// ASCII space byte.
 pub(crate) const SMD_BYTE_SPACE: u8 = b' ';
 /// ASCII newline byte.
 pub(crate) const SMD_BYTE_NEWLINE: u8 = b'\n';
 /// ASCII carriage return byte.
 pub(crate) const SMD_BYTE_CR: u8 = b'\r';
+pub(crate) const SMD_INLINE_TAG_STRONG: &str = "strong";
+pub(crate) const SMD_BYTE_PLUS: u8 = b'+';
+pub(crate) const SMD_BYTE_DOT: u8 = b'.';

@@ -271,10 +271,10 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             title: MERMAID_TITLE.to_string()
             subtitle: MERMAID_SUBTITLE.to_string()
             tokens: tokens
-            EuvCard {
+            EuvSection {
                 title: MERMAID_EXPLORER_TITLE.to_string()
+                subtitle: MERMAID_EXPLORER_SUB.to_string()
                 tokens: tokens
-                subtitle: MERMAID_EXPLORER_SUB
                 EuvSegmented {
                     options: vec![
                         MERMAID_CAT_ALL.to_string(),

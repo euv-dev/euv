@@ -306,6 +306,7 @@ pub(crate) fn sync_floating_portal_open(
 ///
 /// # Arguments
 ///
+/// - `Context` - Active context used to schedule post-layout re-anchoring.
 /// - `SceneHandle` - Retained scene tree handle.
 /// - `Signal<bool>` - Reactive open state signal.
 /// - `Signal<Size>` - Reactive logical viewport size signal.
@@ -318,6 +319,7 @@ pub(crate) fn sync_floating_portal_open(
 /// - `Effect` - Active reactive effect handle owned by the component's `Scope`.
 #[must_use]
 pub(crate) fn bind_floating_portal_effect(
+    ctx: Context,
     handle: SceneHandle,
     open: Signal<bool>,
     vp_sig: Signal<Size>,
@@ -326,12 +328,30 @@ pub(crate) fn bind_floating_portal_effect(
     init_open: bool,
 ) -> Effect {
     let prev_open: Cell<bool> = Cell::new(init_open);
+    let prev_viewport: Cell<Option<(Size, SafeAreaInsets)>> = Cell::new(None);
+    let pending_retry: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let cleanup_ctx: Context = ctx.clone();
+    let cleanup_retry: Rc<Cell<u64>> = Rc::clone(&pending_retry);
+    on_cleanup(move || {
+        let timer: u64 = cleanup_retry.replace(0);
+        if timer != 0 {
+            cleanup_ctx.cancel_timeout(timer);
+        }
+    });
     Effect::new(move || {
         let is_open: bool = open.get();
         let vp: Size = vp_sig.get();
         let safe: SafeAreaInsets = safe_sig.get();
+        let viewport_key: (Size, SafeAreaInsets) = (vp, safe);
+        let viewport_changed: bool = prev_viewport
+            .replace(Some(viewport_key))
+            .is_some_and(|previous: (Size, SafeAreaInsets)| previous != viewport_key);
+        let previous_timer: u64 = pending_retry.replace(0);
+        if previous_timer != 0 {
+            ctx.cancel_timeout(previous_timer);
+        }
         if prev_open.replace(is_open) == is_open {
-            if is_open {
+            if is_open && viewport_changed {
                 handle.with_write(
                     |tree: &mut SceneTree| {
                         let _: f32 = position_floating_portal(tree, anchor, vp, safe);
@@ -340,6 +360,37 @@ pub(crate) fn bind_floating_portal_effect(
                     },
                     (),
                 );
+                let retry_ctx: Context = ctx.clone();
+                let retry_handle: SceneHandle = handle.clone();
+                let retry_anchor: FloatingPortalAnchor = anchor;
+                let retry_slot: Rc<Cell<u64>> = Rc::clone(&pending_retry);
+                let retry_id: u64 = retry_ctx.clone().schedule_timeout(0, move || {
+                    retry_slot.set(0);
+                    retry_handle.with_write(
+                        |tree: &mut SceneTree| {
+                            let _: f32 = position_floating_portal(tree, retry_anchor, vp, safe);
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(retry_anchor.get_popup(), dirty_l | DIRTY_PAINT);
+                        },
+                        (),
+                    );
+                    let settle_ctx: Context = retry_ctx.clone();
+                    let settle_handle: SceneHandle = retry_handle.clone();
+                    let settle_slot: Rc<Cell<u64>> = Rc::clone(&retry_slot);
+                    let settle_id: u64 = settle_ctx.schedule_timeout(0, move || {
+                        settle_slot.set(0);
+                        settle_handle.with_write(
+                            |tree: &mut SceneTree| {
+                                let _: f32 = position_floating_portal(tree, retry_anchor, vp, safe);
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(retry_anchor.get_popup(), dirty_l | DIRTY_PAINT);
+                            },
+                            (),
+                        );
+                    });
+                    retry_slot.set(settle_id);
+                });
+                pending_retry.set(retry_id);
             }
             return;
         }

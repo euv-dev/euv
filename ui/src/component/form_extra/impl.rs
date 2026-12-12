@@ -910,8 +910,49 @@ impl EuvSelect {
         let item_radius: f32 = concentric_radius(menu_radius, CONTROL_INSET);
         let mut menu: NodeId = NodeId::default();
         let mut chevron: NodeId = NodeId::default();
+        let suppress_trigger_click: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let suppress_toggle_click: Rc<Cell<bool>> = Rc::clone(&suppress_trigger_click);
         let on_toggle = move |_: &Event| {
+            if suppress_toggle_click.replace(false) {
+                return;
+            }
+            if !open.get_untracked() {
+                let _: bool = hovered_idx.set_if_changed(Some(selected.get_untracked()));
+            }
             let _: bool = open.set(!open.get_untracked());
+        };
+        let option_count: usize = options.len();
+        let suppress_key_click: Rc<Cell<bool>> = Rc::clone(&suppress_trigger_click);
+        let on_trigger_key = move |ui_event: &Event| {
+            let EventKind::KeyDown(code, _) = ui_event.get_kind() else {
+                return;
+            };
+            match code {
+                KeyCode::ArrowDown | KeyCode::ArrowUp if option_count > 0 => {
+                    let current: usize = hovered_idx
+                        .get_untracked()
+                        .unwrap_or(selected.get_untracked());
+                    let next: usize = if *code == KeyCode::ArrowDown {
+                        (current + 1) % option_count
+                    } else {
+                        (current + option_count - 1) % option_count
+                    };
+                    let _: bool = open.set_if_changed(true);
+                    let _: bool = hovered_idx.set_if_changed(Some(next));
+                }
+                KeyCode::Enter | KeyCode::Space if open.get_untracked() => {
+                    if let Some(idx) = hovered_idx.get_untracked() {
+                        let _: bool = selected.set_if_changed(idx);
+                        let _: bool = hovered_idx.set_if_changed(None);
+                        let _: bool = open.set_if_changed(false);
+                        suppress_key_click.set(true);
+                    }
+                }
+                KeyCode::Escape | KeyCode::Back => {
+                    let _: bool = open.set_if_changed(false);
+                }
+                _ => {}
+            }
         };
         let selected_text = move || -> String {
             let idx: usize = selected.get();
@@ -1018,6 +1059,7 @@ impl EuvSelect {
             Paint::Radius(Length::Number(geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
             Interact::Cursor(CursorIcon::Pointer)
+            Interact::StopScroll(Toggle::On)
         };
         let text_fifth_style: Style = style! {
             Flex::Grow(FlexFactor::One)
@@ -1059,6 +1101,8 @@ impl EuvSelect {
                 row {
                     node_ref: trigger_row
                     style: row_eleventh_style
+                    role: A11yRole::Button
+                    a11y_label: SELECT_TRIGGER_A11Y.to_string()
                     on_click: on_toggle
                     text {
                         style: text_fifth_style
@@ -1078,7 +1122,8 @@ impl EuvSelect {
                 { backdrop }
             }
         };
-        attach_floating_portal_close_keys(&mut ctx, open, &[trigger_row, menu]);
+        attach_floating_portal_close_keys(&mut ctx, open, &[menu]);
+        ctx.on_key(trigger_row, on_trigger_key);
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let mut owned_nodes: Vec<NodeId> =
@@ -1176,6 +1221,7 @@ impl EuvSelect {
                 );
             });
             bind_floating_portal_effect(
+                ctx.clone(),
                 handle_open,
                 open,
                 vp_sig,

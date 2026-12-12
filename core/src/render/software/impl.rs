@@ -5948,17 +5948,24 @@ impl SoftwareRenderer {
                     rect,
                     buffer,
                     radius,
+                    opacity,
                 } => {
-                    let phys_rect: Rect = snap_physical_rect(*rect, scale);
-                    let phys_radius: CornerRadius = Self::scale_radius(*radius, scale);
-                    Self::raster_rgba_bytes(
-                        band,
-                        phys_rect,
-                        (buffer.get_width(), buffer.get_height(), buffer.get_pixels()),
-                        phys_radius,
-                        active_clip,
-                        aa,
-                    )
+                    let eff_op: f32 = opacity.clamp(0.0, 1.0);
+                    if eff_op <= 0.001 {
+                        0
+                    } else {
+                        let phys_rect: Rect = snap_physical_rect(*rect, scale);
+                        let phys_radius: CornerRadius = Self::scale_radius(*radius, scale);
+                        Self::raster_rgba_bytes_with_opacity(
+                            band,
+                            phys_rect,
+                            (buffer.get_width(), buffer.get_height(), buffer.get_pixels()),
+                            phys_radius,
+                            active_clip,
+                            aa,
+                            eff_op,
+                        )
+                    }
                 }
                 DrawCommand::SharedImage {
                     rect,
@@ -5966,17 +5973,24 @@ impl SoftwareRenderer {
                     height,
                     pixels,
                     radius,
+                    opacity,
                 } => {
-                    let phys_rect: Rect = snap_physical_rect(*rect, scale);
-                    let phys_radius: CornerRadius = Self::scale_radius(*radius, scale);
-                    Self::raster_rgba_bytes(
-                        band,
-                        phys_rect,
-                        (*width, *height, pixels.as_slice()),
-                        phys_radius,
-                        active_clip,
-                        aa,
-                    )
+                    let eff_op: f32 = opacity.clamp(0.0, 1.0);
+                    if eff_op <= 0.001 {
+                        0
+                    } else {
+                        let phys_rect: Rect = snap_physical_rect(*rect, scale);
+                        let phys_radius: CornerRadius = Self::scale_radius(*radius, scale);
+                        Self::raster_rgba_bytes_with_opacity(
+                            band,
+                            phys_rect,
+                            (*width, *height, pixels.as_slice()),
+                            phys_radius,
+                            active_clip,
+                            aa,
+                            eff_op,
+                        )
+                    }
                 }
                 DrawCommand::Line {
                     from,
@@ -9362,6 +9376,121 @@ impl SoftwareRenderer {
                     );
                     let off: usize = (pos_x_inner as usize) * 4;
                     blend_rgba_pixel_with_cov(&mut dst_row[off..off + 4], rgba, cov);
+                    shaded += 1;
+                }
+            }
+        }
+        shaded
+    }
+
+    /// Blits a decoded RGBA8 pixel slice into `band` with 1:1 scanline fast paths, reusable `x_lut` bilinear filtering, and corner-only SDF clipping.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut PixelBand<'_>` - Target pixel band.
+    /// - `Rect` - Physical destination bounds.
+    /// - `(u32, u32, &[u8])` - Source `(width, height, rgba_bytes)` tuple.
+    /// - `CornerRadius` - Physical corner radii.
+    /// - `Rect` - Active clip bounds.
+    /// - `AntialiasingMode` - Active AA policy.
+    /// - `f32` - Overall image opacity.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Shaded pixel count.
+    fn raster_rgba_bytes_with_opacity(
+        band: &mut PixelBand<'_>,
+        rect: Rect,
+        source: (u32, u32, &[u8]),
+        radius: CornerRadius,
+        clip: Rect,
+        aa: AntialiasingMode,
+        opacity: f32,
+    ) -> usize {
+        let clamped_op: f32 = opacity.clamp(0.0, 1.0);
+        if clamped_op <= 0.001 {
+            return 0;
+        }
+        if clamped_op >= 0.999 {
+            return Self::raster_rgba_bytes(band, rect, source, radius, clip, aa);
+        }
+        let (src_w, src_h, src_bytes): (u32, u32, &[u8]) = source;
+        if src_w == 0 || src_h == 0 || src_bytes.len() < ((src_w as usize) * (src_h as usize) * 4) {
+            return 0;
+        }
+        let Some(vis) = rect.intersect(clip) else {
+            return 0;
+        };
+        let fb_w: u32 = band.width();
+        let band_y0: u32 = band.y_offset();
+        let band_y1: u32 = band.y_end();
+        let x0: u32 = (vis.get_x().floor().max(0.0) as u32).min(fb_w);
+        let y0: u32 = (vis.get_y().floor().max(0.0) as u32).clamp(band_y0, band_y1);
+        let x1: u32 = (vis.right().ceil().max(0.0) as u32).min(fb_w);
+        let y1: u32 = (vis.bottom().ceil().max(0.0) as u32).clamp(band_y0, band_y1);
+        if x0 >= x1 || y0 >= y1 {
+            return 0;
+        }
+        let inv_w: f32 = 1.0 / rect.get_width().max(1.0);
+        let inv_h: f32 = 1.0 / rect.get_height().max(1.0);
+        let max_sx: usize = (src_w as usize).saturating_sub(1);
+        let max_sy: usize = (src_h as usize).saturating_sub(1);
+        let src_w_usize: usize = src_w as usize;
+        let has_radius: bool = radius.max_radius() > 0.0;
+        let half_w: f32 = rect.get_width() * 0.5;
+        let half_h: f32 = rect.get_height() * 0.5;
+        let cx: f32 = rect.get_x() + half_w;
+        let cy: f32 = rect.get_y() + half_h;
+        let mut shaded: usize = 0;
+        for py in y0..y1 {
+            let Some(dst_row) = band.row_slice_mut(py) else {
+                continue;
+            };
+            let v: f32 = (((py as f32) + 0.5 - rect.get_y()) * inv_h).clamp(0.0, 1.0);
+            let sy: usize = ((v * (src_h as f32)).floor() as usize).min(max_sy);
+            let row_off: usize = sy * src_w_usize * 4;
+            for px in x0..x1 {
+                let cov: f32 = if has_radius {
+                    let dx: f32 = ((px as f32) + 0.5 - cx).abs();
+                    let dy: f32 = ((py as f32) + 0.5 - cy).abs();
+                    let cr: f32 = if (px as f32) + 0.5 < cx {
+                        if (py as f32) + 0.5 < cy {
+                            radius.get_top_left()
+                        } else {
+                            radius.get_bottom_left()
+                        }
+                    } else if (py as f32) + 0.5 < cy {
+                        radius.get_top_right()
+                    } else {
+                        radius.get_bottom_right()
+                    }
+                    .min(half_w)
+                    .min(half_h);
+                    let qx: f32 = dx - (half_w - cr);
+                    let qy: f32 = dy - (half_h - cr);
+                    let sd: f32 = (qx.max(0.0).hypot(qy.max(0.0))) + qx.max(qy).min(0.0) - cr;
+                    let edge: f32 = sdf_coverage(sd, aa);
+                    if edge <= 0.0 {
+                        continue;
+                    }
+                    edge * clamped_op
+                } else {
+                    clamped_op
+                };
+                let u: f32 = (((px as f32) + 0.5 - rect.get_x()) * inv_w).clamp(0.0, 1.0);
+                let sx: usize = ((u * (src_w as f32)).floor() as usize).min(max_sx);
+                let s_idx: usize = row_off + sx * 4;
+                let d_idx: usize = (px as usize) * 4;
+                if s_idx + 4 <= src_bytes.len() && d_idx + 4 <= dst_row.len() {
+                    let src_px: [u8; 4] = [
+                        src_bytes[s_idx],
+                        src_bytes[s_idx + 1],
+                        src_bytes[s_idx + 2],
+                        src_bytes[s_idx + 3],
+                    ];
+                    let dst_px: &mut [u8; 4] =
+                        &mut dst_row[d_idx..(d_idx + 4)].as_chunks_mut::<4>().0[0];
+                    blend_rgba_pixel_with_cov(dst_px, src_px, cov);
                     shaded += 1;
                 }
             }

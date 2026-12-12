@@ -27,6 +27,7 @@ pub(crate) const AB_SPRING_50K_NODES: usize = 50_000;
 pub(crate) const AB_DASHBOARD_CHROME_CARDS: usize = 500;
 pub(crate) const AB_PIPELINED_PRIMITIVES: usize = 10_000;
 pub(crate) const AB_PIPELINED_DIRTY_PRIMITIVES: usize = 100;
+pub(crate) const AB_PIPELINED_METAL_MIN_FRAMES: usize = 128;
 pub(crate) const AB_ROUTER_WARMUP_STEPS: usize = 8;
 pub(crate) const AB_ROUTER_STEP_MS: u64 = 100;
 pub(crate) const AB_REPORT_HEADER: &str = "euv Real-Hardware CPU+GPU Parallel A/B Suite (AB-1..AB-6)\n================================================================================\n";
