@@ -561,3 +561,97 @@ fn touch_selection_toolbar_matches_context_menu_rendered_spec_in_light_and_dark(
         }
     }
 }
+
+#[test]
+fn standalone_command_and_table_track_live_theme_and_a11y_roles() {
+    reset_reactive_runtime();
+    clear_provided_theme();
+    let mut app: App = headless_app(640, 480);
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let sel_cmd: Signal<Option<usize>> = Signal::new(None);
+    let sel_frameless: Signal<Option<usize>> = Signal::new(None);
+    let cmd_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let frameless_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let table_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let cmd_cap: Rc<Cell<NodeId>> = Rc::clone(&cmd_ref);
+    let frameless_cap: Rc<Cell<NodeId>> = Rc::clone(&frameless_ref);
+    let table_cap: Rc<Cell<NodeId>> = Rc::clone(&table_ref);
+    let theme_mount: UiThemeState = theme.clone();
+    let _: NodeId = app.mount(move || {
+        provide_theme(theme_mount.clone());
+        let tok: ThemeTokens = theme_mount.current_tokens();
+        let standalone: NodeId =
+            EuvCommand::new(vec!["Overview".to_string()], sel_cmd, tok).mount();
+        let frameless: NodeId = EuvCommand::new(vec!["Search".to_string()], sel_frameless, tok)
+            .frameless(true)
+            .mount();
+        let table: NodeId = EuvTable::new(
+            vec!["Name".to_string(), "Role".to_string()],
+            vec![vec!["Alice".to_string(), "Admin".to_string()]],
+            tok,
+        )
+        .mount();
+        cmd_cap.set(standalone);
+        frameless_cap.set(frameless);
+        table_cap.set(table);
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(Style::default().column());
+        ctx.append(root, standalone);
+        ctx.append(root, frameless);
+        ctx.append(root, table);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    theme.toggle_mode();
+    let _: FrameStats = app.step_frame().expect("dark frame");
+    let dark_tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let dark_palette: ThemePalette = dark_tokens.get_palette();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let standalone_bg: Option<Color> = tree
+                .get_node(cmd_ref.get())
+                .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color());
+            assert_eq!(standalone_bg, Some(dark_palette.get_card()));
+            let frameless_node: &SceneNode = tree.get_node(frameless_ref.get()).expect("frameless");
+            assert_eq!(
+                frameless_node.style_ref().get_paint().background_color(),
+                None
+            );
+            assert_eq!(
+                frameless_node.style_ref().get_layout().get_overflow(),
+                Overflow::Visible
+            );
+            let table_node: &SceneNode = tree.get_node(table_ref.get()).expect("table");
+            assert_eq!(
+                table_node.style_ref().get_paint().background_color(),
+                Some(dark_palette.get_card())
+            );
+            assert_eq!(
+                table_node
+                    .a11y_props_ref()
+                    .map(|p: &A11yProps| p.get_role()),
+                Some(A11yRole::Region)
+            );
+            let mut descendants: Vec<NodeId> = Vec::new();
+            collect_descendants(tree, table_ref.get(), &mut descendants);
+            let has_list: bool = descendants.iter().any(|nid: &NodeId| {
+                tree.get_node(*nid)
+                    .and_then(|n: &SceneNode| n.a11y_props_ref())
+                    .is_some_and(|p: &A11yProps| p.get_role() == A11yRole::List)
+            });
+            let list_item_count: usize = descendants
+                .iter()
+                .filter(|nid: &&NodeId| {
+                    tree.get_node(**nid)
+                        .and_then(|n: &SceneNode| n.a11y_props_ref())
+                        .is_some_and(|p: &A11yProps| p.get_role() == A11yRole::ListItem)
+                })
+                .count();
+            assert!(has_list);
+            assert!(list_item_count >= 2);
+        },
+        (),
+    );
+    clear_provided_theme();
+    reset_reactive_runtime();
+}

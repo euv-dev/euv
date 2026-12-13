@@ -94,7 +94,7 @@ use std::{
     fmt::{self, Formatter},
     hash::{Hash, Hasher},
     marker::PhantomData,
-    mem::{MaybeUninit, align_of, size_of, swap, take, transmute},
+    mem::{MaybeUninit, align_of, replace, size_of, swap, take, transmute},
     ops::{Add, Mul, Sub},
     panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind, resume_unwind, set_hook, take_hook},
     path::{Path, PathBuf},

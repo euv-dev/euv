@@ -398,7 +398,7 @@ where
         Some(reader(&snapshot))
     }
 
-    /// Replaces the stored value and flushes downstream reactive effects.
+    /// Replaces the stored value and flushes downstream reactive effects, dropping any displaced value outside the runtime borrow.
     ///
     /// # Arguments
     ///
@@ -411,17 +411,24 @@ where
     #[inline(always)]
     pub fn set(&self, value: ValueType) -> bool {
         let id: SignalId = self.id();
-        let (updated, should_flush): (bool, bool) = with_runtime(
+        let (updated, should_flush, old_val, old_slot): (
+            bool,
+            bool,
+            Option<ValueType>,
+            SignalSlot,
+        ) = with_runtime(
             |runtime_ref: &mut ReactiveRuntime| runtime_ref.write_signal(id, value),
-            (false, false),
+            (false, false, None, SignalSlot::empty()),
         );
+        drop(old_val);
+        drop(old_slot);
         if should_flush {
             flush_effects();
         }
         updated
     }
 
-    /// Replaces the stored value only when `value` differs from the current stored value.
+    /// Replaces the stored value only when `value` differs from the current stored value, dropping the displaced value outside the runtime borrow.
     ///
     /// # Arguments
     ///
@@ -437,14 +444,57 @@ where
         ValueType: PartialEq,
     {
         let id: SignalId = self.id();
-        let (updated, should_flush): (bool, bool) = with_runtime(
+        let (updated, should_flush, dropped_val): (bool, bool, Option<ValueType>) = with_runtime(
             |runtime_ref: &mut ReactiveRuntime| runtime_ref.write_signal_if_changed(id, value),
-            (false, false),
+            (false, false, None),
         );
+        drop(dropped_val);
         if should_flush {
             flush_effects();
         }
         updated
+    }
+
+    /// Mutates the stored value in place without cloning and flushes downstream effects only when `updater` returns `true`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Signal handle to mutate in place.
+    /// - `UpdateFn` - Mutator closure receiving `&mut ValueType` and returning `true` when downstream observers must be notified.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - `Some(changed)` when the signal was alive and mutable, or `None` when disposed or re-entrantly borrowed.
+    pub fn try_update<UpdateFn>(&self, updater: UpdateFn) -> Option<bool>
+    where
+        UpdateFn: FnOnce(&mut ValueType) -> bool,
+    {
+        let id: SignalId = self.id();
+        let (result, should_flush): (Option<bool>, bool) = with_runtime(
+            |runtime_ref: &mut ReactiveRuntime| runtime_ref.update_signal_in_place(id, updater),
+            (None, false),
+        );
+        if should_flush {
+            flush_effects();
+        }
+        result
+    }
+
+    /// Mutates the stored value in place without cloning, returning `true` when the signal was alive and `updater` reported a change.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Signal handle to mutate in place.
+    /// - `UpdateFn` - Mutator closure receiving `&mut ValueType` and returning `true` when downstream observers must be notified.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the signal was alive, mutated, and reported a change.
+    pub fn update<UpdateFn>(&self, updater: UpdateFn) -> bool
+    where
+        UpdateFn: FnOnce(&mut ValueType) -> bool,
+    {
+        self.try_update(updater).unwrap_or(false)
     }
 
     /// Disposes this signal, unlinks its edges in O(deg), and drops its payload outside the runtime borrow.

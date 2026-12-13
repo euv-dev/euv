@@ -30,6 +30,12 @@ pub(crate) const SMD_A11Y_CITATION_CARD: &str = "Citation source preview";
 pub(crate) const SMD_A11Y_DETAILS: &str = "Collapsible details";
 /// Accessible role label for an embedded live HTML preview block.
 pub(crate) const SMD_A11Y_HTML_PREVIEW: &str = "Embedded HTML preview";
+/// Accessible role label for a live streaming fenced code card.
+pub(crate) const SMD_A11Y_STREAMING_CODE: &str = "Streaming code block";
+/// Copy button label on a live streaming fenced code card.
+pub(crate) const SMD_BTN_COPY: &str = "Copy";
+/// Fallback header language label when a streaming fenced code block omits a language tag.
+pub(crate) const SMD_CODE_LABEL_FALLBACK: &str = "code";
 /// Width of stretched heading left accent bar in logical pixels.
 pub(crate) const SMD_HEADING_BAR_WIDTH: f32 = 4.0;
 /// Width of the blinking streaming caret indicator bar in logical pixels.
@@ -40,3 +46,9 @@ pub(crate) const SMD_CARET_HEIGHT: f32 = 16.0;
 pub(crate) const SMD_ECHART_HEIGHT: f32 = 300.0;
 /// Upward scroll delta threshold that unpins sticky auto-scroll.
 pub(crate) const SMD_SCROLL_UNPIN_THRESHOLD: f32 = -1.0;
+/// Maximum previous byte length verified with exact byte comparison during O(1) incremental prefix checks.
+pub(crate) const SMD_PREFIX_EXACT_MAX_BYTES: usize = 256;
+/// Leading and trailing window size in bytes verified during O(1) incremental prefix checks for long streams.
+pub(crate) const SMD_PREFIX_EDGE_BYTES: usize = 64;
+/// Interior checkpoint window size in bytes verified at 25%, 50%, and 75% offsets for long streams.
+pub(crate) const SMD_PREFIX_MID_BYTES: usize = 32;

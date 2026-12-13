@@ -422,8 +422,11 @@ impl ReactiveRuntime {
     ///
     /// # Returns
     ///
-    /// - `(SignalId, bool)` - Tuple of `(signal_id, should_flush)` when updating an existing slot.
-    pub(crate) fn provide_global_state<ValueType>(&mut self, initial: ValueType) -> (SignalId, bool)
+    /// - `(SignalId, bool, Option<ValueType>, SignalSlot)` - Tuple of `(signal_id, should_flush, previous_value, previous_slot)` so drops happen after releasing `&mut ReactiveRuntime`.
+    pub(crate) fn provide_global_state<ValueType>(
+        &mut self,
+        initial: ValueType,
+    ) -> (SignalId, bool, Option<ValueType>, SignalSlot)
     where
         ValueType: 'static,
     {
@@ -439,13 +442,14 @@ impl ReactiveRuntime {
                 })
                 .unwrap_or(false);
             if alive {
-                let (_, flush): (bool, bool) = self.write_signal(existing_id, initial);
-                return (existing_id, flush);
+                let (_, flush, old_val, old_slot): (bool, bool, Option<ValueType>, SignalSlot) =
+                    self.write_signal(existing_id, initial);
+                return (existing_id, flush, old_val, old_slot);
             }
         }
         let id: SignalId = self.create_detached_signal(initial);
         let _: Option<SignalId> = self.get_mut_global_states().insert(key, id);
-        (id, false)
+        (id, false, None, SignalSlot::empty())
     }
 
     /// Looks up a registered root-lifetime global state signal keyed by `TypeId::of::<T>()`.
@@ -503,12 +507,12 @@ impl ReactiveRuntime {
     ///
     /// # Returns
     ///
-    /// - `(SignalId, bool)` - Tuple of `(signal_id, should_flush)`.
+    /// - `(SignalId, bool, Option<ValueType>, SignalSlot)` - Tuple of `(signal_id, should_flush, previous_value, previous_slot)` so drops happen after releasing `&mut ReactiveRuntime`.
     pub(crate) fn provide_named_global_state<ValueType>(
         &mut self,
         name: &str,
         initial: ValueType,
-    ) -> (SignalId, bool)
+    ) -> (SignalId, bool, Option<ValueType>, SignalSlot)
     where
         ValueType: 'static,
     {
@@ -523,15 +527,16 @@ impl ReactiveRuntime {
                 })
                 .unwrap_or(false);
             if alive {
-                let (_, flush): (bool, bool) = self.write_signal(existing_id, initial);
-                return (existing_id, flush);
+                let (_, flush, old_val, old_slot): (bool, bool, Option<ValueType>, SignalSlot) =
+                    self.write_signal(existing_id, initial);
+                return (existing_id, flush, old_val, old_slot);
             }
         }
         let id: SignalId = self.create_detached_signal(initial);
         let _: Option<SignalId> = self
             .get_mut_named_global_states()
             .insert(name.to_string(), id);
-        (id, false)
+        (id, false, None, SignalSlot::empty())
     }
 
     /// Looks up a string-keyed named global state signal.
@@ -784,7 +789,7 @@ impl ReactiveRuntime {
         true
     }
 
-    /// Replaces a signal's stored value in place and propagates dirtiness downstream.
+    /// Replaces a signal's stored value in place, propagates dirtiness downstream, and returns the displaced payload so callers drop it after releasing `&mut ReactiveRuntime`.
     ///
     /// # Arguments
     ///
@@ -793,34 +798,49 @@ impl ReactiveRuntime {
     ///
     /// # Returns
     ///
-    /// - `(bool, bool)` - Tuple `(updated, should_flush)` indicating whether the signal was alive and whether effects are pending.
+    /// - `(bool, bool, Option<ValueType>, SignalSlot)` - Tuple `(updated, should_flush, previous_value, previous_slot)`.
     #[inline]
-    pub(crate) fn write_signal<ValueType>(&mut self, id: SignalId, value: ValueType) -> (bool, bool)
+    pub(crate) fn write_signal<ValueType>(
+        &mut self,
+        id: SignalId,
+        value: ValueType,
+    ) -> (bool, bool, Option<ValueType>, SignalSlot)
     where
         ValueType: 'static,
     {
         let slot: SlotId = id.slot();
         let idx: usize = slot.as_usize();
-        let (sub_head, prev_notified): (u32, u64) = {
+        let (sub_head, prev_notified, old_val, old_slot): (
+            u32,
+            u64,
+            Option<ValueType>,
+            SignalSlot,
+        ) = {
             let Some(entry) = self.get_mut_signals().get_mut(idx) else {
-                return (false, false);
+                return (false, false, Some(value), SignalSlot::empty());
             };
             let stale: bool = entry.get_generation() != slot.get_generation();
             if stale || entry.get_value().is_empty() {
-                return (false, false);
+                return (false, false, Some(value), SignalSlot::empty());
             }
-            entry.get_mut_value().replace(value);
+            let (prev_val, prev_slot): (Option<ValueType>, SignalSlot) =
+                entry.get_mut_value().swap_value(value);
             let next_ver: u64 = entry.get_version().wrapping_add(1);
             entry.set_version(next_ver);
-            (entry.get_sub_head(), entry.get_notified_epoch())
+            (
+                entry.get_sub_head(),
+                entry.get_notified_epoch(),
+                prev_val,
+                prev_slot,
+            )
         };
         if !self.finish_signal_write(idx, sub_head, prev_notified) {
-            return (true, false);
+            return (true, false, old_val, old_slot);
         }
         let should_flush: bool = self.get_batch_depth() == 0
             && !self.get_flushing()
             && !self.get_pending_effects().is_empty();
-        (true, should_flush)
+        (true, should_flush, old_val, old_slot)
     }
 
     /// Writes a signal value and propagates dirtiness without checking flush state, returning whether subscribers existed.
@@ -888,7 +908,7 @@ impl ReactiveRuntime {
             && !self.get_pending_effects().is_empty()
     }
 
-    /// Writes a new signal value in place only when it differs from the stored value.
+    /// Writes a new signal value in place only when it differs from the stored value, returning the displaced value so callers drop it after releasing `&mut ReactiveRuntime`.
     ///
     /// # Arguments
     ///
@@ -897,43 +917,91 @@ impl ReactiveRuntime {
     ///
     /// # Returns
     ///
-    /// - `(bool, bool)` - Tuple `(changed, should_flush)` indicating whether the value changed and whether effects are pending.
+    /// - `(bool, bool, Option<ValueType>)` - Tuple `(changed, should_flush, dropped_value)`.
     #[inline]
     pub(crate) fn write_signal_if_changed<ValueType>(
         &mut self,
         id: SignalId,
         value: ValueType,
-    ) -> (bool, bool)
+    ) -> (bool, bool, Option<ValueType>)
     where
         ValueType: PartialEq + 'static,
     {
         let slot: SlotId = id.slot();
         let idx: usize = slot.as_usize();
-        let (sub_head, prev_notified): (u32, u64) = {
+        let (sub_head, prev_notified, old_val): (u32, u64, ValueType) = {
             let Some(entry) = self.get_mut_signals().get_mut(idx) else {
-                return (false, false);
+                return (false, false, Some(value));
             };
             if entry.get_generation() != slot.get_generation() {
-                return (false, false);
+                return (false, false, Some(value));
             }
             let Some(current) = entry.get_mut_value().downcast_mut::<ValueType>() else {
-                return (false, false);
+                return (false, false, Some(value));
             };
             if *current == value {
-                return (false, false);
+                return (false, false, Some(value));
             }
-            *current = value;
+            let previous: ValueType = replace(current, value);
+            let next_ver: u64 = entry.get_version().wrapping_add(1);
+            entry.set_version(next_ver);
+            (entry.get_sub_head(), entry.get_notified_epoch(), previous)
+        };
+        if !self.finish_signal_write(idx, sub_head, prev_notified) {
+            return (true, false, Some(old_val));
+        }
+        let should_flush: bool = self.get_batch_depth() == 0
+            && !self.get_flushing()
+            && !self.get_pending_effects().is_empty();
+        (true, should_flush, Some(old_val))
+    }
+
+    /// Mutates a live signal value in place without cloning, propagating dirtiness downstream only when `updater` returns `true`.
+    ///
+    /// # Arguments
+    ///
+    /// - `SignalId` - Signal identifier to mutate.
+    /// - `UpdateFn` - Mutator closure returning `true` when the value changed.
+    ///
+    /// # Returns
+    ///
+    /// - `(Option<bool>, bool)` - Tuple `(Some(changed) | None, should_flush)`.
+    #[inline]
+    pub(crate) fn update_signal_in_place<ValueType, UpdateFn>(
+        &mut self,
+        id: SignalId,
+        updater: UpdateFn,
+    ) -> (Option<bool>, bool)
+    where
+        ValueType: 'static,
+        UpdateFn: FnOnce(&mut ValueType) -> bool,
+    {
+        let slot: SlotId = id.slot();
+        let idx: usize = slot.as_usize();
+        let (sub_head, prev_notified): (u32, u64) = {
+            let Some(entry) = self.get_mut_signals().get_mut(idx) else {
+                return (None, false);
+            };
+            if entry.get_generation() != slot.get_generation() {
+                return (None, false);
+            }
+            let Some(current) = entry.get_mut_value().downcast_mut::<ValueType>() else {
+                return (None, false);
+            };
+            if !updater(current) {
+                return (Some(false), false);
+            }
             let next_ver: u64 = entry.get_version().wrapping_add(1);
             entry.set_version(next_ver);
             (entry.get_sub_head(), entry.get_notified_epoch())
         };
         if !self.finish_signal_write(idx, sub_head, prev_notified) {
-            return (true, false);
+            return (Some(true), false);
         }
         let should_flush: bool = self.get_batch_depth() == 0
             && !self.get_flushing()
             && !self.get_pending_effects().is_empty();
-        (true, should_flush)
+        (Some(true), should_flush)
     }
 
     /// Allocates a new lazy memo slot with an in-place SBO computation closure.

@@ -4009,3 +4009,78 @@ fn frozen_route_reentry_does_not_restore_input_focus_or_pop_ime() {
     assert!(!app.is_ime_active());
     reset_reactive_runtime();
 }
+
+#[test]
+fn mobile_virtual_keyboard_shrink_never_morphs_into_watch_compact() {
+    let phone_safe: SafeAreaInsets = SafeAreaInsets::new(47.0, 0.0, 0.0, 0.0);
+    let portrait_cases: [(f32, f32); 4] = [
+        (320.0, 250.0),
+        (375.0, 260.0),
+        (390.0, 280.0),
+        (430.0, 295.0),
+    ];
+    for (vp_w, vp_h) in portrait_cases {
+        let resolved: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
+            &ShellViewportMetrics::new(vp_w, vp_h, phone_safe, true, false, false, true),
+        );
+        assert_ne!(
+            resolved.get_posture(),
+            ChromePosture::WatchCompact,
+            "portrait phone {vp_w}x{vp_h} under soft keyboard must not enter WatchCompact"
+        );
+        assert_eq!(resolved.get_posture(), ChromePosture::StandardMobile);
+        assert_eq!(
+            resolved.get_dock_placement(),
+            NavDockPlacement::BottomHorizontal
+        );
+        assert!(!resolved.get_dock_icon_only());
+    }
+    let landscape_safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 59.0, 0.0, 59.0);
+    let landscape_cases: [(f32, f32); 2] = [(844.0, 180.0), (667.0, 160.0)];
+    for (vp_w, vp_h) in landscape_cases {
+        let resolved: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
+            &ShellViewportMetrics::new(vp_w, vp_h, landscape_safe, true, false, false, false),
+        );
+        assert_ne!(
+            resolved.get_posture(),
+            ChromePosture::WatchCompact,
+            "landscape phone {vp_w}x{vp_h} under soft keyboard must not enter WatchCompact"
+        );
+        assert_eq!(resolved.get_posture(), ChromePosture::StandardMobile);
+        let fullscreen: FullscreenSafeLayout =
+            resolve_fullscreen_safe_layout(Size::new(vp_w, vp_h), landscape_safe);
+        assert_eq!(
+            fullscreen.get_corner_clearance(),
+            CHROME_FULLSCREEN_CORNER_H_MIN
+        );
+    }
+    let split_pane: ResolvedChromeLayout =
+        EuvChromeLayoutPolicy::resolve(&ShellViewportMetrics::new(
+            280.0,
+            680.0,
+            SafeAreaInsets::default(),
+            true,
+            false,
+            false,
+            true,
+        ));
+    assert_eq!(split_pane.get_posture(), ChromePosture::StandardMobile);
+    let watch_safe: SafeAreaInsets = SafeAreaInsets::new(24.0, 24.0, 24.0, 24.0);
+    let watch_cases: [(f32, f32); 4] = [
+        (227.0, 227.0),
+        (205.0, 251.0),
+        (251.0, 205.0),
+        (280.0, 330.0),
+    ];
+    for (vp_w, vp_h) in watch_cases {
+        let resolved: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
+            &ShellViewportMetrics::new(vp_w, vp_h, watch_safe, true, false, false, true),
+        );
+        assert_eq!(
+            resolved.get_posture(),
+            ChromePosture::WatchCompact,
+            "smartwatch {vp_w}x{vp_h} must still resolve to WatchCompact"
+        );
+        assert!(resolved.get_dock_icon_only());
+    }
+}

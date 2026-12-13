@@ -272,6 +272,29 @@ impl SignalSlot {
         }
     }
 
+    /// Swaps `value` into this slot without dropping the previous payload while a caller holds `&mut ReactiveRuntime`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable slot reference.
+    /// - `ValueType` - Replacement value.
+    ///
+    /// # Returns
+    ///
+    /// - `(Option<ValueType>, Self)` - Previous typed value (zero-allocation swap when types match) or previous type-erased slot to drop after releasing borrows.
+    #[must_use]
+    #[inline]
+    pub(crate) fn swap_value<ValueType>(&mut self, value: ValueType) -> (Option<ValueType>, Self)
+    where
+        ValueType: 'static,
+    {
+        if let Some(existing) = Self::downcast_mut::<ValueType>(self) {
+            (Some(replace(existing, value)), Self::empty())
+        } else {
+            (None, replace(self, Self::new(value)))
+        }
+    }
+
     /// Writes `value` into this slot, reusing existing inline or heap-spilled storage in place when types match.
     ///
     /// # Arguments

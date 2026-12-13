@@ -101,13 +101,12 @@ impl ChromeLayoutStrategy for DesktopSidebarStrategy {
     }
 }
 
-/// Compact smartwatch strategy (`< 300dp` on either axis).
+/// Compact smartwatch strategy (`width < 300dp` and `height < 340dp`).
 impl ChromeLayoutStrategy for WatchCompactStrategy {
-    /// Matches smartwatch viewports (`< CHROME_WATCH_VIEWPORT_MAX`).
+    /// Matches smartwatch viewports without misclassifying phones whose height shrinks under a virtual keyboard.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Strategy instance.
     /// - `&ShellViewportMetrics` - Live viewport snapshot.
     ///
     /// # Returns
@@ -116,7 +115,7 @@ impl ChromeLayoutStrategy for WatchCompactStrategy {
     fn matches(&self, metrics: &ShellViewportMetrics) -> bool {
         let w: f32 = metrics.get_viewport_width().max(CHROME_MIN_VIEWPORT_CLAMP);
         let h: f32 = metrics.get_viewport_height().max(CHROME_MIN_VIEWPORT_CLAMP);
-        w < CHROME_WATCH_VIEWPORT_MAX || h < CHROME_WATCH_VIEWPORT_MAX
+        is_watch_compact_viewport(w, h)
     }
 
     /// Resolves round/squircle watch layout with centered icon-only bottom dock inside the lower chord.

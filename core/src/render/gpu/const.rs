@@ -124,6 +124,10 @@ fn euv_ocean_fragment(in: OceanVertOut) -> @location(0) vec4<f32> {
 }
 "#;
 /// Photorealistic ocean optical Apple Metal (MSL) shader compiled into a resident `MTLRenderPipelineState` during precompilation.
+#[cfg(target_arch = "wasm32")]
+pub const MSL_FLUID_OCEAN_SHADER: &str = "";
+/// Photorealistic ocean optical Apple Metal (MSL) shader compiled into a resident `MTLRenderPipelineState` during precompilation.
+#[cfg(not(target_arch = "wasm32"))]
 pub const MSL_FLUID_OCEAN_SHADER: &str = r#"#include <metal_stdlib>
 using namespace metal;
 struct OceanUniforms {
@@ -222,6 +226,10 @@ void main() {
 }
 "#;
 /// Photorealistic ocean optical HLSL Shader Model 6.0 shader for Windows Direct3D 12 targets.
+#[cfg(target_arch = "wasm32")]
+pub const HLSL_FLUID_OCEAN_SHADER: &str = "";
+/// Photorealistic ocean optical HLSL Shader Model 6.0 shader for Windows Direct3D 12 targets.
+#[cfg(not(target_arch = "wasm32"))]
 pub const HLSL_FLUID_OCEAN_SHADER: &str = r#"cbuffer OceanUniforms : register(b0) {
     float4 viewport_time_agitation;
     float4 sun_dir_horizon;
@@ -251,6 +259,10 @@ float4 euv_ocean_fragment(OceanVertOut i) : SV_Target {
 }
 "#;
 /// Unified hardware GPU Ocean + Origami Boat and Instanced 3D PBR Open-World Apple Metal (MSL) shader suite.
+#[cfg(target_arch = "wasm32")]
+pub const MSL_GPU_SCENE_SHADER: &str = "";
+/// Unified hardware GPU Ocean + Origami Boat and Instanced 3D PBR Open-World Apple Metal (MSL) shader suite.
+#[cfg(not(target_arch = "wasm32"))]
 pub const MSL_GPU_SCENE_SHADER: &str = r#"#include <metal_stdlib>
 using namespace metal;
 struct GpuOceanUniform {

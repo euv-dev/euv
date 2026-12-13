@@ -317,6 +317,11 @@ fn fs_blur_upsample(in: BlurVertexOut) -> @location(0) vec4<f32> {
 "#;
 
 /// Apple Metal Shading Language (MSL) 64-byte `GpuPrimitiveInstance` instanced uber-shader covering all 8 `PrimKind` variants for macOS, iOS, and iPadOS.
+#[cfg(target_arch = "wasm32")]
+pub const MSL_UI_SHADER: &str = "";
+
+/// Apple Metal Shading Language (MSL) 64-byte `GpuPrimitiveInstance` instanced uber-shader covering all 8 `PrimKind` variants for macOS, iOS, and iPadOS.
+#[cfg(not(target_arch = "wasm32"))]
 pub const MSL_UI_SHADER: &str = r#"
 #include <metal_stdlib>
 using namespace metal;
@@ -570,6 +575,11 @@ fragment float4 euv_ui_fragment(
 "#;
 
 /// Apple Metal Dual-Kawase / separable Gaussian `BackdropBlur` pass shader for macOS, iOS, and iPadOS.
+#[cfg(target_arch = "wasm32")]
+pub const MSL_BACKDROP_BLUR_SHADER: &str = "";
+
+/// Apple Metal Dual-Kawase / separable Gaussian `BackdropBlur` pass shader for macOS, iOS, and iPadOS.
+#[cfg(not(target_arch = "wasm32"))]
 pub const MSL_BACKDROP_BLUR_SHADER: &str = r#"
 #include <metal_stdlib>
 using namespace metal;
@@ -957,6 +967,11 @@ void main() {
 "#;
 
 /// Direct3D 11/12 HLSL vertex (`VSMain`) and pixel (`PSMain`) 64-byte `GpuPrimitiveInstance` uber-shader covering all 8 `PrimKind` variants.
+#[cfg(target_arch = "wasm32")]
+pub const HLSL_UI_SHADER: &str = "";
+
+/// Direct3D 11/12 HLSL vertex (`VSMain`) and pixel (`PSMain`) 64-byte `GpuPrimitiveInstance` uber-shader covering all 8 `PrimKind` variants.
+#[cfg(not(target_arch = "wasm32"))]
 pub const HLSL_UI_SHADER: &str = r#"
 cbuffer LayerUniforms : register(b0) {
     float2 viewport_size;
@@ -1215,6 +1230,11 @@ float4 PSMain(PSInput input) : SV_TARGET {
 "#;
 
 /// Direct3D 11/12 HLSL Dual-Kawase / separable Gaussian `BackdropBlur` pass shader.
+#[cfg(target_arch = "wasm32")]
+pub const HLSL_BACKDROP_BLUR_SHADER: &str = "";
+
+/// Direct3D 11/12 HLSL Dual-Kawase / separable Gaussian `BackdropBlur` pass shader.
+#[cfg(not(target_arch = "wasm32"))]
 pub const HLSL_BACKDROP_BLUR_SHADER: &str = r#"
 cbuffer BlurUniforms : register(b0) {
     float2 texel_size;

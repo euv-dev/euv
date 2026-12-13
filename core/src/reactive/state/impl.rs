@@ -212,10 +212,13 @@ impl GlobalState {
     where
         ValueType: 'static,
     {
-        let (id, should_flush): (SignalId, bool) = with_runtime(
-            |runtime_ref: &mut ReactiveRuntime| runtime_ref.provide_global_state(initial),
-            (SignalId::default(), false),
-        );
+        let (id, should_flush, old_val, old_slot): (SignalId, bool, Option<ValueType>, SignalSlot) =
+            with_runtime(
+                |runtime_ref: &mut ReactiveRuntime| runtime_ref.provide_global_state(initial),
+                (SignalId::default(), false, None, SignalSlot::empty()),
+            );
+        drop(old_val);
+        drop(old_slot);
         if should_flush {
             flush_effects();
         }
@@ -232,8 +235,8 @@ impl GlobalState {
     where
         ValueType: 'static,
     {
-        with_runtime(
-            |runtime_ref: &mut ReactiveRuntime| runtime_ref.lookup_global_state::<ValueType>(),
+        with_runtime_ref(
+            |runtime_ref: &ReactiveRuntime| runtime_ref.lookup_global_state::<ValueType>(),
             None,
         )
         .map(Signal::from_raw_id)
@@ -369,12 +372,15 @@ impl GlobalState {
     where
         ValueType: 'static,
     {
-        let (id, should_flush): (SignalId, bool) = with_runtime(
-            |runtime_ref: &mut ReactiveRuntime| {
-                runtime_ref.provide_named_global_state(name, initial)
-            },
-            (SignalId::default(), false),
-        );
+        let (id, should_flush, old_val, old_slot): (SignalId, bool, Option<ValueType>, SignalSlot) =
+            with_runtime(
+                |runtime_ref: &mut ReactiveRuntime| {
+                    runtime_ref.provide_named_global_state(name, initial)
+                },
+                (SignalId::default(), false, None, SignalSlot::empty()),
+            );
+        drop(old_val);
+        drop(old_slot);
         if should_flush {
             flush_effects();
         }
@@ -395,8 +401,8 @@ impl GlobalState {
     where
         ValueType: 'static,
     {
-        with_runtime(
-            |runtime_ref: &mut ReactiveRuntime| runtime_ref.lookup_named_global_state(name),
+        with_runtime_ref(
+            |runtime_ref: &ReactiveRuntime| runtime_ref.lookup_named_global_state(name),
             None,
         )
         .map(Signal::from_raw_id)

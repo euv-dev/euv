@@ -158,16 +158,26 @@ impl Drop for NativePcmSink {
             return;
         }
         let _: u32 = unsafe { waveOutReset(handle) };
+        let retry_delay: Duration = Duration::from_millis(DROP_RETRY_DELAY_MS);
         let mut native_reference: bool = false;
         while let Some(buffer) = self.get_mut_buffers().pop() {
             if buffer.prepared {
-                let status: u32 = unsafe {
-                    waveOutUnprepareHeader(
-                        handle,
-                        buffer.header.get(),
-                        size_of::<WaveHeader>() as u32,
-                    )
-                };
+                let mut status: u32 = WAVERR_STILLPLAYING;
+                for attempt in 0..DROP_UNPREPARE_MAX_ATTEMPTS {
+                    status = unsafe {
+                        waveOutUnprepareHeader(
+                            handle,
+                            buffer.header.get(),
+                            size_of::<WaveHeader>() as u32,
+                        )
+                    };
+                    if status != WAVERR_STILLPLAYING {
+                        break;
+                    }
+                    if attempt + 1 < DROP_UNPREPARE_MAX_ATTEMPTS {
+                        sleep(retry_delay);
+                    }
+                }
                 if status != 0 {
                     native_reference = true;
                     let _: *mut UnsafeCell<WaveHeader> = Box::into_raw(buffer.header);
@@ -176,7 +186,15 @@ impl Drop for NativePcmSink {
             }
         }
         if !native_reference {
-            let _: u32 = unsafe { waveOutClose(handle) };
+            for attempt in 0..DROP_UNPREPARE_MAX_ATTEMPTS {
+                let close_status: u32 = unsafe { waveOutClose(handle) };
+                if close_status != WAVERR_STILLPLAYING {
+                    break;
+                }
+                if attempt + 1 < DROP_UNPREPARE_MAX_ATTEMPTS {
+                    sleep(retry_delay);
+                }
+            }
         }
     }
 }

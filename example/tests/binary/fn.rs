@@ -326,7 +326,6 @@ fn background_launcher_resumes_and_propagates_command_errors() {
     app.dispatch_system_event(SystemEvent::Background);
     let _: FrameStats = run_interactive_showcase(&mut app, &state, None, false).unwrap();
     assert!(!app.get_running());
-
     let expected: PlatformError =
         PlatformError::Unsupported("background command failure".to_string());
     let (mut app, state): (App, ShowcaseState) =
@@ -476,7 +475,6 @@ fn native_launcher_propagates_initialization_and_frame_errors() {
     let error: Box<dyn Error> = run_client(&args, &mut bytes).unwrap_err();
     assert_eq!(error.downcast_ref::<PlatformError>(), Some(&expected));
     assert!(bytes.is_empty());
-
     let expected: PlatformError = PlatformError::SurfaceError("injected frame failure".to_string());
     let factory_error: PlatformError = expected.clone();
     let factory: LaunchAppFactory = Box::new(move |mode: RenderMode| {
@@ -665,7 +663,6 @@ fn ai_uri_launcher_emits_protocol_response_or_stays_silent() {
     let text: String = String::from_utf8(bytes).unwrap();
     assert!(text.contains("\"ok\":true"));
     assert!(text.contains("route"));
-
     reset_reactive_runtime();
     let args: Vec<String> = launch_args(&["euv-example", FLAG_AI_URI, "not-an-automation-uri"]);
     let mut bytes: Vec<u8> = Vec::new();
@@ -884,7 +881,6 @@ fn capture_launcher_writes_manifest_and_rejects_invalid_destinations() {
         .len();
     let expected_bytes: u64 = 2400 * 1600 * 4;
     assert_eq!(frame_bytes, expected_bytes);
-
     let blocked: PathBuf = capture.path.join("blocked");
     fs::write(&blocked, b"blocked").unwrap();
     let args: Vec<String> =

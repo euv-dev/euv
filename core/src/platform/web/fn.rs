@@ -1,12 +1,27 @@
 use super::*;
 
-/// Queries browser dark-mode preference using `window.matchMedia("(prefers-color-scheme: dark)")`.
+/// Queries browser dark-mode preference using the event-updated cache when attached, or `window.matchMedia("(prefers-color-scheme: dark)")` otherwise.
 ///
 /// # Returns
 ///
 /// - `ThemeMode` - Detected browser appearance mode.
 #[must_use]
 pub fn web_system_theme() -> ThemeMode {
+    if WEB_DARK_MEDIA_LISTENER_ATTACHED.with(Cell::get)
+        && let Some(cached) = WEB_CACHED_THEME.with(Cell::get)
+    {
+        return cached;
+    }
+    web_query_system_theme_live()
+}
+
+/// Queries live browser dark-mode preference via `window.matchMedia("(prefers-color-scheme: dark)")`.
+///
+/// # Returns
+///
+/// - `ThemeMode` - Live browser appearance mode.
+#[must_use]
+fn web_query_system_theme_live() -> ThemeMode {
     let Some(win) = window() else {
         return ThemeMode::Light;
     };
@@ -23,7 +38,7 @@ pub fn web_system_theme() -> ThemeMode {
     }
 }
 
-/// Registers a one-time browser `matchMedia("(prefers-color-scheme: dark)")` `change` listener that wakes demand-driven rendering immediately.
+/// Registers a one-time browser `matchMedia("(prefers-color-scheme: dark)")` `change` listener updating `WEB_CACHED_THEME` and waking demand-driven rendering immediately.
 pub(crate) fn web_attach_dark_mode_listener() {
     let already: bool = WEB_DARK_MEDIA_LISTENER_ATTACHED.with(Cell::get);
     if already {
@@ -35,10 +50,22 @@ pub(crate) fn web_attach_dark_mode_listener() {
     let Ok(Some(mql)) = win.match_media(WEB_DARK_MEDIA_QUERY) else {
         return;
     };
-    let on_change: Closure<dyn FnMut(web_sys::Event)> =
-        Closure::wrap(Box::new(|_ev: web_sys::Event| {
-            notify_frame_needed();
-        }) as Box<dyn FnMut(web_sys::Event)>);
+    let initial_theme: ThemeMode = if mql.matches() {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    WEB_CACHED_THEME.with(|cell: &Cell<Option<ThemeMode>>| cell.set(Some(initial_theme)));
+    let mql_cb: MediaQueryList = mql.clone();
+    let on_change: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_ev: JsValue| {
+        let next_theme: ThemeMode = if mql_cb.matches() {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        WEB_CACHED_THEME.with(|cell: &Cell<Option<ThemeMode>>| cell.set(Some(next_theme)));
+        notify_frame_needed();
+    }) as Box<dyn FnMut(JsValue)>);
     if mql
         .add_event_listener_with_callback(WEB_EVENT_CHANGE, on_change.as_ref().unchecked_ref())
         .is_ok()
@@ -48,7 +75,7 @@ pub(crate) fn web_attach_dark_mode_listener() {
     }
 }
 
-/// Registers one-time `window` (`orientationchange`, `resize`) and `visualViewport` (`resize`) listeners waking demand-driven rendering immediately.
+/// Registers one-time `window` (`orientationchange`, `resize`) and `visualViewport` (`resize`, `scroll`) listeners invalidating cached safe-area insets and waking demand-driven rendering immediately.
 pub(crate) fn web_attach_viewport_listeners() {
     let already: bool = WEB_VIEWPORT_LISTENER_ATTACHED.with(Cell::get);
     if already {
@@ -57,10 +84,10 @@ pub(crate) fn web_attach_viewport_listeners() {
     let Some(win) = window() else {
         return;
     };
-    let on_viewport: Closure<dyn FnMut(web_sys::Event)> =
-        Closure::wrap(Box::new(|_ev: web_sys::Event| {
-            notify_frame_needed();
-        }) as Box<dyn FnMut(web_sys::Event)>);
+    let on_viewport: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(|_ev: JsValue| {
+        WEB_CACHED_SAFE_AREA.with(|cell: &Cell<Option<SafeAreaInsets>>| cell.set(None));
+        notify_frame_needed();
+    }) as Box<dyn FnMut(JsValue)>);
     let cb: &Function = on_viewport.as_ref().unchecked_ref();
     let attached_orient: bool = win
         .add_event_listener_with_callback(WEB_EVENT_ORIENTATION_CHANGE, cb)
@@ -75,14 +102,99 @@ pub(crate) fn web_attach_viewport_listeners() {
         && let Ok(add_val) = Reflect::get(&vv, &JsValue::from_str(WEB_METHOD_ADD_EVENT_LISTENER))
         && let Ok(add_fn) = add_val.dyn_into::<Function>()
     {
-        attached_vv = add_fn
+        let vv_resize: bool = add_fn
             .call2(&vv, &JsValue::from_str(WEB_EVENT_RESIZE), cb.as_ref())
             .is_ok();
+        let vv_scroll: bool = add_fn
+            .call2(&vv, &JsValue::from_str(WEB_EVENT_SCROLL), cb.as_ref())
+            .is_ok();
+        attached_vv = vv_resize || vv_scroll;
     }
     let attached_window: bool = attached_orient || attached_resize;
     if attached_window || attached_vv {
         on_viewport.forget();
         WEB_VIEWPORT_LISTENER_ATTACHED.with(|flag: &Cell<bool>| flag.set(true));
+    }
+}
+
+/// Registers one-time `visibilitychange`, `online`, `offline`, and `languagechange` listeners so `WebPlatform::poll_events` makes zero JS calls in steady state.
+pub(crate) fn web_attach_system_state_listeners() {
+    let already: bool = WEB_SYSTEM_STATE_LISTENERS_ATTACHED.with(Cell::get);
+    if already {
+        return;
+    }
+    let Some(win) = window() else {
+        return;
+    };
+    let initial_hidden: bool = web_query_document_hidden_live();
+    let initial_online: bool = web_query_navigator_online_live();
+    let initial_locale: String = web_query_navigator_locale_live();
+    WEB_CACHED_HIDDEN.with(|cell: &Cell<Option<bool>>| cell.set(Some(initial_hidden)));
+    WEB_CACHED_ONLINE.with(|cell: &Cell<Option<bool>>| cell.set(Some(initial_online)));
+    WEB_CACHED_LOCALE.with(|cell: &RefCell<Option<String>>| {
+        if let Ok(mut guard) = cell.try_borrow_mut() {
+            *guard = Some(initial_locale);
+        }
+    });
+    let mut attached_vis: bool = false;
+    if let Some(doc) = win.document() {
+        let on_vis: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(|_ev: JsValue| {
+            let hidden_now: bool = web_query_document_hidden_live();
+            WEB_CACHED_HIDDEN.with(|cell: &Cell<Option<bool>>| cell.set(Some(hidden_now)));
+            notify_frame_needed();
+        })
+            as Box<dyn FnMut(JsValue)>);
+        if doc
+            .add_event_listener_with_callback(
+                WEB_EVENT_VISIBILITY_CHANGE,
+                on_vis.as_ref().unchecked_ref(),
+            )
+            .is_ok()
+        {
+            on_vis.forget();
+            attached_vis = true;
+        }
+    }
+    let on_online: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(|_ev: JsValue| {
+        WEB_CACHED_ONLINE.with(|cell: &Cell<Option<bool>>| cell.set(Some(true)));
+        notify_frame_needed();
+    }) as Box<dyn FnMut(JsValue)>);
+    let attached_online: bool = win
+        .add_event_listener_with_callback(WEB_EVENT_ONLINE, on_online.as_ref().unchecked_ref())
+        .is_ok();
+    if attached_online {
+        on_online.forget();
+    }
+    let on_offline: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(|_ev: JsValue| {
+        WEB_CACHED_ONLINE.with(|cell: &Cell<Option<bool>>| cell.set(Some(false)));
+        notify_frame_needed();
+    }) as Box<dyn FnMut(JsValue)>);
+    let attached_offline: bool = win
+        .add_event_listener_with_callback(WEB_EVENT_OFFLINE, on_offline.as_ref().unchecked_ref())
+        .is_ok();
+    if attached_offline {
+        on_offline.forget();
+    }
+    let on_lang: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(|_ev: JsValue| {
+        let next_locale: String = web_query_navigator_locale_live();
+        WEB_CACHED_LOCALE.with(|cell: &RefCell<Option<String>>| {
+            if let Ok(mut guard) = cell.try_borrow_mut() {
+                *guard = Some(next_locale);
+            }
+        });
+        notify_frame_needed();
+    }) as Box<dyn FnMut(JsValue)>);
+    let attached_lang: bool = win
+        .add_event_listener_with_callback(
+            WEB_EVENT_LANGUAGE_CHANGE,
+            on_lang.as_ref().unchecked_ref(),
+        )
+        .is_ok();
+    if attached_lang {
+        on_lang.forget();
+    }
+    if attached_vis && attached_online && attached_offline && attached_lang {
+        WEB_SYSTEM_STATE_LISTENERS_ATTACHED.with(|flag: &Cell<bool>| flag.set(true));
     }
 }
 
@@ -434,25 +546,60 @@ pub(crate) fn web_webview_close() -> bool {
     true
 }
 
-/// Queries the browser's live CSS viewport `(width, height)` preferring `visualViewport` (when not pinch-zoomed) and `documentElement.clientWidth/Height` before `innerWidth/Height`.
+/// Queries live browser visual-viewport CSS size and offsets, comparing against the layout viewport so mobile virtual keyboards never stretch the canvas.
 ///
 /// # Arguments
 ///
 /// - `&Window` - Active browser window.
 /// - `&Document` - Active browser document.
-/// - `f64` - Fallback logical width.
-/// - `f64` - Fallback logical height.
+/// - `f64` - Fallback CSS width in logical pixels.
+/// - `f64` - Fallback CSS height in logical pixels.
 ///
 /// # Returns
 ///
-/// - `(f64, f64)` - Live CSS viewport `(width, height)` in CSS pixels.
+/// - `WebViewportCssGeometry` - Visual-viewport CSS bounds, offsets, and layout-viewport match flag.
 #[must_use]
-pub(crate) fn web_query_viewport_css_size(
+pub(crate) fn web_query_viewport_css_geometry(
     win: &Window,
     doc: &Document,
     fallback_w: f64,
     fallback_h: f64,
-) -> (f64, f64) {
+) -> WebViewportCssGeometry {
+    let (layout_w, layout_h): (f64, f64) = if let Some(root) = doc.document_element() {
+        let cw: f64 = f64::from(root.client_width());
+        let ch: f64 = f64::from(root.client_height());
+        if cw >= 64.0 && ch >= 64.0 {
+            (cw, ch)
+        } else {
+            let iw: f64 = win
+                .inner_width()
+                .ok()
+                .and_then(|val: JsValue| val.as_f64())
+                .filter(|val: &f64| val.is_finite() && *val >= 64.0)
+                .unwrap_or(fallback_w.max(64.0));
+            let ih: f64 = win
+                .inner_height()
+                .ok()
+                .and_then(|val: JsValue| val.as_f64())
+                .filter(|val: &f64| val.is_finite() && *val >= 64.0)
+                .unwrap_or(fallback_h.max(64.0));
+            (iw, ih)
+        }
+    } else {
+        let iw: f64 = win
+            .inner_width()
+            .ok()
+            .and_then(|val: JsValue| val.as_f64())
+            .filter(|val: &f64| val.is_finite() && *val >= 64.0)
+            .unwrap_or(fallback_w.max(64.0));
+        let ih: f64 = win
+            .inner_height()
+            .ok()
+            .and_then(|val: JsValue| val.as_f64())
+            .filter(|val: &f64| val.is_finite() && *val >= 64.0)
+            .unwrap_or(fallback_h.max(64.0));
+        (iw, ih)
+    };
     if let Ok(vv) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_VISUAL_VIEWPORT))
         && !vv.is_null()
         && !vv.is_undefined()
@@ -474,30 +621,83 @@ pub(crate) fn web_query_viewport_css_size(
                     item_val_secondary.is_finite() && *item_val_secondary >= 64.0
                 });
             if let (Some(width_val), Some(height_val)) = (vw, vh) {
-                return (width_val, height_val);
+                let offset_left: f64 = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_OFFSET_LEFT))
+                    .ok()
+                    .and_then(|val: JsValue| val.as_f64())
+                    .filter(|val: &f64| val.is_finite())
+                    .unwrap_or(0.0)
+                    .max(0.0);
+                let offset_top: f64 = Reflect::get(&vv, &JsValue::from_str(WEB_PROP_OFFSET_TOP))
+                    .ok()
+                    .and_then(|val: JsValue| val.as_f64())
+                    .filter(|val: &f64| val.is_finite())
+                    .unwrap_or(0.0)
+                    .max(0.0);
+                let matches_layout: bool = offset_left.abs() <= 0.5
+                    && offset_top.abs() <= 0.5
+                    && (width_val - layout_w).abs() <= 1.5
+                    && (height_val - layout_h).abs() <= 1.5;
+                return WebViewportCssGeometry::new(
+                    width_val,
+                    height_val,
+                    offset_left,
+                    offset_top,
+                    matches_layout,
+                );
             }
         }
     }
-    if let Some(root) = doc.document_element() {
-        let cw: f64 = f64::from(root.client_width());
-        let ch: f64 = f64::from(root.client_height());
-        if cw >= 64.0 && ch >= 64.0 {
-            return (cw, ch);
-        }
+    WebViewportCssGeometry::new(layout_w, layout_h, 0.0, 0.0, true)
+}
+
+/// Builds the active foreground `<canvas>` inline CSS binding `left/top/width/height` to `visualViewport` whenever shrunk or panned, or `inset:0;width:100%;height:100%` when matching the layout viewport.
+///
+/// # Arguments
+///
+/// - `WebViewportCssGeometry` - Resolved visual-viewport geometry and offsets.
+/// - `&str` - Active CSS cursor keyword to preserve.
+///
+/// # Returns
+///
+/// - `String` - Complete inline CSS `style` string for the active `<canvas>`.
+#[must_use]
+pub(crate) fn web_format_canvas_style(geom: WebViewportCssGeometry, cursor: &str) -> String {
+    if geom.get_matches_layout_viewport() {
+        format!("{WEB_CANVAS_STYLE_PREFIX}{cursor}{WEB_CANVAS_STYLE_SUFFIX}")
+    } else {
+        let left_px: f64 = geom.get_offset_left();
+        let top_px: f64 = geom.get_offset_top();
+        let width_px: f64 = geom.get_width();
+        let height_px: f64 = geom.get_height();
+        format!(
+            "{WEB_CANVAS_STYLE_FIXED_PREFIX}left:{left_px:.2}px;top:{top_px:.2}px;width:{width_px:.2}px;height:{height_px:.2}px;{WEB_CANVAS_STYLE_COMMON_MID}{cursor}{WEB_CANVAS_STYLE_SUFFIX}"
+        )
     }
-    let span_width: f64 = win
-        .inner_width()
-        .ok()
-        .and_then(|item_val_next: JsValue| item_val_next.as_f64())
-        .filter(|item_val_alt: &f64| item_val_alt.is_finite() && *item_val_alt >= 64.0)
-        .unwrap_or(fallback_w.max(64.0));
-    let span_height: f64 = win
-        .inner_height()
-        .ok()
-        .and_then(|item_val_inner: JsValue| item_val_inner.as_f64())
-        .filter(|item_val_local: &f64| item_val_local.is_finite() && *item_val_local >= 64.0)
-        .unwrap_or(fallback_h.max(64.0));
-    (span_width, span_height)
+}
+
+/// Mutates only the CSS `cursor` property on `canvas.style` without clobbering visual-viewport geometry or formatting the entire inline style string.
+///
+/// # Arguments
+///
+/// - `&HtmlCanvasElement` - Target active `<canvas>` element.
+/// - `&str` - CSS cursor keyword (`default`, `pointer`, `text`, etc.).
+///
+/// # Returns
+///
+/// - `bool` - `true` when `canvas.style.cursor` was updated in place.
+pub(crate) fn web_set_canvas_cursor_style(canvas: &HtmlCanvasElement, cursor: &str) -> bool {
+    let Ok(style_obj) = Reflect::get(canvas.as_ref(), &JsValue::from_str(WEB_PROP_STYLE)) else {
+        return false;
+    };
+    if style_obj.is_null() || style_obj.is_undefined() {
+        return false;
+    }
+    Reflect::set(
+        &style_obj,
+        &JsValue::from_str(WEB_PROP_CURSOR),
+        &JsValue::from_str(cursor),
+    )
+    .unwrap_or(false)
 }
 
 /// Attempts a synchronous clipboard write using a temporary offscreen `<textarea>` and `document.execCommand("copy")`, restoring prior element focus afterward.
@@ -607,42 +807,118 @@ pub(crate) fn web_write_clipboard(text: &str) -> bool {
     exec_ok || async_ok
 }
 
-/// Queries whether the active browser tab is currently hidden (`document.hidden`).
+/// Queries live `document.hidden` directly from the browser DOM.
 ///
 /// # Returns
 ///
 /// - `bool` - `true` when the page is in a background tab or minimized.
 #[must_use]
-pub(crate) fn web_document_hidden() -> bool {
+fn web_query_document_hidden_live() -> bool {
     window()
         .and_then(|width_val: Window| width_val.document())
         .map(|delta_val: Document| delta_val.hidden())
         .unwrap_or(false)
 }
 
-/// Queries live browser online connectivity via `navigator.onLine`.
+/// Queries whether the active browser tab is currently hidden (`document.hidden`) via the event-updated cache in steady state.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the page is in a background tab or minimized.
+#[must_use]
+pub(crate) fn web_document_hidden() -> bool {
+    if WEB_SYSTEM_STATE_LISTENERS_ATTACHED.with(Cell::get)
+        && let Some(cached) = WEB_CACHED_HIDDEN.with(Cell::get)
+    {
+        return cached;
+    }
+    web_query_document_hidden_live()
+}
+
+/// Queries live `navigator.onLine` directly from the browser DOM.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the browser reports network availability.
+#[must_use]
+fn web_query_navigator_online_live() -> bool {
+    window()
+        .map(|width_val: Window| width_val.navigator().on_line())
+        .unwrap_or(true)
+}
+
+/// Queries live browser online connectivity via `navigator.onLine` using the event-updated cache in steady state.
 ///
 /// # Returns
 ///
 /// - `bool` - `true` when the browser reports network availability.
 #[must_use]
 pub(crate) fn web_navigator_online() -> bool {
-    window()
-        .map(|width_val: Window| width_val.navigator().on_line())
-        .unwrap_or(true)
+    if WEB_SYSTEM_STATE_LISTENERS_ATTACHED.with(Cell::get)
+        && let Some(cached) = WEB_CACHED_ONLINE.with(Cell::get)
+    {
+        return cached;
+    }
+    web_query_navigator_online_live()
 }
 
-/// Queries the browser's primary BCP-47 locale tag via `navigator.language`.
+/// Queries live `navigator.language` directly from the browser DOM.
+///
+/// # Returns
+///
+/// - `String` - Locale identifier (fallback `"en-US"`).
+#[must_use]
+fn web_query_navigator_locale_live() -> String {
+    window()
+        .and_then(|width_val: Window| width_val.navigator().language())
+        .filter(|text_value: &String| !text_value.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_SYSTEM_LOCALE.to_string())
+}
+
+/// Queries the browser's primary BCP-47 locale tag via `navigator.language` using the event-updated cache when attached.
 ///
 /// # Returns
 ///
 /// - `String` - Locale identifier (fallback `"en-US"`).
 #[must_use]
 pub(crate) fn web_navigator_locale() -> String {
-    window()
-        .and_then(|width_val: Window| width_val.navigator().language())
-        .filter(|text_value: &String| !text_value.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_SYSTEM_LOCALE.to_string())
+    if WEB_SYSTEM_STATE_LISTENERS_ATTACHED.with(Cell::get) {
+        let cached: Option<String> = WEB_CACHED_LOCALE.with(|cell: &RefCell<Option<String>>| {
+            cell.try_borrow()
+                .ok()
+                .and_then(|guard: Ref<'_, Option<String>>| guard.clone())
+        });
+        if let Some(locale) = cached {
+            return locale;
+        }
+    }
+    web_query_navigator_locale_live()
+}
+
+/// Checks whether the browser locale differs from `previous` with zero JS calls and zero heap allocations in steady state.
+///
+/// # Arguments
+///
+/// - `&str` - Last observed locale tag stored on `WebPlatform`.
+///
+/// # Returns
+///
+/// - `Option<String>` - `Some(next_locale)` only when the locale actually changed; `None` in steady state.
+#[must_use]
+pub(crate) fn web_poll_changed_locale(previous: &str) -> Option<String> {
+    if WEB_SYSTEM_STATE_LISTENERS_ATTACHED.with(Cell::get) {
+        return WEB_CACHED_LOCALE.with(|cell: &RefCell<Option<String>>| {
+            let guard: Ref<'_, Option<String>> = cell.try_borrow().ok()?;
+            let current: &str = guard.as_deref()?;
+            if current == previous {
+                None
+            } else {
+                Some(current.to_string())
+            }
+        });
+    }
+    let live: String = web_query_navigator_locale_live();
+    if live == previous { None } else { Some(live) }
 }
 
 /// Parses a single CSS property value (e.g. `"0px"`, `"44px"`) from a `CSSStyleDeclaration` via `parse_css_safe_area_px`.
@@ -698,6 +974,25 @@ fn web_ensure_safe_area_probe(doc: &Document) -> Option<Element> {
 /// - `SafeAreaInsets` - Exact browser-reported safe-area insets (`0.0` on every edge without a real safe area).
 #[must_use]
 pub fn web_query_safe_area_insets() -> SafeAreaInsets {
+    if WEB_VIEWPORT_LISTENER_ATTACHED.with(Cell::get)
+        && let Some(cached) = WEB_CACHED_SAFE_AREA.with(Cell::get)
+    {
+        return cached;
+    }
+    let measured: SafeAreaInsets = web_query_safe_area_insets_live();
+    if WEB_VIEWPORT_LISTENER_ATTACHED.with(Cell::get) {
+        WEB_CACHED_SAFE_AREA.with(|cell: &Cell<Option<SafeAreaInsets>>| cell.set(Some(measured)));
+    }
+    measured
+}
+
+/// Reads live browser CSS `env(safe-area-inset-*)` values via computed `padding-*` on a hidden probe, falling back to `--euv-safe-*` custom properties.
+///
+/// # Returns
+///
+/// - `SafeAreaInsets` - Exact browser-reported safe-area insets (`0.0` on every edge without a real safe area).
+#[must_use]
+fn web_query_safe_area_insets_live() -> SafeAreaInsets {
     let Some(win) = window() else {
         return SafeAreaInsets::default();
     };
@@ -958,30 +1253,21 @@ fn web_probe_webgpu_available(win: &Window) -> bool {
 /// # Arguments
 ///
 /// - `&WebGl2RenderingContext` - Active WebGL2 context.
-/// - `Option<&Function>` - Cached `gl.bindTexture` function handle.
 /// - `i32` - Internal WebGL2 sized format (`R8` or `RGBA8`).
 /// - `u32` - Pixel upload format (`RED` or `RGBA`).
 /// - `&[u8]` - Initial `1x1` pixel payload.
 ///
 /// # Returns
 ///
-/// - `Option<JsValue>` - Allocated opaque WebGL2 texture handle.
+/// - `Option<WebGlTexture>` - Allocated typed WebGL2 texture handle.
 fn web_create_gl2_seeded_texture(
     gl: &WebGl2RenderingContext,
-    bind_texture_fn: Option<&Function>,
     internal_format: i32,
     upload_format: u32,
     seed_pixel: &[u8],
-) -> Option<JsValue> {
-    let tex: JsValue = Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_CREATE_TEXTURE))
-        .ok()
-        .and_then(|item_val: JsValue| item_val.dyn_into::<Function>().ok())
-        .and_then(|create_fn: Function| create_fn.call0(gl.as_ref()).ok())
-        .filter(|val: &JsValue| !val.is_null() && !val.is_undefined())?;
-    let target_val: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
-    if let Some(bind_fn) = bind_texture_fn {
-        drop(bind_fn.call2(gl.as_ref(), &target_val, &tex));
-    }
+) -> Option<WebGlTexture> {
+    let tex: WebGlTexture = gl.create_texture()?;
+    gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(&tex));
     gl.tex_parameteri(
         WebGl2RenderingContext::TEXTURE_2D,
         WebGl2RenderingContext::TEXTURE_MIN_FILTER,
@@ -1134,40 +1420,32 @@ fn web_init_gl2_instanced_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2
         (None, None, None, None)
     };
     gl.use_program(Some(&program));
-    let bind_texture_fn: Option<Function> =
-        Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_BIND_TEXTURE))
-            .ok()
-            .and_then(|val: JsValue| val.dyn_into::<Function>().ok());
     let zero_r8: [u8; 1] = [0];
     let zero_rgba8: [u8; 4] = [0, 0, 0, 0];
     gl.active_texture(WebGl2RenderingContext::TEXTURE0);
-    let glyph_r8_tex: Option<JsValue> = web_create_gl2_seeded_texture(
+    let glyph_r8_tex: Option<WebGlTexture> = web_create_gl2_seeded_texture(
         gl,
-        bind_texture_fn.as_ref(),
         WebGl2RenderingContext::R8 as i32,
         WebGl2RenderingContext::RED,
         &zero_r8,
     );
     gl.active_texture(WebGl2RenderingContext::TEXTURE1);
-    let glyph_rgba8_tex: Option<JsValue> = web_create_gl2_seeded_texture(
+    let glyph_rgba8_tex: Option<WebGlTexture> = web_create_gl2_seeded_texture(
         gl,
-        bind_texture_fn.as_ref(),
         WebGl2RenderingContext::RGBA8 as i32,
         WebGl2RenderingContext::RGBA,
         &zero_rgba8,
     );
     gl.active_texture(WebGl2RenderingContext::TEXTURE2);
-    let image_atlas_tex: Option<JsValue> = web_create_gl2_seeded_texture(
+    let image_atlas_tex: Option<WebGlTexture> = web_create_gl2_seeded_texture(
         gl,
-        bind_texture_fn.as_ref(),
         WebGl2RenderingContext::RGBA8 as i32,
         WebGl2RenderingContext::RGBA,
         &zero_rgba8,
     );
     gl.active_texture(WebGl2RenderingContext::TEXTURE3);
-    let external_tex: Option<JsValue> = web_create_gl2_seeded_texture(
+    let external_tex: Option<WebGlTexture> = web_create_gl2_seeded_texture(
         gl,
-        bind_texture_fn.as_ref(),
         WebGl2RenderingContext::RGBA8 as i32,
         WebGl2RenderingContext::RGBA,
         &zero_rgba8,
@@ -1178,10 +1456,12 @@ fn web_init_gl2_instanced_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2
         vao,
         instance_vbo,
         instance_vbo_cap_bytes: WEB_GL2_INITIAL_INSTANCE_VBO_BYTES,
+        instance_vbo_base_off: 0,
+        instance_scratch: Vec::new(),
+        batch_ranges_scratch: Vec::new(),
         viewport_loc,
         scroll_loc,
         tile_origin_loc,
-        bind_texture_fn,
         glyph_r8_tex,
         glyph_r8_w: 1,
         glyph_r8_h: 1,
@@ -1236,23 +1516,9 @@ fn web_init_gl2_blit_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2BlitP
     let view_loc: Option<WebGlUniformLocation> =
         gl.get_uniform_location(&prog, WEB_GL2_UNIFORM_VIEW);
     web_configure_gl2_unpack_state(gl);
-    let bind_texture_fn: Option<Function> =
-        Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_BIND_TEXTURE))
-            .ok()
-            .and_then(|val: JsValue| val.dyn_into::<Function>().ok());
-    let texture: Option<JsValue> =
-        Reflect::get(gl.as_ref(), &JsValue::from_str(WEB_GL_CREATE_TEXTURE))
-            .ok()
-            .and_then(|item_val: JsValue| item_val.dyn_into::<Function>().ok())
-            .and_then(|factor_val: Function| factor_val.call0(gl.as_ref()).ok())
-            .filter(|blend_factor: &JsValue| {
-                !blend_factor.is_null() && !blend_factor.is_undefined()
-            });
+    let texture: Option<WebGlTexture> = gl.create_texture();
     if let Some(tex) = texture.as_ref() {
-        let target: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
-        if let Some(bind_fn) = bind_texture_fn.as_ref() {
-            drop(bind_fn.call2(gl.as_ref(), &target, tex));
-        }
+        gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(tex));
         gl.tex_parameteri(
             WebGl2RenderingContext::TEXTURE_2D,
             WebGl2RenderingContext::TEXTURE_MIN_FILTER,
@@ -1279,7 +1545,6 @@ fn web_init_gl2_blit_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2BlitP
         program: prog,
         texture,
         view_loc,
-        bind_texture_fn,
         max_tex_dim,
     })
 }
@@ -1492,21 +1757,19 @@ pub(crate) fn web_reconcile_gl2_context(rec: &mut WebWindowRecord) -> WebGl2Cont
         None => (None, None, None, None),
     };
     let blit: Option<WebGl2BlitPipeline> = web_init_gl2_blit_pipeline(&gl);
-    let (blit_prog, blit_tex, blit_view, blit_bind, max_tex_dim): (
+    let (blit_prog, blit_tex, blit_view, max_tex_dim): (
         Option<WebGlProgram>,
-        Option<JsValue>,
+        Option<WebGlTexture>,
         Option<WebGlUniformLocation>,
-        Option<Function>,
         u32,
     ) = match blit {
         Some(point_val) => (
             Some(point_val.program),
             point_val.texture,
             point_val.view_loc,
-            point_val.bind_texture_fn,
             point_val.max_tex_dim,
         ),
-        None => (None, None, None, None, web_query_gl2_max_texture_size(&gl)),
+        None => (None, None, None, web_query_gl2_max_texture_size(&gl)),
     };
     rec.gl2_instanced = gl2_instanced;
     rec.gl2_direct_program = direct_prog;
@@ -1516,7 +1779,6 @@ pub(crate) fn web_reconcile_gl2_context(rec: &mut WebWindowRecord) -> WebGl2Cont
     rec.gl2_program = blit_prog;
     rec.gl2_texture = blit_tex;
     rec.gl2_view_loc = blit_view;
-    rec.gl2_bind_texture_fn = blit_bind;
     rec.set_gl2_max_tex_dim(max_tex_dim);
     rec.set_gl2_tex_width(0);
     rec.set_gl2_tex_height(0);
@@ -1572,12 +1834,14 @@ pub(crate) fn web_create_canvas(
             (created, true)
         }
     };
-    let (win_w, win_h): (f64, f64) = web_query_viewport_css_size(
+    let geom: WebViewportCssGeometry = web_query_viewport_css_geometry(
         &win,
         &doc,
         config.get_width() as f64,
         config.get_height() as f64,
     );
+    let win_w: f64 = geom.get_width();
+    let win_h: f64 = geom.get_height();
     let safe_dpr: f64 = f64::from(dpr.clamp(WEB_DPR_MIN, WEB_DPR_MAX));
     let phys_w: u32 = (win_w * safe_dpr)
         .round()
@@ -1587,8 +1851,7 @@ pub(crate) fn web_create_canvas(
         .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
     canvas.set_width(phys_w);
     canvas.set_height(phys_h);
-    let css_style: String =
-        format!("{WEB_CANVAS_STYLE_PREFIX}{WEB_CURSOR_DEFAULT}{WEB_CANVAS_STYLE_SUFFIX}");
+    let css_style: String = web_format_canvas_style(geom, WEB_CURSOR_DEFAULT);
     drop(canvas.set_attribute(WEB_ATTR_STYLE, &css_style));
     drop(canvas.set_attribute(WEB_ATTR_CANVAS_ROLE, WEB_CANVAS_ROLE_ACTIVE));
     drop(canvas.set_attribute(WEB_ATTR_TABINDEX, WEB_ATTR_TABINDEX_ZERO));
@@ -1630,21 +1893,19 @@ pub(crate) fn web_create_canvas(
                 None => (None, None, None, None),
             };
             let pipeline: Option<WebGl2BlitPipeline> = web_init_gl2_blit_pipeline(&gl2);
-            let (gl2_program, gl2_texture, gl2_view_loc, gl2_bind_texture_fn, gl2_max_tex_dim): (
+            let (gl2_program, gl2_texture, gl2_view_loc, gl2_max_tex_dim): (
                 Option<WebGlProgram>,
-                Option<JsValue>,
+                Option<WebGlTexture>,
                 Option<WebGlUniformLocation>,
-                Option<Function>,
                 u32,
             ) = match pipeline {
                 Some(point_val) => (
                     Some(point_val.program),
                     point_val.texture,
                     point_val.view_loc,
-                    point_val.bind_texture_fn,
                     point_val.max_tex_dim,
                 ),
-                None => (None, None, None, None, web_query_gl2_max_texture_size(&gl2)),
+                None => (None, None, None, web_query_gl2_max_texture_size(&gl2)),
             };
             let pres_mode: WebPresentationMode = if prefer_direct && gl2_instanced.is_some() {
                 WebPresentationMode::GpuDirect
@@ -1672,7 +1933,6 @@ pub(crate) fn web_create_canvas(
                 gl2_program,
                 gl2_texture,
                 gl2_view_loc,
-                gl2_bind_texture_fn,
                 gl2_max_tex_dim,
                 gl2_context_lost,
                 gl2_context_restored,
@@ -1704,7 +1964,6 @@ pub(crate) fn web_create_canvas(
         gl2_program: None,
         gl2_texture: None,
         gl2_view_loc: None,
-        gl2_bind_texture_fn: None,
         gl2_max_tex_dim: WEB_TILED_BLIT_CHUNK_DIM,
         gl2_context_lost: Rc::new(Cell::new(false)),
         gl2_context_restored: Rc::new(Cell::new(false)),
@@ -1798,21 +2057,19 @@ pub(crate) fn web_create_independent_standby_canvas(
                 None => (None, None, None, None),
             };
             let pipeline: Option<WebGl2BlitPipeline> = web_init_gl2_blit_pipeline(&gl2);
-            let (gl2_program, gl2_texture, gl2_view_loc, gl2_bind_texture_fn, gl2_max_tex_dim): (
+            let (gl2_program, gl2_texture, gl2_view_loc, gl2_max_tex_dim): (
                 Option<WebGlProgram>,
-                Option<JsValue>,
+                Option<WebGlTexture>,
                 Option<WebGlUniformLocation>,
-                Option<Function>,
                 u32,
             ) = match pipeline {
                 Some(point_val) => (
                     Some(point_val.program),
                     point_val.texture,
                     point_val.view_loc,
-                    point_val.bind_texture_fn,
                     point_val.max_tex_dim,
                 ),
-                None => (None, None, None, None, web_query_gl2_max_texture_size(&gl2)),
+                None => (None, None, None, web_query_gl2_max_texture_size(&gl2)),
             };
             if target_mode == WebPresentationMode::GpuDirect
                 && gl2_instanced.is_none()
@@ -1844,7 +2101,6 @@ pub(crate) fn web_create_independent_standby_canvas(
                 gl2_program,
                 gl2_texture,
                 gl2_view_loc,
-                gl2_bind_texture_fn,
                 gl2_max_tex_dim,
                 gl2_context_lost,
                 gl2_context_restored,
@@ -1885,7 +2141,6 @@ pub(crate) fn web_create_independent_standby_canvas(
                 gl2_program: None,
                 gl2_texture: None,
                 gl2_view_loc: None,
-                gl2_bind_texture_fn: None,
                 gl2_max_tex_dim: WEB_TILED_BLIT_CHUNK_DIM,
                 gl2_context_lost: Rc::new(Cell::new(false)),
                 gl2_context_restored: Rc::new(Cell::new(false)),
@@ -1993,16 +2248,14 @@ pub(crate) fn web_draw_gl2_direct_batches(
 /// # Arguments
 ///
 /// - `&WebGl2RenderingContext` - Active WebGL2 context.
-/// - `Option<&Function>` - Cached `gl.bindTexture` JS function handle.
-/// - `Option<&JsValue>` - Target resident WebGL2 texture JS handle.
+/// - `Option<&WebGlTexture>` - Target resident WebGL2 texture handle.
 /// - `(u32, i32, u32, i32, usize)` - `(texture_unit, internal_format, format, unpack_alignment, bytes_per_pixel)` descriptor.
 /// - `(&mut u32, &mut u32)` - Tracked resident `(width, height)` updated on full reallocation.
 /// - `&DirectGpuAtlasUpload` - Backing atlas payload.
 /// - `&[PixelDirtyRect]` - Dirty sub-rectangles pending incremental upload.
 fn web_sync_gl2_atlas_texture(
     gl: &WebGl2RenderingContext,
-    bind_texture_fn: Option<&Function>,
-    tex_opt: Option<&JsValue>,
+    tex_opt: Option<&WebGlTexture>,
     fmt_desc: (u32, i32, u32, i32, usize),
     cached_dims: (&mut u32, &mut u32),
     atlas: &DirectGpuAtlasUpload,
@@ -2022,11 +2275,8 @@ fn web_sync_gl2_atlas_texture(
     let Some(tex) = tex_opt else {
         return;
     };
-    let target_val: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
     gl.active_texture(tex_unit);
-    if let Some(bind_fn) = bind_texture_fn {
-        drop(bind_fn.call2(gl.as_ref(), &target_val, tex));
-    }
+    gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(tex));
     gl.pixel_storei(WebGl2RenderingContext::UNPACK_ALIGNMENT, align);
     gl.pixel_storei(WebGl2RenderingContext::UNPACK_FLIP_Y_WEBGL, 0);
     let dims_changed: bool = *cached_w != atlas_w || *cached_h != atlas_h;
@@ -4088,7 +4338,6 @@ fn web_draw_gl2_instanced_on_surface(
         };
         web_sync_gl2_atlas_texture(
             gl,
-            pipe.bind_texture_fn.as_ref(),
             pipe.glyph_r8_tex.as_ref(),
             (
                 WebGl2RenderingContext::TEXTURE0,
@@ -4117,7 +4366,6 @@ fn web_draw_gl2_instanced_on_surface(
         };
         web_sync_gl2_atlas_texture(
             gl,
-            pipe.bind_texture_fn.as_ref(),
             pipe.image_atlas_tex.as_ref(),
             (
                 WebGl2RenderingContext::TEXTURE2,
@@ -4156,27 +4404,24 @@ fn web_draw_gl2_instanced_on_surface(
     } else {
         gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, None);
     }
-    let target_val: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
-    if let Some(bind_fn) = pipe.bind_texture_fn.as_ref() {
-        if let Some(tex) = pipe.glyph_r8_tex.as_ref() {
-            gl.active_texture(WebGl2RenderingContext::TEXTURE0);
-            drop(bind_fn.call2(gl.as_ref(), &target_val, tex));
-        }
-        if let Some(tex) = pipe.glyph_rgba8_tex.as_ref() {
-            gl.active_texture(WebGl2RenderingContext::TEXTURE1);
-            drop(bind_fn.call2(gl.as_ref(), &target_val, tex));
-        }
-        if let Some(tex) = pipe.image_atlas_tex.as_ref() {
-            gl.active_texture(WebGl2RenderingContext::TEXTURE2);
-            drop(bind_fn.call2(gl.as_ref(), &target_val, tex));
-        }
-        if let Some(scene_tex) = active_scene_tex.as_ref() {
-            gl.active_texture(WebGl2RenderingContext::TEXTURE3);
-            gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(scene_tex));
-        } else if let Some(tex) = pipe.external_tex.as_ref() {
-            gl.active_texture(WebGl2RenderingContext::TEXTURE3);
-            drop(bind_fn.call2(gl.as_ref(), &target_val, tex));
-        }
+    if let Some(tex) = pipe.glyph_r8_tex.as_ref() {
+        gl.active_texture(WebGl2RenderingContext::TEXTURE0);
+        gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(tex));
+    }
+    if let Some(tex) = pipe.glyph_rgba8_tex.as_ref() {
+        gl.active_texture(WebGl2RenderingContext::TEXTURE1);
+        gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(tex));
+    }
+    if let Some(tex) = pipe.image_atlas_tex.as_ref() {
+        gl.active_texture(WebGl2RenderingContext::TEXTURE2);
+        gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(tex));
+    }
+    if let Some(scene_tex) = active_scene_tex.as_ref() {
+        gl.active_texture(WebGl2RenderingContext::TEXTURE3);
+        gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(scene_tex));
+    } else if let Some(tex) = pipe.external_tex.as_ref() {
+        gl.active_texture(WebGl2RenderingContext::TEXTURE3);
+        gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(tex));
     }
     let clear_color: Color = submission.get_clear_color();
     gl.viewport(0, 0, draw_w, draw_h);
@@ -4206,16 +4451,9 @@ fn web_draw_gl2_instanced_on_surface(
     if let Some(loc) = pipe.tile_origin_loc.as_ref() {
         gl.uniform2f(Some(loc), tile_ox, tile_oy);
     }
-    gl.bind_vertex_array(Some(&pipe.vao));
-    gl.bind_buffer(
-        WebGl2RenderingContext::ARRAY_BUFFER,
-        Some(&pipe.instance_vbo),
-    );
-    let mut draw_calls: usize = 0;
-    let mut total_primitives: u32 = 0;
-    let half_w: i32 = (draw_w / 2).max(1);
-    let half_h: i32 = (draw_h / 2).max(1);
-    for batch in submission.get_batches().iter() {
+    pipe.instance_scratch.clear();
+    pipe.batch_ranges_scratch.clear();
+    for (batch_idx, batch) in submission.get_batches().iter().enumerate() {
         let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
         if prims.is_empty() {
             continue;
@@ -4228,6 +4466,60 @@ fn web_draw_gl2_instanced_on_surface(
         if sc_x1 <= sc_x0 || sc_y1 <= sc_y0 {
             continue;
         }
+        let prim_start: usize = pipe.instance_scratch.len();
+        pipe.instance_scratch.extend_from_slice(prims);
+        pipe.batch_ranges_scratch.push((
+            batch_idx,
+            prim_start,
+            prims.len(),
+            [sc_x0, sc_y0, sc_x1, sc_y1],
+        ));
+    }
+    gl.bind_vertex_array(Some(&pipe.vao));
+    gl.bind_buffer(
+        WebGl2RenderingContext::ARRAY_BUFFER,
+        Some(&pipe.instance_vbo),
+    );
+    if !pipe.instance_scratch.is_empty() {
+        let total_byte_len: usize = pipe
+            .instance_scratch
+            .len()
+            .saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
+        // SAFETY: `GpuPrimitiveInstance` is `#[repr(C)]` 64 bytes with no uninitialized padding.
+        let raw_bytes: &[u8] =
+            unsafe { from_raw_parts(pipe.instance_scratch.as_ptr().cast::<u8>(), total_byte_len) };
+        // SAFETY: `raw_bytes` stays valid and immovable in WASM linear memory for the synchronous buffer upload.
+        let view: Uint8Array = unsafe { Uint8Array::view(raw_bytes) };
+        if total_byte_len > pipe.instance_vbo_cap_bytes {
+            pipe.instance_vbo_cap_bytes = total_byte_len.max(4096).next_power_of_two();
+        }
+        gl.buffer_data_with_i32(
+            WebGl2RenderingContext::ARRAY_BUFFER,
+            pipe.instance_vbo_cap_bytes as i32,
+            WebGl2RenderingContext::STREAM_DRAW,
+        );
+        gl.buffer_sub_data_with_i32_and_array_buffer_view(
+            WebGl2RenderingContext::ARRAY_BUFFER,
+            0,
+            view.as_ref(),
+        );
+    }
+    let attribs: [Gles3InstanceAttribSpec; 5] = gles3_ui_instance_attribs();
+    let mut draw_calls: usize = 0;
+    let mut total_primitives: u32 = 0;
+    let half_w: i32 = (draw_w / 2).max(1);
+    let half_h: i32 = (draw_h / 2).max(1);
+    let batches: &[GpuBatch] = submission.get_batches().as_slice();
+    let range_count: usize = pipe.batch_ranges_scratch.len();
+    for range_idx in 0..range_count {
+        let (batch_idx, prim_start, prim_count, [sc_x0, sc_y0, sc_x1, sc_y1]): (
+            usize,
+            usize,
+            usize,
+            [i32; 4],
+        ) = pipe.batch_ranges_scratch[range_idx];
+        let batch: &GpuBatch = &batches[batch_idx];
+        let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
         let blur_prim_opt: Option<&GpuPrimitiveInstance> = if use_blur_fbo {
             prims.iter().find(|prim_item: &&GpuPrimitiveInstance| {
                 prim_item.prim_kind() == PrimKind::BackdropBlur
@@ -4300,11 +4592,9 @@ fn web_draw_gl2_instanced_on_surface(
             gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, Some(sfbo));
             gl.viewport(0, 0, draw_w, draw_h);
             gl.enable(WebGl2RenderingContext::BLEND);
-            if let (Some(bind_fn), Some(r8_tex)) =
-                (pipe.bind_texture_fn.as_ref(), pipe.glyph_r8_tex.as_ref())
-            {
+            if let Some(r8_tex) = pipe.glyph_r8_tex.as_ref() {
                 gl.active_texture(WebGl2RenderingContext::TEXTURE0);
-                drop(bind_fn.call2(gl.as_ref(), &target_val, r8_tex));
+                gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(r8_tex));
             }
             gl.active_texture(WebGl2RenderingContext::TEXTURE3);
             gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(ftex));
@@ -4321,35 +4611,41 @@ fn web_draw_gl2_instanced_on_surface(
             let scroll: [f32; 2] = batch.get_scroll_offset();
             gl.uniform2f(Some(loc), scroll[0], scroll[1]);
         }
-        let byte_len: usize = prims.len().saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
-        // SAFETY: `GpuPrimitiveInstance` is `#[repr(C)]` 64 bytes with no uninitialized padding.
-        let raw_bytes: &[u8] = unsafe { from_raw_parts(prims.as_ptr().cast::<u8>(), byte_len) };
-        // SAFETY: `raw_bytes` stays valid and immovable in WASM linear memory for the synchronous buffer upload.
-        let view: Uint8Array = unsafe { Uint8Array::view(raw_bytes) };
-        if byte_len > pipe.instance_vbo_cap_bytes {
-            pipe.instance_vbo_cap_bytes = byte_len.max(4096).next_power_of_two();
+        let base_byte_off: i32 =
+            (prim_start as i32).saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES as i32);
+        if pipe.instance_vbo_base_off != base_byte_off {
+            for spec in attribs.iter() {
+                let offset: i32 = base_byte_off.saturating_add(spec.get_byte_offset() as i32);
+                if spec.get_is_integer() {
+                    gl.vertex_attrib_i_pointer_with_i32(
+                        spec.get_location(),
+                        spec.get_components(),
+                        WebGl2RenderingContext::UNSIGNED_INT,
+                        spec.get_stride(),
+                        offset,
+                    );
+                } else {
+                    gl.vertex_attrib_pointer_with_i32(
+                        spec.get_location(),
+                        spec.get_components(),
+                        WebGl2RenderingContext::FLOAT,
+                        false,
+                        spec.get_stride(),
+                        offset,
+                    );
+                }
+            }
+            pipe.instance_vbo_base_off = base_byte_off;
         }
-        gl.buffer_data_with_i32(
-            WebGl2RenderingContext::ARRAY_BUFFER,
-            pipe.instance_vbo_cap_bytes as i32,
-            WebGl2RenderingContext::STREAM_DRAW,
-        );
-        gl.buffer_sub_data_with_i32_and_array_buffer_view(
-            WebGl2RenderingContext::ARRAY_BUFFER,
-            0,
-            view.as_ref(),
-        );
-        gl.draw_arrays_instanced(WebGl2RenderingContext::TRIANGLES, 0, 6, prims.len() as i32);
+        gl.draw_arrays_instanced(WebGl2RenderingContext::TRIANGLES, 0, 6, prim_count as i32);
         draw_calls = draw_calls.saturating_add(1);
-        total_primitives = total_primitives.saturating_add(prims.len() as u32);
+        total_primitives = total_primitives.saturating_add(prim_count as u32);
         if is_blur_batch {
             gl.active_texture(WebGl2RenderingContext::TEXTURE3);
             if let Some(scene_tex) = active_scene_tex.as_ref() {
                 gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(scene_tex));
-            } else if let (Some(bind_fn), Some(ext_tex)) =
-                (pipe.bind_texture_fn.as_ref(), pipe.external_tex.as_ref())
-            {
-                drop(bind_fn.call2(gl.as_ref(), &target_val, ext_tex));
+            } else if let Some(ext_tex) = pipe.external_tex.as_ref() {
+                gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(ext_tex));
             }
         }
     }
@@ -4665,7 +4961,6 @@ pub(crate) fn web_present_gl2_region(
         gl2_program,
         gl2_texture,
         gl2_view_loc,
-        gl2_bind_texture_fn,
         gl2_max_tex_dim,
         gl2_tex_width,
         gl2_tex_height,
@@ -4715,11 +5010,8 @@ pub(crate) fn web_present_gl2_region(
     if resolved_rect.is_none() && !drawing_resized && !tex_dims_changed {
         return Ok(Some(0));
     }
-    let target_val: JsValue = JsValue::from_f64(WebGl2RenderingContext::TEXTURE_2D as f64);
     gl.active_texture(WebGl2RenderingContext::TEXTURE0);
-    if let Some(bind_fn) = gl2_bind_texture_fn.as_ref() {
-        drop(bind_fn.call2(gl.as_ref(), &target_val, texture));
-    }
+    gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(texture));
     web_configure_gl2_unpack_state(gl);
     let surface_dirty: bool = drawing_resized || tex_dims_changed;
     let needs_full_upload: bool = damage.get_full_damage() || surface_dirty;
@@ -5047,9 +5339,8 @@ fn web_monotonic_now_ns() -> u64 {
 ///
 /// # Arguments
 ///
-/// - `&web_sys::Event` - Incoming DOM `DeviceOrientationEvent`.
-fn web_handle_device_orientation(event: &web_sys::Event) {
-    let ev_val: &JsValue = event.as_ref();
+/// - `&JsValue` - Incoming DOM `DeviceOrientationEvent`.
+fn web_handle_device_orientation(ev_val: &JsValue) {
     let Some(beta_deg) = web_read_opt_f32(ev_val, WEB_PROP_BETA) else {
         return;
     };
@@ -5115,9 +5406,8 @@ fn web_apply_sensor_deadzone(item_val: f32, dz: f32) -> f32 {
 ///
 /// # Arguments
 ///
-/// - `&web_sys::Event` - Incoming DOM `DeviceMotionEvent`.
-fn web_handle_device_motion(event: &web_sys::Event) {
-    let ev_val: &JsValue = event.as_ref();
+/// - `&JsValue` - Incoming DOM `DeviceMotionEvent`.
+fn web_handle_device_motion(ev_val: &JsValue) {
     let accel_incl: Option<[f32; 3]> = web_read_vec3_prop(ev_val, WEB_PROP_ACCEL_INCLUDING_GRAVITY);
     let accel_lin: Option<[f32; 3]> = web_read_vec3_prop(ev_val, WEB_PROP_ACCELERATION);
     let raw_gyro: [f32; 3] = web_read_rotation_rate_rad(ev_val);
@@ -5232,10 +5522,9 @@ pub fn web_attach_device_motion_listeners() -> bool {
     let Some(win) = window() else {
         return false;
     };
-    let on_motion: Closure<dyn FnMut(web_sys::Event)> =
-        Closure::wrap(Box::new(|ui_event: web_sys::Event| {
-            web_handle_device_motion(&ui_event);
-        }) as Box<dyn FnMut(web_sys::Event)>);
+    let on_motion: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(|ui_event: JsValue| {
+        web_handle_device_motion(&ui_event);
+    }) as Box<dyn FnMut(JsValue)>);
     let motion_ok: bool = win
         .add_event_listener_with_callback(
             WEB_EVENT_DEVICE_MOTION,
@@ -5243,10 +5532,10 @@ pub fn web_attach_device_motion_listeners() -> bool {
         )
         .is_ok();
     on_motion.forget();
-    let on_orient: Closure<dyn FnMut(web_sys::Event)> =
-        Closure::wrap(Box::new(|dispatched_event: web_sys::Event| {
+    let on_orient: Closure<dyn FnMut(JsValue)> =
+        Closure::wrap(Box::new(|dispatched_event: JsValue| {
             web_handle_device_orientation(&dispatched_event);
-        }) as Box<dyn FnMut(web_sys::Event)>);
+        }) as Box<dyn FnMut(JsValue)>);
     let orient_ok: bool = win
         .add_event_listener_with_callback(
             WEB_EVENT_DEVICE_ORIENTATION,
@@ -5452,17 +5741,15 @@ pub(crate) fn web_load_network_image(url: &str) {
     let url_load: String = url.to_string();
     let img_load: Element = img.clone();
     let doc_load: Document = doc.clone();
-    let on_load: Closure<dyn FnMut(web_sys::Event)> =
-        Closure::wrap(Box::new(move |_: web_sys::Event| {
-            let decoded: Option<ImageBuffer> =
-                web_rasterize_loaded_img(&doc_load, &img_load, &url_load);
-            complete_network_image_load(&url_load, decoded);
-        }) as Box<dyn FnMut(web_sys::Event)>);
+    let on_load: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+        let decoded: Option<ImageBuffer> =
+            web_rasterize_loaded_img(&doc_load, &img_load, &url_load);
+        complete_network_image_load(&url_load, decoded);
+    }) as Box<dyn FnMut(JsValue)>);
     let url_err: String = url.to_string();
-    let on_err: Closure<dyn FnMut(web_sys::Event)> =
-        Closure::wrap(Box::new(move |_: web_sys::Event| {
-            complete_network_image_load(&url_err, None);
-        }) as Box<dyn FnMut(web_sys::Event)>);
+    let on_err: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+        complete_network_image_load(&url_err, None);
+    }) as Box<dyn FnMut(JsValue)>);
     drop(img.add_event_listener_with_callback(WEB_EVENT_LOAD, on_load.as_ref().unchecked_ref()));
     drop(img.add_event_listener_with_callback(WEB_EVENT_ERROR, on_err.as_ref().unchecked_ref()));
     on_load.forget();

@@ -217,6 +217,10 @@ impl PcmControl {
         let mut samples: [f32; PCM_BLOCK_FRAMES * 2] = [0.0; PCM_BLOCK_FRAMES * 2];
         let mut cursor: usize = PCM_BLOCK_FRAMES;
         let mut epoch: u64 = 0;
+        let mut rate_epoch: u64 = core
+            .try_read()
+            .map(|mixer: RwLockReadGuard<'_, AudioMixerCore>| mixer.get_rate_epoch())
+            .unwrap_or(0);
         let mut last_write: Instant = Instant::now();
         let mut next_open: Instant = last_write;
         while !self.get_stopped().load(Ordering::Acquire) {
@@ -238,9 +242,11 @@ impl PcmControl {
                     continue;
                 };
                 let mixer_rate: u32 = mixer.get_config().get_sample_rate_hz();
-                if mixer_rate != rate {
+                let mixer_rate_epoch: u64 = mixer.get_rate_epoch();
+                if mixer_rate != rate || mixer_rate_epoch != rate_epoch {
                     drop(mixer);
                     rate = mixer_rate;
+                    rate_epoch = mixer_rate_epoch;
                     device = None;
                     next_open = Instant::now();
                     continue;
@@ -316,10 +322,14 @@ impl PcmControl {
                 park_timeout(PCM_WAIT);
                 continue;
             };
-            let rate_matches: bool = mixer.get_config().get_sample_rate_hz() == rate;
+            let rate_matches: bool = mixer.get_config().get_sample_rate_hz() == rate
+                && mixer.get_rate_epoch() == rate_epoch;
             let muted: bool = mixer.get_muted();
             drop(mixer);
             if muted || !rate_matches {
+                if !rate_matches {
+                    device = None;
+                }
                 cursor = PCM_BLOCK_FRAMES;
                 continue;
             }

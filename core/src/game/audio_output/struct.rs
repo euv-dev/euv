@@ -216,6 +216,9 @@ pub(crate) struct AudioMixerCore {
     /// Peak post-limiter amplitude observed (`<= 1.0`).
     #[get(type(copy))]
     pub(crate) peak_amplitude: f32,
+    /// Monotonic counter incremented on every sample-rate change so workers detect rapid rate round-trips.
+    #[get(type(copy))]
+    pub(crate) rate_epoch: u64,
 }
 
 /// Native Apple CoreAudio (`AudioToolbox` AUHAL on macOS, RemoteIO on iOS) handle with RAII teardown.

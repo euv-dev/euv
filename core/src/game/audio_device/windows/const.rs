@@ -8,3 +8,5 @@ pub(crate) const WAVE_MAPPER: u32 = u32::MAX;
 pub(crate) const CALLBACK_NULL: u32 = 0;
 pub(crate) const WAVEFORMAT_PCM: u16 = 1;
 pub(crate) const WAVERR_STILLPLAYING: u32 = 33;
+pub(crate) const DROP_UNPREPARE_MAX_ATTEMPTS: usize = 20;
+pub(crate) const DROP_RETRY_DELAY_MS: u64 = 1;

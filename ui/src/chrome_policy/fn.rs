@@ -89,6 +89,23 @@ pub(crate) fn resolve_top_safe_header(
     )
 }
 
+/// Returns `true` when the viewport dimensions match a compact smartwatch display.
+///
+/// Requires width below `CHROME_WATCH_VIEWPORT_MAX` and height below `CHROME_WATCH_VIEWPORT_MAX_LONG_AXIS` so a mobile phone whose visual viewport shrinks vertically under a virtual keyboard (or a narrow tall split-screen pane) never morphs into `ChromePosture::WatchCompact`.
+///
+/// # Arguments
+///
+/// - `f32` - Clamped logical viewport width in dp.
+/// - `f32` - Clamped logical viewport height in dp.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the viewport matches compact smartwatch geometry.
+#[must_use]
+pub(crate) fn is_watch_compact_viewport(vp_w: f32, vp_h: f32) -> bool {
+    vp_w < CHROME_WATCH_VIEWPORT_MAX && vp_h < CHROME_WATCH_VIEWPORT_MAX_LONG_AXIS
+}
+
 /// Computes curved-display horizontal corner clearance for top headers on hardware-safe-area viewports (landscape, split-screen panes, and shallow top-inset devices) so top-left logos and top-right buttons never clip against `55..59dp` display or Split View corners.
 ///
 /// Returns `0.0` on rectangular desktops/web (`safe == 0`), smartwatches (`< 300dp`), and tall-notch/Dynamic-Island portrait phones (`safe.top >= 44dp`) where controls already sit cleanly below the display corner curve.
@@ -114,7 +131,7 @@ pub(crate) fn resolve_curved_corner_header_inset(
         .max(safe.get_bottom().max(0.0))
         .max(safe.get_left().max(0.0))
         > 0.5;
-    if !has_hw_safe || vp_w.min(vp_h) < CHROME_WATCH_VIEWPORT_MAX {
+    if !has_hw_safe || is_watch_compact_viewport(vp_w, vp_h) {
         return 0.0;
     }
     if top_raw <= 0.5 {
@@ -293,7 +310,7 @@ pub fn resolve_fullscreen_safe_layout(
     let right_raw: f32 = safe.get_right().max(0.0);
     let bottom_raw: f32 = safe.get_bottom().max(0.0);
     let left_raw: f32 = safe.get_left().max(0.0);
-    let is_watch: bool = vp_w < CHROME_WATCH_VIEWPORT_MAX || vp_h < CHROME_WATCH_VIEWPORT_MAX;
+    let is_watch: bool = is_watch_compact_viewport(vp_w, vp_h);
     let has_hw_safe: bool = top_raw.max(right_raw).max(bottom_raw).max(left_raw) > 0.5;
     if is_watch {
         let dial_pad: f32 = (vp_w.min(vp_h) * 0.14).clamp(18.0, 36.0);

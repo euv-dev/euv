@@ -2419,3 +2419,321 @@ fn streaming_widget_renders_rich_headings_and_toggles_details_and_links() {
     );
     assert_eq!(collapsed_state, (Display::None, true));
 }
+
+#[test]
+fn streaming_markdown_in_place_code_block_and_formatted_paragraph_avoid_teardown() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(900, 720).clone());
+    let mut app: App = App::headless(config).expect("headless app");
+    let content_sig: Signal<String> = Signal::new("# Intro\n\n**Bold** start".to_string());
+    let streaming_sig: Signal<bool> = Signal::new(true);
+    let copied_buf: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let copied_clone: Rc<RefCell<String>> = Rc::clone(&copied_buf);
+    let root_id: NodeId = app.mount(move || {
+        EuvStreamingMarkdown::new(content_sig, streaming_sig, tokens)
+            .on_copy(move |txt: &str| {
+                if let Ok(mut guard) = copied_clone.try_borrow_mut() {
+                    guard.clear();
+                    guard.push_str(txt);
+                }
+            })
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("formatted tail frame 1");
+    let (fmt_row_1, bold_node_1, last_word_1): (NodeId, NodeId, NodeId) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let col_id: NodeId = tree.children_vec(root_id)[0];
+                let tail_host: NodeId = tree.children_vec(col_id)[1];
+                let row_id: NodeId = tree.children_vec(tail_host)[0];
+                let kids: Vec<NodeId> = tree.children_vec(row_id);
+                (row_id, kids[0], *kids.last().expect("last word node"))
+            },
+            (NodeId::default(), NodeId::default(), NodeId::default()),
+        );
+    let _: bool = content_sig.set("# Intro\n\n**Bold** starting".to_string());
+    let _: FrameStats = app.step_frame().expect("formatted tail frame 2");
+    let (fmt_row_2, bold_node_2, last_word_2): (NodeId, NodeId, NodeId) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let col_id: NodeId = tree.children_vec(root_id)[0];
+                let tail_host: NodeId = tree.children_vec(col_id)[1];
+                let row_id: NodeId = tree.children_vec(tail_host)[0];
+                let kids: Vec<NodeId> = tree.children_vec(row_id);
+                (row_id, kids[0], *kids.last().expect("last word node"))
+            },
+            (NodeId::default(), NodeId::default(), NodeId::default()),
+        );
+    assert_eq!(fmt_row_2, fmt_row_1);
+    assert_eq!(bold_node_2, bold_node_1);
+    assert_eq!(last_word_2, last_word_1);
+    let _: bool = content_sig.set("# Intro\n\n**Bold** starting fast tokens".to_string());
+    let _: FrameStats = app.step_frame().expect("formatted tail frame 3");
+    let (fmt_row_3, bold_node_3, joined_fmt): (NodeId, NodeId, String) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let col_id: NodeId = tree.children_vec(root_id)[0];
+            let tail_host: NodeId = tree.children_vec(col_id)[1];
+            let row_id: NodeId = tree.children_vec(tail_host)[0];
+            let kids: Vec<NodeId> = tree.children_vec(row_id);
+            let mut texts: Vec<String> = Vec::new();
+            collect_all_scene_texts(tree, row_id, &mut texts);
+            (row_id, kids[0], texts.join(""))
+        },
+        (NodeId::default(), NodeId::default(), String::new()),
+    );
+    assert_eq!(fmt_row_3, fmt_row_1);
+    assert_eq!(bold_node_3, bold_node_1);
+    assert!(joined_fmt.contains("starting fast tokens"));
+    let mut code_doc: String =
+        "# Intro\n\n**Bold** starting fast tokens\n\n```rust\nlet a = 1;".to_string();
+    let _: bool = content_sig.set(code_doc.clone());
+    let _: FrameStats = app.step_frame().expect("code tail frame 1");
+    let (code_card_1, code_text_1): (NodeId, NodeId) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let col_id: NodeId = tree.children_vec(root_id)[0];
+            let tail_host: NodeId = tree.children_vec(col_id)[1];
+            let card_id: NodeId = tree.children_vec(tail_host)[0];
+            let body_col: NodeId = tree.children_vec(card_id)[2];
+            let text_id: NodeId = tree.children_vec(body_col)[0];
+            (card_id, text_id)
+        },
+        (NodeId::default(), NodeId::default()),
+    );
+    code_doc.push_str("\nlet b = 2;");
+    let _: bool = content_sig.set(code_doc.clone());
+    let _: FrameStats = app.step_frame().expect("code tail frame 2");
+    let (code_card_2, code_text_2, code_val_2, copy_btn): (NodeId, NodeId, String, Option<NodeId>) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let col_id: NodeId = tree.children_vec(root_id)[0];
+                let tail_host: NodeId = tree.children_vec(col_id)[1];
+                let card_id: NodeId = tree.children_vec(tail_host)[0];
+                let body_col: NodeId = tree.children_vec(card_id)[2];
+                let text_id: NodeId = tree.children_vec(body_col)[0];
+                let val: String = tree
+                    .get_node(text_id)
+                    .and_then(|n: &SceneNode| match n.get_kind() {
+                        NodeKind::Text(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                let copy_id: Option<NodeId> = find_button_by_label(tree, card_id, "Copy");
+                (card_id, text_id, val, copy_id)
+            },
+            (NodeId::default(), NodeId::default(), String::new(), None),
+        );
+    assert_eq!(code_card_2, code_card_1);
+    assert_eq!(code_text_2, code_text_1);
+    assert_eq!(code_val_2, "let a = 1;\nlet b = 2;");
+    let copy_btn_id: NodeId = copy_btn.expect("streaming code copy button");
+    let _: bool = fire_node_event(
+        &app,
+        Event::new(copy_btn_id, EventKind::Click(Point::default())),
+    );
+    assert_eq!(copied_buf.borrow().as_str(), "let a = 1;\nlet b = 2;");
+    code_doc.push_str("\n```\n");
+    let _: bool = content_sig.set(code_doc);
+    let _: bool = streaming_sig.set(false);
+    let _: FrameStats = app.step_frame().expect("code committed frame");
+    let committed_texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let col_id: NodeId = tree.children_vec(root_id)[0];
+            let committed_host: NodeId = tree.children_vec(col_id)[0];
+            let mut out: Vec<String> = Vec::new();
+            collect_all_scene_texts(tree, committed_host, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    let committed_joined: String = committed_texts.join(" ");
+    assert!(committed_joined.contains("let"));
+    assert!(committed_joined.contains("b"));
+    reset_reactive_runtime();
+}
+
+#[test]
+fn streaming_markdown_thinking_timer_ticks_only_mutate_header_leaf() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(900, 720).clone());
+    let mut app: App = App::headless(config).expect("headless app");
+    let content_sig: Signal<String> = Signal::new("<think>Analyzing step 1".to_string());
+    let streaming_sig: Signal<bool> = Signal::new(true);
+    let thinking_ms_sig: Signal<u64> = Signal::new(1000);
+    let root_id: NodeId = app.mount(move || {
+        EuvStreamingMarkdown::new(content_sig, streaming_sig, tokens)
+            .thinking_elapsed_ms(thinking_ms_sig)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("thinking frame 1");
+    let (card_1, header_1, body_1, header_txt_1): (NodeId, NodeId, NodeId, String) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let col_id: NodeId = tree.children_vec(root_id)[0];
+                let tail_host: NodeId = tree.children_vec(col_id)[1];
+                let card_id: NodeId = tree.children_vec(tail_host)[0];
+                let head_row: NodeId = tree.children_vec(card_id)[0];
+                let title_wrap: NodeId = tree.children_vec(head_row)[0];
+                let header_node: NodeId = tree.children_vec(title_wrap)[1];
+                let body_wrap: NodeId = tree.children_vec(card_id)[1];
+                let body_node: NodeId = tree.children_vec(body_wrap)[0];
+                let h_txt: String = tree
+                    .get_node(header_node)
+                    .and_then(|n: &SceneNode| match n.get_kind() {
+                        NodeKind::Text(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                (card_id, header_node, body_node, h_txt)
+            },
+            (
+                NodeId::default(),
+                NodeId::default(),
+                NodeId::default(),
+                String::new(),
+            ),
+        );
+    assert_eq!(header_txt_1, "Thinking... (1.0s)");
+    let _: bool = thinking_ms_sig.set(2400);
+    let _: FrameStats = app.step_frame().expect("thinking timer tick frame");
+    let (card_2, header_2, body_2, header_txt_2): (NodeId, NodeId, NodeId, String) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let col_id: NodeId = tree.children_vec(root_id)[0];
+                let tail_host: NodeId = tree.children_vec(col_id)[1];
+                let card_id: NodeId = tree.children_vec(tail_host)[0];
+                let head_row: NodeId = tree.children_vec(card_id)[0];
+                let title_wrap: NodeId = tree.children_vec(head_row)[0];
+                let header_node: NodeId = tree.children_vec(title_wrap)[1];
+                let body_wrap: NodeId = tree.children_vec(card_id)[1];
+                let body_node: NodeId = tree.children_vec(body_wrap)[0];
+                let h_txt: String = tree
+                    .get_node(header_node)
+                    .and_then(|n: &SceneNode| match n.get_kind() {
+                        NodeKind::Text(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                (card_id, header_node, body_node, h_txt)
+            },
+            (
+                NodeId::default(),
+                NodeId::default(),
+                NodeId::default(),
+                String::new(),
+            ),
+        );
+    assert_eq!(card_2, card_1);
+    assert_eq!(header_2, header_1);
+    assert_eq!(body_2, body_1);
+    assert_eq!(header_txt_2, "Thinking... (2.4s)");
+    let _: bool = content_sig.set("<think>Analyzing step 1 and step 2".to_string());
+    let _: FrameStats = app.step_frame().expect("thinking body append frame");
+    let (card_3, body_3, body_txt_3): (NodeId, NodeId, String) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let col_id: NodeId = tree.children_vec(root_id)[0];
+            let tail_host: NodeId = tree.children_vec(col_id)[1];
+            let card_id: NodeId = tree.children_vec(tail_host)[0];
+            let body_wrap: NodeId = tree.children_vec(card_id)[1];
+            let body_node: NodeId = tree.children_vec(body_wrap)[0];
+            let b_txt: String = tree
+                .get_node(body_node)
+                .and_then(|n: &SceneNode| match n.get_kind() {
+                    NodeKind::Text(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            (card_id, body_node, b_txt)
+        },
+        (NodeId::default(), NodeId::default(), String::new()),
+    );
+    assert_eq!(card_3, card_1);
+    assert_eq!(body_3, body_1);
+    assert_eq!(body_txt_3, "Analyzing step 1 and step 2");
+    let _: bool = thinking_ms_sig.set(3100);
+    let _: bool =
+        content_sig.set("<think>Analyzing step 1 and step 2</think>\nFinal answer.".to_string());
+    let _: bool = streaming_sig.set(false);
+    let _: FrameStats = app.step_frame().expect("thinking closed frame");
+    let _: bool = thinking_ms_sig.set(9900);
+    let _: FrameStats = app.step_frame().expect("thinking post-close tick frame");
+    let final_texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_all_scene_texts(tree, root_id, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    let joined: String = final_texts.join("\n");
+    assert!(joined.contains("Thought for 3.1s"));
+    assert!(!joined.contains("9.9s"));
+    assert!(joined.contains("Final answer."));
+    reset_reactive_runtime();
+}
+
+#[test]
+fn streaming_markdown_incremental_append_long_prefix_and_truncation_reset() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(900, 720).clone());
+    let mut app: App = App::headless(config).expect("headless app");
+    let long_prefix: String =
+        "# Long Document\n\n".to_string() + &"Segment alpha beta gamma delta. ".repeat(14);
+    let content_sig: Signal<String> = Signal::new(long_prefix.clone());
+    let streaming_sig: Signal<bool> = Signal::new(true);
+    let root_id: NodeId =
+        app.mount(move || EuvStreamingMarkdown::new(content_sig, streaming_sig, tokens).mount());
+    let _: FrameStats = app.step_frame().expect("long prefix frame 1");
+    let committed_heading_1: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let col_id: NodeId = tree.children_vec(root_id)[0];
+            let committed_host: NodeId = tree.children_vec(col_id)[0];
+            tree.children_vec(committed_host)[0]
+        },
+        NodeId::default(),
+    );
+    let mut appended_doc: String = long_prefix.clone();
+    appended_doc.push_str("\n\nSecond streaming paragraph");
+    let _: bool = content_sig.set(appended_doc);
+    let _: FrameStats = app.step_frame().expect("long prefix append frame 2");
+    let committed_heading_2: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let col_id: NodeId = tree.children_vec(root_id)[0];
+            let committed_host: NodeId = tree.children_vec(col_id)[0];
+            tree.children_vec(committed_host)[0]
+        },
+        NodeId::default(),
+    );
+    assert_eq!(committed_heading_2, committed_heading_1);
+    let _: bool = content_sig.set("# Short Reset\n\nTruncated content".to_string());
+    let _: FrameStats = app.step_frame().expect("truncated reset frame");
+    let after_trunc: String = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_all_scene_texts(tree, root_id, &mut out);
+            out.join("\n")
+        },
+        String::new(),
+    );
+    assert!(after_trunc.contains("Short Reset"));
+    assert!(after_trunc.contains("Truncated content"));
+    assert!(!after_trunc.contains("Long Document"));
+    let _: bool = content_sig.set(String::new());
+    let _: bool = streaming_sig.set(false);
+    let _: FrameStats = app.step_frame().expect("empty reset frame");
+    let after_empty: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<String> = Vec::new();
+            collect_all_scene_texts(tree, root_id, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    assert!(after_empty.is_empty());
+    reset_reactive_runtime();
+}

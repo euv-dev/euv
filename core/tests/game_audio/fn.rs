@@ -1100,3 +1100,37 @@ fn mix_into_ring_returns_zero_while_current_thread_cannot_acquire_mixer() {
     holder.join().unwrap();
     assert_eq!(backend.mix_into_ring(240), 240);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn pcm_worker_sample_rate_round_trip_discards_stale_partial_block_and_reopens_device() {
+    let mut rig: WorkerRig = WorkerRig::new();
+    rig.queue_script(vec![SinkWrite::Partial(73), SinkWrite::Full]);
+    rig.activate();
+    let first_open: OpenRequest = rig.next_open();
+    assert_eq!(first_open.id, 0);
+    assert_eq!(first_open.rate, 48_000);
+    rig.release_open(&first_open);
+    let partial_write: WriteRequest = rig.next_write();
+    assert_eq!(partial_write.id, 0);
+    assert_eq!(partial_write.frames, SINK_BLOCK_FRAMES);
+    let mut mid_config: AudioOutputConfig = rig.backend.get_config();
+    mid_config.set_sample_rate_hz(44_100);
+    let _: &mut AudioOutputBackend = rig.backend.set_config(mid_config);
+    let mut roundtrip_config: AudioOutputConfig = rig.backend.get_config();
+    roundtrip_config.set_sample_rate_hz(48_000);
+    let _: &mut AudioOutputBackend = rig.backend.set_config(roundtrip_config);
+    rig.release_write(&partial_write);
+    assert_eq!(rig.next_drop(), 0);
+    let reopened: OpenRequest = rig.next_open();
+    assert_eq!(reopened.id, 1);
+    assert_eq!(reopened.rate, 48_000);
+    rig.release_open(&reopened);
+    let fresh_write: WriteRequest = rig.next_write();
+    assert_eq!(fresh_write.id, 1);
+    assert_eq!(fresh_write.frames, SINK_BLOCK_FRAMES);
+    assert_audible_bounded_pcm(&fresh_write);
+    rig.worker.set_paused(true);
+    rig.release_write(&fresh_write);
+    assert_eq!(rig.next_drop(), 1);
+}

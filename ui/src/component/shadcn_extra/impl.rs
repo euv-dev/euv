@@ -999,7 +999,7 @@ impl EuvCommand {
             Height::Max(Length::Number(COMMAND_LIST_MAX_HEIGHT))
             Space::Gap(Length::Number(CONTROL_INSET))
         };
-        view! {
+        let root: NodeId = view! {
             column {
                 style: cmd_root_style
                 EuvInput {
@@ -1012,7 +1012,48 @@ impl EuvCommand {
                     bind_children: build_cmd_items
                 }
             }
+        };
+        if !is_frameless {
+            let ctx: Context = current_context();
+            let handle: SceneHandle = ctx.get_scene().clone();
+            let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+            let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                    let old_key: ThemeKey = prev_key.replace(live_tok.key());
+                    if old_key == live_tok.key() {
+                        return;
+                    }
+                    let live_p: ThemePalette = live_tok.get_palette();
+                    let live_g: ThemeGeometry = live_tok.get_geometry();
+                    handle.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node_mut) = tree.get_node_mut(root) {
+                                let _: &mut PaintStyle = node_mut
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(live_p.get_card()))
+                                    .set_border(Border::new(
+                                        live_g.get_border_width(),
+                                        live_p.get_border(),
+                                    ))
+                                    .set_radius(CornerRadius::all(live_g.get_radius_lg()))
+                                    .set_shadow(Some(live_g.get_shadow_md()));
+                                tree.mark_dirty(root, DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
+                })
+            });
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(root, scope);
+                },
+                (),
+            );
         }
+        root
     }
 }
 

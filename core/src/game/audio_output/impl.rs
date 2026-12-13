@@ -243,6 +243,7 @@ impl AudioMixerCore {
             commands_ingested: 0,
             clipped_samples: 0,
             peak_amplitude: 0.0,
+            rate_epoch: 0,
         }
     }
 
@@ -880,6 +881,8 @@ impl AudioOutputBackend {
             rate_changed = previous.get_sample_rate_hz() != next.get_sample_rate_hz();
             if rate_changed {
                 mixer.get_mut_ring().clear();
+                let next_epoch: u64 = mixer.get_rate_epoch().wrapping_add(1);
+                mixer.set_rate_epoch(next_epoch);
             }
             #[cfg(target_arch = "wasm32")]
             {
@@ -895,6 +898,10 @@ impl AudioOutputBackend {
             web_audio_silence();
         }
         if rate_changed {
+            #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+            if let Some(worker) = self.get_mut_native_slot().get_mut_output() {
+                worker.flush();
+            }
             self.wake_stream();
         }
         self
@@ -948,6 +955,10 @@ impl AudioOutputBackend {
     pub fn pause(&mut self) {
         if self.get_state() == AudioOutputState::Running {
             self.set_state(AudioOutputState::Paused);
+            #[cfg(target_arch = "wasm32")]
+            if self.get_driver_kind() == AudioDriverKind::WebAudio {
+                web_audio_silence();
+            }
             #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
             if let Some(worker) = self.get_mut_native_slot().get_mut_output() {
                 worker.set_paused(true);
@@ -959,6 +970,10 @@ impl AudioOutputBackend {
     pub fn resume(&mut self) {
         if self.get_state() == AudioOutputState::Paused {
             self.set_state(AudioOutputState::Running);
+            #[cfg(target_arch = "wasm32")]
+            if self.get_driver_kind() == AudioDriverKind::WebAudio {
+                let _: bool = web_audio_unlock_gesture();
+            }
             #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
             if let Some(worker) = self.get_mut_native_slot().get_mut_output() {
                 worker.set_paused(false);
@@ -1123,6 +1138,8 @@ impl GameAudioSession {
                 backend.set_muted(effective_mute);
                 if muted {
                     backend.clear_all_sound();
+                } else if !effective_mute {
+                    let _: bool = backend.unlock_user_gesture();
                 }
             }
         }
