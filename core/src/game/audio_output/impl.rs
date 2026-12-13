@@ -243,6 +243,7 @@ impl AudioMixerCore {
             commands_ingested: 0,
             clipped_samples: 0,
             peak_amplitude: 0.0,
+            rate_epoch: 0,
         }
     }
 
@@ -414,7 +415,10 @@ impl NativeAudioDriverSlot {
         {
             self.set_coreaudio(None);
         }
+        #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+        drop(self.get_mut_output().take());
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        #[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
         {
             #[cfg(target_arch = "wasm32")]
             web_audio_silence();
@@ -494,7 +498,47 @@ impl AudioOutputBackend {
         }
     }
 
-    /// Initializes and starts a real native OS hardware audio driver (CoreAudio AUHAL on macOS, RemoteIO on iOS, WebAudio on `wasm32`).
+    /// Starts one native PCM owner for this mixer. Best-effort sessions open on the worker.
+    ///
+    /// # Arguments
+    ///
+    /// - `AudioOutputConfig` - Sanitized mixer configuration.
+    /// - `bool` - Whether to wait for an initial device-open result.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, AudioOutputError>` - Native driver or startup error.
+    #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+    fn start_stream(config: AudioOutputConfig, explicit: bool) -> Result<Self, AudioOutputError> {
+        let mut backend: Self = Self::new_pull_mixer(config);
+        let worker: PcmOutputWorker = PcmOutputWorker::start(
+            Arc::clone(backend.get_core()),
+            config.get_sample_rate_hz(),
+            explicit,
+            NativePcmSink::open,
+            NativePcmSink::write,
+        )?;
+        *backend.get_mut_native_slot().get_mut_output() = Some(worker);
+        #[cfg(target_os = "android")]
+        backend.set_driver_kind(AudioDriverKind::AndroidAAudio);
+        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+        backend.set_driver_kind(AudioDriverKind::LinuxAlsa);
+        #[cfg(target_env = "ohos")]
+        backend.set_driver_kind(AudioDriverKind::OpenHarmonyAudio);
+        #[cfg(target_os = "windows")]
+        backend.set_driver_kind(AudioDriverKind::WindowsWaveOut);
+        Ok(backend)
+    }
+
+    /// Wakes a sleeping stream after the mixer lock has been released.
+    fn wake_stream(&mut self) {
+        #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+        if let Some(worker) = self.get_mut_native_slot().get_mut_output() {
+            worker.wake();
+        }
+    }
+
+    /// Initializes native platform audio or the browser's gesture-gated Web Audio output.
     ///
     /// # Arguments
     ///
@@ -540,7 +584,13 @@ impl AudioOutputBackend {
                 pump_scratch: Vec::with_capacity(WEB_AUDIO_MAX_CHUNK_FRAMES * 2),
             })
         }
-        #[cfg(not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")))]
+        #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+        {
+            Self::start_stream(clean, true)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        #[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
+        #[cfg(not(target_arch = "wasm32"))]
         {
             let _: AudioOutputConfig = clean;
             Err(AudioOutputError::DriverUnavailable)
@@ -563,7 +613,11 @@ impl AudioOutputBackend {
         if force_headless || should_use_headless_audio() {
             return Self::new_pull_mixer(clean);
         }
-        Self::start_native(clean).unwrap_or_else(|_| Self::new_pull_mixer(clean))
+        #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+        let output: Result<Self, AudioOutputError> = Self::start_stream(clean, false);
+        #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "windows")))]
+        let output: Result<Self, AudioOutputError> = Self::start_native(clean);
+        output.unwrap_or_else(|_| Self::new_pull_mixer(clean))
     }
 
     /// Updates the continuous procedural soundscape bed mixed smoothly alongside one-shot SFX voices.
@@ -576,7 +630,12 @@ impl AudioOutputBackend {
             return;
         };
         let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
+        let activate: bool = bed.is_audible() && !guard.get_continuous().is_active();
         guard.get_mut_continuous().set_target_bed(bed);
+        drop(guard);
+        if activate {
+            self.wake_stream();
+        }
     }
 
     /// Immediately silences all continuous soundscape layers and clears queued voices.
@@ -586,6 +645,10 @@ impl AudioOutputBackend {
             guard.get_mut_voices().clear();
             guard.get_mut_continuous().reset_silent();
             guard.get_mut_ring().clear();
+        }
+        #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+        if let Some(worker) = self.get_mut_native_slot().get_mut_output() {
+            worker.flush();
         }
         #[cfg(target_arch = "wasm32")]
         if self.get_driver_kind() == AudioDriverKind::WebAudio {
@@ -602,11 +665,7 @@ impl AudioOutputBackend {
         #[cfg(target_arch = "wasm32")]
         {
             if self.get_driver_kind() == AudioDriverKind::WebAudio {
-                let unlocked: bool = web_audio_unlock_gesture();
-                if unlocked {
-                    web_audio_set_gain(self.get_config().get_master_gain());
-                }
-                return unlocked;
+                return web_audio_unlock_gesture();
             }
             false
         }
@@ -630,6 +689,7 @@ impl AudioOutputBackend {
         {
             if self.get_driver_kind() != AudioDriverKind::WebAudio
                 || self.get_state() != AudioOutputState::Running
+                || !web_audio_is_running()
             {
                 return 0;
             }
@@ -665,7 +725,9 @@ impl AudioOutputBackend {
                     0
                 }
             };
-            if pulled > 0 && web_audio_push_pcm(self.get_pump_scratch().as_slice(), sample_rate_hz)
+            if pulled > 0
+                && self.get_config().get_master_gain() > 0.0
+                && web_audio_push_pcm(self.get_pump_scratch().as_slice(), sample_rate_hz)
             {
                 pulled
             } else {
@@ -699,9 +761,28 @@ impl AudioOutputBackend {
             return 0;
         };
         let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
+        let mute_changed: bool = guard.get_muted() != bus_muted;
         guard.set_muted(bus_muted);
+        if bus_muted {
+            guard.get_mut_ring().clear();
+        }
         for command in commands {
             guard.enqueue_command(command);
+        }
+        drop(guard);
+        #[cfg(target_arch = "wasm32")]
+        if mute_changed && bus_muted && self.get_driver_kind() == AudioDriverKind::WebAudio {
+            web_audio_silence();
+        }
+        if count > 0 || mute_changed {
+            self.wake_stream();
+        }
+        #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+        if mute_changed
+            && bus_muted
+            && let Some(worker) = self.get_mut_native_slot().get_mut_output()
+        {
+            worker.flush();
         }
         count
     }
@@ -717,6 +798,8 @@ impl AudioOutputBackend {
         };
         let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
         guard.enqueue_command(command);
+        drop(guard);
+        self.wake_stream();
     }
 
     /// Synthesizes `frames` stereo PCM frames into the internal ring buffer for asynchronous playback or inspection.
@@ -732,12 +815,13 @@ impl AudioOutputBackend {
         if self.get_state() != AudioOutputState::Running || frames == 0 {
             return 0;
         }
-        if let Some(guard) = safe_rwlock_write(self.get_core()) {
-            let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
-            guard.mix_into_ring(frames)
-        } else {
-            0
-        }
+        let Some(mut guard) = safe_rwlock_write(self.get_core()) else {
+            return 0;
+        };
+        let mixed: usize = guard.mix_into_ring(frames);
+        drop(guard);
+        self.wake_stream();
+        mixed
     }
 
     /// Pulls interleaved stereo `f32` PCM samples (`[L0, R0, L1, R1, ...]`) bounded strictly in `[-1.0, 1.0]`.
@@ -763,6 +847,67 @@ impl AudioOutputBackend {
         }
     }
 
+    /// Synchronizes the mixer rate and drops buffered samples from a previous clock.
+    /// A running CoreAudio unit retains its negotiated rate until it is reopened.
+    ///
+    /// # Arguments
+    ///
+    /// - `AudioOutputConfig` - Requested mixer configuration, sanitized before use.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - This backend, unchanged when the mixer lock is unavailable.
+    pub fn set_config(&mut self, config: AudioOutputConfig) -> &mut Self {
+        let mut next: AudioOutputConfig = config.sanitized();
+        let rate_changed: bool;
+        #[cfg(target_arch = "wasm32")]
+        let silence: bool;
+        {
+            let Self {
+                core,
+                config,
+                driver_kind,
+                ..
+            } = self;
+            let Some(mut mixer) = safe_rwlock_write(core) else {
+                return self;
+            };
+            let previous: AudioOutputConfig = mixer.get_config();
+            if matches!(
+                *driver_kind,
+                AudioDriverKind::CoreAudioAuhal | AudioDriverKind::CoreAudioRemoteIo
+            ) {
+                next.set_sample_rate_hz(previous.get_sample_rate_hz());
+            }
+            rate_changed = previous.get_sample_rate_hz() != next.get_sample_rate_hz();
+            if rate_changed {
+                mixer.get_mut_ring().clear();
+                let next_epoch: u64 = mixer.get_rate_epoch().wrapping_add(1);
+                mixer.set_rate_epoch(next_epoch);
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                silence = *driver_kind == AudioDriverKind::WebAudio
+                    && (rate_changed
+                        || (previous.get_master_gain() > 0.0 && next.get_master_gain() == 0.0));
+            }
+            mixer.set_config(next);
+            *config = next;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if silence {
+            web_audio_silence();
+        }
+        if rate_changed {
+            #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+            if let Some(worker) = self.get_mut_native_slot().get_mut_output() {
+                worker.flush();
+            }
+            self.wake_stream();
+        }
+        self
+    }
+
     /// Updates the mixer master linear output gain (clamped to `[0.0, 2.0]`).
     ///
     /// # Arguments
@@ -777,10 +922,6 @@ impl AudioOutputBackend {
         let mut next_config: AudioOutputConfig = self.get_config();
         next_config.set_master_gain(clamped);
         self.set_config(next_config);
-        if let Some(guard) = safe_rwlock_write(self.get_core()) {
-            let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
-            guard.set_config(next_config);
-        }
     }
 
     /// Toggles global audio mixer muting without stopping active voice progression.
@@ -793,20 +934,55 @@ impl AudioOutputBackend {
             return;
         };
         let mut guard: RwLockWriteGuard<'_, AudioMixerCore> = guard;
+        if guard.get_muted() == muted {
+            return;
+        }
         guard.set_muted(muted);
+        if muted {
+            guard.get_mut_ring().clear();
+        }
+        drop(guard);
+        #[cfg(target_arch = "wasm32")]
+        if self.get_driver_kind() == AudioDriverKind::WebAudio {
+            if muted {
+                web_audio_silence();
+            } else {
+                let _: bool = web_audio_unlock_gesture();
+            }
+        }
+        #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+        if let Some(worker) = self.get_mut_native_slot().get_mut_output() {
+            worker.flush();
+        }
     }
 
     /// Pauses output rendering without discarding queued voices or buffered frames.
     pub fn pause(&mut self) {
         if self.get_state() == AudioOutputState::Running {
             self.set_state(AudioOutputState::Paused);
+            #[cfg(target_arch = "wasm32")]
+            if self.get_driver_kind() == AudioDriverKind::WebAudio {
+                web_audio_silence();
+            }
+            #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+            if let Some(worker) = self.get_mut_native_slot().get_mut_output() {
+                worker.set_paused(true);
+            }
         }
     }
 
-    /// Resumes a paused pull-mode mixer backend.
+    /// Resumes an output backend after a pause.
     pub fn resume(&mut self) {
         if self.get_state() == AudioOutputState::Paused {
             self.set_state(AudioOutputState::Running);
+            #[cfg(target_arch = "wasm32")]
+            if self.get_driver_kind() == AudioDriverKind::WebAudio {
+                let _: bool = web_audio_unlock_gesture();
+            }
+            #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+            if let Some(worker) = self.get_mut_native_slot().get_mut_output() {
+                worker.set_paused(false);
+            }
         }
     }
 
@@ -893,6 +1069,7 @@ impl GameAudioSession {
             inner: Rc::new(RefCell::new(GameAudioSessionInner {
                 backend: None,
                 muted: false,
+                bus_muted: false,
                 master_gain: 0.85,
                 headless,
                 gesture_unlocked: false,
@@ -911,7 +1088,7 @@ impl GameAudioSession {
     /// - `&mut AudioOutputBackend` - Live initialized audio backend reference.
     fn ensure_backend_locked(inner: &mut GameAudioSessionInner) -> &mut AudioOutputBackend {
         let gain: f32 = inner.master_gain;
-        let muted: bool = inner.muted;
+        let muted: bool = inner.muted || inner.bus_muted;
         let headless: bool = inner.headless;
         let unlocked: bool = inner.gesture_unlocked;
         inner.backend.get_or_insert_with(|| {
@@ -934,6 +1111,11 @@ impl GameAudioSession {
             guard.gesture_unlocked = true;
             if let Some(backend) = guard.backend.as_mut() {
                 let _: bool = backend.unlock_user_gesture();
+            } else if !guard.headless {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _: bool = web_audio_unlock_gesture();
+                }
             }
         }
     }
@@ -961,15 +1143,18 @@ impl GameAudioSession {
         let Self { inner } = self;
         if let Ok(mut guard) = inner.try_borrow_mut() {
             guard.muted = muted;
-            let gain: f32 = guard.master_gain;
+            let effective_mute: bool = muted || guard.bus_muted;
             if let Some(backend) = guard.backend.as_mut() {
-                backend.set_muted(muted);
+                backend.set_muted(effective_mute);
                 if muted {
                     backend.clear_all_sound();
-                } else {
-                    #[cfg(target_arch = "wasm32")]
-                    web_audio_set_gain(gain);
-                    let _: f32 = gain;
+                } else if !effective_mute {
+                    let _: bool = backend.unlock_user_gesture();
+                }
+            } else if !muted && !effective_mute && !guard.headless {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _: bool = web_audio_unlock_gesture();
                 }
             }
         }
@@ -991,10 +1176,6 @@ impl GameAudioSession {
             guard.master_gain = clamped;
             if let Some(backend) = guard.backend.as_mut() {
                 backend.set_master_gain(clamped);
-                #[cfg(target_arch = "wasm32")]
-                if !guard.muted {
-                    web_audio_set_gain(clamped);
-                }
             }
         }
     }
@@ -1014,6 +1195,18 @@ impl GameAudioSession {
             bus.clear_queue();
             return 0;
         };
+        let bus_muted: bool = bus.get_muted();
+        let mute_changed: bool = guard.bus_muted != bus_muted;
+        guard.bus_muted = bus_muted;
+        if bus.get_queue().is_empty() {
+            if mute_changed
+                && !guard.muted
+                && let Some(backend) = guard.backend.as_mut()
+            {
+                backend.set_muted(bus_muted);
+            }
+            return 0;
+        }
         if guard.muted {
             bus.clear_queue();
             return 0;
@@ -1022,11 +1215,7 @@ impl GameAudioSession {
         if backend.get_state() == AudioOutputState::Paused {
             backend.resume();
         }
-        let prev_bus_muted: bool = bus.get_muted();
-        bus.set_muted(false);
-        let count: usize = backend.ingest_bus(bus);
-        bus.set_muted(prev_bus_muted);
-        count
+        backend.ingest_bus(bus)
     }
 
     /// Updates the continuous procedural soundscape bed (engine, drift, wind, water) for the active game frame.
@@ -1092,11 +1281,14 @@ impl GameAudioSession {
         let Self { inner } = self;
         if let Ok(mut guard) = inner.try_borrow_mut()
             && !guard.muted
-            && let Some(backend) = guard.backend.as_mut()
         {
-            backend.resume();
-            #[cfg(target_arch = "wasm32")]
-            web_audio_set_gain(guard.master_gain);
+            let unlocked: bool = guard.gesture_unlocked;
+            if let Some(backend) = guard.backend.as_mut() {
+                backend.resume();
+                if unlocked {
+                    let _: bool = backend.unlock_user_gesture();
+                }
+            }
         }
     }
 

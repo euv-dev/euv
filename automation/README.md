@@ -4,7 +4,7 @@
 
 # euv-automation
 
-**Headless UI Automation, Layout Anomaly Auditor, E2E Replay & Dev-Only AI Bridge**
+**Headless UI tests, interaction replay and layout checks**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-automation)](https://crates.io/crates/euv-automation)
 [![Docs.rs](https://img.shields.io/docsrs/euv-automation?style=flat-square)](https://docs.rs/euv-automation)
@@ -20,24 +20,33 @@
 
 ## Overview
 
-`euv-automation` provides deterministic headless UI testing, `euv.ui-e2e.v1` flow recording and replay, layout anomaly auditing, and an opt-in `devtools` async loopback HTTP/FFI/WASM bridge for inspecting live [`euv`](../README.md) scene trees. All dev-bridge endpoints are gated behind the opt-in `devtools` feature (`default = []`) via internal compile-time isolation macros and compile to zero bytes in default production builds.
+`euv-automation` queries the scene tree, drives input and records or replays `euv.ui-e2e.v1` flows. Headless checks work without the live inspection bridge. Debug builds enable the bridge; optimized builds without debug assertions require the `devtools` feature.
 
 ## Installation
 
 ```sh
-cargo add euv-automation
+cargo add euv euv-automation
 ```
 
 ## Usage
 
-```rust
-use euv_automation::{AutomationError, UiAutomator, UiSelector};
+Run this smoke test without a display. `step` performs layout before the driver searches the rendered scene for the label.
 
-fn verify_button_visible(automator: &mut UiAutomator<'_>) -> Result<(), AutomationError> {
-    let _ = automator.step()?;
-    automator.assert_visible(&UiSelector::test_id("submit-button"))?;
-    automator.assert_no_horizontal_overflow()?;
-    Ok(())
+```rust
+use euv::*;
+use euv_automation::{UiAutomator, UiSelector};
+
+fn main() -> Result<(), String> {
+    let mut app: App = App::headless(AppConfig::default()).map_err(|err| err.to_string())?;
+    let _: NodeId = app.mount(|| view! { text { "Ready" } });
+    let mut driver: UiAutomator<'_> = UiAutomator::new(&mut app);
+    let _: FrameStats = driver.step().map_err(|err| format!("{err:?}"))?;
+    driver
+        .assert_visible(&UiSelector::text("Ready"))
+        .map_err(|err| format!("{err:?}"))?;
+    driver
+        .assert_no_horizontal_overflow()
+        .map_err(|err| format!("{err:?}"))
 }
 ```
 

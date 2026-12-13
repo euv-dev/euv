@@ -46,11 +46,9 @@ pub(crate) struct EngineDispatchJob {
     pub(crate) invoke: unsafe fn(usize, usize),
     /// Total background workers dispatched for this epoch (`1..=worker_count`).
     pub(crate) dispatch_workers: usize,
-    /// Non-zero while the calling thread is parked waiting for the final worker to finish.
-    pub(crate) caller_parked: AtomicUsize,
-    /// Calling thread handle unparked by the final completing worker when `caller_parked != 0`.
+    /// Calling thread handle cloned before the final worker releases its job reference.
     pub(crate) caller_thread: Thread,
-    /// Cache-line-isolated count of background workers that have completed this epoch.
+    /// Low bits count completed workers; the high bit registers the waiting caller.
     pub(crate) workers_done: AlignedAtomicUsize,
 }
 

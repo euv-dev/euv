@@ -2754,7 +2754,11 @@ impl FrameBudgetStabilizer {
                 self.set_workload_scale(next_scale);
                 self.set_over_budget_streak(0);
                 self.set_cooldown_frames(FRAME_BUDGET_DOWN_COOLDOWN);
-                self.set_recovery_backoff(self.get_recovery_backoff().saturating_mul(2).min(8));
+                self.set_recovery_backoff(
+                    self.get_recovery_backoff()
+                        .saturating_mul(2)
+                        .min(FRAME_BUDGET_MAX_RECOVERY_BACKOFF),
+                );
             }
         } else if cur_scale < 0.999 && under_wall && under_work {
             let next_under: u32 = self.get_under_budget_streak().saturating_add(1);

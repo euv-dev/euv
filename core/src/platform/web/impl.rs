@@ -8,9 +8,11 @@ impl Default for WebPlatform {
     ///
     /// - `Self` - Initialized web platform.
     fn default() -> Self {
-        let initial_hidden: bool = web_document_hidden();
         web_attach_dark_mode_listener();
         web_attach_viewport_listeners();
+        web_attach_system_state_listeners();
+        web_attach_audio_unlock_listeners();
+        let initial_hidden: bool = web_document_hidden();
         Self {
             next_id: 1,
             windows: HashMap::new(),
@@ -378,7 +380,6 @@ impl WebPlatform {
             gl2_program: standby_surface.gl2_program,
             gl2_texture: standby_surface.gl2_texture,
             gl2_view_loc: standby_surface.gl2_view_loc,
-            gl2_bind_texture_fn: standby_surface.gl2_bind_texture_fn,
             gl2_max_tex_dim: standby_surface.gl2_max_tex_dim,
             gl2_tex_width: 0,
             gl2_tex_height: 0,
@@ -478,7 +479,6 @@ impl WebPlatform {
                         gl2_program: standby.gl2_program.clone(),
                         gl2_texture: standby.gl2_texture.clone(),
                         gl2_view_loc: standby.gl2_view_loc.clone(),
-                        gl2_bind_texture_fn: standby.gl2_bind_texture_fn.clone(),
                         gl2_max_tex_dim: standby.gl2_max_tex_dim,
                         gl2_tex_width: standby.gl2_tex_width,
                         gl2_tex_height: standby.gl2_tex_height,
@@ -496,6 +496,7 @@ impl WebPlatform {
                         cached_glyph_r8_rev: 0,
                         cached_image_rgba8_atlas: None,
                         cached_image_rgba8_rev: 0,
+                        active_cursor: WEB_CURSOR_DEFAULT,
                     };
                     let uploaded: Option<u64> =
                         web_present_gl2_region(&mut tmp, frame_pixels, DamageRegion::full())?;
@@ -587,8 +588,20 @@ impl WebPlatform {
         let Some(standby) = standby_canvas.take() else {
             return Ok(false);
         };
-        let active_style: String =
-            format!("{WEB_CANVAS_STYLE_PREFIX}{WEB_CURSOR_POINTER}{WEB_CANVAS_STYLE_SUFFIX}");
+        let cursor_css: &'static str = rec.get_active_cursor();
+        let active_style: String = if let Some(win) = window()
+            && let Some(doc) = win.document()
+        {
+            let geom: WebViewportCssGeometry = web_query_viewport_css_geometry(
+                &win,
+                &doc,
+                f64::from(rec.get_state().get_logical_width()),
+                f64::from(rec.get_state().get_logical_height()),
+            );
+            web_format_canvas_style(geom, cursor_css)
+        } else {
+            format!("{WEB_CANVAS_STYLE_PREFIX}{cursor_css}{WEB_CANVAS_STYLE_SUFFIX}")
+        };
         drop(standby.canvas.set_attribute(WEB_ATTR_STYLE, &active_style));
         drop(
             standby
@@ -621,7 +634,6 @@ impl WebPlatform {
         rec.gl2_program = standby.gl2_program;
         rec.gl2_texture = standby.gl2_texture;
         rec.gl2_view_loc = standby.gl2_view_loc;
-        rec.gl2_bind_texture_fn = standby.gl2_bind_texture_fn;
         rec.set_gl2_max_tex_dim(standby.gl2_max_tex_dim);
         rec.set_gl2_tex_width(standby.gl2_tex_width);
         rec.set_gl2_tex_height(standby.gl2_tex_height);
@@ -831,23 +843,31 @@ impl WindowController for WebPlatform {
                     });
                 rec.get_mut_state().set_scale_factor(live_dpr);
                 let dpr_f64: f64 = live_dpr as f64;
-                let (css_w, css_h): (f64, f64) = if let Some(win) = window()
+                let geom: WebViewportCssGeometry = if let Some(win) = window()
                     && let Some(doc) = win.document()
                 {
-                    let (vw, vh): (f64, f64) = web_query_viewport_css_size(
+                    let queried: WebViewportCssGeometry = web_query_viewport_css_geometry(
                         &win,
                         &doc,
                         span_width as f64,
                         height_val as f64,
                     );
+                    let vw: f64 = queried.get_width();
+                    let vh: f64 = queried.get_height();
                     if vw >= 1.0
                         && vh >= 1.0
                         && (vw - (span_width as f64)).abs() <= 1.5
                         && (vh - (height_val as f64)).abs() <= 1.5
                     {
-                        (vw, vh)
+                        queried
                     } else {
-                        (span_width as f64, height_val as f64)
+                        WebViewportCssGeometry::new(
+                            span_width as f64,
+                            height_val as f64,
+                            queried.get_offset_left(),
+                            queried.get_offset_top(),
+                            false,
+                        )
                     }
                 } else {
                     let WebWindowRecord { canvas, .. } = rec;
@@ -858,20 +878,35 @@ impl WindowController for WebPlatform {
                             && (rect.width() - (span_width as f64)).abs() <= 1.5
                             && (rect.height() - (height_val as f64)).abs() <= 1.5
                         {
-                            (rect.width(), rect.height())
+                            WebViewportCssGeometry::new(rect.width(), rect.height(), 0.0, 0.0, true)
                         } else {
-                            (span_width as f64, height_val as f64)
+                            WebViewportCssGeometry::new(
+                                span_width as f64,
+                                height_val as f64,
+                                0.0,
+                                0.0,
+                                true,
+                            )
                         }
                     } else {
-                        (span_width as f64, height_val as f64)
+                        WebViewportCssGeometry::new(
+                            span_width as f64,
+                            height_val as f64,
+                            0.0,
+                            0.0,
+                            true,
+                        )
                     }
                 };
+                let css_w: f64 = geom.get_width();
+                let css_h: f64 = geom.get_height();
                 let phys_w: u32 = (css_w * dpr_f64)
                     .round()
                     .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
                 let phys_h: u32 = (css_h * dpr_f64)
                     .round()
                     .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
+                let cursor_css: &'static str = rec.get_active_cursor();
                 let WebWindowRecord { canvas, .. } = rec;
                 if let Some(el) = canvas.as_ref() {
                     if el.width() != phys_w {
@@ -880,9 +915,7 @@ impl WindowController for WebPlatform {
                     if el.height() != phys_h {
                         el.set_height(phys_h);
                     }
-                    let css_style: String = format!(
-                        "{WEB_CANVAS_STYLE_PREFIX}{WEB_CURSOR_DEFAULT}{WEB_CANVAS_STYLE_SUFFIX}"
-                    );
+                    let css_style: String = web_format_canvas_style(geom, cursor_css);
                     drop(el.set_attribute(WEB_ATTR_STYLE, &css_style));
                 }
                 rec.get_mut_config().set_width(span_width);
@@ -974,11 +1007,11 @@ impl WindowController for WebPlatform {
                 Ok(())
             }
             WindowCommand::SetCursor(id, cursor) => {
-                let rec: &WebWindowRecord = self
-                    .get_windows()
-                    .get(&id)
+                let rec: &mut WebWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                let css_cursor: &str = match cursor {
+                let css_cursor: &'static str = match cursor {
                     CursorIcon::Default => WEB_CURSOR_DEFAULT,
                     CursorIcon::Pointer => WEB_CURSOR_POINTER,
                     CursorIcon::Text => WEB_CURSOR_TEXT,
@@ -990,8 +1023,14 @@ impl WindowController for WebPlatform {
                     CursorIcon::EwResize => WEB_CURSOR_EW_RESIZE,
                     CursorIcon::NsResize => WEB_CURSOR_NS_RESIZE,
                 };
+                if rec.get_active_cursor() == css_cursor {
+                    return Ok(());
+                }
+                rec.set_active_cursor(css_cursor);
                 let WebWindowRecord { canvas, .. } = rec;
-                if let Some(el) = canvas.as_ref() {
+                if let Some(el) = canvas.as_ref()
+                    && !web_set_canvas_cursor_style(el, css_cursor)
+                {
                     let css_style: String =
                         format!("{WEB_CANVAS_STYLE_PREFIX}{css_cursor}{WEB_CANVAS_STYLE_SUFFIX}");
                     drop(el.set_attribute(WEB_ATTR_STYLE, &css_style));
@@ -1102,7 +1141,6 @@ impl PlatformBackend for WebPlatform {
                 gl2_program: surface.gl2_program,
                 gl2_texture: surface.gl2_texture,
                 gl2_view_loc: surface.gl2_view_loc,
-                gl2_bind_texture_fn: surface.gl2_bind_texture_fn,
                 gl2_max_tex_dim: surface.gl2_max_tex_dim,
                 gl2_tex_width: 0,
                 gl2_tex_height: 0,
@@ -1130,6 +1168,7 @@ impl PlatformBackend for WebPlatform {
                 cached_glyph_r8_rev: 0,
                 cached_image_rgba8_atlas: None,
                 cached_image_rgba8_rev: 0,
+                active_cursor: WEB_CURSOR_DEFAULT,
             },
         );
         Ok(state)
@@ -1212,11 +1251,13 @@ impl PlatformBackend for WebPlatform {
                     .push(WindowEvent::System(SystemEvent::ThemeChanged(cur_theme)));
             }
         }
-        let cur_locale: String = web_navigator_locale();
-        if cur_locale != *self.get_last_locale() {
+        if let Some(cur_locale) = web_poll_changed_locale(self.get_last_locale().as_str()) {
             self.set_last_locale(cur_locale.clone());
             self.get_mut_pending_events()
                 .push(WindowEvent::System(SystemEvent::LocaleChanged(cur_locale)));
+        }
+        if web_take_safe_area_dirty() {
+            self.sync_safe_area();
         }
         if let Some(motion) = web_take_pending_device_motion() {
             self.get_mut_pending_events()

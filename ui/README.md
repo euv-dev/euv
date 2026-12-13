@@ -4,7 +4,7 @@
 
 # euv-ui
 
-**90+ Adaptive Native Components, 17 Compiled Themes, Streaming Markdown & 3D Scene Studios**
+**Adaptive controls, themes, routing and Markdown**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-ui)](https://crates.io/crates/euv-ui)
 [![Docs.rs](https://img.shields.io/docsrs/euv-ui?style=flat-square)](https://docs.rs/euv-ui)
@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-ui` is the standalone adaptive UI component library for [`euv`](../README.md), providing 90+ accessible `#[derive(Props)]` components (enterprise forms, pickers, selectors, layout scaffolds, DataGrid, Kanban, property inspector, O(Delta) streaming Markdown with LaTeX math, AI chat/diff/JSON/log developer widgets, and reusable 3D raytrace/fluid scene studios), 17 zero-CSS compiled Light/Dark theme presets, responsive navigation shells, overlays, and ECharts data visualization across desktop, mobile, wearable, and web targets.
+`euv-ui` adds input controls, navigation, data tables, overlays and Markdown to [`euv`](../README.md). Its 17 design schemes each have light and dark modes. The [component catalog](../docs/docs/en/components/README.md) lists documented parts and slots.
 
 ## Installation
 
@@ -30,24 +30,35 @@ cargo add euv euv-ui
 
 ## Usage
 
+This headless example mounts a primary button, then switches to dark mode without remounting the component. Call `provide_theme` inside the mount context so the scene shares the active theme.
+
 ```rust
 use {euv::*, euv_ui::*};
 
-fn primary_action(tokens: ThemeTokens) -> NodeId {
-    let on_click = move |_: &Event| {};
-
-    view! {
-        EuvButton {
-            label: "Continue"
-            tokens: tokens
-            variant: EuvButtonVariant::Primary
-            on_click: on_click
+fn main() -> Result<(), PlatformError> {
+    let mut app: App = App::headless(AppConfig::default())?;
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let _: NodeId = app.mount(|| {
+        provide_theme(theme.clone());
+        let tokens: ThemeTokens = theme.current_tokens();
+        view! {
+            EuvButton {
+                label: "Continue"
+                tokens: tokens
+                variant: EuvButtonVariant::Primary
+            }
         }
-    }
+    });
+    let _: FrameStats = app.step_frame()?;
+    theme.toggle_mode();
+    let _: FrameStats = app.step_frame()?;
+    Ok(())
 }
 ```
 
 ## Verification
+
+From the workspace root:
 
 ```sh
 cargo run -p euv-cli -- fmt --check

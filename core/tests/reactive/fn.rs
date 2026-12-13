@@ -813,3 +813,123 @@ fn reactive_batch_and_flush_guards_recover_cleanly_after_caught_panic() {
     let _: bool = sig.set(5);
     assert_eq!(observed.get(), 5);
 }
+
+#[test]
+fn signal_update_and_try_update_mutate_in_place_without_clone_and_respect_changed_flag() {
+    struct NonCloneList {
+        items: Vec<u32>,
+    }
+    reset_reactive_runtime();
+    let sig: Signal<NonCloneList> = Signal::new(NonCloneList { items: vec![1, 2] });
+    let effect_runs: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let effect_runs_c: Rc<Cell<usize>> = Rc::clone(&effect_runs);
+    let observed_len: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let observed_len_c: Rc<Cell<usize>> = Rc::clone(&observed_len);
+    let _eff: Effect = Effect::new(move || {
+        effect_runs_c.set(effect_runs_c.get() + 1);
+        let len: usize = sig.with_ref(|list: &NonCloneList| list.items.len());
+        observed_len_c.set(len);
+    });
+    assert_eq!(effect_runs.get(), 1);
+    assert_eq!(observed_len.get(), 2);
+    let unchanged: bool = sig.update(|list: &mut NonCloneList| {
+        let _: usize = list.items.len();
+        false
+    });
+    assert!(!unchanged);
+    assert_eq!(effect_runs.get(), 1);
+    let changed: bool = sig.update(|list: &mut NonCloneList| {
+        list.items.push(3);
+        true
+    });
+    assert!(changed);
+    assert_eq!(effect_runs.get(), 2);
+    assert_eq!(observed_len.get(), 3);
+    let try_unchanged: Option<bool> = sig.try_update(|_: &mut NonCloneList| false);
+    assert_eq!(try_unchanged, Some(false));
+    assert_eq!(effect_runs.get(), 2);
+    let try_changed: Option<bool> = sig.try_update(|list: &mut NonCloneList| {
+        list.items.push(4);
+        true
+    });
+    assert_eq!(try_changed, Some(true));
+    assert_eq!(effect_runs.get(), 3);
+    assert_eq!(observed_len.get(), 4);
+    let nested_try: Option<bool> =
+        sig.with_ref(|_: &NonCloneList| sig.try_update(|_: &mut NonCloneList| true));
+    assert_eq!(nested_try, None);
+    sig.dispose();
+    assert_eq!(sig.try_update(|_: &mut NonCloneList| true), None);
+    assert!(!sig.update(|_: &mut NonCloneList| true));
+}
+
+#[test]
+fn global_state_use_state_and_use_named_succeed_inside_signal_with_ref() {
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    struct TestGlobalMarker(u32);
+    reset_reactive_runtime();
+    let _: Signal<TestGlobalMarker> = GlobalState::provide(TestGlobalMarker(42));
+    let _: Signal<u32> = GlobalState::provide_named("named_with_ref_channel", 99);
+    let outer: Signal<String> = Signal::new("outer".to_string());
+    let (typed_val, named_val): (Option<TestGlobalMarker>, Option<u32>) =
+        outer.with_ref(|_: &String| {
+            let typed_sig: Option<Signal<TestGlobalMarker>> =
+                GlobalState::use_state::<TestGlobalMarker>();
+            let named_sig: Option<Signal<u32>> =
+                GlobalState::use_named::<u32>("named_with_ref_channel");
+            (
+                typed_sig.and_then(|sig: Signal<TestGlobalMarker>| sig.try_get()),
+                named_sig.and_then(|sig: Signal<u32>| sig.try_get()),
+            )
+        });
+    assert_eq!(typed_val, Some(TestGlobalMarker(42)));
+    assert_eq!(named_val, Some(99));
+}
+
+#[test]
+fn signal_set_and_global_provide_drop_displaced_values_after_releasing_runtime_borrow() {
+    #[derive(Clone, Debug, PartialEq)]
+    struct DropTouchesSignal {
+        tag: u32,
+        drop_count: Signal<u32>,
+    }
+    impl Drop for DropTouchesSignal {
+        fn drop(&mut self) {
+            let next: u32 = self.drop_count.get_untracked().saturating_add(1);
+            let _: bool = self.drop_count.set(next);
+        }
+    }
+    reset_reactive_runtime();
+    let drop_count: Signal<u32> = Signal::new(0);
+    let sig: Signal<DropTouchesSignal> = Signal::new(DropTouchesSignal { tag: 1, drop_count });
+    assert!(sig.set(DropTouchesSignal { tag: 2, drop_count }));
+    assert_eq!(drop_count.get_untracked(), 1);
+    assert!(sig.set_if_changed(DropTouchesSignal { tag: 3, drop_count }));
+    assert_eq!(drop_count.get_untracked(), 2);
+    assert!(!sig.set_if_changed(DropTouchesSignal { tag: 3, drop_count }));
+    assert_eq!(drop_count.get_untracked(), 3);
+    let _: Signal<DropTouchesSignal> = GlobalState::provide(DropTouchesSignal {
+        tag: 10,
+        drop_count,
+    });
+    let _: Signal<DropTouchesSignal> = GlobalState::provide(DropTouchesSignal {
+        tag: 11,
+        drop_count,
+    });
+    assert_eq!(drop_count.get_untracked(), 4);
+    let _: Signal<DropTouchesSignal> = GlobalState::provide_named(
+        "drop_after_borrow_channel",
+        DropTouchesSignal {
+            tag: 20,
+            drop_count,
+        },
+    );
+    let _: Signal<DropTouchesSignal> = GlobalState::provide_named(
+        "drop_after_borrow_channel",
+        DropTouchesSignal {
+            tag: 21,
+            drop_count,
+        },
+    );
+    assert_eq!(drop_count.get_untracked(), 5);
+}

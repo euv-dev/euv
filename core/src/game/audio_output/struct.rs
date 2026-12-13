@@ -23,7 +23,7 @@ pub struct AudioOutputConfig {
 /// Real-time telemetry snapshot exported by `AudioOutputBackend`.
 #[derive(Clone, Copy, Data, Debug, Default, PartialEq)]
 pub struct AudioOutputMetrics {
-    /// Active output driver kind (`PullMixer` or verified `CoreAudioAuhal`).
+    /// Configured mixer or platform output driver.
     #[get(type(copy))]
     pub(crate) driver_kind: AudioDriverKind,
     /// Current backend lifecycle state.
@@ -216,6 +216,9 @@ pub(crate) struct AudioMixerCore {
     /// Peak post-limiter amplitude observed (`<= 1.0`).
     #[get(type(copy))]
     pub(crate) peak_amplitude: f32,
+    /// Monotonic counter incremented on every sample-rate change so workers detect rapid rate round-trips.
+    #[get(type(copy))]
+    pub(crate) rate_epoch: u64,
 }
 
 /// Native Apple CoreAudio (`AudioToolbox` AUHAL on macOS, RemoteIO on iOS) handle with RAII teardown.
@@ -242,8 +245,20 @@ pub(crate) struct NativeAudioDriverSlot {
     pub(crate) coreaudio: Option<CoreAudioAuhalHandle>,
 }
 
+/// Native worker slot for streaming backends which own the device outside the UI thread.
+#[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+#[derive(Data, Default)]
+pub(crate) struct NativeAudioDriverSlot {
+    /// Single device owner, absent when running in deterministic pull mode.
+    #[get(skip)]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) output: Option<PcmOutputWorker>,
+}
+
 /// Cross-platform placeholder slot on targets using WebAudio streaming or deterministic software pull mixing.
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
 #[derive(Data, Default)]
 pub(crate) struct NativeAudioDriverSlot {
     /// Whether the WebAudio gesture-unlocked bridge or pull driver is active.
@@ -340,13 +355,14 @@ pub(crate) struct AudioBufferListC {
 pub struct AudioOutputBackend {
     /// Active mixer configuration.
     #[get(type(copy))]
+    #[set(skip)]
     pub(crate) config: AudioOutputConfig,
     /// Shared mixer core and stereo PCM ring buffer.
     #[get(pub(crate))]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) core: Arc<RwLock<AudioMixerCore>>,
-    /// Active driver kind (`PullMixer`, `CoreAudioAuhal`, `CoreAudioRemoteIo`, or `WebAudio`).
+    /// Configured audio output implementation.
     #[get(type(copy))]
     pub(crate) driver_kind: AudioDriverKind,
     /// Current backend lifecycle state.
@@ -372,6 +388,8 @@ pub(crate) struct GameAudioSessionInner {
     pub(crate) backend: Option<AudioOutputBackend>,
     /// Global user mute toggle synchronized across all game scenes.
     pub(crate) muted: bool,
+    /// Last ingested bus mute, independent of the user's global preference.
+    pub(crate) bus_muted: bool,
     /// Master output volume in `[0.0, 1.0]`.
     pub(crate) master_gain: f32,
     /// Whether `start_best_effort` should skip native OS speaker startup (headless / CI).

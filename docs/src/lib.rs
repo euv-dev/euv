@@ -4,19 +4,19 @@
 //! multi-locale zero-JS/zero-CSS WebAssembly site builder powered by
 //! euv and euv-ui.
 
-#[cfg(not(target_arch = "wasm32"))]
-mod bundle;
 mod codec;
 mod generator;
 mod model;
 mod parser;
 mod viewer;
 
+#[cfg(any(test, not(target_arch = "wasm32")))]
+mod bundle;
 #[cfg(test)]
 #[path = "../tests/mod.rs"]
 mod tests;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(test, not(target_arch = "wasm32")))]
 pub use bundle::*;
 pub use {codec::*, generator::*, model::*, parser::*, viewer::*};
 
@@ -29,8 +29,6 @@ pub(crate) use parser::{
 use std::collections::VecDeque;
 #[cfg(any(target_arch = "wasm32", test))]
 use std::str::SplitN;
-#[cfg(test)]
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{
     borrow::Cow,
     cell::{Cell, Ref, RefCell, RefMut},
@@ -47,10 +45,15 @@ use std::{
     rc::Rc,
     str::Chars,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(test, not(target_arch = "wasm32")))]
 use std::{
     env,
     process::{Command, ExitStatus},
+};
+#[cfg(test)]
+use std::{
+    process::{Output, id},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use {
     chrono::{DateTime, Utc},

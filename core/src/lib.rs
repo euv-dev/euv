@@ -68,14 +68,22 @@ use std::mem::size_of_val;
 use std::net::TcpListener;
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use std::process::Output;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use std::process::{Command, Stdio};
 #[cfg(target_os = "android")]
 use std::ptr::copy_nonoverlapping;
 #[cfg(any(all(unix, not(target_os = "android")), windows))]
 use std::ptr::null;
+#[cfg(any(test, windows, target_os = "android", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SendError, SyncSender, sync_channel};
 #[cfg(target_arch = "wasm32")]
 use std::sync::{Arc, OnceLock};
+#[cfg(any(test, windows, target_os = "android", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
+use std::thread::park;
 use std::{
     any::{Any, TypeId},
     borrow::Cow,
@@ -86,7 +94,7 @@ use std::{
     fmt::{self, Formatter},
     hash::{Hash, Hasher},
     marker::PhantomData,
-    mem::{MaybeUninit, align_of, size_of, swap, take, transmute},
+    mem::{MaybeUninit, align_of, replace, size_of, swap, take, transmute},
     ops::{Add, Mul, Sub},
     panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind, resume_unwind, set_hook, take_hook},
     path::{Path, PathBuf},
@@ -120,6 +128,9 @@ use std::{
 use std::{ffi::c_void, ptr::NonNull};
 #[cfg(unix)]
 use std::{mem::zeroed, os::unix::io::AsRawFd, sync::atomic::AtomicI32};
+#[cfg(any(test, windows, target_os = "android", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
+use tokio::sync::{Semaphore, SemaphorePermit};
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::{
     runtime::{Handle, RuntimeFlavor},

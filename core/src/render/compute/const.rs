@@ -27,6 +27,10 @@ pub const GPU_LAYOUT_FLAG_EMIT_VISUAL: u32 = 1 << 14;
 /// Default vertex count per instanced UI quad (`6` vertices = `2` triangles).
 pub const GPU_INDIRECT_QUAD_VERTEX_COUNT: u32 = 6;
 /// Apple Metal (MSL) 4-kernel GPU compute layout, Blelloch scan/reduce, culling, indirect emission, and hit-test shader.
+#[cfg(target_arch = "wasm32")]
+pub const MSL_COMPUTE_LAYOUT_SHADER: &str = "";
+/// Apple Metal (MSL) 4-kernel GPU compute layout, Blelloch scan/reduce, culling, indirect emission, and hit-test shader.
+#[cfg(not(target_arch = "wasm32"))]
 pub const MSL_COMPUTE_LAYOUT_SHADER: &str = r#"#include <metal_stdlib>
 using namespace metal;
 
@@ -979,6 +983,10 @@ fn euv_layout_hit_test(@builtin(global_invocation_id) gid3: vec3<u32>) {
 }
 "#;
 /// Portable OpenGL ES 3.1 / Vulkan GLSL compute layout, Blelloch compaction, and indirect emission shader.
+#[cfg(target_arch = "wasm32")]
+pub const GLSL_ES31_COMPUTE_LAYOUT_SHADER: &str = "";
+/// Portable OpenGL ES 3.1 / Vulkan GLSL compute layout, Blelloch compaction, and indirect emission shader.
+#[cfg(not(target_arch = "wasm32"))]
 pub const GLSL_ES31_COMPUTE_LAYOUT_SHADER: &str = r#"#version 310 es
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 struct GpuLayoutNodeInput {

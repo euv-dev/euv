@@ -2,74 +2,76 @@
 title: Getting Started
 order: 1
 section: guide
-tagline: Install euv, compose zero-context reactive UIs with view! and newline-separated style!, and target all 7 platforms from one Rust codebase.
+tagline: Build a reactive Rust counter, run a desktop window, and verify it without a display.
 ---
 
 ## Install
 
-```shell
-cargo add euv euv-ui
+Create a Rust 2024 binary crate. The example below uses the published `0.73.0` packages.
+
+```sh
+cargo new --edition 2024 euv-counter
+cd euv-counter
+cargo add euv@0.73.0 euv-ui@0.73.0
 ```
 
 ## Minimal Cross-Platform App
 
-Define event handlers and reactive text closures as sibling `let` bindings (or outer helper functions) before `view!`, and place each rule inside `style!` on its own line without semicolons:
+Replace `src/main.rs` with this counter. The label tracks `count`; the button reads the previous value without registering a new subscription.
 
 ```rust
+use std::env::args_os;
 use {euv::*, euv_ui::*};
 
-pub fn run() -> Result<(), PlatformError> {
-    let mut window: WindowConfig = WindowConfig::default();
-    window
-        .set_title("Hello euv".to_string())
-        .set_size(1024, 720)
-        .set_render(RenderConfig::default());
-    let mut config: AppConfig = AppConfig::default();
-    config.set_window(window);
-    let mut app: App = App::new(config)?;
-    let count: Signal<i32> = Signal::new(0);
+fn main() -> Result<(), PlatformError> {
+    let headless: bool = args_os().skip(1).any(|arg| arg == "--headless");
+    let config: AppConfig = AppConfig::default();
+    let mut app: App = if headless {
+        App::headless(config)?
+    } else {
+        App::new(config)?
+    };
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let count: Signal<u32> = Signal::new(0);
     let _: NodeId = app.mount(move || {
-        let p: ThemePalette = tokens.get_palette();
-        let container_style: Style = style! {
+        let layout: Style = style! {
             Flex::Direction(FlexDirection::Column)
-            Layout::Overflow(Overflow::Hidden)
-            Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_LG))
             Space::Gap(Length::Number(SPACE_MD))
-            Paint::Background(p.get_background())
+            Paint::Background(tokens.get_palette().get_background())
         };
-        let count_text = move || -> String { format!("Count: {}", count.get()) };
-        let on_increment = move |_: &Event| {
-            let _: bool = count.set(count.get_untracked() + 1);
-        };
-        let text_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(18.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(p.get_foreground())
+        let label = move || -> String { format!("Count: {}", count.get()) };
+        let increment = move |_: &Event| {
+            let _: bool = count.set(count.get_untracked().saturating_add(1));
         };
         view! {
-            view {
-                style: container_style
-                text {
-                    style: text_style
-                    { count_text }
-                }
+            column {
+                style: layout
+                text { { label } }
                 EuvButton {
                     label: "Increment"
                     tokens: tokens
-                    on_click: on_increment
+                    on_click: increment
                 }
             }
         }
     });
-    let _: FrameStats = app.run_frames(Some(1))?;
+    let _: FrameStats = app.run_frames(headless.then_some(1))?;
     Ok(())
 }
 ```
 
+Run `cargo run` to keep the desktop window open until you close it. For a one-frame smoke test without a window, run `cargo run -- --headless`.
+
+**From a clone of this repository**, you can run the full showcase instead:
+
+```sh
+cargo run -p euv-example
+cargo run -p euv-example -- --headless --software
+python3 -B scripts/test/ui_verify.py example --suite quick
+```
+
 ## IDE Go-to-Definition & Formatting
 
-- **`Cmd+Click` / `F12` in `view!` & `style!`**: Built-in element tags (`column`, `row`, `text`, `input`, `canvas`, etc.) and properties jump directly to their re-exported schema docs (`euv::ColumnElement`, `euv::TextElement`), while keyless `style!` rules resolve directly to the 7 typed `StyleApply` domain enums (`Flex`, `Layout`, `Size` -> `Width` / `Height` / `Aspect`, `Space`, `Paint`, `Text`, `Interact`). Custom component names (`EuvButton`, `EuvCard`, etc.) jump directly to the component struct definition.
+- **`Cmd+Click` / `F12` in `view!` & `style!`**: Built-in element tags (`column`, `row`, `text`, `input`, `canvas`, etc.) and properties jump directly to their re-exported schema docs (`euv::ColumnElement`, `euv::TextElement`), while keyless `style!` rules resolve directly to the typed `StyleApply` rules (`Flex`, `Layout`, `Width`, `Height`, `Aspect`, `Space`, `Paint`, `Text`, `Interact`). Custom component names (`EuvButton`, `EuvCard`, etc.) jump directly to the component struct definition.
 - **Formatting**: Run `cargo run -p euv-cli -- fmt` followed by `cargo fmt --all` to normalize both Rust code and all `view!` / `style!` / `var!` / `watch!` / `computed!` / `on!` / `emit!` / `state!` macro blocks idempotently.

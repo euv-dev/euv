@@ -61,6 +61,9 @@ pub const CHROME_FULLSCREEN_CORNER_H_MIN: f32 = 28.0;
 /// Minimum logical vertical rail height in dp needed to render both icons and text labels comfortably.
 pub(crate) const CHROME_VERTICAL_RAIL_LABEL_MIN_HEIGHT: f32 = 248.0;
 
+/// Maximum logical long-axis viewport height in dp allowed for compact smartwatch posture detection so mobile virtual keyboard shrink and narrow split-screen panes never morph into `WatchCompact`.
+pub(crate) const CHROME_WATCH_VIEWPORT_MAX_LONG_AXIS: f32 = 340.0;
+
 /// Minimum horizontal padding inset on each side of a docked vertical rail inside a side safe-area strip.
 pub(crate) const CHROME_SIDE_RAIL_INSET_PAD: f32 = 6.0;
 

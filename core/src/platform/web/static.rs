@@ -23,6 +23,22 @@ thread_local! {
         const { Cell::new(None) };
     /// Guard ensuring the live `matchMedia("(prefers-color-scheme: dark)")` `change` listener is registered once per page.
     pub(crate) static WEB_DARK_MEDIA_LISTENER_ATTACHED: Cell<bool> = const { Cell::new(false) };
-    /// Guard ensuring browser `orientationchange`, `resize`, and `visualViewport.resize` listeners are registered once per page.
+    /// Guard ensuring browser `orientationchange`, `resize`, and `visualViewport` (`resize`/`scroll`) listeners are registered once per page.
     pub(crate) static WEB_VIEWPORT_LISTENER_ATTACHED: Cell<bool> = const { Cell::new(false) };
+    /// Guard ensuring browser `visibilitychange`, `online`, `offline`, and `languagechange` listeners are registered once per page.
+    pub(crate) static WEB_SYSTEM_STATE_LISTENERS_ATTACHED: Cell<bool> = const { Cell::new(false) };
+    /// Guard ensuring capture-phase Web Audio gesture-unlock listeners (`pointerdown`/`mousedown`/`touchstart`/`keydown`) are registered once per page.
+    pub(crate) static WEB_AUDIO_UNLOCK_LISTENERS_ATTACHED: Cell<bool> = const { Cell::new(false) };
+    /// Event-updated cache of `document.hidden` avoiding per-frame JS interop in `WebPlatform::poll_events`.
+    pub(crate) static WEB_CACHED_HIDDEN: Cell<Option<bool>> = const { Cell::new(None) };
+    /// Event-updated cache of `navigator.onLine` avoiding per-frame JS interop in `WebPlatform::poll_events`.
+    pub(crate) static WEB_CACHED_ONLINE: Cell<Option<bool>> = const { Cell::new(None) };
+    /// Event-updated cache of `matchMedia("(prefers-color-scheme: dark)")` avoiding per-frame `MediaQueryList` allocations.
+    pub(crate) static WEB_CACHED_THEME: Cell<Option<ThemeMode>> = const { Cell::new(None) };
+    /// Event-updated cache of `navigator.language` avoiding per-frame WASM-JS string allocations.
+    pub(crate) static WEB_CACHED_LOCALE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Viewport-invalidated cache of CSS `env(safe-area-inset-*)` avoiding repeated `getComputedStyle` layout reads.
+    pub(crate) static WEB_CACHED_SAFE_AREA: Cell<Option<SafeAreaInsets>> = const { Cell::new(None) };
+    /// Dirty flag raised by browser viewport/orientation listeners so `WebPlatform::poll_events` re-syncs safe-area insets with zero steady-state JS calls.
+    pub(crate) static WEB_SAFE_AREA_DIRTY: Cell<bool> = const { Cell::new(false) };
 }

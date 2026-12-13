@@ -4,7 +4,7 @@
 
 # euv-performance
 
-**Reproducible CPU, Layout, Reactivity, Allocation, TTFF & 3D Benchmark Harness**
+**Release benchmarks, frame latency and allocation measurements**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-performance)](https://crates.io/crates/euv-performance)
 [![Docs.rs](https://img.shields.io/docsrs/euv-performance?style=flat-square)](https://docs.rs/euv-performance)
@@ -20,25 +20,36 @@
 
 ## Overview
 
-`euv-performance` is the reproducible release benchmarking, allocation profiling, cold-start TTFF, 5-subsystem hotspot stress, and cross-platform observability harness for [`euv`](../README.md). It validates 240Hz/360Hz/480Hz tail-latency budgets, steady-state zero-allocation invariants, visual HiDPI/3D quality metrics, and schema-validated JSON observability reports.
+`euv-performance` measures reactivity, layout, text, rendering, interactive components, 2D and 3D workloads, and time to first frame. The [current report](./BENCHMARK_REPORT.md) covers 29 standard benchmarks and 14 stress scenarios. Its headless timing numbers are not physical display frame rates.
 
 ## Installation
 
 ```sh
-cargo add euv-performance
+cargo install euv-performance
 ```
 
 ## Usage
 
+Run an installed `euv-performance` binary with `--json` for the standard suite. From this workspace, choose a workload:
+
 ```sh
-cargo run --manifest-path performance/Cargo.toml --release
-cargo run --manifest-path performance/Cargo.toml --release -- --ttff
-cargo run --manifest-path performance/Cargo.toml --release -- --stress-matrix
-cargo run --manifest-path performance/Cargo.toml --release -- --hotspot-stress
-./scripts/bench/stress-bench.sh --runs 5 --write-report
+cargo run -p euv-performance --release -- --json
+cargo run -p euv-performance --release -- --ttff --json
+cargo run -p euv-performance --release -- --stress-matrix --json
+cargo run -p euv-performance --release -- --hotspot-stress --json
 ```
 
+For the full measurement and validation workflow, run:
+
+```sh
+bash scripts/bench/stress-bench.sh --runs 5 --json-out target/benchmarks.json
+```
+
+The runner warms up the binary, takes the median of five runs for each standard metric, then measures the stress matrix once. Check the exit code and the JSON `failures` array. `--write-report` replaces `performance/BENCHMARK_REPORT.md` even when a budget fails. Do not interpret the presence of a report as a passing result.
+
 ## Verification
+
+From the workspace root:
 
 ```sh
 cargo run -p euv-cli -- fmt --check

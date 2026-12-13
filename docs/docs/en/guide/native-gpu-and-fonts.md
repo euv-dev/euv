@@ -2,7 +2,7 @@
 title: Native GPU Drivers, System Fonts & UI Catalog
 order: 3
 section: guide
-tagline: Physical Metal/D3D12/Vulkan/WebGL2 GPU drivers, CoreText/GDI/FreeType Unicode & CJK shaping, and 59 euv-ui components.
+tagline: Native GPU rendering, system fonts, Unicode and CJK text shaping, and the euv-ui component catalog.
 ---
 
 ## Physical Native GPU Drivers
@@ -23,7 +23,9 @@ tagline: Physical Metal/D3D12/Vulkan/WebGL2 GPU drivers, CoreText/GDI/FreeType U
 - **Linux / Android FreeType & Web Batched Strip**: Persistent single-`dlopen` FreeType on Linux, Android NDK FreeType (zero per-glyph JNI Bitmap storms), and Web single-strip batched glyph uploads with deterministic Unicode/CJK fallback.
 - **Packed GPU Glyph Atlas & Zero-Drift Caret**: Single-probe `TextShapingCache` paired with `GlyphAtlas::pack_rgba_atlas()` shelf-packing and `DrawCommand::TextCaret` exact glyph-advance alignment.
 
-## Complete `euv-ui` Component Library (60+ Components)
+## `euv-ui` component examples
+
+See the [component catalog](../components/README.md) for individual guides and each guide’s documented parts.
 
 - **Layout & Surface**: `EuvAppShell` (`auto_hide_chrome_on_scroll`, reactive topbar theming, bottom nav, live FPS badge, drag-to-close/expand left drawer), `EuvPageContainer`, `EuvPanel`, `EuvSpace`, `EuvGrid`, `EuvScrollArea`, `EuvSplitter`, `EuvNavbar`, `EuvBottomNav`, `EuvFooter`, `EuvDivider`, `EuvButtonGroup`, `EuvToggle`.
 - **Display, Markdown, Mermaid, Charts & Doc Kit**: `EuvHeader`, `EuvCard`, `EuvStatCard`, `EuvBadge`, `EuvTag`, `EuvAvatar`, `EuvIcon`, `EuvKbd`, `EuvTypography`, `EuvEmpty`, `EuvSkeleton`, `EuvSpinner`, `EuvProgress`, `EuvCodeBlock` (`EuvCodeBlockSizeMode::AutoExpand` default, VS Code Eva Light/Dark Bold), `EuvMarkdown` (no-ellipsis wrapped tables with fullscreen + 2D scroll), `EuvMermaid` (11 diagram families with fullscreen + zoom), `EuvEChart` (20+ series + fullscreen), `doc_kit` (`EuvDocToc`, `EuvDocPager`, `EuvDocSectionNav`, `EuvDocMetaBar`), `EuvTimeline`, `EuvList`, `EuvTable`, `EuvVirtualList`, `EuvTree`, `EuvAlert`, `EuvBubble`.

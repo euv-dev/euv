@@ -120,11 +120,6 @@ pub fn execute_build_pipeline_with_probe(
     let euv_cfg: Option<&EuvProjectConfig> = loaded_cfg.as_ref().map(LoadedEuvConfig::get_config);
     let workspace_meta: Option<WorkspaceMetadata> =
         resolve_workspace_metadata(&workspace_root).ok();
-    let effective_version: String = resolve_effective_version(
-        &workspace_root,
-        config.try_get_version().as_deref(),
-        euv_cfg,
-    );
     let effective_package: String = workspace_meta
         .as_ref()
         .and_then(|meta: &WorkspaceMetadata| {
@@ -132,6 +127,17 @@ pub fn execute_build_pipeline_with_probe(
         })
         .or_else(|| config.try_get_package().clone())
         .unwrap_or_else(|| PIPELINE_DEFAULT_PACKAGE.to_string());
+    let requested_version: Option<&str> = config.try_get_version().as_deref();
+    let effective_version: String = if config.get_release() {
+        resolve_release_version(
+            &workspace_root,
+            &effective_package,
+            requested_version,
+            euv_cfg,
+        )?
+    } else {
+        resolve_effective_version(&workspace_root, requested_version, euv_cfg)
+    };
     let resolved_targets: Vec<TargetArg> = resolve_pipeline_targets(config, euv_cfg);
     let ctx: ResolvedPipelineContext = build_resolved_context(
         workspace_root,

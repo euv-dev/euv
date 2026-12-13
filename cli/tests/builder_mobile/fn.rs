@@ -19,6 +19,20 @@ fn create_temp_workspace(label: &str, version: &str) -> PathBuf {
     root
 }
 
+fn assert_default_profiles_disable_incremental(cargo_toml: &str) {
+    let profiles: Vec<&str> = cargo_toml.split("[profile.").skip(1).collect();
+    assert_eq!(profiles.len(), 2);
+    for profile in profiles {
+        let (name, body): (&str, &str) = profile.split_once(']').unwrap();
+        assert!(name == "dev" || name == "release");
+        assert!(
+            body.lines()
+                .any(|line: &str| line.trim() == "incremental = false"),
+            "{name} profile must disable incremental compilation: {body}"
+        );
+    }
+}
+
 fn write_empty_zip(zip_path: &Path) {
     let mut eocd: Vec<u8> = Vec::with_capacity(22);
     eocd.extend_from_slice(&0x0605_4B50u32.to_le_bytes());
@@ -130,6 +144,7 @@ fn android_phone_and_wearos_host_generation_uses_dynamic_version_and_icons() {
     assert!(host_cargo.contains("crate-type = [\"cdylib\"]"));
     assert!(host_cargo.contains("lto = \"thin\""));
     assert!(host_cargo.contains("strip = \"symbols\""));
+    assert_default_profiles_disable_incremental(&host_cargo);
     assert!(!host_cargo.contains("0.49.4"));
     let host_cfg: String =
         fs::read_to_string(phone_report.get_build_dir().join("rust/src/host_config.rs")).unwrap();
@@ -184,6 +199,9 @@ fn android_phone_and_wearos_host_generation_uses_dynamic_version_and_icons() {
         fs::read_to_string(wear_report.get_build_dir().join("rust/src/host_config.rs")).unwrap();
     assert!(wear_host_cfg.contains("PlatformKind::Wearable"));
     assert!(wear_host_cfg.contains("HOST_IS_WEAROS: bool = true;"));
+    let wear_cargo: String =
+        fs::read_to_string(wear_report.get_build_dir().join("rust/Cargo.toml")).unwrap();
+    assert_default_profiles_disable_incremental(&wear_cargo);
     let fallback_icon: Vec<u8> = fs::read(
         wear_report
             .get_build_dir()
@@ -331,6 +349,7 @@ fn apple_ios_and_watchos_host_generation_preserves_plist_and_dynamic_version() {
         fs::read_to_string(ios_report.get_build_dir().join("Cargo.toml")).unwrap();
     assert!(ios_cargo.contains("version = \"2.5.9\""));
     assert!(ios_cargo.contains("crate-type = [\"staticlib\"]"));
+    assert_default_profiles_disable_incremental(&ios_cargo);
     assert!(!ios_cargo.contains("0.49.4"));
     let ios_plist: String =
         fs::read_to_string(ios_report.get_app_bundle_path().join("Info.plist")).unwrap();
@@ -354,6 +373,10 @@ fn apple_ios_and_watchos_host_generation_preserves_plist_and_dynamic_version() {
         .set_shell_only(true);
     let watch_report: AppleBuildReport = build_apple_bundle(&watch_cfg, None).unwrap();
     assert_eq!(watch_report.get_rust_triple(), "aarch64-apple-watchos-sim");
+    let watch_cargo: String =
+        fs::read_to_string(watch_report.get_build_dir().join("Cargo.toml")).unwrap();
+    assert!(watch_cargo.contains("opt-level = \"s\""));
+    assert_default_profiles_disable_incremental(&watch_cargo);
     let watch_dir: PathBuf = root.join("dist/wearable/watchos");
     let watch_plist: String = fs::read_to_string(watch_dir.join("EuvWatchApp/Info.plist")).unwrap();
     assert!(watch_plist.contains("<string>2.5.9</string>"));
@@ -403,6 +426,15 @@ fn harmony_all_form_factors_and_atomic_service_generation() {
         let report: HarmonyBuildReport = build_harmony_app(&cfg, None).unwrap();
         assert_eq!(report.get_version(), "1.4.2");
         assert_eq!(report.get_version_code(), 104020);
+        for cargo_path in [
+            report.get_build_dir().join("rust/Cargo.toml"),
+            report.get_out_dir().join("entry/src/main/cpp/Cargo.toml"),
+        ] {
+            let cargo_toml: String = fs::read_to_string(cargo_path).unwrap();
+            assert!(cargo_toml.contains("opt-level = 3"));
+            assert!(cargo_toml.contains("lto = \"thin\""));
+            assert_default_profiles_disable_incremental(&cargo_toml);
+        }
         let app_json5: String =
             fs::read_to_string(report.get_out_dir().join("AppScope/app.json5")).unwrap();
         assert!(app_json5.contains("\"versionName\": \"1.4.2\""));

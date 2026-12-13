@@ -457,22 +457,61 @@ fn theme_provider_signal() -> Signal<u64> {
     })
 }
 
+/// Detaches the previous provider without disposing a recycled effect ID after a runtime reset.
+///
+/// # Returns
+///
+/// - `Option<Rc<SceneHandle>>` - Still-mounted scene when replacing a provider outside a render context.
+fn detach_selection_theme_watch() -> Option<Rc<SceneHandle>> {
+    let (effect, owner): (Effect, Weak<SceneHandle>) = SELECTION_THEME_WATCH.take()?;
+    let scene: Rc<SceneHandle> = owner.upgrade()?;
+    effect.dispose();
+    Some(scene)
+}
+
+/// Binds the ambient palette to the scene once, including providers installed before mounting.
+///
+/// # Arguments
+///
+/// - `Memo<ThemeTokens>` - Current provider's reactive theme tokens.
+/// - `Option<Rc<SceneHandle>>` - Previous scene when replacing a provider outside a render context.
+fn bind_selection_theme(tokens: Memo<ThemeTokens>, previous: Option<Rc<SceneHandle>>) {
+    if let Some((effect, owner)) = SELECTION_THEME_WATCH.take()
+        && owner.strong_count() != 0
+    {
+        SELECTION_THEME_WATCH.set(Some((effect, owner)));
+        return;
+    }
+    let scene: Option<Rc<SceneHandle>> = if has_context() {
+        Some(Rc::new(current_context().get_scene().clone()))
+    } else {
+        previous
+    };
+    if let Some(scene) = scene {
+        let owner: Weak<SceneHandle> = Rc::downgrade(&scene);
+        let effect: Effect = Effect::new(move || {
+            if let Some(current) = tokens.try_get() {
+                current.sync_touch_selection_theme(&scene);
+            }
+        });
+        SELECTION_THEME_WATCH.set(Some((effect, owner)));
+    }
+}
+
 /// Registers the active application `UiThemeState` for reactive in-place theme updates across components.
 ///
 /// # Arguments
 ///
 /// - `UiThemeState` - Reactive theme controller to install as the ambient theme.
 pub fn provide_theme(theme: UiThemeState) {
-    let init_tokens: ThemeTokens = untracked(|| theme.get_tokens().get());
+    let tokens: Memo<ThemeTokens> = theme.get_tokens();
+    let previous: Option<Rc<SceneHandle>> = detach_selection_theme_watch();
     ACTIVE_THEME_STATE.with(|slot: &RefCell<Option<UiThemeState>>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             *guard = Some(theme);
         }
     });
-    if has_context() {
-        let ctx: Context = current_context();
-        init_tokens.sync_touch_selection_theme(ctx.get_scene());
-    }
+    bind_selection_theme(tokens, previous);
     let gen_sig: Signal<u64> = theme_provider_signal();
     let next_gen: u64 = gen_sig.get_untracked().wrapping_add(1);
     let _: bool = gen_sig.set(next_gen);
@@ -480,6 +519,7 @@ pub fn provide_theme(theme: UiThemeState) {
 
 /// Clears any ambient `UiThemeState` registered on the current thread.
 pub fn clear_provided_theme() {
+    drop(detach_selection_theme_watch());
     ACTIVE_THEME_STATE.with(|slot: &RefCell<Option<UiThemeState>>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             *guard = None;
@@ -543,7 +583,11 @@ pub fn use_live_tokens(fallback: ThemeTokens) -> ThemeTokens {
 #[must_use]
 pub fn live_tokens_untracked(fallback: ThemeTokens) -> ThemeTokens {
     match active_theme_state() {
-        Some(theme) => untracked(|| theme.get_tokens().try_get()).unwrap_or(fallback),
+        Some(theme) => {
+            let tokens: Memo<ThemeTokens> = theme.get_tokens();
+            bind_selection_theme(tokens, None);
+            untracked(|| tokens.try_get()).unwrap_or(fallback)
+        }
         None => fallback,
     }
 }

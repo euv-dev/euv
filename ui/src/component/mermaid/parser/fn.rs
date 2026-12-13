@@ -575,18 +575,19 @@ fn parse_flow_edge_chain(line: &str) -> Vec<(String, Option<(MermaidEdgeStyle, S
             continue;
         }
         if !in_quotes {
-            if depth_sq == 0 && depth_par == 0 && depth_cur == 0 {
-                let prev_ok: bool = idx > seg_start;
-                if prev_ok
-                    && let Some((op_len, style, label_text)) = match_flow_edge_op(&line[idx..])
-                {
-                    let lhs: String = line[seg_start..idx].trim().to_string();
-                    if !lhs.is_empty() {
-                        out.push((lhs, Some((style, label_text))));
-                        idx += op_len;
-                        seg_start = idx;
-                        continue;
-                    }
+            if depth_sq == 0
+                && depth_par == 0
+                && depth_cur == 0
+                && idx > seg_start
+                && blue_val.is_ascii()
+                && let Some((op_len, style, label_text)) = match_flow_edge_op(&line[idx..])
+            {
+                let lhs: String = line[seg_start..idx].trim().to_string();
+                if !lhs.is_empty() {
+                    out.push((lhs, Some((style, label_text))));
+                    idx += op_len;
+                    seg_start = idx;
+                    continue;
                 }
             }
             match blue_val {
@@ -698,17 +699,23 @@ fn parse_flow_node_token(token: &str) -> (String, String, MermaidNodeShape, bool
         ("(", ")", MermaidNodeShape::Rounded),
         ("{", "}", MermaidNodeShape::Diamond),
     ];
-    for (open, close, shape) in shapes.into_iter() {
-        if let Some(open_idx) = base_tok.find(open)
-            && let Some(close_idx) = base_tok.rfind(close)
-            && close_idx >= open_idx + open.len()
-            && base_tok[close_idx + close.len()..].trim().is_empty()
-        {
-            let id: String = base_tok[..open_idx].trim().to_string();
-            let raw_lbl: &str = base_tok[open_idx + open.len()..close_idx].trim();
-            let label_str: String = raw_lbl.trim_matches('"').to_string();
-            let resolved_id: String = if id.is_empty() { label_str.clone() } else { id };
-            return (resolved_id, label_str, shape, true, classes);
+    if let Some(open_idx) = base_tok.find(['[', '(', '{', '>']) {
+        let (raw_id, body): (&str, &str) = base_tok.split_at(open_idx);
+        for (open, close, shape) in shapes {
+            if let Some(inner) = body.strip_prefix(open)
+                && let Some(raw_label) = inner.strip_suffix(close)
+            {
+                let id: &str = raw_id.trim();
+                let label: &str = raw_label.trim().trim_matches('"');
+                let resolved_id: &str = if id.is_empty() { label } else { id };
+                return (
+                    resolved_id.to_string(),
+                    label.to_string(),
+                    shape,
+                    true,
+                    classes,
+                );
+            }
         }
     }
     let clean: String = base_tok.trim_matches('"').to_string();

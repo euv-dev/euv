@@ -197,6 +197,9 @@ pub(crate) fn mount_game_fullscreen_portal(
                 let next_muted: bool = !fs_muted_sig.get_untracked();
                 let _: bool = fs_muted_sig.set_if_changed(next_muted);
                 fs_audio.set_muted(next_muted);
+                if !next_muted {
+                    fs_audio.resume();
+                }
             }
             _ => {}
         }
@@ -358,6 +361,9 @@ pub(crate) fn mount_game_audio_toggle_button(
         let next_muted: bool = !muted_sig.get_untracked();
         let _: bool = muted_sig.set_if_changed(next_muted);
         audio_toggle.set_muted(next_muted);
+        if !next_muted {
+            audio_toggle.resume();
+        }
     };
     let on_mute_enter = move |_: &Event| {
         let _: bool = mute_hovered.set_if_changed(true);
@@ -427,6 +433,9 @@ pub(crate) fn mount_game_audio_controls_row(
             let next_muted: bool = !mute_key_sig.get_untracked();
             let _: bool = mute_key_sig.set_if_changed(next_muted);
             unlock_key.set_muted(next_muted);
+            if !next_muted {
+                unlock_key.resume();
+            }
         }
     });
     let actions: &[GameQuickAction] = match active_route {
@@ -500,19 +509,33 @@ pub(crate) fn mount_game_audio_controls_row(
     };
     let audio_cleanup: GameAudioSession = audio_session.clone();
     let audio_effect: GameAudioSession = audio_session;
+    let was_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let cleanup_active: Rc<Cell<bool>> = Rc::clone(&was_active);
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         on_cleanup(move || {
-            audio_cleanup.silence_and_pause();
+            if cleanup_active.replace(false) {
+                audio_cleanup.silence_and_pause();
+            }
         });
         Effect::new(move || {
             let cur_route: String = route_sig.get();
             let cur_app_state: AppState = app_state_sig.get();
             let is_muted: bool = muted_sig.get();
-            audio_effect.set_muted(is_muted);
-            if cur_route != active_route || cur_app_state != AppState::Active {
-                audio_effect.silence_and_pause();
-            } else if !is_muted {
-                audio_effect.resume();
+            let route_matches: bool = cur_route == active_route;
+            let on_any_game_route: bool =
+                cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D || cur_route == ROUTE_WATER;
+            if route_matches && cur_app_state == AppState::Active {
+                was_active.set(true);
+                audio_effect.set_muted(is_muted);
+                if !is_muted {
+                    audio_effect.resume();
+                }
+            } else if cur_app_state != AppState::Active || !on_any_game_route {
+                if was_active.replace(false) {
+                    audio_effect.silence_and_pause();
+                }
+            } else {
+                was_active.set(false);
             }
         })
     });

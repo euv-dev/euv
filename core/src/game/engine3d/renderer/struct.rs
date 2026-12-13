@@ -1,14 +1,12 @@
 use super::*;
 
-/// Per-worker atomic wakeup epoch eliminating shared-mutex contention and cache-line false sharing in `Engine3dWorkerPool`.
+/// Per-worker atomic pending pointer eliminating shared-mutex contention and cache-line false sharing in `Engine3dWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
 #[repr(align(128))]
 #[derive(Debug, Default)]
 pub(crate) struct Engine3dWorkerSlot {
-    /// Monotonically incremented wake generation signaling this worker to run the active job.
-    pub(crate) epoch: AtomicUsize,
-    /// Non-zero while this worker thread is parked waiting for an `unpark()` futex wake.
-    pub(crate) parked: AtomicUsize,
+    /// Stack-pinned job pointer awaiting an exclusive worker claim (`0` when idle or claimed).
+    pub(crate) pending: AtomicUsize,
     /// Non-zero while this worker thread can accept dispatches; cleared before a panicking worker exits.
     pub(crate) alive: AtomicUsize,
 }
@@ -18,8 +16,6 @@ pub(crate) struct Engine3dWorkerSlot {
 #[repr(align(128))]
 #[derive(Debug)]
 pub(crate) struct Engine3dPoolShared {
-    /// Raw pointer address of the caller-pinned `Engine3dJob` (`0` when idle).
-    pub(crate) active_job: AtomicUsize,
     /// Signals background workers to exit cleanly when the pool is dropped.
     pub(crate) shutdown: AtomicBool,
     /// Per-worker wakeup slots (`len == worker_count`).
@@ -35,22 +31,29 @@ pub(crate) struct Engine3dJob {
     pub(crate) trampoline: fn(usize, usize, usize),
     /// Caller-pinned closure reference encoded as `usize`.
     pub(crate) ctx_ptr: usize,
-    /// Total logical items across all chunks.
+    /// Total number of items in the dispatched range.
     pub(crate) total_items: usize,
     /// Number of items per dynamic work-stealing chunk.
     pub(crate) chunk_size: usize,
     /// Total chunks to claim (`total_items.div_ceil(chunk_size)`).
     pub(crate) total_chunks: usize,
-    /// Total background workers dispatched for this epoch (`1..=worker_count`).
-    pub(crate) dispatch_workers: usize,
-    /// Non-zero while the calling thread is parked waiting for the final worker to finish.
-    pub(crate) caller_parked: AtomicUsize,
-    /// Calling thread handle unparked by the final completing worker when `caller_parked != 0`.
+    /// Calling thread handle unparked by the final completing worker when the parked marker is set.
     pub(crate) caller_thread: Thread,
+    /// Cache-line-isolated outstanding invitation count with the caller-parked marker in its high bit.
+    pub(crate) completion: AlignedAtomicUsize,
     /// Cache-line-isolated atomic cursor of the next unclaimed chunk index.
     pub(crate) next_chunk: AlignedAtomicUsize,
-    /// Cache-line-isolated atomic count of background workers finished observing this epoch.
-    pub(crate) workers_done: AlignedAtomicUsize,
+}
+
+/// Unwind-safe cleanup guard keeping every published job pointer and in-flight completion valid until worker invitations are withdrawn.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Engine3dDispatchCleanup<'a> {
+    /// Shared atomic dispatch state containing the published worker slots.
+    pub(crate) shared: &'a Engine3dPoolShared,
+    /// Caller-pinned job whose lifetime must outlast every claimed worker.
+    pub(crate) job: &'a Engine3dJob,
+    /// Worker slots that received this job invitation.
+    pub(crate) dispatched_slots: &'a [usize],
 }
 
 /// Persistent warm thread pool eliminating per-frame OS thread spawns in `Renderer3D`.

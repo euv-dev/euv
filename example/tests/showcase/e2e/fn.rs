@@ -4818,6 +4818,23 @@ fn game3d_entry_route_switch_zero_hitch_and_cached_reentry() {
     for _ in 0..4_usize {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
+    let before_reentry_ptr: Option<(u32, u32, usize)> = app
+        .get_renderer()
+        .get_display_list()
+        .get_commands()
+        .iter()
+        .find_map(|command: &DrawCommand| match command {
+            DrawCommand::SharedImage {
+                width,
+                height,
+                pixels,
+                ..
+            } if *width >= 160 && *height >= 160 => {
+                Some((*width, *height, pixels.as_ptr() as usize))
+            }
+            _ => None,
+        });
+    assert!(before_reentry_ptr.is_some());
     assert_eq!(
         state.get_engine3d_import_status().get_untracked().as_str(),
         DEFAULT_ENGINE3D_STATUS
@@ -4828,6 +4845,26 @@ fn game3d_entry_route_switch_zero_hitch_and_cached_reentry() {
     let _: bool = state.get_route().set(ROUTE_GAME_3D.to_string());
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     let reentry_ms: f64 = reentry_start.elapsed().as_secs_f64() * 1_000.0;
+    let after_reentry_ptr: Option<(u32, u32, usize)> = app
+        .get_renderer()
+        .get_display_list()
+        .get_commands()
+        .iter()
+        .find_map(|command: &DrawCommand| match command {
+            DrawCommand::SharedImage {
+                width,
+                height,
+                pixels,
+                ..
+            } if *width >= 160 && *height >= 160 => {
+                Some((*width, *height, pixels.as_ptr() as usize))
+            }
+            _ => None,
+        });
+    assert_eq!(
+        after_reentry_ptr, before_reentry_ptr,
+        "cached /game3d re-entry must reuse pooled world frame without re-rasterizing"
+    );
     assert!(
         reentry_ms < 60.0 * cov_scale,
         "cached /game3d re-entry must stay instant (took {reentry_ms:.2} ms)"

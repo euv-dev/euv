@@ -868,6 +868,191 @@ fn web_audio_copy_channel(global_obj: &JsValue, dst_channel: &JsValue, samples: 
     web_audio_call_method(dst_channel, WEB_AUDIO_METHOD_SET, &[src_view]).is_some()
 }
 
+/// Returns the shared scheduled-source array, creating it when an older holder lacks the property.
+///
+/// # Arguments
+///
+/// - `&JsValue` - Shared Web Audio state object.
+///
+/// # Returns
+///
+/// - `Array` - JS array of `[source, end_time]` records.
+#[cfg(target_arch = "wasm32")]
+fn web_audio_sources(holder: &JsValue) -> Array {
+    if let Ok(value) = Reflect::get(holder, &JsValue::from_str(WEB_AUDIO_PROP_SOURCES))
+        && let Ok(sources) = value.dyn_into::<Array>()
+    {
+        return sources;
+    }
+    let sources: Array = Array::new();
+    let _: Result<bool, JsValue> = Reflect::set(
+        holder,
+        &JsValue::from_str(WEB_AUDIO_PROP_SOURCES),
+        &JsValue::from(sources.clone()),
+    );
+    sources
+}
+
+/// Tracks one started buffer source and prunes records whose scheduled audio has ended.
+///
+/// # Arguments
+///
+/// - `&JsValue` - Shared Web Audio state object.
+/// - `&JsValue` - Started `AudioBufferSourceNode`.
+/// - `f64` - Scheduled source end timestamp in context seconds.
+/// - `f64` - Current context timestamp in seconds.
+#[cfg(target_arch = "wasm32")]
+fn web_audio_track_source(holder: &JsValue, source: &JsValue, end_time: f64, now: f64) {
+    let sources: Array = web_audio_sources(holder);
+    let mut index: usize = sources.length() as usize;
+    while index > 0 {
+        index -= 1;
+        let record_value: JsValue = sources.get(index as u32);
+        let remove: bool = match record_value.dyn_into::<Array>() {
+            Ok(record) => record.get(1).as_f64().is_none_or(|end: f64| end <= now),
+            Err(_) => true,
+        };
+        if remove {
+            let _: Option<JsValue> = web_audio_call_method(
+                &JsValue::from(sources.clone()),
+                WEB_AUDIO_METHOD_SPLICE,
+                &[JsValue::from_f64(index as f64), JsValue::from_f64(1.0)],
+            );
+        }
+    }
+    let record: Array = Array::new();
+    let _: u32 = record.push(source);
+    let _: u32 = record.push(&JsValue::from_f64(end_time));
+    let _: u32 = sources.push(&record);
+}
+
+/// Stops every scheduled or active source that has not naturally ended and clears the tracking array.
+///
+/// # Arguments
+///
+/// - `&JsValue` - Shared Web Audio state object.
+/// - `&JsValue` - Web Audio context owning the scheduled sources.
+#[cfg(target_arch = "wasm32")]
+fn web_audio_stop_scheduled_sources(holder: &JsValue, ctx_obj: &JsValue) {
+    let now: f64 = Reflect::get(ctx_obj, &JsValue::from_str(WEB_AUDIO_PROP_CURRENT_TIME))
+        .ok()
+        .and_then(|value: JsValue| value.as_f64())
+        .unwrap_or(0.0);
+    let sources: Array = web_audio_sources(holder);
+    let mut index: usize = 0;
+    while index < sources.length() as usize {
+        if let Ok(record) = sources.get(index as u32).dyn_into::<Array>()
+            && record.get(1).as_f64().is_some_and(|end: f64| end > now)
+        {
+            let source: JsValue = record.get(0);
+            let _: Option<JsValue> = web_audio_call_method(&source, WEB_AUDIO_METHOD_STOP, &[]);
+        }
+        index += 1;
+    }
+    let _: Result<bool, JsValue> = Reflect::set(
+        holder,
+        &JsValue::from_str(WEB_AUDIO_PROP_SOURCES),
+        &JsValue::from(Array::new()),
+    );
+}
+
+/// Returns whether the shared browser Web Audio `AudioContext` is currently in the `"running"` state.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `AudioContext.state == "running"`.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub(crate) fn web_audio_is_running() -> bool {
+    let global_obj: JsValue = JsValue::from(global());
+    let Ok(holder) = Reflect::get(&global_obj, &JsValue::from_str(WEB_AUDIO_GLOBAL_KEY)) else {
+        return false;
+    };
+    if !holder.is_object() {
+        return false;
+    }
+    let Ok(ctx_obj) = Reflect::get(&holder, &JsValue::from_str(WEB_AUDIO_PROP_CTX)) else {
+        return false;
+    };
+    Reflect::get(&ctx_obj, &JsValue::from_str(WEB_AUDIO_PROP_STATE))
+        .ok()
+        .and_then(|val: JsValue| val.as_string())
+        .is_some_and(|state_str: String| state_str == WEB_AUDIO_STATE_RUNNING)
+}
+
+/// Returns whether the shared browser Web Audio `AudioContext` is both `"running"` and silent-buffer primed (O(1) fast-path for DOM gesture listeners).
+///
+/// # Returns
+///
+/// - `bool` - `true` when no further gesture unlock work is needed.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub(crate) fn web_audio_is_unlocked_and_running() -> bool {
+    let global_obj: JsValue = JsValue::from(global());
+    let Ok(holder) = Reflect::get(&global_obj, &JsValue::from_str(WEB_AUDIO_GLOBAL_KEY)) else {
+        return false;
+    };
+    if !holder.is_object() {
+        return false;
+    }
+    let primed: bool = Reflect::get(&holder, &JsValue::from_str(WEB_AUDIO_PROP_PRIMED))
+        .ok()
+        .and_then(|val: JsValue| val.as_bool())
+        .unwrap_or(false);
+    if !primed {
+        return false;
+    }
+    let Ok(ctx_obj) = Reflect::get(&holder, &JsValue::from_str(WEB_AUDIO_PROP_CTX)) else {
+        return false;
+    };
+    Reflect::get(&ctx_obj, &JsValue::from_str(WEB_AUDIO_PROP_STATE))
+        .ok()
+        .and_then(|val: JsValue| val.as_string())
+        .is_some_and(|state_str: String| state_str == WEB_AUDIO_STATE_RUNNING)
+}
+
+/// Plays a 1-frame silent `AudioBufferSourceNode` directly into `AudioContext.destination` synchronously inside a user gesture to unlock iOS WebKit audio hardware.
+///
+/// # Arguments
+///
+/// - `&JsValue` - Live `AudioContext` JS object.
+/// - `&JsValue` - Shared `__euvGameAudio` holder JS object.
+#[cfg(target_arch = "wasm32")]
+fn web_audio_prime_silent_buffer(ctx_obj: &JsValue, holder: &JsValue) {
+    let Some(silent_buf) = web_audio_call_method(
+        ctx_obj,
+        WEB_AUDIO_METHOD_CREATE_BUFFER,
+        &[
+            JsValue::from_f64(1.0),
+            JsValue::from_f64(1.0),
+            JsValue::from_f64(WEB_AUDIO_PRIME_RATE_HZ),
+        ],
+    ) else {
+        return;
+    };
+    let Some(src_node) = web_audio_call_method(ctx_obj, WEB_AUDIO_METHOD_CREATE_BUFFER_SOURCE, &[])
+    else {
+        return;
+    };
+    let _: Result<bool, JsValue> = Reflect::set(
+        &src_node,
+        &JsValue::from_str(WEB_AUDIO_PROP_BUFFER),
+        &silent_buf,
+    );
+    let Ok(dest) = Reflect::get(ctx_obj, &JsValue::from_str(WEB_AUDIO_PROP_DESTINATION)) else {
+        return;
+    };
+    let _: Option<JsValue> = web_audio_call_method(&src_node, WEB_AUDIO_METHOD_CONNECT, &[dest]);
+    if web_audio_call_method(&src_node, WEB_AUDIO_METHOD_START, &[JsValue::from_f64(0.0)]).is_some()
+    {
+        let _: Result<bool, JsValue> = Reflect::set(
+            holder,
+            &JsValue::from_str(WEB_AUDIO_PROP_PRIMED),
+            &JsValue::from_bool(true),
+        );
+    }
+}
+
 /// Unlocks and resumes the browser Web Audio `AudioContext` strictly on a user gesture with zero `eval` and zero autoplay console errors.
 ///
 /// # Returns
@@ -875,6 +1060,9 @@ fn web_audio_copy_channel(global_obj: &JsValue, dst_channel: &JsValue, samples: 
 /// - `bool` - `true` when Web Audio is available and unlocked or scheduled to resume.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn web_audio_unlock_gesture() -> bool {
+    if web_audio_is_unlocked_and_running() {
+        return true;
+    }
     let global_obj: JsValue = JsValue::from(global());
     let ctor_val: Option<JsValue> =
         Reflect::get(&global_obj, &JsValue::from_str(WEB_AUDIO_CTOR_STANDARD))
@@ -895,8 +1083,8 @@ pub(crate) fn web_audio_unlock_gesture() -> bool {
         Reflect::get(&global_obj, &JsValue::from_str(WEB_AUDIO_GLOBAL_KEY))
             .ok()
             .filter(|val: &JsValue| val.is_object());
-    let existing_open_ctx: Option<JsValue> = existing_state.as_ref().and_then(|st: &JsValue| {
-        let ctx: JsValue = Reflect::get(st, &JsValue::from_str(WEB_AUDIO_PROP_CTX)).ok()?;
+    let existing_open: Option<(JsValue, JsValue)> = existing_state.and_then(|st: JsValue| {
+        let ctx: JsValue = Reflect::get(&st, &JsValue::from_str(WEB_AUDIO_PROP_CTX)).ok()?;
         let state_str: String = Reflect::get(&ctx, &JsValue::from_str(WEB_AUDIO_PROP_STATE))
             .ok()
             .and_then(|val: JsValue| val.as_string())
@@ -904,11 +1092,11 @@ pub(crate) fn web_audio_unlock_gesture() -> bool {
         if state_str == WEB_AUDIO_STATE_CLOSED {
             None
         } else {
-            Some(ctx)
+            Some((st, ctx))
         }
     });
-    let ctx_obj: JsValue = if let Some(open_ctx) = existing_open_ctx {
-        open_ctx
+    let (holder, ctx_obj): (JsValue, JsValue) = if let Some(pair) = existing_open {
+        pair
     } else {
         let Ok(new_ctx) = Reflect::construct(&ctx_ctor, &Array::new()) else {
             return false;
@@ -921,7 +1109,7 @@ pub(crate) fn web_audio_unlock_gesture() -> bool {
             let _: Result<bool, JsValue> = Reflect::set(
                 &gain_param,
                 &JsValue::from_str(WEB_AUDIO_PROP_VALUE),
-                &JsValue::from_f64(1.0),
+                &JsValue::from_f64(0.0),
             );
         }
         let Ok(dest) = Reflect::get(&new_ctx, &JsValue::from_str(WEB_AUDIO_PROP_DESTINATION))
@@ -930,35 +1118,81 @@ pub(crate) fn web_audio_unlock_gesture() -> bool {
         };
         let _: Option<JsValue> =
             web_audio_call_method(&gain_node, WEB_AUDIO_METHOD_CONNECT, &[dest]);
-        let holder: JsValue = JsValue::from(Object::new());
-        let _: Result<bool, JsValue> =
-            Reflect::set(&holder, &JsValue::from_str(WEB_AUDIO_PROP_CTX), &new_ctx);
-        let _: Result<bool, JsValue> =
-            Reflect::set(&holder, &JsValue::from_str(WEB_AUDIO_PROP_GAIN), &gain_node);
+        let new_holder: JsValue = JsValue::from(Object::new());
         let _: Result<bool, JsValue> = Reflect::set(
-            &holder,
+            &new_holder,
+            &JsValue::from_str(WEB_AUDIO_PROP_CTX),
+            &new_ctx,
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            &new_holder,
+            &JsValue::from_str(WEB_AUDIO_PROP_GAIN),
+            &gain_node,
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            &new_holder,
             &JsValue::from_str(WEB_AUDIO_PROP_NEXT),
             &JsValue::from_f64(0.0),
         );
         let _: Result<bool, JsValue> = Reflect::set(
+            &new_holder,
+            &JsValue::from_str(WEB_AUDIO_PROP_SOURCES),
+            &JsValue::from(Array::new()),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            &new_holder,
+            &JsValue::from_str(WEB_AUDIO_PROP_PRIMED),
+            &JsValue::from_bool(false),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            &new_holder,
+            &JsValue::from_str(WEB_AUDIO_PROP_ENABLED),
+            &JsValue::from_bool(false),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
             &global_obj,
             &JsValue::from_str(WEB_AUDIO_GLOBAL_KEY),
-            &holder,
+            &new_holder,
         );
-        new_ctx
+        (new_holder, new_ctx)
     };
     let state_str: String = Reflect::get(&ctx_obj, &JsValue::from_str(WEB_AUDIO_PROP_STATE))
         .ok()
         .and_then(|val: JsValue| val.as_string())
         .unwrap_or_default();
-    if state_str == WEB_AUDIO_STATE_SUSPENDED
+    let is_running: bool = state_str == WEB_AUDIO_STATE_RUNNING;
+    if !is_running
+        && state_str != WEB_AUDIO_STATE_CLOSED
         && let Some(resume_prom) = web_audio_call_method(&ctx_obj, WEB_AUDIO_METHOD_RESUME, &[])
         && let Ok(noop_fn) = Reflect::get(&global_obj, &JsValue::from_str(WEB_AUDIO_NOOP_HANDLER))
     {
         let _: Option<JsValue> =
             web_audio_call_method(&resume_prom, WEB_AUDIO_METHOD_CATCH, &[noop_fn]);
     }
+    let already_primed: bool = Reflect::get(&holder, &JsValue::from_str(WEB_AUDIO_PROP_PRIMED))
+        .ok()
+        .and_then(|val: JsValue| val.as_bool())
+        .unwrap_or(false);
+    if !already_primed || !is_running {
+        web_audio_prime_silent_buffer(&ctx_obj, &holder);
+    }
     true
+}
+
+/// Synchronously unlocks and resumes browser Web Audio inside a native DOM user gesture (`pointerdown`, `mousedown`, `touchstart`, `keydown`); harmless `true` no-op on native platforms.
+///
+/// # Returns
+///
+/// - `bool` - `true` when audio is unlocked/running or running on a native platform.
+pub fn unlock_web_audio_from_user_gesture() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_audio_unlock_gesture()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        true
+    }
 }
 
 /// Schedules an interleaved stereo `f32` PCM slice onto the unlocked Web Audio context purely via `Reflect` (zero `eval`, strict-CSP safe).
@@ -1070,16 +1304,25 @@ pub(crate) fn web_audio_push_pcm(samples: &[f32], sample_rate_hz: u32) -> bool {
     )
     .is_some();
     if started {
+        let output_enabled: bool =
+            Reflect::get(&holder, &JsValue::from_str(WEB_AUDIO_PROP_ENABLED))
+                .ok()
+                .and_then(|val: JsValue| val.as_bool())
+                .unwrap_or(false);
+        if prev_next == 0.0 || !output_enabled {
+            web_audio_set_output_enabled(true);
+        }
         let _: Result<bool, JsValue> = Reflect::set(
             &holder,
             &JsValue::from_str(WEB_AUDIO_PROP_NEXT),
             &JsValue::from_f64(start_at + duration),
         );
+        web_audio_track_source(&holder, &src_node, start_at + duration, now);
     }
     started
 }
 
-/// Immediately silences browser Web Audio output and resets the lookahead schedule cursor purely via `Reflect` (zero `eval`).
+/// Immediately stops scheduled browser Web Audio sources, silences output, and resets the lookahead schedule cursor purely via `Reflect` (zero `eval`).
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn web_audio_silence() {
     let global_obj: JsValue = JsValue::from(global());
@@ -1089,26 +1332,26 @@ pub(crate) fn web_audio_silence() {
     if !holder.is_object() {
         return;
     }
+    if let Ok(ctx_obj) = Reflect::get(&holder, &JsValue::from_str(WEB_AUDIO_PROP_CTX)) {
+        web_audio_stop_scheduled_sources(&holder, &ctx_obj);
+    }
     let _: Result<bool, JsValue> = Reflect::set(
         &holder,
         &JsValue::from_str(WEB_AUDIO_PROP_NEXT),
         &JsValue::from_f64(0.0),
     );
-    web_audio_set_gain(0.0);
+    web_audio_set_output_enabled(false);
 }
 
-/// Updates browser Web Audio master gain cleanly without clicks purely via `Reflect` (zero `eval`, strict-CSP safe).
+/// Updates the browser Web Audio output gate cleanly without clicks purely via `Reflect` (zero `eval`, strict-CSP safe).
+/// `AudioMixerCore` applies master volume once. Only a fresh scheduled source can reopen the gate.
 ///
 /// # Arguments
 ///
-/// - `f32` - Linear master gain in `[0.0, 2.0]`.
+/// - `bool` - Whether the browser may play the current queue.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn web_audio_set_gain(gain: f32) {
-    let safe_gain: f32 = if gain.is_finite() {
-        gain.clamp(0.0, 2.0)
-    } else {
-        0.0
-    };
+fn web_audio_set_output_enabled(enabled: bool) {
+    let gate: f64 = if enabled { 1.0 } else { 0.0 };
     let global_obj: JsValue = JsValue::from(global());
     let Ok(holder) = Reflect::get(&global_obj, &JsValue::from_str(WEB_AUDIO_GLOBAL_KEY)) else {
         return;
@@ -1141,10 +1384,15 @@ pub(crate) fn web_audio_set_gain(gain: f32) {
         WEB_AUDIO_METHOD_CANCEL_SCHEDULED,
         &[JsValue::from_f64(now)],
     );
-    let _: Option<JsValue> = web_audio_call_method(
+    let _: Result<bool, JsValue> = Reflect::set(
         &gain_param,
-        WEB_AUDIO_METHOD_SET_VALUE_AT_TIME,
-        &[JsValue::from_f64(safe_gain as f64), JsValue::from_f64(now)],
+        &JsValue::from_str(WEB_AUDIO_PROP_VALUE),
+        &JsValue::from_f64(gate),
+    );
+    let _: Result<bool, JsValue> = Reflect::set(
+        &holder,
+        &JsValue::from_str(WEB_AUDIO_PROP_ENABLED),
+        &JsValue::from_bool(enabled),
     );
 }
 

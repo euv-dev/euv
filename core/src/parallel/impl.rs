@@ -206,6 +206,14 @@ impl EngineWorkerPool {
             handles,
             ..
         } = self;
+        let Ok(_guard) = dispatch_guard.try_write() else {
+            // SAFETY: Re-entrant caller falls back serially while `payload_ptr` is live on stack.
+            unsafe {
+                invoke(payload_ptr, 0);
+            }
+            return;
+        };
+        // A previous epoch can retire panicking workers before releasing this guard.
         let mut live_slots: [usize; ENGINE_WORKER_MAX_THREADS] = [0; ENGINE_WORKER_MAX_THREADS];
         let mut live_count: usize = 0;
         for (slot_idx, handle) in handles.iter().enumerate() {
@@ -222,18 +230,10 @@ impl EngineWorkerPool {
             }
             return;
         }
-        let Ok(_guard) = dispatch_guard.try_write() else {
-            // SAFETY: Re-entrant caller falls back serially while `payload_ptr` is live on stack.
-            unsafe {
-                invoke(payload_ptr, 0);
-            }
-            return;
-        };
         let job: EngineDispatchJob = EngineDispatchJob {
             payload_ptr,
             invoke,
             dispatch_workers,
-            caller_parked: AtomicUsize::new(0),
             caller_thread: current(),
             workers_done: AlignedAtomicUsize::default(),
         };
@@ -264,17 +264,25 @@ impl EngineWorkerPool {
             ENGINE_CALLER_SPIN_LIMIT_IDLE
         };
         let mut caller_spins: u32 = 0;
-        while job.workers_done.load(Ordering::Acquire) < dispatch_workers {
+        while job.workers_done.load(Ordering::Acquire) & !ENGINE_DISPATCH_WAITER < dispatch_workers
+        {
             if caller_spins < caller_spin_limit {
                 caller_spins = caller_spins.saturating_add(1);
                 spin_loop();
                 continue;
             }
-            job.caller_parked.store(1, Ordering::SeqCst);
-            if job.workers_done.load(Ordering::SeqCst) < dispatch_workers {
+            // Register the waiter and check completion in a single atomic operation.
+            let previous: usize = job
+                .workers_done
+                .value
+                .fetch_or(ENGINE_DISPATCH_WAITER, Ordering::AcqRel);
+            if previous & !ENGINE_DISPATCH_WAITER < dispatch_workers {
                 park_timeout(Duration::from_micros(ENGINE_POOL_POLL_INTERVAL_US));
             }
-            job.caller_parked.store(0, Ordering::Relaxed);
+            let _: usize = job
+                .workers_done
+                .value
+                .fetch_and(!ENGINE_DISPATCH_WAITER, Ordering::Release);
         }
         shared.active_job.store(0, Ordering::Release);
         if let Err(payload) = caller_result {

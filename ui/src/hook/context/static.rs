@@ -2,6 +2,7 @@ use super::*;
 
 thread_local! {
     pub(crate) static ACTIVE_THEME_STATE: RefCell<Option<UiThemeState>> = const { RefCell::new(None) };
+    pub(crate) static SELECTION_THEME_WATCH: Cell<Option<(Effect, Weak<SceneHandle>)>> = const { Cell::new(None) };
     pub(crate) static ACTIVE_THEME_GEN: RefCell<Option<Signal<u64>>> = const { RefCell::new(None) };
     pub(crate) static FULLSCREEN_ACTIVE_SIG: RefCell<Option<Signal<bool>>> = const { RefCell::new(None) };
     pub(crate) static FULLSCREEN_DEPTH: Cell<usize> = const { Cell::new(0) };

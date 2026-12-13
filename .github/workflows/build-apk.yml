@@ -15,6 +15,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: '0'
+
 jobs:
   android-native-apk:
     name: build-android-apk-${{ matrix.abi }}
@@ -124,6 +127,7 @@ jobs:
             --release \
             --version "$VERSION" \
             --out-file "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk"
+          python3 -B scripts/test/check-android-generated-java.py
           aapt2 dump badging "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk" | grep -F "versionName='$VERSION'"
           ls -lh "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk"
 

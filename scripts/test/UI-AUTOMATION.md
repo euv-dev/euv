@@ -21,6 +21,8 @@ python3 -B scripts/test/test-ui-verify.py
 
 `example` selects `euv-example`, `euv-ui` and `euv-automation` with `cli-fast`. `agent` selects `euv-agent-app` with `fast`. `both` runs these workspaces in parallel without merging their dependency graphs. Agent tests use the dependency selected by Agent's own manifest and lockfile, not necessarily the adjacent framework checkout. A missing requested workspace is an error. In each checkout, Cargo validates freshness before any test binary runs. Never reuse an executable by filename or trust a saved passing report.
 
+The Agent quick suite mounts the live subagent topology and checks painted labels against their metadata rows. For text layout changes, run the same command on Linux and the development host. Fonts can have different advances even at the same scale. A native pass does not override an overlap reported by another platform. Use the report's exact replay command with the same workspace revision, lockfile, fonts and target.
+
 The quick feedback goal is one second on a warm developer machine; it is not a release threshold. Report wall time and test time separately. Compare at least three warm runs on the same hardware, inputs and profiles. Use only runs with `cargo_fresh` true for every selected crate for warm timings, retain slow and failed runs, and report cold builds separately. Keep profiling and release latency gates out of concurrent compilation. Preserve coverage and the same time budgets when optimizing. Remove external waits with temporary local services, not by dropping assertions or increasing timeouts.
 
 ## Local and CI scheduling

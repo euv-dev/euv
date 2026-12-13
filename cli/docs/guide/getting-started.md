@@ -2,23 +2,18 @@
 title: Getting Started
 ---
 
-# Getting Started
+# Getting started
 
-## Prerequisites
+With Rust and Cargo installed, create a site in a new directory:
 
-- Rust 1.97+ with the `wasm32-unknown-unknown` target
-- `euv-cli` installed (`cargo install euv-cli`)
-
-## Use this template
-
-Click **Use this template** on GitHub, or clone the repository:
-
-```bash
-git clone https://github.com/euv-dev/euv-docs.git my-docs
+```sh
+cargo install euv-cli
+euv new my-docs --template docs
 cd my-docs
+euv docs build docs --static-html --out dist/docs
 ```
 
-## Write your first page
+## Add a page
 
 Create `docs/guide/hello.md`:
 
@@ -28,26 +23,13 @@ Create `docs/guide/hello.md`:
 My first page.
 ```
 
-The file becomes available at `#/guide/hello.html` and appears in the
-sidebar automatically.
+Run `euv docs build docs --static-html --out dist/docs` again. Look for `dist/docs/guide/hello.html` and `dist/docs/search-index.json`. For a live preview, run `euv docs dev docs --static-html`.
 
-## Build
+## WebAssembly build
 
-```bash
-euv build -- --target web --out-dir www/pkg --out-name euv_docs --no-typescript --no-pack
+Use the locale configuration from the generated template:
+
+```sh
+rustup target add wasm32-unknown-unknown
+euv docs build docs --wasm --release
 ```
-
-The static site is emitted to `www/`.
-
-## Dev server
-
-```bash
-euv run --dev --port 8080 -- --target web --out-dir www/pkg --out-name euv_docs --no-typescript --no-pack
-```
-
-Then open <http://localhost:8080>.
-
-::: tip
-The dev server watches `src/` and `docs/` — markdown edits rebuild
-automatically.
-:::

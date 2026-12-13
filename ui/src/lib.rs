@@ -34,7 +34,7 @@ use std::{
     io::Read,
     mem::{replace, take},
     path::{Path, PathBuf},
-    rc::Rc,
+    rc::{Rc, Weak},
     str::Chars,
     sync::{Arc, OnceLock},
 };

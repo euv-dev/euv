@@ -41,6 +41,64 @@ fn pipeline_resolves_targets_groups_all_and_euv_toml_defaults() {
 }
 
 #[test]
+fn release_pipeline_checks_cargo_versions_before_dispatching_targets() {
+    let root: PathBuf = env::temp_dir().join(format!("euv-release-versions-{}", process::id()));
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("app/src")).unwrap();
+    fs::write(root.join("app/src/main.rs"), "fn main() {}\n").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"app\"]\nresolver = \"3\"\n[workspace.package]\nversion = \"1.2.3\"\n",
+    )
+    .unwrap();
+    let manifest: PathBuf = root.join("app/Cargo.toml");
+    let package: &str = "[package]\nname = \"demo-client\"\nedition = \"2024\"\n";
+    fs::write(&manifest, format!("{package}version.workspace = true\n")).unwrap();
+    let probe: HostCapabilityProbe = HostCapabilityProbe::new(
+        "linux".to_string(),
+        "x86_64".to_string(),
+        Vec::new(),
+        BTreeMap::new(),
+        BTreeMap::new(),
+    );
+    let mut cfg: BuildPipelineConfig = BuildPipelineConfig::default();
+    let _: &mut BuildPipelineConfig = cfg
+        .set_workspace_root(root.clone())
+        .set_all(true)
+        .set_release(true)
+        .set_skip_unavailable(true);
+    for version in [None, Some("1.2.3")] {
+        let _: &mut BuildPipelineConfig = cfg.set_version(version.map(str::to_string));
+        let report: BuildPipelineReport = execute_build_pipeline_with_probe(&cfg, &probe).unwrap();
+        assert_eq!(report.get_version(), "1.2.3");
+        assert_eq!(report.get_skipped_count(), 36);
+    }
+    for version in ["1.2.2", "", "1.2.3-rc.1"] {
+        let _: &mut BuildPipelineConfig = cfg.set_version(Some(version.to_string()));
+        let error: io::Error = execute_build_pipeline_with_probe(&cfg, &probe).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("1.2.3"));
+    }
+    let _: &mut BuildPipelineConfig = cfg.set_version(None);
+    fs::write(root.join("euv.toml"), "[app]\nversion = \"1.2.2\"\n").unwrap();
+    assert!(execute_build_pipeline_with_probe(&cfg, &probe).is_err());
+    fs::remove_file(root.join("euv.toml")).unwrap();
+    let _: &mut BuildPipelineConfig = cfg.set_package(Some("absent".to_string()));
+    assert!(execute_build_pipeline_with_probe(&cfg, &probe).is_err());
+    let _: &mut BuildPipelineConfig = cfg.set_package(Some("demo-client".to_string()));
+    for declaration in [
+        "",
+        "version = \"1.2.3-beta.1\"",
+        "version.workspace = false",
+    ] {
+        fs::write(&manifest, format!("{package}{declaration}\n")).unwrap();
+        assert!(execute_build_pipeline_with_probe(&cfg, &probe).is_err());
+    }
+    assert!(!root.join("dist").exists());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn pipeline_bounds_parallel_jobs_and_skips_unavailable_targets_cleanly() {
     let base: PathBuf = env::temp_dir().join("euv_cli_pipeline_skip_unavailable_test");
     drop(fs::remove_dir_all(&base));

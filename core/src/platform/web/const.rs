@@ -57,12 +57,6 @@ pub(crate) const WEB_METHOD_OBSERVE: &str = "observe";
 /// `ResizeObserver.disconnect` method name.
 pub(crate) const WEB_METHOD_DISCONNECT: &str = "disconnect";
 
-/// WebGL2 `createTexture` method name.
-pub(crate) const WEB_GL_CREATE_TEXTURE: &str = "createTexture";
-
-/// WebGL2 `bindTexture` method name cached once at pipeline initialization.
-pub(crate) const WEB_GL_BIND_TEXTURE: &str = "bindTexture";
-
 /// `window.visualViewport` property name.
 pub(crate) const WEB_PROP_VISUAL_VIEWPORT: &str = "visualViewport";
 
@@ -71,6 +65,12 @@ pub(crate) const WEB_PROP_WIDTH: &str = "width";
 
 /// `VisualViewport.height` property name.
 pub(crate) const WEB_PROP_HEIGHT: &str = "height";
+
+/// `VisualViewport.offsetLeft` property name tracking horizontal visual-viewport pan.
+pub(crate) const WEB_PROP_OFFSET_LEFT: &str = "offsetLeft";
+
+/// `VisualViewport.offsetTop` property name tracking vertical visual-viewport pan when a mobile soft keyboard opens.
+pub(crate) const WEB_PROP_OFFSET_TOP: &str = "offsetTop";
 
 /// `VisualViewport.scale` property name guarding pinch-zoom from shrinking the layout canvas backing store.
 pub(crate) const WEB_PROP_SCALE: &str = "scale";
@@ -142,8 +142,20 @@ pub(crate) const WEB_BODY_STYLE: &str = "margin:0;padding:0;width:100vw;height:1
 pub(crate) const WEB_CANVAS_STYLE_PREFIX: &str =
     "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;cursor:";
 
+/// Inline CSS fixed-position prefix for a visual-viewport-bound canvas surface when a mobile soft keyboard shrinks or offsets `visualViewport`.
+pub(crate) const WEB_CANVAS_STYLE_FIXED_PREFIX: &str = "position:fixed;";
+
+/// Inline CSS mid-section shared between visual-viewport geometry and the active CSS cursor keyword.
+pub(crate) const WEB_CANVAS_STYLE_COMMON_MID: &str = "display:block;outline:none;cursor:";
+
 /// Inline CSS suffix disabling browser touch panning, tap-highlight overlays, callouts, and text selection on the active foreground canvas surface.
 pub(crate) const WEB_CANVAS_STYLE_SUFFIX: &str = ";margin:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;z-index:1;visibility:visible;opacity:1;pointer-events:auto;";
+
+/// DOM `HTMLElement.style` property name for mutating individual CSS properties without clobbering geometry.
+pub(crate) const WEB_PROP_STYLE: &str = "style";
+
+/// CSS `cursor` property name mutated directly on `canvas.style` during `WindowCommand::SetCursor`.
+pub(crate) const WEB_PROP_CURSOR: &str = "cursor";
 
 /// Inline CSS style keeping a pre-warming standby `<canvas>` hidden underneath the active canvas until atomic frame-boundary handoff.
 pub(crate) const WEB_STANDBY_CANVAS_STYLE: &str = "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;margin:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;z-index:0;visibility:hidden;opacity:0;pointer-events:none;";
@@ -339,6 +351,33 @@ pub(crate) const WEB_EVENT_ORIENTATION_CHANGE: &str = "orientationchange";
 
 /// DOM `window` and `visualViewport` event name fired when viewport dimensions change.
 pub(crate) const WEB_EVENT_RESIZE: &str = "resize";
+
+/// DOM `visualViewport` event name fired when iOS/Android pans the visual viewport under a soft keyboard.
+pub(crate) const WEB_EVENT_SCROLL: &str = "scroll";
+
+/// DOM `document` event name fired when tab visibility changes between foreground and background.
+pub(crate) const WEB_EVENT_VISIBILITY_CHANGE: &str = "visibilitychange";
+
+/// DOM `window` event name fired when browser network connectivity becomes online.
+pub(crate) const WEB_EVENT_ONLINE: &str = "online";
+
+/// DOM `window` event name fired when browser network connectivity becomes offline.
+pub(crate) const WEB_EVENT_OFFLINE: &str = "offline";
+
+/// DOM `window` event name fired when the user's preferred browser locale changes.
+pub(crate) const WEB_EVENT_LANGUAGE_CHANGE: &str = "languagechange";
+
+/// DOM `window` capture event name fired when a pointer gesture begins (mouse, touch, or pen).
+pub(crate) const WEB_EVENT_POINTER_DOWN: &str = "pointerdown";
+
+/// DOM `window` capture event name fired when a mouse button is pressed.
+pub(crate) const WEB_EVENT_MOUSE_DOWN: &str = "mousedown";
+
+/// DOM `window` capture event name fired when a touch gesture begins on iOS/Android browsers.
+pub(crate) const WEB_EVENT_TOUCH_START: &str = "touchstart";
+
+/// DOM `window` capture event name fired when a keyboard key is pressed.
+pub(crate) const WEB_EVENT_KEY_DOWN: &str = "keydown";
 
 /// DOM `EventTarget.addEventListener` method name used for `window.visualViewport` resize notifications.
 pub(crate) const WEB_METHOD_ADD_EVENT_LISTENER: &str = "addEventListener";

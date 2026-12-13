@@ -79,6 +79,16 @@ pub(crate) struct WebGl2ScenePipeline {
     pub(crate) scene_depth_rbo: WebGlRenderbuffer,
     /// Physical `(width, height)` currently allocated for `scene_color_tex` and `scene_depth_rbo`.
     pub(crate) scene_dims: (u32, u32),
+    /// Optional 4x MSAA offscreen scene FBO resolved into `scene_fbo` for anti-aliased `World3d` and `PbrScene` rendering.
+    pub(crate) scene_msaa_fbo: Option<WebGlFramebuffer>,
+    /// Optional multisampled `RGBA8` color renderbuffer attached to `scene_msaa_fbo`.
+    pub(crate) scene_msaa_color_rbo: Option<WebGlRenderbuffer>,
+    /// Optional multisampled `DEPTH_COMPONENT24` depth renderbuffer attached to `scene_msaa_fbo`.
+    pub(crate) scene_msaa_depth_rbo: Option<WebGlRenderbuffer>,
+    /// Negotiated WebGL2 MSAA sample count (`4`, `2`, or `0` when hardware MSAA is unavailable).
+    pub(crate) scene_msaa_samples: i32,
+    /// Physical `(width, height)` currently allocated for `scene_msaa_color_rbo` and `scene_msaa_depth_rbo`.
+    pub(crate) scene_msaa_dims: (u32, u32),
     /// Interactive PBF wake RGBA8 texture bound on ocean `TEXTURE0`.
     pub(crate) wake_tex: WebGlTexture,
     /// Allocated `(width, height)` of `wake_tex`.
@@ -215,30 +225,34 @@ pub(crate) struct WebGl2InstancedPipeline {
     pub(crate) instance_vbo: WebGlBuffer,
     /// Currently allocated GPU byte capacity of `instance_vbo`.
     pub(crate) instance_vbo_cap_bytes: usize,
+    /// Cached byte offset bound on instanced attribute slots `1..=5` of `vao` for single-upload batch draws.
+    pub(crate) instance_vbo_base_off: i32,
+    /// Reusable contiguous CPU staging buffer packing all visible batches for a single per-frame VBO upload.
+    pub(crate) instance_scratch: Vec<GpuPrimitiveInstance>,
+    /// Reusable per-frame `(batch_idx, prim_start, prim_count, scissor_rect)` slices referencing `instance_scratch`.
+    pub(crate) batch_ranges_scratch: Vec<(usize, usize, usize, [i32; 4])>,
     /// Cached `u_viewport` uniform location.
     pub(crate) viewport_loc: Option<WebGlUniformLocation>,
     /// Cached `u_scroll_offset` uniform location.
     pub(crate) scroll_loc: Option<WebGlUniformLocation>,
     /// Cached `u_tile_origin` uniform location for multi-canvas tiled WebGL2 presentation.
     pub(crate) tile_origin_loc: Option<WebGlUniformLocation>,
-    /// Cached `gl.bindTexture` function handle (avoids per-frame `Reflect::get`).
-    pub(crate) bind_texture_fn: Option<Function>,
     /// Resident R8 glyph coverage atlas texture bound on `TEXTURE0`.
-    pub(crate) glyph_r8_tex: Option<JsValue>,
+    pub(crate) glyph_r8_tex: Option<WebGlTexture>,
     /// Allocated R8 glyph atlas width in pixels.
     pub(crate) glyph_r8_w: u32,
     /// Allocated R8 glyph atlas height in pixels.
     pub(crate) glyph_r8_h: u32,
     /// Resident RGBA8 color glyph atlas texture bound on `TEXTURE1`.
-    pub(crate) glyph_rgba8_tex: Option<JsValue>,
+    pub(crate) glyph_rgba8_tex: Option<WebGlTexture>,
     /// Resident RGBA8 image atlas texture bound on `TEXTURE2`.
-    pub(crate) image_atlas_tex: Option<JsValue>,
+    pub(crate) image_atlas_tex: Option<WebGlTexture>,
     /// Allocated RGBA8 image atlas width in pixels.
     pub(crate) image_atlas_w: u32,
     /// Allocated RGBA8 image atlas height in pixels.
     pub(crate) image_atlas_h: u32,
     /// Resident external/3D/fluid render target texture bound on `TEXTURE3`.
-    pub(crate) external_tex: Option<JsValue>,
+    pub(crate) external_tex: Option<WebGlTexture>,
     /// Cached `GL_MAX_TEXTURE_SIZE` queried once at initialization (avoids per-frame GPU sync stall).
     pub(crate) max_tex_dim: u32,
     /// Compiled Dual-Kawase `BackdropBlur` program (`GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER` + `GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER`).
@@ -312,11 +326,9 @@ pub(crate) struct WebGl2BlitPipeline {
     /// Compiled fullscreen blit `WebGlProgram`.
     pub(crate) program: WebGlProgram,
     /// Resident WebGL2 texture object.
-    pub(crate) texture: Option<JsValue>,
+    pub(crate) texture: Option<WebGlTexture>,
     /// Optional `u_view` drawing-buffer size uniform location.
     pub(crate) view_loc: Option<WebGlUniformLocation>,
-    /// Cached `gl.bindTexture` function handle (eliminates per-frame `Reflect::get`).
-    pub(crate) bind_texture_fn: Option<Function>,
     /// Cached `GL_MAX_TEXTURE_SIZE` queried once at pipeline creation.
     pub(crate) max_tex_dim: u32,
 }
@@ -348,11 +360,9 @@ pub(crate) struct WebCanvasSurface {
     /// Optional compiled WebGL2 fullscreen blit program (`GpuUpload`).
     pub(crate) gl2_program: Option<WebGlProgram>,
     /// Optional resident WebGL2 texture object.
-    pub(crate) gl2_texture: Option<JsValue>,
+    pub(crate) gl2_texture: Option<WebGlTexture>,
     /// Optional `u_view` drawing-buffer size uniform location of the blit program.
     pub(crate) gl2_view_loc: Option<WebGlUniformLocation>,
-    /// Cached `gl.bindTexture` function handle for the blit pipeline.
-    pub(crate) gl2_bind_texture_fn: Option<Function>,
     /// Cached `GL_MAX_TEXTURE_SIZE` for the active WebGL2 context.
     pub(crate) gl2_max_tex_dim: u32,
     /// Shared flag set on `webglcontextlost` and cleared on `webglcontextrestored`.
@@ -452,15 +462,11 @@ pub(crate) struct WebStandbyCanvasTarget {
     /// Optional resident WebGL2 texture on this standby canvas.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) gl2_texture: Option<JsValue>,
+    pub(crate) gl2_texture: Option<WebGlTexture>,
     /// Optional `u_view` uniform location on standby blit program.
     #[debug(skip)]
     #[get(skip)]
     pub(crate) gl2_view_loc: Option<WebGlUniformLocation>,
-    /// Cached `gl.bindTexture` function handle on standby blit pipeline.
-    #[debug(skip)]
-    #[get(skip)]
-    pub(crate) gl2_bind_texture_fn: Option<Function>,
     /// Cached `GL_MAX_TEXTURE_SIZE` for standby WebGL2 context.
     #[get(type(copy))]
     pub(crate) gl2_max_tex_dim: u32,
@@ -579,15 +585,11 @@ pub struct WebWindowRecord {
     /// Resident WebGL2 texture object backing dirty-rect `texSubImage2D` uploads.
     #[debug(skip)]
     #[get(skip)]
-    pub(crate) gl2_texture: Option<JsValue>,
+    pub(crate) gl2_texture: Option<WebGlTexture>,
     /// `u_view` drawing-buffer size uniform location enabling 1:1 `texelFetch` presentation.
     #[debug(skip)]
     #[get(skip)]
     pub(crate) gl2_view_loc: Option<WebGlUniformLocation>,
-    /// Cached `gl.bindTexture` function handle eliminating per-frame `Reflect::get` overhead.
-    #[debug(skip)]
-    #[get(skip)]
-    pub(crate) gl2_bind_texture_fn: Option<Function>,
     /// Cached `GL_MAX_TEXTURE_SIZE` queried once at WebGL2 initialization.
     #[get(type(copy))]
     pub(crate) gl2_max_tex_dim: u32,
@@ -667,6 +669,11 @@ pub struct WebWindowRecord {
     /// Monotonic revision counter incremented whenever `cached_image_rgba8_atlas` updates.
     #[get(type(copy))]
     pub(crate) cached_image_rgba8_rev: u64,
+    /// Active CSS cursor keyword preserved across `WindowCommand::SetSize` and canvas handoffs.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    #[get_mut(skip)]
+    pub(crate) active_cursor: &'static str,
 }
 
 /// Direct Browser WebAssembly (`web-sys` WebGPU / WebGL2 / Canvas2D / DOM Events) platform backend.
@@ -788,4 +795,24 @@ pub(crate) struct WebWebViewFrameCache {
     /// Whether the pooled `<iframe>` is currently displayed.
     #[get(pub(crate), type(copy))]
     pub(crate) visible: bool,
+}
+
+/// Live browser visual-viewport CSS bounds and layout-viewport match flag for mobile soft-keyboard alignment.
+#[derive(Clone, Copy, Debug, Getter, New, PartialEq)]
+pub(crate) struct WebViewportCssGeometry {
+    /// Active CSS viewport width in CSS pixels.
+    #[get(pub(crate), type(copy))]
+    pub(crate) width: f64,
+    /// Active CSS viewport height in CSS pixels.
+    #[get(pub(crate), type(copy))]
+    pub(crate) height: f64,
+    /// Visual-viewport horizontal scroll offset from the layout viewport origin in CSS pixels.
+    #[get(pub(crate), type(copy))]
+    pub(crate) offset_left: f64,
+    /// Visual-viewport vertical scroll offset from the layout viewport origin in CSS pixels.
+    #[get(pub(crate), type(copy))]
+    pub(crate) offset_top: f64,
+    /// `true` when the visual viewport matches the full layout viewport (`inset:0;width:100%;height:100%`).
+    #[get(pub(crate), type(copy))]
+    pub(crate) matches_layout_viewport: bool,
 }

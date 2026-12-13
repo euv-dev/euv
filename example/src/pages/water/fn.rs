@@ -644,6 +644,9 @@ fn mount_water_fullscreen_portal(
                 let next_muted: bool = !fs_muted_sig.get_untracked();
                 let _: bool = fs_muted_sig.set_if_changed(next_muted);
                 fs_audio.set_muted(next_muted);
+                if !next_muted {
+                    fs_audio.resume();
+                }
             }
             _ => {}
         }

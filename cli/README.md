@@ -41,7 +41,7 @@ locales:
 
 # euv-cli
 
-**Multi-Platform Build CLI, Embedded OTA Update Server & Layered Formatter**
+**Build, inspect and verify Euv projects**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-cli)](https://crates.io/crates/euv-cli)
 [![Docs.rs](https://img.shields.io/docsrs/euv-cli?style=flat-square)](https://docs.rs/euv-cli)
@@ -57,7 +57,7 @@ locales:
 
 ## Overview
 
-`euv-cli` is the official developer command-line toolchain for [`euv`](../README.md). It orchestrates multi-platform builds across 36 target profiles, live SSE hot-reload development, static/WASM documentation bundling, dynamic OTA update distribution, and deterministic workspace formatting.
+The `euv` command scaffolds projects, checks SDK availability, builds applications and documentation, formats Rust UI macros, and runs verification. The 36 targets include build variants such as simulators, not 36 independent operating systems.
 
 ## Installation
 
@@ -67,14 +67,28 @@ cargo install euv-cli
 
 ## Usage
 
+Check the tools available on your host before choosing a build target:
+
 ```sh
+euv --version
+euv targets --target all
 euv doctor
-euv new my-app
-euv fmt --check
-euv build --target web
 ```
 
+Create a project in a new directory. Building for the web requires the WebAssembly toolchain.
+
+```sh
+euv new my-app
+cd my-app
+euv fmt --check
+euv build --target web --release
+```
+
+To run the CLI from the workspace without installing it, use `cargo run -p euv-cli -- targets --target all`.
+
 ## Verification
+
+From the workspace root:
 
 ```sh
 cargo run -p euv-cli -- fmt --check

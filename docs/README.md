@@ -33,7 +33,7 @@ locales:
 
 # euv-docs
 
-**Zero-JS Static & Multi-Locale WebAssembly Documentation Site Generator**
+**Static HTML and WebAssembly documentation sites**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-docs)](https://crates.io/crates/euv-docs)
 [![Docs.rs](https://img.shields.io/docsrs/euv-docs?style=flat-square)](https://docs.rs/euv-docs)
@@ -49,7 +49,7 @@ locales:
 
 ## Overview
 
-`euv-docs` generates zero-JS static HTML sites and multi-locale WebAssembly documentation portals powered by [`euv`](../README.md) and [`euv-ui`](../ui/README.md). Site metadata, locales, navigation bars, and single-row footer items are configured declaratively through YAML frontmatter.
+`euv-docs` turns Markdown into a searchable site. Static HTML and the WebAssembly viewer have different build requirements. The YAML frontmatter in this file configures the bundled example site.
 
 ## Installation
 
@@ -59,11 +59,23 @@ cargo install euv-docs
 
 ## Usage
 
+From the repository root, generate the English site into a separate directory:
+
 ```sh
-cargo run -p euv-docs -- --generate docs/docs/en target/docs-preview
+euv-docs docs/docs/en --out target/docs-preview --static-html
 ```
 
+The same operation using the local workspace binary:
+
+```sh
+cargo run -p euv-docs -- docs/docs/en --out target/docs-preview --static-html
+```
+
+The output includes `index.html` and `search-index.json`. Use `euv-docs --help` to see the locale and viewer options.
+
 ## Verification
+
+From the workspace root:
 
 ```sh
 cargo run -p euv-cli -- fmt --check

@@ -1,51 +1,93 @@
 # Euv Scripts
 
-Unified environment provisioning, cross-platform build, theme packaging, benchmarking, and end-to-end verification scripts organized by responsibility.
+Unified environment provisioning, cross-platform build, theme packaging, benchmarking, UI verification, and end-to-end checks organized by responsibility.
 
 ## Directory Layout
 
 ```text
 scripts/
 ├── bench/
-│   ├── run-stress-report.py       # Canonical release benchmark, stress-matrix, automation & report runner
-│   └── stress-bench.sh            # Backward-compatible shell entrypoint forwarding to run-stress-report.py
+│   ├── run-stress-report.py       # Release benchmarks, stress matrix, observability, automation gates, and reports
+│   └── stress-bench.sh            # Compatibility wrapper forwarding arguments to run-stress-report.py
 ├── build/
-│   ├── build-web.sh               # Zero-JS WebAssembly release bundle (dist/web)
-│   ├── build-ios-sim.sh           # Release iOS Simulator .app build & launch
-│   ├── build-android-apk.sh       # Release Android & Wear OS (--wearos) native APK build & adb install
-│   ├── build-harmony.sh           # HarmonyOS / OpenHarmony App, 2in1 PC, Watch & Atomic Service N-API/XComponent/EGL .so build
-│   ├── build-wearable.sh          # Smart wearable host generator (Wear OS, watchOS SwiftUI/Rust, HarmonyOS, Vela, vivo BlueOS, OPPO, Garmin, Zepp OS)
-│   ├── build-miniapp.sh           # Super-app MiniApp host generator (13 ecosystems: WeChat, Alipay, Douyin, Baidu, QQ, Kuaishou, JD, XHS, DingTalk, Feishu, Taobao, Meituan, Harmony Atomic)
-│   ├── build-quickapp.sh          # QuickApp Alliance & Huawei QuickApp zero-DOM WASM host generator
-│   ├── wasm-host-common.sh        # Shared zero-DOM wasm-bindgen host build helper for MiniApp, QuickApp & WASM Wearable hosts
-│   ├── build-theme-variants.sh    # Builds all 17 theme-feature WebAssembly showcase variants
-│   └── write-release-manifest.py  # Generates deterministic SHA-256 release inventory manifests
+│   ├── build-web.sh               # Verified WebAssembly release bundle
+│   ├── build-theme-variants.sh    # WebAssembly showcase theme-variant bundle
+│   ├── build-android-apk.sh       # Android or Wear OS APK; --install opts into deployment
+│   ├── build-ios-sim.sh           # iOS Simulator release build; launches unless --no-launch is passed
+│   ├── build-harmony.sh           # HarmonyOS/OpenHarmony release build; --install opts into deployment
+│   ├── build-wearable.sh          # Wearable host bundles; --install opts into deployment where supported
+│   ├── build-miniapp.sh           # Super-app MiniApp host bundles
+│   ├── build-quickapp.sh          # QuickApp host bundles
+│   ├── wasm-host-common.sh        # Shared zero-DOM WebAssembly host builder
+│   └── write-release-manifest.py  # Deterministic native update inventory
 ├── env/
-│   ├── common.sh                  # Shared logging, OS/arch detection, and env loader
-│   ├── doctor.sh                  # Multi-platform toolchain, VM, OpenHarmony, vivo BlueOS Studio & device diagnostics
-│   ├── env.sh                     # Local environment exports (gitignored SDK/NDK/OHOS/WASM paths)
-│   ├── generate-icon.py           # Cross-platform PNG/ICO/ICNS app icon generator from remote logo URL
-│   ├── setup-all.sh               # Full cross-platform environment bootstrap
-│   ├── setup-rust.sh              # Rust targets (16 triples incl. OHOS/watchOS) & WASM tools
-│   ├── setup-web.sh               # WebAssembly, Playwright & browser prerequisites
-│   ├── setup-apple.sh             # macOS / iOS / iPadOS / watchOS Xcode & Simulator check
-│   ├── setup-android.sh           # Automated Android & Wear OS SDK, adb, NDK, build-tools & AVD setup
-│   ├── setup-harmony.sh           # OpenHarmony native SDK (hdc, ohos-clang, ohpm) setup
-│   └── setup-vm-emulators.sh      # Linux ARM64 VM (QEMU/Lima) & Docker verification setup
+│   ├── common.sh                  # Shared logging, platform detection, and local environment loading
+│   ├── doctor.sh                  # Host toolchain, emulator, SDK, and connected-device diagnostics
+│   ├── generate-icon.py           # PNG/ICO/ICNS icon generator
+│   ├── setup-all.sh               # Cross-platform environment bootstrap
+│   ├── setup-rust.sh              # Rust targets and WebAssembly tools
+│   ├── setup-web.sh               # WebAssembly, Node, Playwright, and browser prerequisites
+│   ├── setup-android.sh           # Android and Wear OS SDK, NDK, emulator, and AVD setup
+│   ├── setup-apple.sh             # Xcode and Apple simulator checks
+│   ├── setup-harmony.sh           # OpenHarmony SDK and toolchain setup
+│   └── setup-vm-emulators.sh      # Linux VM and emulator infrastructure
+├── package_version.py             # Resolve the workspace package version through Cargo
 └── test/
-    └── e2e-all.sh                 # Full E2E, observability, standards, release-stripping & cross-target checks
+    ├── UI-AUTOMATION.md           # UI verification suites, scheduling, and evidence contract
+    ├── ci-parity-guard.py         # Local/CI parity checks
+    ├── coverage_runner.py         # Coverage prefix runner for bounded UI test batches
+    ├── e2e-all.sh                 # Formatting, lint, tests, target checks, markers, observability, and performance gates
+    ├── ui_verify.py               # Quick/matrix/full Example, shared UI, automation, and Agent test runner
+    ├── workspace_tests.py         # Full workspace runner with serial timing-sensitive phases
+    ├── test-cache-cargo.py        # Tests for dependency-cache and release-workflow policy
+    ├── test-coverage-runner.py    # Tests for coverage scheduling
+    ├── test-githooks.py           # Tests for pre-publish hook gates
+    ├── test-staged-snapshot.py    # Tests for staged-tree snapshots
+    ├── test-ui-verify.py          # Tests for ui_verify.py
+    └── test-workspace-tests.py    # Tests for workspace_tests.py
 ```
 
 ## Quick Start
 
+Run commands from the repository root. Environment setup scripts install prerequisites; run only those required for your target.
+
 ```bash
-./scripts/env/setup-android.sh        # Provision Android SDK, NDK, adb, build-tools, AVD
-./scripts/env/doctor.sh               # Verify all 7 target toolchains & connected devices
-./scripts/build/build-web.sh          # Build zero-JS WebAssembly bundle
-./scripts/build/build-theme-variants.sh # Build all 17 theme-feature WebAssembly variants
-./scripts/build/build-android-apk.sh --install
-./scripts/build/build-ios-sim.sh
-./scripts/bench/stress-bench.sh       # Run 27 benchmarks, stress matrix & automation release checks
-./scripts/bench/stress-bench.sh --runs 5 --write-report  # Update performance/BENCHMARK_REPORT.md
-./scripts/test/e2e-all.sh             # Run full E2E & release-stripping verification
+./scripts/env/setup-web.sh
+./scripts/env/setup-android.sh
+./scripts/env/doctor.sh
+
+./scripts/build/build-web.sh
+./scripts/build/build-theme-variants.sh
+./scripts/build/build-android-apk.sh
+./scripts/build/build-ios-sim.sh --no-launch
 ```
+
+Build wrappers create release artifacts by default. Android, Wear OS, HarmonyOS, and wearable wrappers deploy only when `--install` is explicitly passed. The iOS Simulator wrapper launches the built app unless `--no-launch` is passed.
+
+## UI Verification
+
+```bash
+python3 -B scripts/test/ui_verify.py example --suite quick
+python3 -B scripts/test/ui_verify.py example --suite matrix --json-out target/ui/matrix.json
+python3 -B scripts/test/ui_verify.py both --suite quick --agent-root ../euv-agent
+```
+
+The target defaults to `both`; use `example` when the sibling Agent checkout is unavailable. Suites are `quick`, `matrix`, and `full`. `--json-out` writes an `euv-ui-check/v1` report, including failures, and `--timeout` sets the overall wall-clock budget. See [UI-AUTOMATION.md](test/UI-AUTOMATION.md) for scheduling and evidence requirements.
+
+## Benchmarks and Reports
+
+```bash
+python3 -B scripts/bench/run-stress-report.py
+python3 -B scripts/bench/run-stress-report.py --runs 5 --write-report
+python3 -B scripts/bench/run-stress-report.py --json-out target/bench/summary.json --observability-out target/bench/observability.json
+```
+
+By default, the runner builds `euv-performance` in release mode, aggregates warmed benchmark runs, and executes stress, observability, and automation gates. `--write-report` overwrites `performance/BENCHMARK_REPORT.md`; omit it to leave that file unchanged. The exit code still reports gate failures. `scripts/bench/stress-bench.sh` remains a compatibility wrapper and forwards the same flags. Run `python3 -B scripts/bench/run-stress-report.py --help` for build, skip, and ledger options.
+
+## Full Verification
+
+```bash
+./scripts/test/e2e-all.sh
+```
+
+This runs formatting, clippy, workspace tests, CI parity checks, cross-target checks, native/WASM marker checks, observability validation, and release performance/stress gates.

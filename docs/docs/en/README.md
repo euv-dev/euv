@@ -2,15 +2,16 @@
 home: true
 title: Euv
 order: 0
-tagline: High-performance cross-platform native Rust UI framework targeting Web, Android, iOS, iPadOS, macOS, Windows, and Linux via direct system APIs.
+tagline: Build reactive Rust interfaces for desktop, mobile and the web.
 ---
 
 ## Why Euv
 
-`euv` replaces Web-only DOM diffing with a unified native Rust architecture:
+Euv turns Rust views into a retained scene graph. Signals update the nodes that read them, while `style!` applies typed rules such as `Width::Size`, `Height::Size`, `Space::Padding` and `Paint::Background`.
 
-- **Direct OS API Adapters**: Web, Android, iOS, iPadOS, macOS, Windows, and Linux with zero WebView overhead.
-- **Zero-Context Macros + IDE Go-to-Definition**: `view!` & newline-separated `style!` (7 typed domain enums: `Flex`, `Layout`, `Size`, `Space`, `Paint`, `Text`, `Interact`) compile straight to retained scene nodes while jumping to `euv::ViewElement` / `euv::ColumnElement` / `StyleApply` domain enums and custom component structs in rust-analyzer.
-- **Fine-Grained Push-Pull Reactivity & Freeze Router**: `Signal`, `Memo`, `Effect`, `Selector`, `LocalState`, `GlobalState`, `EventBus`, and lazy `PageRetention::Freeze` routing.
-- **Adaptive Native UX**: Persistent Twitter/X-style `EuvBottomNav`, horizontal swipe routing, live FPS telemetry pill, zero-overshoot drag-to-close / drag-to-expand `EuvDrawer` & `EuvSheet`, unified 1:1 width dropdowns, and exact glyph-advance input carets.
-- **17 Compiled Design Schemes & Eva Bold Markdown**: Zero runtime CSS parsing plus [Markdown Syntax & Eva Theme Showcase](./guide/markdown-syntax.md) and [Code Block](./components/code-block.md).
+- [Build a counter](./guide/getting-started.md) and run it with a desktop window or in headless mode.
+- [Browse the component catalog](./components/README.md) for buttons, inputs, navigation, overlays and data views.
+- [Explore the runtime](./guide/architecture.md) for rendering modes, game audio and route lifecycles.
+- [Render Markdown](./guide/markdown-syntax.md) with code blocks, tables and math.
+
+`euv` exports the runtime and macros. Add `euv-ui` for components, routing and 17 design schemes with light and dark modes.

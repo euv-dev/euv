@@ -1,6 +1,109 @@
 use super::*;
 
 #[test]
+fn mixed_route_resize_ime_and_memory_pressure_keep_the_showcase_responsive() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_with_viewport(true, RenderMode::Software, 390, 844, 2.0).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let viewports: [(u32, u32, f32); 7] = [
+        (1, 1, 1.0),
+        (120, 200, 2.0),
+        (320, 480, 1.5),
+        (844, 390, 1.0),
+        (0, 0, 1.0),
+        (961, 540, 1.0),
+        (390, 844, 2.0),
+    ];
+    for (idx, spec) in SHOWCASE_ROUTES.iter().enumerate() {
+        let _: bool = state
+            .get_route()
+            .set_if_changed(spec.get_path().to_string());
+        let _: FrameStats = app.step_game_frame(0.016).unwrap();
+        let _: bool = state.get_cmd_palette_open().set_if_changed(true);
+        let _: FrameStats = app.step_game_frame(0.016).unwrap();
+        let center: Point = find_a11y_center(&app, "Type a route or action...");
+        let _: FrameStats = click_at(&mut app, center);
+        assert!(
+            state.get_cmd_palette_open().get_untracked(),
+            "{}",
+            spec.get_path()
+        );
+        assert!(
+            state.get_cmd_palette_query().get_untracked().is_empty(),
+            "{}",
+            spec.get_path()
+        );
+        app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Enabled));
+        app.dispatch_window_event(WindowEvent::Ime(
+            wid,
+            ImeEvent::Preedit("输入👩‍💻".to_string(), None),
+        ));
+        app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+            visible: true,
+            height: 380.0,
+        });
+        let (width, height, scale): (u32, u32, f32) = viewports[idx % viewports.len()];
+        app.dispatch_window_event(WindowEvent::Resized(wid, width, height, scale));
+        state.toggle_theme_mode();
+        state.next_scheme();
+        let _: FrameStats = app.step_game_frame(0.016).unwrap();
+        assert!(
+            state.get_cmd_palette_open().get_untracked(),
+            "{}",
+            spec.get_path()
+        );
+        assert!(
+            state.get_cmd_palette_query().get_untracked().is_empty(),
+            "preedit committed on {}",
+            spec.get_path()
+        );
+        app.dispatch_window_event(WindowEvent::Ime(
+            wid,
+            ImeEvent::Commit("搜索🙂".to_string()),
+        ));
+        assert_eq!(
+            state.get_cmd_palette_query().get_untracked(),
+            "搜索🙂",
+            "{}",
+            spec.get_path()
+        );
+        app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Disabled));
+        let _: bool = state.get_cmd_palette_open().set_if_changed(false);
+        app.dispatch_system_event(SystemEvent::Background);
+        app.dispatch_system_event(SystemEvent::MemoryWarning(MemoryPressure::Critical));
+        app.dispatch_system_event(SystemEvent::Foreground);
+        app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+            visible: false,
+            height: 0.0,
+        });
+        app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
+        app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+        let _: bool = state.get_cmd_palette_query().set_if_changed(String::new());
+        let _: FrameStats = app.step_game_frame(0.016).unwrap();
+        assert!(app.get_running(), "unexpected exit on {}", spec.get_path());
+        assert!(
+            !app.get_renderer().get_display_list().is_empty(),
+            "empty frame on {}",
+            spec.get_path()
+        );
+        assert!(
+            !state.get_cmd_palette_open().get_untracked(),
+            "{}",
+            spec.get_path()
+        );
+        assert_eq!(state.get_route().get_untracked(), spec.get_path());
+    }
+    let _: bool = state.get_route().set_if_changed(ROUTE_OVERVIEW.to_string());
+    let _: FrameStats = app.step_game_frame(0.016).unwrap();
+    assert!(app.get_running());
+    assert!(!app.get_renderer().get_display_list().is_empty());
+    app.dispatch_window_event(WindowEvent::CloseRequested(wid));
+    assert!(!app.get_running());
+}
+
+#[test]
 fn water_scene_cell_accessors_never_panic_under_active_borrow() {
     reset_reactive_runtime();
     let (mut app, state): (App, ShowcaseState) =

@@ -14,6 +14,9 @@ pub(crate) const ENGINE_CALLER_SPIN_LIMIT_ACTIVE: u32 = 3_072;
 /// Idle spin-loop iterations executed by the calling thread before polling worker completion.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE_CALLER_SPIN_LIMIT_IDLE: u32 = 64;
+/// Top bit of the completion word; the bounded worker count occupies only low bits.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENGINE_DISPATCH_WAITER: usize = 1_usize << (usize::BITS - 1);
 /// Microsecond sleep between atomic worker wake-generation and completion polls.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE_POOL_POLL_INTERVAL_US: u64 = 50;

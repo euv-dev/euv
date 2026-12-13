@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn rounded_rect_rasterizes_on_a_default_sized_thread_stack() {
+    let handle: thread::JoinHandle<()> = thread::spawn(|| {
+        let mut renderer: SoftwareRenderer =
+            SoftwareRenderer::with_config(64, 40, RenderConfig::software());
+        let mut display_list: DisplayList = DisplayList::default();
+        display_list.reset(Size::new(64.0, 40.0), 1.0);
+        display_list.push(DrawCommand::Clear(COLOR_WHITE));
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(8.0, 8.0, 48.0, 24.0),
+            color: Color::rgb(37, 99, 235),
+            radius: CornerRadius::all(6.0),
+            border: Border::new(1.0, Color::rgb(15, 23, 42)),
+        });
+        let (_, shaded): (usize, usize) = renderer.render(&display_list, DamageRegion::full());
+        assert!(shaded > 0);
+        assert_eq!(renderer.get_framebuffer().get_width(), 64);
+    });
+    handle.join().unwrap();
+}
+
+#[test]
 fn cross_platform_pixel_parity_across_all_seven_platforms_and_render_modes() {
     reset_reactive_runtime();
     let mut hashes: Vec<u64> = Vec::new();
@@ -190,6 +211,305 @@ fn native_gpu_driver_probes_hardware_compiles_shaders_and_submits_batches() {
             assert!(info.get_shader_compiled());
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+struct NilDrawableLayerStub {
+    class: *mut c_void,
+    layer: *mut c_void,
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" fn nil_drawable_stub_next_drawable(
+    _this: *mut c_void,
+    _selector: *mut c_void,
+) -> *mut c_void {
+    null_mut()
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" fn nil_drawable_stub_set_object(
+    _this: *mut c_void,
+    _selector: *mut c_void,
+    _value: *mut c_void,
+) {
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" fn nil_drawable_stub_set_usize(
+    _this: *mut c_void,
+    _selector: *mut c_void,
+    _value: usize,
+) {
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" fn nil_drawable_stub_set_bool(
+    _this: *mut c_void,
+    _selector: *mut c_void,
+    _value: i8,
+) {
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn add_nil_drawable_stub_method(
+    class: *mut c_void,
+    name: &CStr,
+    implementation: *const c_void,
+    encoding: &CStr,
+) -> bool {
+    let selector: *mut c_void = unsafe { sel_registerName(name.as_ptr()) };
+    unsafe {
+        !selector.is_null()
+            && class_addMethod(class, selector, implementation, encoding.as_ptr()) != 0
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl NilDrawableLayerStub {
+    fn new() -> Option<Self> {
+        Self::with_name(c"EuvNilDrawableLayerStub")
+    }
+
+    fn with_name(name: &CStr) -> Option<Self> {
+        unsafe {
+            let superclass: *mut c_void = objc_getClass(c"NSObject".as_ptr());
+            let class: *mut c_void = objc_allocateClassPair(superclass, name.as_ptr(), 0);
+            if class.is_null() {
+                return None;
+            }
+            let methods_added: bool = add_nil_drawable_stub_method(
+                class,
+                c"nextDrawable",
+                nil_drawable_stub_next_drawable as *const c_void,
+                c"@@:",
+            ) && add_nil_drawable_stub_method(
+                class,
+                c"setDevice:",
+                nil_drawable_stub_set_object as *const c_void,
+                c"v@:@",
+            ) && add_nil_drawable_stub_method(
+                class,
+                c"setPixelFormat:",
+                nil_drawable_stub_set_usize as *const c_void,
+                c"v@:Q",
+            ) && add_nil_drawable_stub_method(
+                class,
+                c"setFramebufferOnly:",
+                nil_drawable_stub_set_bool as *const c_void,
+                c"v@:B",
+            );
+            if !methods_added {
+                objc_disposeClassPair(class);
+                return None;
+            }
+            objc_registerClassPair(class);
+            let layer: *mut c_void = class_createInstance(class, 0);
+            if layer.is_null() {
+                objc_disposeClassPair(class);
+                return None;
+            }
+            Some(Self { class, layer })
+        }
+    }
+
+    fn layer_handle(&self) -> usize {
+        self.layer as usize
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for NilDrawableLayerStub {
+    fn drop(&mut self) {
+        unsafe {
+            objc_release(self.layer);
+            objc_disposeClassPair(self.class);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn objc_getClass(name: *const i8) -> *mut c_void;
+    fn sel_registerName(name: *const i8) -> *mut c_void;
+    fn objc_allocateClassPair(
+        superclass: *mut c_void,
+        name: *const i8,
+        extra_bytes: usize,
+    ) -> *mut c_void;
+    fn class_addMethod(
+        class: *mut c_void,
+        selector: *mut c_void,
+        implementation: *const c_void,
+        types: *const i8,
+    ) -> i8;
+    fn objc_registerClassPair(class: *mut c_void);
+    fn class_createInstance(class: *mut c_void, extra_bytes: usize) -> *mut c_void;
+    fn objc_disposeClassPair(class: *mut c_void);
+    fn objc_release(object: *mut c_void);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn nil_metal_drawable_is_not_counted_as_presented_and_offscreen_submission_recovers() {
+    let stub: NilDrawableLayerStub = NilDrawableLayerStub::new().unwrap();
+    let mut driver: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+    driver.attach_metal_layer(stub.layer_handle());
+    let mut batch: GpuBatch = GpuBatch::default();
+    batch.set_scissor(Rect::new(0.0, 0.0, 16.0, 16.0));
+    batch.set_instances(vec![GpuQuadInstance {
+        rect: [0.0, 0.0, 16.0, 16.0],
+        clip: [0.0, 0.0, 16.0, 16.0],
+        color: [1.0, 0.0, 0.0, 1.0],
+        secondary_color: [1.0, 0.0, 0.0, 1.0],
+        radii: [0.0; 4],
+        stroke_or_blur: 0.0,
+        angle_rad: 0.0,
+        kind: 0,
+        reserved: 0,
+    }]);
+    for _ in 0..2 {
+        let result: Result<usize, PlatformError> =
+            driver.submit_batches(16, 16, COLOR_WHITE, slice::from_ref(&batch));
+        assert!(
+            matches!(result, Err(PlatformError::SurfaceError(_))),
+            "{result:?}"
+        );
+        assert_eq!(driver.get_submitted_frames(), 0);
+        assert_eq!(driver.get_uploaded_instances(), 0);
+        assert_eq!(driver.get_last_submitted_batches(), 0);
+        assert_eq!(driver.get_ring_cursor(), 0);
+        assert_eq!(driver.get_last_presented_time_ns(), 0);
+        assert_eq!(driver.get_last_gpu_exec_ns(), 0);
+    }
+    driver.attach_metal_layer(0);
+    let offscreen_calls: usize = driver
+        .submit_batches(16, 16, COLOR_WHITE, slice::from_ref(&batch))
+        .unwrap();
+    assert_eq!(offscreen_calls, 1);
+    assert_eq!(driver.get_submitted_frames(), 1);
+    assert_eq!(driver.get_uploaded_instances(), 1);
+}
+
+#[cfg(target_os = "macos")]
+fn nil_drawable_display_list(iteration: usize) -> DisplayList {
+    let mut display_list: DisplayList = DisplayList::default();
+    display_list.reset(Size::new(16.0, 16.0), 1.0);
+    display_list.push(DrawCommand::Clear(COLOR_WHITE));
+    display_list.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(iteration as f32, 0.0, 8.0, 8.0),
+        color: Color::rgb(37, 99, 235),
+        radius: CornerRadius::all(1.0),
+        border: Border::default(),
+    });
+    display_list
+}
+
+#[cfg(target_os = "macos")]
+fn assert_nil_drawable_staging_rollback(stub: &NilDrawableLayerStub, retained: bool) {
+    let mut renderer: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Metal,
+        16,
+        16,
+        RenderConfig::hardware_direct(),
+        false,
+    );
+    let mut display_list: DisplayList = nil_drawable_display_list(0);
+    if retained {
+        let submitted: (usize, usize) = renderer
+            .render(&display_list, DamageRegion::full())
+            .unwrap();
+        assert_eq!(submitted.0, 1);
+        assert_eq!(renderer.get_retained_batch_hits(), 0);
+    }
+    renderer
+        .get_mut_driver()
+        .attach_metal_layer(stub.layer_handle());
+    let (unrelated_slot, unrelated_fence): (usize, u64) = match renderer
+        .get_mut_resource_ring()
+        .acquire_staging(4096, GpuUploadPriority::RequiredFrame)
+    {
+        GpuRingAcquireResult::Acquired {
+            slot_index,
+            fence_id,
+            ..
+        } => (slot_index, fence_id),
+        _ => panic!("expected unrelated in-flight staging slot"),
+    };
+    let completed_before: u64 = renderer.get_resource_ring().get_completed_fence_id();
+    let in_flight_before: usize = renderer.get_resource_ring().in_flight_slot_count();
+    let deferred_before: u64 = renderer.get_resource_ring().get_deferred_frame_uploads();
+    let submitted_before: u64 = renderer.get_driver().get_submitted_frames();
+    let uploaded_before: u64 = renderer.get_driver().get_uploaded_instances();
+    let last_fence_before: u64 = renderer.get_last_fence_id();
+    let attempts: usize = GPU_RING_DEFAULT_SLOTS.saturating_mul(3);
+    for iteration in 0..attempts {
+        if !retained {
+            display_list = nil_drawable_display_list(iteration);
+        }
+        let result: Result<(usize, usize), PlatformError> =
+            renderer.render(&display_list, DamageRegion::full());
+        assert!(
+            matches!(&result, Err(PlatformError::SurfaceError(_))),
+            "{result:?}"
+        );
+        let ring: &GpuResourceRing = renderer.get_resource_ring();
+        assert_eq!(
+            ring.in_flight_slot_count(),
+            in_flight_before,
+            "retained={retained}"
+        );
+        assert_eq!(ring.get_completed_fence_id(), completed_before);
+        assert_eq!(ring.get_deferred_frame_uploads(), deferred_before);
+        let unrelated: GpuStagingSlot = ring.get_slots()[unrelated_slot];
+        assert!(unrelated.get_in_flight());
+        assert_eq!(unrelated.get_fence_id(), unrelated_fence);
+        assert_eq!(renderer.get_last_fence_id(), last_fence_before);
+        assert_eq!(
+            renderer.get_driver().get_submitted_frames(),
+            submitted_before
+        );
+    }
+    if retained {
+        assert_eq!(
+            renderer.get_retained_batch_hits(),
+            attempts as u64,
+            "retained={retained}"
+        );
+    }
+    renderer.get_mut_driver().attach_metal_layer(0);
+    let recovered: (usize, usize) = renderer
+        .render(&display_list, DamageRegion::full())
+        .unwrap();
+    assert_eq!(recovered.0, 1);
+    assert_eq!(
+        renderer.get_driver().get_submitted_frames(),
+        submitted_before + 1
+    );
+    assert_eq!(
+        renderer.get_driver().get_uploaded_instances(),
+        uploaded_before + 1
+    );
+    assert_eq!(
+        renderer.get_resource_ring().get_deferred_frame_uploads(),
+        deferred_before
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn nil_metal_drawable_failures_release_compiled_staging_slots() {
+    let stub: NilDrawableLayerStub =
+        NilDrawableLayerStub::with_name(c"EuvNilDrawableCompiledRendererStub").unwrap();
+    assert_nil_drawable_staging_rollback(&stub, false);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn nil_metal_drawable_failures_release_retained_staging_slots() {
+    let stub: NilDrawableLayerStub =
+        NilDrawableLayerStub::with_name(c"EuvNilDrawableRetainedRendererStub").unwrap();
+    assert_nil_drawable_staging_rollback(&stub, true);
 }
 
 #[test]
@@ -9869,4 +10189,122 @@ fn parallel_layout_solver_rebuilds_spatial_child_index_for_large_row_and_column(
             .get_width()
             > 0.0
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn metal_direct_gpu_scene_pass_exercises_4x_msaa_resolve_resize_ocean_and_drop() {
+    let fallback_drv: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Vulkan);
+    assert_eq!(fallback_drv.get_scene_msaa_samples(), 1);
+    let layer_cls: *mut c_void = objc_class("CAMetalLayer\0");
+    if layer_cls.is_null() {
+        return;
+    }
+    let metal_layer: *mut c_void = objc_send_ptr0(layer_cls, objc_sel("layer\0"));
+    if metal_layer.is_null() {
+        return;
+    }
+    macos_configure_metal_layer_defaults(metal_layer, PresentMode::Immediate);
+    let mut drv: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+    if drv.get_device_handle() == 0 || drv.get_pipeline_handle() == 0 {
+        return;
+    }
+    assert!(drv.get_scene_msaa_samples() >= 1);
+    drv.attach_metal_layer(metal_layer as usize);
+    let world: World3D = World3D::create_open_world_city();
+    let quality: RenderQualityConfig = RenderQualityConfig::default();
+    let init_snap: World3DSnapshot =
+        World3DSnapshot::capture(&world, 1, true, Vec::new(), Vec::new());
+    let snapshots: DoubleBufferedSnapshot<World3DSnapshot> = DoubleBufferedSnapshot::new(init_snap);
+    let (mesh_buf, mesh_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+        world.build_gpu_mesh_buffer(World3D::allocate_gpu_mesh_revision());
+    let pass_3d_a: DirectGpuScenePass =
+        DirectGpuScenePass::World3d(Box::new(world.build_gpu_scene_pass(
+            &snapshots,
+            0.5,
+            (128, 96),
+            &quality,
+            (&mesh_buf, mesh_ranges.as_slice()),
+        )));
+    let res_a: Result<usize, PlatformError> =
+        drv.submit_batches_with_scene_pass(128, 96, Color::rgb(0, 0, 0), &[], Some(&pass_3d_a));
+    assert!(res_a.is_ok());
+    let pass_3d_b: DirectGpuScenePass =
+        DirectGpuScenePass::World3d(Box::new(world.build_gpu_scene_pass(
+            &snapshots,
+            0.5,
+            (160, 120),
+            &quality,
+            (&mesh_buf, mesh_ranges.as_slice()),
+        )));
+    let res_b: Result<usize, PlatformError> =
+        drv.submit_batches_with_scene_pass(160, 120, Color::rgb(0, 0, 0), &[], Some(&pass_3d_b));
+    assert!(res_b.is_ok());
+    let mut pbr_pass: GpuPbrScenePass = GpuPbrScenePass::default();
+    pbr_pass.set_target_width(128);
+    pbr_pass.set_target_height(96);
+    let pass_pbr: DirectGpuScenePass = DirectGpuScenePass::PbrScene(Box::new(pbr_pass));
+    let res_pbr: Result<usize, PlatformError> =
+        drv.submit_batches_with_scene_pass(128, 96, Color::rgb(0, 0, 0), &[], Some(&pass_pbr));
+    assert!(res_pbr.is_ok());
+    let solver: LiquidFluidSolver = LiquidFluidSolver::default();
+    let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
+    solver.capture_snapshot_into(&mut snap);
+    let mut fluid_renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
+    let mut ocean_pass: Box<GpuOceanScenePass> = take_recycled_ocean_scene_pass();
+    fluid_renderer.build_gpu_ocean_pass_into(&snap, 128, 96, &mut ocean_pass);
+    let pass_ocean: DirectGpuScenePass = DirectGpuScenePass::OceanFluid(ocean_pass);
+    let res_ocean: Result<usize, PlatformError> =
+        drv.submit_batches_with_scene_pass(128, 96, Color::rgb(0, 0, 0), &[], Some(&pass_ocean));
+    assert!(res_ocean.is_ok());
+    drop(drv);
+}
+
+#[test]
+fn hardware_renderer_ring_full_retry_and_staging_rollback_preserve_slot_state() {
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Vulkan,
+        160,
+        120,
+        RenderConfig::hardware_direct(),
+        false,
+    );
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(160.0, 120.0), 1.0);
+    dl.push(DrawCommand::Clear(Color::rgb(12, 16, 24)));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(8.0, 8.0, 64.0, 32.0),
+        color: Color::rgb(56, 189, 248),
+        radius: CornerRadius::all(4.0),
+        border: Border::default(),
+    });
+    while matches!(
+        hw.get_mut_resource_ring()
+            .acquire_staging(64, GpuUploadPriority::RequiredFrame),
+        GpuRingAcquireResult::Acquired { .. }
+    ) {}
+    let first: Result<(usize, usize), PlatformError> = hw.render(&dl, DamageRegion::full());
+    assert!(first.is_ok());
+    while matches!(
+        hw.get_mut_resource_ring()
+            .acquire_staging(64, GpuUploadPriority::RequiredFrame),
+        GpuRingAcquireResult::Acquired { .. }
+    ) {}
+    let retained: Result<(usize, usize), PlatformError> = hw.render(&dl, DamageRegion::full());
+    assert!(retained.is_ok());
+    let mut ring: GpuResourceRing = GpuResourceRing::default();
+    let (slot_idx, fence_id): (usize, u64) =
+        match ring.acquire_staging(64, GpuUploadPriority::RequiredFrame) {
+            GpuRingAcquireResult::Acquired {
+                slot_index,
+                fence_id,
+                ..
+            } => (slot_index, fence_id),
+            _ => panic!("fresh staging ring must acquire slot"),
+        };
+    assert!(ring.get_slots()[slot_idx].get_in_flight());
+    HardwareRenderer::rollback_staging_acquisition(&mut ring, slot_idx, fence_id.wrapping_add(1));
+    assert!(ring.get_slots()[slot_idx].get_in_flight());
+    HardwareRenderer::rollback_staging_acquisition(&mut ring, slot_idx, fence_id);
+    assert!(!ring.get_slots()[slot_idx].get_in_flight());
 }

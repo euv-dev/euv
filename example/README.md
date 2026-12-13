@@ -4,7 +4,7 @@
 
 # euv-example
 
-**26-Route Modular Cross-Platform Reference Showcase, AI/Kit Studios & Interactive Stress Lab**
+**Interactive showcase for Euv components, games and rendering**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-example)](https://crates.io/crates/euv-example)
 [![Docs.rs](https://img.shields.io/docsrs/euv-example?style=flat-square)](https://docs.rs/euv-example)
@@ -20,28 +20,44 @@
 
 ## Overview
 
-`euv-example` is the official cross-platform reference showcase exercising [`euv`](../README.md) and [`euv-ui`](../ui/README.md) across desktop, mobile, web, wearable, and terminal targets. It spans 26 interactive routes including `/ai-studio` (streaming Markdown, AI chat, diff, JSON & 10k virtual logs), `/kit-gallery` (enterprise forms, layout, DataGrid, Kanban & inspector), all 17 Light/Dark themes, ECharts, 3D open-world driving, Blender 3D Studio, 6-DOF water physics, media playback, OTA updates, and interactive stress testing.
+The showcase has 26 routes. Try `/kit-gallery` for forms and data tables, `/ai-studio` for streaming Markdown and logs, `/game` for the 2D arena, `/game3d` for driving, and `/water` for the fluid simulation. The theme picker offers 17 design schemes, each in light and dark modes.
 
 ## Installation
 
 ```sh
-cargo add euv-example
+cargo install euv-example
 ```
 
 ## Usage
 
+Run `euv-example --interactive` with an installed binary. The following commands use the current **source checkout** and its launcher options:
+
 ```sh
-cargo run -p euv-example                     # Native desktop window
-cargo run -p euv-example -- --headless       # Headless deterministic verification
-./scripts/build/build-web.sh                 # Zero-JS WebAssembly bundle
+cargo run -p euv-example
+cargo run -p euv-example -- --single-frame
+cargo run -p euv-example -- --headless --software
+```
+
+The default desktop window stays open until closed. `--single-frame` opens the native window for one frame; `--headless --software` prints frame statistics without opening a window or audio device.
+
+The three game routes share the Sound toggle. A browser needs a user gesture to start playback. To check a mobile build, trigger an effect, mute it, unmute it, then leave the game. See [game audio](../docs/docs/en/guide/architecture.md#game-audio) for the playback backends.
+
+Build a browser bundle or an Android APK with the corresponding SDK installed:
+
+```sh
+bash scripts/build/build-web.sh
+bash scripts/build/build-android-apk.sh --release --abi arm64-v8a
 ```
 
 ## Verification
+
+From the workspace root:
 
 ```sh
 cargo run -p euv-cli -- fmt --check
 cargo clippy -p euv-example --all-features --all-targets -- -D warnings
 cargo test -p euv-example --all-features
+python3 -B scripts/test/ui_verify.py example --suite quick
 ```
 
 ## License

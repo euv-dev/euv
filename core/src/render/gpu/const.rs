@@ -124,6 +124,10 @@ fn euv_ocean_fragment(in: OceanVertOut) -> @location(0) vec4<f32> {
 }
 "#;
 /// Photorealistic ocean optical Apple Metal (MSL) shader compiled into a resident `MTLRenderPipelineState` during precompilation.
+#[cfg(target_arch = "wasm32")]
+pub const MSL_FLUID_OCEAN_SHADER: &str = "";
+/// Photorealistic ocean optical Apple Metal (MSL) shader compiled into a resident `MTLRenderPipelineState` during precompilation.
+#[cfg(not(target_arch = "wasm32"))]
 pub const MSL_FLUID_OCEAN_SHADER: &str = r#"#include <metal_stdlib>
 using namespace metal;
 struct OceanUniforms {
@@ -222,6 +226,10 @@ void main() {
 }
 "#;
 /// Photorealistic ocean optical HLSL Shader Model 6.0 shader for Windows Direct3D 12 targets.
+#[cfg(target_arch = "wasm32")]
+pub const HLSL_FLUID_OCEAN_SHADER: &str = "";
+/// Photorealistic ocean optical HLSL Shader Model 6.0 shader for Windows Direct3D 12 targets.
+#[cfg(not(target_arch = "wasm32"))]
 pub const HLSL_FLUID_OCEAN_SHADER: &str = r#"cbuffer OceanUniforms : register(b0) {
     float4 viewport_time_agitation;
     float4 sun_dir_horizon;
@@ -251,6 +259,10 @@ float4 euv_ocean_fragment(OceanVertOut i) : SV_Target {
 }
 "#;
 /// Unified hardware GPU Ocean + Origami Boat and Instanced 3D PBR Open-World Apple Metal (MSL) shader suite.
+#[cfg(target_arch = "wasm32")]
+pub const MSL_GPU_SCENE_SHADER: &str = "";
+/// Unified hardware GPU Ocean + Origami Boat and Instanced 3D PBR Open-World Apple Metal (MSL) shader suite.
+#[cfg(not(target_arch = "wasm32"))]
 pub const MSL_GPU_SCENE_SHADER: &str = r#"#include <metal_stdlib>
 using namespace metal;
 struct GpuOceanUniform {
@@ -2231,6 +2243,11 @@ fragment float4 euv_scene_3d_mesh_frag(
 /// Lowercase device-name token identifying Apple Metal simulator drivers where `MTLBinaryArchive` serialization aborts.
 pub(crate) const MTL_SIMULATOR_TOKEN: &str = "simulator";
 
+/// Transient Metal surface failure returned when no drawable is available for presentation.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const ERR_METAL_DRAWABLE_UNAVAILABLE: &str =
+    "Metal drawable unavailable; frame was not presented";
+
 /// Lowercase device-name token identifying virtualized GPUs where `MTLBinaryArchive` serialization is unsafe.
 pub(crate) const MTL_VIRTUAL_TOKEN: &str = "virtual";
 
@@ -2571,6 +2588,36 @@ pub(crate) const MTL_LOAD_ACTION_LOAD: usize = 1;
 pub(crate) const MTL_LOAD_ACTION_CLEAR: usize = 2;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_STORE_ACTION_STORE: usize = 1;
+/// Metal `MTLStoreActionMultisampleResolve` (`2`) resolving MSAA tile buffers straight into the 1x output texture.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_STORE_ACTION_MULTISAMPLE_RESOLVE: usize = 2;
+/// Metal `MTLTextureType2DMultisample` (`4`) for 4x MSAA scene render targets.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_TEXTURE_TYPE_2D_MULTISAMPLE: usize = 4;
+/// Metal `MTLStorageModeMemoryless` (`3`) for zero-RAM Apple Silicon on-chip tile MSAA buffers.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_STORAGE_MODE_MEMORYLESS_GPU: usize = 3;
+/// Preferred Metal MSAA sample count (`4x`) for `World3d` and `PbrScene` offscreen geometry passes.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SCENE_MSAA_SAMPLES: usize = 4;
+/// Objective-C selector querying `MTLDevice.supportsTextureSampleCount:`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SUPPORTS_TEXTURE_SAMPLE_COUNT: &str = "supportsTextureSampleCount:\0";
+/// Objective-C selector setting `MTLRenderPipelineDescriptor.rasterSampleCount` on modern Apple OSes.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SET_RASTER_SAMPLE_COUNT: &str = "setRasterSampleCount:\0";
+/// Objective-C selector setting `MTLTextureDescriptor.sampleCount` / `MTLRenderPipelineDescriptor.sampleCount`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SET_SAMPLE_COUNT: &str = "setSampleCount:\0";
+/// Objective-C selector setting `MTLTextureDescriptor.textureType`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SET_TEXTURE_TYPE: &str = "setTextureType:\0";
+/// Objective-C selector setting `MTLRenderPassColorAttachmentDescriptor.resolveTexture`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SET_RESOLVE_TEXTURE: &str = "setResolveTexture:\0";
+/// Binary archive hash salt differentiating 4x MSAA scene pipelines from legacy 1x disk caches.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_PIPELINE_CACHE_MSAA_SALT: &[u8] = b"scene-msaa4-v1";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_PRIMITIVE_TYPE_TRIANGLE: usize = 3;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

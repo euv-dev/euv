@@ -31,6 +31,29 @@ class VerifyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing"):
                 ui.selection(crate, "full", names[1:])
 
+    def test_quick_agent_checks_stream_labels_and_rejects_incomplete_inventories(self):
+        case = "tests::chat_ux_topology::r#fn::mounted_topology_tracks_real_subagent_streams_swarm_a2a_and_trailing_calls"
+        inventory = list(dict.fromkeys([*ui.QUICK["euv_agent_app"], case]))
+        selected = ui.selection("euv_agent_app", "quick", inventory)
+        groups = ui.batches("euv_agent_app", "quick", selected)
+        self.assertEqual(sum(group.count(case) for group in groups), 1)
+        with self.assertRaisesRegex(ValueError, "mounted_topology_tracks_real_subagent_streams"):
+            ui.selection("euv_agent_app", "quick", [name for name in inventory if name != case])
+
+    def test_quick_ui_covers_focused_carets_across_theme_switches(self):
+        case = "tests::touch_selection_ui_consistency::r#fn::focused_caret_tracks_live_scheme_and_mode_without_remount"
+        inventory = list(dict.fromkeys([*ui.QUICK["euv_ui"], case]))
+        self.assertIn(case, ui.selection("euv_ui", "quick", inventory))
+        with self.assertRaisesRegex(ValueError, "focused_caret_tracks_live"):
+            ui.selection("euv_ui", "quick", [name for name in inventory if name != case])
+
+    def test_quick_example_requires_the_command_palette_pixel_check(self):
+        case = "tests::showcase::platform_web::r#fn::command_palette_search_surround_matches_modal_in_light_and_dark"
+        inventory = list(dict.fromkeys([*ui.QUICK["euv_example"], case]))
+        self.assertIn(case, ui.selection("euv_example", "quick", inventory))
+        with self.assertRaisesRegex(ValueError, "command_palette_search_surround"):
+            ui.selection("euv_example", "quick", [name for name in inventory if name != case])
+
     def test_list_cannot_silently_select_nothing(self):
         self.assertEqual(ui.inventory("a::press: test\nb::press: test\n"), ["a::press", "b::press"])
         for output in ("", "not a test", "a: test\na: test\n"):
@@ -61,10 +84,37 @@ class VerifyTests(unittest.TestCase):
             self.assertFalse(summary["passed"])
             self.assertIn("Cargo.toml", summary["workspaces"]["agent"]["error"])
 
+    def test_agent_build_refuses_missing_or_stale_lock_without_writing_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            manifest = root / "Cargo.toml"
+            lock = root / "Cargo.lock"
+            source = root / "lib.rs"
+            source.write_text("#[test] fn smoke() {}\n", encoding="utf-8")
+            manifest.write_text(
+                '[package]\nname = "euv-agent-app"\nversion = "1.0.0"\nedition = "2021"\n'
+                '[lib]\npath = "lib.rs"\n[profile.fast]\ninherits = "dev"\nincremental = false\n',
+                encoding="utf-8",
+            )
+            profile, packages = ui.WORKSPACES["agent"]
+            with self.assertRaisesRegex(ValueError, "--locked"):
+                ui.build(root, profile, packages, 60)
+            self.assertFalse(lock.exists())
+            subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, check=True)
+            original = lock.read_bytes()
+            self.assertEqual(set(ui.build(root, profile, packages, 60)), {"euv_agent_app"})
+            self.assertEqual(original, lock.read_bytes())
+            manifest.write_text(manifest.read_text(encoding="utf-8").replace("1.0.0", "1.0.1"), encoding="utf-8")
+            report = ui.workspace("agent", root, "quick", 60)
+            self.assertFalse(report["passed"])
+            self.assertIn("--locked", report["error"])
+            self.assertEqual(original, lock.read_bytes())
+
     def test_failure_names_have_commands_to_replay_the_failed_case_only(self):
         report = ui.results(["tests::ok", "tests::bad"], "test tests::ok ... ok\ntest tests::bad ... FAILED\n", 101)
         commands = ui.replay("euv_agent_app", report)
-        self.assertEqual(commands, [["cargo", "test", "--profile", "fast", "-p", "euv-agent-app", "--lib", "--", "--exact", "tests::bad", "--test-threads=1", "--nocapture"]])
+        self.assertEqual(commands, [["cargo", "test", "--locked", "--profile", "fast", "-p", "euv-agent-app", "--lib", "--", "--exact", "tests::bad", "--test-threads=1", "--nocapture"]])
+        self.assertNotIn("--locked", ui.replay("euv_example", report)[0])
         self.assertEqual(ui.replay("euv_example", {"failed": [], "missing": []}), [])
 
     def test_empty_run_with_zero_exit_is_not_a_pass(self):
@@ -108,7 +158,7 @@ class VerifyTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
     def test_slow_first_workspace_cannot_starve_the_second(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n", encoding="utf-8")
             cargo = root / "cargo"
             exe = root / "agent-tests"
@@ -161,7 +211,7 @@ class VerifyTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "POSIX process-group cleanup")
     def test_timeout_kills_real_child_and_pipe_holding_descendant(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             descendant_pid = root / "descendant.pid"
             child_pid = root / "child.pid"
             descendant = (
@@ -210,7 +260,7 @@ class VerifyTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "POSIX process-group cleanup")
     def test_timeout_drain_is_bounded_and_retains_partial_output(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             descendant_pid = root / "detached.pid"
             descendant = (
                 "import os, pathlib, time; "
@@ -241,7 +291,7 @@ class VerifyTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "POSIX runner interruption and process groups")
     def test_running_sentinel_and_interruption_keep_one_failing_run_id(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n", encoding="utf-8")
             child_pid = root / "cargo.pid"
             descendant_pid = root / "descendant.pid"
@@ -303,7 +353,7 @@ class VerifyTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
     def test_each_batch_gets_a_disposable_private_temp_directory(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             observations = root / "tempdirs.jsonl"
             executable = root / "fake-test"
             executable.write_text(
@@ -334,7 +384,7 @@ class VerifyTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
     def test_ignored_cases_fail_every_lane_and_name_the_ignored_tests(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             executable = root / "ignored-test"
             executable.write_text(
                 f"#!{sys.executable}\n"
@@ -363,7 +413,7 @@ class VerifyTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "POSIX runner process groups")
     def test_end_to_end_overall_timeout_preserves_finished_sibling_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n", encoding="utf-8")
             (root / "bin").mkdir()
             packages = ("euv_example", "euv_ui", "euv_automation")

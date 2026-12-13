@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
 
 env:
+  CARGO_INCREMENTAL: '0'
   CARGO_TERM_COLOR: always
   # Keep sub-millisecond worker probes out of competing render tests.
   RUST_TEST_THREADS: '1'
@@ -331,7 +332,7 @@ jobs:
       - name: checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
       - name: setup java 17
         uses: actions/setup-java@v5
         with:
@@ -436,7 +437,7 @@ jobs:
       - name: checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
       - name: install rust toolchain
         uses: dtolnay/rust-toolchain@stable
       - name: build and archive release binaries
@@ -471,7 +472,7 @@ jobs:
       - name: checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
       - name: install rust webassembly target
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -507,7 +508,7 @@ jobs:
       - name: checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
       - name: install rust ios simulator target
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -536,7 +537,7 @@ jobs:
 
   publish:
     permissions:
-      contents: write
+      contents: read
     needs: [setup, check, tests, coverage, clippy, build]
     if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success'
     runs-on: ubuntu-latest
@@ -546,7 +547,7 @@ jobs:
       - name: checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
       - name: setup rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -570,28 +571,11 @@ jobs:
           crate sync
           crate fmt
           cargo run -p euv-cli -- fmt
-          if git diff --quiet; then
-            echo "Workspace already in sync and formatted"
-          else
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add -u
-            git commit -m "chore: sync workspace member deps and apply crate fmt and euv fmt"
-            crate fmt
-            cargo run -p euv-cli -- fmt
-            if ! git diff --quiet; then
-              git add -u
-              git commit --amend --no-edit
-            fi
-            git diff --quiet
-            git diff --cached --quiet
-            git push origin HEAD:master
-            echo "Committed and pushed sync + fmt"
-          fi
           crate fmt --check
           cargo run -p euv-cli -- fmt --check
-          git diff --quiet
-          git diff --cached --quiet
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD
+          test -z "$(git ls-files --others --exclude-standard)"
       - name: publish to crates.io
         id: publish
         env:
@@ -626,7 +610,7 @@ jobs:
       - name: checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - name: download all multi-platform installer assets
         uses: actions/download-artifact@v4
@@ -642,7 +626,7 @@ jobs:
           REPO_NAME="${{ github.event.repository.name }}"
           git archive --format=tar.gz --prefix="${REPO_NAME}-${VERSION}/" HEAD > "release-assets/${REPO_NAME}-${VERSION}.tar.gz"
           ls -lh release-assets/
-      - name: create or update release with multi-platform installers
+      - name: create release with multi-platform installers
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -658,6 +642,20 @@ jobs:
           LINUX_ASSET="euv-${VERSION}-linux-x86_64.tar.gz"
           WASM_ASSET="euv-${VERSION}-web-wasm.tar.gz"
           SRC_ASSET="${{ github.event.repository.name }}-${VERSION}.tar.gz"
+          EXPECTED_ASSETS=(
+            "$APK_ASSET"
+            "$IOS_ASSET"
+            "$MACOS_ASSET"
+            "$WINDOWS_ASSET"
+            "$LINUX_ASSET"
+            "$WASM_ASSET"
+            "$SRC_ASSET"
+          )
+          UPLOAD_PATHS=()
+          for asset in "${EXPECTED_ASSETS[@]}"; do
+            test -s "release-assets/${asset}"
+            UPLOAD_PATHS+=("release-assets/${asset}")
+          done
           PACKAGES=(
             "euv-core"
             "euv-macros"
@@ -670,6 +668,7 @@ jobs:
             "euv-performance"
           )
           NOTES_FILE="$(mktemp)"
+          trap 'rm -f "$NOTES_FILE"' EXIT
           {
             printf '## Release %s\n\n' "$TAG"
             printf '### Multi-Platform Installers & Client Packages\n\n'
@@ -690,10 +689,7 @@ jobs:
                 "$pkg" "$pkg" "$VERSION" "$pkg" "$VERSION"
             done
           } > "$NOTES_FILE"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber
-            gh release edit "$TAG" --notes-file "$NOTES_FILE"
-          else
-            gh release create "$TAG" --title "$TAG" --notes-file "$NOTES_FILE" --latest release-assets/*
-          fi
-          rm -f "$NOTES_FILE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$TAG" = "v$VERSION"
+          git push --no-follow-tags origin "$GITHUB_SHA:refs/tags/$TAG"
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$NOTES_FILE" --latest "${UPLOAD_PATHS[@]}"

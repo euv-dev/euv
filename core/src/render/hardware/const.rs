@@ -220,10 +220,40 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
     if (kind == 7u || kind == 8u) {
         let ext_dims = max(vec2<f32>(textureDimensions(external_tex)), vec2<f32>(1.0, 1.0));
-        let half_px = vec2<f32>(0.5, 0.5) / ext_dims;
+        let inv_dims = vec2<f32>(1.0, 1.0) / ext_dims;
+        let half_px = vec2<f32>(0.5, 0.5) * inv_dims;
+        let max_uv = vec2<f32>(1.0, 1.0) - half_px;
         let raw_uv = select(in.uv, in.pos.xy / max(u_layer.viewport, vec2<f32>(1.0, 1.0)), kind == 8u);
-        let safe_uv = clamp(raw_uv, half_px, vec2<f32>(1.0, 1.0) - half_px);
-        let ext_texel = textureSample(external_tex, u_sampler, safe_uv);
+        let safe_uv = clamp(raw_uv, half_px, max_uv);
+        var ext_texel = textureSampleLevel(external_tex, u_sampler, safe_uv, 0.0);
+        if (kind == 7u && ext_dims.x >= 64.0 && ext_dims.y >= 64.0) {
+            let luma_w = vec3<f32>(0.299, 0.587, 0.114);
+            let l_m = dot(ext_texel.rgb, luma_w);
+            let l_nw = dot(textureSampleLevel(external_tex, u_sampler, clamp(safe_uv + vec2<f32>(-0.5, -0.5) * inv_dims, half_px, max_uv), 0.0).rgb, luma_w);
+            let l_ne = dot(textureSampleLevel(external_tex, u_sampler, clamp(safe_uv + vec2<f32>(0.5, -0.5) * inv_dims, half_px, max_uv), 0.0).rgb, luma_w);
+            let l_sw = dot(textureSampleLevel(external_tex, u_sampler, clamp(safe_uv + vec2<f32>(-0.5, 0.5) * inv_dims, half_px, max_uv), 0.0).rgb, luma_w);
+            let l_se = dot(textureSampleLevel(external_tex, u_sampler, clamp(safe_uv + vec2<f32>(0.5, 0.5) * inv_dims, half_px, max_uv), 0.0).rgb, luma_w);
+            let l_min = min(l_m, min(min(l_nw, l_ne), min(l_sw, l_se)));
+            let l_max = max(l_m, max(max(l_nw, l_ne), max(l_sw, l_se)));
+            let l_range = l_max - l_min;
+            if (l_range >= max(0.0312, l_max * 0.125)) {
+                let dir_raw = vec2<f32>(-((l_nw + l_ne) - (l_sw + l_se)), (l_nw + l_sw) - (l_ne + l_se));
+                let dir_reduce = max((l_nw + l_ne + l_sw + l_se) * 0.03125, 0.0078125);
+                let rcp_dir_min = 1.0 / (min(abs(dir_raw.x), abs(dir_raw.y)) + dir_reduce);
+                let dir = clamp(dir_raw * rcp_dir_min, vec2<f32>(-8.0, -8.0), vec2<f32>(8.0, 8.0)) * inv_dims;
+                let rgb_a = 0.5 * (
+                    textureSampleLevel(external_tex, u_sampler, clamp(safe_uv + dir * (1.0 / 3.0 - 0.5), half_px, max_uv), 0.0).rgb
+                    + textureSampleLevel(external_tex, u_sampler, clamp(safe_uv + dir * (2.0 / 3.0 - 0.5), half_px, max_uv), 0.0).rgb
+                );
+                let rgb_b = rgb_a * 0.5 + 0.25 * (
+                    textureSampleLevel(external_tex, u_sampler, clamp(safe_uv - dir * 0.5, half_px, max_uv), 0.0).rgb
+                    + textureSampleLevel(external_tex, u_sampler, clamp(safe_uv + dir * 0.5, half_px, max_uv), 0.0).rgb
+                );
+                let l_b = dot(rgb_b, luma_w);
+                let aa_rgb = select(rgb_b, rgb_a, l_b < l_min || l_b > l_max);
+                ext_texel = vec4<f32>(aa_rgb, ext_texel.a);
+            }
+        }
         let ext_cov = select(1.0, cov_box, r > 0.001);
         return vec4<f32>(ext_texel.rgb * in.color.rgb, ext_texel.a * in.color.a * ext_cov * clip_cov);
     }
@@ -317,6 +347,11 @@ fn fs_blur_upsample(in: BlurVertexOut) -> @location(0) vec4<f32> {
 "#;
 
 /// Apple Metal Shading Language (MSL) 64-byte `GpuPrimitiveInstance` instanced uber-shader covering all 8 `PrimKind` variants for macOS, iOS, and iPadOS.
+#[cfg(target_arch = "wasm32")]
+pub const MSL_UI_SHADER: &str = "";
+
+/// Apple Metal Shading Language (MSL) 64-byte `GpuPrimitiveInstance` instanced uber-shader covering all 8 `PrimKind` variants for macOS, iOS, and iPadOS.
+#[cfg(not(target_arch = "wasm32"))]
 pub const MSL_UI_SHADER: &str = r#"
 #include <metal_stdlib>
 using namespace metal;
@@ -536,10 +571,39 @@ fragment float4 euv_ui_fragment(
     }
     if (kind == 7u || kind == 8u) {
         float2 ext_dims = max(float2(float(external_tex.get_width()), float(external_tex.get_height())), float2(1.0f));
-        float2 half_px = float2(0.5f) / ext_dims;
+        float2 inv_dims = float2(1.0f) / ext_dims;
+        float2 half_px = float2(0.5f) * inv_dims;
+        float2 max_uv = float2(1.0f) - half_px;
         float2 raw_uv = (kind == 8u) ? (in.position.xy / ext_dims) : in.uv;
-        float2 safe_uv = clamp(raw_uv, half_px, float2(1.0f) - half_px);
-        float4 ext_texel = external_tex.sample(linear_sampler, safe_uv);
+        float2 safe_uv = clamp(raw_uv, half_px, max_uv);
+        float4 ext_texel = external_tex.sample(linear_sampler, safe_uv, level(0.0f));
+        if (kind == 7u && ext_dims.x >= 64.0f && ext_dims.y >= 64.0f) {
+            float3 luma_w = float3(0.299f, 0.587f, 0.114f);
+            float l_m = dot(ext_texel.rgb, luma_w);
+            float l_nw = dot(external_tex.sample(linear_sampler, clamp(safe_uv + float2(-0.5f, -0.5f) * inv_dims, half_px, max_uv), level(0.0f)).rgb, luma_w);
+            float l_ne = dot(external_tex.sample(linear_sampler, clamp(safe_uv + float2(0.5f, -0.5f) * inv_dims, half_px, max_uv), level(0.0f)).rgb, luma_w);
+            float l_sw = dot(external_tex.sample(linear_sampler, clamp(safe_uv + float2(-0.5f, 0.5f) * inv_dims, half_px, max_uv), level(0.0f)).rgb, luma_w);
+            float l_se = dot(external_tex.sample(linear_sampler, clamp(safe_uv + float2(0.5f, 0.5f) * inv_dims, half_px, max_uv), level(0.0f)).rgb, luma_w);
+            float l_min = min(l_m, min(min(l_nw, l_ne), min(l_sw, l_se)));
+            float l_max = max(l_m, max(max(l_nw, l_ne), max(l_sw, l_se)));
+            float l_range = l_max - l_min;
+            if (l_range >= max(0.0312f, l_max * 0.125f)) {
+                float2 dir_raw = float2(-((l_nw + l_ne) - (l_sw + l_se)), (l_nw + l_sw) - (l_ne + l_se));
+                float dir_reduce = max((l_nw + l_ne + l_sw + l_se) * 0.03125f, 0.0078125f);
+                float rcp_dir_min = 1.0f / (min(abs(dir_raw.x), abs(dir_raw.y)) + dir_reduce);
+                float2 dir = clamp(dir_raw * rcp_dir_min, float2(-8.0f), float2(8.0f)) * inv_dims;
+                float3 rgb_a = 0.5f * (
+                    external_tex.sample(linear_sampler, clamp(safe_uv + dir * (1.0f / 3.0f - 0.5f), half_px, max_uv), level(0.0f)).rgb
+                    + external_tex.sample(linear_sampler, clamp(safe_uv + dir * (2.0f / 3.0f - 0.5f), half_px, max_uv), level(0.0f)).rgb
+                );
+                float3 rgb_b = rgb_a * 0.5f + 0.25f * (
+                    external_tex.sample(linear_sampler, clamp(safe_uv - dir * 0.5f, half_px, max_uv), level(0.0f)).rgb
+                    + external_tex.sample(linear_sampler, clamp(safe_uv + dir * 0.5f, half_px, max_uv), level(0.0f)).rgb
+                );
+                float l_b = dot(rgb_b, luma_w);
+                ext_texel.rgb = (l_b < l_min || l_b > l_max) ? rgb_a : rgb_b;
+            }
+        }
         float ext_cov = (r > 0.001f) ? cov_box : 1.0f;
         return float4(ext_texel.rgb * in.color.rgb, ext_texel.a * in.color.a * ext_cov * clip_cov);
     }
@@ -570,6 +634,11 @@ fragment float4 euv_ui_fragment(
 "#;
 
 /// Apple Metal Dual-Kawase / separable Gaussian `BackdropBlur` pass shader for macOS, iOS, and iPadOS.
+#[cfg(target_arch = "wasm32")]
+pub const MSL_BACKDROP_BLUR_SHADER: &str = "";
+
+/// Apple Metal Dual-Kawase / separable Gaussian `BackdropBlur` pass shader for macOS, iOS, and iPadOS.
+#[cfg(not(target_arch = "wasm32"))]
 pub const MSL_BACKDROP_BLUR_SHADER: &str = r#"
 #include <metal_stdlib>
 using namespace metal;
@@ -876,12 +945,41 @@ void main() {
     }
     if (kind == 7u || kind == 8u) {
         vec2 ext_dims = max(vec2(textureSize(u_external_tex, 0)), vec2(1.0));
-        vec2 half_px = vec2(0.5) / ext_dims;
+        vec2 inv_dims = vec2(1.0) / ext_dims;
+        vec2 half_px = vec2(0.5) * inv_dims;
+        vec2 max_uv = vec2(1.0) - half_px;
         vec2 raw_uv = (kind == 8u)
             ? (gl_FragCoord.xy / max(u_viewport, vec2(1.0)))
             : vec2(v_uv.x, 1.0 - v_uv.y);
-        vec2 safe_uv = clamp(raw_uv, half_px, vec2(1.0) - half_px);
-        vec4 ext_texel = texture(u_external_tex, safe_uv);
+        vec2 safe_uv = clamp(raw_uv, half_px, max_uv);
+        vec4 ext_texel = textureLod(u_external_tex, safe_uv, 0.0);
+        if (kind == 7u && ext_dims.x >= 64.0 && ext_dims.y >= 64.0) {
+            vec3 luma_w = vec3(0.299, 0.587, 0.114);
+            float l_m = dot(ext_texel.rgb, luma_w);
+            float l_nw = dot(textureLod(u_external_tex, clamp(safe_uv + vec2(-0.5, -0.5) * inv_dims, half_px, max_uv), 0.0).rgb, luma_w);
+            float l_ne = dot(textureLod(u_external_tex, clamp(safe_uv + vec2(0.5, -0.5) * inv_dims, half_px, max_uv), 0.0).rgb, luma_w);
+            float l_sw = dot(textureLod(u_external_tex, clamp(safe_uv + vec2(-0.5, 0.5) * inv_dims, half_px, max_uv), 0.0).rgb, luma_w);
+            float l_se = dot(textureLod(u_external_tex, clamp(safe_uv + vec2(0.5, 0.5) * inv_dims, half_px, max_uv), 0.0).rgb, luma_w);
+            float l_min = min(l_m, min(min(l_nw, l_ne), min(l_sw, l_se)));
+            float l_max = max(l_m, max(max(l_nw, l_ne), max(l_sw, l_se)));
+            float l_range = l_max - l_min;
+            if (l_range >= max(0.0312, l_max * 0.125)) {
+                vec2 dir_raw = vec2(-((l_nw + l_ne) - (l_sw + l_se)), (l_nw + l_sw) - (l_ne + l_se));
+                float dir_reduce = max((l_nw + l_ne + l_sw + l_se) * 0.03125, 0.0078125);
+                float rcp_dir_min = 1.0 / (min(abs(dir_raw.x), abs(dir_raw.y)) + dir_reduce);
+                vec2 dir = clamp(dir_raw * rcp_dir_min, vec2(-8.0), vec2(8.0)) * inv_dims;
+                vec3 rgb_a = 0.5 * (
+                    textureLod(u_external_tex, clamp(safe_uv + dir * (1.0 / 3.0 - 0.5), half_px, max_uv), 0.0).rgb
+                    + textureLod(u_external_tex, clamp(safe_uv + dir * (2.0 / 3.0 - 0.5), half_px, max_uv), 0.0).rgb
+                );
+                vec3 rgb_b = rgb_a * 0.5 + 0.25 * (
+                    textureLod(u_external_tex, clamp(safe_uv - dir * 0.5, half_px, max_uv), 0.0).rgb
+                    + textureLod(u_external_tex, clamp(safe_uv + dir * 0.5, half_px, max_uv), 0.0).rgb
+                );
+                float l_b = dot(rgb_b, luma_w);
+                ext_texel.rgb = (l_b < l_min || l_b > l_max) ? rgb_a : rgb_b;
+            }
+        }
         float ext_cov = (r > 0.001) ? cov_box : 1.0;
         frag_color = vec4(ext_texel.rgb * v_color.rgb, ext_texel.a * v_color.a * ext_cov * clip_cov);
         return;
@@ -957,6 +1055,11 @@ void main() {
 "#;
 
 /// Direct3D 11/12 HLSL vertex (`VSMain`) and pixel (`PSMain`) 64-byte `GpuPrimitiveInstance` uber-shader covering all 8 `PrimKind` variants.
+#[cfg(target_arch = "wasm32")]
+pub const HLSL_UI_SHADER: &str = "";
+
+/// Direct3D 11/12 HLSL vertex (`VSMain`) and pixel (`PSMain`) 64-byte `GpuPrimitiveInstance` uber-shader covering all 8 `PrimKind` variants.
+#[cfg(not(target_arch = "wasm32"))]
 pub const HLSL_UI_SHADER: &str = r#"
 cbuffer LayerUniforms : register(b0) {
     float2 viewport_size;
@@ -1179,12 +1282,41 @@ float4 PSMain(PSInput input) : SV_TARGET {
         uint ext_h = 1u;
         ExternalTex.GetDimensions(ext_w, ext_h);
         float2 ext_dims = max(float2((float)ext_w, (float)ext_h), float2(1.0, 1.0));
-        float2 half_px = float2(0.5, 0.5) / ext_dims;
+        float2 inv_dims = float2(1.0, 1.0) / ext_dims;
+        float2 half_px = float2(0.5, 0.5) * inv_dims;
+        float2 max_uv = float2(1.0, 1.0) - half_px;
         float2 raw_uv = (kind == 8u)
             ? (input.pos.xy / max(viewport_size, float2(1.0, 1.0)))
             : input.uv;
-        float2 safe_uv = clamp(raw_uv, half_px, float2(1.0, 1.0) - half_px);
-        float4 ext_texel = ExternalTex.Sample(LinearSampler, safe_uv);
+        float2 safe_uv = clamp(raw_uv, half_px, max_uv);
+        float4 ext_texel = ExternalTex.SampleLevel(LinearSampler, safe_uv, 0.0);
+        if (kind == 7u && ext_dims.x >= 64.0 && ext_dims.y >= 64.0) {
+            float3 luma_w = float3(0.299, 0.587, 0.114);
+            float l_m = dot(ext_texel.rgb, luma_w);
+            float l_nw = dot(ExternalTex.SampleLevel(LinearSampler, clamp(safe_uv + float2(-0.5, -0.5) * inv_dims, half_px, max_uv), 0.0).rgb, luma_w);
+            float l_ne = dot(ExternalTex.SampleLevel(LinearSampler, clamp(safe_uv + float2(0.5, -0.5) * inv_dims, half_px, max_uv), 0.0).rgb, luma_w);
+            float l_sw = dot(ExternalTex.SampleLevel(LinearSampler, clamp(safe_uv + float2(-0.5, 0.5) * inv_dims, half_px, max_uv), 0.0).rgb, luma_w);
+            float l_se = dot(ExternalTex.SampleLevel(LinearSampler, clamp(safe_uv + float2(0.5, 0.5) * inv_dims, half_px, max_uv), 0.0).rgb, luma_w);
+            float l_min = min(l_m, min(min(l_nw, l_ne), min(l_sw, l_se)));
+            float l_max = max(l_m, max(max(l_nw, l_ne), max(l_sw, l_se)));
+            float l_range = l_max - l_min;
+            if (l_range >= max(0.0312, l_max * 0.125)) {
+                float2 dir_raw = float2(-((l_nw + l_ne) - (l_sw + l_se)), (l_nw + l_sw) - (l_ne + l_se));
+                float dir_reduce = max((l_nw + l_ne + l_sw + l_se) * 0.03125, 0.0078125);
+                float rcp_dir_min = 1.0 / (min(abs(dir_raw.x), abs(dir_raw.y)) + dir_reduce);
+                float2 dir = clamp(dir_raw * rcp_dir_min, float2(-8.0, -8.0), float2(8.0, 8.0)) * inv_dims;
+                float3 rgb_a = 0.5 * (
+                    ExternalTex.SampleLevel(LinearSampler, clamp(safe_uv + dir * (1.0 / 3.0 - 0.5), half_px, max_uv), 0.0).rgb
+                    + ExternalTex.SampleLevel(LinearSampler, clamp(safe_uv + dir * (2.0 / 3.0 - 0.5), half_px, max_uv), 0.0).rgb
+                );
+                float3 rgb_b = rgb_a * 0.5 + 0.25 * (
+                    ExternalTex.SampleLevel(LinearSampler, clamp(safe_uv - dir * 0.5, half_px, max_uv), 0.0).rgb
+                    + ExternalTex.SampleLevel(LinearSampler, clamp(safe_uv + dir * 0.5, half_px, max_uv), 0.0).rgb
+                );
+                float l_b = dot(rgb_b, luma_w);
+                ext_texel.rgb = (l_b < l_min || l_b > l_max) ? rgb_a : rgb_b;
+            }
+        }
         float ext_cov = (r > 0.001) ? cov_box : 1.0;
         return float4(ext_texel.rgb * input.color.rgb, ext_texel.a * input.color.a * ext_cov * clip_cov);
     }
@@ -1215,6 +1347,11 @@ float4 PSMain(PSInput input) : SV_TARGET {
 "#;
 
 /// Direct3D 11/12 HLSL Dual-Kawase / separable Gaussian `BackdropBlur` pass shader.
+#[cfg(target_arch = "wasm32")]
+pub const HLSL_BACKDROP_BLUR_SHADER: &str = "";
+
+/// Direct3D 11/12 HLSL Dual-Kawase / separable Gaussian `BackdropBlur` pass shader.
+#[cfg(not(target_arch = "wasm32"))]
 pub const HLSL_BACKDROP_BLUR_SHADER: &str = r#"
 cbuffer BlurUniforms : register(b0) {
     float2 texel_size;

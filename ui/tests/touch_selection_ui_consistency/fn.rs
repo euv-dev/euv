@@ -10,7 +10,7 @@ fn headless_app(width: u32, height: u32) -> App {
 }
 
 fn srgb_luminance(c: Color) -> f64 {
-    let to_lin = |v: u8| -> f64 {
+    let to_lin: fn(u8) -> f64 = |v: u8| -> f64 {
         let s: f64 = f64::from(v) / 255.0;
         if s <= 0.03928 {
             s / 12.92
@@ -38,6 +38,193 @@ fn collect_descendants(tree: &SceneTree, root: NodeId, out: &mut Vec<NodeId>) {
             stack.push(ch);
         }
     }
+}
+
+#[test]
+fn focused_caret_tracks_live_scheme_and_mode_without_remount() {
+    for multiline in [false, true] {
+        reset_reactive_runtime();
+        clear_provided_theme();
+        let mut app: App = headless_app(400, 160);
+        let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+        let value: Signal<String> = Signal::new(String::new());
+        let field: NodeId = app.mount(|| {
+            provide_theme(theme.clone());
+            let tokens: ThemeTokens = theme.current_tokens();
+            if multiline {
+                EuvTextarea::new(value, "Notes".to_string(), tokens).mount()
+            } else {
+                EuvInput::new(value, "Search".to_string(), tokens).mount()
+            }
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(field));
+            },
+            (),
+        );
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            theme.toggle_mode();
+            for scheme in DesignScheme::all() {
+                theme.select_scheme(scheme);
+                let _: FrameStats = app.step_game_frame(0.001).unwrap();
+                let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+                let palette: ThemePalette = tokens.get_palette();
+                let mut list: DisplayList = DisplayList::default();
+                app.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        assert_eq!(tree.get_focus().focused_node(), Some(field));
+                        tree.set_caret_visible(true);
+                        PaintPass::build(
+                            tree,
+                            Size::new(400.0, 160.0),
+                            2.0,
+                            palette.get_background(),
+                            &mut list,
+                        );
+                    },
+                    (),
+                );
+                let caret: Color = list
+                    .get_commands()
+                    .iter()
+                    .find_map(|cmd: &DrawCommand| match cmd {
+                        DrawCommand::TextCaret {
+                            color,
+                            multiline: actual,
+                            ..
+                        } if *actual == multiline => Some(*color),
+                        _ => None,
+                    })
+                    .expect("focused editor must paint a caret");
+                let background: Color = app.get_scene().with_read(
+                    |tree: &SceneTree| {
+                        assert_eq!(
+                            tree.get_touch_selection_theme(),
+                            tokens.touch_selection_toolbar_theme()
+                        );
+                        tree.get_node(field)
+                            .unwrap()
+                            .style_ref()
+                            .get_paint()
+                            .background_color()
+                            .unwrap()
+                    },
+                    COLOR_TRANSPARENT,
+                );
+                assert_eq!(background, palette.get_card(), "{scheme:?}/{mode:?}");
+                assert_eq!(caret, palette.get_primary(), "{scheme:?}/{mode:?}");
+                let retained: Option<Color> = app
+                    .get_renderer()
+                    .get_display_list()
+                    .get_commands()
+                    .iter()
+                    .find_map(|command: &DrawCommand| match command {
+                        DrawCommand::TextCaret { color, .. } => Some(*color),
+                        _ => None,
+                    });
+                assert_eq!(retained, Some(caret), "retained {scheme:?}/{mode:?}");
+                assert!(
+                    contrast_ratio(caret, background) >= 4.5,
+                    "{scheme:?}/{mode:?}: {caret:?} on {background:?}"
+                );
+                if scheme == DesignScheme::Shadcn {
+                    let _: bool = value.set_if_changed("abc".to_string());
+                }
+            }
+        }
+        clear_provided_theme();
+    }
+    reset_reactive_runtime();
+}
+
+fn selection_theme_snapshot(scene: &SceneHandle) -> TouchSelectionToolbarTheme {
+    scene.with_read(
+        |tree: &SceneTree| tree.get_touch_selection_theme(),
+        TouchSelectionToolbarTheme::default(),
+    )
+}
+
+#[test]
+fn selection_theme_survives_scene_borrows_and_provider_replacement() {
+    reset_reactive_runtime();
+    clear_provided_theme();
+    let mut app: App = headless_app(400, 160);
+    let first: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let second: UiThemeState = UiThemeState::new(DesignScheme::Material, ThemeMode::Dark);
+    let _: NodeId = app.mount(|| {
+        provide_theme(first.clone());
+        EuvInput::new(
+            Signal::new(String::new()),
+            "Search".to_string(),
+            first.current_tokens(),
+        )
+        .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let scene: SceneHandle = app.get_scene().clone();
+    scene.with_write(
+        |_: &mut SceneTree| {
+            second.current_tokens().sync_touch_selection_theme(&scene);
+        },
+        (),
+    );
+    assert_eq!(
+        selection_theme_snapshot(&scene),
+        second.current_tokens().touch_selection_toolbar_theme()
+    );
+    with_context(app.get_context().clone(), || provide_theme(second.clone()));
+    first.select_scheme(DesignScheme::Fluent);
+    with_context(app.get_context().clone(), || first.toggle_mode());
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        selection_theme_snapshot(&scene),
+        second.current_tokens().touch_selection_toolbar_theme()
+    );
+    let _: bool = second.get_scheme().set_if_changed(DesignScheme::Stripe);
+    let _: FrameStats = app.step_frame().unwrap();
+    let resolved: TouchSelectionToolbarTheme =
+        second.current_tokens().touch_selection_toolbar_theme();
+    assert_eq!(selection_theme_snapshot(&scene), resolved);
+    clear_provided_theme();
+    second.select_scheme(DesignScheme::Linear);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(selection_theme_snapshot(&scene), resolved);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn selection_theme_binds_when_provider_precedes_the_scene() {
+    reset_reactive_runtime();
+    clear_provided_theme();
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Geist, ThemeMode::Dark);
+    provide_theme(theme.clone());
+    let mut app: App = headless_app(400, 160);
+    let _: NodeId = app.mount(|| {
+        EuvInput::new(
+            Signal::new(String::new()),
+            "Search".to_string(),
+            theme.current_tokens(),
+        )
+        .mount()
+    });
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        let _: bool = theme.get_mode().set_if_changed(mode);
+        let _: FrameStats = app.step_frame().unwrap();
+        let expected: ThemeTokens = ThemeTokens::resolve(DesignScheme::Geist, mode);
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                assert_eq!(
+                    tree.get_touch_selection_theme(),
+                    expected.touch_selection_toolbar_theme()
+                );
+            },
+            (),
+        );
+    }
+    clear_provided_theme();
+    reset_reactive_runtime();
 }
 
 #[test]
@@ -373,4 +560,98 @@ fn touch_selection_toolbar_matches_context_menu_rendered_spec_in_light_and_dark(
             }
         }
     }
+}
+
+#[test]
+fn standalone_command_and_table_track_live_theme_and_a11y_roles() {
+    reset_reactive_runtime();
+    clear_provided_theme();
+    let mut app: App = headless_app(640, 480);
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let sel_cmd: Signal<Option<usize>> = Signal::new(None);
+    let sel_frameless: Signal<Option<usize>> = Signal::new(None);
+    let cmd_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let frameless_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let table_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let cmd_cap: Rc<Cell<NodeId>> = Rc::clone(&cmd_ref);
+    let frameless_cap: Rc<Cell<NodeId>> = Rc::clone(&frameless_ref);
+    let table_cap: Rc<Cell<NodeId>> = Rc::clone(&table_ref);
+    let theme_mount: UiThemeState = theme.clone();
+    let _: NodeId = app.mount(move || {
+        provide_theme(theme_mount.clone());
+        let tok: ThemeTokens = theme_mount.current_tokens();
+        let standalone: NodeId =
+            EuvCommand::new(vec!["Overview".to_string()], sel_cmd, tok).mount();
+        let frameless: NodeId = EuvCommand::new(vec!["Search".to_string()], sel_frameless, tok)
+            .frameless(true)
+            .mount();
+        let table: NodeId = EuvTable::new(
+            vec!["Name".to_string(), "Role".to_string()],
+            vec![vec!["Alice".to_string(), "Admin".to_string()]],
+            tok,
+        )
+        .mount();
+        cmd_cap.set(standalone);
+        frameless_cap.set(frameless);
+        table_cap.set(table);
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(Style::default().column());
+        ctx.append(root, standalone);
+        ctx.append(root, frameless);
+        ctx.append(root, table);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    theme.toggle_mode();
+    let _: FrameStats = app.step_frame().expect("dark frame");
+    let dark_tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let dark_palette: ThemePalette = dark_tokens.get_palette();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let standalone_bg: Option<Color> = tree
+                .get_node(cmd_ref.get())
+                .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color());
+            assert_eq!(standalone_bg, Some(dark_palette.get_card()));
+            let frameless_node: &SceneNode = tree.get_node(frameless_ref.get()).expect("frameless");
+            assert_eq!(
+                frameless_node.style_ref().get_paint().background_color(),
+                None
+            );
+            assert_eq!(
+                frameless_node.style_ref().get_layout().get_overflow(),
+                Overflow::Visible
+            );
+            let table_node: &SceneNode = tree.get_node(table_ref.get()).expect("table");
+            assert_eq!(
+                table_node.style_ref().get_paint().background_color(),
+                Some(dark_palette.get_card())
+            );
+            assert_eq!(
+                table_node
+                    .a11y_props_ref()
+                    .map(|p: &A11yProps| p.get_role()),
+                Some(A11yRole::Region)
+            );
+            let mut descendants: Vec<NodeId> = Vec::new();
+            collect_descendants(tree, table_ref.get(), &mut descendants);
+            let has_list: bool = descendants.iter().any(|nid: &NodeId| {
+                tree.get_node(*nid)
+                    .and_then(|n: &SceneNode| n.a11y_props_ref())
+                    .is_some_and(|p: &A11yProps| p.get_role() == A11yRole::List)
+            });
+            let list_item_count: usize = descendants
+                .iter()
+                .filter(|nid: &&NodeId| {
+                    tree.get_node(**nid)
+                        .and_then(|n: &SceneNode| n.a11y_props_ref())
+                        .is_some_and(|p: &A11yProps| p.get_role() == A11yRole::ListItem)
+                })
+                .count();
+            assert!(has_list);
+            assert!(list_item_count >= 2);
+        },
+        (),
+    );
+    clear_provided_theme();
+    reset_reactive_runtime();
 }

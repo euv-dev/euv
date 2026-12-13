@@ -2,6 +2,8 @@
 """Unit tests verifying euv's .githooks enforce every pre-publish CI gate."""
 from __future__ import annotations
 
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -10,8 +12,11 @@ import runpy
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
+import tomllib
 import unittest
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRE_COMMIT_HOOK = REPO_ROOT / ".githooks" / "pre-commit"
@@ -39,6 +44,44 @@ def make_executable(path: Path, content: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+class StressParityTests(unittest.TestCase):
+    benchmark = "game3d_cinematic_max_rt_125pct"
+    scenarios = ("stress_game3d_240hz_stability", "stress_game3d_480hz_city_hud_pacing")
+
+    def verdict(self, cores, ci, *, benchmark_ms=50.0, p99_us=40_000.0, allocations=0.0):
+        verify = runpy.run_path(str(REPO_ROOT / "scripts/bench/run-stress-report.py"))["verify_all_gates"]
+        metric = {"name": self.benchmark, "ns_per_op": benchmark_ms * 1e6,
+                  "ops_per_sec": 1000.0 / benchmark_ms, "detail": "test"}
+        latency = {"iterations": 120, "p50_us": 1000.0, "p95_us": 2000.0, "p99_us": p99_us,
+                   "over_4_17ms_count": 0, "over_6_94ms_count": 0, "over_16_67ms_count": 0,
+                   "mean_allocs_per_frame": allocations}
+        payload = {"entries": [{"name": name, "latency": latency, "detail": "parity=true"}
+                               for name in self.scenarios]}
+        with patch.dict(os.environ), patch.object(os, "cpu_count", return_value=cores), redirect_stdout(StringIO()):
+            if ci is None:
+                os.environ.pop("CI", None)
+            else:
+                os.environ["CI"] = ci
+            failures = verify([metric], payload, True, True)
+        return {failure.partition(":")[0] for failure in failures
+                if failure.startswith(tuple(name + ":" for name in (self.benchmark, *self.scenarios)))}
+
+    def test_ci_flag_never_relaxes_local_frame_budgets(self):
+        for cores in (8, 18, None, 0):
+            for ci in (None, "true", "false"):
+                with self.subTest(cores=cores, ci=ci):
+                    self.assertEqual(self.verdict(cores, ci), {self.benchmark, *self.scenarios})
+                    self.assertEqual(self.verdict(cores, ci, benchmark_ms=4.0, p99_us=4000), set())
+
+    def test_small_hosts_have_the_same_limits_locally_and_in_ci(self):
+        for ci in (None, "true", "false"):
+            with self.subTest(ci=ci):
+                self.assertEqual(self.verdict(4, ci), set())
+                self.assertEqual(self.verdict(4, ci, benchmark_ms=90.1, p99_us=50_001),
+                                 {self.benchmark, *self.scenarios})
+                self.assertEqual(self.verdict(4, ci, allocations=1.0), set(self.scenarios))
+
+
 class PackageVersionTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory(prefix="euv-package-version-")
@@ -59,6 +102,40 @@ class PackageVersionTests(unittest.TestCase):
             f'[package]\nname = "euv-ui"\n{member}\n', encoding="utf-8",
         )
 
+    def test_version_cli_rejects_stale_ambiguous_or_empty_overrides_without_writes(self) -> None:
+        self.workspace()
+        root = self.manifest.parent
+        script = root / "scripts" / "package_version.py"
+        script.parent.mkdir()
+        script.write_bytes((REPO_ROOT / "scripts" / "package_version.py").read_bytes())
+        lock = root / "Cargo.lock"
+        version = "3.12.9"
+
+        def resolve(*options):
+            return subprocess.run(
+                [sys.executable, "-B", str(script), *options], cwd=root, timeout=20,
+                capture_output=True, text=True, env=dict(os.environ, CARGO_NET_OFFLINE="true"),
+            )
+
+        for options in ((), ("--version", version), (f"--version={version}",)):
+            result = resolve(*options)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), version)
+            self.assertFalse(lock.exists())
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, timeout=20, check=True)
+        before = lock.read_bytes()
+        for options in (
+            ("--version", "9.9.9"), ("--version=",), ("--version", "  "), ("--version",),
+            ("--ver", version), ("--version", "9.9.9", "--version", version),
+        ):
+            with self.subTest(options=options):
+                result = resolve(*options)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertTrue(result.stderr.strip())
+                self.assertEqual(lock.read_bytes(), before)
+        self.assertFalse((root / "dist").exists())
+
     def test_inherited_version_and_stale_override(self) -> None:
         self.workspace()
         self.assertEqual(self.reader(self.manifest), "3.12.9")
@@ -73,6 +150,23 @@ class PackageVersionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "one numeric project version"):
                     self.reader(self.manifest)
 
+    def test_missing_manifest_version_rejects_cargo_synthesized_default(self) -> None:
+        self.manifest.write_text(
+            '[package]\nname = "euv"\nedition = "2024"\n[workspace]\nmembers = ["ui"]\n',
+            encoding="utf-8",
+        )
+        (self.root / "ui/Cargo.toml").write_text(
+            '[package]\nname = "euv-ui"\nedition = "2024"\n', encoding="utf-8"
+        )
+        with self.assertRaisesRegex(ValueError, "one numeric project version"):
+            self.reader(self.manifest)
+
+    def test_rejects_an_explicit_empty_packaging_version(self) -> None:
+        self.workspace()
+        for expected in ("", "   "):
+            with self.subTest(expected=expected), self.assertRaisesRegex(ValueError, "does not match"):
+                self.reader(self.manifest, expected)
+
     def test_never_uses_a_fallback_for_unreadable_metadata(self) -> None:
         for text in (None, "[package"):
             with self.subTest(text=text):
@@ -80,6 +174,41 @@ class PackageVersionTests(unittest.TestCase):
                     self.manifest.write_text(text, encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "Cannot read"):
                     self.reader(self.manifest, "3.12.9")
+
+    def test_web_inventory_version_is_checked_before_any_manifest_write(self) -> None:
+        self.workspace()
+        self.manifest.write_text(self.manifest.read_text(encoding="utf-8").replace(
+            'members = ["ui"]', 'members = ["ui", "example"]'), encoding="utf-8")
+        example = self.root / "example"
+        (example / "src").mkdir(parents=True)
+        (example / "src/lib.rs").touch()
+        (example / "Cargo.toml").write_text(
+            '[package]\nname = "euv-example"\nversion.workspace = true\n', encoding="utf-8",
+        )
+        script = self.root / "scripts/build/write-release-manifest.py"
+        script.parent.mkdir(parents=True)
+        shutil.copyfile(REPO_ROOT / "scripts/build" / script.name, script)
+        shutil.copyfile(REPO_ROOT / "scripts/package_version.py", script.parents[1] / "package_version.py")
+        dist = self.root / "web"
+        dist.mkdir()
+        (dist / "index.html").write_text("<main>showcase</main>", encoding="utf-8")
+        output = dist / "euv-release.json"
+        command = [sys.executable, "-B", str(script), "--dist", str(dist)]
+        subprocess.run(command, cwd=self.root, capture_output=True, check=True)
+        expected = output.read_bytes()
+        self.assertEqual(json.loads(expected)["version"], "3.12.9")
+        subprocess.run([*command, "--version", "3.12.9"], cwd=self.root, capture_output=True, check=True)
+        self.assertEqual(output.read_bytes(), expected)
+        for version in ("3.12.8", "", "3.12.9-rc.1"):
+            with self.subTest(version=version):
+                result = subprocess.run([*command, "--version", version], cwd=self.root, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(output.read_bytes(), expected)
+        (self.root / "ui/Cargo.toml").write_text(
+            '[package]\nname = "euv-ui"\nversion = "3.12.8"\n', encoding="utf-8",
+        )
+        self.assertNotEqual(subprocess.run(command, cwd=self.root, capture_output=True).returncode, 0)
+        self.assertEqual(output.read_bytes(), expected)
 
     def test_windows_native_version_uses_the_configured_interpreter(self) -> None:
         workflow = (RUST_WORKFLOW.parent / "build-clients.yml").read_text(encoding="utf-8")
@@ -226,6 +355,7 @@ class EuvGitHooksTests(unittest.TestCase):
             "#!/usr/bin/env bash\n"
             "set -euo pipefail\n"
             "CMD=\"crate $*\"\n"
+            'if [[ "${CHECK_INCREMENTAL:-}" == 1 && "${CARGO_INCREMENTAL:-}" != 0 ]]; then echo "incremental compilation enabled" >&2; exit 91; fi\n'
             'if [[ "$1" == coverage ]]; then echo "crate test threads: ${RUST_TEST_THREADS:-unset}" >> "$STUB_LOG"; fi\n'
             "printf '%s\\n' \"$CMD\" >> \"$STUB_LOG\"\n"
             "if [[ -n \"${FAIL_PATTERN:-}\" && \"$CMD\" == *\"${FAIL_PATTERN}\"* ]]; then\n"
@@ -264,6 +394,7 @@ class EuvGitHooksTests(unittest.TestCase):
             "#!/usr/bin/env bash\n"
             "set -euo pipefail\n"
             "CMD=\"cargo $*\"\n"
+            'if [[ "${CHECK_INCREMENTAL:-}" == 1 && "${CARGO_INCREMENTAL:-}" != 0 ]]; then echo "incremental compilation enabled" >&2; exit 91; fi\n'
             'if [[ "$1" == test ]]; then echo "cargo test threads: ${RUST_TEST_THREADS:-unset}" >> "$STUB_LOG"; fi\n'
             "printf '%s\\n' \"$CMD\" >> \"$STUB_LOG\"\n"
             "if [[ -n \"${FAIL_PATTERN:-}\" && \"$CMD\" == *\"${FAIL_PATTERN}\"* ]]; then\n"
@@ -358,6 +489,64 @@ class EuvGitHooksTests(unittest.TestCase):
         )
         self.git("update-ref", "HEAD", commit)
 
+    def test_distribution_jobs_bind_to_the_verified_commit(self) -> None:
+        workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
+        for name in ("package-android", "package-native", "package-web-wasm", "package-ios-sim", "publish", "release"):
+            job = re.split(r"^  [a-z0-9-]+:$", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+            self.assertIn("ref: ${{ github.sha }}", job, name)
+            self.assertNotIn("ref: ${{ github.ref }}", job, name)
+        publish = workflow.split("\n  publish:\n", 1)[1].split("\n  release:\n", 1)[0]
+        self.assertNotIn("git commit", publish)
+        self.assertNotIn("git push", publish)
+        self.assertIn("git diff --exit-code HEAD", publish)
+
+    def test_release_never_replaces_an_existing_version(self) -> None:
+        repo = "euv"
+        remote = str(self.root / "upstream.git")
+        self.git("init", "--bare", remote)
+        self.git("remote", "add", "origin", remote)
+        head = self.git("rev-parse", "HEAD")
+        assets = [
+            "EuvShowcase-1.2.3-android-arm64.apk", "EuvShowcase-1.2.3-ios-sim.tar.gz",
+            f"{repo}-1.2.3-macos-arm64.tar.gz", f"{repo}-1.2.3-windows-x86_64.zip",
+            f"{repo}-1.2.3-linux-x86_64.tar.gz", f"{repo}-1.2.3-web-wasm.tar.gz", f"{repo}-1.2.3.tar.gz",
+        ]
+        for asset in assets:
+            self.write(f"release-assets/{asset}", "fixture")
+        release = RUST_WORKFLOW.read_text(encoding="utf-8").split("\n  release:\n", 1)[1]
+        script = release.rsplit("        run: |\n", 1)[1]
+        script = "\n".join(line.removeprefix("          ") for line in script.splitlines())
+        script = script.replace("${{ github.event.repository.name }}", repo).replace("${{ github.repository }}", f"test/{repo}")
+        script = script.replace("${{ needs.setup.outputs.version }}", "1.2.3").replace("${{ needs.setup.outputs.tag }}", "v1.2.3")
+        make_executable(self.bin_dir / "gh", '#!/bin/sh\nprintf "%s\\n" "$*" >> "$STUB_LOG"\n')
+
+        def publish(sha: str) -> subprocess.CompletedProcess[str]:
+            self.log_file.unlink(missing_ok=True)
+            env = dict(self.env, GITHUB_SHA=sha, GIT_ALLOW_PROTOCOL="file")
+            return subprocess.run(["bash", "-c", script], cwd=self.repo, env=env, capture_output=True, text=True, timeout=10)
+
+        missing = self.repo / "release-assets" / assets[0]
+        missing.unlink()
+        self.assertNotEqual(publish(head).returncode, 0)
+        self.assertEqual(self.git("ls-remote", "origin", "refs/tags/v1.2.3"), "")
+        self.assertEqual(self.logged_commands(), [])
+        missing.write_text("fixture", encoding="utf-8")
+        result = publish(head)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("ls-remote", "origin", "refs/tags/v1.2.3"), f"{head}\trefs/tags/v1.2.3")
+        commands = self.logged_commands()
+        self.assertEqual(len(commands), 1)
+        self.assertTrue(commands[0].startswith("release create v1.2.3 "))
+        self.assertIn("--verify-tag", commands[0].split())
+        self.assertCountEqual([arg for arg in commands[0].split() if arg.startswith("release-assets/")],
+                              [f"release-assets/{asset}" for asset in assets])
+        self.commit_fixture()
+        for sha in (head, self.git("rev-parse", "HEAD")):
+            with self.subTest(sha=sha):
+                self.assertNotEqual(publish(sha).returncode, 0)
+                self.assertEqual(self.logged_commands(), [])
+                self.assertEqual(self.git("ls-remote", "origin", "refs/tags/v1.2.3"), f"{head}\trefs/tags/v1.2.3")
+
     def hook_sources(self) -> str:
         return "\n".join(
             path.read_text(encoding="utf-8")
@@ -416,6 +605,26 @@ class EuvGitHooksTests(unittest.TestCase):
         self.assertIn("crate test threads: 1", commands)
         workflow = RUST_WORKFLOW.read_text(encoding="utf-8").split("\njobs:", 1)[0]
         self.assertRegex(workflow, r"(?m)^  RUST_TEST_THREADS: (['\"])1\1$")
+
+    def test_workspace_profiles_explicitly_disable_incremental_compilation(self) -> None:
+        with (REPO_ROOT / "Cargo.toml").open("rb") as manifest:
+            profiles = tomllib.load(manifest)["profile"]
+        required = {"dev", "release", "test", "bench", "coverage", "cli-fast"}
+        self.assertFalse(required.difference(profiles))
+        for name, profile in profiles.items():
+            with self.subTest(profile=name):
+                self.assertIs(profile.get("incremental"), False)
+
+    def test_pre_commit_disables_incremental_even_when_shell_forces_it(self) -> None:
+        self.write("core/src/lib.rs", "//! changed module\n")
+        self.git("add", "core/src/lib.rs")
+        result = self.run_pre_commit({"CARGO_INCREMENTAL": "1", "CHECK_INCREMENTAL": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(any(cmd.startswith("cargo ") for cmd in self.logged_commands()))
+        for name in ("rust.yml", "build-apk.yml", "build-clients.yml", "pages.yml"):
+            with self.subTest(workflow=name):
+                header = (RUST_WORKFLOW.parent / name).read_text(encoding="utf-8").split("\njobs:", 1)[0]
+                self.assertRegex(header, r"(?m)^  CARGO_INCREMENTAL: (['\"])0\1$")
 
     def test_pre_commit_executes_every_pre_publish_ci_gate_and_leaves_tree_clean(self) -> None:
         self.write("core/src/lib.rs", "//! core updated\n")
@@ -801,7 +1010,7 @@ class EuvGitHooksTests(unittest.TestCase):
         poisoned_env["GIT_WORK_TREE"] = str(parent_dir)
         res = subprocess.run(
             [
-                "python3",
+                sys.executable,
                 str(REPO_ROOT / "scripts/test/test-githooks.py"),
                 "EuvGitHooksTests.test_commit_msg_enforces_english_conventional_commits",
             ],
@@ -950,7 +1159,13 @@ class EuvGitHooksTests(unittest.TestCase):
         self.write("core/src/lib.rs", "//! core tool check\n")
         self.git("add", "core/src/lib.rs")
         (self.bin_dir / "crate").unlink()
-        blocked = self.run_pre_commit()
+        for tool in ("bash", "dirname", "git", "grep", "cat"):
+            resolved = shutil.which(tool)
+            if resolved is None:
+                self.fail(f"missing fixture dependency: {tool}")
+            (self.bin_dir / tool).symlink_to(resolved)
+        self.assertIsNone(shutil.which("crate", path=str(self.bin_dir)))
+        blocked = self.run_pre_commit({"PATH": str(self.bin_dir), "EUV_HOOK_PYTHON": sys.executable})
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn("cargo install --force crate-cli", blocked.stdout + blocked.stderr)
 
@@ -962,7 +1177,7 @@ class EuvGitHooksTests(unittest.TestCase):
         ci_env["GIT_CONFIG_NOSYSTEM"] = "1"
         res = subprocess.run(
             [
-                "python3",
+                sys.executable,
                 str(REPO_ROOT / "scripts/test/test-githooks.py"),
                 "EuvGitHooksTests.test_pre_commit_covers_every_publish_needs_job_in_rust_workflow",
             ],

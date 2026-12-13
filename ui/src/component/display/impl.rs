@@ -986,6 +986,15 @@ impl EuvVirtualList {
             },
             (),
         );
+        let prewarm_scope_count: usize = max_window_len.min(8);
+        let mut prewarm_scopes: Vec<Scope> = Vec::with_capacity(prewarm_scope_count);
+        for _ in 0..prewarm_scope_count {
+            let (tmp_scope, _): (Scope, ()) = Scope::run(|_: Scope| {});
+            prewarm_scopes.push(tmp_scope);
+        }
+        for tmp_scope in prewarm_scopes.into_iter() {
+            tmp_scope.dispose();
+        }
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(container, vlist_scope);
@@ -1450,6 +1459,12 @@ impl EuvTable {
             .set_width(Length::Percent(100.0))
             .set_flex_shrink(0.0);
         let inner_col: NodeId = tree.create_view(inner_col_st);
+        if let Some(inner_node) = tree.get_node_mut(inner_col) {
+            *inner_node.get_mut_a11y() = Some(A11yProps::new(
+                A11yRole::List,
+                TABLE_HEADER_TITLE.to_string(),
+            ));
+        }
         let mut head_row_st: Style = Style::default();
         head_row_st
             .get_mut_layout()
@@ -1461,6 +1476,10 @@ impl EuvTable {
             .get_mut_paint()
             .set_background(Some(theme_palette.get_muted()));
         let head_row: NodeId = tree.create_view(head_row_st);
+        if let Some(head_node) = tree.get_node_mut(head_row) {
+            *head_node.get_mut_a11y() =
+                Some(A11yProps::new(A11yRole::ListItem, headers.join(", ")));
+        }
         let mut hdr_txt_st: Style = Style::default();
         hdr_txt_st
             .get_mut_layout()
@@ -1532,6 +1551,10 @@ impl EuvTable {
                 .get_mut_paint()
                 .set_background(Some(if ri % 2 == 1 { odd_bg } else { even_bg }));
             let row_node: NodeId = tree.create_view(row_st);
+            if let Some(row_ref) = tree.get_node_mut(row_node) {
+                *row_ref.get_mut_a11y() =
+                    Some(A11yProps::new(A11yRole::ListItem, row_cells.join(", ")));
+            }
             cell_buf.clear();
             for (ci, &cell_style) in cell_styles.iter().enumerate() {
                 let cell_str: &str = row_cells.get(ci).map(String::as_str).unwrap_or("");
@@ -1768,7 +1791,7 @@ impl EuvTable {
         let fs_open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
         let radius_md: CornerRadius = CornerRadius::all(geometry.get_radius_md().max(0.0));
         let border_w: f32 = geometry.get_border_width().max(1.0);
-        ctx.get_scene().with_write(
+        let root: NodeId = ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let mut root_st: Style = Style::default();
                 root_st
@@ -1786,6 +1809,12 @@ impl EuvTable {
                     .set_radius(radius_md);
                 root_st = root_st.with_overrides(table_style);
                 let root: NodeId = tree.create_view(root_st);
+                if let Some(root_ref) = tree.get_node_mut(root) {
+                    *root_ref.get_mut_a11y() = Some(A11yProps::new(
+                        A11yRole::Region,
+                        TABLE_HEADER_TITLE.to_string(),
+                    ));
+                }
                 let mut toolbar_st: Style = style! {
                     Text::SelectMode(TextSelectMode::None)
                 };
@@ -2089,6 +2118,30 @@ impl EuvTable {
                 root
             },
             NodeId::default(),
-        )
+        );
+        let handle_theme: SceneHandle = ctx.get_scene().clone();
+        let prev_tok: Rc<Cell<ThemeTokens>> = Rc::new(Cell::new(tokens));
+        let (theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let next_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let old_tok: ThemeTokens = prev_tok.replace(next_tok);
+                if old_tok == next_tok {
+                    return;
+                }
+                handle_theme.with_write(
+                    |tree: &mut SceneTree| {
+                        remap_subtree_theme_in_place(tree, root, old_tok, next_tok);
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root, theme_scope);
+            },
+            (),
+        );
+        root
     }
 }

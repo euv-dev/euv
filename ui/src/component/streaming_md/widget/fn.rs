@@ -1,5 +1,229 @@
 use super::*;
 
+/// Verifies in O(1) bounded time whether `raw` extends `prev` as an incremental append prefix.
+///
+/// Short buffers (`<= SMD_PREFIX_EXACT_MAX_BYTES`) perform an exact byte comparison; longer buffers compare five fixed edge and interior windows (`head`, `25%`, `50%`, `75%`, `tail`) so per-token streaming stays strictly O(1) instead of O(N).
+///
+/// # Arguments
+///
+/// - `&str` - Incoming full Markdown buffer.
+/// - `&str` - Previously parsed Markdown buffer.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `raw` matches `prev` as an appendable prefix.
+#[must_use]
+pub(crate) fn is_incremental_prefix_match(raw: &str, prev: &str) -> bool {
+    let prev_len: usize = prev.len();
+    if prev_len == 0 {
+        return true;
+    }
+    if raw.len() < prev_len || !raw.is_char_boundary(prev_len) {
+        return false;
+    }
+    let raw_bytes: &[u8] = raw.as_bytes();
+    let prev_bytes: &[u8] = prev.as_bytes();
+    if prev_len <= SMD_PREFIX_EXACT_MAX_BYTES {
+        return &raw_bytes[..prev_len] == prev_bytes;
+    }
+    if raw_bytes[..SMD_PREFIX_EDGE_BYTES] != prev_bytes[..SMD_PREFIX_EDGE_BYTES] {
+        return false;
+    }
+    let tail_start: usize = prev_len - SMD_PREFIX_EDGE_BYTES;
+    if raw_bytes[tail_start..prev_len] != prev_bytes[tail_start..prev_len] {
+        return false;
+    }
+    let q1: usize = prev_len / 4;
+    let mid: usize = prev_len / 2;
+    let q3: usize = (prev_len * 3) / 4;
+    for offset in [q1, mid, q3] {
+        let end: usize = (offset + SMD_PREFIX_MID_BYTES).min(prev_len);
+        if raw_bytes[offset..end] != prev_bytes[offset..end] {
+            return false;
+        }
+    }
+    true
+}
+
+/// Classifies an inline AST span eligible for zero-teardown in-place formatted paragraph tail updates.
+///
+/// # Arguments
+///
+/// - `&StreamingMdInline` - Candidate trailing inline span.
+///
+/// # Returns
+///
+/// - `Option<(FormattedTailSpanKind, &str)>` - Span styling category and raw text slice when patchable.
+#[must_use]
+pub(crate) fn classify_formatted_tail_inline(
+    span: &StreamingMdInline,
+) -> Option<(FormattedTailSpanKind, &str)> {
+    match span {
+        StreamingMdInline::Text(s) => Some((FormattedTailSpanKind::Text, s.as_str())),
+        StreamingMdInline::Bold(s) => Some((FormattedTailSpanKind::Bold, s.as_str())),
+        StreamingMdInline::Italic(s) => Some((FormattedTailSpanKind::Italic, s.as_str())),
+        StreamingMdInline::BoldItalic(s) => Some((FormattedTailSpanKind::BoldItalic, s.as_str())),
+        StreamingMdInline::Underline(s) => Some((FormattedTailSpanKind::Underline, s.as_str())),
+        StreamingMdInline::Strike(s) => Some((FormattedTailSpanKind::Strike, s.as_str())),
+        _ => None,
+    }
+}
+
+/// Extracts concatenated plain paragraph text when `tail_blocks` is a single unformatted text paragraph.
+///
+/// # Arguments
+///
+/// - `&[StreamingMdBlock]` - Active healed tail block slice.
+///
+/// # Returns
+///
+/// - `Option<String>` - Flattened plain paragraph text when all inlines are plain text spans.
+#[must_use]
+pub(crate) fn extract_plain_tail_paragraph(tail_blocks: &[StreamingMdBlock]) -> Option<String> {
+    if tail_blocks.len() != 1 {
+        return None;
+    }
+    let StreamingMdBlockKind::Paragraph(inlines) = tail_blocks[0].get_kind() else {
+        return None;
+    };
+    if !inlines
+        .iter()
+        .all(|sp: &StreamingMdInline| matches!(sp, StreamingMdInline::Text(_)))
+    {
+        return None;
+    }
+    let total_len: usize = inlines
+        .iter()
+        .map(|sp: &StreamingMdInline| match sp {
+            StreamingMdInline::Text(s) => s.len(),
+            _ => 0,
+        })
+        .sum();
+    let mut buf: String = String::with_capacity(total_len);
+    for sp in inlines.iter() {
+        if let StreamingMdInline::Text(s) = sp {
+            buf.push_str(s.as_str());
+        }
+    }
+    Some(buf)
+}
+
+/// Evaluates whether the active `LiveTailSlot` can absorb `tail_blocks` in place without remounting tail nodes.
+///
+/// # Arguments
+///
+/// - `&LiveTailSlot` - Currently mounted patchable tail slot.
+/// - `&[StreamingMdBlock]` - Newly computed healed tail blocks.
+///
+/// # Returns
+///
+/// - `Option<TailUpdatePlan>` - In-place patch plan when compatible, or `None` to trigger a remount.
+#[must_use]
+pub(crate) fn try_plan_in_place_tail_update(
+    slot: &LiveTailSlot,
+    tail_blocks: &[StreamingMdBlock],
+) -> Option<TailUpdatePlan> {
+    if tail_blocks.len() != 1 {
+        return None;
+    }
+    match (slot, tail_blocks[0].get_kind()) {
+        (LiveTailSlot::PlainParagraph { text_node }, StreamingMdBlockKind::Paragraph(_)) => {
+            let next_text: String = extract_plain_tail_paragraph(tail_blocks)?;
+            Some(TailUpdatePlan::PatchPlainParagraph {
+                text_node: *text_node,
+                next_text,
+            })
+        }
+        (
+            LiveTailSlot::FormattedParagraph {
+                row_node,
+                last_text_node,
+                prefix_inlines,
+                last_kind,
+                prev_pieces,
+            },
+            StreamingMdBlockKind::Paragraph(inlines),
+        ) => {
+            let expected_len: usize = prefix_inlines.len() + 1;
+            if inlines.len() != expected_len || prev_pieces.is_empty() {
+                return None;
+            }
+            if inlines[..prefix_inlines.len()] != prefix_inlines[..] {
+                return None;
+            }
+            let (next_kind, next_span_text): (FormattedTailSpanKind, &str) =
+                classify_formatted_tail_inline(inlines.last()?)?;
+            if next_kind != *last_kind || next_span_text.is_empty() {
+                return None;
+            }
+            let next_pieces: Vec<String> = split_inline_wrap_pieces(next_span_text);
+            if next_pieces.len() < prev_pieces.len() {
+                return None;
+            }
+            let prev_last_idx: usize = prev_pieces.len() - 1;
+            if next_pieces[..prev_last_idx] != prev_pieces[..prev_last_idx] {
+                return None;
+            }
+            let updated_last_piece: Option<String> =
+                if next_pieces[prev_last_idx] != prev_pieces[prev_last_idx] {
+                    Some(next_pieces[prev_last_idx].clone())
+                } else {
+                    None
+                };
+            let appended_pieces: Vec<String> = if next_pieces.len() > prev_pieces.len() {
+                next_pieces[prev_pieces.len()..].to_vec()
+            } else {
+                Vec::new()
+            };
+            Some(TailUpdatePlan::PatchFormattedParagraph {
+                row_node: *row_node,
+                last_text_node: *last_text_node,
+                updated_last_piece,
+                appended_pieces,
+                next_pieces,
+            })
+        }
+        (
+            LiveTailSlot::OpenCodeFence {
+                code_text_node,
+                live_code_buf,
+                language,
+                title,
+                highlight_lines,
+            },
+            StreamingMdBlockKind::CodeFence {
+                language: next_lang,
+                title: next_title,
+                highlight_lines: next_hl,
+                code: next_code,
+                is_streaming_open: true,
+            },
+        ) => {
+            if language == next_lang && title == next_title && highlight_lines == next_hl {
+                Some(TailUpdatePlan::PatchOpenCodeFence {
+                    code_text_node: *code_text_node,
+                    live_code_buf: Rc::clone(live_code_buf),
+                    next_code: next_code.clone(),
+                })
+            } else {
+                None
+            }
+        }
+        (
+            LiveTailSlot::OpenThinking { body_text_node },
+            StreamingMdBlockKind::Thinking {
+                content,
+                is_open: true,
+                ..
+            },
+        ) => Some(TailUpdatePlan::PatchOpenThinking {
+            body_text_node: *body_text_node,
+            next_content: content.clone(),
+        }),
+        _ => None,
+    }
+}
+
 /// Formats the header label for a collapsible `<think>` reasoning block.
 ///
 /// # Arguments
@@ -471,31 +695,40 @@ pub(crate) fn mount_details_card(
     root
 }
 
-/// Mounts a collapsible `<think>...</think>` reasoning trace card with live status header and expand/collapse toggle.
+/// Mounts a collapsible `<think>...</think>` reasoning trace card with an isolated leaf timer effect when streaming open.
 ///
 /// # Arguments
 ///
 /// - `&str` - Accumulated reasoning text.
 /// - `bool` - `true` while reasoning is still open.
 /// - `u64` - Recorded elapsed duration in milliseconds.
+/// - `Option<Signal<u64>>` - Optional live elapsed timer signal bound solely to the open header text leaf.
 /// - `ThemeTokens` - Active theme tokens.
 ///
 /// # Returns
 ///
-/// - `NodeId` - Mounted collapsible reasoning card handle.
-pub(crate) fn mount_thinking_card(
+/// - `(NodeId, NodeId)` - Mounted card root and reasoning body text leaf handle.
+pub(crate) fn mount_thinking_card_live(
     content: &str,
     is_open: bool,
     elapsed_ms: u64,
+    thinking_ms_sig: Option<Signal<u64>>,
     tokens: ThemeTokens,
-) -> NodeId {
+) -> (NodeId, NodeId) {
     let ctx: Context = current_context();
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let palette: ThemePalette = live_tok.get_palette();
     let geom: ThemeGeometry = live_tok.get_geometry();
     let muted_surf: SurfaceColors = palette.surface(SurfaceRole::Muted);
     let expanded_sig: Signal<bool> = Signal::new(is_open);
-    let header_title: String = format_thinking_header(is_open, elapsed_ms);
+    let init_elapsed_ms: u64 = if is_open {
+        thinking_ms_sig
+            .map(|sig: Signal<u64>| sig.get_untracked())
+            .unwrap_or(elapsed_ms)
+    } else {
+        elapsed_ms
+    };
+    let header_title: String = format_thinking_header(is_open, init_elapsed_ms);
     let body_text: String = content.to_string();
     let toggle_label: String = if is_open {
         SMD_BTN_COLLAPSE.to_string()
@@ -560,7 +793,9 @@ pub(crate) fn mount_thinking_card(
             let _: bool = expanded_sig.set_if_changed(!cur);
         })
         .mount();
+    let mut header_text_node: NodeId = NodeId::default();
     let mut body_node: NodeId = NodeId::default();
+    let mut body_text_node: NodeId = NodeId::default();
     let root: NodeId = view! {
         column {
             style: card_st
@@ -574,6 +809,7 @@ pub(crate) fn mount_thinking_card(
                         style: bar_st
                     }
                     text {
+                        node_ref: header_text_node
                         style: title_st
                         { header_title }
                     }
@@ -584,6 +820,7 @@ pub(crate) fn mount_thinking_card(
                 node_ref: body_node
                 style: body_wrap_st
                 text {
+                    node_ref: body_text_node
                     style: body_st
                     { body_text }
                 }
@@ -592,6 +829,31 @@ pub(crate) fn mount_thinking_card(
     };
     let handle: SceneHandle = ctx.get_scene().clone();
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        if is_open && let Some(ms_sig) = thinking_ms_sig {
+            let handle_timer: SceneHandle = handle.clone();
+            let _: Effect = Effect::new(move || {
+                let ms: u64 = ms_sig.get();
+                let next_header: String = format_thinking_header(true, ms);
+                handle_timer.with_write(
+                    |tree: &mut SceneTree| {
+                        if let Some(node) = tree.get_node_mut(header_text_node) {
+                            let unchanged: bool = matches!(
+                                node.get_kind(),
+                                NodeKind::Text(cur) if cur == &next_header
+                            );
+                            if !unchanged {
+                                let _: &mut SceneNode = node.set_kind(NodeKind::Text(next_header));
+                                tree.mark_dirty(
+                                    header_text_node,
+                                    (DIRTY_TEXT | DIRTY_LAYOUT) | DIRTY_PAINT,
+                                );
+                            }
+                        }
+                    },
+                    (),
+                );
+            });
+        }
         Effect::new(move || {
             let show_body: bool = expanded_sig.get();
             let next_btn_lbl: &'static str = if show_body {
@@ -631,7 +893,264 @@ pub(crate) fn mount_thinking_card(
         },
         (),
     );
+    (root, body_text_node)
+}
+
+/// Mounts a collapsible `<think>...</think>` reasoning trace card with live status header and expand/collapse toggle.
+///
+/// # Arguments
+///
+/// - `&str` - Accumulated reasoning text.
+/// - `bool` - `true` while reasoning is still open.
+/// - `u64` - Recorded elapsed duration in milliseconds.
+/// - `ThemeTokens` - Active theme tokens.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted collapsible reasoning card handle.
+pub(crate) fn mount_thinking_card(
+    content: &str,
+    is_open: bool,
+    elapsed_ms: u64,
+    tokens: ThemeTokens,
+) -> NodeId {
+    let (root, _): (NodeId, NodeId) =
+        mount_thinking_card_live(content, is_open, elapsed_ms, None, tokens);
     root
+}
+
+/// Mounts a lightweight Eva-themed open streaming code block card whose single monospace text leaf updates in place until the closing fence upgrades it to `EuvCodeBlock`.
+///
+/// # Arguments
+///
+/// - `&str` - Fence language tag.
+/// - `Option<&str>` - Optional fence title or filename label.
+/// - `&str` - Current accumulated code body.
+/// - `ThemeTokens` - Active theme tokens.
+/// - `Option<MarkdownStrCallback>` - Optional copy callback invoked with the live code buffer.
+/// - `bool` - Whether the streaming code card starts collapsed.
+///
+/// # Returns
+///
+/// - `(NodeId, NodeId, Rc<RefCell<String>>)` - `(root_node, code_text_node, live_code_buf)`.
+pub(crate) fn mount_streaming_open_code_card(
+    language: &str,
+    title: Option<&str>,
+    code: &str,
+    tokens: ThemeTokens,
+    on_copy_opt: Option<MarkdownStrCallback>,
+    collapsed_by_default: bool,
+) -> (NodeId, NodeId, Rc<RefCell<String>>) {
+    let ctx: Context = current_context();
+    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let palette: ThemePalette = live_tok.get_palette();
+    let geom: ThemeGeometry = live_tok.get_geometry();
+    let header_surf: SurfaceColors = resolve_toolbar_header_surface(palette);
+    let eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
+    let live_code_buf: Rc<RefCell<String>> = Rc::new(RefCell::new(code.to_string()));
+    let collapsed_sig: Signal<bool> = Signal::new(collapsed_by_default);
+    let header_label: String = if let Some(fname) = title {
+        fname.to_string()
+    } else if is_diagram_fence_lang(language) {
+        SMD_BADGE_STREAMING_PREVIEW.to_string()
+    } else if language.trim().is_empty() {
+        SMD_CODE_LABEL_FALLBACK.to_string()
+    } else {
+        language.to_string()
+    };
+    let toggle_label: String = if collapsed_by_default {
+        SMD_BTN_EXPAND.to_string()
+    } else {
+        SMD_BTN_COLLAPSE.to_string()
+    };
+    let card_st: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Layout::Overflow(Overflow::Hidden)
+        Paint::Background(eva.get_background())
+        Paint::Border(Border::new(geom.get_border_width(), palette.get_border()))
+        Paint::Radius(Length::Number(geom.get_radius_md()))
+    };
+    let head_row_st: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
+        Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+        Paint::Background(header_surf.get_bg())
+    };
+    let left_row_st: Style = style! {
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+    };
+    let actions_row_st: Style = style! {
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+    };
+    let dot_red_st: Style = style! {
+        Width::Size(Length::Number(9.0))
+        Height::Size(Length::Number(9.0))
+        Flex::Shrink(FlexFactor::None)
+        Paint::Background(palette.get_destructive())
+        Paint::Radius(Length::Number(RADIUS_PILL))
+    };
+    let dot_yellow_st: Style = style! {
+        Width::Size(Length::Number(9.0))
+        Height::Size(Length::Number(9.0))
+        Flex::Shrink(FlexFactor::None)
+        Paint::Background(palette.get_warning())
+        Paint::Radius(Length::Number(RADIUS_PILL))
+    };
+    let dot_green_st: Style = style! {
+        Width::Size(Length::Number(9.0))
+        Height::Size(Length::Number(9.0))
+        Flex::Shrink(FlexFactor::None)
+        Paint::Background(palette.get_success())
+        Paint::Radius(Length::Number(RADIUS_PILL))
+    };
+    let badge_st: Style = style! {
+        Space::Margin(Edges::new(0.0, 0.0, 0.0, SPACE_XS))
+        Text::Size(Length::Number(11.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(header_surf.get_fg())
+    };
+    let div_st: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Height::Size(Length::Number(1.0))
+        Layout::Display(if collapsed_by_default { Display::None } else { Display::Flex })
+        Paint::Background(palette.get_border())
+    };
+    let body_wrap_st: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Layout::Display(if collapsed_by_default { Display::None } else { Display::Flex })
+        Flex::Direction(FlexDirection::Column)
+        Space::Padding(Edges::all(SPACE_MD))
+        Paint::Background(eva.get_background())
+    };
+    let mut code_txt_st: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(CODE_FONT_SIZE))
+        Text::LineHeight(LineHeight::Number(1.62))
+        Text::Color(eva.get_foreground())
+        Text::Overflow(TextOverflow::Wrap)
+    };
+    let _: &mut TextStyle = code_txt_st.get_mut_text().set_family(FontFamily::Monospace);
+    let toggle_btn_node: NodeId = EuvButton::new(toggle_label, tokens)
+        .ghost()
+        .small()
+        .on_click(move |_: &Event| {
+            let cur: bool = collapsed_sig.get_untracked();
+            let _: bool = collapsed_sig.set_if_changed(!cur);
+        })
+        .mount();
+    let copy_buf: Rc<RefCell<String>> = Rc::clone(&live_code_buf);
+    let copy_btn_node: NodeId = EuvButton::new(SMD_BTN_COPY.to_string(), tokens)
+        .ghost()
+        .small()
+        .on_click(move |_: &Event| {
+            let snapshot: Option<String> = copy_buf
+                .try_borrow()
+                .ok()
+                .map(|guard: Ref<'_, String>| guard.clone());
+            if let (Some(cb), Some(text_snapshot)) = (&on_copy_opt, snapshot) {
+                cb(text_snapshot.as_str());
+            }
+        })
+        .mount();
+    let mut div_node: NodeId = NodeId::default();
+    let mut body_node: NodeId = NodeId::default();
+    let mut code_text_node: NodeId = NodeId::default();
+    let initial_code: String = code.to_string();
+    let root: NodeId = view! {
+        column {
+            style: card_st
+            role: A11yRole::Region
+            a11y_label: SMD_A11Y_STREAMING_CODE.to_string()
+            row {
+                style: head_row_st
+                row {
+                    style: left_row_st
+                    view {
+                        style: dot_red_st
+                    }
+                    view {
+                        style: dot_yellow_st
+                    }
+                    view {
+                        style: dot_green_st
+                    }
+                    text {
+                        style: badge_st
+                        { header_label }
+                    }
+                }
+                row {
+                    style: actions_row_st
+                    { toggle_btn_node }
+                    { copy_btn_node }
+                }
+            }
+            view {
+                node_ref: div_node
+                style: div_st
+            }
+            column {
+                node_ref: body_node
+                style: body_wrap_st
+                text {
+                    node_ref: code_text_node
+                    style: code_txt_st
+                    { initial_code }
+                }
+            }
+        }
+    };
+    let handle: SceneHandle = ctx.get_scene().clone();
+    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let is_collapsed: bool = collapsed_sig.get();
+            let next_disp: Display = if is_collapsed {
+                Display::None
+            } else {
+                Display::Flex
+            };
+            let next_btn_lbl: &'static str = if is_collapsed {
+                SMD_BTN_EXPAND
+            } else {
+                SMD_BTN_COLLAPSE
+            };
+            handle.with_write(
+                |tree: &mut SceneTree| {
+                    for target_id in [div_node, body_node] {
+                        if let Some(node) = tree.get_node_mut(target_id) {
+                            let _: &mut LayoutStyle =
+                                node.get_mut_style().get_mut_layout().set_display(next_disp);
+                            let dirty_layout_sub: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(target_id, dirty_layout_sub | DIRTY_PAINT);
+                        }
+                    }
+                    if let Some(lbl_child) = tree.first_child(toggle_btn_node)
+                        && let Some(lbl_node) = tree.get_node_mut(lbl_child)
+                    {
+                        let _: &mut SceneNode =
+                            lbl_node.set_kind(NodeKind::Text(next_btn_lbl.to_string()));
+                        tree.mark_dirty(lbl_child, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root, scope);
+        },
+        (),
+    );
+    (root, code_text_node, live_code_buf)
 }
 
 /// Mounts a rich inline paragraph supporting clickable `[1]` citation chips, vector inline math, links, code pills, and emphasis.

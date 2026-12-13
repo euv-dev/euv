@@ -861,10 +861,6 @@ impl EuvCommand {
         let build_cmd_items = move || -> Vec<NodeId> {
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
-            let live_g: ThemeGeometry = live_tok.get_geometry();
-            let accent: SurfaceColors = live_p.surface(SurfaceRole::Accent);
-            let card: SurfaceColors = live_p.surface(SurfaceRole::Card);
-            let item_radius: f32 = concentric_radius(live_g.get_radius_lg(), CONTROL_INSET);
             let raw_q: String = query.get();
             let q_ascii: bool = raw_q.is_ascii();
             let needle_unicode: String = if q_ascii || raw_q.is_empty() {
@@ -886,64 +882,101 @@ impl EuvCommand {
                     }
                 }
                 let is_sel: bool = cur_sel == Some(idx);
-                let row_bg: Color = if is_sel {
-                    accent.get_bg()
-                } else {
-                    COLOR_TRANSPARENT
-                };
-                let row_fg: Color = if is_sel {
-                    accent.get_fg()
-                } else {
-                    card.get_fg()
-                };
+                let hovered: Signal<bool> = Signal::new(false);
+                let pressed: Signal<bool> = Signal::new(false);
                 let on_pick = move |_: &Event| {
                     let _: bool = selected.set_if_changed(Some(idx));
                 };
-                let row_seventh_style: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Size(Length::Number(live_g.get_control_sm()))
-                    Flex::Shrink(FlexFactor::None)
-                    Flex::AlignItems(AlignItems::Center)
-                    Space::Padding(Edges::symmetric(0.0, SPACE_MD))
-                    Paint::Radius(Length::Number(item_radius))
-                    Layout::Overflow(Overflow::Hidden)
-                    Paint::Background(row_bg)
-                    Interact::Cursor(CursorIcon::Pointer)
+                let on_enter = move |_: &Event| {
+                    let _: bool = hovered.set_if_changed(true);
                 };
-                let text_tenth_style: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Text::Size(Length::Number(13.0))
-                    Text::Weight(if is_sel {
-                        FontWeight::SemiBold
-                        } else {
-                            FontWeight::Normal
-                    })
-                    Text::Color(row_fg)
-                    Text::Overflow(TextOverflow::Ellipsis)
+                let on_leave = move |_: &Event| {
+                    let _: bool = hovered.set_if_changed(false);
+                    let _: bool = pressed.set_if_changed(false);
                 };
-                let row_hover_bg: Color = live_p
-                    .interaction_colors(InteractionRole::OptionItem, is_sel, true, false)
-                    .get_bg();
+                let on_down = move |_: &Event| {
+                    let _: bool = pressed.set_if_changed(true);
+                };
+                let on_up = move |_: &Event| {
+                    let _: bool = pressed.set_if_changed(false);
+                };
+                let row_style = move || -> Style {
+                    let cur_tok: ThemeTokens = use_live_tokens(base_tokens);
+                    let cur_p: ThemePalette = cur_tok.get_palette();
+                    let cur_g: ThemeGeometry = cur_tok.get_geometry();
+                    let cur_item_radius: f32 =
+                        concentric_radius(cur_g.get_radius_lg(), CONTROL_INSET);
+                    let is_hov: bool = hovered.get();
+                    let is_press: bool = pressed.get();
+                    let state_colors: SurfaceColors = cur_p.interaction_colors(
+                        InteractionRole::OptionItem,
+                        is_sel,
+                        is_hov,
+                        is_press,
+                    );
+                    let is_lit: bool = is_sel || is_hov;
+                    let bg: Color = if is_lit || is_press {
+                        state_colors.get_bg()
+                    } else {
+                        COLOR_TRANSPARENT
+                    };
+                    style! {
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Number(cur_g.get_control_sm()))
+                        Flex::Shrink(FlexFactor::None)
+                        Flex::AlignItems(AlignItems::Center)
+                        Space::Padding(Edges::symmetric(0.0, SPACE_MD))
+                        Paint::Radius(Length::Number(cur_item_radius))
+                        Layout::Overflow(Overflow::Hidden)
+                        Paint::Background(bg)
+                        Interact::Cursor(CursorIcon::Pointer)
+                    }
+                };
+                let text_style = move || -> Style {
+                    let cur_tok: ThemeTokens = use_live_tokens(base_tokens);
+                    let cur_p: ThemePalette = cur_tok.get_palette();
+                    let cur_card: SurfaceColors = cur_p.surface(SurfaceRole::Card);
+                    let is_hov: bool = hovered.get();
+                    let is_press: bool = pressed.get();
+                    let is_lit: bool = is_sel || is_hov;
+                    let fg: Color = if is_lit || is_press {
+                        cur_p
+                            .interaction_colors(
+                                InteractionRole::OptionItem,
+                                is_sel,
+                                is_hov,
+                                is_press,
+                            )
+                            .get_fg()
+                    } else {
+                        cur_card.get_fg()
+                    };
+                    style! {
+                        Width::Size(Length::Percent(100.0))
+                        Text::Size(Length::Number(13.0))
+                        Text::Weight(if is_sel {
+                            FontWeight::SemiBold
+                            } else {
+                                FontWeight::Normal
+                        })
+                        Text::Color(fg)
+                        Text::Overflow(TextOverflow::Ellipsis)
+                    }
+                };
                 let row: NodeId = view! {
                     row {
-                        style: row_seventh_style
+                        bind_style: row_style
                         on_click: on_pick
+                        on_pointer_enter: on_enter
+                        on_pointer_leave: on_leave
+                        on_pointer_down: on_down
+                        on_pointer_up: on_up
                         text {
-                            style: text_tenth_style
+                            bind_style: text_style
                             { item.as_str() }
                         }
                     }
                 };
-                current_context().get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(node_mut) = tree.get_node_mut(row) {
-                            let mut hover_paint: PaintStyle = node_mut.style_ref().get_paint();
-                            let _: &mut PaintStyle = hover_paint.set_background(Some(row_hover_bg));
-                            let _: &mut SceneNode = node_mut.set_hover_style(Some(hover_paint));
-                        }
-                    },
-                    (),
-                );
                 nodes.push(row);
             }
             if nodes.is_empty() {
@@ -970,7 +1003,7 @@ impl EuvCommand {
                 Width::Size(Length::Percent(100.0))
                 Flex::Shrink(FlexFactor::One)
                 Height::Min(Length::Number(0.0))
-                Layout::Overflow(Overflow::Hidden)
+                Layout::Overflow(Overflow::Visible)
                 Space::Padding(Edges::all(0.0))
                 Space::Gap(Length::Number(SPACE_SM))
                 Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))
@@ -999,7 +1032,7 @@ impl EuvCommand {
             Height::Max(Length::Number(COMMAND_LIST_MAX_HEIGHT))
             Space::Gap(Length::Number(CONTROL_INSET))
         };
-        view! {
+        let root: NodeId = view! {
             column {
                 style: cmd_root_style
                 EuvInput {
@@ -1012,7 +1045,48 @@ impl EuvCommand {
                     bind_children: build_cmd_items
                 }
             }
+        };
+        if !is_frameless {
+            let ctx: Context = current_context();
+            let handle: SceneHandle = ctx.get_scene().clone();
+            let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+            let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                    let old_key: ThemeKey = prev_key.replace(live_tok.key());
+                    if old_key == live_tok.key() {
+                        return;
+                    }
+                    let live_p: ThemePalette = live_tok.get_palette();
+                    let live_g: ThemeGeometry = live_tok.get_geometry();
+                    handle.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node_mut) = tree.get_node_mut(root) {
+                                let _: &mut PaintStyle = node_mut
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(live_p.get_card()))
+                                    .set_border(Border::new(
+                                        live_g.get_border_width(),
+                                        live_p.get_border(),
+                                    ))
+                                    .set_radius(CornerRadius::all(live_g.get_radius_lg()))
+                                    .set_shadow(Some(live_g.get_shadow_md()));
+                                tree.mark_dirty(root, DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
+                })
+            });
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(root, scope);
+                },
+                (),
+            );
         }
+        root
     }
 }
 

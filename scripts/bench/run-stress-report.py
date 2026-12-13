@@ -270,7 +270,10 @@ def verify_all_gates(
     failures: list[str] = []
     metrics_map = {m["name"]: m for m in metrics}
 
-    is_low_core_ci = os.environ.get("CI") == "true" or (os.cpu_count() or 1) < 8
+    # Apply the same hardware policy in the hook and the hosted job. Unknown capacity is strict.
+    cpu_count = os.cpu_count()
+    small_host = cpu_count is not None and 0 < cpu_count < 8
+    print(f"CPU ray tracing: logical CPUs={cpu_count}, budget={'small-host' if small_host else 'standard'}")
     cpu_3d_rt_bench = "game3d_cinematic_max_rt_125pct"
     cpu_3d_rt_scenarios = {
         "stress_game3d_240hz_stability",
@@ -282,7 +285,7 @@ def verify_all_gates(
         if name not in metrics_map:
             failures.append(f"MISSING benchmark: {name}")
             continue
-        limit_ms = 90.0 if (is_low_core_ci and name == cpu_3d_rt_bench) else base_limit_ms
+        limit_ms = 90.0 if (small_host and name == cpu_3d_rt_bench) else base_limit_ms
         item = metrics_map[name]
         avg_ms = float(item["ns_per_op"]) / 1_000_000.0
         ops = float(item["ops_per_sec"])
@@ -366,7 +369,7 @@ def verify_all_gates(
         over_144 = int(lat["over_6_94ms_count"])
         over_60 = int(lat["over_16_67ms_count"])
         max_os_jitter_frames = max(1, int(iters * 0.005))
-        relaxed_cpu_rt = is_low_core_ci and scenario in cpu_3d_rt_scenarios
+        relaxed_cpu_rt = small_host and scenario in cpu_3d_rt_scenarios
         miss_480_fail = (
             not relaxed_cpu_rt
             and scenario in high_refresh_480_scenarios
@@ -382,13 +385,13 @@ def verify_all_gates(
             and scenario in high_refresh_240_scenarios
             and (p99_us > 4166.7 or over_240 > max_os_jitter_frames)
         )
-        ci_cpu_rt_fail = relaxed_cpu_rt and (
+        small_host_rt_fail = relaxed_cpu_rt and (
             p99_us > 50_000.0 or float(lat.get("mean_allocs_per_frame", 0.0)) > 0.0
         )
         ok = True
         if scenario not in non_frame_budget_scenarios:
             if relaxed_cpu_rt:
-                ok = not ci_cpu_rt_fail
+                ok = not small_host_rt_fail
             else:
                 ok = (
                     over_144 == 0
@@ -407,9 +410,9 @@ def verify_all_gates(
             f"allocs={float(lat.get('mean_allocs_per_frame', 0.0)):5.1f}/f  {entry['detail']}"
         )
         if scenario not in non_frame_budget_scenarios:
-            if ci_cpu_rt_fail:
+            if small_host_rt_fail:
                 failures.append(
-                    f"{scenario}: p99={p99_us:.1f}us allocs={float(lat.get('mean_allocs_per_frame', 0.0)):.1f}/f (exceeded low-core CI CPU-RT ceiling)"
+                    f"{scenario}: p99={p99_us:.1f}us allocs={float(lat.get('mean_allocs_per_frame', 0.0)):.1f}/f (exceeded small-host CPU-RT ceiling)"
                 )
             elif not relaxed_cpu_rt:
                 if miss_480_fail:

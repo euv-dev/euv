@@ -381,6 +381,147 @@ fn command_palette_modal_stays_within_viewport_bounds_without_overflow() {
     reset_reactive_runtime();
 }
 
+fn search_edge_colors(frame: &Framebuffer, scale: f32, rect: Rect, offset: f32) -> [Color; 4] {
+    let mid_x: f32 = rect.get_x() + rect.get_width() * 0.5;
+    let mid_y: f32 = rect.get_y() + rect.get_height() * 0.5;
+    [
+        (mid_x, rect.get_y() - offset),
+        (mid_x, rect.bottom() + offset),
+        (rect.get_x() - offset, mid_y),
+        (rect.right() + offset, mid_y),
+    ]
+    .map(|(x, y): (f32, f32)| {
+        frame
+            .get_pixel((x * scale).floor() as u32, (y * scale).floor() as u32)
+            .unwrap()
+    })
+}
+
+fn assert_command_search_paint(app: &App, tokens: ThemeTokens, focused: bool) {
+    let card: Color = tokens.get_palette().get_card();
+    let ring: f32 = tokens.get_geometry().get_ring_width();
+    let rect: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let (idx, field): (usize, &SceneNode) = tree
+                .get_nodes()
+                .iter()
+                .enumerate()
+                .find(|(_, node): &(usize, &SceneNode)| {
+                    node.get_alive()
+                        && node.a11y_props_ref().is_some_and(|props: &A11yProps| {
+                            props.get_role() == A11yRole::TextInput
+                                && props.get_label() == "Type a route or action..."
+                        })
+                })
+                .expect("command search input");
+            let id: NodeId = NodeId::new(idx as u32, field.get_generation());
+            assert!(tree.is_node_visible(id));
+            assert_eq!(field.get_interaction().get_focused(), focused);
+            let paint: PaintStyle = field.style_ref().get_paint();
+            assert_eq!(paint.background_color(), Some(card));
+            assert_eq!(paint.focus_ring_border().unwrap().get_width(), ring);
+            assert_eq!(
+                field.style_ref().get_layout().get_overflow(),
+                Overflow::Hidden
+            );
+            let command: NodeId = field.parent_id().unwrap();
+            let list: NodeId = tree
+                .children_iter(command)
+                .find(|child: &NodeId| {
+                    matches!(
+                        tree.get_node(*child).unwrap().get_kind(),
+                        NodeKind::ScrollView
+                    )
+                })
+                .expect("command list");
+            for nid in [command, list] {
+                assert_eq!(
+                    tree.get_node(nid)
+                        .unwrap()
+                        .style_ref()
+                        .get_paint()
+                        .background_color(),
+                    None
+                );
+            }
+            let modal: &SceneNode = tree
+                .get_node(tree.get_node(command).unwrap().parent_id().unwrap())
+                .unwrap();
+            assert_eq!(modal.a11y_props_ref().unwrap().get_role(), A11yRole::Dialog);
+            assert_eq!(
+                modal.style_ref().get_layout().get_padding(),
+                Edges::all(SPACE_XL)
+            );
+            assert_eq!(modal.style_ref().get_paint().background_color(), Some(card));
+            tree.node_screen_bounds(id).unwrap()
+        },
+        Rect::default(),
+    );
+    let frame: &Framebuffer = app.get_renderer().framebuffer().unwrap();
+    let scale: f32 = app.get_window_state().get_scale_factor();
+    assert_eq!(
+        search_edge_colors(frame, scale, rect, ring + 2.0),
+        [card; 4],
+        "unexpected search surround"
+    );
+    let edges: [Color; 4] = search_edge_colors(frame, scale, rect, ring * 0.5);
+    if focused {
+        assert!(
+            edges.iter().all(|color: &Color| *color != card),
+            "clipped focus ring: {edges:?}"
+        );
+        assert_eq!(edges, [edges[0]; 4], "inconsistent focus ring");
+    } else {
+        assert_eq!(edges, [card; 4], "unexpected idle fill");
+    }
+}
+
+#[test]
+fn command_palette_search_surround_matches_modal_in_light_and_dark() {
+    for (width, height, scale) in [(1280, 800, 1.0), (390, 844, 2.0)] {
+        reset_reactive_runtime();
+        EuvOverlayStack::clear();
+        reset_fullscreen_state();
+        let (mut app, state): (App, ShowcaseState) =
+            create_showcase_app_with_viewport(true, RenderMode::Software, width, height, scale)
+                .unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: bool = state.get_cmd_palette_open().set_if_changed(true);
+        for _ in 0..8 {
+            let _: FrameStats = app.step_game_frame(0.05).unwrap();
+        }
+        assert_command_search_paint(&app, state.get_theme().current_tokens(), false);
+        let center: Point = find_a11y_center(&app, "Type a route or action...");
+        let _: FrameStats = click_at(&mut app, center);
+        assert_command_search_paint(&app, state.get_theme().current_tokens(), true);
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::TextInput(wid, "a".to_string()));
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            if state.get_theme().get_mode().get_untracked() != mode {
+                state.toggle_theme_mode();
+            }
+            state.next_scheme();
+            for _ in 0..8 {
+                let _: FrameStats = app.step_game_frame(0.05).unwrap();
+            }
+            assert_eq!(state.get_cmd_palette_query().get_untracked(), "a");
+            assert_command_search_paint(&app, state.get_theme().current_tokens(), true);
+        }
+        for open in [false, true] {
+            let _: bool = state.get_cmd_palette_open().set_if_changed(open);
+            for _ in 0..8 {
+                let _: FrameStats = app.step_game_frame(0.05).unwrap();
+            }
+        }
+        let center: Point = find_a11y_center(&app, "Type a route or action...");
+        let _: FrameStats = click_at(&mut app, center);
+        assert_command_search_paint(&app, state.get_theme().current_tokens(), true);
+        EuvOverlayStack::clear();
+        reset_fullscreen_state();
+    }
+    reset_reactive_runtime();
+}
+
 #[test]
 fn viewport_resize_flushes_effects_and_signals_redraw_immediately_without_input() {
     reset_reactive_runtime();

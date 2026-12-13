@@ -51,6 +51,14 @@ impl NativeGpuDriver {
             scene_depth_texture_handles: [0; GPU_DRIVER_RING_SLOTS],
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             scene_texture_dims_slots: [(0, 0); GPU_DRIVER_RING_SLOTS],
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            scene_msaa_samples: probed.scene_msaa_samples,
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            scene_msaa_color_texture_handles: [0; GPU_DRIVER_RING_SLOTS],
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            scene_msaa_depth_texture_handles: [0; GPU_DRIVER_RING_SLOTS],
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            scene_msaa_texture_dims_slots: [(0, 0); GPU_DRIVER_RING_SLOTS],
             scene_ocean_sky_texture_handle: 0,
             scene_ocean_sky_last_time: -1.0e9,
             scene_ocean_sky_last_sun: [0.0, 0.0, 0.0],
@@ -233,7 +241,7 @@ impl NativeGpuDriver {
     ///
     /// # Returns
     ///
-    /// - `Result<usize, PlatformError>` - Number of submitted GPU draw calls.
+    /// - `Result<usize, PlatformError>` - Number of submitted GPU draw calls, or a transient surface error when no Metal drawable is available.
     pub fn submit_batches_with_scene_pass(
         &mut self,
         width: u32,
@@ -243,7 +251,7 @@ impl NativeGpuDriver {
         scene_pass: Option<&DirectGpuScenePass>,
     ) -> Result<usize, PlatformError> {
         let uploaded: usize =
-            submit_native_gpu_ring_frame(self, width, height, clear_color, batches, scene_pass);
+            submit_native_gpu_ring_frame(self, width, height, clear_color, batches, scene_pass)?;
         let frame_bytes: usize = uploaded.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
         let Self {
             submitted_frames,
@@ -389,7 +397,7 @@ impl GpuDriver for NativeGpuDriver {
     ///
     /// # Returns
     ///
-    /// - `Result<usize, PlatformError>` - Number of submitted GPU draw calls.
+    /// - `Result<usize, PlatformError>` - Number of submitted GPU draw calls, or a transient surface error when no Metal drawable is available.
     fn submit_batches(
         &mut self,
         width: u32,
@@ -448,10 +456,20 @@ impl Drop for NativeGpuDriver {
             staging_buffer_capacity,
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             pbr_scene_resources,
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            scene_msaa_color_texture_handles,
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            scene_msaa_depth_texture_handles,
             ..
         } = self;
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
+            for slot_idx in 0..GPU_DRIVER_RING_SLOTS {
+                release_native_gpu_object(scene_msaa_color_texture_handles[slot_idx]);
+                scene_msaa_color_texture_handles[slot_idx] = 0;
+                release_native_gpu_object(scene_msaa_depth_texture_handles[slot_idx]);
+                scene_msaa_depth_texture_handles[slot_idx] = 0;
+            }
             for handle in pbr_scene_resources.pipelines.iter_mut() {
                 release_native_gpu_object(*handle);
                 *handle = 0;

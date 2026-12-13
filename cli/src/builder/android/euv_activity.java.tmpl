@@ -43,6 +43,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -1063,7 +1064,16 @@ public final class EuvActivity extends Activity {
             renderThread = new HandlerThread("euv-render", Process.THREAD_PRIORITY_DISPLAY);
             renderThread.start();
             renderHandler = new Handler(renderThread.getLooper());
-            renderHandler.post(EuvNativeBridge::ensureNativeLibraryLoaded);
+            renderHandler.post(() -> {
+                EuvNativeBridge.ensureNativeLibraryLoaded();
+                if (!EuvNativeBridge.isNativeLibraryLoaded()) {
+                    post(() -> {
+                        if (!destroyed) {
+                            Toast.makeText(getContext(), "EUV native library could not be loaded. Reinstall the app to repair it.", Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            });
             getHolder().setFormat(PixelFormat.RGBA_8888);
             getHolder().addCallback(this);
             setFocusable(true);
@@ -1495,6 +1505,7 @@ public final class EuvActivity extends Activity {
         private void ensureLiveHandleOnRenderThread(int width, int height, float scale) {
             if (destroyed) return;
             EuvNativeBridge.ensureNativeLibraryLoaded();
+            if (!EuvNativeBridge.isNativeLibraryLoaded()) return;
             final float initTop;
             final float initRight;
             final float initBottom;
@@ -1815,7 +1826,7 @@ public final class EuvActivity extends Activity {
         }
 
         private void startLoopOnRenderThread() {
-            if (destroyed) return;
+            if (destroyed || !activityResumed || !surfaceReady || handle == 0) return;
             activeLoopGen += 1L;
             running = true;
             pumpActive = true;

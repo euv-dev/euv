@@ -340,7 +340,7 @@ impl EuvStreamingMarkdown {
         let prev_tail_visible: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let prev_tail_sig: Rc<RefCell<(Vec<StreamingMdBlock>, bool)>> =
             Rc::new(RefCell::new((Vec::new(), false)));
-        let live_plain_tail_text: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+        let live_tail_slot: Rc<RefCell<LiveTailSlot>> = Rc::new(RefCell::new(LiveTailSlot::None));
         let handle_stream: SceneHandle = ctx.get_scene().clone();
         let ctx_stream: Context = ctx.clone();
         let callbacks_stream: StreamingRenderCallbacks = (
@@ -418,39 +418,43 @@ impl EuvStreamingMarkdown {
                 );
             });
             Effect::new(move || {
-                let raw_text: String = content_sig.get();
                 let streaming_now: bool = streaming_sig.get();
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let elapsed_ms: u64 = thinking_ms_sig
-                    .map(|sig: Signal<u64>| sig.get())
+                let elapsed_ms_untracked: u64 = thinking_ms_sig
+                    .map(|sig: Signal<u64>| sig.get_untracked())
                     .unwrap_or(0);
                 let theme_changed: bool = prev_theme_key.replace(tok.key()) != tok.key();
-                let (full_reset, next_committed_total, new_committed_blocks, tail_blocks): (
+                let prev_count: usize = mounted_committed.get();
+                let parse_result: Option<(
                     bool,
                     usize,
                     Vec<StreamingMdBlock>,
-                    Vec<StreamingMdBlock>,
-                ) = {
-                    let prev_count: usize = mounted_committed.get();
+                    TailUpdatePlan,
+                    bool,
+                )> = content_sig.with_ref(|raw_text: &String| {
                     let (Ok(mut parser_guard), Ok(mut raw_guard)) =
                         (parser_cell.try_borrow_mut(), last_raw.try_borrow_mut())
                     else {
-                        return;
+                        return None;
                     };
                     let _: &mut StreamingMarkdownParser =
-                        parser_guard.set_thinking_elapsed_ms(elapsed_ms);
-                    let is_append: bool =
-                        !theme_changed && raw_text.starts_with(raw_guard.as_str());
-                    if is_append {
-                        let delta_slice: &str = raw_text.get(raw_guard.len()..).unwrap_or("");
+                        parser_guard.set_thinking_elapsed_ms(elapsed_ms_untracked);
+                    let is_append: bool = !theme_changed
+                        && is_incremental_prefix_match(raw_text.as_str(), raw_guard.as_str());
+                    let (full_reset, next_committed_total, new_committed_blocks): (
+                        bool,
+                        usize,
+                        Vec<StreamingMdBlock>,
+                    ) = if is_append {
+                        let prev_len: usize = raw_guard.len();
+                        let delta_slice: &str = raw_text.get(prev_len..).unwrap_or("");
                         if !delta_slice.is_empty() {
                             let _: StreamingParseDelta = parser_guard.push_chunk(delta_slice);
+                            raw_guard.push_str(delta_slice);
                         }
                         if !streaming_now && !parser_guard.get_is_finished() {
                             let _: StreamingParseDelta = parser_guard.finish();
                         }
-                        raw_guard.clear();
-                        raw_guard.push_str(raw_text.as_str());
                         let total_committed: usize = parser_guard.get_committed_blocks().len();
                         let appended: Vec<StreamingMdBlock> = if total_committed > prev_count {
                             parser_guard.get_committed_blocks()[prev_count..total_committed]
@@ -458,16 +462,11 @@ impl EuvStreamingMarkdown {
                         } else {
                             Vec::new()
                         };
-                        (
-                            false,
-                            total_committed,
-                            appended,
-                            parser_guard.get_healed_tail_blocks().clone(),
-                        )
+                        (false, total_committed, appended)
                     } else {
                         parser_guard.reset();
                         let _: &mut StreamingMarkdownParser =
-                            parser_guard.set_thinking_elapsed_ms(elapsed_ms);
+                            parser_guard.set_thinking_elapsed_ms(elapsed_ms_untracked);
                         let _: StreamingParseDelta = parser_guard.push_chunk(raw_text.as_str());
                         if !streaming_now {
                             let _: StreamingParseDelta = parser_guard.finish();
@@ -477,13 +476,65 @@ impl EuvStreamingMarkdown {
                         let all_committed: Vec<StreamingMdBlock> =
                             parser_guard.get_committed_blocks().clone();
                         let total_committed: usize = all_committed.len();
-                        (
-                            true,
-                            total_committed,
-                            all_committed,
-                            parser_guard.get_healed_tail_blocks().clone(),
-                        )
-                    }
+                        (true, total_committed, all_committed)
+                    };
+                    let healed_tail: &[StreamingMdBlock] =
+                        parser_guard.get_healed_tail_blocks().as_slice();
+                    let has_tail_now: bool = !healed_tail.is_empty() || streaming_now;
+                    let plan: TailUpdatePlan = if let Ok(mut sig_guard) =
+                        prev_tail_sig.try_borrow_mut()
+                    {
+                        let stream_diff: bool = sig_guard.1 != streaming_now;
+                        let tail_changed: bool =
+                            (theme_changed || stream_diff) || sig_guard.0.as_slice() != healed_tail;
+                        if !tail_changed {
+                            TailUpdatePlan::Unchanged
+                        } else {
+                            let in_place_opt: Option<TailUpdatePlan> =
+                                if !theme_changed && !stream_diff {
+                                    live_tail_slot.try_borrow().ok().and_then(
+                                        |slot_guard: Ref<'_, LiveTailSlot>| {
+                                            try_plan_in_place_tail_update(&slot_guard, healed_tail)
+                                        },
+                                    )
+                                } else {
+                                    None
+                                };
+                            if let Some(patch_plan) = in_place_opt {
+                                sig_guard
+                                    .0
+                                    .clone_from(parser_guard.get_healed_tail_blocks());
+                                sig_guard.1 = streaming_now;
+                                patch_plan
+                            } else {
+                                sig_guard.1 = streaming_now;
+                                TailUpdatePlan::Remount {
+                                    blocks: parser_guard.get_healed_tail_blocks().clone(),
+                                }
+                            }
+                        }
+                    } else {
+                        TailUpdatePlan::Remount {
+                            blocks: parser_guard.get_healed_tail_blocks().clone(),
+                        }
+                    };
+                    Some((
+                        full_reset,
+                        next_committed_total,
+                        new_committed_blocks,
+                        plan,
+                        has_tail_now,
+                    ))
+                });
+                let Some((
+                    full_reset,
+                    next_committed_total,
+                    new_committed_blocks,
+                    tail_plan,
+                    mut has_tail,
+                )) = parse_result
+                else {
+                    return;
                 };
                 mounted_committed.set(next_committed_total);
                 if full_reset {
@@ -531,51 +582,22 @@ impl EuvStreamingMarkdown {
                     prev_committed_visible.replace(has_committed) != has_committed;
                 let committed_mutated: bool =
                     full_reset || !new_committed_blocks.is_empty() || committed_vis_changed;
-                let (tail_changed, streaming_flag_changed): (bool, bool) = {
-                    if let Ok(mut sig_guard) = prev_tail_sig.try_borrow_mut() {
-                        let stream_diff: bool = sig_guard.1 != streaming_now;
-                        let changed: bool =
-                            (theme_changed || stream_diff) || sig_guard.0 != tail_blocks;
-                        if changed {
-                            sig_guard.0 = tail_blocks.clone();
-                            sig_guard.1 = streaming_now;
-                        }
-                        (changed, stream_diff)
-                    } else {
-                        (true, true)
-                    }
-                };
-                let plain_tail_text: Option<String> = if tail_blocks.len() == 1
-                    && let StreamingMdBlockKind::Paragraph(inlines) = tail_blocks[0].get_kind()
-                    && inlines
-                        .iter()
-                        .all(|sp: &StreamingMdInline| matches!(sp, StreamingMdInline::Text(_)))
-                {
-                    let mut buf: String = String::new();
-                    for sp in inlines.iter() {
-                        if let StreamingMdInline::Text(s) = sp {
-                            buf.push_str(s.as_str());
-                        }
-                    }
-                    Some(buf)
-                } else {
-                    None
-                };
+                let mut tail_changed: bool = !matches!(tail_plan, TailUpdatePlan::Unchanged);
                 let mut tail_in_place_updated: bool = false;
-                let mut has_tail: bool = !tail_blocks.is_empty() || streaming_now;
-                if tail_changed {
-                    if !theme_changed
-                        && !streaming_flag_changed
-                        && let Some(existing_text_node) = live_plain_tail_text.get()
-                        && let Some(next_plain) = plain_tail_text.as_ref()
-                    {
+                let mut fallback_remount: bool = false;
+                match tail_plan {
+                    TailUpdatePlan::Unchanged => {}
+                    TailUpdatePlan::PatchPlainParagraph {
+                        text_node,
+                        next_text,
+                    } => {
                         let updated: bool = handle_stream.with_write(
                             |tree: &mut SceneTree| -> bool {
-                                if let Some(node) = tree.get_node_mut(existing_text_node) {
+                                if let Some(node) = tree.get_node_mut(text_node) {
                                     let _: &mut SceneNode =
-                                        node.set_kind(NodeKind::Text(next_plain.clone()));
+                                        node.set_kind(NodeKind::Text(next_text));
                                     tree.mark_dirty(
-                                        existing_text_node,
+                                        text_node,
                                         (DIRTY_TEXT | DIRTY_LAYOUT) | DIRTY_PAINT,
                                     );
                                     true
@@ -586,35 +608,322 @@ impl EuvStreamingMarkdown {
                             false,
                         );
                         tail_in_place_updated = updated;
+                        fallback_remount = !updated;
                     }
-                    if !tail_in_place_updated {
+                    TailUpdatePlan::PatchFormattedParagraph {
+                        row_node,
+                        last_text_node,
+                        updated_last_piece,
+                        appended_pieces,
+                        next_pieces,
+                    } => {
+                        let patched_last_node: Option<NodeId> = handle_stream.with_write(
+                            |tree: &mut SceneTree| -> Option<NodeId> {
+                                let base_style: Style = {
+                                    let existing_node: &mut SceneNode =
+                                        tree.get_node_mut(last_text_node)?;
+                                    if !matches!(existing_node.get_kind(), NodeKind::Text(_)) {
+                                        return None;
+                                    }
+                                    let style_copy: Style = existing_node.get_style();
+                                    if let Some(updated_txt) = updated_last_piece {
+                                        let overflow: TextOverflow =
+                                            inline_word_overflow(updated_txt.as_str());
+                                        let _: &mut TextStyle = existing_node
+                                            .get_mut_style()
+                                            .get_mut_text()
+                                            .set_overflow(overflow);
+                                        let _: &mut SceneNode =
+                                            existing_node.set_kind(NodeKind::Text(updated_txt));
+                                        tree.mark_dirty(
+                                            last_text_node,
+                                            (DIRTY_TEXT | DIRTY_LAYOUT) | DIRTY_PAINT,
+                                        );
+                                    }
+                                    style_copy
+                                };
+                                if appended_pieces.is_empty() {
+                                    return Some(last_text_node);
+                                }
+                                let mut new_nodes: Vec<NodeId> =
+                                    Vec::with_capacity(appended_pieces.len());
+                                for piece in appended_pieces.into_iter() {
+                                    let mut piece_style: Style = base_style;
+                                    let _: &mut TextStyle = piece_style
+                                        .get_mut_text()
+                                        .set_overflow(inline_word_overflow(piece.as_str()));
+                                    new_nodes.push(tree.create_text(piece, piece_style));
+                                }
+                                let next_tail_node: NodeId = *new_nodes.last()?;
+                                tree.append_children(row_node, new_nodes.as_slice());
+                                tree.mark_dirty(row_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                                Some(next_tail_node)
+                            },
+                            None,
+                        );
+                        if let Some(next_last_node) = patched_last_node {
+                            if let Ok(mut slot_guard) = live_tail_slot.try_borrow_mut()
+                                && let LiveTailSlot::FormattedParagraph {
+                                    last_text_node: slot_last,
+                                    prev_pieces: slot_pieces,
+                                    ..
+                                } = &mut *slot_guard
+                            {
+                                *slot_last = next_last_node;
+                                *slot_pieces = next_pieces;
+                            }
+                            tail_in_place_updated = true;
+                        } else {
+                            fallback_remount = true;
+                        }
+                    }
+                    TailUpdatePlan::PatchOpenCodeFence {
+                        code_text_node,
+                        live_code_buf,
+                        next_code,
+                    } => {
+                        if let Ok(mut buf_guard) = live_code_buf.try_borrow_mut() {
+                            buf_guard.clear();
+                            buf_guard.push_str(next_code.as_str());
+                        }
+                        let updated: bool = handle_stream.with_write(
+                            |tree: &mut SceneTree| -> bool {
+                                if let Some(node) = tree.get_node_mut(code_text_node) {
+                                    let _: &mut SceneNode =
+                                        node.set_kind(NodeKind::Text(next_code));
+                                    tree.mark_dirty(
+                                        code_text_node,
+                                        (DIRTY_TEXT | DIRTY_LAYOUT) | DIRTY_PAINT,
+                                    );
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                            false,
+                        );
+                        tail_in_place_updated = updated;
+                        fallback_remount = !updated;
+                    }
+                    TailUpdatePlan::PatchOpenThinking {
+                        body_text_node,
+                        next_content,
+                    } => {
+                        let updated: bool = handle_stream.with_write(
+                            |tree: &mut SceneTree| -> bool {
+                                if let Some(node) = tree.get_node_mut(body_text_node) {
+                                    let _: &mut SceneNode =
+                                        node.set_kind(NodeKind::Text(next_content));
+                                    tree.mark_dirty(
+                                        body_text_node,
+                                        (DIRTY_TEXT | DIRTY_LAYOUT) | DIRTY_PAINT,
+                                    );
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                            false,
+                        );
+                        tail_in_place_updated = updated;
+                        fallback_remount = !updated;
+                    }
+                    TailUpdatePlan::Remount { blocks } => {
+                        let mut next_slot: LiveTailSlot = LiveTailSlot::None;
                         let tail_nodes: Vec<NodeId> = with_context(ctx_stream.clone(), || {
-                            let mut out: Vec<NodeId> = tail_blocks
-                                .iter()
-                                .map(|blk: &StreamingMdBlock| {
-                                    mount_streaming_block(
-                                        blk,
-                                        tok,
-                                        citations_sig,
-                                        selected_citation,
-                                        &callbacks_stream,
-                                        cb_collapsed,
-                                    )
-                                })
-                                .collect();
+                            let mut out: Vec<NodeId> = Vec::with_capacity(blocks.len() + 1);
+                            if blocks.len() == 1 {
+                                match blocks[0].get_kind() {
+                                    StreamingMdBlockKind::CodeFence {
+                                        language,
+                                        title,
+                                        highlight_lines,
+                                        code,
+                                        is_streaming_open: true,
+                                    } => {
+                                        let (card_root, code_text_node, live_code_buf): (
+                                            NodeId,
+                                            NodeId,
+                                            Rc<RefCell<String>>,
+                                        ) = mount_streaming_open_code_card(
+                                            language.as_str(),
+                                            title.as_deref(),
+                                            code.as_str(),
+                                            tok,
+                                            callbacks_stream.2.as_ref().map(Rc::clone),
+                                            cb_collapsed,
+                                        );
+                                        out.push(card_root);
+                                        next_slot = LiveTailSlot::OpenCodeFence {
+                                            code_text_node,
+                                            live_code_buf,
+                                            language: language.clone(),
+                                            title: title.clone(),
+                                            highlight_lines: highlight_lines.clone(),
+                                        };
+                                    }
+                                    StreamingMdBlockKind::Thinking {
+                                        content,
+                                        is_open: true,
+                                        elapsed_ms,
+                                    } => {
+                                        let (card_root, body_text_node): (NodeId, NodeId) =
+                                            mount_thinking_card_live(
+                                                content.as_str(),
+                                                true,
+                                                *elapsed_ms,
+                                                thinking_ms_sig,
+                                                tok,
+                                            );
+                                        out.push(card_root);
+                                        next_slot = LiveTailSlot::OpenThinking { body_text_node };
+                                    }
+                                    _ => {
+                                        out.push(mount_streaming_block(
+                                            &blocks[0],
+                                            tok,
+                                            citations_sig,
+                                            selected_citation,
+                                            &callbacks_stream,
+                                            cb_collapsed,
+                                        ));
+                                    }
+                                }
+                            } else {
+                                for blk in blocks.iter() {
+                                    if let StreamingMdBlockKind::Thinking {
+                                        content,
+                                        is_open: true,
+                                        elapsed_ms,
+                                    } = blk.get_kind()
+                                    {
+                                        let (card_root, _): (NodeId, NodeId) =
+                                            mount_thinking_card_live(
+                                                content.as_str(),
+                                                true,
+                                                *elapsed_ms,
+                                                thinking_ms_sig,
+                                                tok,
+                                            );
+                                        out.push(card_root);
+                                    } else {
+                                        out.push(mount_streaming_block(
+                                            blk,
+                                            tok,
+                                            citations_sig,
+                                            selected_citation,
+                                            &callbacks_stream,
+                                            cb_collapsed,
+                                        ));
+                                    }
+                                }
+                            }
                             if streaming_now {
                                 out.push(mount_streaming_caret(tok));
                             }
                             out
                         });
+                        if matches!(next_slot, LiveTailSlot::None)
+                            && blocks.len() == 1
+                            && let Some(first_tail_node) = tail_nodes.first().copied()
+                        {
+                            if extract_plain_tail_paragraph(blocks.as_slice()).is_some() {
+                                next_slot = LiveTailSlot::PlainParagraph {
+                                    text_node: first_tail_node,
+                                };
+                            } else if let StreamingMdBlockKind::Paragraph(inlines) =
+                                blocks[0].get_kind()
+                                && !inlines.is_empty()
+                                && !inlines.iter().any(|sp: &StreamingMdInline| {
+                                    matches!(sp, StreamingMdInline::HardBreak)
+                                })
+                                && let Some((last_kind, last_txt)) =
+                                    inlines.last().and_then(classify_formatted_tail_inline)
+                                && !last_txt.is_empty()
+                            {
+                                let prev_pieces: Vec<String> = split_inline_wrap_pieces(last_txt);
+                                let expected_last: Option<&String> = prev_pieces.last();
+                                let last_child_opt: Option<NodeId> = handle_stream.with_read(
+                                    |tree: &SceneTree| -> Option<NodeId> {
+                                        let row_is_flex_row: bool = tree
+                                            .get_node(first_tail_node)
+                                            .map(|n: &SceneNode| {
+                                                n.get_style().get_layout().get_flex_direction()
+                                                    == FlexDirection::Row
+                                            })
+                                            .unwrap_or(false);
+                                        if !row_is_flex_row {
+                                            return None;
+                                        }
+                                        let last_kid: NodeId =
+                                            tree.children_vec(first_tail_node).last().copied()?;
+                                        let kid_matches: bool = tree
+                                            .get_node(last_kid)
+                                            .map(|n: &SceneNode| {
+                                                match (n.get_kind(), expected_last) {
+                                                    (NodeKind::Text(cur), Some(exp)) => cur == exp,
+                                                    _ => false,
+                                                }
+                                            })
+                                            .unwrap_or(false);
+                                        if kid_matches { Some(last_kid) } else { None }
+                                    },
+                                    None,
+                                );
+                                if let Some(last_text_node) = last_child_opt {
+                                    next_slot = LiveTailSlot::FormattedParagraph {
+                                        row_node: first_tail_node,
+                                        last_text_node,
+                                        prefix_inlines: inlines[..inlines.len() - 1].to_vec(),
+                                        last_kind,
+                                        prev_pieces,
+                                    };
+                                }
+                            }
+                        }
                         has_tail = !tail_nodes.is_empty();
-                        if plain_tail_text.is_some() {
-                            live_plain_tail_text.set(tail_nodes.first().copied());
-                        } else {
-                            live_plain_tail_text.set(None);
+                        if let Ok(mut slot_guard) = live_tail_slot.try_borrow_mut() {
+                            *slot_guard = next_slot;
+                        }
+                        if let Ok(mut sig_guard) = prev_tail_sig.try_borrow_mut() {
+                            sig_guard.0 = blocks;
+                            sig_guard.1 = streaming_now;
                         }
                         handle_stream.replace_children_safe(tail_host, tail_nodes);
                     }
+                }
+                if fallback_remount {
+                    if let Ok(mut slot_guard) = live_tail_slot.try_borrow_mut() {
+                        *slot_guard = LiveTailSlot::None;
+                    }
+                    let fallback_blocks: Vec<StreamingMdBlock> = prev_tail_sig
+                        .try_borrow()
+                        .ok()
+                        .map(|guard: Ref<'_, (Vec<StreamingMdBlock>, bool)>| guard.0.clone())
+                        .unwrap_or_default();
+                    let tail_nodes: Vec<NodeId> = with_context(ctx_stream.clone(), || {
+                        let mut out: Vec<NodeId> = fallback_blocks
+                            .iter()
+                            .map(|blk: &StreamingMdBlock| {
+                                mount_streaming_block(
+                                    blk,
+                                    tok,
+                                    citations_sig,
+                                    selected_citation,
+                                    &callbacks_stream,
+                                    cb_collapsed,
+                                )
+                            })
+                            .collect();
+                        if streaming_now {
+                            out.push(mount_streaming_caret(tok));
+                        }
+                        out
+                    });
+                    has_tail = !tail_nodes.is_empty();
+                    tail_changed = true;
+                    tail_in_place_updated = false;
+                    handle_stream.replace_children_safe(tail_host, tail_nodes);
                 }
                 let tail_vis_changed: bool = prev_tail_visible.replace(has_tail) != has_tail;
                 let tail_needs_host_dirty: bool =

@@ -175,17 +175,27 @@ fn video_worker_seek_wakes_paused_worker_and_flushes_promptly() {
     pipeline.pause();
     let _: Result<(), mpsc::SendError<()>> = gate_tx.send(());
     assert!(pipeline.wait_until_queued(1, 1_000) >= 1);
-    let settled_stats: (u64, u64) = wait_for_worker_park(&pipeline);
+    let first_settled_stats: (u64, u64) = wait_for_worker_park(&pipeline);
+    let warm_generation: u64 = pipeline.seek_us(16_666);
+    assert_eq!(warm_generation, 2);
+    let _: Instant = flushed_rx.recv_timeout(Duration::from_millis(250)).unwrap();
+    assert_eq!(pipeline.queued_frame_count(), 0);
+    let settled_stats: (u64, u64) = wait_for_worker_park_after(&pipeline, first_settled_stats.0);
+    assert!(settled_stats.1 > first_settled_stats.1);
     let seek_started: Instant = Instant::now();
     let generation: u64 = pipeline.seek_us(33_333);
     let worker_at: Instant = flushed_rx.recv_timeout(Duration::from_millis(250)).unwrap();
     let seek_latency: Duration = worker_at
         .checked_duration_since(seek_started)
         .expect("worker event predates its trigger");
-    assert!(seek_latency < Duration::from_millis(1));
-    assert_eq!(generation, 2);
+    assert!(
+        seek_latency < Duration::from_millis(1),
+        "paused seek wake latency exceeded 1ms: {}us",
+        seek_latency.as_micros()
+    );
+    assert_eq!(generation, 3);
     assert_eq!(pipeline.queued_frame_count(), 0);
-    let seek_stats: (u64, u64) = wait_for_worker_park(&pipeline);
+    let seek_stats: (u64, u64) = wait_for_worker_park_after(&pipeline, settled_stats.0);
     assert!(seek_stats.1 > settled_stats.1);
     println!(
         "video worker paused_seek_us={} parks={} wakes={}",

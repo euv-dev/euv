@@ -1,7 +1,7 @@
 /// Active execution driver backing `AudioOutputBackend`.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum AudioDriverKind {
-    /// Deterministic cross-platform pull-mode software PCM mixer (headless, Android, Linux, Windows, tests).
+    /// Deterministic cross-platform pull-mode software PCM mixer (headless, tests, or missing hardware).
     #[default]
     PullMixer,
     /// Native macOS CoreAudio AUHAL (`AudioToolbox`) hardware output driver.
@@ -10,6 +10,14 @@ pub enum AudioDriverKind {
     CoreAudioRemoteIo,
     /// WebAssembly browser Web Audio API gesture-unlocked streaming driver.
     WebAudio,
+    /// Android shared game media stream via the NDK AAudio API.
+    AndroidAAudio,
+    /// Linux stereo playback through the host ALSA default device.
+    LinuxAlsa,
+    /// Windows shared playback through the default waveform output device.
+    WindowsWaveOut,
+    /// OpenHarmony native OHAudio renderer.
+    OpenHarmonyAudio,
 }
 
 /// Lifecycle state of an `AudioOutputBackend` instance.

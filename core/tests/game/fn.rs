@@ -2798,6 +2798,94 @@ fn frame_budget_stabilizer_keeps_full_resolution_on_vsync_paced_direct_gpu_frame
 }
 
 #[test]
+fn frame_budget_stabilizer_ignores_brief_hitches_enforces_crisp_floor_and_recovers_rapidly() {
+    let mut stab: FrameBudgetStabilizer = FrameBudgetStabilizer::default();
+    assert!(stab.get_min_scale() >= 0.75);
+    let sw_stab: FrameBudgetStabilizer =
+        FrameBudgetStabilizer::with_min_scale(FRAME_BUDGET_MIN_SCALE_SOFTWARE);
+    assert!(sw_stab.get_min_scale() >= 0.60);
+    for _ in 0..5_usize {
+        let scale: f32 = stab.record_frame(16.67, 14.0, 120.0);
+        assert!(
+            (scale - 1.0).abs() < 1.0e-5,
+            "brief 5-frame spike must not degrade quality, got {scale}"
+        );
+    }
+    for _ in 0..80_usize {
+        let scale: f32 = stab.record_frame(20.0, 18.0, 120.0);
+        assert!(
+            scale >= FRAME_BUDGET_MIN_SCALE_GPU - 1.0e-4,
+            "sustained load must respect crisp floor {}, got {scale}",
+            FRAME_BUDGET_MIN_SCALE_GPU
+        );
+    }
+    assert!(stab.get_workload_scale() < 1.0);
+    for _ in 0..300_usize {
+        let _: f32 = stab.record_frame(8.33, 2.5, 120.0);
+    }
+    assert!(
+        (stab.get_workload_scale() - 1.0).abs() < 1.0e-4,
+        "stabilizer must snap back to 1.0 within 300 healthy frames, got {}",
+        stab.get_workload_scale()
+    );
+}
+
+#[test]
+fn external_surface_shaders_include_fxaa_edge_aa_guard_across_all_gpu_backends() {
+    assert!(WGSL_UI_SHADER.contains("kind == 7u && ext_dims.x >= 64.0"));
+    assert!(WGSL_UI_SHADER.contains("0.0312"));
+    assert!(GLSL_ES3_UI_FRAGMENT_SHADER.contains("kind == 7u && ext_dims.x >= 64.0"));
+    assert!(GLSL_ES3_UI_FRAGMENT_SHADER.contains("0.0312"));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        assert!(MSL_UI_SHADER.contains("kind == 7u && ext_dims.x >= 64.0f"));
+        assert!(MSL_UI_SHADER.contains("0.0312f"));
+        assert!(HLSL_UI_SHADER.contains("kind == 7u && ext_dims.x >= 64.0"));
+        assert!(HLSL_UI_SHADER.contains("0.0312"));
+    }
+}
+
+#[test]
+fn runner_measures_game_work_without_telemetry_and_fluid_renders_both_gpu_and_software() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1280, 720)
+        .set_render(RenderConfig::hardware_direct());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let backend: Box<dyn PlatformBackend> = Box::new(
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default())
+            .with_refresh_rate_hz(120.0),
+    );
+    let mut app: App = App::with_platform(cfg, backend).unwrap();
+    app.set_telemetry_enabled(false);
+    let fluid_scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let host: GameEngineHost = GameEngineHost::new(fluid_scene, 1.0 / 60.0);
+    app.attach_game_host(host.clone());
+    let mount_host: GameEngineHost = host.clone();
+    let _: NodeId = app.mount(move || {
+        let mut vp_style: Style = Style::default();
+        let _: &mut LayoutStyle = vp_style
+            .get_mut_layout()
+            .set_width(Length::Number(1280.0))
+            .set_height(Length::Number(720.0));
+        mount_host.mount_viewport(vp_style)
+    });
+    for _ in 0..4_usize {
+        let stats: FrameStats = app.step_frame().unwrap();
+        assert!(stats.get_frame_index() > 0);
+    }
+    assert!((app.scene_workload_scale() - 1.0).abs() < 1.0e-4);
+    let mut sw_scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(1280.0, 720.0), 2.0);
+    let bounds: Rect = Rect::new(0.0, 0.0, 1280.0, 720.0);
+    let mut ctx: GameRenderContext<'_> = GameRenderContext::new(bounds, &mut dl);
+    sw_scene.render(0.5, &mut ctx);
+    assert!(!dl.get_commands().is_empty());
+}
+
+#[test]
 fn water_sailboat_camera_remains_smooth_across_60hz_and_180hz_with_active_waves_and_motion() {
     for subframes_per_tick in [1_usize, 3_usize] {
         let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();

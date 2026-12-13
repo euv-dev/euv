@@ -255,6 +255,89 @@ pub fn resolve_effective_version(
     FALLBACK_CLI_VERSION.to_string()
 }
 
+/// Resolves the selected release package once, before any target writes an artifact.
+///
+/// # Arguments
+///
+/// - `&Path` - Project directory for the Cargo metadata query.
+/// - `&str` - Selected Cargo package name.
+/// - `Option<&str>` - Expected version supplied on the command line.
+/// - `Option<&EuvProjectConfig>` - Optional project version constraint.
+///
+/// # Returns
+///
+/// - `io::Result<String>` - Numeric Cargo package version or a diagnostic for inconsistent inputs.
+pub(crate) fn resolve_release_version(
+    root: &Path,
+    package: &str,
+    explicit: Option<&str>,
+    config: Option<&EuvProjectConfig>,
+) -> io::Result<String> {
+    let output: Output = Command::new(BIN_CARGO)
+        .current_dir(root)
+        .args([
+            DESKTOP_ARG_METADATA,
+            DESKTOP_ARG_NO_DEPS,
+            DESKTOP_ARG_FORMAT_VERSION,
+            "1",
+        ])
+        .output()?;
+    if !output.status.success() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ));
+    }
+    let metadata: Value = from_str(&String::from_utf8_lossy(&output.stdout))?;
+    let selected: &Value = metadata
+        .get(META_KEY_PACKAGES)
+        .and_then(Value::as_array)
+        .and_then(|packages: &Vec<Value>| {
+            packages
+                .iter()
+                .find(|item: &&Value| item[KEY_NAME].as_str() == Some(package))
+        })
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                format!("Unknown release package: {package}"),
+            )
+        })?;
+    let version: &str = selected[KEY_VERSION].as_str().unwrap_or_default();
+    if !is_valid_numeric_semver(version) {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!("Invalid release version for {package}: {version}"),
+        ));
+    }
+    if version == DESKTOP_FALLBACK_VERSION {
+        let manifest: &str = selected[KEY_MANIFEST_PATH]
+            .as_str()
+            .ok_or_else(|| Error::new(ErrorKind::InvalidData, ERR_MISSING_RELEASE_VERSION))?;
+        let entries: Vec<(String, String, String)> =
+            collect_toml_entries(&fs::read_to_string(manifest)?)?;
+        if find_toml_string(&entries, SECTION_PACKAGE, KEY_VERSION).is_none()
+            && !find_toml_bool(&entries, SECTION_PACKAGE, KEY_VERSION_WORKSPACE).unwrap_or(false)
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                ERR_MISSING_RELEASE_VERSION,
+            ));
+        }
+    }
+    let configured: Option<&str> =
+        config.and_then(|cfg: &EuvProjectConfig| cfg.get_app().try_get_version().as_deref());
+    for expected in [explicit, configured].into_iter().flatten() {
+        if expected != version {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!("Release version {expected:?} does not match {package} {version}"),
+            ));
+        }
+    }
+    Ok(version.to_string())
+}
+
 /// Resolves the effective Cargo package name using precedence: CLI `--package` -> `euv.toml` -> workspace showcase/binary package.
 ///
 /// # Arguments
