@@ -7309,12 +7309,15 @@ impl GameScene for DemoOpenWorld3DScene {
         let mut user_q_cmp: RenderQualityConfig = quality;
         if quality.get_dynamic_resolution() && prev_cached_q.get_dynamic_resolution() {
             user_q_cmp.set_resolution_scale(prev_cached_q.get_resolution_scale());
+            user_q_cmp.set_lod_bias(prev_cached_q.get_lod_bias());
         }
+        let alpha_matches_cached: bool =
+            self.get_cached_alpha_milli() == alpha_milli || alpha_milli == 0;
         let can_skip_drs_for_reuse: bool = !direct_gpu_active
             && has_cached_frame
             && !self.get_gpu_target().needs_world_render()
             && self.get_cached_world_rev() == world_rev
-            && self.get_cached_alpha_milli() == alpha_milli
+            && alpha_matches_cached
             && prev_cached_q == user_q_cmp
             && (raw_user_res_scale - 1.0).abs() <= 0.001;
         let prev_render_ms: f32 = self.get_last_render_ms();
@@ -7397,7 +7400,7 @@ impl GameScene for DemoOpenWorld3DScene {
             && self.get_cached_world_rev() == world_rev
             && self.get_cached_dims() == (vw, vh)
             && self.get_cached_quality() == quality
-            && self.get_cached_alpha_milli() == alpha_milli;
+            && alpha_matches_cached;
         let mut blitted_pooled: bool = false;
         let mut direct_gpu_submitted: bool = false;
         let gpu_handle: GpuTextureHandle = self.get_gpu_target().get_handle();

@@ -997,6 +997,27 @@ fn game3d_software_fallback_avoids_double_scaling_and_raises_static_resolution_b
     for lease in held_leases.into_iter() {
         lease.release_now();
     }
+    let small_bounds: Rect = Rect::new(0.0, 0.0, 320.0, 180.0);
+    for _ in 0..8_usize {
+        direct_scene.set_last_render_ms(120.0);
+        direct_scene.get_mut_gpu_target().mark_world_dirty();
+        dl.reset(Size::new(320.0, 180.0), 1.0);
+        dl.set_direct_gpu_scene_enabled(false);
+        let mut ctx: GameRenderContext<'_> = GameRenderContext::new(small_bounds, &mut dl);
+        direct_scene.render(0.5, &mut ctx);
+    }
+    let reuses_before: u64 = direct_scene.get_gpu_target().get_hud_only_reuses();
+    direct_scene.set_last_render_ms(120.0);
+    dl.reset(Size::new(320.0, 180.0), 1.0);
+    dl.set_direct_gpu_scene_enabled(false);
+    {
+        let mut ctx: GameRenderContext<'_> = GameRenderContext::new(small_bounds, &mut dl);
+        direct_scene.render(0.0, &mut ctx);
+    }
+    assert!(
+        direct_scene.get_gpu_target().get_hud_only_reuses() > reuses_before,
+        "cached /game3d re-entry must reuse pooled frame even after DRS mutates resolution_scale and lod_bias"
+    );
     reset_reactive_runtime();
 }
 
