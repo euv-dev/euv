@@ -4,9 +4,9 @@ use super::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type PhaseMark = Option<Instant>;
 
-/// Platform-portable opt-in frame phase timestamp marker (`Option<()>` on WASM where `Instant::now` is unavailable).
+/// Platform-portable opt-in frame phase timestamp marker (`Option<f64>` `performance.now()` ms on WASM).
 #[cfg(target_arch = "wasm32")]
-pub(crate) type PhaseMark = Option<()>;
+pub(crate) type PhaseMark = Option<f64>;
 
 /// Captured touch-selection handle drag anchor `(handle_kind, fixed_node, fixed_char, grab_offset_y)`.
 pub(crate) type TouchSelectionHandleGrab = (TouchSelectionHandleKind, Option<NodeId>, usize, f32);

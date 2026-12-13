@@ -79,6 +79,16 @@ pub(crate) struct WebGl2ScenePipeline {
     pub(crate) scene_depth_rbo: WebGlRenderbuffer,
     /// Physical `(width, height)` currently allocated for `scene_color_tex` and `scene_depth_rbo`.
     pub(crate) scene_dims: (u32, u32),
+    /// Optional 4x MSAA offscreen scene FBO resolved into `scene_fbo` for anti-aliased `World3d` and `PbrScene` rendering.
+    pub(crate) scene_msaa_fbo: Option<WebGlFramebuffer>,
+    /// Optional multisampled `RGBA8` color renderbuffer attached to `scene_msaa_fbo`.
+    pub(crate) scene_msaa_color_rbo: Option<WebGlRenderbuffer>,
+    /// Optional multisampled `DEPTH_COMPONENT24` depth renderbuffer attached to `scene_msaa_fbo`.
+    pub(crate) scene_msaa_depth_rbo: Option<WebGlRenderbuffer>,
+    /// Negotiated WebGL2 MSAA sample count (`4`, `2`, or `0` when hardware MSAA is unavailable).
+    pub(crate) scene_msaa_samples: i32,
+    /// Physical `(width, height)` currently allocated for `scene_msaa_color_rbo` and `scene_msaa_depth_rbo`.
+    pub(crate) scene_msaa_dims: (u32, u32),
     /// Interactive PBF wake RGBA8 texture bound on ocean `TEXTURE0`.
     pub(crate) wake_tex: WebGlTexture,
     /// Allocated `(width, height)` of `wake_tex`.

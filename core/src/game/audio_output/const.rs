@@ -139,10 +139,6 @@ pub(crate) const WEB_AUDIO_PROP_STATE: &str = "state";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_AUDIO_STATE_CLOSED: &str = "closed";
 
-/// JS property value `suspended` for `AudioContext.state`.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_AUDIO_STATE_SUSPENDED: &str = "suspended";
-
 /// JS property value `running` for `AudioContext.state`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_AUDIO_STATE_RUNNING: &str = "running";
@@ -218,3 +214,15 @@ pub(crate) const WEB_AUDIO_METHOD_SPLICE: &str = "splice";
 /// JS method name `cancelScheduledValues` on `AudioParam`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_AUDIO_METHOD_CANCEL_SCHEDULED: &str = "cancelScheduledValues";
+
+/// JS property key `primed` tracking whether the 1-sample silent iOS WebKit unlock buffer has played.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PROP_PRIMED: &str = "primed";
+
+/// JS property key `enabled` tracking whether the master Web Audio output gate `GainNode` is open.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PROP_ENABLED: &str = "enabled";
+
+/// Sample rate in Hertz used for the 1-sample silent iOS WebKit unlock `AudioBuffer`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PRIME_RATE_HZ: f64 = 22_050.0;

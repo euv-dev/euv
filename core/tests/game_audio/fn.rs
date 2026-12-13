@@ -474,8 +474,8 @@ impl Drop for LateOpenSink {
 
 #[cfg(not(target_arch = "wasm32"))]
 struct WorkerRig {
-    backend: AudioOutputBackend,
     worker: PcmOutputWorker,
+    backend: AudioOutputBackend,
     opens: mpsc::Receiver<OpenRequest>,
     writes: mpsc::Receiver<WriteRequest>,
     drops: mpsc::Receiver<usize>,
@@ -770,6 +770,8 @@ fn worker_reopens_at_the_mixer_rate_and_discards_the_old_partial_block() {
     let next_write: WriteRequest = rig.next_write();
     rig.worker.set_paused(true);
     rig.release_write(&next_write);
+    assert_eq!(rig.next_drop(), 0);
+    assert_eq!(rig.next_drop(), 1);
     assert_eq!(next_write.rate, 44_100);
     assert_eq!(next_write.id, 1);
     assert_eq!(after_change_write.rate, 44_100);
@@ -1133,4 +1135,42 @@ fn pcm_worker_sample_rate_round_trip_discards_stale_partial_block_and_reopens_de
     rig.worker.set_paused(true);
     rig.release_write(&fresh_write);
     assert_eq!(rig.next_drop(), 1);
+}
+
+#[test]
+fn game_audio_session_pre_backend_gesture_unlock_produces_audio_without_mute_toggle() {
+    assert!(unlock_web_audio_from_user_gesture());
+    let session: GameAudioSession = GameAudioSession::with_headless(true);
+    assert!(!session.is_muted());
+    session.set_muted(false);
+    session.unlock_from_user_gesture();
+    session.resume();
+    let mut bus: AudioBus = AudioBus::default();
+    bus.play(SoundCue::Laser, 0.85, 0.0, 1.0);
+    assert_eq!(session.ingest_bus(&mut bus), 1);
+    session.set_continuous_bed(ContinuousAudioBed::water(0.65, 0.45));
+    session.unlock_from_user_gesture();
+    session.resume();
+    let mut initial_pcm: [f32; 512] = [0.0; 512];
+    let pulled: usize = session.pull_interleaved_f32(&mut initial_pcm);
+    assert_eq!(pulled, 256);
+    assert!(
+        initial_pcm
+            .iter()
+            .all(|sample: &f32| sample.is_finite() && sample.abs() <= 1.0001)
+    );
+    assert!(initial_pcm.iter().any(|sample: &f32| sample.abs() > 0.001));
+    session.set_muted(true);
+    assert!(session.is_muted());
+    session.set_muted(false);
+    assert!(!session.is_muted());
+    session.silence_and_pause();
+    let mut paused_pcm: [f32; 256] = [1.0; 256];
+    let _: usize = session.pull_interleaved_f32(&mut paused_pcm);
+    assert!(paused_pcm.iter().all(|sample: &f32| *sample == 0.0));
+    session.resume();
+    session.set_continuous_bed(ContinuousAudioBed::water(0.65, 0.45));
+    let mut resumed_pcm: [f32; 512] = [0.0; 512];
+    let _: usize = session.pull_interleaved_f32(&mut resumed_pcm);
+    assert!(resumed_pcm.iter().any(|sample: &f32| sample.abs() > 0.001));
 }

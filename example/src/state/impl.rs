@@ -7291,6 +7291,12 @@ impl GameScene for DemoOpenWorld3DScene {
                     .min(SOFTWARE_3D_MAX_DRAW_DISTANCE),
             );
         }
+        let raw_user_res_scale: f32 =
+            if quality.get_resolution_scale().is_finite() && quality.get_resolution_scale() > 0.0 {
+                quality.get_resolution_scale().clamp(0.25, 2.0)
+            } else {
+                1.0
+            };
         let prev_render_ms: f32 = self.get_last_render_ms();
         if quality.get_dynamic_resolution() && prev_render_ms > 0.05 {
             let _: FramePacingTelemetry3D = self
@@ -7298,14 +7304,30 @@ impl GameScene for DemoOpenWorld3DScene {
                 .apply_frame_pacing_feedback(prev_render_ms, &mut quality);
         }
         let dpr: f32 = clamp_viewport_scale(ctx.scale_factor());
-        let user_res_scale: f32 =
+        let drs_res_scale: f32 =
             if quality.get_resolution_scale().is_finite() && quality.get_resolution_scale() > 0.0 {
                 quality.get_resolution_scale().clamp(0.25, 2.0)
             } else {
                 1.0
             };
+        let use_tsr_upscale: bool = !direct_gpu_active
+            && quality.get_anti_aliasing() == AntiAliasingMode::Tsr
+            && drs_res_scale < 0.99;
         let workload_scale: f32 = ctx.scene_workload_scale();
-        let effective_res_scale: f32 = (user_res_scale * workload_scale).clamp(0.35, 2.0);
+        let min_scale_floor: f32 = if direct_gpu_active {
+            GAME3D_MIN_EFFECTIVE_SCALE_GPU
+        } else {
+            GAME3D_MIN_EFFECTIVE_SCALE_SOFTWARE
+        }
+        .min(raw_user_res_scale);
+        let combined_scale: f32 = if use_tsr_upscale {
+            workload_scale
+        } else if drs_res_scale <= 1.0 && workload_scale <= 1.0 {
+            drs_res_scale.min(workload_scale)
+        } else {
+            drs_res_scale * workload_scale
+        };
+        let effective_res_scale: f32 = combined_scale.clamp(min_scale_floor, 2.0);
         let phys_w: u32 = compute_lossless_physical_dim(
             f64::from(size.get_width().max(64.0)) * f64::from(effective_res_scale),
             dpr,
@@ -7315,8 +7337,28 @@ impl GameScene for DemoOpenWorld3DScene {
             dpr,
         );
         let (mut vw, mut vh): (u32, u32) = (phys_w.clamp(160, 16_384), phys_h.clamp(160, 16_384));
+        let is_static_scene: bool = self.get_paused()
+            || (self.get_prev_speed_mps().abs() < GAME3D_STATIC_SPEED_THRESHOLD_MPS
+                && self.get_prev_camera_shake() < 0.01);
         let max_pixels: u64 = if direct_gpu_active {
-            DIRECT_GPU_3D_MAX_PIXELS
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            {
+                DIRECT_GPU_3D_MOBILE_MAX_PIXELS
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                if size.get_width() >= DIRECT_GPU_3D_DESKTOP_MIN_LOGICAL_WIDTH {
+                    DIRECT_GPU_3D_DESKTOP_MAX_PIXELS
+                } else {
+                    DIRECT_GPU_3D_MOBILE_MAX_PIXELS
+                }
+            }
+            #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
+            {
+                DIRECT_GPU_3D_DESKTOP_MAX_PIXELS
+            }
+        } else if is_static_scene {
+            SOFTWARE_3D_STATIC_MAX_PIXELS
         } else {
             SOFTWARE_3D_MAX_PIXELS
         };
@@ -7454,8 +7496,10 @@ impl GameScene for DemoOpenWorld3DScene {
                 .and_then(|win: Window| win.performance())
                 .map(|perf: Performance| perf.now())
                 .unwrap_or(0.0);
-            let use_tsr_upscale: bool = quality.get_anti_aliasing() == AntiAliasingMode::Tsr
-                && quality.get_resolution_scale() < 0.99;
+            let mut cpu_render_quality: RenderQualityConfig = quality;
+            if !use_tsr_upscale {
+                cpu_render_quality.set_resolution_scale(1.0);
+            }
             let pooled_lease: Option<PooledFrameLease> = {
                 let Self {
                     world,
@@ -7470,7 +7514,7 @@ impl GameScene for DemoOpenWorld3DScene {
                         snapshots,
                         alpha,
                         (vw, vh),
-                        &quality,
+                        &cpu_render_quality,
                         (frame_pool, next_fence),
                     )
                 } else {
@@ -7479,7 +7523,7 @@ impl GameScene for DemoOpenWorld3DScene {
                         snapshots,
                         alpha,
                         (vw, vh),
-                        &quality,
+                        &cpu_render_quality,
                         (frame_pool, next_fence),
                     )
                 }
@@ -7497,7 +7541,7 @@ impl GameScene for DemoOpenWorld3DScene {
                     let Self {
                         world, renderer, ..
                     } = self;
-                    renderer.render_world(world, vw, vh, &quality)
+                    renderer.render_world(world, vw, vh, &cpu_render_quality)
                 };
                 ctx.draw_image(dst_rect, frame_img);
             }

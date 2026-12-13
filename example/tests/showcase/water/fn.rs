@@ -840,3 +840,264 @@ fn game_audio_all_three_scenes_triggers_mute_toggle_and_route_leave_silence() {
         AudioOutputState::Paused
     );
 }
+
+#[test]
+fn game3d_software_fallback_avoids_double_scaling_and_raises_static_resolution_budget() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 800, 2.0).unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_GAME_3D.to_string());
+    let _: FrameStats = step_water_frames(&mut app, 4);
+    let full_frame: Option<(u32, u32, f32, f32)> = app
+        .get_renderer()
+        .get_display_list()
+        .get_commands()
+        .iter()
+        .find_map(|command: &DrawCommand| match command {
+            DrawCommand::SharedImage {
+                rect,
+                width,
+                height,
+                ..
+            } if *width >= 160 && *height >= 160 => {
+                Some((*width, *height, rect.get_width(), rect.get_height()))
+            }
+            DrawCommand::Image { rect, buffer, .. }
+                if buffer.get_width() >= 160 && buffer.get_height() >= 160 =>
+            {
+                Some((
+                    buffer.get_width(),
+                    buffer.get_height(),
+                    rect.get_width(),
+                    rect.get_height(),
+                ))
+            }
+            _ => None,
+        });
+    let (full_w, full_h, rect_w, rect_h): (u32, u32, f32, f32) =
+        full_frame.expect("static 3D frame must emit rendered image command");
+    let full_pixels: u64 = u64::from(full_w).saturating_mul(u64::from(full_h));
+    assert!(
+        full_pixels > 500_000 && full_pixels <= 786_432,
+        "static software 3D frame must use crisp static budget (>500K, <=786432), got {full_w}x{full_h} ({full_pixels} px) for rect {rect_w}x{rect_h}"
+    );
+    let _: bool = state.get_engine3d_tsr_idx().set_if_changed(0);
+    let _: bool = state.get_engine3d_res_scale().set_if_changed(67.0);
+    let _: FrameStats = step_water_frames(&mut app, 3);
+    let scaled_frame: Option<(u32, u32)> = app
+        .get_renderer()
+        .get_display_list()
+        .get_commands()
+        .iter()
+        .find_map(|command: &DrawCommand| match command {
+            DrawCommand::SharedImage { width, height, .. } if *width >= 160 && *height >= 160 => {
+                Some((*width, *height))
+            }
+            DrawCommand::Image { buffer, .. }
+                if buffer.get_width() >= 160 && buffer.get_height() >= 160 =>
+            {
+                Some((buffer.get_width(), buffer.get_height()))
+            }
+            _ => None,
+        });
+    let (scaled_w, scaled_h): (u32, u32) =
+        scaled_frame.expect("scaled 3D frame must emit rendered image command");
+    let single_scaled_w: u32 = ((rect_w * 2.0 * 0.67).floor() as u32).min(full_w);
+    assert!(
+        scaled_w >= (single_scaled_w * 85) / 100,
+        "non-TSR CPU 3D must not double-scale resolution_scale: expected width >= ~{}, got {scaled_w}x{scaled_h}",
+        (single_scaled_w * 85) / 100
+    );
+    let _: bool = state.get_engine3d_res_scale().set_if_changed(125.0);
+    let _: FrameStats = step_water_frames(&mut app, 2);
+    let _: bool = state.get_engine3d_tsr_idx().set_if_changed(1);
+    let _: FrameStats = step_water_frames(&mut app, 2);
+    let mut zero_scale_cfg: RenderQualityConfig = state.get_engine3d_quality().get_untracked();
+    zero_scale_cfg.set_resolution_scale(0.0);
+    let _: bool = state.get_engine3d_quality().set_if_changed(zero_scale_cfg);
+    let _: FrameStats = step_water_frames(&mut app, 2);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let _: FrameStats = step_water_frames(&mut app, 6);
+    app.dispatch_window_event(WindowEvent::KeyUp(
+        wid,
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    let (mut hw_app, hw_state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Hardware).unwrap();
+    let _: bool = hw_state
+        .get_route()
+        .set_if_changed(ROUTE_GAME_3D.to_string());
+    let hw_frame: FrameStats = step_water_frames(&mut hw_app, 4);
+    assert_ne!(hw_frame.get_frame_hash(), 0);
+    let direct_q_sig: Signal<RenderQualityConfig> = Signal::new(RenderQualityConfig::default());
+    let mut direct_scene: DemoOpenWorld3DScene = DemoOpenWorld3DScene::create_city(
+        direct_q_sig,
+        Signal::new(17.2),
+        Signal::new(0),
+        Signal::new(String::new()),
+        Signal::new(0),
+    );
+    let mut zero_q: RenderQualityConfig = RenderQualityConfig::default();
+    zero_q.set_resolution_scale(0.0);
+    zero_q.set_dynamic_resolution(false);
+    let _: bool = direct_q_sig.set_if_changed(zero_q);
+    let bounds: Rect = Rect::new(0.0, 0.0, 1280.0, 720.0);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(1280.0, 720.0), 1.0);
+    dl.set_direct_gpu_scene_enabled(true);
+    {
+        let mut ctx: GameRenderContext<'_> = GameRenderContext::new(bounds, &mut dl);
+        direct_scene.render(0.5, &mut ctx);
+    }
+    assert!(
+        direct_scene
+            .get_renderer()
+            .get_last_stats()
+            .get_render_width()
+            >= 640
+    );
+    let mut hi_q: RenderQualityConfig = RenderQualityConfig::default();
+    hi_q.set_resolution_scale(1.25);
+    hi_q.set_anti_aliasing(AntiAliasingMode::Fxaa);
+    hi_q.set_dynamic_resolution(false);
+    let _: bool = direct_q_sig.set_if_changed(hi_q);
+    dl.reset(Size::new(1280.0, 720.0), 1.0);
+    dl.set_direct_gpu_scene_enabled(true);
+    {
+        let mut ctx: GameRenderContext<'_> = GameRenderContext::new(bounds, &mut dl);
+        direct_scene.render(0.5, &mut ctx);
+    }
+    assert!(
+        direct_scene
+            .get_renderer()
+            .get_last_stats()
+            .get_render_width()
+            >= 1280
+    );
+    let mut sw_q: RenderQualityConfig = RenderQualityConfig::default();
+    sw_q.set_resolution_scale(1.0);
+    sw_q.set_anti_aliasing(AntiAliasingMode::Fxaa);
+    let _: bool = direct_q_sig.set_if_changed(sw_q);
+    let mut held_leases: Vec<PooledFrameLease> = Vec::new();
+    while let Some(lease) = direct_scene.get_frame_pool().acquire(160, 160, 999) {
+        held_leases.push(lease);
+    }
+    dl.reset(Size::new(320.0, 180.0), 1.0);
+    dl.set_direct_gpu_scene_enabled(false);
+    {
+        let mut ctx: GameRenderContext<'_> =
+            GameRenderContext::new(Rect::new(0.0, 0.0, 320.0, 180.0), &mut dl);
+        direct_scene.render(0.5, &mut ctx);
+    }
+    assert!(!dl.get_commands().is_empty());
+    for lease in held_leases.into_iter() {
+        lease.release_now();
+    }
+    reset_reactive_runtime();
+}
+
+#[test]
+fn frozen_game_routes_do_not_silence_active_game_audio_on_switch() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: bool = state.get_route().set_if_changed(ROUTE_GAME_3D.to_string());
+    let _: FrameStats = step_water_frames(&mut app, 24);
+    assert_eq!(
+        state.get_game_audio().metrics().get_state(),
+        AudioOutputState::Running
+    );
+    let sound_pt: Point = find_a11y_center(&app, GAME_AUDIO_LABEL_ON);
+    assert!(
+        sound_pt.get_x() >= 0.0 && sound_pt.get_y() >= 0.0,
+        "Sound: On toggle button must be visible"
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(sound_pt.get_x(), sound_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(sound_pt.get_x(), sound_pt.get_y()),
+    ));
+    let _: FrameStats = step_water_frames(&mut app, 2);
+    assert!(state.get_game_audio().is_muted());
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(sound_pt.get_x(), sound_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(sound_pt.get_x(), sound_pt.get_y()),
+    ));
+    let _: FrameStats = step_water_frames(&mut app, 2);
+    assert!(!state.get_game_audio().is_muted());
+    assert_eq!(
+        state.get_game_audio().metrics().get_state(),
+        AudioOutputState::Running
+    );
+    let _: bool = state.get_route().set_if_changed(ROUTE_GAME.to_string());
+    let _: FrameStats = step_water_frames(&mut app, 4);
+    assert_eq!(
+        state.get_game_audio().metrics().get_state(),
+        AudioOutputState::Running
+    );
+    let _: bool = state.get_route().set_if_changed(ROUTE_WATER.to_string());
+    let _: FrameStats = step_water_frames(&mut app, 4);
+    assert_eq!(
+        state.get_game_audio().metrics().get_state(),
+        AudioOutputState::Running
+    );
+    let _: bool = state.get_water_fullscreen_open().set_if_changed(true);
+    let _: FrameStats = step_water_frames(&mut app, 4);
+    for _ in 0..2_usize {
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Character('m'), Modifiers::default(), false),
+        ));
+        app.dispatch_window_event(WindowEvent::KeyUp(
+            wid,
+            KeyEvent::new(KeyCode::Character('m'), Modifiers::default(), false),
+        ));
+        let _: FrameStats = step_water_frames(&mut app, 2);
+    }
+    assert!(!state.get_game_audio().is_muted());
+    let _: bool = state.get_water_fullscreen_open().set_if_changed(false);
+    let _: FrameStats = step_water_frames(&mut app, 2);
+    let _: bool = state.get_route().set_if_changed(ROUTE_GAME_3D.to_string());
+    let _: FrameStats = step_water_frames(&mut app, 4);
+    assert_eq!(
+        state.get_game_audio().metrics().get_state(),
+        AudioOutputState::Running,
+        "returning to an earlier frozen game route must not be silenced by later frozen game routes"
+    );
+    let _: bool = state.get_engine3d_fullscreen_open().set_if_changed(true);
+    let _: FrameStats = step_water_frames(&mut app, 4);
+    for _ in 0..2_usize {
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Character('m'), Modifiers::default(), false),
+        ));
+        app.dispatch_window_event(WindowEvent::KeyUp(
+            wid,
+            KeyEvent::new(KeyCode::Character('m'), Modifiers::default(), false),
+        ));
+        let _: FrameStats = step_water_frames(&mut app, 2);
+    }
+    assert!(!state.get_game_audio().is_muted());
+    let _: bool = state.get_engine3d_fullscreen_open().set_if_changed(false);
+    let _: FrameStats = step_water_frames(&mut app, 2);
+    let _: bool = state.get_route().set_if_changed(ROUTE_OVERVIEW.to_string());
+    let _: FrameStats = step_water_frames(&mut app, 4);
+    assert_eq!(
+        state.get_game_audio().metrics().get_state(),
+        AudioOutputState::Paused,
+        "leaving game routes to a non-game route must still silence and pause game audio"
+    );
+    reset_reactive_runtime();
+}

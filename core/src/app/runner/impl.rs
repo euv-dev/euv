@@ -879,19 +879,24 @@ impl App {
         if enabled { Some(Instant::now()) } else { None }
     }
 
-    /// Captures a no-op starting phase timestamp on WASM targets.
+    /// Captures a starting phase timestamp via `performance.now()` on WASM when `enabled` is true.
     ///
     /// # Arguments
     ///
-    /// - `bool` - Unused telemetry toggle on WASM.
+    /// - `bool` - Whether active frame timing is enabled.
     ///
     /// # Returns
     ///
-    /// - `PhaseMark` - Always `None` on WASM.
+    /// - `PhaseMark` - Active `performance.now()` timestamp in milliseconds or `None`.
     #[cfg(target_arch = "wasm32")]
-    #[inline(always)]
-    fn phase_start(_enabled: bool) -> PhaseMark {
-        None
+    fn phase_start(enabled: bool) -> PhaseMark {
+        if enabled {
+            window()
+                .and_then(|win: Window| win.performance())
+                .map(|perf: Performance| perf.now())
+        } else {
+            None
+        }
     }
 
     /// Measures elapsed microseconds since `mark` and advances `mark` to `Instant::now()`.
@@ -916,19 +921,27 @@ impl App {
         }
     }
 
-    /// Returns `0` microseconds on WASM targets without invoking `Instant::now()`.
+    /// Measures elapsed microseconds via `performance.now()` on WASM targets and advances `mark`.
     ///
     /// # Arguments
     ///
-    /// - `&mut PhaseMark` - Unused phase marker.
+    /// - `&mut PhaseMark` - Mutable phase marker.
     ///
     /// # Returns
     ///
-    /// - `u64` - Always `0` on WASM.
+    /// - `u64` - Elapsed microseconds, or `0` when timing is disabled.
     #[cfg(target_arch = "wasm32")]
-    #[inline(always)]
-    fn phase_lap_us(_mark: &mut PhaseMark) -> u64 {
-        0
+    fn phase_lap_us(mark: &mut PhaseMark) -> u64 {
+        if let Some(prev_ms) = *mark {
+            let now_ms: f64 = window()
+                .and_then(|win: Window| win.performance())
+                .map(|perf: Performance| perf.now())
+                .unwrap_or(prev_ms);
+            *mark = Some(now_ms);
+            ((now_ms - prev_ms).max(0.0) * 1_000.0).round() as u64
+        } else {
+            0
+        }
     }
 
     /// Computes the fraction of physical viewport area covered by `damage` in `[0.0, 1.0]`.
@@ -3775,7 +3788,8 @@ impl App {
         );
         self.set_pending_full_damage(FullRedrawReason::Resize);
         self.set_idle_badge_paint_pending(false);
-        let phase_mark: PhaseMark = Self::phase_start(self.get_telemetry_enabled());
+        let measure_work: bool = self.get_telemetry_enabled() || !self.get_game_hosts().is_empty();
+        let phase_mark: PhaseMark = Self::phase_start(measure_work);
         let _: FrameStats = self.step_frame_after_events(true, phase_mark)?;
         Ok(true)
     }
@@ -3798,8 +3812,8 @@ impl App {
             Some(self.get_renderer().get_frame_index()),
             Some(self.is_idle()),
         );
-        let telemetry_on: bool = self.get_telemetry_enabled();
-        let phase_mark: PhaseMark = Self::phase_start(telemetry_on);
+        let measure_work: bool = self.get_telemetry_enabled() || !self.get_game_hosts().is_empty();
+        let phase_mark: PhaseMark = Self::phase_start(measure_work);
         self.sync_immersive_fullscreen();
         self.flush_window_commands()?;
         let events: Vec<WindowEvent> = self.poll_or_wait_events(NativeEventWait::Poll);
@@ -4895,7 +4909,7 @@ impl App {
                 } else {
                     frame_work_ms
                 };
-                let work_ms: f32 = if telemetry_on || gpu_ms > 0.0 {
+                let work_ms: f32 = if active_cpu_ms > 0.0 || gpu_ms > 0.0 {
                     active_cpu_ms.max(gpu_ms)
                 } else {
                     0.0

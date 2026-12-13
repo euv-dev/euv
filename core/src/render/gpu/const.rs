@@ -2588,6 +2588,36 @@ pub(crate) const MTL_LOAD_ACTION_LOAD: usize = 1;
 pub(crate) const MTL_LOAD_ACTION_CLEAR: usize = 2;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_STORE_ACTION_STORE: usize = 1;
+/// Metal `MTLStoreActionMultisampleResolve` (`2`) resolving MSAA tile buffers straight into the 1x output texture.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_STORE_ACTION_MULTISAMPLE_RESOLVE: usize = 2;
+/// Metal `MTLTextureType2DMultisample` (`4`) for 4x MSAA scene render targets.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_TEXTURE_TYPE_2D_MULTISAMPLE: usize = 4;
+/// Metal `MTLStorageModeMemoryless` (`3`) for zero-RAM Apple Silicon on-chip tile MSAA buffers.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_STORAGE_MODE_MEMORYLESS_GPU: usize = 3;
+/// Preferred Metal MSAA sample count (`4x`) for `World3d` and `PbrScene` offscreen geometry passes.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SCENE_MSAA_SAMPLES: usize = 4;
+/// Objective-C selector querying `MTLDevice.supportsTextureSampleCount:`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SUPPORTS_TEXTURE_SAMPLE_COUNT: &str = "supportsTextureSampleCount:\0";
+/// Objective-C selector setting `MTLRenderPipelineDescriptor.rasterSampleCount` on modern Apple OSes.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SET_RASTER_SAMPLE_COUNT: &str = "setRasterSampleCount:\0";
+/// Objective-C selector setting `MTLTextureDescriptor.sampleCount` / `MTLRenderPipelineDescriptor.sampleCount`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SET_SAMPLE_COUNT: &str = "setSampleCount:\0";
+/// Objective-C selector setting `MTLTextureDescriptor.textureType`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SET_TEXTURE_TYPE: &str = "setTextureType:\0";
+/// Objective-C selector setting `MTLRenderPassColorAttachmentDescriptor.resolveTexture`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SET_RESOLVE_TEXTURE: &str = "setResolveTexture:\0";
+/// Binary archive hash salt differentiating 4x MSAA scene pipelines from legacy 1x disk caches.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_PIPELINE_CACHE_MSAA_SALT: &[u8] = b"scene-msaa4-v1";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_PRIMITIVE_TYPE_TRIANGLE: usize = 3;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

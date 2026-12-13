@@ -52,6 +52,8 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
             dummy_r8_tex: 0,
             dummy_rgba8_tex: 0,
             scene_pbr_pipelines: [0; 5],
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            scene_msaa_samples: 1,
         };
     }
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -84,6 +86,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
                 dummy_r8_tex: 0,
                 dummy_rgba8_tex: 0,
                 scene_pbr_pipelines: [0; 5],
+                scene_msaa_samples: 1,
             }
         }
     }
@@ -922,6 +925,7 @@ fn metal_pipeline_cache_hash(device_name: &str) -> u64 {
         MSL_FLUID_OCEAN_SHADER.as_bytes(),
         MSL_GPU_SCENE_SHADER.as_bytes(),
         MSL_PBR_SCENE_SHADER.as_bytes(),
+        MTL_PIPELINE_CACHE_MSAA_SALT,
     ]
     .iter()
     {
@@ -1018,12 +1022,37 @@ fn metal_build_render_pipeline(
         vs_name,
         fs_name,
         archive,
-        enable_blend,
-        0,
+        (enable_blend, 0, 1),
     )
 }
 
-/// Builds a Metal `MTLRenderPipelineState` with optional alpha blending and optional depth attachment format (`0` = no depth attachment).
+/// Returns whether the active Metal `MTLDevice` supports hardware multisampling at `sample_count`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Retained `id<MTLDevice>` handle.
+/// - `usize` - Requested MSAA sample count (e.g. `4`).
+///
+/// # Returns
+///
+/// - `bool` - `true` when `supportsTextureSampleCount:` reports support.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_device_supports_sample_count(device: *mut c_void, sample_count: usize) -> bool {
+    if device.is_null() || sample_count <= 1 {
+        return sample_count == 1;
+    }
+    let sel_check: *mut c_void = mtl_sel_cstr(MTL_SEL_SUPPORTS_TEXTURE_SAMPLE_COUNT);
+    if !mtl_responds_to_sel(device, sel_check) {
+        return false;
+    }
+    unsafe {
+        let send_check: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> i8 =
+            transmute(objc_msgSend as *const c_void);
+        send_check(device, sel_check, sample_count) != 0
+    }
+}
+
+/// Builds a Metal `MTLRenderPipelineState` with optional alpha blending, depth attachment format (`0` = none), and MSAA sample count (`1` or `4`).
 ///
 /// # Arguments
 ///
@@ -1032,8 +1061,7 @@ fn metal_build_render_pipeline(
 /// - `&str` - Vertex shader entry function name.
 /// - `&str` - Fragment shader entry function name.
 /// - `*mut c_void` - Optional `id<MTLBinaryArchive>` handle.
-/// - `bool` - Whether alpha blending should be enabled on color attachment `0`.
-/// - `usize` - Metal depth attachment pixel format (`0` for none, `MTL_PIXEL_FORMAT_DEPTH32_FLOAT` for 3D Z-buffer).
+/// - `(bool, usize, usize)` - Tuple `(enable_blend, depth_pixel_format, sample_count)`.
 ///
 /// # Returns
 ///
@@ -1045,9 +1073,9 @@ fn metal_build_render_pipeline_with_depth(
     vs_name: &str,
     fs_name: &str,
     archive: *mut c_void,
-    enable_blend: bool,
-    depth_pixel_format: usize,
+    pass_cfg: (bool, usize, usize),
 ) -> (usize, bool) {
+    let (enable_blend, depth_pixel_format, sample_count): (bool, usize, usize) = pass_cfg;
     if device.is_null() || library.is_null() {
         return (0, false);
     }
@@ -1126,6 +1154,14 @@ fn metal_build_render_pipeline_with_depth(
             mtl_sel_cstr(MTL_SEL_SET_DEPTH_ATTACHMENT_PIXEL_FORMAT),
             depth_pixel_format,
         );
+    }
+    if sample_count > 1 {
+        let sel_raster: *mut c_void = mtl_sel_cstr(MTL_SEL_SET_RASTER_SAMPLE_COUNT);
+        if mtl_responds_to_sel(desc, sel_raster) {
+            mtl_send_void_usize(desc, sel_raster, sample_count);
+        } else {
+            mtl_send_void_usize(desc, mtl_sel_cstr(MTL_SEL_SET_SAMPLE_COUNT), sample_count);
+        }
     }
     if !archive.is_null() && mtl_responds_to_sel(desc, mtl_sel_cstr(MTL_SEL_SET_BINARY_ARCHIVES)) {
         let arr_cls: *mut c_void = mtl_cls_cstr(MTL_CLS_NS_ARRAY);
@@ -1650,6 +1686,79 @@ fn metal_create_depth_texture(device: *mut c_void, width: u32, height: u32) -> u
     }
 }
 
+/// Allocates a `MTLTextureType2DMultisample` color or depth render-target `MTLTexture` (`MTLStorageModeMemoryless` on Apple Silicon for zero RAM cost).
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Retained `id<MTLDevice>` handle.
+/// - `u32` - Width in physical pixels.
+/// - `u32` - Height in physical pixels.
+/// - `usize` - Metal pixel format (`MTL_PIXEL_FORMAT_BGRA8_UNORM` or `MTL_PIXEL_FORMAT_DEPTH32_FLOAT`).
+/// - `usize` - Hardware MSAA sample count (`4`).
+///
+/// # Returns
+///
+/// - `usize` - Retained `id<MTLTexture>` pointer, or `0` on failure.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn metal_create_msaa_render_texture(
+    device: *mut c_void,
+    width: u32,
+    height: u32,
+    pixel_format: usize,
+    sample_count: usize,
+) -> usize {
+    if device.is_null() || sample_count <= 1 {
+        return 0;
+    }
+    let cls_desc: *mut c_void = mtl_cls_cstr(MTL_CLS_TEX_DESC);
+    if cls_desc.is_null() {
+        return 0;
+    }
+    unsafe {
+        let send_desc: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            usize,
+            usize,
+            usize,
+            bool,
+        ) -> *mut c_void = transmute(objc_msgSend as *const c_void);
+        let desc: *mut c_void = send_desc(
+            cls_desc,
+            mtl_sel_cstr(MTL_SEL_TEX_2D_DESC),
+            pixel_format,
+            width.clamp(1, MTL_MAX_TEXTURE_DIM) as usize,
+            height.clamp(1, MTL_MAX_TEXTURE_DIM) as usize,
+            false,
+        );
+        if desc.is_null() {
+            return 0;
+        }
+        mtl_send_void_usize(
+            desc,
+            mtl_sel_cstr(MTL_SEL_SET_TEXTURE_TYPE),
+            MTL_TEXTURE_TYPE_2D_MULTISAMPLE,
+        );
+        mtl_send_void_usize(desc, mtl_sel_cstr(MTL_SEL_SET_SAMPLE_COUNT), sample_count);
+        mtl_send_void_usize(
+            desc,
+            mtl_sel_cstr(MTL_SEL_SET_USAGE),
+            MTL_TEX_USAGE_RENDER_TARGET_GPU,
+        );
+        let storage_mode: usize = if cfg!(target_arch = "aarch64") {
+            MTL_STORAGE_MODE_MEMORYLESS_GPU
+        } else {
+            MTL_STORAGE_MODE_PRIVATE_GPU
+        };
+        mtl_send_void_usize(
+            desc,
+            mtl_sel_cstr(MTL_SEL_SET_STORAGE_MODE_GPU),
+            storage_mode,
+        );
+        mtl_send_ptr1(device, mtl_sel_cstr(MTL_SEL_NEW_TEXTURE), desc) as usize
+    }
+}
+
 /// Ensures a grow-only shared-memory Metal buffer can store `bytes.len()` bytes and copies `bytes` into it.
 ///
 /// # Arguments
@@ -1836,6 +1945,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                     scene_3d_mesh_alpha_pipeline: 0,
                     scene_depth_stencil: 0,
                     scene_pbr_pipelines: [0; 5],
+                    scene_msaa_samples: 1,
                     binary_archive_enabled: false,
                     binary_archive_hit: false,
                     ui_compile_us: 0,
@@ -1957,6 +2067,12 @@ pub(crate) fn init_apple_metal_shared_cache(
                     null_mut(),
                     &mut scene_err,
                 );
+                let scene_msaa_samples: usize =
+                    if metal_device_supports_sample_count(device, MTL_SCENE_MSAA_SAMPLES) {
+                        MTL_SCENE_MSAA_SAMPLES
+                    } else {
+                        1
+                    };
                 let (scene_ocean_pipeline, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
                         device,
@@ -1964,8 +2080,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                         MTL_FN_SCENE_OCEAN_VERT,
                         MTL_FN_SCENE_OCEAN_FRAG,
                         archive,
-                        false,
-                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                        (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, 1),
                     );
                 let (scene_ocean_sky_pipeline, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
@@ -1974,8 +2089,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                         MTL_FN_SCENE_OCEAN_VERT,
                         MTL_FN_SCENE_OCEAN_SKY_BAKE_FRAG,
                         archive,
-                        false,
-                        0,
+                        (false, 0, 1),
                     );
                 let (scene_boat_pipeline, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
@@ -1984,8 +2098,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                         MTL_FN_SCENE_BOAT_VERT,
                         MTL_FN_SCENE_BOAT_FRAG,
                         archive,
-                        false,
-                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                        (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, 1),
                     );
                 let (scene_3d_sky_pipeline, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
@@ -1994,8 +2107,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                         MTL_FN_SCENE_3D_SKY_VERT,
                         MTL_FN_SCENE_3D_SKY_FRAG,
                         archive,
-                        false,
-                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                        (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
                     );
                 let (scene_3d_mesh_pipeline, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
@@ -2004,8 +2116,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                         MTL_FN_SCENE_3D_MESH_VERT,
                         MTL_FN_SCENE_3D_MESH_FRAG,
                         archive,
-                        false,
-                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                        (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
                     );
                 let (scene_3d_mesh_alpha_pipeline, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
@@ -2014,8 +2125,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                         MTL_FN_SCENE_3D_MESH_VERT,
                         MTL_FN_SCENE_3D_MESH_FRAG,
                         archive,
-                        true,
-                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                        (true, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
                     );
                 if !scene_lib.is_null() {
                     mtl_send_void0(scene_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
@@ -2034,8 +2144,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                     MTL_FN_SCENE_PBR_SKY_VERT,
                     MTL_FN_SCENE_PBR_SKY_FRAG,
                     archive,
-                    false,
-                    MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                    (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
                 );
                 let (scene_pbr_opaque_pso, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
@@ -2044,8 +2153,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                         MTL_FN_SCENE_PBR_VERT,
                         MTL_FN_SCENE_PBR_FRAG,
                         archive,
-                        false,
-                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                        (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
                     );
                 let (scene_pbr_skinned_pso, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
@@ -2054,8 +2162,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                         MTL_FN_SCENE_PBR_SKINNED_VERT,
                         MTL_FN_SCENE_PBR_FRAG,
                         archive,
-                        false,
-                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                        (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
                     );
                 let (scene_pbr_alpha_pso, _): (usize, bool) =
                     metal_build_render_pipeline_with_depth(
@@ -2064,8 +2171,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                         MTL_FN_SCENE_PBR_VERT,
                         MTL_FN_SCENE_PBR_FRAG,
                         archive,
-                        true,
-                        MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+                        (true, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
                     );
                 if !pbr_scene_lib.is_null() {
                     mtl_send_void0(pbr_scene_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
@@ -2132,6 +2238,7 @@ pub(crate) fn init_apple_metal_shared_cache(
                     scene_3d_mesh_alpha_pipeline,
                     scene_depth_stencil,
                     scene_pbr_pipelines,
+                    scene_msaa_samples,
                     binary_archive_enabled: archive_enabled,
                     binary_archive_hit: archive_enabled && archive_existed,
                     ui_compile_us,
@@ -2187,6 +2294,7 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
             mtl_retain_handle(cached.scene_pbr_pipelines[3]),
             mtl_retain_handle(cached.scene_pbr_pipelines[4]),
         ],
+        scene_msaa_samples: cached.scene_msaa_samples,
     }
 }
 
@@ -2236,6 +2344,7 @@ pub(crate) fn cached_metal_selectors() -> &'static MetalSelectors {
         color_attachments: mtl_sel_cstr(MTL_SEL_COLOR_ATTACHMENTS) as usize,
         object_at_index: mtl_sel_cstr(MTL_SEL_OBJECT_AT_INDEX) as usize,
         set_texture: mtl_sel_cstr(MTL_SEL_SET_TEXTURE) as usize,
+        set_resolve_texture: mtl_sel_cstr(MTL_SEL_SET_RESOLVE_TEXTURE) as usize,
         set_load_action: mtl_sel_cstr(MTL_SEL_SET_LOAD_ACTION) as usize,
         set_store_action: mtl_sel_cstr(MTL_SEL_SET_STORE_ACTION) as usize,
         set_clear_color: mtl_sel_cstr(MTL_SEL_SET_CLEAR_COLOR) as usize,
@@ -2563,6 +2672,10 @@ fn metal_submit_ring_frame(
         scene_color_texture_handles,
         scene_depth_texture_handles,
         scene_texture_dims_slots,
+        scene_msaa_samples,
+        scene_msaa_color_texture_handles,
+        scene_msaa_depth_texture_handles,
+        scene_msaa_texture_dims_slots,
         scene_ocean_sky_texture_handle,
         scene_ocean_sky_last_time,
         scene_ocean_sky_last_sun,
@@ -2803,6 +2916,17 @@ fn metal_submit_ring_frame(
                         drawable_tex
                     };
                     if let Some(scene_pass) = frame_scene_pass {
+                        let mut scene_tex_handles: [usize; 5] = [
+                            scene_color_texture_handles[slot_idx],
+                            scene_depth_texture_handles[slot_idx],
+                            scene_wake_texture_handles[slot_idx],
+                            scene_msaa_color_texture_handles[slot_idx],
+                            scene_msaa_depth_texture_handles[slot_idx],
+                        ];
+                        let mut scene_tex_dims_pair: [(u32, u32); 2] = [
+                            scene_texture_dims_slots[slot_idx],
+                            scene_msaa_texture_dims_slots[slot_idx],
+                        ];
                         let mut scene_buf_handles: [usize; 6] = [
                             *scene_3d_vertex_buffer_handle,
                             *scene_3d_vertex_capacity,
@@ -2815,10 +2939,9 @@ fn metal_submit_ring_frame(
                             [cmd_buf, pass_cls, device],
                             scene_pipelines,
                             (
-                                &mut scene_color_texture_handles[slot_idx],
-                                &mut scene_depth_texture_handles[slot_idx],
-                                &mut scene_wake_texture_handles[slot_idx],
-                                &mut scene_texture_dims_slots[slot_idx],
+                                &mut scene_tex_handles,
+                                &mut scene_tex_dims_pair,
+                                *scene_msaa_samples,
                             ),
                             (
                                 &mut scene_ocean_sky_texture_handles[slot_idx],
@@ -2829,6 +2952,13 @@ fn metal_submit_ring_frame(
                             (pbr_scene_resources, slot_idx, tex_rgba8),
                             scene_pass,
                         );
+                        scene_color_texture_handles[slot_idx] = scene_tex_handles[0];
+                        scene_depth_texture_handles[slot_idx] = scene_tex_handles[1];
+                        scene_wake_texture_handles[slot_idx] = scene_tex_handles[2];
+                        scene_msaa_color_texture_handles[slot_idx] = scene_tex_handles[3];
+                        scene_msaa_depth_texture_handles[slot_idx] = scene_tex_handles[4];
+                        scene_texture_dims_slots[slot_idx] = scene_tex_dims_pair[0];
+                        scene_msaa_texture_dims_slots[slot_idx] = scene_tex_dims_pair[1];
                         *scene_color_texture_handle = scene_color_texture_handles[slot_idx];
                         *scene_depth_texture_handle = scene_depth_texture_handles[slot_idx];
                         *scene_texture_dims = scene_texture_dims_slots[slot_idx];
@@ -3265,7 +3395,7 @@ fn metal_encode_fullscreen_blur_pass(
 ///
 /// - `[*mut c_void; 3]` - Active Metal handles `[cmd_buf, pass_cls, device]`.
 /// - `[*mut c_void; 7]` - Pipeline handles `[ocean_pso, boat_pso, sky_pso, mesh_pso, depth_stencil, alpha_mesh_pso, ocean_sky_bake_pso]`.
-/// - `(&mut usize, &mut usize, &mut usize, &mut (u32, u32))` - Offscreen color, depth, wake textures, and dimensions.
+/// - `(&mut [usize; 5], &mut [(u32, u32); 2], usize)` - Offscreen color/depth/wake/MSAA textures, `(resolved_dims, msaa_dims)`, and sample count.
 /// - `(&mut usize, &mut f32, &mut [f32; 3])` - Cached ocean sky-cloud LUT texture handle, last bake timestamp, and sun direction.
 /// - `(&mut [usize; 6], &mut u64)` - Legacy `World3d`/boat vertex and instance buffers plus mesh revision.
 /// - `(&mut MetalPbrSceneResources, usize, *mut c_void)` - Resident `PbrScene` pipelines/buffers/mip pool, ring slot index, and fallback 1x1 RGBA8 texture.
@@ -3278,19 +3408,23 @@ fn metal_encode_fullscreen_blur_pass(
 fn metal_encode_gpu_scene_pass(
     mtl_handles: [*mut c_void; 3],
     pipelines: [*mut c_void; 7],
-    textures: (&mut usize, &mut usize, &mut usize, &mut (u32, u32)),
+    textures: (&mut [usize; 5], &mut [(u32, u32); 2], usize),
     ocean_sky_cache: (&mut usize, &mut f32, &mut [f32; 3]),
     buffers: (&mut [usize; 6], &mut u64),
     pbr_ctx: (&mut MetalPbrSceneResources, usize, *mut c_void),
     scene_pass: &DirectGpuScenePass,
 ) -> Option<*mut c_void> {
     let [cmd_buf, pass_cls, device]: [*mut c_void; 3] = mtl_handles;
-    let (color_tex_h, depth_tex_h, wake_tex_h, tex_dims): (
-        &mut usize,
-        &mut usize,
-        &mut usize,
-        &mut (u32, u32),
-    ) = textures;
+    let (tex_arr, dims_arr, scene_msaa_samples): (&mut [usize; 5], &mut [(u32, u32); 2], usize) =
+        textures;
+    let [
+        color_tex_h,
+        depth_tex_h,
+        wake_tex_h,
+        msaa_color_h,
+        msaa_depth_h,
+    ]: &mut [usize; 5] = tex_arr;
+    let [tex_dims, msaa_dims]: &mut [(u32, u32); 2] = dims_arr;
     let (sky_tex_h, sky_last_time, sky_last_sun): (&mut usize, &mut f32, &mut [f32; 3]) =
         ocean_sky_cache;
     let (buf_arr, v3d_rev): (&mut [usize; 6], &mut u64) = buffers;
@@ -3446,21 +3580,48 @@ fn metal_encode_gpu_scene_pass(
             true,
         ),
     };
-    if *color_tex_h == 0 || *tex_dims != (req_w, req_h) || (needs_depth && *depth_tex_h == 0) {
+    let want_msaa: bool = matches!(
+        scene_pass,
+        DirectGpuScenePass::World3d(_) | DirectGpuScenePass::PbrScene(_)
+    ) && scene_msaa_samples > 1;
+    if *color_tex_h == 0
+        || *tex_dims != (req_w, req_h)
+        || (needs_depth && !want_msaa && *depth_tex_h == 0)
+    {
         release_native_gpu_object(*color_tex_h);
         release_native_gpu_object(*depth_tex_h);
         let unified_mem: bool = cfg!(target_arch = "aarch64");
         *color_tex_h =
             metal_create_offscreen_render_texture(device as usize, req_w, req_h, unified_mem);
-        *depth_tex_h = if needs_depth {
+        *depth_tex_h = if needs_depth && !want_msaa {
             metal_create_depth_texture(device, req_w, req_h)
         } else {
             0
         };
         *tex_dims = (req_w, req_h);
     }
+    if want_msaa && (*msaa_color_h == 0 || *msaa_depth_h == 0 || *msaa_dims != (req_w, req_h)) {
+        release_native_gpu_object(*msaa_color_h);
+        release_native_gpu_object(*msaa_depth_h);
+        *msaa_color_h = metal_create_msaa_render_texture(
+            device,
+            req_w,
+            req_h,
+            MTL_PIXEL_FORMAT_BGRA8_UNORM,
+            scene_msaa_samples,
+        );
+        *msaa_depth_h = metal_create_msaa_render_texture(
+            device,
+            req_w,
+            req_h,
+            MTL_PIXEL_FORMAT_DEPTH32_FLOAT,
+            scene_msaa_samples,
+        );
+        *msaa_dims = (req_w, req_h);
+    }
     let color_tex: *mut c_void = *color_tex_h as *mut c_void;
-    if color_tex.is_null() || (needs_depth && *depth_tex_h == 0) {
+    let use_msaa: bool = want_msaa && *msaa_color_h != 0 && *msaa_depth_h != 0;
+    if color_tex.is_null() || (needs_depth && !use_msaa && *depth_tex_h == 0) {
         return None;
     }
     let pass_desc: *mut c_void = mtl_send_ptr0(pass_cls, sel.render_pass_desc as *mut c_void);
@@ -3476,7 +3637,16 @@ fn metal_encode_gpu_scene_pass(
     if att0.is_null() {
         return None;
     }
-    mtl_send_void_ptr1(att0, sel.set_texture as *mut c_void, color_tex);
+    if use_msaa {
+        mtl_send_void_ptr1(
+            att0,
+            sel.set_texture as *mut c_void,
+            *msaa_color_h as *mut c_void,
+        );
+        mtl_send_void_ptr1(att0, sel.set_resolve_texture as *mut c_void, color_tex);
+    } else {
+        mtl_send_void_ptr1(att0, sel.set_texture as *mut c_void, color_tex);
+    }
     let color_load_action: usize = if matches!(scene_pass, DirectGpuScenePass::OceanFluid(_)) {
         MTL_LOAD_ACTION_DONT_CARE
     } else {
@@ -3497,13 +3667,22 @@ fn metal_encode_gpu_scene_pass(
             },
         );
     }
+    let color_store_action: usize = if use_msaa {
+        MTL_STORE_ACTION_MULTISAMPLE_RESOLVE
+    } else {
+        MTL_STORE_ACTION_STORE
+    };
     mtl_send_void_usize(
         att0,
         sel.set_store_action as *mut c_void,
-        MTL_STORE_ACTION_STORE,
+        color_store_action,
     );
     if needs_depth {
-        let depth_tex: *mut c_void = *depth_tex_h as *mut c_void;
+        let depth_tex: *mut c_void = if use_msaa {
+            *msaa_depth_h as *mut c_void
+        } else {
+            *depth_tex_h as *mut c_void
+        };
         if depth_tex.is_null() {
             return None;
         }

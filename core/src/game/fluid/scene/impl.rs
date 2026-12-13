@@ -629,7 +629,22 @@ impl GameScene for GyroLiquidGameScene {
                 raw_phys_w, raw_phys_h, res_scale,
             );
         let max_pixels: u64 = if ctx.is_direct_gpu_active() {
-            FLUID_DIRECT_GPU_MAX_PIXELS
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            {
+                FLUID_DIRECT_GPU_MAX_PIXELS_MOBILE
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                if vp_w.max(vp_h) >= FLUID_DESKTOP_VIEWPORT_MIN_DIM {
+                    FLUID_DIRECT_GPU_MAX_PIXELS_DESKTOP
+                } else {
+                    FLUID_DIRECT_GPU_MAX_PIXELS_MOBILE
+                }
+            }
+            #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
+            {
+                FLUID_DIRECT_GPU_MAX_PIXELS_DESKTOP
+            }
         } else {
             FLUID_SOFTWARE_FALLBACK_MAX_PIXELS
         };

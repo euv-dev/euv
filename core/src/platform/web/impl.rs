@@ -11,6 +11,7 @@ impl Default for WebPlatform {
         web_attach_dark_mode_listener();
         web_attach_viewport_listeners();
         web_attach_system_state_listeners();
+        web_attach_audio_unlock_listeners();
         let initial_hidden: bool = web_document_hidden();
         Self {
             next_id: 1,
@@ -1254,6 +1255,9 @@ impl PlatformBackend for WebPlatform {
             self.set_last_locale(cur_locale.clone());
             self.get_mut_pending_events()
                 .push(WindowEvent::System(SystemEvent::LocaleChanged(cur_locale)));
+        }
+        if web_take_safe_area_dirty() {
+            self.sync_safe_area();
         }
         if let Some(motion) = web_take_pending_device_motion() {
             self.get_mut_pending_events()

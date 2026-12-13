@@ -10190,3 +10190,72 @@ fn parallel_layout_solver_rebuilds_spatial_child_index_for_large_row_and_column(
             > 0.0
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn metal_direct_gpu_scene_pass_exercises_4x_msaa_resolve_resize_ocean_and_drop() {
+    let fallback_drv: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Vulkan);
+    assert_eq!(fallback_drv.get_scene_msaa_samples(), 1);
+    let layer_cls: *mut c_void = objc_class("CAMetalLayer\0");
+    if layer_cls.is_null() {
+        return;
+    }
+    let metal_layer: *mut c_void = objc_send_ptr0(layer_cls, objc_sel("layer\0"));
+    if metal_layer.is_null() {
+        return;
+    }
+    macos_configure_metal_layer_defaults(metal_layer, PresentMode::Immediate);
+    let mut drv: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+    if drv.get_device_handle() == 0 || drv.get_pipeline_handle() == 0 {
+        return;
+    }
+    assert!(drv.get_scene_msaa_samples() >= 1);
+    drv.attach_metal_layer(metal_layer as usize);
+    let world: World3D = World3D::create_open_world_city();
+    let quality: RenderQualityConfig = RenderQualityConfig::default();
+    let init_snap: World3DSnapshot =
+        World3DSnapshot::capture(&world, 1, true, Vec::new(), Vec::new());
+    let snapshots: DoubleBufferedSnapshot<World3DSnapshot> = DoubleBufferedSnapshot::new(init_snap);
+    let (mesh_buf, mesh_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+        world.build_gpu_mesh_buffer(World3D::allocate_gpu_mesh_revision());
+    let pass_3d_a: DirectGpuScenePass =
+        DirectGpuScenePass::World3d(Box::new(world.build_gpu_scene_pass(
+            &snapshots,
+            0.5,
+            (128, 96),
+            &quality,
+            (&mesh_buf, mesh_ranges.as_slice()),
+        )));
+    let res_a: Result<usize, PlatformError> =
+        drv.submit_batches_with_scene_pass(128, 96, Color::rgb(0, 0, 0), &[], Some(&pass_3d_a));
+    assert!(res_a.is_ok());
+    let pass_3d_b: DirectGpuScenePass =
+        DirectGpuScenePass::World3d(Box::new(world.build_gpu_scene_pass(
+            &snapshots,
+            0.5,
+            (160, 120),
+            &quality,
+            (&mesh_buf, mesh_ranges.as_slice()),
+        )));
+    let res_b: Result<usize, PlatformError> =
+        drv.submit_batches_with_scene_pass(160, 120, Color::rgb(0, 0, 0), &[], Some(&pass_3d_b));
+    assert!(res_b.is_ok());
+    let mut pbr_pass: GpuPbrScenePass = GpuPbrScenePass::default();
+    pbr_pass.set_target_width(128);
+    pbr_pass.set_target_height(96);
+    let pass_pbr: DirectGpuScenePass = DirectGpuScenePass::PbrScene(Box::new(pbr_pass));
+    let res_pbr: Result<usize, PlatformError> =
+        drv.submit_batches_with_scene_pass(128, 96, Color::rgb(0, 0, 0), &[], Some(&pass_pbr));
+    assert!(res_pbr.is_ok());
+    let solver: LiquidFluidSolver = LiquidFluidSolver::default();
+    let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
+    solver.capture_snapshot_into(&mut snap);
+    let mut fluid_renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
+    let mut ocean_pass: Box<GpuOceanScenePass> = take_recycled_ocean_scene_pass();
+    fluid_renderer.build_gpu_ocean_pass_into(&snap, 128, 96, &mut ocean_pass);
+    let pass_ocean: DirectGpuScenePass = DirectGpuScenePass::OceanFluid(ocean_pass);
+    let res_ocean: Result<usize, PlatformError> =
+        drv.submit_batches_with_scene_pass(128, 96, Color::rgb(0, 0, 0), &[], Some(&pass_ocean));
+    assert!(res_ocean.is_ok());
+    drop(drv);
+}

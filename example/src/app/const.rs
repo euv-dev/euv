@@ -142,6 +142,12 @@ pub(crate) const WEB_EVENT_POINTER_UP: &str = "pointerup";
 /// DOM event name for pointer cancel.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_POINTER_CANCEL: &str = "pointercancel";
+/// DOM event name for touch start gesture unlock on mobile Safari/WebKit.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_TOUCH_START: &str = "touchstart";
+/// DOM event name for touch end gesture unlock on mobile Safari/WebKit.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_TOUCH_END: &str = "touchend";
 /// DOM event name for lost pointer capture.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_LOST_POINTER_CAPTURE: &str = "lostpointercapture";
@@ -377,6 +383,12 @@ pub(crate) const WEB_OPEN_FEATURES_SAFE: &str = "noopener,noreferrer";
 /// DOM `EventTarget.addEventListener` method name for attaching non-passive listeners.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_METHOD_ADD_EVENT_LISTENER: &str = "addEventListener";
+/// DOM `Event.preventDefault` method name invoked on opaque `JsValue` DOM events.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_METHOD_PREVENT_DEFAULT: &str = "preventDefault";
+/// DOM `Event.target` property name read on opaque `JsValue` DOM events.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_TARGET: &str = "target";
 /// DOM `AddEventListenerOptions.passive` option key.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_OPT_PASSIVE: &str = "passive";

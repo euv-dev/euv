@@ -689,6 +689,7 @@ impl AudioOutputBackend {
         {
             if self.get_driver_kind() != AudioDriverKind::WebAudio
                 || self.get_state() != AudioOutputState::Running
+                || !web_audio_is_running()
             {
                 return 0;
             }
@@ -942,8 +943,12 @@ impl AudioOutputBackend {
         }
         drop(guard);
         #[cfg(target_arch = "wasm32")]
-        if muted && self.get_driver_kind() == AudioDriverKind::WebAudio {
-            web_audio_silence();
+        if self.get_driver_kind() == AudioDriverKind::WebAudio {
+            if muted {
+                web_audio_silence();
+            } else {
+                let _: bool = web_audio_unlock_gesture();
+            }
         }
         #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
         if let Some(worker) = self.get_mut_native_slot().get_mut_output() {
@@ -1106,6 +1111,11 @@ impl GameAudioSession {
             guard.gesture_unlocked = true;
             if let Some(backend) = guard.backend.as_mut() {
                 let _: bool = backend.unlock_user_gesture();
+            } else if !guard.headless {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _: bool = web_audio_unlock_gesture();
+                }
             }
         }
     }
@@ -1140,6 +1150,11 @@ impl GameAudioSession {
                     backend.clear_all_sound();
                 } else if !effective_mute {
                     let _: bool = backend.unlock_user_gesture();
+                }
+            } else if !muted && !effective_mute && !guard.headless {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _: bool = web_audio_unlock_gesture();
                 }
             }
         }
@@ -1266,9 +1281,14 @@ impl GameAudioSession {
         let Self { inner } = self;
         if let Ok(mut guard) = inner.try_borrow_mut()
             && !guard.muted
-            && let Some(backend) = guard.backend.as_mut()
         {
-            backend.resume();
+            let unlocked: bool = guard.gesture_unlocked;
+            if let Some(backend) = guard.backend.as_mut() {
+                backend.resume();
+                if unlocked {
+                    let _: bool = backend.unlock_user_gesture();
+                }
+            }
         }
     }
 

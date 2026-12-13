@@ -367,6 +367,18 @@ pub(crate) const WEB_EVENT_OFFLINE: &str = "offline";
 /// DOM `window` event name fired when the user's preferred browser locale changes.
 pub(crate) const WEB_EVENT_LANGUAGE_CHANGE: &str = "languagechange";
 
+/// DOM `window` capture event name fired when a pointer gesture begins (mouse, touch, or pen).
+pub(crate) const WEB_EVENT_POINTER_DOWN: &str = "pointerdown";
+
+/// DOM `window` capture event name fired when a mouse button is pressed.
+pub(crate) const WEB_EVENT_MOUSE_DOWN: &str = "mousedown";
+
+/// DOM `window` capture event name fired when a touch gesture begins on iOS/Android browsers.
+pub(crate) const WEB_EVENT_TOUCH_START: &str = "touchstart";
+
+/// DOM `window` capture event name fired when a keyboard key is pressed.
+pub(crate) const WEB_EVENT_KEY_DOWN: &str = "keydown";
+
 /// DOM `EventTarget.addEventListener` method name used for `window.visualViewport` resize notifications.
 pub(crate) const WEB_METHOD_ADD_EVENT_LISTENER: &str = "addEventListener";
 

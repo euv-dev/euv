@@ -4084,3 +4084,261 @@ fn mobile_virtual_keyboard_shrink_never_morphs_into_watch_compact() {
         assert!(resolved.get_dock_icon_only());
     }
 }
+
+#[test]
+fn mobile_web_bottom_only_safe_area_keeps_top_header_flush_without_breaking_cutouts() {
+    let bottom_only_cases: [(f32, f32, f32, bool); 5] = [
+        (390.0, 750.0, 34.0, true),
+        (393.0, 852.0, 21.0, true),
+        (430.0, 844.0, 34.0, true),
+        (768.0, 1024.0, 20.0, false),
+        (1280.0, 800.0, 34.0, false),
+    ];
+    for (vp_w, vp_h, bottom_inset, is_compact) in bottom_only_cases {
+        let safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 0.0, bottom_inset, 0.0);
+        let resolved: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(
+            &ShellViewportMetrics::new(vp_w, vp_h, safe, true, false, false, is_compact),
+        );
+        assert!(
+            (resolved.get_mobile_header_height() - MOBILE_HEADER_HEIGHT).abs() < 0.01,
+            "bottom-only safe area at {vp_w}x{vp_h} must keep MOBILE_HEADER_HEIGHT, got {}",
+            resolved.get_mobile_header_height()
+        );
+        assert_eq!(
+            resolved.get_mobile_header_padding(),
+            Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM),
+            "bottom-only safe area at {vp_w}x{vp_h} must not inject curved-corner top/side gap"
+        );
+        assert!(
+            resolved.get_content_extra_bottom_pad() >= bottom_inset,
+            "bottom-only safe area at {vp_w}x{vp_h} must preserve bottom clearance"
+        );
+        if vp_w < DESKTOP_LAYOUT_BREAKPOINT {
+            let dock_bottom_val: f32 = resolved.get_dock_bottom().unwrap_or(0.0);
+            assert!(
+                dock_bottom_val >= bottom_inset,
+                "mobile/tablet bottom dock must still clear home bar ({bottom_inset}dp), got {dock_bottom_val}"
+            );
+        }
+        let fs_layout: FullscreenSafeLayout =
+            resolve_fullscreen_safe_layout(Size::new(vp_w, vp_h), safe);
+        assert_eq!(fs_layout.get_corner_clearance(), 0.0);
+        assert_eq!(
+            fs_layout.get_header_padding(),
+            Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD)
+        );
+        assert!(
+            (fs_layout.get_footer_padding().get_bottom() - (bottom_inset + SPACE_SM)).abs() < 0.01
+        );
+        assert!((fs_layout.get_body_padding().get_bottom() - bottom_inset).abs() < 0.01);
+    }
+    let notch_portrait: ResolvedChromeLayout =
+        EuvChromeLayoutPolicy::resolve(&ShellViewportMetrics::new(
+            390.0,
+            844.0,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+            true,
+            false,
+            false,
+            true,
+        ));
+    assert!(notch_portrait.get_mobile_header_padding().get_top() >= 47.0);
+    let landscape_cutout: ResolvedChromeLayout =
+        EuvChromeLayoutPolicy::resolve(&ShellViewportMetrics::new(
+            844.0,
+            390.0,
+            SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0),
+            true,
+            false,
+            false,
+            false,
+        ));
+    assert!(
+        landscape_cutout.get_mobile_header_padding().get_left() >= 59.0
+            && landscape_cutout.get_mobile_header_padding().get_right() >= 59.0
+            && landscape_cutout.get_mobile_header_padding().get_top()
+                >= CHROME_LANDSCAPE_CORNER_TOP_PAD
+    );
+    let side_rail: ResolvedChromeLayout =
+        EuvChromeLayoutPolicy::resolve(&ShellViewportMetrics::new(
+            951.0,
+            669.0,
+            SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0),
+            true,
+            false,
+            false,
+            false,
+        ));
+    assert_eq!(side_rail.get_posture(), ChromePosture::SideSafeRailRight);
+    assert!(
+        side_rail.get_mobile_header_padding().get_top() >= CHROME_LANDSCAPE_CORNER_TOP_PAD
+            && side_rail.get_mobile_header_padding().get_left() >= CHROME_LANDSCAPE_CORNER_H_PAD
+    );
+}
+
+#[test]
+fn mobile_web_app_shell_top_bar_sits_flush_at_canvas_top_with_bottom_safe_area() {
+    set_reduced_motion(true);
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/home".to_string());
+    let web_bottom_safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 0.0, 34.0, 0.0);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(390, 750).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let backend: Box<dyn PlatformBackend> = Box::new(HeadlessPlatform::emulating(
+        PlatformKind::Web,
+        3.0,
+        web_bottom_safe,
+    ));
+    let mut app: App = App::with_platform(cfg, backend).expect("mobile web shell app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let bottom_nav: NodeId = EuvBottomNav::new(
+            vec![
+                EuvNavItem::new("/home".to_string(), "Home".to_string()),
+                EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+            ],
+            route_sig,
+            tokens,
+        )
+        .mount();
+        let sidebar: NodeId = view! {
+            column {
+                text { "Navigation" }
+            }
+        };
+        let content: NodeId = view! {
+            column {
+                text { "Mobile Web Body" }
+            }
+        };
+        EuvAppShell::new("EuvWebTest".to_string(), sidebar, content, tokens)
+            .bottom_nav(bottom_nav)
+            .auto_hide_chrome_on_scroll(true)
+            .mount()
+    });
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, web_bottom_safe));
+    let _: FrameStats = app.step_frame().expect("mobile web shell frame 1");
+    let _: FrameStats = app.step_frame().expect("mobile web shell frame 2");
+    let (top_bar_bounds, top_bar_pad, [portal_y, brand_text_y, dock_bottom_opt]): (
+        Option<Rect>,
+        Option<Edges>,
+        [Option<f32>; 3],
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found_portal_y: Option<f32> = None;
+            let mut found_top_bar: Option<(Rect, Edges)> = None;
+            let mut found_brand_y: Option<f32> = None;
+            let mut found_dock_bottom: Option<f32> = None;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                let lay: LayoutStyle = node.style_ref().get_layout();
+                if matches!(node.get_kind(), NodeKind::Portal)
+                    && lay.get_display() == Display::Flex
+                    && lay.get_position() == Position::Absolute
+                    && lay.top_offset() == Some(0.0)
+                {
+                    found_portal_y = tree.node_screen_bounds(nid).map(|rect: Rect| rect.get_y());
+                }
+                if lay.get_position() == Position::Fixed
+                    && lay.get_display() == Display::Flex
+                    && let Some(bot) = lay.bottom_offset()
+                {
+                    found_dock_bottom = Some(bot);
+                }
+                if let NodeKind::Text(text_val) = node.get_kind()
+                    && text_val == "EuvWebTest"
+                    && tree.is_node_interactive(nid)
+                {
+                    let sb: Rect = tree.node_screen_bounds(nid).unwrap_or_default();
+                    if sb.get_width() > 0.0 && sb.get_height() > 0.0 {
+                        found_brand_y = Some(sb.get_y());
+                        if let Some(brand_row_id) = node.parent_id()
+                            && let Some(brand_row) = tree.get_node(brand_row_id)
+                            && let Some(top_bar_id) = brand_row.parent_id()
+                            && let Some(top_bar_node) = tree.get_node(top_bar_id)
+                            && let Some(top_bar_rect) = tree.node_screen_bounds(top_bar_id)
+                        {
+                            found_top_bar = Some((
+                                top_bar_rect,
+                                top_bar_node.style_ref().get_layout().get_padding(),
+                            ));
+                        }
+                    }
+                }
+            }
+            (
+                found_top_bar.map(|(rect, _): (Rect, Edges)| rect),
+                found_top_bar.map(|(_, pad): (Rect, Edges)| pad),
+                [found_portal_y, found_brand_y, found_dock_bottom],
+            )
+        },
+        (None, None, [None, None, None]),
+    );
+    assert_eq!(portal_y, Some(0.0), "top_chrome_portal must sit at y = 0");
+    let bar_rect: Rect = top_bar_bounds.expect("mobile web top_bar must be laid out");
+    let bar_pad: Edges = top_bar_pad.expect("mobile web top_bar padding must exist");
+    assert!(
+        bar_rect.get_y().abs() < 0.01,
+        "mobile web top_bar must sit flush at Canvas y=0, got {:?}",
+        bar_rect
+    );
+    assert!(
+        (bar_rect.get_height() - MOBILE_HEADER_HEIGHT).abs() < 0.01,
+        "mobile web top_bar must keep MOBILE_HEADER_HEIGHT (44dp) without extra top gap, got {}",
+        bar_rect.get_height()
+    );
+    assert_eq!(
+        bar_pad,
+        Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM),
+        "mobile web top_bar must have zero top padding and standard SPACE_SM horizontal padding"
+    );
+    let brand_y: f32 = brand_text_y.expect("brand text must be visible in top bar");
+    assert!(
+        brand_y < 18.0,
+        "brand text must be centered inside flush 44dp top bar, not pushed down by corner gap, got y={brand_y}"
+    );
+    assert!(
+        dock_bottom_opt.unwrap_or(0.0) >= 34.0,
+        "bottom dock must still clear 34dp home indicator, got {:?}",
+        dock_bottom_opt
+    );
+    let notch_safe: SafeAreaInsets = SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0);
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, notch_safe));
+    let _: FrameStats = app.step_frame().expect("notch safe frame 1");
+    let _: FrameStats = app.step_frame().expect("notch safe frame 2");
+    let notch_bar_pad: Option<Edges> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if let NodeKind::Text(text_val) = node.get_kind()
+                    && text_val == "EuvWebTest"
+                    && tree.is_node_interactive(nid)
+                    && let Some(brand_row_id) = node.parent_id()
+                    && let Some(brand_row) = tree.get_node(brand_row_id)
+                    && let Some(top_bar_id) = brand_row.parent_id()
+                    && let Some(top_bar_node) = tree.get_node(top_bar_id)
+                {
+                    return Some(top_bar_node.style_ref().get_layout().get_padding());
+                }
+            }
+            None
+        },
+        None,
+    );
+    assert!(
+        notch_bar_pad.is_some_and(|pad: Edges| pad.get_top() >= 47.0),
+        "real top safe-area inset must still push top_bar controls below notch, got {:?}",
+        notch_bar_pad
+    );
+    reset_reactive_runtime();
+}

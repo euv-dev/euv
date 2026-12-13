@@ -86,6 +86,7 @@ pub(crate) fn web_attach_viewport_listeners() {
     };
     let on_viewport: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(|_ev: JsValue| {
         WEB_CACHED_SAFE_AREA.with(|cell: &Cell<Option<SafeAreaInsets>>| cell.set(None));
+        WEB_SAFE_AREA_DIRTY.with(|flag: &Cell<bool>| flag.set(true));
         notify_frame_needed();
     }) as Box<dyn FnMut(JsValue)>);
     let cb: &Function = on_viewport.as_ref().unchecked_ref();
@@ -195,6 +196,41 @@ pub(crate) fn web_attach_system_state_listeners() {
     }
     if attached_vis && attached_online && attached_offline && attached_lang {
         WEB_SYSTEM_STATE_LISTENERS_ATTACHED.with(|flag: &Cell<bool>| flag.set(true));
+    }
+}
+
+/// Registers one-time capture-phase `pointerdown`, `mousedown`, `touchstart`, and `keydown` listeners on `window` so browser Web Audio unlocks synchronously inside the user's first gesture (and re-unlocks after iOS `"interrupted"` states) with an O(1) fast-path once running.
+pub(crate) fn web_attach_audio_unlock_listeners() {
+    let already: bool = WEB_AUDIO_UNLOCK_LISTENERS_ATTACHED.with(Cell::get);
+    if already {
+        return;
+    }
+    let Some(win) = window() else {
+        return;
+    };
+    let on_gesture: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(|_ev: JsValue| {
+        if !web_audio_is_unlocked_and_running() {
+            let _: bool = web_audio_unlock_gesture();
+        }
+    }) as Box<dyn FnMut(JsValue)>);
+    let cb: &Function = on_gesture.as_ref().unchecked_ref();
+    let attached_ptr: bool = win
+        .add_event_listener_with_callback_and_bool(WEB_EVENT_POINTER_DOWN, cb, true)
+        .is_ok();
+    let attached_mouse: bool = win
+        .add_event_listener_with_callback_and_bool(WEB_EVENT_MOUSE_DOWN, cb, true)
+        .is_ok();
+    let attached_touch: bool = win
+        .add_event_listener_with_callback_and_bool(WEB_EVENT_TOUCH_START, cb, true)
+        .is_ok();
+    let attached_key: bool = win
+        .add_event_listener_with_callback_and_bool(WEB_EVENT_KEY_DOWN, cb, true)
+        .is_ok();
+    let any_attached: bool =
+        [attached_ptr, attached_mouse, attached_touch, attached_key].contains(&true);
+    if any_attached {
+        on_gesture.forget();
+        WEB_AUDIO_UNLOCK_LISTENERS_ATTACHED.with(|flag: &Cell<bool>| flag.set(true));
     }
 }
 
@@ -967,6 +1003,16 @@ fn web_ensure_safe_area_probe(doc: &Document) -> Option<Element> {
     Some(probe)
 }
 
+/// Atomically consumes and clears the viewport-driven safe-area dirty flag with zero JS interop in steady state.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a viewport or orientation event invalidated cached safe-area insets since the previous poll.
+#[must_use]
+pub(crate) fn web_take_safe_area_dirty() -> bool {
+    WEB_SAFE_AREA_DIRTY.with(|flag: &Cell<bool>| flag.replace(false))
+}
+
 /// Reads real browser CSS `env(safe-area-inset-*)` values via computed `padding-*` on a hidden probe, returning `0.0` whenever the browser reports no safe area.
 ///
 /// # Returns
@@ -980,7 +1026,11 @@ pub fn web_query_safe_area_insets() -> SafeAreaInsets {
         return cached;
     }
     let measured: SafeAreaInsets = web_query_safe_area_insets_live();
-    if WEB_VIEWPORT_LISTENER_ATTACHED.with(Cell::get) {
+    let has_body: bool = window()
+        .and_then(|win: Window| win.document())
+        .and_then(|doc: Document| doc.body())
+        .is_some();
+    if has_body && WEB_VIEWPORT_LISTENER_ATTACHED.with(Cell::get) {
         WEB_CACHED_SAFE_AREA.with(|cell: &Cell<Option<SafeAreaInsets>>| cell.set(Some(measured)));
     }
     measured
@@ -2539,6 +2589,79 @@ fn web_init_gl2_scene_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Scen
         Some(&scene_depth_rbo),
     );
     gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, None);
+    let max_samples: i32 = gl
+        .get_parameter(WebGl2RenderingContext::MAX_SAMPLES)
+        .ok()
+        .and_then(|val: JsValue| val.as_f64())
+        .map(|val: f64| val as i32)
+        .unwrap_or(0);
+    let target_samples: i32 = if max_samples >= 4 {
+        4
+    } else if max_samples >= 2 {
+        2
+    } else {
+        0
+    };
+    let (
+        scene_msaa_fbo,
+        scene_msaa_color_rbo,
+        scene_msaa_depth_rbo,
+        scene_msaa_samples,
+        scene_msaa_dims,
+    ): (
+        Option<WebGlFramebuffer>,
+        Option<WebGlRenderbuffer>,
+        Option<WebGlRenderbuffer>,
+        i32,
+        (u32, u32),
+    ) = if target_samples > 0
+        && let (Some(mfbo), Some(mcol), Some(mdep)) = (
+            gl.create_framebuffer(),
+            gl.create_renderbuffer(),
+            gl.create_renderbuffer(),
+        ) {
+        gl.bind_renderbuffer(WebGl2RenderingContext::RENDERBUFFER, Some(&mcol));
+        gl.renderbuffer_storage_multisample(
+            WebGl2RenderingContext::RENDERBUFFER,
+            target_samples,
+            WebGl2RenderingContext::RGBA8,
+            64,
+            64,
+        );
+        gl.bind_renderbuffer(WebGl2RenderingContext::RENDERBUFFER, Some(&mdep));
+        gl.renderbuffer_storage_multisample(
+            WebGl2RenderingContext::RENDERBUFFER,
+            target_samples,
+            WebGl2RenderingContext::DEPTH_COMPONENT24,
+            64,
+            64,
+        );
+        gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, Some(&mfbo));
+        gl.framebuffer_renderbuffer(
+            WebGl2RenderingContext::FRAMEBUFFER,
+            WebGl2RenderingContext::COLOR_ATTACHMENT0,
+            WebGl2RenderingContext::RENDERBUFFER,
+            Some(&mcol),
+        );
+        gl.framebuffer_renderbuffer(
+            WebGl2RenderingContext::FRAMEBUFFER,
+            WebGl2RenderingContext::DEPTH_ATTACHMENT,
+            WebGl2RenderingContext::RENDERBUFFER,
+            Some(&mdep),
+        );
+        let status: u32 = gl.check_framebuffer_status(WebGl2RenderingContext::FRAMEBUFFER);
+        gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, None);
+        if status == WebGl2RenderingContext::FRAMEBUFFER_COMPLETE {
+            (Some(mfbo), Some(mcol), Some(mdep), target_samples, (64, 64))
+        } else {
+            gl.delete_framebuffer(Some(&mfbo));
+            gl.delete_renderbuffer(Some(&mcol));
+            gl.delete_renderbuffer(Some(&mdep));
+            (None, None, None, 0, (0, 0))
+        }
+    } else {
+        (None, None, None, 0, (0, 0))
+    };
     let wake_tex: WebGlTexture = gl.create_texture()?;
     gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(&wake_tex));
     gl.tex_parameteri(
@@ -2566,6 +2689,11 @@ fn web_init_gl2_scene_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Scen
         scene_color_tex,
         scene_depth_rbo,
         scene_dims: (64, 64),
+        scene_msaa_fbo,
+        scene_msaa_color_rbo,
+        scene_msaa_depth_rbo,
+        scene_msaa_samples,
+        scene_msaa_dims,
         wake_tex,
         wake_dims: (0, 0),
         ocean: None,
@@ -3468,10 +3596,59 @@ fn web_execute_gl2_scene_pass(
         );
         scene.scene_dims = (req_w, req_h);
     }
-    gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, Some(&scene.scene_fbo));
+    let want_msaa: bool = matches!(
+        pass,
+        DirectGpuScenePass::World3d(_) | DirectGpuScenePass::PbrScene(_)
+    ) && scene.scene_msaa_samples > 0
+        && scene.scene_msaa_fbo.is_some();
+    let mut use_msaa: bool = false;
+    if want_msaa
+        && let (Some(mfbo), Some(mcol), Some(mdep)) = (
+            scene.scene_msaa_fbo.as_ref(),
+            scene.scene_msaa_color_rbo.as_ref(),
+            scene.scene_msaa_depth_rbo.as_ref(),
+        )
+    {
+        if scene.scene_msaa_dims != (req_w, req_h) {
+            gl.bind_renderbuffer(WebGl2RenderingContext::RENDERBUFFER, Some(mcol));
+            gl.renderbuffer_storage_multisample(
+                WebGl2RenderingContext::RENDERBUFFER,
+                scene.scene_msaa_samples,
+                WebGl2RenderingContext::RGBA8,
+                req_w as i32,
+                req_h as i32,
+            );
+            gl.bind_renderbuffer(WebGl2RenderingContext::RENDERBUFFER, Some(mdep));
+            gl.renderbuffer_storage_multisample(
+                WebGl2RenderingContext::RENDERBUFFER,
+                scene.scene_msaa_samples,
+                WebGl2RenderingContext::DEPTH_COMPONENT24,
+                req_w as i32,
+                req_h as i32,
+            );
+            gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, Some(mfbo));
+            if gl.check_framebuffer_status(WebGl2RenderingContext::FRAMEBUFFER)
+                == WebGl2RenderingContext::FRAMEBUFFER_COMPLETE
+            {
+                scene.scene_msaa_dims = (req_w, req_h);
+                use_msaa = true;
+            } else {
+                scene.scene_msaa_samples = 0;
+                scene.scene_msaa_dims = (0, 0);
+            }
+        } else {
+            gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, Some(mfbo));
+            use_msaa = true;
+        }
+    }
+    if !use_msaa {
+        gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, Some(&scene.scene_fbo));
+    }
     let [u0, v0_top, u1, v1_bot]: [f32; 4] = uv_bounds;
     let has_full_uv: bool = u0 <= 0.0005 && v0_top <= 0.0005 && u1 >= 0.9995 && v1_bot >= 0.9995;
     let use_scissor: bool = !has_full_uv;
+    let (mut blit_x0, mut blit_y0, mut blit_x1, mut blit_y1): (i32, i32, i32, i32) =
+        (0, 0, req_w as i32, req_h as i32);
     if use_scissor {
         let fbo_w_f: f32 = req_w as f32;
         let fbo_h_f: f32 = req_h as f32;
@@ -3491,6 +3668,10 @@ fn web_execute_gl2_scene_pass(
             gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, None);
             return;
         }
+        blit_x0 = sc_x0;
+        blit_y0 = sc_y0;
+        blit_x1 = sc_x1;
+        blit_y1 = sc_y1;
         gl.enable(WebGl2RenderingContext::SCISSOR_TEST);
         gl.scissor(sc_x0, sc_y0, sc_w, sc_h);
     } else {
@@ -4245,6 +4426,25 @@ fn web_execute_gl2_scene_pass(
     }
     if use_scissor {
         gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
+    }
+    if use_msaa && let Some(mfbo) = scene.scene_msaa_fbo.as_ref() {
+        gl.bind_framebuffer(WebGl2RenderingContext::READ_FRAMEBUFFER, Some(mfbo));
+        gl.bind_framebuffer(
+            WebGl2RenderingContext::DRAW_FRAMEBUFFER,
+            Some(&scene.scene_fbo),
+        );
+        gl.blit_framebuffer(
+            blit_x0,
+            blit_y0,
+            blit_x1,
+            blit_y1,
+            blit_x0,
+            blit_y0,
+            blit_x1,
+            blit_y1,
+            WebGl2RenderingContext::COLOR_BUFFER_BIT,
+            WebGl2RenderingContext::NEAREST,
+        );
     }
     gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, None);
 }

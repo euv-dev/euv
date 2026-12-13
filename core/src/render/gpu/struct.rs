@@ -99,6 +99,22 @@ pub struct NativeGpuDriver {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     #[get(skip)]
     pub(crate) scene_texture_dims_slots: [(u32, u32); GPU_DRIVER_RING_SLOTS],
+    /// Negotiated Metal MSAA sample count (`4` or `1`) for `World3d` and `PbrScene` offscreen geometry passes.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[get(type(copy))]
+    pub(crate) scene_msaa_samples: usize,
+    /// Triple-buffered 4x MSAA color `MTLTexture` handles (`MTLStorageModeMemoryless` on Apple Silicon) resolved into `scene_color_texture_handles`.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[get(skip)]
+    pub(crate) scene_msaa_color_texture_handles: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Triple-buffered 4x MSAA depth `MTLTexture` handles paired with `scene_msaa_color_texture_handles`.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[get(skip)]
+    pub(crate) scene_msaa_depth_texture_handles: [usize; GPU_DRIVER_RING_SLOTS],
+    /// Triple-buffered `(width, height)` dimensions paired with `scene_msaa_color_texture_handles`.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[get(skip)]
+    pub(crate) scene_msaa_texture_dims_slots: [(u32, u32); GPU_DRIVER_RING_SLOTS],
     /// Resident GPU Ocean sky-cloud hemisphere LUT `MTLTexture` mirror for the active ring slot (`512x192`, `BGRA8Unorm`).
     #[get(type(copy))]
     pub(crate) scene_ocean_sky_texture_handle: usize,
@@ -351,6 +367,9 @@ pub(crate) struct NativeGpuProbeOutput {
     pub(crate) dummy_rgba8_tex: usize,
     /// Retained PBR scene pipelines `[sky, opaque, skinned, alpha_blend, depth_read_only]`.
     pub(crate) scene_pbr_pipelines: [usize; 5],
+    /// Negotiated Metal MSAA sample count (`4` or `1`) used when compiling `World3d` and `PbrScene` PSOs.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub(crate) scene_msaa_samples: usize,
 }
 
 /// Process-wide cached Objective-C selector pointers for Apple Metal hot-path submission and encoding.
@@ -431,6 +450,8 @@ pub(crate) struct MetalSelectors {
     pub(crate) object_at_index: usize,
     /// Cached `setTexture:` selector address.
     pub(crate) set_texture: usize,
+    /// Cached `setResolveTexture:` selector address.
+    pub(crate) set_resolve_texture: usize,
     /// Cached `setLoadAction:` selector address.
     pub(crate) set_load_action: usize,
     /// Cached `setStoreAction:` selector address.
@@ -506,6 +527,8 @@ pub(crate) struct MetalSharedPipelineCache {
     pub(crate) scene_depth_stencil: usize,
     /// Retained PBR scene pipelines `[sky, opaque, skinned, alpha_blend, depth_read_only]`.
     pub(crate) scene_pbr_pipelines: [usize; 5],
+    /// Negotiated Metal MSAA sample count (`4` or `1`) used by `World3d` and `PbrScene` PSOs.
+    pub(crate) scene_msaa_samples: usize,
     /// Whether persistent disk-backed `MTLBinaryArchive` caching was enabled on this physical GPU.
     pub(crate) binary_archive_enabled: bool,
     /// Whether the disk-backed `MTLBinaryArchive` already existed on disk and accelerated PSO load.
