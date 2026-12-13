@@ -502,10 +502,22 @@ fn audio_output_backend_drains_bus_mixes_stereo_pan_and_prevents_clipping_or_nan
         AudioOutputBackend::start_native(config);
     match native_attempt {
         Ok(mut native_backend) => {
-            assert_eq!(
-                native_backend.get_driver_kind(),
+            let expected: AudioDriverKind = if cfg!(target_os = "android") {
+                AudioDriverKind::AndroidAAudio
+            } else if cfg!(target_os = "windows") {
+                AudioDriverKind::WindowsWaveOut
+            } else if cfg!(target_env = "ohos") {
+                AudioDriverKind::OpenHarmonyAudio
+            } else if cfg!(target_os = "linux") {
+                AudioDriverKind::LinuxAlsa
+            } else if cfg!(target_os = "ios") {
+                AudioDriverKind::CoreAudioRemoteIo
+            } else if cfg!(target_arch = "wasm32") {
+                AudioDriverKind::WebAudio
+            } else {
                 AudioDriverKind::CoreAudioAuhal
-            );
+            };
+            assert_eq!(native_backend.get_driver_kind(), expected);
             assert_eq!(native_backend.get_state(), AudioOutputState::Running);
             native_backend.stop();
             assert_eq!(native_backend.get_state(), AudioOutputState::Stopped);

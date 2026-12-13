@@ -122,49 +122,87 @@ pub(crate) fn parallel_for_ranges_on_pool<CallbackFn>(
         total_items,
         chunk_size: grain,
         total_chunks,
-        dispatch_workers,
-        caller_parked: AtomicUsize::new(0),
         caller_thread: current(),
-        next_chunk: AlignedAtomicUsize {
-            value: AtomicUsize::new(0),
+        completion: AlignedAtomicUsize {
+            value: AtomicUsize::new(dispatch_workers),
         },
-        workers_done: AlignedAtomicUsize {
+        next_chunk: AlignedAtomicUsize {
             value: AtomicUsize::new(0),
         },
     };
     let shared: &Engine3dPoolShared = &pool.shared;
-    shared
-        .active_job
-        .store((&raw const job) as usize, Ordering::Release);
+    let job_ptr: usize = (&raw const job) as usize;
     for &slot_idx in &live_slots[..dispatch_workers] {
         let slot: &Engine3dWorkerSlot = &shared.slots[slot_idx];
-        let next_epoch: usize = slot.epoch.load(Ordering::Relaxed).wrapping_add(1);
-        slot.epoch.store(next_epoch, Ordering::SeqCst);
-        if slot.parked.load(Ordering::SeqCst) != 0
-            && let Some(worker_handle) = pool.handles.get(slot_idx)
+        slot.pending.store(job_ptr, Ordering::Release);
+        // Leave a token even if the worker is between its last pending load and park.
+        pool.handles[slot_idx].thread().unpark();
+    }
+    let mut secondary: Vec<Box<dyn Any + Send>> = Vec::new();
+    let cleanup_guard: Engine3dDispatchCleanup<'_> = Engine3dDispatchCleanup {
+        shared,
+        job: &job,
+        dispatched_slots: &live_slots[..dispatch_workers],
+    };
+    let Err(primary) = catch_unwind(AssertUnwindSafe(|| run_engine3d_job_loop(&job))) else {
+        return;
+    };
+    loop {
+        let chunk_idx: usize = job.next_chunk.value.fetch_add(1, Ordering::Relaxed);
+        if chunk_idx >= job.total_chunks {
+            break;
+        }
+        let start: usize = chunk_idx * job.chunk_size;
+        let end: usize = start.saturating_add(job.chunk_size).min(job.total_items);
+        if start < end
+            && let Err(payload) = catch_unwind(AssertUnwindSafe(|| {
+                (job.trampoline)(job.ctx_ptr, start, end);
+            }))
         {
-            worker_handle.thread().unpark();
+            secondary.push(payload);
         }
     }
-    let caller_result: Result<(), Box<dyn Any + Send>> =
-        catch_unwind(AssertUnwindSafe(|| run_engine3d_job_loop(&job)));
-    let mut caller_spins: u32 = 0;
-    while job.workers_done.value.load(Ordering::Acquire) < dispatch_workers {
-        if caller_spins < ENGINE3D_CALLER_SPIN_LIMIT {
-            caller_spins += 1;
-            spin_loop();
-            continue;
-        }
-        job.caller_parked.store(1, Ordering::SeqCst);
-        if job.workers_done.value.load(Ordering::SeqCst) < dispatch_workers {
-            park_timeout(Duration::from_micros(ENGINE3D_POOL_POLL_INTERVAL_US));
-        }
-        job.caller_parked.store(0, Ordering::Relaxed);
+    drop(cleanup_guard);
+    if !secondary.is_empty() {
+        let _: io::Result<()> = writeln!(
+            io::stderr(),
+            "{}{}",
+            ENGINE3D_SECONDARY_PANIC_REPORT,
+            secondary.len()
+        );
     }
-    shared.active_job.store(0, Ordering::Release);
-    if let Err(payload) = caller_result {
-        resume_unwind(payload);
+    for payload in secondary {
+        if let Err(nested) = catch_unwind(AssertUnwindSafe(|| drop(payload)))
+            && !nested.is::<String>()
+            && !nested.is::<&'static str>()
+        {
+            // A destructor can itself panic with a payload whose destructor panics again.
+            let _: &'static mut (dyn Any + Send) = Box::leak(nested);
+        }
     }
+    resume_unwind(primary);
+}
+
+/// Maps a claim of whole shade bands to bottom-first rows, keeping the partial band at the bottom.
+///
+/// # Arguments
+///
+/// - `usize` - Render height in pixels.
+/// - `usize` - Positive row count per band, aligned to four pixels per bloom row.
+/// - `(usize, usize)` - Half-open range of band indices within the dispatch.
+///
+/// # Returns
+///
+/// - `(usize, usize)` - Disjoint half-open source and output row range.
+#[must_use]
+pub(crate) fn foreground_shade_rows(
+    height: usize,
+    grain: usize,
+    claim: (usize, usize),
+) -> (usize, usize) {
+    let bands: usize = height.div_ceil(grain);
+    let (first, end): (usize, usize) = claim;
+    ((bands - end) * grain, ((bands - first) * grain).min(height))
 }
 
 /// Dispatches disjoint index ranges `[start, end)` across the persistent warm 3D thread pool (zero thread creation per frame).

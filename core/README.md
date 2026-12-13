@@ -4,7 +4,7 @@
 
 # euv-core
 
-**Cross-Platform Native UI Runtime, Direct GPU Renderer, 3D Engine & 13 Platform Backends**
+**Native UI runtime, rendering, input and game audio**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-core)](https://crates.io/crates/euv-core)
 [![Docs.rs](https://img.shields.io/docsrs/euv-core?style=flat-square)](https://docs.rs/euv-core)
@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-core` is the zero-WebView, zero-VDOM runtime powering the [`euv`](../README.md) workspace. It provides fine-grained reactivity, deterministic Flexbox/Grid layout, retained scene graphs, native OS typography, direct GPU/software/terminal renderers, procedural 3D modeling, PBR path tracing with SVGF denoising, Ocean/SPH/MAC fluid simulation, physical sky/LTC lighting, game AI/navigation/IK/GJK/cloth algorithms, pure-Rust media decoding, runtime-flavor-safe `tokio::sync::RwLock` bridges and numeric/UTF-8 safety helpers (`safe_rwlock_read`, `safe_rwlock_write`, `try_safe_rwlock_read`, `try_safe_rwlock_write`, `safe_clamp_f32`, `safe_clamp_f64`, `safe_utf8_prefix`), and signed dynamic OTA updates across 13 platforms.
+`euv-core` owns the retained scene graph, reactive state, layout, rendering and platform services. Use it directly to work with `App` and frame statistics. For `view!` and `style!`, use the [`euv` facade](../README.md).
 
 ## Installation
 
@@ -30,17 +30,24 @@ cargo add euv-core
 
 ## Usage
 
-```rust
-use euv_core::{App, AppConfig, NodeId, PlatformError};
+This program renders a single headless frame and prints the selected backend. It does not open a desktop window.
 
-fn build_app() -> Result<App, PlatformError> {
-    let mut app: App = App::new(AppConfig::default())?;
-    let _: NodeId = app.mount(|| -> NodeId { NodeId::default() });
-    Ok(app)
+```rust
+use euv_core::{App, AppConfig, FrameStats, PlatformError};
+
+fn main() -> Result<(), PlatformError> {
+    let mut app: App = App::headless(AppConfig::default())?;
+    let frame: FrameStats = app.step_frame()?;
+    println!("Backend: {:?}", frame.get_active_backend());
+    Ok(())
 }
 ```
 
+`GameAudioSession` shares game effects and continuous beds across scenes. `AudioOutputBackend::start_native` reports device startup failures; `start_best_effort` supports deferred output and deterministic headless mixing. See [Game audio](../docs/docs/en/guide/architecture.md#game-audio) for the platform drivers and lifecycle.
+
 ## Verification
+
+From the workspace root:
 
 ```sh
 cargo run -p euv-cli -- fmt --check

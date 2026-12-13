@@ -4,9 +4,9 @@
 
 # Euv
 
-**High-Performance Cross-Platform Native UI Framework, 3D Engine & Markdown Studio for Pure Rust**
+**Native UI, interactive graphics and Markdown for Rust applications**
 
-_Zero WebView · Zero Virtual DOM · Direct OS APIs · 13 Target Platforms · Bit-Identical Rendering_
+_Retained scene graph · Reactive state · Native and WebAssembly targets_
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv)](https://crates.io/crates/euv)
 [![Crates.io Downloads](https://flat.badgen.net/crates/d/euv)](https://crates.io/crates/euv)
@@ -23,139 +23,151 @@ _Zero WebView · Zero Virtual DOM · Direct OS APIs · 13 Target Platforms · Bi
 
 ## Overview
 
-**Euv** is a full-stack native Rust UI framework built for production desktop, mobile, tablet, wearable, terminal, and WebAssembly applications. Instead of embedding a browser engine or diffing a virtual DOM, `euv` compiles declarative Rust macros directly into a flat retained scene graph powered by fine-grained push-pull reactivity, deterministic Flexbox/Grid layout, native OS typography, and a unified GPU/Software/Hybrid rendering pipeline.
+Euv builds native interfaces from Rust. `view!` creates a retained scene graph, `style!` supplies typed layout and paint rules, and signals update the nodes that read them. The `euv` crate exports the runtime and macros; add `euv-ui` for components, themes and routing.
+
+The workspace has **9 crates**. The [showcase](./example/README.md) covers **26 routes** and the [component library](./ui/README.md) offers **17 design schemes** in light and dark modes. The CLI lists **36 build targets**, including simulator and packaging variants. Run `euv targets --target all` to check which ones your host can build.
 
 ```mermaid
 flowchart LR
-    Macros["Declarative Macros\nview! · style! · #[component]"] --> Core["euv-core\nSignals · Freeze Router · EventBus"]
-    Core --> Layout["Deterministic Layout\nFlexbox · Grid · Subtree Cache"]
-    Layout --> Render["Multi-Mode Renderer\nSoftware SDF · Metal · Vulkan · D3D12 · WebGPU/WebGL2"]
-    Render --> Targets["13 Platform Targets\nWeb · Mobile · Desktop · HarmonyOS · Wearables · MiniApp · TUI/CLI"]
-    Core --> UI["euv-ui\n90+ Components · 17 Compiled Themes · Streaming Markdown & Studios"]
+    App["Rust app"] --> Facade["euv: runtime and macros"]
+    App --> UI["euv-ui: controls, routing and themes"]
+    UI --> Facade
+    Facade --> Scene["Retained scene graph"]
+    Scene --> Layout["Flexbox and grid layout"]
+    Layout --> Render["Software, hardware or hybrid renderer"]
+    Scene --> Tests["euv-automation: interaction and layout checks"]
 ```
 
 ---
 
 ## Quick Start
 
-Add `euv` and `euv-ui` to a Rust edition 2024 crate:
+Create a Rust 2024 binary crate. The example below uses the published `0.73.0` packages.
 
 ```sh
-cargo add euv euv-ui
+cargo new --edition 2024 euv-counter
+cd euv-counter
+cargo add euv@0.73.0 euv-ui@0.73.0
 ```
 
-Define pre-bound `style!` variables and handlers outside `view!`, then compose declarative reactive components:
+Replace `src/main.rs` with this counter. The label tracks `count`; the button reads the previous value without registering a new subscription.
 
 ```rust
+use std::env::args_os;
 use {euv::*, euv_ui::*};
 
-#[component(retention = Freeze)]
-#[derive(Clone)]
-pub struct CounterCard {
-    tokens: ThemeTokens,
-}
-
-impl CounterCard {
-    pub fn render(&self) -> NodeId {
-        let count: LocalState<i32> = state!(0);
-        let tokens: ThemeTokens = self.tokens;
-        let palette: ThemePalette = tokens.get_palette();
-        let geometry: ThemeGeometry = tokens.get_geometry();
-
-        let container_style: Style = style! {
+fn main() -> Result<(), PlatformError> {
+    let headless: bool = args_os().skip(1).any(|arg| arg == "--headless");
+    let config: AppConfig = AppConfig::default();
+    let mut app: App = if headless {
+        App::headless(config)?
+    } else {
+        App::new(config)?
+    };
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let count: Signal<u32> = Signal::new(0);
+    let _: NodeId = app.mount(move || {
+        let layout: Style = style! {
             Flex::Direction(FlexDirection::Column)
-            Layout::Overflow(Overflow::Hidden)
-            Width::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_XL))
+            Space::Padding(Edges::all(SPACE_LG))
             Space::Gap(Length::Number(SPACE_MD))
-            Paint::Background(palette.get_card())
-            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(Length::Number(geometry.get_radius_lg()))
+            Paint::Background(tokens.get_palette().get_background())
         };
-        let text_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(20.0))
-            Text::Weight(FontWeight::Bold)
-            Text::Color(palette.get_foreground())
+        let label = move || -> String { format!("Count: {}", count.get()) };
+        let increment = move |_: &Event| {
+            let _: bool = count.set(count.get_untracked().saturating_add(1));
         };
-
-        let count_text = move || -> String { format!("Count: {}", count.get()) };
-        let on_increment = move |_: &Event| {
-            let _: bool = count.set(count.get_untracked() + 1);
-        };
-
         view! {
-            view {
-                style: container_style
-                text {
-                    style: text_style
-                    { count_text }
-                }
+            column {
+                style: layout
+                text { { label } }
                 EuvButton {
-                    label: "Increment (+1)"
+                    label: "Increment"
                     tokens: tokens
-                    on_click: on_increment
+                    on_click: increment
                 }
             }
         }
-    }
+    });
+    let _: FrameStats = app.run_frames(headless.then_some(1))?;
+    Ok(())
 }
 ```
 
-Run the interactive showcase locally:
+Run `cargo run` to keep the desktop window open until you close it. For a one-frame smoke test without a window, run `cargo run -- --headless`.
+
+**From a clone of this repository**, you can run the full showcase instead:
 
 ```sh
 cargo run -p euv-example
+cargo run -p euv-example -- --headless --software
+python3 -B scripts/test/ui_verify.py example --suite quick
 ```
 
 ---
 
 ## Workspace Architecture
 
-All crates share a unified version in root [`Cargo.toml`](./Cargo.toml) (Rust edition `2024`):
+All nine crates inherit their version and Rust edition from the [workspace manifest](./Cargo.toml).
 
-| Crate                                        | Path           | Responsibility                                                                                           |
-| :------------------------------------------- | :------------- | :------------------------------------------------------------------------------------------------------- |
-| [`euv`](https://docs.rs/euv/latest/)         | `src/`         | Umbrella facade crate re-exporting `euv-core` and `euv-macros`                                           |
-| [`euv-core`](./core/README.md)               | `core/`        | Core runtime: reactivity, layout, scene tree, OS fonts, GPU/TUI renderers, 3D modeling/RT/fluid/AI, OTA  |
-| [`euv-macros`](./macros/README.md)           | `macros/`      | Zero-overhead declarative UI, style, reactive, lifecycle, event, and `Props` procedural macros           |
-| [`euv-ui`](./ui/README.md)                   | `ui/`          | Standalone 90+ component library, 17 themes, forms/layout/data/AI-dev kits, streaming Markdown & studios |
-| [`euv-cli`](./cli/README.md)                 | `cli/`         | Multi-target build/dev CLI, layered `euv fmt` formatter, docs bundler, and embedded OTA server           |
-| [`euv-docs`](./docs/README.md)               | `docs/`        | Zero-JS static and multi-locale WASM documentation site generator and interactive viewer                 |
-| [`euv-automation`](./automation/README.md)   | `automation/`  | Headless UI automation, layout anomaly auditor, E2E record/replay, and debug-only AI Schema v2 bridge    |
-| [`euv-performance`](./performance/README.md) | `performance/` | Reproducible CPU/GPU/allocation/TTFF benchmarks, 240/360/480Hz stress matrix & observability reports     |
-| [`euv-example`](./example/README.md)         | `example/`     | 26-route modular showcase app exercising UI kits, streaming Markdown, 3D/Blender/RT, fluids & media      |
+| Crate                                        | Path           | Responsibility                                                                           |
+| -------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------- |
+| [`euv`](https://docs.rs/euv/latest/)         | `src/`         | Runtime and macro facade for application code                                            |
+| [`euv-core`](./core/README.md)               | `core/`        | Signals, layout, rendering, platform services, media, game audio and 3D engines          |
+| [`euv-macros`](./macros/README.md)           | `macros/`      | Procedural macros for views, styles, components and reactive state                       |
+| [`euv-ui`](./ui/README.md)                   | `ui/`          | Controls, themes, responsive layouts, routing and streaming Markdown                     |
+| [`euv-cli`](./cli/README.md)                 | `cli/`         | Project templates, target checks, builds, formatting and verification                    |
+| [`euv-docs`](./docs/README.md)               | `docs/`        | Static HTML generation, WebAssembly sites and a native documentation viewer              |
+| [`euv-automation`](./automation/README.md)   | `automation/`  | Headless interaction checks, layout auditing, trace replay and optional live inspection  |
+| [`euv-performance`](./performance/README.md) | `performance/` | Release benchmarks, allocation counts, frame-time distributions and startup measurements |
+| [`euv-example`](./example/README.md)         | `example/`     | Interactive showcase for UI, games, media and platform behavior                          |
 
 ---
 
 ## Benchmarks
 
-Reproducible `v0.61.0` release benchmarks (`Darwin arm64`, `c46e46fc`) run via [`euv-performance`](./performance/README.md) (`./scripts/bench/stress-bench.sh --runs 5 --write-report` and `cargo run --manifest-path performance/Cargo.toml --release -- --hotspot-stress`), with the full canonical report at [`performance/BENCHMARK_REPORT.md`](./performance/BENCHMARK_REPORT.md):
+Local release-profile measurements for the 0.73.0 workspace on **Apple M5 Max, 64 GiB, macOS 27.2.1, Rust 1.100.1** (2026-12-12 UTC). These are headless workload timings, not display frame rates or Android device measurements. See the [full report](./performance/BENCHMARK_REPORT.md) for all 29 benchmarks and 14 stress scenarios.
 
-| Benchmark                                       |      Measured Result       | Notes                                                                             |
-| :---------------------------------------------- | :------------------------: | :-------------------------------------------------------------------------------- |
-| Reactive diamond signal propagation             |        **87.4 ns**         | Glitch-free topological push-pull (`11.44M ops/s`, `0.0 allocs/op`)               |
-| `Selector` O(1) active row switch               |        **31.4 ns**         | Only previous & next keys notified (`31.89M ops/s`, `0.0 allocs/op`)              |
-| Retained layout clean-subtree cache             |        **12.2 ns**         | Skips unchanged subtrees in O(1) (`82.19M ops/s`, `0.0 allocs/op`)                |
-| Dirty-subtree relayout (10,000 nodes)           |         **0.6 us**         | Skips `4,999` clean subtrees, computes `2` dirty nodes (`796.0k ops/s`)           |
-| 10,000-row scroll hit-test / 5,000-row hover    |    **0.2 us / 0.1 us**     | Spatial index visits `4` nodes (`5.11M ops/s` / `1.63M ops/s`, `0.0 allocs/op`)   |
-| 10,000-row viewport display-list build          |         **1.4 us**         | Viewport culling emits `49` visible commands (`p99 2.4 us`, `0.0 allocs/op`)      |
-| GPU batching & frustum culling (5,000 cmds)     |        **<0.1 us**         | Culls `4,500` off-screen cmds, uploads `500` in 1 batch (`p99 0.2 us`, `0 alloc`) |
-| 100,000-row virtualized scroll frame            | **51.5 us (p99 59.4 us)**  | Mounts only visible viewport + overscan (`19,162 FPS`, `0.0 allocs/f`)            |
-| Single-row partial-layout damage (`1280×720`)   | **14.5 us (-99.3% dirty)** | Interleaved A/B `+92.1%` p50 / `+84.1%` p99, bit-exact RGBA parity                |
-| Sustained 480Hz scroll stability (`1280×720`)   | **86.5 us (p99 125.2 us)** | Composite-only (`0` layout nodes, `0.00%` miss at 240/360/480Hz, `0.0 allocs/f`)  |
-| 3D Dense City Hi-Z + TSR (`960×540`, 749 objs)  |   **3.09 ms (324 FPS)**    | Hi-Z culling, temporal reprojection, 33 dynamic lights (`0.0 allocs/f`)           |
-| 3D Cinematic Max RT (`125%`, `1200×600`)        |   **4.09 ms (244 FPS)**    | Split static/dynamic BVH, lock-free thread pool, `0.0 allocs/f`                   |
-| 3D Water Horizon Quality & Perf (`960×540`)     |   **6.59 ms (150 FPS)**    | Horizon AA & temporal stability (`gpu_prep 41.3 us`, `0.0 allocs/f`)              |
-| Cold-start TTFF (`1280×720`, 101 nodes)         | **0.88 ms (p95 1.30 ms)**  | Init `0.04ms` · font `0.02ms` · layout `0.01ms` · present `0.79ms`                |
-| Terminal TUI 1-cell incremental diff (`120×40`) | **12.3 us (48 B / diff)**  | O(1) `0.0 us` / `0 B` idle short-circuit verified across `200/200` frames         |
+**3D stress missed its budget.** In the 240 Hz scene, 2 of 120 samples exceeded both 4.17 ms and 6.94 ms. One also exceeded 16.67 ms. The p99 was 14.78 ms and the slowest sample took 42.05 ms. The observability check and all 67 release automation tests passed.
+
+**Standard suite.** Each time is the median of five warmed runs, using the mean time per operation from each run. The median wall time for the standard suite was 0.826 s.
+
+| Operation                     | Iterations per run | Time per operation |
+| ----------------------------- | -----------------: | -----------------: |
+| Diamond signal propagation    |              10000 |            88.4 ns |
+| Switch the selected row       |              10000 |            32.4 ns |
+| Reuse a clean layout subtree  |               1000 |            12.2 ns |
+| Mount a Markdown code block   |                 40 |           87.97 µs |
+| Switch a cached route         |                100 |           63.38 µs |
+| Filter and select a table row |                100 |           85.06 µs |
+| Dense city, 960 × 540         |                 60 |           2.707 ms |
+| Cinematic ray tracing at 125% |                 60 |           4.140 ms |
+
+**Stress matrix.** These percentiles come from individual samples within one separate stress run. The scrolling test measures steady-state frames, not initial list construction.
+
+| Scenario                          | Samples |        p50 |         p99 |
+| --------------------------------- | ------: | ---------: | ----------: |
+| Single-row partial redraw         |      60 |    14.8 µs |     40.1 µs |
+| Scroll a 100,000-row virtual list |     120 |    53.0 µs |    109.2 µs |
+| Resize and reflow a window        |      60 |   205.2 µs |    392.0 µs |
+| Scroll 80 cards at 1280 × 720     |     240 |    92.4 µs |    228.1 µs |
+| 2D game, 40 entities              |     240 |   311.8 µs |    747.1 µs |
+| 3D stability at 240 Hz            |     120 | 3,132.8 µs | 14,781.3 µs |
+| 3D city with HUD                  |     120 | 2,584.3 µs |  3,386.4 µs |
+| Cold start to first frame         |       8 |   946.7 µs |  1,505.1 µs |
+
+For a single-row update at 1280 × 720, partial redraw reduced the median from 166.5 µs to 14.8 µs with identical output pixels. The 3D city with HUD exceeded the 2.08 ms frame budget in 120 of 120 samples.
+
+```sh
+bash scripts/bench/stress-bench.sh --runs 5 --json-out target/benchmarks.json
+```
 
 ---
 
 ## Documentation
 
 - **[Getting Started](./docs/docs/en/guide/getting-started.md)** — Install, compose components, and target native and web platforms.
-- **[Architecture & Backends](./docs/docs/en/guide/architecture.md)** — Scene tree, Freeze routing, and rendering modes.
+- **[Architecture & Backends](./docs/docs/en/guide/architecture.md)** — Scene tree, Freeze routing, game audio output, and rendering modes.
 - **[Native GPU Drivers & System Fonts](./docs/docs/en/guide/native-gpu-and-fonts.md)** — Metal, Vulkan, D3D12, WebGL2, and OS glyph rasterization.
 - **[Component Catalog](./docs/docs/en/components/README.md)** — Interactive reference for `euv-ui` components.
 - **[Markdown Syntax & Eva Theme Showcase](./docs/docs/en/guide/markdown-syntax.md)** — Full GFM and Eva Light/Dark Bold verification page.
@@ -165,7 +177,7 @@ Reproducible `v0.61.0` release benchmarks (`Darwin arm64`, `c46e46fc`) run via [
 
 ## Contributing
 
-Contributions are welcome. Open a pull request at [https://github.com/euv-dev/euv/pulls](https://github.com/euv-dev/euv/pulls).
+https://github.com/euv-dev/euv/pulls
 
 ## License
 

@@ -1,3 +1,4 @@
+mod bundle;
 mod clean_urls;
 mod codec;
 mod responsive;

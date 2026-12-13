@@ -139,6 +139,7 @@ def terminate_process_group(process: subprocess.Popen[bytes]) -> None:
 
 def run_phase(root: Path, command: list[str], threads: int, timeout: int) -> int:
     env = os.environ.copy()
+    env["CARGO_INCREMENTAL"] = "0"
     env["RUST_TEST_THREADS"] = str(threads)
     print(f"\n==> {shlex.join(command)}", flush=True)
     if os.name == "posix":

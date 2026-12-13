@@ -1,5 +1,40 @@
 use super::*;
 
+#[test]
+fn mermaid_flow_edges_respect_unicode_boundaries_and_keep_labels() {
+    for (source, from, to, label) in [
+        ("graph TD\né-->A", "é", "A", ""),
+        ("graph TD\n启动-->结束", "启动", "结束", ""),
+        ("flowchart LR\n👩‍💻-.->|校验✓|结果", "👩‍💻", "结果", "校验✓"),
+        (
+            "graph TD\nAé[\"中-->文\"] == 收到 ==> B🚀",
+            "Aé",
+            "B🚀",
+            "收到",
+        ),
+    ] {
+        let MermaidDiagram::Flowchart(chart) = parse_mermaid_diagram(source) else {
+            panic!("expected a flowchart: {source}");
+        };
+        assert_eq!(chart.get_edges().len(), 1);
+        assert_eq!(chart.get_nodes().len(), 2);
+        assert_eq!(chart.get_edges()[0].get_from(), from);
+        assert_eq!(chart.get_edges()[0].get_to(), to);
+        assert_eq!(chart.get_edges()[0].get_label(), label);
+    }
+    let source: &str = "graph TD\n起点-->|到达|🚀-->e\u{301}";
+    for (end, _) in source.char_indices() {
+        let _: MermaidDiagram = parse_mermaid_diagram(&source[..end]);
+    }
+    let MermaidDiagram::Flowchart(chart) = parse_mermaid_diagram(source) else {
+        panic!("expected a chained flowchart");
+    };
+    assert_eq!(chart.get_edges().len(), 2);
+    assert_eq!(chart.get_edges()[0].get_label(), "到达");
+    assert_eq!(chart.get_edges()[1].get_from(), "🚀");
+    assert_eq!(chart.get_edges()[1].get_to(), "e\u{301}");
+}
+
 fn rect_overlap_strict(first: Rect, second: Rect, eps: f32) -> bool {
     first.get_x() + eps < second.right()
         && first.right() - eps > second.get_x()

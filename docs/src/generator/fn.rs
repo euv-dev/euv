@@ -506,7 +506,7 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
             for act in page.get_actions().iter() {
                 let raw_link: &str = act.get_link().trim();
                 let resolved_href: String =
-                    resolve_link_href(base, page.get_route(), raw_link, options.get_clean_urls());
+                    resolve_link_href(base, page, raw_link, options.get_clean_urls());
                 let is_prim: bool = act
                     .get_kind()
                     .eq_ignore_ascii_case(DOCS_HOME_ACTION_PRIMARY);
@@ -1266,8 +1266,7 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
             match event {
                 pulldown_cmark::Event::End(TagEnd::Image) => {
                     if let Some((src, title, alt)) = active_image.take()
-                        && let Some(resolved) =
-                            resolve_asset_src(state.base, state.page.get_route(), &src)
+                        && let Some(resolved) = resolve_asset_src(state.base, state.page, &src)
                     {
                         state.out.push_str(HTML_IMG_SRC_OPEN);
                         push_escaped_html(state.out, &resolved);
@@ -1398,12 +1397,8 @@ fn render_markdown_chunk(chunk: &str, state: &mut MarkdownRenderState<'_>) {
             pulldown_cmark::Event::Start(Tag::Link {
                 dest_url, title, ..
             }) => {
-                let resolved: String = resolve_link_href(
-                    state.base,
-                    state.page.get_route(),
-                    &dest_url,
-                    state.clean_urls,
-                );
+                let resolved: String =
+                    resolve_link_href(state.base, state.page, &dest_url, state.clean_urls);
                 let external: bool = is_external_url(&resolved);
                 state.out.push_str(HTML_A_HREF_OPEN);
                 push_escaped_html(state.out, &resolved);
@@ -1742,14 +1737,14 @@ fn is_safe_raw_html(raw: &str) -> bool {
 /// # Arguments
 ///
 /// - `&str` - Normalized base URL prefix.
-/// - `&str` - Current page canonical route.
+/// - `&DocPage` - Source page, including whether its route represents a directory.
 /// - `&str` - Raw Markdown link destination.
 /// - `bool` - Whether generated links use clean directory URLs.
 ///
 /// # Returns
 ///
 /// - `String` - Safe navigable HTML `href` attribute value.
-fn resolve_link_href(base: &str, current_route: &str, raw_dest: &str, clean_urls: bool) -> String {
+fn resolve_link_href(base: &str, page: &DocPage, raw_dest: &str, clean_urls: bool) -> String {
     let dest: &str = raw_dest.trim();
     if starts_with_ascii_ignore_case(dest, SCHEME_JAVASCRIPT)
         || starts_with_ascii_ignore_case(dest, SCHEME_VBSCRIPT)
@@ -1778,7 +1773,7 @@ fn resolve_link_href(base: &str, current_route: &str, raw_dest: &str, clean_urls
     let markdown_link: bool = ends_with_ascii_ignore_case(path_part, MARKDOWN_EXT_SUFFIX);
     let route_link: bool = !markdown_link && Path::new(path_part).extension().is_none();
     if markdown_link || route_link {
-        let route: String = canonical_route_for_link_path(current_route, path_part);
+        let route: String = canonical_route_for_link_path(page, path_part);
         let mut href: String = href_for_route_with_clean_urls(base, &route, clean_urls);
         append_link_suffix(&mut href, query, fragment);
         return href;
@@ -1798,17 +1793,17 @@ fn resolve_link_href(base: &str, current_route: &str, raw_dest: &str, clean_urls
 ///
 /// # Arguments
 ///
-/// - `&str` - Current page canonical route.
+/// - `&DocPage` - Source page, including whether its route represents a directory.
 /// - `&str` - Root-relative or page-relative link path.
 ///
 /// # Returns
 ///
 /// - `String` - Canonical route beginning with `/`.
-fn canonical_route_for_link_path(current_route: &str, path_part: &str) -> String {
+fn canonical_route_for_link_path(page: &DocPage, path_part: &str) -> String {
     let joined: String = if path_part.starts_with('/') {
         path_part.to_string()
     } else {
-        join_relative_route(current_route, path_part)
+        join_relative_route(page, path_part)
     };
     let stripped: &str = joined
         .strip_suffix(MARKDOWN_EXT_SUFFIX)
@@ -1857,18 +1852,18 @@ fn append_link_suffix(href: &mut String, query: Option<&str>, fragment: Option<&
     }
 }
 
-/// Resolves Markdown image `src` attributes against `current_route` and `base`, blocking unsafe schemes.
+/// Resolves Markdown image `src` attributes against `page` and `base`, blocking unsafe schemes.
 ///
 /// # Arguments
 ///
 /// - `&str` - Normalized base URL prefix.
-/// - `&str` - Current page canonical route.
+/// - `&DocPage` - Source page, including whether its route represents a directory.
 /// - `&str` - Raw Markdown image destination.
 ///
 /// # Returns
 ///
 /// - `Option<String>` - Safe `src` attribute value or `None` when blocked.
-fn resolve_asset_src(base: &str, current_route: &str, raw_src: &str) -> Option<String> {
+fn resolve_asset_src(base: &str, page: &DocPage, raw_src: &str) -> Option<String> {
     let src: &str = raw_src.trim();
     if src.is_empty()
         || starts_with_ascii_ignore_case(src, SCHEME_JAVASCRIPT)
@@ -1889,7 +1884,7 @@ fn resolve_asset_src(base: &str, current_route: &str, raw_src: &str) -> Option<S
             format!("{base}{src}")
         });
     }
-    let resolved: String = join_relative_route(current_route, src);
+    let resolved: String = join_relative_route(page, src);
     Some(if base.is_empty() {
         resolved
     } else {
@@ -1901,19 +1896,20 @@ fn resolve_asset_src(base: &str, current_route: &str, raw_src: &str) -> Option<S
 ///
 /// # Arguments
 ///
-/// - `&str` - Canonical page route (for example `/guide/markdown`).
+/// - `&DocPage` - Source page and directory-index flag.
 /// - `&str` - Relative path reference (for example `./getting-started.md` or `../img/logo.png`).
 ///
 /// # Returns
 ///
 /// - `String` - Normalized root-relative path beginning with `/`.
-fn join_relative_route(current_route: &str, rel_path: &str) -> String {
-    let mut stack: Vec<&str> = current_route
+fn join_relative_route(page: &DocPage, rel_path: &str) -> String {
+    let mut stack: Vec<&str> = page
+        .get_route()
         .trim_matches('/')
         .split('/')
         .filter(|source_val: &&str| !source_val.is_empty())
         .collect();
-    if !stack.is_empty() {
+    if !page.get_is_dir_index() && !stack.is_empty() {
         let _: Option<&str> = stack.pop();
     }
     for seg in rel_path.split('/') {

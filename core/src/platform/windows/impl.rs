@@ -1054,7 +1054,7 @@ impl PlatformBackend for WindowsPlatform {
     fn window_id_for_native_handle(&self, native_window: usize) -> Option<WindowId> {
         self.get_windows().iter().find_map(
             |(id, rec): (&WindowId, &WindowsWindowRecord)| -> Option<WindowId> {
-                if (rec.get_hwnd() as usize) == native_window {
+                if rec.get_hwnd() == native_window {
                     Some(*id)
                 } else {
                     None

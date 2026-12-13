@@ -95,7 +95,7 @@ pub(crate) const WEB_AUDIO_MIN_CHUNK_FRAMES: usize = 512;
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_AUDIO_MAX_CHUNK_FRAMES: usize = 3_072;
 
-/// Global JS property caching the shared Web Audio state object `{ ctx, gain, next }`.
+/// Global JS property caching the shared Web Audio state object `{ ctx, gain, next, sources }`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_AUDIO_GLOBAL_KEY: &str = "__euvGameAudio";
 
@@ -126,6 +126,10 @@ pub(crate) const WEB_AUDIO_PROP_GAIN: &str = "gain";
 /// JS property key `next` storing the next Web Audio schedule timestamp in seconds.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_AUDIO_PROP_NEXT: &str = "next";
+
+/// JS property key `sources` storing active `AudioBufferSourceNode` records and their end timestamps.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_PROP_SOURCES: &str = "sources";
 
 /// JS property key `state` on `AudioContext`.
 #[cfg(target_arch = "wasm32")]
@@ -203,10 +207,14 @@ pub(crate) const WEB_AUDIO_METHOD_CREATE_BUFFER_SOURCE: &str = "createBufferSour
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_AUDIO_METHOD_START: &str = "start";
 
+/// JS method name `stop` on `AudioBufferSourceNode`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_METHOD_STOP: &str = "stop";
+
+/// JS method name `splice` on `Array`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_AUDIO_METHOD_SPLICE: &str = "splice";
+
 /// JS method name `cancelScheduledValues` on `AudioParam`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_AUDIO_METHOD_CANCEL_SCHEDULED: &str = "cancelScheduledValues";
-
-/// JS method name `setValueAtTime` on `AudioParam`.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const WEB_AUDIO_METHOD_SET_VALUE_AT_TIME: &str = "setValueAtTime";

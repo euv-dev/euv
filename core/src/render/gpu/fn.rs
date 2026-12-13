@@ -246,7 +246,7 @@ pub fn submit_native_gpu_batches(
 ///
 /// # Returns
 ///
-/// - `usize` - Total 64-byte `GpuPrimitiveInstance` records uploaded and submitted.
+/// - `Result<usize, PlatformError>` - Total 64-byte `GpuPrimitiveInstance` records uploaded and submitted, or a transient surface error when presentation cannot be encoded.
 pub(crate) fn submit_native_gpu_ring_frame(
     driver: &mut NativeGpuDriver,
     width: u32,
@@ -254,7 +254,7 @@ pub(crate) fn submit_native_gpu_ring_frame(
     clear_color: Color,
     batches: &[GpuBatch],
     scene_pass: Option<&DirectGpuScenePass>,
-) -> usize {
+) -> Result<usize, PlatformError> {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         metal_submit_ring_frame(driver, width, height, clear_color, batches, scene_pass)
@@ -268,7 +268,7 @@ pub(crate) fn submit_native_gpu_ring_frame(
             Color,
             Option<&DirectGpuScenePass>,
         ) = (driver, width, height, clear_color, scene_pass);
-        batches
+        Ok(batches
             .iter()
             .map(|blue_val: &GpuBatch| {
                 blue_val
@@ -276,7 +276,7 @@ pub(crate) fn submit_native_gpu_ring_frame(
                     .len()
                     .max(blue_val.get_instances().len())
             })
-            .sum()
+            .sum())
     }
 }
 
@@ -2481,7 +2481,7 @@ fn metal_upload_texture_dirty_rect(
 ///
 /// # Returns
 ///
-/// - `usize` - Total 64-byte `GpuPrimitiveInstance` records uploaded and submitted.
+/// - `Result<usize, PlatformError>` - Total 64-byte `GpuPrimitiveInstance` records uploaded and submitted, or a transient surface error when the layer has no drawable.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 fn metal_submit_ring_frame(
     driver: &mut NativeGpuDriver,
@@ -2490,7 +2490,7 @@ fn metal_submit_ring_frame(
     clear_color: Color,
     batches: &[GpuBatch],
     explicit_scene_pass: Option<&DirectGpuScenePass>,
-) -> usize {
+) -> Result<usize, PlatformError> {
     let total_instances: usize = batches
         .iter()
         .map(|blue_val: &GpuBatch| {
@@ -2504,7 +2504,7 @@ fn metal_submit_ring_frame(
     let queue_handle: usize = driver.get_queue_handle();
     let layer_handle: usize = driver.get_surface_layer_handle();
     if device_handle == 0 || queue_handle == 0 || layer_handle == 0 {
-        return total_instances;
+        return Ok(total_instances);
     }
     let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
     let sel: &MetalSelectors = cached_metal_selectors();
@@ -2721,7 +2721,16 @@ fn metal_submit_ring_frame(
                 }
             }
             let drawable: *mut c_void = mtl_send_ptr0(layer_ptr, sel.next_drawable as *mut c_void);
-            if !drawable.is_null() {
+            if drawable.is_null() {
+                if explicit_scene_pass.is_none() {
+                    *pending_gpu_scene_pass = taken_scene_pass;
+                }
+                unsafe { objc_autoreleasePoolPop(pool) };
+                return Err(PlatformError::SurfaceError(
+                    ERR_METAL_DRAWABLE_UNAVAILABLE.to_string(),
+                ));
+            }
+            {
                 let drawable_tex: *mut c_void = mtl_send_ptr0(drawable, sel.texture as *mut c_void);
                 let pass_cls: *mut c_void = mtl_cls_cstr(MTL_CLS_PASS_DESC);
                 if !drawable_tex.is_null() && !pass_cls.is_null() {
@@ -2999,7 +3008,7 @@ fn metal_submit_ring_frame(
     }
     *ring_cursor = (slot_idx + 1) % GPU_DRIVER_RING_SLOTS;
     unsafe { objc_autoreleasePoolPop(pool) };
-    total_instances
+    Ok(total_instances)
 }
 
 /// Executes Dual-Kawase `blur_down` and `blur_up` ping-pong passes on Apple Metal into persistent offscreen textures.

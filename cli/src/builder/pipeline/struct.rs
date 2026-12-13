@@ -56,7 +56,7 @@ pub struct BuildPipelineConfig {
     /// When `true`, also compiles and stages `euv` CLI binary alongside desktop app binaries.
     #[get(type(copy))]
     pub(crate) include_cli: bool,
-    /// Optional explicit semantic version override (`--version`).
+    /// Expected package version for release builds or a debug override (`--version`).
     pub(crate) version: Option<String>,
     /// Target native CPU ABIs (`--abi`, repeatable/comma-separated).
     pub(crate) abis: Vec<String>,

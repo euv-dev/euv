@@ -4,7 +4,7 @@
 
 # euv-macros
 
-**Zero-Overhead Declarative UI, Style, Lifecycle & Reactive Procedural Macros**
+**Declarative views and typed styles for Euv**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-macros)](https://crates.io/crates/euv-macros)
 [![Docs.rs](https://img.shields.io/docsrs/euv-macros?style=flat-square)](https://docs.rs/euv-macros)
@@ -20,35 +20,43 @@
 
 ## Overview
 
-`euv-macros` compiles declarative UI (`view!`), keyless typed styles (`style!`), reactive state bindings, component lifecycles, typed events, and `#[derive(Props)]` builders directly into flat retained `euv-core` scene operations with full IDE Go-to-Definition support.
+`euv-macros` supplies `view!`, `style!`, reactive bindings and component macros. Application code normally imports them through [`euv`](../README.md), which also exports the runtime types used by the generated code.
 
 ## Installation
 
 ```sh
-cargo add euv-macros
+cargo add euv
 ```
 
 ## Usage
 
+This headless example mounts a card. Bind the style before `view!` and put each typed rule on its own line.
+
 ```rust
-use euv::{Edges, Length, NodeId, Space, Style, style, view};
+use euv::*;
 
-fn card_view() -> NodeId {
-    let card_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Space::Padding(Edges::all(16.0))
-    };
-
-    view! {
-        view {
-            style: card_style
-            text { "Hello from euv-macros" }
+fn main() -> Result<(), PlatformError> {
+    let mut app: App = App::headless(AppConfig::default())?;
+    let _: NodeId = app.mount(|| {
+        let card: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(16.0))
+        };
+        view! {
+            column {
+                style: card
+                text { "Hello from Euv" }
+            }
         }
-    }
+    });
+    let _: FrameStats = app.step_frame()?;
+    Ok(())
 }
 ```
 
 ## Verification
+
+From the workspace root:
 
 ```sh
 cargo run -p euv-cli -- fmt --check

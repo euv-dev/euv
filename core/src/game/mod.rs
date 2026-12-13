@@ -17,10 +17,18 @@ mod surface;
 mod tilemap;
 mod viewport;
 
+#[cfg(any(test, windows, target_os = "android", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
+mod audio_device;
+
 pub use {
     algorithms::*, audio::*, audio_output::*, camera::*, clock::*, deferred::*, ecs::*,
     engine3d::*, fluid::*, fluid_kit::*, input::*, pacing::*, particles::*, physics::*,
     snapshot::*, surface::*, tilemap::*, viewport::*,
 };
+
+#[cfg(any(test, windows, target_os = "android", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use audio_device::*;
 
 use super::*;

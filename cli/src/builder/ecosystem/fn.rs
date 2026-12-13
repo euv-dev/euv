@@ -1152,10 +1152,13 @@ crate-type = [\"staticlib\"]\n\n\
 [dependencies]\n\
 euv = {{ path = \"{root_escaped}\" }}\n\
 euv-example = {{ path = \"{example_escaped}\" }}\n\n\
+[profile.dev]\n\
+incremental = false\n\n\
 [profile.release]\n\
 opt-level = 3\n\
 lto = \"thin\"\n\
 codegen-units = 1\n\
+incremental = false\n\
 panic = \"abort\"\n"
     );
     let rust_host_cfg: String = format!(

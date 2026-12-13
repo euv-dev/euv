@@ -682,6 +682,60 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
     );
 }
 
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", not(target_env = "ohos"))
+))]
+#[test]
+fn emulated_game_routes_mix_without_claiming_a_desktop_audio_device() {
+    for platform in [PlatformKind::Android, PlatformKind::Ios] {
+        reset_reactive_runtime();
+        let (mut app, state): (App, ShowcaseState) =
+            create_showcase_app_for_platform_with_viewport(
+                platform,
+                RenderMode::Software,
+                390,
+                844,
+                1.0,
+                SafeAreaInsets::default(),
+            )
+            .unwrap();
+        let _: bool = state.get_route().set_if_changed(ROUTE_WATER.to_string());
+        let _: FrameStats = step_water_frames(&mut app, 6);
+        let session: GameAudioSession = state.get_game_audio().clone();
+        session.set_muted(false);
+        session.set_continuous_bed(ContinuousAudioBed::water(0.4, 0.55));
+        assert_eq!(
+            session.metrics().get_driver_kind(),
+            AudioDriverKind::PullMixer
+        );
+        let mut samples: [f32; 960] = [0.0; 960];
+        assert_eq!(session.pull_interleaved_f32(&mut samples), 480);
+        assert!(samples.iter().any(|sample: &f32| sample.abs() > 0.001));
+        session.silence_and_pause();
+    }
+}
+
+#[test]
+fn headless_game_routes_do_not_consume_pcm_on_the_host_device() {
+    reset_reactive_runtime();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: bool = state.get_route().set_if_changed(ROUTE_WATER.to_string());
+    let _: FrameStats = step_water_frames(&mut app, 6);
+    let session: GameAudioSession = state.get_game_audio().clone();
+    session.set_continuous_bed(ContinuousAudioBed::water(0.4, 0.55));
+    assert_eq!(
+        session.metrics().get_driver_kind(),
+        AudioDriverKind::PullMixer
+    );
+    let mut samples: [f32; 960] = [0.0; 960];
+    assert_eq!(session.pull_interleaved_f32(&mut samples), 480);
+    assert!(samples.iter().any(|value: &f32| value.abs() > 0.001));
+    session.silence_and_pause();
+}
+
 #[test]
 fn game_audio_all_three_scenes_triggers_mute_toggle_and_route_leave_silence() {
     reset_reactive_runtime();

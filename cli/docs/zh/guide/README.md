@@ -5,24 +5,17 @@ order: -1
 
 # 介绍
 
-**Euv-docs** 把一个 markdown 目录变成完整的文档站 —— 就像 VuePress，
-但由 Rust/WASM 的 [euv](https://github.com/euv-dev/euv) 应用渲染。
+`euv docs` 从 Markdown 生成静态 HTML 或多语言 WebAssembly 站点。内容写在 `docs/` 下，站点与语言配置写在项目根目录 `README.md` 的 YAML 前置区。
 
-## 工作原理
+## 目录与路由
 
-1. 在 `docs/` 下编写 markdown 文件。
-2. `build.rs` 解析它们（frontmatter + VuePress 风格 markdown），生成 Rust 站点模型。
-3. `euv build` 把全部内容编译成单个 WASM 包。
+`README.md` 是所在目录的入口。下表列出索引路由，不是输出文件名。
 
-## 目录映射
+| 源文件                          | 搜索索引中的路由         |
+| ------------------------------- | ------------------------ |
+| `docs/README.md`                | `/`                      |
+| `docs/guide/README.md`          | `/guide`                 |
+| `docs/guide/getting-started.md` | `/guide/getting-started` |
+| `docs/zh/README.md`             | `/zh`                    |
 
-| 源文件                          | 路由                          |
-| ------------------------------- | ----------------------------- |
-| `docs/README.md`                | `/`                           |
-| `docs/guide/README.md`          | `/guide/`                     |
-| `docs/guide/getting-started.md` | `/guide/getting-started.html` |
-| `docs/zh/README.md`             | `/zh/`                        |
-
-## 下一步
-
-前往 [快速上手](./getting-started.md) 构建你自己的站点。
+从[快速上手](./getting-started.md)开始，或查看[进阶指南](./advanced/README.md)。

@@ -994,7 +994,7 @@ pub enum Commands {
         /// Include the `euv` CLI binary alongside the app binary in desktop bundles.
         #[arg(long, default_value_t = false)]
         include_cli: bool,
-        /// Explicit semantic version override (defaults to workspace `Cargo.toml` version).
+        /// Expected Cargo package version for release builds; overrides the default in debug builds.
         #[arg(long)]
         version: Option<String>,
         /// Target native ABIs (repeatable/comma-separated, e.g. `--abi arm64-v8a,x86_64`).

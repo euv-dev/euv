@@ -970,7 +970,7 @@ impl EuvCommand {
                 Width::Size(Length::Percent(100.0))
                 Flex::Shrink(FlexFactor::One)
                 Height::Min(Length::Number(0.0))
-                Layout::Overflow(Overflow::Hidden)
+                Layout::Overflow(Overflow::Visible)
                 Space::Padding(Edges::all(0.0))
                 Space::Gap(Length::Number(SPACE_SM))
                 Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))

@@ -868,6 +868,94 @@ fn web_audio_copy_channel(global_obj: &JsValue, dst_channel: &JsValue, samples: 
     web_audio_call_method(dst_channel, WEB_AUDIO_METHOD_SET, &[src_view]).is_some()
 }
 
+/// Returns the shared scheduled-source array, creating it when an older holder lacks the property.
+///
+/// # Arguments
+///
+/// - `&JsValue` - Shared Web Audio state object.
+///
+/// # Returns
+///
+/// - `Array` - JS array of `[source, end_time]` records.
+#[cfg(target_arch = "wasm32")]
+fn web_audio_sources(holder: &JsValue) -> Array {
+    if let Ok(value) = Reflect::get(holder, &JsValue::from_str(WEB_AUDIO_PROP_SOURCES))
+        && let Ok(sources) = value.dyn_into::<Array>()
+    {
+        return sources;
+    }
+    let sources: Array = Array::new();
+    let _: Result<bool, JsValue> = Reflect::set(
+        holder,
+        &JsValue::from_str(WEB_AUDIO_PROP_SOURCES),
+        &JsValue::from(sources.clone()),
+    );
+    sources
+}
+
+/// Tracks one started buffer source and prunes records whose scheduled audio has ended.
+///
+/// # Arguments
+///
+/// - `&JsValue` - Shared Web Audio state object.
+/// - `&JsValue` - Started `AudioBufferSourceNode`.
+/// - `f64` - Scheduled source end timestamp in context seconds.
+/// - `f64` - Current context timestamp in seconds.
+#[cfg(target_arch = "wasm32")]
+fn web_audio_track_source(holder: &JsValue, source: &JsValue, end_time: f64, now: f64) {
+    let sources: Array = web_audio_sources(holder);
+    let mut index: usize = sources.length() as usize;
+    while index > 0 {
+        index -= 1;
+        let record_value: JsValue = sources.get(index as u32);
+        let remove: bool = match record_value.dyn_into::<Array>() {
+            Ok(record) => record.get(1).as_f64().is_none_or(|end: f64| end <= now),
+            Err(_) => true,
+        };
+        if remove {
+            let _: Option<JsValue> = web_audio_call_method(
+                &JsValue::from(sources.clone()),
+                WEB_AUDIO_METHOD_SPLICE,
+                &[JsValue::from_f64(index as f64), JsValue::from_f64(1.0)],
+            );
+        }
+    }
+    let record: Array = Array::new();
+    let _: u32 = record.push(source);
+    let _: u32 = record.push(&JsValue::from_f64(end_time));
+    let _: u32 = sources.push(&record);
+}
+
+/// Stops every scheduled or active source that has not naturally ended and clears the tracking array.
+///
+/// # Arguments
+///
+/// - `&JsValue` - Shared Web Audio state object.
+/// - `&JsValue` - Web Audio context owning the scheduled sources.
+#[cfg(target_arch = "wasm32")]
+fn web_audio_stop_scheduled_sources(holder: &JsValue, ctx_obj: &JsValue) {
+    let now: f64 = Reflect::get(ctx_obj, &JsValue::from_str(WEB_AUDIO_PROP_CURRENT_TIME))
+        .ok()
+        .and_then(|value: JsValue| value.as_f64())
+        .unwrap_or(0.0);
+    let sources: Array = web_audio_sources(holder);
+    let mut index: usize = 0;
+    while index < sources.length() as usize {
+        if let Ok(record) = sources.get(index as u32).dyn_into::<Array>()
+            && record.get(1).as_f64().is_some_and(|end: f64| end > now)
+        {
+            let source: JsValue = record.get(0);
+            let _: Option<JsValue> = web_audio_call_method(&source, WEB_AUDIO_METHOD_STOP, &[]);
+        }
+        index += 1;
+    }
+    let _: Result<bool, JsValue> = Reflect::set(
+        holder,
+        &JsValue::from_str(WEB_AUDIO_PROP_SOURCES),
+        &JsValue::from(Array::new()),
+    );
+}
+
 /// Unlocks and resumes the browser Web Audio `AudioContext` strictly on a user gesture with zero `eval` and zero autoplay console errors.
 ///
 /// # Returns
@@ -921,7 +1009,7 @@ pub(crate) fn web_audio_unlock_gesture() -> bool {
             let _: Result<bool, JsValue> = Reflect::set(
                 &gain_param,
                 &JsValue::from_str(WEB_AUDIO_PROP_VALUE),
-                &JsValue::from_f64(1.0),
+                &JsValue::from_f64(0.0),
             );
         }
         let Ok(dest) = Reflect::get(&new_ctx, &JsValue::from_str(WEB_AUDIO_PROP_DESTINATION))
@@ -939,6 +1027,11 @@ pub(crate) fn web_audio_unlock_gesture() -> bool {
             &holder,
             &JsValue::from_str(WEB_AUDIO_PROP_NEXT),
             &JsValue::from_f64(0.0),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            &holder,
+            &JsValue::from_str(WEB_AUDIO_PROP_SOURCES),
+            &JsValue::from(Array::new()),
         );
         let _: Result<bool, JsValue> = Reflect::set(
             &global_obj,
@@ -1070,16 +1163,20 @@ pub(crate) fn web_audio_push_pcm(samples: &[f32], sample_rate_hz: u32) -> bool {
     )
     .is_some();
     if started {
+        if prev_next == 0.0 {
+            web_audio_set_output_enabled(true);
+        }
         let _: Result<bool, JsValue> = Reflect::set(
             &holder,
             &JsValue::from_str(WEB_AUDIO_PROP_NEXT),
             &JsValue::from_f64(start_at + duration),
         );
+        web_audio_track_source(&holder, &src_node, start_at + duration, now);
     }
     started
 }
 
-/// Immediately silences browser Web Audio output and resets the lookahead schedule cursor purely via `Reflect` (zero `eval`).
+/// Immediately stops scheduled browser Web Audio sources, silences output, and resets the lookahead schedule cursor purely via `Reflect` (zero `eval`).
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn web_audio_silence() {
     let global_obj: JsValue = JsValue::from(global());
@@ -1089,26 +1186,26 @@ pub(crate) fn web_audio_silence() {
     if !holder.is_object() {
         return;
     }
+    if let Ok(ctx_obj) = Reflect::get(&holder, &JsValue::from_str(WEB_AUDIO_PROP_CTX)) {
+        web_audio_stop_scheduled_sources(&holder, &ctx_obj);
+    }
     let _: Result<bool, JsValue> = Reflect::set(
         &holder,
         &JsValue::from_str(WEB_AUDIO_PROP_NEXT),
         &JsValue::from_f64(0.0),
     );
-    web_audio_set_gain(0.0);
+    web_audio_set_output_enabled(false);
 }
 
-/// Updates browser Web Audio master gain cleanly without clicks purely via `Reflect` (zero `eval`, strict-CSP safe).
+/// Updates the browser Web Audio output gate cleanly without clicks purely via `Reflect` (zero `eval`, strict-CSP safe).
+/// `AudioMixerCore` applies master volume once. Only a fresh scheduled source can reopen the gate.
 ///
 /// # Arguments
 ///
-/// - `f32` - Linear master gain in `[0.0, 2.0]`.
+/// - `bool` - Whether the browser may play the current queue.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn web_audio_set_gain(gain: f32) {
-    let safe_gain: f32 = if gain.is_finite() {
-        gain.clamp(0.0, 2.0)
-    } else {
-        0.0
-    };
+fn web_audio_set_output_enabled(enabled: bool) {
+    let gate: f64 = if enabled { 1.0 } else { 0.0 };
     let global_obj: JsValue = JsValue::from(global());
     let Ok(holder) = Reflect::get(&global_obj, &JsValue::from_str(WEB_AUDIO_GLOBAL_KEY)) else {
         return;
@@ -1141,10 +1238,10 @@ pub(crate) fn web_audio_set_gain(gain: f32) {
         WEB_AUDIO_METHOD_CANCEL_SCHEDULED,
         &[JsValue::from_f64(now)],
     );
-    let _: Option<JsValue> = web_audio_call_method(
+    let _: Result<bool, JsValue> = Reflect::set(
         &gain_param,
-        WEB_AUDIO_METHOD_SET_VALUE_AT_TIME,
-        &[JsValue::from_f64(safe_gain as f64), JsValue::from_f64(now)],
+        &JsValue::from_str(WEB_AUDIO_PROP_VALUE),
+        &JsValue::from_f64(gate),
     );
 }
 

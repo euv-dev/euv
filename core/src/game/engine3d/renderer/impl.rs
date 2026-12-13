@@ -36,7 +36,6 @@ impl Engine3dWorkerPool {
             slots.push(Engine3dWorkerSlot::default());
         }
         let shared: Arc<Engine3dPoolShared> = Arc::new(Engine3dPoolShared {
-            active_job: AtomicUsize::new(0),
             shutdown: AtomicBool::new(false),
             slots,
         });
@@ -49,7 +48,6 @@ impl Engine3dWorkerPool {
                 Builder::new().name(name).spawn(move || {
                     elevate_engine3d_worker_qos();
                     let slot: &Engine3dWorkerSlot = &shared_clone.slots[idx];
-                    let mut seen_epoch: usize = 0;
                     loop {
                         let mut spins: u32 = 0;
                         let job_ptr: usize = loop {
@@ -57,12 +55,16 @@ impl Engine3dWorkerPool {
                                 slot.alive.store(0, Ordering::Release);
                                 return;
                             }
-                            let cur_epoch: usize = slot.epoch.load(Ordering::Acquire);
-                            if cur_epoch != seen_epoch {
-                                let ptr: usize = shared_clone.active_job.load(Ordering::Acquire);
-                                if ptr != 0 {
-                                    seen_epoch = cur_epoch;
-                                    break ptr;
+                            let pending: usize = slot.pending.load(Ordering::Acquire);
+                            if pending != 0 {
+                                match slot.pending.compare_exchange(
+                                    pending,
+                                    0,
+                                    Ordering::Acquire,
+                                    Ordering::Relaxed,
+                                ) {
+                                    Ok(_) => break pending,
+                                    Err(_) => continue,
                                 }
                             }
                             if spins < ENGINE3D_WORKER_SPIN_LIMIT {
@@ -70,19 +72,9 @@ impl Engine3dWorkerPool {
                                 spin_loop();
                                 continue;
                             }
-                            slot.parked.store(1, Ordering::SeqCst);
-                            let pending_epoch: bool = slot.epoch.load(Ordering::SeqCst)
-                                != seen_epoch
-                                && shared_clone.active_job.load(Ordering::Acquire) != 0;
-                            let should_stop: bool = shared_clone.shutdown.load(Ordering::SeqCst);
-                            if !pending_epoch && !should_stop {
-                                park_timeout(Duration::from_micros(
-                                    ENGINE3D_WORKER_PARK_TIMEOUT_US,
-                                ));
-                            }
-                            slot.parked.store(0, Ordering::Relaxed);
+                            park_timeout(Duration::from_micros(ENGINE3D_WORKER_PARK_TIMEOUT_US));
                         };
-                        // SAFETY: Caller keeps `Engine3dJob` pinned on its stack until every dispatched worker increments `workers_done`.
+                        // SAFETY: The winning compare-exchange exclusively claims this pointer, and the caller keeps `job` alive until this worker publishes completion.
                         let job: &Engine3dJob = unsafe { &*(job_ptr as *const Engine3dJob) };
                         let job_result: Result<(), Box<dyn Any + Send>> =
                             catch_unwind(AssertUnwindSafe(|| run_engine3d_job_loop(job)));
@@ -90,11 +82,9 @@ impl Engine3dWorkerPool {
                             slot.alive.store(0, Ordering::SeqCst);
                         }
                         let caller_thread: Thread = job.caller_thread.clone();
-                        let dispatch_workers: usize = job.dispatch_workers;
-                        let prev_done: usize =
-                            job.workers_done.value.fetch_add(1, Ordering::SeqCst);
-                        if prev_done.saturating_add(1) >= dispatch_workers
-                            && job.caller_parked.load(Ordering::SeqCst) != 0
+                        let previous: usize = job.completion.value.fetch_sub(1, Ordering::AcqRel);
+                        if previous & ENGINE3D_CALLER_COMPLETION_MASK == 1
+                            && previous & ENGINE3D_CALLER_PARKED_FLAG != 0
                         {
                             caller_thread.unpark();
                         }
@@ -122,6 +112,7 @@ impl Engine3dWorkerPool {
 
 /// Clean shutdown implementation for `Engine3dWorkerPool`.
 #[cfg(not(target_arch = "wasm32"))]
+/// Implements [`Drop`] for [`Engine3dWorkerPool`].
 impl Drop for Engine3dWorkerPool {
     /// Signals all persistent 3D workers to exit and joins every handle cleanly on pool drop.
     ///
@@ -142,7 +133,54 @@ impl Drop for Engine3dWorkerPool {
     }
 }
 
-/// Structure-of-Arrays allocation and disjoint raw pointer helpers for `RtProbeGridSoa`.
+/// Unwind-safe withdrawal and completion wait for one published 3D dispatch.
+#[cfg(not(target_arch = "wasm32"))]
+/// Implements [`Drop`] for [`Engine3dDispatchCleanup`].
+impl Drop for Engine3dDispatchCleanup<'_> {
+    /// Withdraws unclaimed invitations and waits for claimed workers without running user code.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Dispatch cleanup guard being dropped.
+    fn drop(&mut self) {
+        let Self {
+            shared,
+            job,
+            dispatched_slots,
+        } = self;
+        for &slot_idx in dispatched_slots.iter() {
+            let slot: &Engine3dWorkerSlot = &shared.slots[slot_idx];
+            if slot.pending.swap(0, Ordering::AcqRel) != 0 {
+                let _: usize = job.completion.value.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        let mut caller_spins: u32 = 0;
+        loop {
+            let state: usize = job.completion.value.load(Ordering::Acquire);
+            if state & ENGINE3D_CALLER_COMPLETION_MASK == 0 {
+                break;
+            }
+            if caller_spins < ENGINE3D_CALLER_SPIN_LIMIT {
+                caller_spins += 1;
+                spin_loop();
+                continue;
+            }
+            let previous: usize = job
+                .completion
+                .value
+                .fetch_or(ENGINE3D_CALLER_PARKED_FLAG, Ordering::SeqCst);
+            if previous & ENGINE3D_CALLER_COMPLETION_MASK != 0 {
+                park_timeout(Duration::from_micros(ENGINE3D_POOL_POLL_INTERVAL_US));
+            }
+            let _: usize = job
+                .completion
+                .value
+                .fetch_and(!ENGINE3D_CALLER_PARKED_FLAG, Ordering::Release);
+        }
+    }
+}
+
+/// Structure-of-Arrays allocation and disjoint raw pointer helpers for `RtProbeGridSoA`.
 impl RtProbeGridSoa {
     /// Resizes all 13 SoA probe arrays to `len` elements without reallocating once capacity suffices.
     ///
@@ -18318,8 +18356,21 @@ impl Renderer3D {
             let luma_base: usize = luma_buffer.as_mut_ptr() as usize;
             let bloom_base: usize = bloom_a.as_mut_ptr() as usize;
             let bloom_total_len: usize = bloom_a.len();
-            let shade_grain: usize = 8;
-            parallel_for_ranges(h_usize, shade_grain, |y0: usize, y1: usize| {
+            // Bound wide bands to avoid stranding an expensive road span on the final worker.
+            let shade_grain: usize =
+                if rt_mode == RayTracingMode::FullPathTracedGi && w_usize <= 1_024 {
+                    8
+                } else {
+                    4
+                };
+            // Schedule the more expensive foreground while the entire worker pool is available.
+            let shade_bands: usize = h_usize.div_ceil(shade_grain);
+            parallel_for_ranges(shade_bands, 1, |first: usize, end: usize| {
+                let (y0, y1): (usize, usize) = if rt_mode == RayTracingMode::FullPathTracedGi {
+                    foreground_shade_rows(h_usize, shade_grain, (first, end))
+                } else {
+                    (first * shade_grain, (end * shade_grain).min(h_usize))
+                };
                 let rows: usize = y1 - y0;
                 // SAFETY: `shade_grain` is a multiple of 4 and `parallel_for_ranges` yields disjoint row bands.
                 let c_band: &mut [u8] = unsafe {

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise coverage scheduling through a real Rust test executable."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -9,6 +10,80 @@ import unittest
 
 
 RUNNER = Path(__file__).with_name("coverage_runner.py")
+
+
+class CoverageReportTests(unittest.TestCase):
+    def setUp(self):
+        owner = tempfile.TemporaryDirectory()
+        self.addCleanup(owner.cleanup)
+        self.root = Path(owner.name)
+        self.output = self.root / "coverage report.json"
+        self.valid = {
+            "passed": True, "failed_gates": [],
+            "full_lines": {"covered": 9, "total": 10},
+            "full_branches": {"covered": 3, "total": 4},
+            "inc_lines": {"covered": 0, "total": 0},
+            "inc_branches": {"covered": 0, "total": 0},
+            "files": [{"path": "src/lib.rs", "lines_total": 10, "lines_covered": 9,
+                       "branches_total": 4, "branches_covered": 3}],
+        }
+        cli = self.root / "crate"
+        cli.write_text(
+            '#!/usr/bin/env python3\n'
+            'import os, pathlib, sys\n'
+            'assert sys.argv[1] == "coverage"\n'
+            'out = pathlib.Path(sys.argv[sys.argv.index("--json-out") + 1])\n'
+            'if "REPORT" in os.environ:\n'
+            '    out.write_text(os.environ["REPORT"], encoding="utf-8")\n'
+            'raise SystemExit(int(os.environ["STATUS"]))\n',
+            encoding="utf-8",
+        )
+        cli.chmod(0o755)
+
+    def run_gate(self, report, status=0, *, inline=False):
+        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"], STATUS=str(status))
+        env.pop("REPORT", None)
+        if report is not None:
+            env["REPORT"] = report if isinstance(report, str) else json.dumps(report)
+        output = [f"--json-out={self.output}"] if inline else ["--json-out", str(self.output)]
+        return subprocess.run(
+            [sys.executable, "-B", str(RUNNER), "crate", "coverage", *output,
+             "--", "--test-threads=1"], cwd=self.root, env=env, text=True, capture_output=True, timeout=30,
+        )
+
+    def test_nonempty_full_inventory_permits_no_incremental_regions(self):
+        result = self.run_gate(self.valid)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.output.read_text()), self.valid)
+
+    def test_report_acceptance_does_not_reuse_a_previous_success(self):
+        for report in (None, "!", "[]", {}, dict(self.valid, files=[]),
+                       dict(self.valid, passed=False), dict(self.valid, failed_gates=["line gate"])):
+            with self.subTest(report=report):
+                self.output.write_text(json.dumps(self.valid), encoding="utf-8")
+                self.assertNotEqual(self.run_gate(report).returncode, 0)
+                self.assertFalse(json.loads(self.output.read_text())["passed"])
+
+    def test_totals_require_real_full_coverage_and_matching_file_counts(self):
+        for key in ("full_lines", "full_branches"):
+            for covered, total in ((0, 0), (1, True), (2, 1), (-1, 4), (1, 42)):
+                with self.subTest(key=key, covered=covered, total=total):
+                    result = self.run_gate({**self.valid, key: {"covered": covered, "total": total}})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(json.loads(self.output.read_text())["passed"])
+
+    def test_inline_report_path_uses_the_same_gate(self):
+        self.assertEqual(self.run_gate(self.valid, inline=True).returncode, 0)
+        self.assertEqual(json.loads(self.output.read_text()), self.valid)
+        self.assertNotEqual(self.run_gate(dict(self.valid, files=[]), inline=True).returncode, 0)
+        self.assertFalse(json.loads(self.output.read_text())["passed"])
+
+    def test_native_failure_and_diagnostics_are_preserved(self):
+        failure = dict(self.valid, passed=False, failed_gates=["branch gate"])
+        self.assertEqual(self.run_gate(failure, 17).returncode, 17)
+        self.assertEqual(json.loads(self.output.read_text()), failure)
+        self.assertEqual(self.run_gate(None, 23).returncode, 23)
+        self.assertFalse(json.loads(self.output.read_text())["passed"])
 
 
 class CoverageRunnerTests(unittest.TestCase):

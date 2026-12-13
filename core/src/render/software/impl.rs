@@ -6726,7 +6726,7 @@ impl SoftwareRenderer {
     /// # Returns
     ///
     /// - `usize` - Exact shaded pixel count matching per-pixel evaluation.
-    #[inline(always)]
+    #[inline]
     fn raster_rounded_corner_band_row(
         band: &mut PixelBand<'_>,
         pos_y: u32,

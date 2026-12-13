@@ -27,6 +27,7 @@ mod media;
 mod modeling_kit;
 mod panic_forensics;
 mod parallel_layout;
+mod pcm_startup;
 mod perf_platforms;
 mod perf_ui_tui;
 mod platform;
@@ -61,6 +62,8 @@ use std::{
 };
 
 use serde_json::json;
+#[cfg(target_os = "macos")]
+use std::{ffi::CStr, ptr::null_mut, slice};
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::runtime;
 

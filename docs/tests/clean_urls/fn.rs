@@ -170,6 +170,99 @@ fn emitted_file_exists(out_dir: &Path, relative: &Path) -> bool {
 }
 
 #[test]
+fn directory_readmes_and_index_pages_resolve_sibling_links_and_images() {
+    let nested_icon: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8,
+        0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    for (index, clean) in [
+        ("README.md", true),
+        ("README.md", false),
+        ("index.md", true),
+        ("index.md", false),
+    ] {
+        let stamp: u128 = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root: PathBuf = env::temp_dir().join(format!("euv_docs_nested_index_{stamp}"));
+        let src: PathBuf = root.join("src");
+        let out: PathBuf = root.join("out");
+        fs::create_dir_all(src.join("guide/nested")).unwrap();
+        fs::write(src.join("README.md"), "# Home").unwrap();
+        fs::write(src.join("guide/parent.md"), "# Parent").unwrap();
+        fs::write(
+            src.join("guide/nested/topic.md"),
+            "# Topic\n\n[Sibling](./peer.md#part)",
+        )
+        .unwrap();
+        fs::write(src.join("guide/nested/peer.md"), "# Peer").unwrap();
+        fs::create_dir_all(src.join("guide/nested/icons")).unwrap();
+        fs::write(src.join("guide/nested/icons/logo.png"), nested_icon).unwrap();
+        fs::write(src.join("guide/nested").join(index),
+            "# Pages\n\n[Child](./topic.md?lang=en#part)\n\n[Peer](peer)\n\n[Parent](../parent.md)\n\n![Icon](icons/logo.png)").unwrap();
+        let mut options: DocsBuildOptions = DocsBuildOptions::default();
+        options
+            .set_base_url("/docs".to_string())
+            .set_clean_urls(clean);
+        let _: GeneratedSiteReport = build_docs_bundle(&src, &out, &options).unwrap();
+        let html: String = fs::read_to_string(out.join("guide/nested.html")).unwrap();
+        let article: String = fs::read_to_string(out.join("guide/nested/topic.html")).unwrap();
+        let suffix: &str = if clean { "/" } else { ".html" };
+        assert!(html.contains(&format!(
+            "href=\"/docs/guide/nested/topic{suffix}?lang=en#part\""
+        )));
+        assert!(html.contains(&format!(
+            "href=\"/docs/guide/nested/peer{suffix}\">Peer</a>"
+        )));
+        assert!(html.contains(&format!("href=\"/docs/guide/parent{suffix}\">Parent</a>")));
+        assert!(html.contains("src=\"/docs/guide/nested/icons/logo.png\""));
+        assert!(article.contains(&format!("href=\"/docs/guide/nested/peer{suffix}#part\"")));
+        let mut found_icon: bool = false;
+        for (relative, source) in [
+            (Path::new("guide/nested.html"), &html),
+            (Path::new("guide/nested/topic.html"), &article),
+        ] {
+            for href in extract_attribute_values(source, "href") {
+                let Some(target) = resolve_internal_href(relative, "/docs", &href) else {
+                    continue;
+                };
+                assert!(
+                    emitted_file_exists(&out, &target),
+                    "broken internal href {href:?} in {relative:?} resolves to {target:?}"
+                );
+            }
+            for image_src in extract_attribute_values(source, "src") {
+                let Some(target) = resolve_internal_href(relative, "/docs", &image_src) else {
+                    continue;
+                };
+                let emitted: PathBuf = out.join(&target);
+                assert!(
+                    emitted.is_file(),
+                    "missing emitted image {image_src:?} in {relative:?} resolves to {target:?}"
+                );
+                if target == Path::new("guide/nested/icons/logo.png") {
+                    assert_eq!(
+                        fs::read(&emitted).expect("read emitted image").as_slice(),
+                        nested_icon,
+                        "emitted image bytes differ for {image_src:?} in {relative:?}"
+                    );
+                    found_icon = true;
+                }
+            }
+        }
+        assert!(
+            found_icon,
+            "missing fixture image for {index} with clean URLs {clean}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
 fn clean_urls_false_emits_resolvable_html_paths_for_every_internal_link() {
     let (src_dir, out_dir): (PathBuf, PathBuf) = build_clean_url_fixture();
     let mut html_files: Vec<PathBuf> = Vec::new();

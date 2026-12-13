@@ -61,10 +61,9 @@ pub(crate) fn engine_worker_thread_loop(
         }
         let caller_thread: Thread = job.caller_thread.clone();
         let dispatch_workers: usize = job.dispatch_workers;
-        let prev_done: usize = job.workers_done.fetch_add(1, Ordering::SeqCst);
-        if prev_done.saturating_add(1) >= dispatch_workers
-            && job.caller_parked.load(Ordering::SeqCst) != 0
-        {
+        // This acknowledgment must be the last job access: the caller may reclaim its stack immediately.
+        let previous: usize = job.workers_done.fetch_add(1, Ordering::AcqRel);
+        if previous == (ENGINE_DISPATCH_WAITER | (dispatch_workers - 1)) {
             caller_thread.unpark();
         }
         if let Err(payload) = invoke_result {

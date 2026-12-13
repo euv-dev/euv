@@ -1308,6 +1308,26 @@ impl HardwareRenderer {
         self.get_mut_resource_ring().complete_fence(fence_id)
     }
 
+    /// Releases only the staging slot acquired for a submission that failed before GPU execution.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut GpuResourceRing` - Bounded staging ring owning the failed acquisition.
+    /// - `usize` - Acquired staging slot index.
+    /// - `u64` - Fence identifier assigned to the failed acquisition.
+    #[inline(always)]
+    fn rollback_staging_acquisition(
+        resource_ring: &mut GpuResourceRing,
+        slot_index: usize,
+        fence_id: u64,
+    ) {
+        if let Some(slot) = resource_ring.get_mut_slots().get_mut(slot_index)
+            && slot.get_fence_id() == fence_id
+        {
+            slot.set_in_flight(false);
+        }
+    }
+
     /// Invalidates cached GPU batch reuse state and forces full glyph and image atlas re-uploads on the next frame after surface or context recreation.
     pub fn invalidate_gpu_surface_resources(&mut self) {
         let Self {
@@ -1623,10 +1643,14 @@ impl HardwareRenderer {
         {
             *retained_batch_hits = retained_batch_hits.wrapping_add(1);
             let prim_upload_bytes: usize = *last_uploaded_primitive_bytes;
-            let acquired_fence: u64 = match resource_ring
+            let acquired_slot: Option<(usize, u64)> = match resource_ring
                 .acquire_staging(prim_upload_bytes, GpuUploadPriority::RequiredFrame)
             {
-                GpuRingAcquireResult::Acquired { fence_id, .. } => fence_id,
+                GpuRingAcquireResult::Acquired {
+                    slot_index,
+                    fence_id,
+                    ..
+                } => Some((slot_index, fence_id)),
                 GpuRingAcquireResult::DeferredFrameRingFull
                 | GpuRingAcquireResult::DroppedPrefetchRingFull => {
                     let prev: u64 = GpuResourceRing::next_monotonic_fence(
@@ -1636,17 +1660,31 @@ impl HardwareRenderer {
                     match resource_ring
                         .acquire_staging(prim_upload_bytes, GpuUploadPriority::RequiredFrame)
                     {
-                        GpuRingAcquireResult::Acquired { fence_id, .. } => fence_id,
+                        GpuRingAcquireResult::Acquired {
+                            slot_index,
+                            fence_id,
+                            ..
+                        } => Some((slot_index, fence_id)),
                         GpuRingAcquireResult::DeferredFrameRingFull
-                        | GpuRingAcquireResult::DroppedPrefetchRingFull => {
-                            resource_ring.get_next_fence_id()
-                        }
+                        | GpuRingAcquireResult::DroppedPrefetchRingFull => None,
                     }
                 }
             };
             let active_slice: &[GpuBatch] = &batches[..(*active_batches).min(batches.len())];
             let submitted: usize =
-                driver.submit_batches(phys_w, phys_h, *retained_clear_color, active_slice)?;
+                match driver.submit_batches(phys_w, phys_h, *retained_clear_color, active_slice) {
+                    Ok(submitted) => submitted,
+                    Err(error) => {
+                        if let Some((slot_index, fence_id)) = acquired_slot {
+                            Self::rollback_staging_acquisition(resource_ring, slot_index, fence_id);
+                        }
+                        return Err(error);
+                    }
+                };
+            let acquired_fence: u64 = acquired_slot.map_or(
+                resource_ring.get_next_fence_id(),
+                |(_, fence_id): (usize, u64)| fence_id,
+            );
             *last_fence_id = acquired_fence;
             let hw_done: u64 = completed_gpu_fence();
             if driver.get_device_handle() != 0 && hw_done > 0 {
@@ -3060,10 +3098,14 @@ impl HardwareRenderer {
         let prim_upload_bytes: usize =
             uploaded_instances.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
         let upload_bytes: usize = prim_upload_bytes;
-        let acquired_fence: u64 = match resource_ring
+        let acquired_slot: Option<(usize, u64)> = match resource_ring
             .acquire_staging(prim_upload_bytes, GpuUploadPriority::RequiredFrame)
         {
-            GpuRingAcquireResult::Acquired { fence_id, .. } => fence_id,
+            GpuRingAcquireResult::Acquired {
+                slot_index,
+                fence_id,
+                ..
+            } => Some((slot_index, fence_id)),
             GpuRingAcquireResult::DeferredFrameRingFull
             | GpuRingAcquireResult::DroppedPrefetchRingFull => {
                 let prev: u64 =
@@ -3072,11 +3114,13 @@ impl HardwareRenderer {
                 match resource_ring
                     .acquire_staging(prim_upload_bytes, GpuUploadPriority::RequiredFrame)
                 {
-                    GpuRingAcquireResult::Acquired { fence_id, .. } => fence_id,
+                    GpuRingAcquireResult::Acquired {
+                        slot_index,
+                        fence_id,
+                        ..
+                    } => Some((slot_index, fence_id)),
                     GpuRingAcquireResult::DeferredFrameRingFull
-                    | GpuRingAcquireResult::DroppedPrefetchRingFull => {
-                        resource_ring.get_next_fence_id()
-                    }
+                    | GpuRingAcquireResult::DroppedPrefetchRingFull => None,
                 }
             }
         };
@@ -3087,7 +3131,20 @@ impl HardwareRenderer {
             gpu_glyph_atlas.set_needs_full_upload(false);
         }
         let active_slice: &[GpuBatch] = &batches[..(*active_batches).min(batches.len())];
-        let submitted: usize = driver.submit_batches(phys_w, phys_h, clear_color, active_slice)?;
+        let submitted: usize =
+            match driver.submit_batches(phys_w, phys_h, clear_color, active_slice) {
+                Ok(submitted) => submitted,
+                Err(error) => {
+                    if let Some((slot_index, fence_id)) = acquired_slot {
+                        Self::rollback_staging_acquisition(resource_ring, slot_index, fence_id);
+                    }
+                    return Err(error);
+                }
+            };
+        let acquired_fence: u64 = acquired_slot.map_or(
+            resource_ring.get_next_fence_id(),
+            |(_, fence_id): (usize, u64)| fence_id,
+        );
         *last_fence_id = acquired_fence;
         let hw_done: u64 = completed_gpu_fence();
         if driver.get_device_handle() != 0 && hw_done > 0 {
@@ -3365,6 +3422,7 @@ impl HardwareRenderer {
     }
 }
 
+/// Default construction for [`GpuTextRunCache`].
 impl Default for GpuTextRunCache {
     /// Creates an empty set-associative glyph cache.
     ///
@@ -3381,6 +3439,7 @@ impl Default for GpuTextRunCache {
     }
 }
 
+/// Inherent implementation of [`GpuTextRunCache`].
 impl GpuTextRunCache {
     const NUM_SETS: usize = 512;
     const WAYS: usize = 4;

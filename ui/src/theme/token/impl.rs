@@ -611,14 +611,13 @@ impl ThemeTokens {
     /// - `&SceneHandle` - Active application scene handle.
     pub fn sync_touch_selection_theme(&self, scene: &SceneHandle) {
         let toolbar_theme: TouchSelectionToolbarTheme = self.touch_selection_toolbar_theme();
-        scene.with_write(
-            |tree: &mut SceneTree| {
-                let _: &mut SceneTree = tree.set_touch_selection_theme(toolbar_theme);
-                let root: NodeId = tree.get_root();
-                tree.mark_dirty(root, DIRTY_PAINT);
-            },
-            (),
-        );
+        scene.mutate(move |tree: &mut SceneTree| {
+            if tree.get_touch_selection_theme() == toolbar_theme {
+                return;
+            }
+            let _: &mut SceneTree = tree.set_touch_selection_theme(toolbar_theme);
+            tree.mark_dirty(tree.get_root(), DIRTY_PAINT);
+        });
     }
 
     /// Returns a standard card surface `Style` honoring the active scheme and theme.

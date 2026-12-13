@@ -1,0 +1,10 @@
+pub(crate) const BUFFER_CAPACITY: usize = 4;
+pub(crate) const MAX_WRITE_FRAMES: usize = 240;
+pub(crate) const CHANNEL_COUNT: usize = 2;
+pub(crate) const SAMPLE_BYTES: usize = 2;
+pub(crate) const FRAME_BYTES: usize = CHANNEL_COUNT * SAMPLE_BYTES;
+pub(crate) const BUFFER_BYTES: usize = MAX_WRITE_FRAMES * FRAME_BYTES;
+pub(crate) const WAVE_MAPPER: u32 = u32::MAX;
+pub(crate) const CALLBACK_NULL: u32 = 0;
+pub(crate) const WAVEFORMAT_PCM: u16 = 1;
+pub(crate) const WAVERR_STILLPLAYING: u32 = 33;

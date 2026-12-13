@@ -5,7 +5,10 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from package_version import read_workspace_version
 
 NAME = "euv-release.json"
 RESERVED = {NAME, "__euv_local_bundle__.json", "_manifest.json", ".empty", ".nojekyll", "active"}
@@ -13,12 +16,6 @@ RESERVED = {NAME, "__euv_local_bundle__.json", "_manifest.json", ".empty", ".noj
 
 def safe_path(value):
     return bool(value) and all(part not in ("", ".", "..") for part in value.split("/")) and not any(ord(c) < 32 or ord(c) == 127 or c in "\\:%?#" for c in value) and not any(part in RESERVED for part in value.split("/"))
-
-
-def resolved_version(example):
-    output = subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1", "--manifest-path", str(example / "Cargo.toml")], text=True)
-    packages = json.loads(output)["packages"]
-    return next(package["version"] for package in packages if Path(package["manifest_path"]).resolve() == (example / "Cargo.toml").resolve())
 
 
 def generate(dist, version):
@@ -55,7 +52,12 @@ def main():
     parser.add_argument("--dist", type=Path, default=example_dir / "www")
     parser.add_argument("--version")
     args = parser.parse_args()
-    version = args.version or resolved_version(example_dir)
+    try:
+        version = read_workspace_version(example_dir / "Cargo.toml")
+    except ValueError as error:
+        parser.error(str(error))
+    if args.version is not None and args.version != version:
+        parser.error(f"Package version {args.version!r} does not match {version}")
     count = generate(args.dist.absolute(), version)
     print(f"Wrote {args.dist / NAME}: {version}, {count} files")
 

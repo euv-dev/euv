@@ -7,12 +7,14 @@ host runner finishes all work before Cargo can advance to the next executable.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -72,6 +74,70 @@ def run_binary(argv):
     return 0 if passed else 1
 
 
+def checked_counts(row, prefix=""):
+    if not isinstance(row, dict):
+        raise ValueError(f"missing {prefix}counts")
+    covered, total = row.get(prefix + "covered"), row.get(prefix + "total")
+    if type(covered) is not int or type(total) is not int or not 0 <= covered <= total:
+        raise ValueError(f"invalid {prefix}counts")
+    return covered, total
+
+
+def validate_report(report):
+    if not isinstance(report, dict) or report.get("passed") is not True or report.get("failed_gates") != []:
+        raise ValueError("missing or inconsistent native coverage verdict")
+    files = report.get("files")
+    if not isinstance(files, list) or not files:
+        raise ValueError("empty coverage file inventory")
+    for metric in ("lines", "branches"):
+        full = checked_counts(report.get("full_" + metric))
+        changed = checked_counts(report.get("inc_" + metric))
+        if not full[1] or changed[1] > full[1] or changed[0] > full[0]:
+            raise ValueError(f"empty or inconsistent coverage totals for {metric}")
+        counts = [checked_counts(row, metric + "_") for row in files]
+        if full != (sum(n for n, _ in counts), sum(n for _, n in counts)):
+            raise ValueError(f"coverage file counts do not match totals for {metric}")
+
+
+def run_coverage(argv):
+    options = argv[:argv.index("--")] if "--" in argv else argv
+    positions = [i for i, arg in enumerate(options) if arg == "--json-out" or arg.startswith("--json-out=")]
+    if not positions:
+        os.execvp(argv[0], argv)
+    if len(positions) != 1:
+        raise ValueError("expected one --json-out path")
+    index = positions[0]
+    inline = options[index].startswith("--json-out=")
+    end = index + (1 if inline else 2)
+    if end > len(options):
+        raise ValueError("missing --json-out path")
+    path = options[index].partition("=")[2] if inline else options[index + 1]
+    if not path or path.startswith("-"):
+        raise ValueError("invalid --json-out path")
+    output = Path(path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".coverage-") as temp:
+        fresh = Path(temp) / "report.json"
+        pending = Path(temp) / "pending.json"
+        pending.write_text(json.dumps({"passed": False, "failed_gates": ["coverage incomplete"]}), encoding="utf-8")
+        pending.replace(output)
+        command = [*argv[:index], "--json-out", str(fresh), *argv[end:]]
+        code = subprocess.run(command, check=False).returncode
+        try:
+            report = json.loads(fresh.read_text(encoding="utf-8"))
+            if code and isinstance(report, dict) and report.get("passed") is False:
+                fresh.replace(output)
+                return code
+            if code:
+                return code
+            validate_report(report)
+        except (OSError, ValueError) as exc:
+            print(f"invalid coverage report: {exc}", file=sys.stderr)
+            return code or 1
+        fresh.replace(output)
+        return 0
+
+
 def main(argv):
     if argv[:1] == ["--run"] and len(argv) >= 2:
         return run_binary(argv[1:])
@@ -83,7 +149,7 @@ def main(argv):
         host = next(line[6:] for line in version.splitlines() if line.startswith("host: "))
         key = "CARGO_TARGET_" + host.upper().replace("-", "_") + "_RUNNER"
         os.environ.setdefault(key, f"{sys.executable} -B {runner} --run")
-    os.execvp(argv[0], argv)
+    return run_coverage(argv)
 
 
 if __name__ == "__main__":

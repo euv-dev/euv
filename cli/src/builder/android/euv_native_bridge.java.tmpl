@@ -121,6 +121,7 @@ public final class EuvNativeBridge {
         }
     }
     private static volatile boolean nativeLibLoaded = false;
+    private static volatile LinkageError nativeLoadError = null;
     private static WeakReference<Activity> hostActivity = new WeakReference<>(null);
     private static long activeSessionGen = 0L;
     private static int notifSeq = 100;
@@ -128,11 +129,19 @@ public final class EuvNativeBridge {
     public static void ensureNativeLibraryLoaded() {
         if (nativeLibLoaded) return;
         synchronized (NATIVE_LOAD_LOCK) {
-            if (!nativeLibLoaded) {
+            if (nativeLibLoaded || nativeLoadError != null) return;
+            try {
                 System.loadLibrary("euv_android_host");
                 nativeLibLoaded = true;
+            } catch (LinkageError error) {
+                nativeLoadError = error;
+                Log.e("euv-native", "Failed to load euv_android_host; reinstall the app to repair its native libraries", error);
             }
         }
+    }
+
+    public static boolean isNativeLibraryLoaded() {
+        return nativeLibLoaded;
     }
 
     public static long registerHostActivity(Activity activity) {

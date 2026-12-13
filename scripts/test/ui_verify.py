@@ -41,6 +41,7 @@ QUICK = {
         "tests::ux_duo_voice_call::r#fn::voice_model_download_batch_waits_for_every_worker_and_ignores_stale_generation",
         "tests::ux_duo_voice_call::r#fn::dropped_voice_download_worker_releases_busy_and_preserves_other_workers",
         "tests::wave9::r#fn::wave9_navigation_settings_models_real_interaction_smoke",
+        "tests::chat_ux_topology::r#fn::mounted_topology_tracks_real_subagent_streams_swarm_a2a_and_trailing_calls",
     ),
     "euv_example": (
         "tests::showcase::components::r#fn::controls_page_interactions_switch_tabs_loading_and_steps",
@@ -48,6 +49,7 @@ QUICK = {
         "tests::showcase::e2e::r#fn::narrow_desktop_keeps_both_navigation_bars_interactive_while_scrolling",
         "tests::showcase::e2e::r#fn::showcase_topbar_palette_dropdown_and_settings_scheme_dropdown_pass_auditor",
         "tests::showcase::platform_web::r#fn::viewport_resize_flushes_effects_and_signals_redraw_immediately_without_input",
+        "tests::showcase::platform_web::r#fn::command_palette_search_surround_matches_modal_in_light_and_dark",
         "tests::showcase::platform_web::r#fn::web_keyboard_modifier_text_input_gating_respects_ctrl_meta_and_ime",
         "tests::showcase::components::r#fn::data_page_interactions_sort_datatable_and_scroll_100k_virtual_list",
         "tests::showcase::e2e::r#fn::showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining",
@@ -68,6 +70,7 @@ QUICK = {
         "tests::markdown_fixes::r#fn::markdown_and_streaming_md_mixed_cjk_english_symbols_and_emoji_never_overlap",
         "tests::round2_button::r#fn::reactive_disabled_updates_activation_focus_and_accessibility",
         "tests::theme::r#fn::all_thirty_four_palettes_pass_wcag_contrast_and_share_canonical_geometry",
+        "tests::touch_selection_ui_consistency::r#fn::focused_caret_tracks_live_scheme_and_mode_without_remount",
         "tests::theme::r#fn::interaction_roles_unify_hover_press_active_across_all_34_themes_without_border_mutation",
         "tests::fullscreen_btn::r#fn::fullscreen_button_colors_are_wcag_compliant_and_hover_invariant_across_all_34_themes",
         "tests::theme::r#fn::kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_triggers",
@@ -375,11 +378,16 @@ def results(names, output, exit_code):
     }
 
 
+def cargo_test_command(packages):
+    # Agent tracks Cargo.lock; a changed sibling must not rewrite it during verification.
+    return ["cargo", "test", "--locked"] if "euv-agent-app" in packages else ["cargo", "test"]
+
+
 def replay(crate, report):
     profile = "fast" if crate == "euv_agent_app" else "cli-fast"
     package = crate.replace("_", "-")
     return [
-        ["cargo", "test", "--profile", profile, "-p", package, "--lib", "--", "--exact", name,
+        [*cargo_test_command((package,)), "--profile", profile, "-p", package, "--lib", "--", "--exact", name,
          "--test-threads=1", "--nocapture"]
         for name in report["failed"]
     ]
@@ -387,7 +395,7 @@ def replay(crate, report):
 
 def build(root, profile, packages, timeout, deadline=None):
     # Cargo rechecks fingerprints on every run; never glob a stale executable.
-    args = ["cargo", "test", "--no-run", "--profile", profile, "--lib", "--message-format=json"]
+    args = [*cargo_test_command(packages), "--no-run", "--profile", profile, "--lib", "--message-format=json"]
     for package in packages:
         args.extend(["-p", package])
     proc = invoke(args, root, _remaining(deadline, timeout), deadline=deadline)

@@ -233,7 +233,7 @@ impl NativeGpuDriver {
     ///
     /// # Returns
     ///
-    /// - `Result<usize, PlatformError>` - Number of submitted GPU draw calls.
+    /// - `Result<usize, PlatformError>` - Number of submitted GPU draw calls, or a transient surface error when no Metal drawable is available.
     pub fn submit_batches_with_scene_pass(
         &mut self,
         width: u32,
@@ -243,7 +243,7 @@ impl NativeGpuDriver {
         scene_pass: Option<&DirectGpuScenePass>,
     ) -> Result<usize, PlatformError> {
         let uploaded: usize =
-            submit_native_gpu_ring_frame(self, width, height, clear_color, batches, scene_pass);
+            submit_native_gpu_ring_frame(self, width, height, clear_color, batches, scene_pass)?;
         let frame_bytes: usize = uploaded.saturating_mul(GPU_PRIMITIVE_INSTANCE_BYTES);
         let Self {
             submitted_frames,
@@ -389,7 +389,7 @@ impl GpuDriver for NativeGpuDriver {
     ///
     /// # Returns
     ///
-    /// - `Result<usize, PlatformError>` - Number of submitted GPU draw calls.
+    /// - `Result<usize, PlatformError>` - Number of submitted GPU draw calls, or a transient surface error when no Metal drawable is available.
     fn submit_batches(
         &mut self,
         width: u32,

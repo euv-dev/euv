@@ -874,8 +874,26 @@ impl ShowcaseState {
     /// - `Self` - Initialized reactive showcase state with only core shell signals allocated at boot.
     #[must_use]
     pub fn new_with_hub(hub: DynamicUpdateHub, bg_workers: bool) -> Self {
+        Self::with_game_audio(hub, bg_workers, GameAudioSession::new())
+    }
+
+    /// Installs one audio session shared by all deferred game scenes and their controls.
+    ///
+    /// # Arguments
+    ///
+    /// - `DynamicUpdateHub` - Application update coordinator.
+    /// - `bool` - Whether to offload CPU-heavy scene preparation.
+    /// - `GameAudioSession` - Live output or an explicitly headless mixer.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Reactive state owning the shared session.
+    pub(crate) fn with_game_audio(
+        hub: DynamicUpdateHub,
+        bg_workers: bool,
+        game_audio: GameAudioSession,
+    ) -> Self {
         let (state_scope, _): (Scope, ()) = Scope::run(|_: Scope| {});
-        let game_audio: GameAudioSession = GameAudioSession::new();
         let game_playability_stats: Rc<Cell<Game2dPlayabilityStats>> =
             Rc::new(Cell::new(Game2dPlayabilityStats::default()));
         let game_pointer_state: Rc<Cell<Game2dPointerState>> =

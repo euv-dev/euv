@@ -10,19 +10,29 @@ pub(crate) const MACOS_QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE3D_WORKER_MAX_THREADS: usize = 24;
 
-/// Extended spin-loop iterations performed by idle 3D workers before atomic wake-generation polling.
+/// Spin iterations before an idle 3D worker parks until notified.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE3D_WORKER_SPIN_LIMIT: u32 = 16_384;
 
 /// Extended spin-loop iterations performed by the calling thread before polling worker completion.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE3D_CALLER_SPIN_LIMIT: u32 = 16_384;
+/// High-bit marker stored alongside the outstanding-worker count while the caller is parked.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENGINE3D_CALLER_PARKED_FLAG: usize = 1_usize << (usize::BITS - 1);
+/// Mask selecting the outstanding-worker count from the combined completion state.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENGINE3D_CALLER_COMPLETION_MASK: usize = !ENGINE3D_CALLER_PARKED_FLAG;
 /// Microsecond sleep between atomic 3D worker wake-generation and completion polls.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE3D_POOL_POLL_INTERVAL_US: u64 = 15;
 /// Maximum microsecond park interval for an idle 3D worker before it rechecks dispatch state.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE3D_WORKER_PARK_TIMEOUT_US: u64 = 100_000;
+/// Diagnostic prefix emitted after cleanup when caller draining observed secondary panics.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENGINE3D_SECONDARY_PANIC_REPORT: &str =
+    "[euv-3d] secondary panics during caller drain: ";
 
 /// Maximum coarse probe grid width (`gw`) handled in L1-stack single-row streaming denoising (`<= 2048px` wide viewports at `rt_step = 4`).
 pub(crate) const PROBE_ROW_STACK_CAP: usize = 512;

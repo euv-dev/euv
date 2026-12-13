@@ -75,7 +75,7 @@ impl UiThemeState {
             };
         let _: bool = self.get_mode_preference().set_if_changed(next_pref);
         let _: bool = self.get_mode().set_if_changed(next_mode);
-        if has_context() {
+        if has_context() && active_theme_state().is_none() {
             let ctx: Context = current_context();
             untracked(|| self.get_tokens().get()).sync_touch_selection_theme(ctx.get_scene());
         }
@@ -93,7 +93,7 @@ impl UiThemeState {
         let _: bool = self
             .get_mode()
             .set_if_changed(pref.resolve(system_prefers_dark));
-        if has_context() {
+        if has_context() && active_theme_state().is_none() {
             let ctx: Context = current_context();
             untracked(|| self.get_tokens().get()).sync_touch_selection_theme(ctx.get_scene());
         }
@@ -131,7 +131,9 @@ impl UiThemeState {
             let pref: ThemeModePreference = pref_sig.get();
             let sys_dark: bool = sys_dark_sig.get();
             let _: bool = mode_sig.set_if_changed(pref.resolve(sys_dark));
-            tokens_memo.get().sync_touch_selection_theme(&scene);
+            if active_theme_state().is_none() {
+                tokens_memo.get().sync_touch_selection_theme(&scene);
+            }
         })
     }
 

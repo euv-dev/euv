@@ -22,13 +22,15 @@ features:
 footer: MIT Licensed | Built with euv + euv-ui
 ---
 
-## Hello, Euv-docs
+## Build a documentation site
 
-This is the home page body. Everything above the horizontal rule comes from
-the frontmatter of this very file; everything below is regular markdown.
+Create a project with the `docs` template. This first build produces static HTML without requiring a WebAssembly target.
 
-```rust
-fn main() {
-    println!("Docs as code, rendered as WASM.");
-}
+```sh
+cargo install euv-cli
+euv new my-docs --template docs
+cd my-docs
+euv docs build docs --static-html --out dist/docs
 ```
+
+Open `dist/docs/index.html`. See [Getting started](./guide/getting-started.md) and [locales](./guide/advanced/i18n.md) for the next steps.

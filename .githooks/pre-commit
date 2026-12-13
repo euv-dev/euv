@@ -2,6 +2,7 @@
 set -euo pipefail
 
 export PYTHONDONTWRITEBYTECODE=1
+export CARGO_INCREMENTAL=0
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PYTHON_BIN="${EUV_HOOK_PYTHON:-python3}"
 if [[ -z "${EUV_HOOK_PYTHON:-}" ]] && command -v python3.14 >/dev/null 2>&1; then

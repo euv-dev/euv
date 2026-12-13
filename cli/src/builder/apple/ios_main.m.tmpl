@@ -538,7 +538,9 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     (void)note;
     if (_handle) {
         euv_ios_memory_warning(_handle);
-        [self wakeDisplayLink];
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+            [self wakeDisplayLink];
+        }
     }
 }
 

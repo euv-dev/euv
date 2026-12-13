@@ -22,12 +22,15 @@ features:
 footer: MIT 许可 | 基于 euv + euv-ui 构建
 ---
 
-## 你好，Euv-docs
+## 创建文档站点
 
-这是首页正文。分割线以上的内容全部来自本文件的 frontmatter，以下就是普通 markdown。
+使用 `docs` 模板创建项目。下面的命令生成静态 HTML，不需要先安装 WebAssembly 编译目标。
 
-```rust
-fn main() {
-    println!("文档即代码，渲染为 WASM。");
-}
+```sh
+cargo install euv-cli
+euv new my-docs --template docs
+cd my-docs
+euv docs build docs --static-html --out dist/docs
 ```
+
+在 `dist/docs/index.html` 查看结果。参阅[快速上手](./guide/getting-started.md)和[多语言配置](./guide/advanced/i18n.md)。

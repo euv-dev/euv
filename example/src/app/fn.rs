@@ -216,8 +216,11 @@ pub fn create_showcase_app_with_viewport(
         precompile_shaders_async(default_native_gpu_backend());
         World3D::prewarm_open_world_city_template_async();
     }
-    let state: ShowcaseState =
-        ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), enable_bg_workers);
+    let state: ShowcaseState = ShowcaseState::with_game_audio(
+        app.get_dynamic_hub().clone(),
+        enable_bg_workers,
+        GameAudioSession::with_headless(headless),
+    );
     state.set_default_host_platform_idx(host_platform_matrix_index(app.platform_kind()));
     app.attach_game_host(state.get_game_host().clone());
     app.attach_game_host(state.get_game3d_host().clone());
@@ -289,7 +292,11 @@ pub fn create_showcase_app_with_storage(
             .with_system_dark_mode(system_prefers_dark),
     );
     let mut app: App = App::with_platform(app_cfg, backend)?;
-    let state: ShowcaseState = ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), false);
+    let state: ShowcaseState = ShowcaseState::with_game_audio(
+        app.get_dynamic_hub().clone(),
+        false,
+        GameAudioSession::with_headless(true),
+    );
     state.set_default_host_platform_idx(host_platform_matrix_index(app.platform_kind()));
     app.attach_game_host(state.get_game_host().clone());
     app.attach_game_host(state.get_game3d_host().clone());
@@ -381,8 +388,17 @@ pub fn create_showcase_app_for_platform_with_viewport(
     if enable_bg_workers {
         World3D::prewarm_open_world_city_template_async();
     }
-    let state: ShowcaseState =
-        ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), enable_bg_workers);
+    // Native mobile hosts also render through this viewport. Only desktop emulation is silent.
+    let emulate_audio: bool = cfg!(any(
+        target_os = "macos",
+        target_os = "windows",
+        all(target_os = "linux", not(target_env = "ohos"))
+    ));
+    let state: ShowcaseState = ShowcaseState::with_game_audio(
+        app.get_dynamic_hub().clone(),
+        enable_bg_workers,
+        GameAudioSession::with_headless(emulate_audio),
+    );
     state.set_default_host_platform_idx(host_platform_matrix_index(app.platform_kind()));
     app.attach_game_host(state.get_game_host().clone());
     app.attach_game_host(state.get_game3d_host().clone());
@@ -491,7 +507,11 @@ pub fn capture_showcase_screenshots(out_dir: &Path) -> Result<usize, PlatformErr
         SafeAreaInsets::default(),
     ));
     let mut app: App = App::with_platform(app_cfg, backend)?;
-    let state: ShowcaseState = ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), false);
+    let state: ShowcaseState = ShowcaseState::with_game_audio(
+        app.get_dynamic_hub().clone(),
+        false,
+        GameAudioSession::with_headless(true),
+    );
     app.attach_game_host(state.get_game_host().clone());
     app.attach_game_host(state.get_game3d_host().clone());
     app.attach_game_host(state.get_water_host().clone());

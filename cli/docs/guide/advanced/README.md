@@ -4,4 +4,4 @@ title: Advanced
 
 # Advanced
 
-Deep-dive topics for customizing your site.
+[Internationalization](./i18n.md) covers content directories, route prefixes and localized navigation.

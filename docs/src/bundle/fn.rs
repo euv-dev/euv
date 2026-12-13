@@ -88,10 +88,13 @@ fn render_wrapper_cargo_toml(manifest_dir: &Path) -> String {
         let _: fmt::Result = writeln!(toml, "euv-ui = {{ path = \"{ui_p}\" }}");
         let _: fmt::Result = writeln!(toml, "euv-docs = {{ path = \"{docs_p}\" }}\n");
     }
+    let _: fmt::Result = writeln!(toml, "[profile.dev]");
+    let _: fmt::Result = writeln!(toml, "incremental = false\n");
     let _: fmt::Result = writeln!(toml, "[profile.release]");
     let _: fmt::Result = writeln!(toml, "opt-level = \"z\"");
     let _: fmt::Result = writeln!(toml, "lto = true");
     let _: fmt::Result = writeln!(toml, "codegen-units = 1");
+    let _: fmt::Result = writeln!(toml, "incremental = false");
     let _: fmt::Result = writeln!(toml, "panic = \"abort\"");
     let _: fmt::Result = writeln!(toml, "strip = \"debuginfo\"\n");
     let _: fmt::Result = writeln!(toml, "[package.metadata.wasm-pack.profile.release]");

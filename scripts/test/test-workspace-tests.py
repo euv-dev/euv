@@ -107,6 +107,8 @@ control = Path(os.environ["WORKSPACE_TEST_CONTROL"])
 with control.open("a", encoding="utf-8") as file:
     file.write(f"START\t{phase}\t{os.getpid()}\t{os.getpgrp()}\n")
 scenario = os.environ["WORKSPACE_TEST_SCENARIO"]
+if scenario == "failure" and os.environ.get("CARGO_INCREMENTAL") != "0":
+    raise SystemExit(91)
 if scenario in ("timeout", "interrupt") and phase == "strict":
     child = subprocess.Popen(
         [sys.executable, "-c", "import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); open(os.environ['WORKSPACE_TEST_CHILD_PID'], 'w').write(str(os.getpid())); time.sleep(60)"]
@@ -551,6 +553,7 @@ class WorkspaceSchedulerFailureTests(unittest.TestCase):
 
     def test_normal_failures_report_immediately_and_keep_first_status(self) -> None:
         self.env["WORKSPACE_TEST_SCENARIO"] = "failure"
+        self.env["CARGO_INCREMENTAL"] = "1"
         scheduled = run(self.command(), self.root, self.env)
         self.assertEqual(scheduled.returncode, 7, scheduled.stdout)
         self.assertEqual(self.phases(), ["strict", "performance", "parallel"])
