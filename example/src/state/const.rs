@@ -265,8 +265,8 @@ pub(crate) const DIRECT_GPU_3D_MOBILE_MAX_PIXELS: u64 = 1_048_576;
 pub(crate) const DIRECT_GPU_3D_DESKTOP_MIN_LOGICAL_WIDTH: f32 = 960.0;
 /// Maximum offscreen pixel budget for dynamic CPU software 3D fallback (`~640×576`) so `--software` stays smooth during active motion.
 pub(crate) const SOFTWARE_3D_MAX_PIXELS: u64 = 368_640;
-/// Maximum offscreen pixel budget for static/paused CPU software 3D fallback (`~1024×768`) so settled frames render crisp without mosaic blocks.
-pub(crate) const SOFTWARE_3D_STATIC_MAX_PIXELS: u64 = 786_432;
+/// Maximum offscreen pixel budget for static/paused CPU software 3D fallback (`~960×576`) so settled frames render crisp without mosaic blocks or slow-CPU re-entry hitches.
+pub(crate) const SOFTWARE_3D_STATIC_MAX_PIXELS: u64 = 552_960;
 /// Minimum combined dynamic resolution scale floor for Direct GPU 3D rendering so spikes never collapse the viewport into mosaic.
 pub(crate) const GAME3D_MIN_EFFECTIVE_SCALE_GPU: f32 = 0.75;
 /// Minimum combined dynamic resolution scale floor for CPU software 3D fallback so DRS and frame-budget stabilization never compound into severe mosaic.

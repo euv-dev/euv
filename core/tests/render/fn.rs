@@ -10259,3 +10259,52 @@ fn metal_direct_gpu_scene_pass_exercises_4x_msaa_resolve_resize_ocean_and_drop()
     assert!(res_ocean.is_ok());
     drop(drv);
 }
+
+#[test]
+fn hardware_renderer_ring_full_retry_and_staging_rollback_preserve_slot_state() {
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Vulkan,
+        160,
+        120,
+        RenderConfig::hardware_direct(),
+        false,
+    );
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(160.0, 120.0), 1.0);
+    dl.push(DrawCommand::Clear(Color::rgb(12, 16, 24)));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(8.0, 8.0, 64.0, 32.0),
+        color: Color::rgb(56, 189, 248),
+        radius: CornerRadius::all(4.0),
+        border: Border::default(),
+    });
+    while matches!(
+        hw.get_mut_resource_ring()
+            .acquire_staging(64, GpuUploadPriority::RequiredFrame),
+        GpuRingAcquireResult::Acquired { .. }
+    ) {}
+    let first: Result<(usize, usize), PlatformError> = hw.render(&dl, DamageRegion::full());
+    assert!(first.is_ok());
+    while matches!(
+        hw.get_mut_resource_ring()
+            .acquire_staging(64, GpuUploadPriority::RequiredFrame),
+        GpuRingAcquireResult::Acquired { .. }
+    ) {}
+    let retained: Result<(usize, usize), PlatformError> = hw.render(&dl, DamageRegion::full());
+    assert!(retained.is_ok());
+    let mut ring: GpuResourceRing = GpuResourceRing::default();
+    let (slot_idx, fence_id): (usize, u64) =
+        match ring.acquire_staging(64, GpuUploadPriority::RequiredFrame) {
+            GpuRingAcquireResult::Acquired {
+                slot_index,
+                fence_id,
+                ..
+            } => (slot_index, fence_id),
+            _ => panic!("fresh staging ring must acquire slot"),
+        };
+    assert!(ring.get_slots()[slot_idx].get_in_flight());
+    HardwareRenderer::rollback_staging_acquisition(&mut ring, slot_idx, fence_id.wrapping_add(1));
+    assert!(ring.get_slots()[slot_idx].get_in_flight());
+    HardwareRenderer::rollback_staging_acquisition(&mut ring, slot_idx, fence_id);
+    assert!(!ring.get_slots()[slot_idx].get_in_flight());
+}

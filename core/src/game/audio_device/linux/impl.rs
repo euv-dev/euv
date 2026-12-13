@@ -30,6 +30,20 @@ impl NativePcmSink {
                 return Err(error);
             }
         };
+        Self::open_with_api(api, rate)
+    }
+
+    /// Opens and configures an ALSA playback stream using a resolved [`AlsaPcmApi`] function table.
+    ///
+    /// # Arguments
+    ///
+    /// - `AlsaPcmApi` - Resolved ALSA C-ABI function table owning `library`.
+    /// - `u32` - Requested PCM sample rate in Hertz.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, AudioOutputError>` - Configured nonblocking PCM sink or the native error code.
+    pub(crate) fn open_with_api(api: AlsaPcmApi, rate: u32) -> Result<Self, AudioOutputError> {
         let Ok(device) = CString::new(ALSA_PCM_DEFAULT) else {
             api.close_library_handle();
             return Err(AudioOutputError::DriverUnavailable);

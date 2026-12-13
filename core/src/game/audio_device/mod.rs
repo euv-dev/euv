@@ -15,6 +15,10 @@ pub(crate) use android::NativePcmSink;
 pub(crate) use android::aaudio_write_result;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) use linux::NativePcmSink;
+#[cfg(all(test, target_os = "linux", not(target_env = "ohos")))]
+pub(crate) use linux::{
+    ALSA_EAGAIN, ALSA_EINVAL, ALSA_EIO, AlsaPcmApi, resolve_symbol, sanitize_sample,
+};
 #[cfg(target_env = "ohos")]
 pub(crate) use ohos::NativePcmSink;
 pub(crate) use output_worker::PcmOutputWorker;

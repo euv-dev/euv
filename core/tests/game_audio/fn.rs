@@ -1174,3 +1174,161 @@ fn game_audio_session_pre_backend_gesture_unlock_produces_audio_without_mute_tog
     let _: usize = session.pull_interleaved_f32(&mut resumed_pcm);
     assert!(resumed_pcm.iter().any(|sample: &f32| sample.abs() > 0.001));
 }
+
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[test]
+fn linux_alsa_pcm_sink_covers_open_params_nonblock_write_errors_and_drop() {
+    unsafe extern "C" fn fake_open_ok(
+        pcm: *mut *mut c_void,
+        _name: *const c_char,
+        _stream: i32,
+        _mode: i32,
+    ) -> i32 {
+        unsafe {
+            *pcm = 0x1000_usize as *mut c_void;
+        }
+        0
+    }
+    unsafe extern "C" fn fake_open_null(
+        pcm: *mut *mut c_void,
+        _name: *const c_char,
+        _stream: i32,
+        _mode: i32,
+    ) -> i32 {
+        unsafe {
+            *pcm = null_mut();
+        }
+        0
+    }
+    unsafe extern "C" fn fake_open_err(
+        _pcm: *mut *mut c_void,
+        _name: *const c_char,
+        _stream: i32,
+        _mode: i32,
+    ) -> i32 {
+        -16
+    }
+    unsafe extern "C" fn fake_set_params_ok(
+        _pcm: *mut c_void,
+        _fmt: i32,
+        _access: i32,
+        _ch: u32,
+        _rate: u32,
+        _resample: i32,
+        _latency: u32,
+    ) -> i32 {
+        0
+    }
+    unsafe extern "C" fn fake_set_params_err(
+        _pcm: *mut c_void,
+        _fmt: i32,
+        _access: i32,
+        _ch: u32,
+        _rate: u32,
+        _resample: i32,
+        _latency: u32,
+    ) -> i32 {
+        -22
+    }
+    unsafe extern "C" fn fake_nonblock_ok(_pcm: *mut c_void, _nb: i32) -> i32 {
+        0
+    }
+    unsafe extern "C" fn fake_nonblock_err(_pcm: *mut c_void, _nb: i32) -> i32 {
+        -19
+    }
+    unsafe extern "C" fn fake_writei_ok(
+        _pcm: *mut c_void,
+        _buf: *const c_void,
+        frames: usize,
+    ) -> isize {
+        frames as isize
+    }
+    unsafe extern "C" fn fake_writei_eagain(
+        _pcm: *mut c_void,
+        _buf: *const c_void,
+        _frames: usize,
+    ) -> isize {
+        ALSA_EAGAIN as isize
+    }
+    unsafe extern "C" fn fake_writei_err(
+        _pcm: *mut c_void,
+        _buf: *const c_void,
+        _frames: usize,
+    ) -> isize {
+        -32
+    }
+    unsafe extern "C" fn fake_writei_over(
+        _pcm: *mut c_void,
+        _buf: *const c_void,
+        frames: usize,
+    ) -> isize {
+        (frames + 1) as isize
+    }
+    unsafe extern "C" fn fake_simple_ok(_pcm: *mut c_void) -> i32 {
+        0
+    }
+    assert_eq!(sanitize_sample(f32::NAN), 0);
+    assert_eq!(sanitize_sample(2.0), i16::MAX);
+    assert_eq!(sanitize_sample(-2.0), -i16::MAX);
+    assert!(sanitize_sample(0.5) > 0);
+    assert!(resolve_symbol(null_mut(), "bad\0sym").is_null());
+    assert_eq!(
+        AlsaPcmApi::load(null_mut()).unwrap_err(),
+        AudioOutputError::DriverUnavailable
+    );
+    assert_eq!(
+        NativePcmSink::open(0).unwrap_err(),
+        AudioOutputError::InitializationFailed(ALSA_EINVAL)
+    );
+    let base_api: AlsaPcmApi = AlsaPcmApi {
+        library: 0x2000_usize as *mut c_void,
+        open: fake_open_ok,
+        set_params: fake_set_params_ok,
+        nonblock: fake_nonblock_ok,
+        writei: fake_writei_ok,
+        drop_pcm: fake_simple_ok,
+        close: fake_simple_ok,
+        close_library: fake_simple_ok,
+    };
+    let mut err_open_api: AlsaPcmApi = base_api;
+    err_open_api.set_open(fake_open_err);
+    assert_eq!(
+        NativePcmSink::open_with_api(err_open_api, 48_000).unwrap_err(),
+        AudioOutputError::InitializationFailed(-16)
+    );
+    let mut null_open_api: AlsaPcmApi = base_api;
+    null_open_api.set_open(fake_open_null);
+    assert_eq!(
+        NativePcmSink::open_with_api(null_open_api, 48_000).unwrap_err(),
+        AudioOutputError::InitializationFailed(ALSA_EIO)
+    );
+    let mut bad_params_api: AlsaPcmApi = base_api;
+    bad_params_api.set_set_params(fake_set_params_err);
+    assert_eq!(
+        NativePcmSink::open_with_api(bad_params_api, 48_000).unwrap_err(),
+        AudioOutputError::InitializationFailed(-22)
+    );
+    let mut bad_nb_api: AlsaPcmApi = base_api;
+    bad_nb_api.set_nonblock(fake_nonblock_err);
+    assert_eq!(
+        NativePcmSink::open_with_api(bad_nb_api, 48_000).unwrap_err(),
+        AudioOutputError::InitializationFailed(-19)
+    );
+    let mut sink: NativePcmSink = NativePcmSink::open_with_api(base_api, 48_000).unwrap();
+    assert_eq!(sink.write(&[]).unwrap(), 0);
+    let pcm_in: [f32; 6] = [0.5, -0.5, f32::NAN, 2.0, -2.0, 0.25];
+    assert_eq!(sink.write(&pcm_in).unwrap(), 3);
+    sink.get_mut_api().set_writei(fake_writei_eagain);
+    assert_eq!(sink.write(&pcm_in).unwrap(), 0);
+    sink.get_mut_api().set_writei(fake_writei_err);
+    assert_eq!(
+        sink.write(&pcm_in).unwrap_err(),
+        AudioOutputError::StartFailed(-32)
+    );
+    sink.get_mut_api().set_writei(fake_writei_over);
+    assert_eq!(
+        sink.write(&pcm_in).unwrap_err(),
+        AudioOutputError::StartFailed(ALSA_EIO)
+    );
+    drop(sink);
+}

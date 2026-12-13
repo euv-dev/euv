@@ -1316,7 +1316,7 @@ impl HardwareRenderer {
     /// - `usize` - Acquired staging slot index.
     /// - `u64` - Fence identifier assigned to the failed acquisition.
     #[inline(always)]
-    fn rollback_staging_acquisition(
+    pub(crate) fn rollback_staging_acquisition(
         resource_ring: &mut GpuResourceRing,
         slot_index: usize,
         fence_id: u64,

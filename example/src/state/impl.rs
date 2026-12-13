@@ -7297,8 +7297,30 @@ impl GameScene for DemoOpenWorld3DScene {
             } else {
                 1.0
             };
+        let alpha_milli: i32 = (alpha.clamp(0.0, 1.0) * 1000.0).round() as i32;
+        let world_rev: u64 = self.get_gpu_target().get_world_revision();
+        let has_cached_frame: bool = {
+            let Self {
+                cached_world_frame, ..
+            } = self;
+            cached_world_frame.is_some()
+        };
+        let prev_cached_q: RenderQualityConfig = self.get_cached_quality();
+        let mut user_q_cmp: RenderQualityConfig = quality;
+        if quality.get_dynamic_resolution() && prev_cached_q.get_dynamic_resolution() {
+            user_q_cmp.set_resolution_scale(prev_cached_q.get_resolution_scale());
+        }
+        let can_skip_drs_for_reuse: bool = !direct_gpu_active
+            && has_cached_frame
+            && !self.get_gpu_target().needs_world_render()
+            && self.get_cached_world_rev() == world_rev
+            && self.get_cached_alpha_milli() == alpha_milli
+            && prev_cached_q == user_q_cmp
+            && (raw_user_res_scale - 1.0).abs() <= 0.001;
         let prev_render_ms: f32 = self.get_last_render_ms();
-        if quality.get_dynamic_resolution() && prev_render_ms > 0.05 {
+        if can_skip_drs_for_reuse {
+            quality = prev_cached_q;
+        } else if quality.get_dynamic_resolution() && prev_render_ms > 0.05 {
             let _: FramePacingTelemetry3D = self
                 .get_mut_renderer()
                 .apply_frame_pacing_feedback(prev_render_ms, &mut quality);
@@ -7371,8 +7393,6 @@ impl GameScene for DemoOpenWorld3DScene {
         let next_fence: u64 = self.get_frame_fence().saturating_add(1);
         self.set_frame_fence(next_fence);
         let dst_rect: Rect = Rect::new(0.0, 0.0, size.get_width(), size.get_height());
-        let alpha_milli: i32 = (alpha.clamp(0.0, 1.0) * 1000.0).round() as i32;
-        let world_rev: u64 = self.get_gpu_target().get_world_revision();
         let can_reuse_world: bool = !self.get_gpu_target().needs_world_render()
             && self.get_cached_world_rev() == world_rev
             && self.get_cached_dims() == (vw, vh)
