@@ -3341,6 +3341,7 @@ impl SceneTree {
         self.record_node_logical_damage(target);
         let (opacity, transform): (f32, Transform2D) = transition.sample();
         let mut unhidden: bool = false;
+        let mut transform_changed: bool = false;
         if let Some(node) = self.get_node_mut(target) {
             let style: &mut Style = node.get_mut_style();
             if !transition.get_hide_on_complete()
@@ -3349,8 +3350,12 @@ impl SceneTree {
                 style.get_mut_layout().set_display(Display::Flex);
                 unhidden = true;
             }
+            transform_changed = style.paint_ref().get_transform() != transform;
             style.get_mut_paint().set_opacity(opacity);
             style.get_mut_paint().set_transform(transform);
+        }
+        if transform_changed {
+            self.invalidate_subtree_bounds_upward(target);
         }
         if unhidden {
             let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -3405,16 +3410,21 @@ impl SceneTree {
                 self.record_node_logical_damage(target);
                 let mut is_portal_hide: bool = false;
                 let mut was_absolute_hide: bool = false;
+                let mut transform_changed: bool = false;
                 if let Some(node) = self.get_node_mut(target) {
                     is_portal_hide = hide && matches!(node.get_kind(), NodeKind::Portal);
                     let style: &mut Style = node.get_mut_style();
                     was_absolute_hide =
                         hide && style.get_layout().get_position() == Position::Absolute;
+                    transform_changed = style.paint_ref().get_transform() != transform;
                     style.get_mut_paint().set_opacity(opacity);
                     style.get_mut_paint().set_transform(transform);
                     if hide {
                         style.get_mut_layout().set_display(Display::None);
                     }
+                }
+                if transform_changed {
+                    self.invalidate_subtree_bounds_upward(target);
                 }
                 if hide {
                     self.clear_subtree_hover(target);
