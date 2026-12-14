@@ -933,6 +933,7 @@ pub(crate) fn mount_code_split_body_in_tree(
         .get_mut_layout()
         .set_flex_direction(FlexDirection::Row)
         .set_width(Length::Percent(100.0))
+        .set_flex_shrink(0.0)
         .set_align_items(AlignItems::Stretch);
     if fill_height {
         body_row_st

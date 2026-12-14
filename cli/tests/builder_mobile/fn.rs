@@ -1015,3 +1015,216 @@ fn android_ios_and_harmony_uninstall_data_retention_config_and_artifacts() {
     assert!(h_off_mod.contains("\"value\": \"false\""));
     let _: io::Result<()> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn android_signing_base64_decoder_and_env_parser_support_persistent_release_keys() {
+    let decoded_hello: Vec<u8> = decode_signing_base64("SGVs\nbG8g\r\nV29ybGQ=").unwrap();
+    assert_eq!(decoded_hello, b"Hello World");
+    let decoded_symbols: Vec<u8> = decode_signing_base64("+/8=").unwrap();
+    assert_eq!(decoded_symbols, vec![0xFB, 0xFF]);
+    let decoded_pad2: Vec<u8> = decode_signing_base64("TQ==").unwrap();
+    assert_eq!(decoded_pad2, b"M");
+    let decoded_pad1: Vec<u8> = decode_signing_base64("TWE=").unwrap();
+    assert_eq!(decoded_pad1, b"Ma");
+    assert!(decode_signing_base64("   ").is_err());
+    assert!(decode_signing_base64("abc").is_err());
+    assert!(decode_signing_base64("SG=VsbG8=").is_err());
+    assert!(decode_signing_base64("AA==AAAA").is_err());
+    assert!(decode_signing_base64("AA=A").is_err());
+    assert!(decode_signing_base64("!AAA").is_err());
+    assert!(decode_signing_base64("A!AA").is_err());
+    assert!(decode_signing_base64("AA!A").is_err());
+    assert!(decode_signing_base64("AAA!").is_err());
+    let parsed: BTreeMap<String, String> = parse_signing_env_file(
+        "\n# comment\nNO_EQUALS_LINE\nEUV_ANDROID_KEYSTORE_PASS=\"secret-pass\"\nEUV_ANDROID_KEY_ALIAS='euv-showcase'\nPLAIN_KEY=plain-val\nSINGLE_QUOTE=\"\nEMPTY=\n=missing_key\n",
+    );
+    assert_eq!(
+        parsed.get("EUV_ANDROID_KEYSTORE_PASS").map(String::as_str),
+        Some("secret-pass")
+    );
+    assert_eq!(
+        parsed.get("EUV_ANDROID_KEY_ALIAS").map(String::as_str),
+        Some("euv-showcase")
+    );
+    assert_eq!(
+        parsed.get("PLAIN_KEY").map(String::as_str),
+        Some("plain-val")
+    );
+    assert_eq!(parsed.get("SINGLE_QUOTE").map(String::as_str), Some("\""));
+    assert!(!parsed.contains_key("EMPTY"));
+
+    let temp_root: PathBuf = create_temp_workspace("android-signing-spec", "1.0.0");
+    let staging_dir: PathBuf = temp_root.join("staging");
+    let fake_home: PathBuf = temp_root.join("home");
+    let android_dir: PathBuf = fake_home.join(".android");
+    fs::create_dir_all(&android_dir).unwrap();
+
+    let mut custom_cfg: AndroidBuildConfig = AndroidBuildConfig::default();
+    let custom_ks: PathBuf = temp_root.join("custom.keystore");
+    let _: &mut AndroidBuildConfig = custom_cfg
+        .set_keystore_path(Some(custom_ks.clone()))
+        .set_keystore_pass(Some("cfg-store".to_string()))
+        .set_key_pass(Some("cfg-key".to_string()))
+        .set_key_alias(Some("cfg-alias".to_string()));
+    let (p0, sp0, kp0, ka0, tmp0): (PathBuf, String, String, String, Option<PathBuf>) =
+        resolve_android_signing_spec_with_env(
+            &custom_cfg,
+            &staging_dir,
+            |_: &str| None,
+            Some(fake_home.clone()),
+        )
+        .unwrap();
+    assert_eq!(p0, custom_ks);
+    assert_eq!(sp0, "cfg-store");
+    assert_eq!(kp0, "cfg-key");
+    assert_eq!(ka0, "cfg-alias");
+    assert!(tmp0.is_none());
+
+    let default_cfg: AndroidBuildConfig = AndroidBuildConfig::default();
+    let (p_env_path, sp_env, kp_env, ka_env, tmp_env): (
+        PathBuf,
+        String,
+        String,
+        String,
+        Option<PathBuf>,
+    ) = resolve_android_signing_spec_with_env(
+        &default_cfg,
+        &staging_dir,
+        |key: &str| match key {
+            "EUV_ANDROID_KEYSTORE" => Some("  /tmp/env.keystore  ".to_string()),
+            "EUV_ANDROID_KEYSTORE_PASS" => Some("env-store".to_string()),
+            "EUV_ANDROID_KEY_PASS" => Some("   ".to_string()),
+            "EUV_ANDROID_KEY_ALIAS" => Some("env-alias".to_string()),
+            _ => None,
+        },
+        Some(fake_home.clone()),
+    )
+    .unwrap();
+    assert_eq!(p_env_path, PathBuf::from("/tmp/env.keystore"));
+    assert_eq!(sp_env, "env-store");
+    assert_eq!(kp_env, "env-store");
+    assert_eq!(ka_env, "env-alias");
+    assert!(tmp_env.is_none());
+
+    let (p_b64, sp_b64, kp_b64, ka_b64, tmp_b64): (
+        PathBuf,
+        String,
+        String,
+        String,
+        Option<PathBuf>,
+    ) = resolve_android_signing_spec_with_env(
+        &default_cfg,
+        &staging_dir,
+        |key: &str| match key {
+            "EUV_ANDROID_KEYSTORE_BASE64" => Some("SGVsbG8=".to_string()),
+            "EUV_ANDROID_KEYSTORE_PASS" => Some("b64-pass".to_string()),
+            "EUV_ANDROID_KEY_PASS" => Some("b64-key".to_string()),
+            "EUV_ANDROID_KEY_ALIAS" => Some("b64-alias".to_string()),
+            _ => None,
+        },
+        Some(fake_home.clone()),
+    )
+    .unwrap();
+    assert_eq!(tmp_b64.as_ref(), Some(&p_b64));
+    assert_eq!(fs::read(&p_b64).unwrap(), b"Hello");
+    assert_eq!(sp_b64, "b64-pass");
+    assert_eq!(kp_b64, "b64-key");
+    assert_eq!(ka_b64, "b64-alias");
+
+    assert!(
+        resolve_android_signing_spec_with_env(
+            &default_cfg,
+            &staging_dir,
+            |key: &str| match key {
+                "EUV_ANDROID_REQUIRE_RELEASE_KEYSTORE" => Some("true".to_string()),
+                _ => None,
+            },
+            Some(fake_home.clone()),
+        )
+        .is_err()
+    );
+    assert!(
+        resolve_android_signing_spec_with_env(&default_cfg, &staging_dir, |_: &str| None, None)
+            .is_err()
+    );
+
+    let (p_dbg, sp_dbg, kp_dbg, ka_dbg, _): (PathBuf, String, String, String, Option<PathBuf>) =
+        resolve_android_signing_spec_with_env(
+            &default_cfg,
+            &staging_dir,
+            |key: &str| match key {
+                "EUV_ANDROID_REQUIRE_RELEASE_KEYSTORE" => Some("0".to_string()),
+                _ => None,
+            },
+            Some(fake_home.clone()),
+        )
+        .unwrap();
+    assert_eq!(p_dbg, android_dir.join("debug.keystore"));
+    assert_eq!(sp_dbg, "android");
+    assert_eq!(kp_dbg, "android");
+    assert_eq!(ka_dbg, "androiddebugkey");
+
+    let rel_ks: PathBuf = android_dir.join("euv-showcase-release.keystore");
+    let rel_env: PathBuf = android_dir.join("euv-showcase-release.env");
+    fs::write(&rel_ks, b"fake-ks").unwrap();
+    fs::write(
+        &rel_env,
+        "EUV_ANDROID_KEYSTORE_PASS=local-store\nEUV_ANDROID_KEY_PASS=local-key\nEUV_ANDROID_KEY_ALIAS=euv-showcase\n",
+    )
+    .unwrap();
+    let (p_rel, sp_rel, kp_rel, ka_rel, tmp_rel): (
+        PathBuf,
+        String,
+        String,
+        String,
+        Option<PathBuf>,
+    ) = resolve_android_signing_spec_with_env(
+        &default_cfg,
+        &staging_dir,
+        |key: &str| match key {
+            "EUV_ANDROID_REQUIRE_RELEASE_KEYSTORE" => Some("yes".to_string()),
+            _ => None,
+        },
+        Some(fake_home),
+    )
+    .unwrap();
+    assert_eq!(p_rel, rel_ks);
+    assert_eq!(sp_rel, "local-store");
+    assert_eq!(kp_rel, "local-key");
+    assert_eq!(ka_rel, "euv-showcase");
+    assert!(tmp_rel.is_none());
+
+    #[cfg(unix)]
+    {
+        let fake_apksigner: PathBuf = staging_dir.join("fake-apksigner.sh");
+        fs::write(&fake_apksigner, "#!/bin/sh\nexit 0\n").unwrap();
+        let _: io::Result<()> = fs::set_permissions(&fake_apksigner, Permissions::from_mode(0o755));
+        let aligned_apk: PathBuf = staging_dir.join("aligned.apk");
+        let signed_apk: PathBuf = staging_dir.join("signed.apk");
+        fs::write(&aligned_apk, b"fake-apk").unwrap();
+        let toolchain: AndroidToolchain = AndroidToolchain {
+            sdk_root: staging_dir.clone(),
+            ndk_root: staging_dir.clone(),
+            api_level: "35".to_string(),
+            build_tools: "35.0.0".to_string(),
+            host_tag: "darwin-x86_64".to_string(),
+            ndk_llvm_bin: staging_dir.clone(),
+            android_jar: staging_dir.clone(),
+            aapt2_bin: fake_apksigner.clone(),
+            d8_bin: fake_apksigner.clone(),
+            zipalign_bin: fake_apksigner.clone(),
+            apksigner_bin: fake_apksigner,
+            adb_bin: staging_dir.clone(),
+            emulator_bin: staging_dir.clone(),
+        };
+        let mut sign_cfg: AndroidBuildConfig = AndroidBuildConfig::default();
+        let _: &mut AndroidBuildConfig = sign_cfg
+            .set_keystore_path(Some(rel_ks))
+            .set_keystore_pass(Some("local-store".to_string()))
+            .set_key_pass(Some("local-key".to_string()))
+            .set_key_alias(Some("euv-showcase".to_string()));
+        sign_and_verify_apk(&sign_cfg, &toolchain, &aligned_apk, &signed_apk).unwrap();
+    }
+
+    let _: io::Result<()> = fs::remove_dir_all(&temp_root);
+}

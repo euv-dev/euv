@@ -541,8 +541,29 @@ pub(crate) const WEB_TAG_DIV: &str = "div";
 /// HTML `img` tag name used for browser-native async image decoding.
 pub(crate) const WEB_TAG_IMG: &str = "img";
 
-/// Inline CSS rule mapping `env(safe-area-inset-*)` onto real box `padding-*` lengths so every browser resolves exact pixel values.
-pub(crate) const WEB_SAFE_PROBE_STYLE: &str = "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);";
+/// Inline CSS rule mapping `env(safe-area-inset-*)` onto real box `padding-*` lengths and `100lvh` onto `max-height` so every browser resolves exact pixel values without layout reflow.
+pub(crate) const WEB_SAFE_PROBE_STYLE: &str = "position:fixed;top:0;left:0;width:0;height:0;max-height:100lvh;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);";
+
+/// CSS computed property name for `max-height` resolving `100lvh` on the hidden safe-area probe.
+pub(crate) const WEB_CSS_MAX_HEIGHT: &str = "max-height";
+
+/// Media query detecting installed PWA standalone display mode.
+pub(crate) const WEB_MEDIA_DISPLAY_STANDALONE: &str = "(display-mode: standalone)";
+
+/// Media query detecting PWA fullscreen display mode.
+pub(crate) const WEB_MEDIA_DISPLAY_FULLSCREEN: &str = "(display-mode: fullscreen)";
+
+/// Media query detecting PWA minimal-ui display mode.
+pub(crate) const WEB_MEDIA_DISPLAY_MINIMAL_UI: &str = "(display-mode: minimal-ui)";
+
+/// Legacy iOS Safari `navigator.standalone` property name.
+pub(crate) const WEB_PROP_STANDALONE: &str = "standalone";
+
+/// DOM `document` event name fired on standard Fullscreen API transitions.
+pub(crate) const WEB_EVENT_FULLSCREEN_CHANGE: &str = "fullscreenchange";
+
+/// WebKit-prefixed DOM `document` event name fired on Safari Fullscreen API transitions.
+pub(crate) const WEB_EVENT_WEBKIT_FULLSCREEN_CHANGE: &str = "webkitfullscreenchange";
 
 /// CSS computed property name for top padding on the hidden safe-area probe.
 pub(crate) const WEB_CSS_PADDING_TOP: &str = "padding-top";

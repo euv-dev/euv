@@ -96,6 +96,10 @@ pub(crate) fn web_attach_viewport_listeners() {
     let attached_resize: bool = win
         .add_event_listener_with_callback(WEB_EVENT_RESIZE, cb)
         .is_ok();
+    if let Some(doc) = win.document() {
+        drop(doc.add_event_listener_with_callback(WEB_EVENT_FULLSCREEN_CHANGE, cb));
+        drop(doc.add_event_listener_with_callback(WEB_EVENT_WEBKIT_FULLSCREEN_CHANGE, cb));
+    }
     let mut attached_vv: bool = false;
     if let Ok(vv) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_VISUAL_VIEWPORT))
         && !vv.is_null()
@@ -1036,7 +1040,134 @@ pub fn web_query_safe_area_insets() -> SafeAreaInsets {
     measured
 }
 
-/// Reads live browser CSS `env(safe-area-inset-*)` values via computed `padding-*` on a hidden probe, falling back to `--euv-safe-*` custom properties.
+/// Returns `true` when the browser window is running in installed PWA standalone/fullscreen/minimal-ui mode or active DOM Fullscreen.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser window.
+/// - `&Document` - Active browser document.
+///
+/// # Returns
+///
+/// - `bool` - `true` when no standard browser top toolbar separates the canvas from the physical screen top edge.
+#[must_use]
+fn web_is_standalone_or_fullscreen(win: &Window, doc: &Document) -> bool {
+    if web_doc_has_fullscreen_element(doc) {
+        return true;
+    }
+    for query in [
+        WEB_MEDIA_DISPLAY_STANDALONE,
+        WEB_MEDIA_DISPLAY_FULLSCREEN,
+        WEB_MEDIA_DISPLAY_MINIMAL_UI,
+    ] {
+        if let Ok(Some(mql)) = win.match_media(query)
+            && mql.matches()
+        {
+            return true;
+        }
+    }
+    let nav: Navigator = win.navigator();
+    Reflect::get(nav.as_ref(), &JsValue::from_str(WEB_PROP_STANDALONE))
+        .ok()
+        .and_then(|val: JsValue| val.as_bool())
+        .unwrap_or(false)
+}
+
+/// Reads the orientation-aligned physical screen CSS height from `window.screen` matching the active viewport orientation.
+///
+/// # Arguments
+///
+/// - `&Window` - Active browser window.
+/// - `f32` - Active CSS viewport width.
+/// - `f32` - Active CSS viewport height.
+///
+/// # Returns
+///
+/// - `f32` - Orientation-aligned physical `window.screen` CSS axis height (`0.0` when unavailable).
+#[must_use]
+fn web_query_screen_axis_height(win: &Window, vp_w: f32, vp_h: f32) -> f32 {
+    let Ok(scr) = Reflect::get(win.as_ref(), &JsValue::from_str(WEB_PROP_SCREEN)) else {
+        return 0.0;
+    };
+    if scr.is_null() || scr.is_undefined() {
+        return 0.0;
+    }
+    let sw: f32 = Reflect::get(&scr, &JsValue::from_str(WEB_PROP_WIDTH))
+        .ok()
+        .and_then(|val: JsValue| val.as_f64())
+        .filter(|val: &f64| val.is_finite() && *val >= 64.0)
+        .map_or(0.0, |val: f64| val as f32);
+    let sh: f32 = Reflect::get(&scr, &JsValue::from_str(WEB_PROP_HEIGHT))
+        .ok()
+        .and_then(|val: JsValue| val.as_f64())
+        .filter(|val: &f64| val.is_finite() && *val >= 64.0)
+        .map_or(0.0, |val: f64| val as f32);
+    if sw <= 0.0 || sh <= 0.0 {
+        return 0.0;
+    }
+    if vp_w > vp_h { sw.min(sh) } else { sw.max(sh) }
+}
+
+/// Reads the primary `<canvas>` top offset in CSS pixels when mounted in the document.
+///
+/// # Arguments
+///
+/// - `&Document` - Active browser document.
+///
+/// # Returns
+///
+/// - `f32` - Non-negative top offset in CSS pixels (`0.0` when flush or unmounted).
+#[must_use]
+fn web_query_canvas_top_offset(doc: &Document) -> f32 {
+    let Ok(Some(el)) = doc.query_selector(WEB_CANVAS_TAG) else {
+        return 0.0;
+    };
+    let rect: DomRect = el.get_bounding_client_rect();
+    let top: f64 = rect.top();
+    if top.is_finite() && top > 0.0 {
+        top as f32
+    } else {
+        0.0
+    }
+}
+
+/// Reads a positive CSS pixel length property without the safe-area 256dp ceiling (for `max-height: 100lvh`).
+///
+/// # Arguments
+///
+/// - `&JsValue` - `CSSStyleDeclaration` returned by `window.getComputedStyle(...)`.
+/// - `&Function` - Bound `getPropertyValue` method.
+/// - `&str` - CSS property name.
+///
+/// # Returns
+///
+/// - `f32` - Resolved CSS pixel length (`0.0` when unset, `"none"`, or invalid).
+#[must_use]
+fn web_read_css_viewport_px_prop(
+    style_decl: &JsValue,
+    get_prop_fn: &Function,
+    prop_name: &str,
+) -> f32 {
+    let Ok(raw_val) = get_prop_fn.call1(style_decl, &JsValue::from_str(prop_name)) else {
+        return 0.0;
+    };
+    let Some(text) = raw_val.as_string() else {
+        return 0.0;
+    };
+    let trimmed: &str = text.trim();
+    let numeric: &str = trimmed
+        .strip_suffix(CSS_SAFE_AREA_PX_SUFFIX)
+        .unwrap_or(trimmed)
+        .trim();
+    let parsed: f32 = numeric.parse::<f32>().unwrap_or(0.0);
+    if parsed.is_finite() && parsed >= 64.0 {
+        parsed
+    } else {
+        0.0
+    }
+}
+
+/// Reads live browser CSS `env(safe-area-inset-*)` values via computed `padding-*` on a hidden probe, falling back to `--euv-safe-*` custom properties and sanitizing non-obstructing top insets in normal mobile browser tabs.
 ///
 /// # Returns
 ///
@@ -1059,6 +1190,7 @@ fn web_query_safe_area_insets_live() -> SafeAreaInsets {
         return SafeAreaInsets::default();
     };
     let mut probe_insets: SafeAreaInsets = SafeAreaInsets::default();
+    let mut probe_lvh_px: f32 = 0.0;
     if let Some(probe) = web_ensure_safe_area_probe(&doc)
         && let Ok(style_decl) = get_style_fn.call1(win.as_ref(), probe.as_ref())
         && let Ok(get_prop_val) = Reflect::get(
@@ -1073,30 +1205,45 @@ fn web_query_safe_area_insets_live() -> SafeAreaInsets {
             web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_PADDING_BOTTOM),
             web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_PADDING_LEFT),
         );
+        probe_lvh_px = web_read_css_viewport_px_prop(&style_decl, &get_prop_fn, WEB_CSS_MAX_HEIGHT);
     }
-    if probe_insets != SafeAreaInsets::default() {
-        return probe_insets;
-    }
-    let Some(root): Option<Element> = doc.document_element() else {
-        return SafeAreaInsets::default();
+    let raw_insets: SafeAreaInsets = if probe_insets != SafeAreaInsets::default() {
+        probe_insets
+    } else {
+        let Some(root): Option<Element> = doc.document_element() else {
+            return SafeAreaInsets::default();
+        };
+        let Ok(style_decl) = get_style_fn.call1(win.as_ref(), root.as_ref()) else {
+            return SafeAreaInsets::default();
+        };
+        let Ok(get_prop_val) = Reflect::get(
+            &style_decl,
+            &JsValue::from_str(WEB_METHOD_GET_PROPERTY_VALUE),
+        ) else {
+            return SafeAreaInsets::default();
+        };
+        let Ok(get_prop_fn) = get_prop_val.dyn_into::<Function>() else {
+            return SafeAreaInsets::default();
+        };
+        let top: f32 = web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_SAFE_TOP);
+        let right: f32 = web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_SAFE_RIGHT);
+        let bottom: f32 = web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_SAFE_BOTTOM);
+        let left: f32 = web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_SAFE_LEFT);
+        SafeAreaInsets::new(top, right, bottom, left)
     };
-    let Ok(style_decl) = get_style_fn.call1(win.as_ref(), root.as_ref()) else {
-        return SafeAreaInsets::default();
-    };
-    let Ok(get_prop_val) = Reflect::get(
-        &style_decl,
-        &JsValue::from_str(WEB_METHOD_GET_PROPERTY_VALUE),
-    ) else {
-        return SafeAreaInsets::default();
-    };
-    let Ok(get_prop_fn) = get_prop_val.dyn_into::<Function>() else {
-        return SafeAreaInsets::default();
-    };
-    let top: f32 = web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_SAFE_TOP);
-    let right: f32 = web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_SAFE_RIGHT);
-    let bottom: f32 = web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_SAFE_BOTTOM);
-    let left: f32 = web_read_css_px_prop(&style_decl, &get_prop_fn, WEB_CSS_SAFE_LEFT);
-    SafeAreaInsets::new(top, right, bottom, left)
+    let vp_geom: WebViewportCssGeometry = web_query_viewport_css_geometry(&win, &doc, 0.0, 0.0);
+    let vp_w: f32 = vp_geom.get_width() as f32;
+    let vp_h: f32 = (vp_geom.get_height() as f32).max(probe_lvh_px);
+    let screen_axis_h: f32 = web_query_screen_axis_height(&win, vp_w, vp_h);
+    let standalone_or_fs: bool = web_is_standalone_or_fullscreen(&win, &doc);
+    let canvas_top: f32 = web_query_canvas_top_offset(&doc);
+    sanitize_web_safe_area_insets(
+        raw_insets,
+        standalone_or_fs,
+        vp_h,
+        screen_axis_h,
+        canvas_top,
+    )
 }
 
 /// Checks whether the browser exposes `navigator.gpu` for WebGPU hardware acceleration.

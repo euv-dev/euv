@@ -164,6 +164,27 @@ fn glyph_atlas_multipage_bounds_lru_eviction_and_dpi_hysteresis_at_high_dpi() {
 }
 
 #[test]
+fn glyph_atlas_ascii_digit_prewarm_eviction_never_returns_out_of_bounds_slot() {
+    let provider: NativeSystemFont = NativeSystemFont::deterministic();
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    atlas.set_memory_budget(8 * 1024);
+    for ch in 'A'..='Z' {
+        let key: GlyphKey = GlyphKey::from_style(ch, 64.0, FontWeight::Bold);
+        let _: &RasterizedGlyph = atlas.get_or_rasterize_with(key, &provider);
+    }
+    let size_tenths: u16 = 640;
+    let key_meta: (u16, bool, bool, bool) = (size_tenths, true, false, false);
+    let table_idx: usize = atlas.ascii_table_index(size_tenths, true, false, false);
+    for digit in b'0'..=b'9' {
+        let slot: u32 =
+            atlas.get_or_rasterize_ascii_slot_with(table_idx, digit, key_meta, &provider);
+        let glyph: &RasterizedGlyph = atlas.glyph_by_slot(slot);
+        assert!(glyph.advance_px() > 0.0);
+    }
+    assert!(atlas.get_evictions() > 0);
+}
+
+#[test]
 fn fluid_optical_renderer_and_platform_adapters_preserve_lossless_physical_scaling() {
     let fluid_cases: [(u32, u32); 6] = [
         (1920, 1080),

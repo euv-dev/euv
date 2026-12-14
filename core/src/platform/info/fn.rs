@@ -247,3 +247,63 @@ pub fn parse_web_safe_area_css(top: &str, right: &str, bottom: &str, left: &str)
         parse_css_safe_area_px(left),
     )
 }
+
+/// Sanitizes browser-reported `env(safe-area-inset-*)` values against live display mode and viewport geometry so normal mobile browser tabs whose toolbar/status bar already sits above the `<canvas>` never create a blank top gap while preserving real notch, Dynamic Island, side-cutout, and home-indicator protection.
+///
+/// # Arguments
+///
+/// - `SafeAreaInsets` - Raw CSS safe-area insets reported by the browser.
+/// - `bool` - `true` when running in PWA `standalone`/`fullscreen`/`minimal-ui` or DOM Fullscreen mode.
+/// - `f32` - Effective large/layout CSS viewport height in logical pixels (`max(100lvh, clientHeight, innerHeight)`).
+/// - `f32` - Orientation-aligned physical `window.screen` CSS axis height (`0.0` when unavailable).
+/// - `f32` - Active `<canvas>` top offset in CSS pixels (`getBoundingClientRect().top.max(0.0)`).
+///
+/// # Returns
+///
+/// - `SafeAreaInsets` - Effective safe-area insets reflecting actual obstructions over the `<canvas>`.
+#[must_use]
+pub fn sanitize_web_safe_area_insets(
+    raw: SafeAreaInsets,
+    is_standalone_or_fullscreen: bool,
+    viewport_height: f32,
+    screen_axis_height: f32,
+    canvas_top_offset: f32,
+) -> SafeAreaInsets {
+    let clamp_edge: fn(f32) -> f32 = |val: f32| -> f32 {
+        if val.is_finite() && val > 0.0 && val <= CSS_SAFE_AREA_MAX_DP {
+            val
+        } else {
+            0.0
+        }
+    };
+    let raw_top: f32 = clamp_edge(raw.get_top());
+    let right: f32 = clamp_edge(raw.get_right());
+    let bottom: f32 = clamp_edge(raw.get_bottom());
+    let left: f32 = clamp_edge(raw.get_left());
+    let top_offset: f32 = if canvas_top_offset.is_finite() && canvas_top_offset > 0.5 {
+        canvas_top_offset
+    } else {
+        0.0
+    };
+    let eff_top: f32 = if raw_top <= 0.5 {
+        0.0
+    } else if top_offset > 0.0 {
+        (raw_top - top_offset).max(0.0)
+    } else if is_standalone_or_fullscreen {
+        raw_top
+    } else if screen_axis_height.is_finite()
+        && screen_axis_height > 0.0
+        && viewport_height.is_finite()
+        && viewport_height > 0.0
+    {
+        let outside_chrome_h: f32 = (screen_axis_height - viewport_height).max(0.0);
+        if outside_chrome_h >= raw_top - 1.0 {
+            0.0
+        } else {
+            (raw_top - outside_chrome_h).max(0.0)
+        }
+    } else {
+        raw_top
+    };
+    SafeAreaInsets::new(eff_top, right, bottom, left)
+}

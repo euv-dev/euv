@@ -116,6 +116,11 @@ jobs:
 
       - name: verify android ndk target compilation and build signed release apk
         id: package
+        env:
+          EUV_ANDROID_KEYSTORE_BASE64: ${{ secrets.EUV_ANDROID_KEYSTORE_BASE64 }}
+          EUV_ANDROID_KEYSTORE_PASS: ${{ secrets.EUV_ANDROID_KEYSTORE_PASS }}
+          EUV_ANDROID_KEY_PASS: ${{ secrets.EUV_ANDROID_KEY_PASS }}
+          EUV_ANDROID_KEY_ALIAS: ${{ secrets.EUV_ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
           VERSION="$(python3 -B scripts/package_version.py)"
@@ -129,6 +134,7 @@ jobs:
             --out-file "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk"
           python3 -B scripts/test/check-android-generated-java.py
           aapt2 dump badging "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk" | grep -F "versionName='$VERSION'"
+          apksigner verify --print-certs "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk"
           ls -lh "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk"
 
       - name: upload android apk artifact

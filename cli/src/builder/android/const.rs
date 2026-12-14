@@ -100,6 +100,11 @@ pub(crate) const ENV_ANDROID_AVD_NAME: &str = "ANDROID_AVD_NAME";
 pub(crate) const ENV_ANDROID_WEAR_AVD_NAME: &str = "ANDROID_WEAR_AVD_NAME";
 /// Environment variable specifying custom Android signing keystore path.
 pub(crate) const ENV_EUV_ANDROID_KEYSTORE: &str = "EUV_ANDROID_KEYSTORE";
+/// Environment variable specifying base64-encoded Android signing keystore bytes.
+pub(crate) const ENV_EUV_ANDROID_KEYSTORE_BASE64: &str = "EUV_ANDROID_KEYSTORE_BASE64";
+/// Environment variable requiring a persistent release keystore instead of falling back to debug signing.
+pub(crate) const ENV_EUV_ANDROID_REQUIRE_RELEASE_KEYSTORE: &str =
+    "EUV_ANDROID_REQUIRE_RELEASE_KEYSTORE";
 /// Environment variable specifying custom Android keystore password.
 pub(crate) const ENV_EUV_ANDROID_KEYSTORE_PASS: &str = "EUV_ANDROID_KEYSTORE_PASS";
 /// Environment variable specifying custom Android key password.
@@ -387,6 +392,12 @@ pub(crate) const MOBILE_DIR_BIN: &str = "bin";
 pub(crate) const FILE_ANDROID_JAR: &str = "android.jar";
 /// Relative debug keystore path under user home.
 pub(crate) const ANDROID_DEBUG_KEYSTORE_REL: &str = ".android/debug.keystore";
+/// Relative persistent release keystore path under user home.
+pub(crate) const ANDROID_RELEASE_KEYSTORE_REL: &str = ".android/euv-showcase-release.keystore";
+/// Relative companion credential env file for the persistent release keystore under user home.
+pub(crate) const ANDROID_RELEASE_KEYSTORE_ENV_REL: &str = ".android/euv-showcase-release.env";
+/// Temporary filename used when materializing `EUV_ANDROID_KEYSTORE_BASE64` during APK signing.
+pub(crate) const ANDROID_TEMP_KEYSTORE_FILE: &str = "euv-signing.keystore";
 /// Example crate subdirectory name.
 pub(crate) const MOBILE_DIR_EXAMPLE: &str = "example";
 /// Cargo release profile subdirectory name.
@@ -443,6 +454,16 @@ pub(crate) const ARG_KEY_PASS: &str = "--key-pass";
 pub(crate) const ARG_KS_KEY_ALIAS: &str = "--ks-key-alias";
 /// `apksigner` `--out` flag.
 pub(crate) const ARG_OUT: &str = "--out";
+/// `apksigner` `--v1-signing-enabled` flag.
+pub(crate) const ARG_V1_SIGNING_ENABLED: &str = "--v1-signing-enabled";
+/// `apksigner` `--v2-signing-enabled` flag.
+pub(crate) const ARG_V2_SIGNING_ENABLED: &str = "--v2-signing-enabled";
+/// `apksigner` `--v3-signing-enabled` flag.
+pub(crate) const ARG_V3_SIGNING_ENABLED: &str = "--v3-signing-enabled";
+/// `apksigner` `--print-certs` flag.
+pub(crate) const ARG_PRINT_CERTS: &str = "--print-certs";
+/// Boolean literal `"true"` passed to CLI tool flags.
+pub(crate) const ARG_BOOL_TRUE: &str = "true";
 /// `keytool` `-genkeypair` flag.
 pub(crate) const ARG_GENKEYPAIR: &str = "-genkeypair";
 /// `keytool` `-keystore` flag.
@@ -539,3 +560,18 @@ pub(crate) const ERR_ANDROID_SDK_MISSING: &str =
 /// Error when the user HOME directory cannot be resolved for the Android debug keystore.
 pub(crate) const ERR_ANDROID_HOME_MISSING: &str =
     "unable to resolve HOME directory for Android debug keystore";
+/// Error when a persistent release keystore is required by environment policy but missing.
+pub(crate) const ERR_ANDROID_RELEASE_KEYSTORE_REQUIRED: &str = "release Android signing keystore is required (set EUV_ANDROID_KEYSTORE or EUV_ANDROID_KEYSTORE_BASE64)";
+/// Error when `EUV_ANDROID_KEYSTORE_BASE64` contains malformed base64 data.
+pub(crate) const ERR_ANDROID_KEYSTORE_BASE64_INVALID: &str =
+    "invalid base64 payload in EUV_ANDROID_KEYSTORE_BASE64";
+/// Error when `EUV_ANDROID_KEYSTORE_BASE64` decodes to zero bytes.
+pub(crate) const ERR_ANDROID_KEYSTORE_BASE64_EMPTY: &str =
+    "EUV_ANDROID_KEYSTORE_BASE64 decoded to empty keystore bytes";
+/// Truthy string value `"true"` for boolean environment flags.
+pub(crate) const ENV_TRUTHY_TRUE: &str = "true";
+/// Prefix used by `apksigner` for inline password arguments.
+pub(crate) const APKSIGNER_PASS_PREFIX: &str = "pass:";
+/// Unix file mode `0o600` restricting temporary signing keystore files to owner read/write.
+#[cfg(unix)]
+pub(crate) const ANDROID_KEYSTORE_FILE_MODE: u32 = 0o600;

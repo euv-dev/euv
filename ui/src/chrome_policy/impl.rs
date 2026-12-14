@@ -31,6 +31,38 @@ impl EuvChromeLayoutPolicy {
         }
         BottomFloatingDockStrategy.resolve(metrics)
     }
+
+    /// Resolves the complete `ResolvedChromeLayout` for `metrics` and host `platform`.
+    ///
+    /// Web browsers (`PlatformKind::Web`) render inside a rectangular browser viewport rather than a native curved-glass bezel, so side safe-area insets keep horizontal cutout clearance without injecting synthetic curved-corner top padding when `safe.top == 0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ShellViewportMetrics` - Live viewport, safe-area, and chrome visibility snapshot.
+    /// - `PlatformKind` - Active host platform backend identity.
+    ///
+    /// # Returns
+    ///
+    /// - `ResolvedChromeLayout` - Complete deterministic chrome and clipped route-stage geometry.
+    #[must_use]
+    pub fn resolve_for_platform(
+        metrics: &ShellViewportMetrics,
+        platform: PlatformKind,
+    ) -> ResolvedChromeLayout {
+        let mut resolved: ResolvedChromeLayout = Self::resolve(metrics);
+        if platform == PlatformKind::Web && !resolved.get_top_bar_in_safe_area() {
+            let safe: SafeAreaInsets = metrics.get_safe_area();
+            let eff_top: f32 = resolved.get_mobile_header_top_inset().max(0.0);
+            let left_raw: f32 = safe.get_left().max(0.0);
+            let right_raw: f32 = safe.get_right().max(0.0);
+            let (hdr_h, hdr_pad): (f32, Edges) =
+                resolve_standard_mobile_header(eff_top, left_raw, right_raw, 0.0);
+            let _: &mut ResolvedChromeLayout = resolved
+                .set_mobile_header_height(hdr_h)
+                .set_mobile_header_padding(hdr_pad);
+        }
+        resolved
+    }
 }
 
 /// Desktop / PC / wide landscape tablet strategy (`>= 960dp`).

@@ -993,6 +993,7 @@ impl EuvCodeBlock {
             modal_scroll_st
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
             Height::Min(Length::Number(0.0))
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::new(
@@ -5473,6 +5474,7 @@ impl EuvMarkdownTable {
             Flex::Direction(FlexDirection::Column)
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
             Height::Min(Length::Number(0.0))
             Width::Size(Length::Percent(100.0))
             Flex::AlignItems(AlignItems::Start)

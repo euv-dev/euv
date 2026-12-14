@@ -1321,7 +1321,8 @@ impl ShellChromePreRevealTargets {
             false,
             breakpoint_tier.is_compact(),
         );
-        let chrome: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(&chrome_metrics);
+        let chrome: ResolvedChromeLayout =
+            EuvChromeLayoutPolicy::resolve_for_platform(&chrome_metrics, self.get_host_platform());
         let show_bottom_nav: bool = chrome.get_show_dock() && !is_keyboard_visible;
         let overlay_top_bar: bool = auto_hide_active && chrome.get_top_bar_allow_auto_hide();
         let top_inset: f32 = safe.get_top().max(0.0);
@@ -1617,10 +1618,11 @@ impl EuvAppShell {
         let has_bottom_nav: bool = bottom_nav.is_some();
         let dock_radius: f32 = geometry.get_radius_lg();
         let dock_host_pad: Edges = Edges::symmetric(CONTROL_INSET, CONTROL_INSET * 0.5);
+        let host_platform: PlatformKind = ctx.get_platform();
         let init_vp_size: Size = vp_sig.get_untracked();
         let init_safe_insets: SafeAreaInsets = safe_sig.get_untracked();
-        let init_chrome: ResolvedChromeLayout =
-            EuvChromeLayoutPolicy::resolve(&ShellViewportMetrics::new(
+        let init_chrome: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve_for_platform(
+            &ShellViewportMetrics::new(
                 init_vp_size.get_width().max(CHROME_MIN_VIEWPORT_CLAMP),
                 init_vp_size.get_height().max(CHROME_MIN_VIEWPORT_CLAMP),
                 init_safe_insets,
@@ -1628,7 +1630,9 @@ impl EuvAppShell {
                 false,
                 false,
                 bp_sig.get_untracked().is_compact(),
-            ));
+            ),
+            host_platform,
+        );
         let init_frameless_dock: bool = init_chrome.get_dock_frameless();
         let dock_frameless_cell: Rc<Cell<bool>> = Rc::new(Cell::new(init_frameless_dock));
         let dock_frameless_layout: Rc<Cell<bool>> = Rc::clone(&dock_frameless_cell);
@@ -2626,6 +2630,7 @@ impl EuvAppShell {
         let prev_dock_hidden: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let pre_reveal_targets: ShellChromePreRevealTargets = ShellChromePreRevealTargets {
             handle: handle.clone(),
+            host_platform,
             bp_sig,
             vp_sig,
             safe_sig,
@@ -2943,7 +2948,8 @@ impl EuvAppShell {
                     is_chrome_hidden,
                     breakpoint_tier.is_compact(),
                 );
-                let chrome: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve(&chrome_metrics);
+                let chrome: ResolvedChromeLayout =
+                    EuvChromeLayoutPolicy::resolve_for_platform(&chrome_metrics, host_platform);
                 let show_bottom_nav: bool = chrome.get_show_dock() && !is_keyboard_visible;
                 let dock_frameless: bool = chrome.get_dock_frameless();
                 dock_frameless_layout.set(dock_frameless);

@@ -36,6 +36,7 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.WebResourceRequest;
@@ -897,6 +898,7 @@ public final class EuvActivity extends Activity {
         private boolean pendingForcePresent = false;
         private long submitRetries = 0;
         private boolean imeWasVisible = false;
+        private volatile boolean imeAnimating = false;
         private long renderedFrames = 0;
         private double accumTotalMs = 0.0;
         private double accumStepMs = 0.0;
@@ -1080,9 +1082,38 @@ public final class EuvActivity extends Activity {
             setFocusableInTouchMode(true);
             applyViewRequestedFrameRate(targetFps);
             setOnApplyWindowInsetsListener((v, insets) -> {
-                applyWindowInsets(insets);
+                applyWindowInsets(insets, false);
                 return insets;
             });
+            if (Build.VERSION.SDK_INT >= 30) {
+                setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(
+                    WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE
+                ) {
+                    @Override
+                    public void onPrepare(WindowInsetsAnimation animation) {
+                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                            imeAnimating = true;
+                        }
+                    }
+                    @Override
+                    public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> running) {
+                        applyWindowInsets(insets, true);
+                        return insets;
+                    }
+                    @Override
+                    public void onEnd(WindowInsetsAnimation animation) {
+                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                            imeAnimating = false;
+                            if (hostWindow != null && hostWindow.getDecorView() != null) {
+                                WindowInsets live = hostWindow.getDecorView().getRootWindowInsets();
+                                if (live != null) {
+                                    applyWindowInsets(live, true);
+                                }
+                            }
+                        }
+                    }
+                });
+            }
         }
 
         private void applyViewRequestedFrameRate(float hz) {
@@ -1196,6 +1227,10 @@ public final class EuvActivity extends Activity {
         }
 
         void applyWindowInsets(WindowInsets insets) {
+            applyWindowInsets(insets, false);
+        }
+
+        void applyWindowInsets(WindowInsets insets, boolean fromImeAnimation) {
             if (insets == null) return;
             Context ctx = getContext();
             refreshDensity(ctx);
@@ -1208,10 +1243,8 @@ public final class EuvActivity extends Activity {
             Insets visibleEdges = insets.getInsets(edgeTypes);
             Insets ignoringEdges = insets.getInsetsIgnoringVisibility(edgeTypes);
             Insets ime = insets.getInsets(WindowInsets.Type.ime());
-            boolean imeVisible = ime.bottom > 0;
-            boolean imeHiddenNow = imeWasVisible && !imeVisible;
-            imeWasVisible = imeVisible;
             float d = displayDensity;
+            boolean acceptImeSample = fromImeAnimation || !imeAnimating;
             float top;
             float right;
             float bottom;
@@ -1237,15 +1270,29 @@ public final class EuvActivity extends Activity {
                 bottom = Math.max(roundInset, bottomPx / d);
                 left = Math.max(roundInset, leftPx / d);
             }
-            float imeHeight = ime.bottom / d;
+            float rawImeHeight = ime.bottom / d;
+            boolean rawImeVisible = ime.bottom > 0;
+            boolean imeVisible;
+            float imeHeight;
+            boolean imeHiddenNow;
             boolean changed;
             boolean shouldSync;
             synchronized (safeLock) {
+                if (acceptImeSample) {
+                    imeHeight = rawImeHeight;
+                    imeVisible = rawImeVisible;
+                    imeHiddenNow = imeWasVisible && !imeVisible;
+                    imeWasVisible = imeVisible;
+                } else {
+                    imeHeight = cachedImeHeight;
+                    imeVisible = lastSyncedImeVisible;
+                    imeHiddenNow = false;
+                }
                 changed = Math.abs(top - cachedSafeTop) > 0.25f
                     || Math.abs(right - cachedSafeRight) > 0.25f
                     || Math.abs(bottom - cachedSafeBottom) > 0.25f
                     || Math.abs(left - cachedSafeLeft) > 0.25f
-                    || Math.abs(imeHeight - cachedImeHeight) > 0.25f;
+                    || Math.abs(imeHeight - cachedImeHeight) > 1.0f;
                 boolean imeVisChanged = (imeVisible != lastSyncedImeVisible);
                 shouldSync = changed || imeHiddenNow || imeVisChanged || !insetsSyncedToNative;
                 cachedSafeTop = top;

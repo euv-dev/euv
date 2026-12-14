@@ -165,6 +165,9 @@ pub(crate) struct ChromeScrollObserver {
 pub(crate) struct ShellChromePreRevealTargets {
     /// Retained scene tree handle for synchronous chrome style updates.
     pub(crate) handle: SceneHandle,
+    /// Host platform identity driving platform-aware chrome policy resolution.
+    #[get(type(copy))]
+    pub(crate) host_platform: PlatformKind,
     /// Reactive responsive breakpoint tier signal.
     #[get(type(copy))]
     pub(crate) bp_sig: Signal<Breakpoint>,

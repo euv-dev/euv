@@ -9027,7 +9027,12 @@ impl App {
                                     if let Some(height_val_primary) =
                                         node.get_handlers().handler_for(&EventKind::Click(pos))
                                     {
+                                        let origin_rebuilt_in_place: bool = dist
+                                            <= GESTURE_TOUCH_SLOP_DP
+                                            && origin_hit
+                                                .is_some_and(|oh: NodeId| tree.get_node(oh).is_none());
                                         let matches_origin: bool = origin_hit.is_none()
+                                            || origin_rebuilt_in_place
                                             || Self::has_ancestor(tree, origin_hit, id)
                                             || Self::has_ancestor(tree, pressed, id);
                                         if matches_origin {

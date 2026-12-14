@@ -2605,13 +2605,63 @@ impl SceneTree {
             let _: &mut Self = self.set_keyboard_avoidance_pending(false);
             return self.restore_keyboard_lifted_overlay();
         }
-        let mut changed: bool = self.restore_keyboard_lifted_overlay();
+        let prev_lifted: Option<(NodeId, f32)> = {
+            let Self {
+                keyboard_lifted_overlay,
+                ..
+            } = self;
+            keyboard_lifted_overlay.take()
+        };
+        if let Some((prev_id, prev_dp)) = prev_lifted
+            && prev_dp.abs() > 0.01
+            && let Some(node) = self.get_node_mut(prev_id)
+        {
+            let cur_tf: Transform2D = node.style_ref().paint_ref().get_transform();
+            let _: &mut PaintStyle =
+                node.get_mut_style()
+                    .get_mut_paint()
+                    .set_transform(Transform2D::new(
+                        cur_tf.get_translate_x(),
+                        cur_tf.get_translate_y() + prev_dp,
+                        cur_tf.get_scale_x(),
+                        cur_tf.get_scale_y(),
+                        cur_tf.get_rotation_rad(),
+                    ));
+        }
+        let mut changed: bool = false;
         let Some(mut control_rect) = self.focused_input_visual_rect(focused_id) else {
-            return changed;
+            if let Some((prev_id, prev_dp)) = prev_lifted
+                && prev_dp.abs() > 0.01
+            {
+                self.mark_dirty(prev_id, DIRTY_COMPOSITE | DIRTY_PAINT);
+                return true;
+            }
+            return false;
         };
         if control_rect.get_height() <= 0.0 && control_rect.get_width() <= 0.0 {
+            if let Some((prev_id, prev_dp)) = prev_lifted
+                && prev_dp.abs() > 0.01
+                && let Some(node) = self.get_node_mut(prev_id)
+            {
+                let cur_tf: Transform2D = node.style_ref().paint_ref().get_transform();
+                let _: &mut PaintStyle =
+                    node.get_mut_style()
+                        .get_mut_paint()
+                        .set_transform(Transform2D::new(
+                            cur_tf.get_translate_x(),
+                            cur_tf.get_translate_y() - prev_dp,
+                            cur_tf.get_scale_x(),
+                            cur_tf.get_scale_y(),
+                            cur_tf.get_rotation_rad(),
+                        ));
+                let Self {
+                    keyboard_lifted_overlay,
+                    ..
+                } = self;
+                *keyboard_lifted_overlay = Some((prev_id, prev_dp));
+            }
             let _: &mut Self = self.set_keyboard_avoidance_pending(true);
-            return changed;
+            return false;
         }
         let visible_top: f32 = self.get_keyboard_safe_top() + KEYBOARD_INPUT_TOP_CLEARANCE_DP;
         let raw_bottom: f32 = vp_h - kb_h - KEYBOARD_INPUT_BOTTOM_CLEARANCE_DP;
@@ -2698,13 +2748,50 @@ impl SceneTree {
                 );
             }
         }
+        let mut next_lifted: Option<(NodeId, f32)> = None;
         if remaining_shift > 0.5
             && let Some(panel_id) = overlay_candidate
             && let Some(panel_bounds) = self.node_screen_bounds(panel_id)
         {
             let max_lift: f32 = (panel_bounds.get_y() - visible_top).max(0.0);
             let lift_dp: f32 = remaining_shift.min(max_lift);
-            if lift_dp > 0.5
+            if lift_dp > 0.5 {
+                next_lifted = Some((panel_id, lift_dp));
+            }
+        }
+        let steady_same_lift: bool = matches!(
+            (prev_lifted, next_lifted),
+            (Some((prev_id, prev_dp)), Some((next_id, next_dp)))
+                if prev_id == next_id && (next_dp - prev_dp).abs() <= 0.5
+        );
+        if steady_same_lift && let Some((prev_id, prev_dp)) = prev_lifted {
+            if let Some(panel_mut) = self.get_node_mut(prev_id) {
+                let cur_tf: Transform2D = panel_mut.style_ref().paint_ref().get_transform();
+                let _: &mut PaintStyle =
+                    panel_mut
+                        .get_mut_style()
+                        .get_mut_paint()
+                        .set_transform(Transform2D::new(
+                            cur_tf.get_translate_x(),
+                            cur_tf.get_translate_y() - prev_dp,
+                            cur_tf.get_scale_x(),
+                            cur_tf.get_scale_y(),
+                            cur_tf.get_rotation_rad(),
+                        ));
+            }
+            let Self {
+                keyboard_lifted_overlay,
+                ..
+            } = self;
+            *keyboard_lifted_overlay = Some((prev_id, prev_dp));
+        } else {
+            if let Some((prev_id, prev_dp)) = prev_lifted
+                && prev_dp.abs() > 0.01
+            {
+                self.mark_dirty(prev_id, DIRTY_COMPOSITE | DIRTY_PAINT);
+                changed = true;
+            }
+            if let Some((panel_id, lift_dp)) = next_lifted
                 && let Some(panel_mut) = self.get_node_mut(panel_id)
             {
                 let cur_tf: Transform2D = panel_mut.style_ref().paint_ref().get_transform();
