@@ -2737,3 +2737,197 @@ fn streaming_markdown_incremental_append_long_prefix_and_truncation_reset() {
     assert!(after_empty.is_empty());
     reset_reactive_runtime();
 }
+
+#[test]
+fn chat_message_expands_symmetrically_with_equal_margins_and_zero_text_truncation() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let vp_w: u32 = 360;
+    let lane_pad: f32 = 12.0;
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(vp_w, 780)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("symmetric chat card app");
+    let user_sig: Signal<String> = Signal::new(
+        "请帮我检查这段非常长的中文和英文混合消息在移动端的对话气泡宽度，确保左右边距完全一致并且末尾所有文字都完整换行展示绝对不被截断 END_MARKER_USER."
+            .to_string(),
+    );
+    let asst_sig: Signal<String> = Signal::new(
+        "这是一段包含 **加粗关键说明文字内容** 和超长内联代码 `/Users/vshengbro/code/euv-agent/app/src/pages/explorer/fn.rs` 的长回复，验证卡片最大宽度撑满阅读区域且左右间距完全一致，末尾文字绝不截断 END_MARKER_ASST."
+            .to_string(),
+    );
+    let idle_sig: Signal<bool> = Signal::new(false);
+    let nodes_slot: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+    let nodes_set: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&nodes_slot);
+    let _: NodeId = app.mount(move || {
+        let user_msg: NodeId = EuvChatMessage::new(ChatRole::User, user_sig, idle_sig, tokens)
+            .author("You")
+            .mount();
+        let asst_msg: NodeId = EuvChatMessage::new(ChatRole::Assistant, asst_sig, idle_sig, tokens)
+            .author("Agent")
+            .mount();
+        let user_full: NodeId = EuvChatMessage::new(ChatRole::User, user_sig, idle_sig, tokens)
+            .author("You")
+            .full_width_bubble(true)
+            .mount();
+        let asst_full: NodeId =
+            EuvChatMessage::new(ChatRole::Assistant, asst_sig, idle_sig, tokens)
+                .author("Agent")
+                .full_width_bubble(true)
+                .mount();
+        *nodes_set.borrow_mut() = vec![user_msg, asst_msg, user_full, asst_full];
+        let lane_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_MD))
+            Space::Padding(Edges::new(lane_pad, lane_pad, lane_pad, lane_pad))
+        };
+        view! {
+            column {
+                style: lane_st
+                { user_msg }
+                { asst_msg }
+                { user_full }
+                { asst_full }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("symmetric chat card frame");
+    let inner_lane_w: f32 = (vp_w as f32) - lane_pad * 2.0;
+    let nodes: Vec<NodeId> = nodes_slot.borrow().clone();
+    for (idx, msg_root) in nodes.into_iter().enumerate() {
+        let (bubble_bounds, overflow_nodes): (Rect, Vec<(String, Rect)>) =
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let bubble_id: NodeId = tree.children_vec(msg_root)[1];
+                    let b_rect: Rect = tree.node_screen_bounds(bubble_id).unwrap_or_default();
+                    let mut bad: Vec<(String, Rect)> = Vec::new();
+                    let mut stack: Vec<NodeId> = tree.children_vec(bubble_id);
+                    while let Some(nid) = stack.pop() {
+                        stack.extend(tree.children_vec(nid));
+                        if let Some(node) = tree.get_node(nid)
+                            && let NodeKind::Text(txt) = node.get_kind()
+                        {
+                            let t_rect: Rect = tree.node_screen_bounds(nid).unwrap_or_default();
+                            if t_rect.right() > b_rect.right() + 1.5
+                                || t_rect.get_x() < b_rect.get_x() - 1.5
+                            {
+                                bad.push((txt.clone(), t_rect));
+                            }
+                        }
+                    }
+                    (b_rect, bad)
+                },
+                (Rect::default(), Vec::new()),
+            );
+        let left_margin: f32 = bubble_bounds.get_x();
+        let right_margin: f32 = (vp_w as f32) - bubble_bounds.right();
+        if idx >= 2 {
+            assert!(
+                (left_margin - lane_pad).abs() <= 1.0 && (right_margin - lane_pad).abs() <= 1.0,
+                "full_width bubble[{idx}] must have exact equal left/right margins ({lane_pad}): left={left_margin:.1}, right={right_margin:.1}, bounds={bubble_bounds:?}"
+            );
+        } else {
+            assert!(
+                bubble_bounds.get_width() >= inner_lane_w * 0.93,
+                "default bubble[{idx}] must expand past legacy 82%/92% caps toward full lane ({inner_lane_w:.1}): bounds={bubble_bounds:?}"
+            );
+            assert!(
+                left_margin >= lane_pad - 1.0 && right_margin >= lane_pad - 1.0,
+                "default bubble[{idx}] must stay within symmetric lane margins: left={left_margin:.1}, right={right_margin:.1}"
+            );
+        }
+        assert!(
+            overflow_nodes.is_empty(),
+            "bubble[{idx}] text nodes overflowed or clipped bubble bounds {bubble_bounds:?}: {overflow_nodes:?}"
+        );
+    }
+    reset_reactive_runtime();
+}
+
+#[test]
+fn ai_chat_composer_allows_sending_via_enter_and_button_while_streaming() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(720, 480)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("composer stream send app");
+    let draft_sig: Signal<String> = Signal::new("follow-up one".to_string());
+    let streaming_sig: Signal<bool> = Signal::new(true);
+    let sent: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let sent_cb: Rc<RefCell<Vec<String>>> = Rc::clone(&sent);
+    let stopped: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let stopped_cb: Rc<Cell<u32>> = Rc::clone(&stopped);
+    let root_id: NodeId = app.mount(move || {
+        EuvChatComposer::new(draft_sig, streaming_sig, tokens)
+            .on_send(move |txt: &str| {
+                sent_cb.borrow_mut().push(txt.to_string());
+            })
+            .on_stop(move || {
+                stopped_cb.set(stopped_cb.get() + 1);
+            })
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("frame 1");
+    let send_btn: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| find_node_by_a11y_label(tree, root_id, CHAT_BTN_SEND),
+            None,
+        )
+        .expect("send button visible while streaming with non-empty draft");
+    let _: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| find_node_by_a11y_label(tree, root_id, CHAT_BTN_STOP),
+            None,
+        )
+        .expect("stop button stays visible while streaming");
+    let _: bool = fire_node_event(
+        &app,
+        Event::new(send_btn, EventKind::Click(Point::default())),
+    );
+    assert_eq!(sent.borrow().as_slice(), &["follow-up one"]);
+    assert_eq!(draft_sig.get_untracked(), "");
+    let _: FrameStats = app.step_frame().expect("frame 2");
+    let _: bool = draft_sig.set("follow-up two".to_string());
+    let _: FrameStats = app.step_frame().expect("frame 3");
+    let input_node: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| find_node_by_role(tree, root_id, A11yRole::TextInput),
+            None,
+        )
+        .expect("composer input");
+    let _: bool = fire_node_event(
+        &app,
+        Event::new(
+            input_node,
+            EventKind::KeyDown(KeyCode::Enter, Modifiers::default()),
+        ),
+    );
+    assert_eq!(
+        sent.borrow().as_slice(),
+        &["follow-up one", "follow-up two"]
+    );
+    assert_eq!(draft_sig.get_untracked(), "");
+    let _: FrameStats = app.step_frame().expect("frame 4");
+    let stop_btn_live: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| find_node_by_a11y_label(tree, root_id, CHAT_BTN_STOP),
+            None,
+        )
+        .expect("stop button stays live after send");
+    let _: bool = fire_node_event(
+        &app,
+        Event::new(stop_btn_live, EventKind::Click(Point::default())),
+    );
+    assert_eq!(stopped.get(), 1);
+    reset_reactive_runtime();
+}

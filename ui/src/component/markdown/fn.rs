@@ -2766,7 +2766,7 @@ pub(crate) fn expand_inline_words_for_wrap(
 #[inline(always)]
 #[must_use]
 pub(crate) fn inline_word_overflow(text_value: &str) -> TextOverflow {
-    if text_value.chars().count() <= 24 {
+    if text_value.is_ascii() && text_value.chars().count() <= 10 {
         TextOverflow::Clip
     } else {
         TextOverflow::Wrap
@@ -5050,7 +5050,6 @@ pub(crate) fn attach_image_lightbox_trigger(
         let suppress_next_click: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let last_click_info: Rc<Cell<Option<(u64, Point)>>> = Rc::new(Cell::new(None));
         let fg_col: Color = Color::hex(MD_LIGHTBOX_FG_RGB);
-        let caption_fg: Color = Color::hex(MD_LIGHTBOX_CAPTION_FG_RGB);
         let on_zoom_out: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let next_z: f32 = clamp_lightbox_zoom(zoom_sig.get_untracked() - MD_LIGHTBOX_ZOOM_STEP);
             let _: bool = zoom_sig.set_if_changed(next_z);
@@ -5232,246 +5231,195 @@ pub(crate) fn attach_image_lightbox_trigger(
             },
         ));
         let scene_build: SceneHandle = ctx_open.get_scene().clone();
-        let (preview_img, zoom_txt_node, chrome_wrap, caption_pill_opt): (
-            NodeId,
-            NodeId,
-            NodeId,
-            Option<NodeId>,
-        ) = scene_build.with_write(
-            |scene_tree: &mut SceneTree| {
-                let mut stage_st: Style = Style::default();
-                stage_st
-                    .get_mut_layout()
-                    .set_position(Position::Absolute)
-                    .set_top(Some(0.0))
-                    .set_right(Some(0.0))
-                    .set_bottom(Some(0.0))
-                    .set_left(Some(0.0))
-                    .set_width(Length::Percent(100.0))
-                    .set_height(Length::Percent(100.0))
-                    .set_flex_direction(FlexDirection::Column)
-                    .set_justify_content(JustifyContent::Center)
-                    .set_align_items(AlignItems::Center)
-                    .set_overflow(Overflow::Hidden);
-                stage_st.get_mut_paint().set_stop_scroll_propagation(true);
-                let stage_node: NodeId = scene_tree.create_view(stage_st);
-                let mut img_st: Style = Style::default();
-                img_st
-                    .get_mut_layout()
-                    .set_width(Length::Number(init_fit_w))
-                    .set_height(Length::Number(init_fit_h))
-                    .set_flex_shrink(0.0);
-                img_st
-                    .get_mut_paint()
-                    .set_radius(CornerRadius::all(live_g.get_radius_md()))
-                    .set_cursor(CursorIcon::Pointer)
-                    .set_stop_scroll_propagation(true)
-                    .set_stop_event_propagation(true);
-                let preview_id: NodeId = scene_tree.create_image(buf, img_st);
-                if let Some(node) = scene_tree.get_node_mut(preview_id) {
-                    let height_val: &mut EventHandlers = node.get_mut_handlers();
-                    height_val.set_on_click(Some(Rc::clone(&on_img_click)));
-                    height_val.set_on_pointer_down(Some(Rc::clone(&on_img_down)));
-                    height_val.set_on_pointer_move(Some(Rc::clone(&on_img_move)));
-                    height_val.set_on_pointer_up(Some(Rc::clone(&on_drag_end)));
-                    height_val.set_on_pointer_cancel(Some(Rc::clone(&on_drag_end)));
-                    height_val.set_on_scroll(Some(Rc::clone(&on_wheel_zoom)));
-                    let label: String = if alt_clean.is_empty() {
-                        MD_LIGHTBOX_A11Y_PREVIEW.to_string()
-                    } else {
-                        alt_clean.clone()
-                    };
-                    *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, label));
-                }
-                scene_tree.append_child(stage_node, preview_id);
-                let mut chrome_st: Style = Style::default();
-                chrome_st
-                    .get_mut_layout()
-                    .set_position(Position::Absolute)
-                    .set_bottom(Some(20.0 + init_safe.get_bottom()))
-                    .set_left(Some(0.0))
-                    .set_right(Some(0.0))
-                    .set_flex_direction(FlexDirection::Column)
-                    .set_justify_content(JustifyContent::Center)
-                    .set_align_items(AlignItems::Center)
-                    .set_row_gap(SPACE_SM)
-                    .set_column_gap(SPACE_SM);
-                let chrome_id: NodeId = scene_tree.create_view(chrome_st);
-                let sup_scrim: Rc<Cell<bool>> = Rc::clone(&suppress_next_click);
-                let on_scrim_click: EventHandler =
-                    Rc::new(RefCell::new(move |ui_event_primary: &Event| {
-                        let target: NodeId = ui_event_primary.get_target();
-                        if (target == lb_portal || target == stage_node || target == chrome_id)
-                            && !sup_scrim.replace(false)
-                        {
-                            let _: bool = open_sig.set_if_changed(false);
-                        }
-                    }));
-                if let Some(node) = scene_tree.get_node_mut(lb_portal) {
-                    node.get_mut_handlers().set_on_click(Some(on_scrim_click));
-                }
-                for scrim_id in [lb_portal, stage_node, chrome_id].into_iter() {
-                    if let Some(node) = scene_tree.get_node_mut(scrim_id) {
-                        let span_height: &mut EventHandlers = node.get_mut_handlers();
-                        span_height.set_on_pointer_up(Some(Rc::clone(&on_drag_end)));
-                        span_height.set_on_pointer_cancel(Some(Rc::clone(&on_drag_end)));
-                        span_height.set_on_scroll(Some(Rc::clone(&on_wheel_zoom)));
-                        span_height.set_on_key_down(Some(Rc::clone(&on_portal_key)));
-                    }
-                }
-                let mut pill_st: Style = Style::default();
-                pill_st
-                    .get_mut_layout()
-                    .set_flex_direction(FlexDirection::Row)
-                    .set_align_items(AlignItems::Center)
-                    .set_justify_content(JustifyContent::Center)
-                    .set_padding(Edges::symmetric(6.0, 10.0))
-                    .set_row_gap(SPACE_XS)
-                    .set_column_gap(SPACE_XS)
-                    .set_overflow(Overflow::Hidden);
-                pill_st
-                    .get_mut_paint()
-                    .set_background(Some(
-                        Color::hex(MD_LIGHTBOX_SURFACE_RGB)
-                            .with_alpha(MD_LIGHTBOX_TOOLBAR_BG_ALPHA),
-                    ))
-                    .set_border(Border::new(
-                        1.0,
-                        Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_BORDER_ALPHA),
-                    ))
-                    .set_radius(CornerRadius::all(RADIUS_PILL))
-                    .set_shadow(Some(live_g.get_shadow_lg()))
-                    .set_pointer_events(PointerEvents::Auto)
-                    .set_stop_event_propagation(true)
-                    .set_stop_scroll_propagation(true);
-                let pill_id: NodeId = scene_tree.create_view(pill_st);
-                let zoom_out_btn: NodeId = build_lightbox_icon_button(
-                    scene_tree,
-                    MD_LIGHTBOX_A11Y_ZOOM_OUT,
-                    paint_minus,
-                    on_zoom_out,
-                );
-                let mut reset_btn_st: Style = Style::default();
-                reset_btn_st
-                    .get_mut_layout()
-                    .set_flex_direction(FlexDirection::Row)
-                    .set_min_width(Length::Number(56.0))
-                    .set_height(Length::Number(MD_LIGHTBOX_BUTTON_SIZE))
-                    .set_flex_shrink(0.0)
-                    .set_padding(Edges::symmetric(0.0, 10.0))
-                    .set_justify_content(JustifyContent::Center)
-                    .set_align_items(AlignItems::Center)
-                    .set_overflow(Overflow::Hidden);
-                reset_btn_st
-                    .get_mut_paint()
-                    .set_background(Some(Color::hex(MD_LIGHTBOX_BUTTON_BACKGROUND)))
-                    .set_border(Border::new(
-                        1.0,
-                        Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_DIVIDER_ALPHA),
-                    ))
-                    .set_radius(CornerRadius::all(RADIUS_PILL))
-                    .set_cursor(CursorIcon::Pointer)
-                    .set_stop_event_propagation(true);
-                let reset_btn_id: NodeId = scene_tree.create_view(reset_btn_st);
-                if let Some(node) = scene_tree.get_node_mut(reset_btn_id) {
-                    node.get_mut_handlers().set_on_click(Some(on_zoom_reset));
-                    node.get_mut_interaction().set_focusable(true);
-                    *node.get_mut_a11y() = Some(A11yProps::new(
-                        A11yRole::Button,
-                        MD_LIGHTBOX_A11Y_RESET_ZOOM.to_string(),
-                    ));
-                }
-                let mut z_txt_st: Style = Style::default();
-                z_txt_st
-                    .get_mut_text()
-                    .set_family(FontFamily::Monospace)
-                    .set_font_size(12.5)
-                    .set_weight(FontWeight::SemiBold)
-                    .set_color(fg_col)
-                    .set_align(TextAlign::Center)
-                    .set_overflow(TextOverflow::Clip);
-                let z_txt_id: NodeId =
-                    scene_tree.create_text(format_lightbox_zoom_pct(1.0), z_txt_st);
-                scene_tree.append_child(reset_btn_id, z_txt_id);
-                let zoom_in_btn: NodeId = build_lightbox_icon_button(
-                    scene_tree,
-                    MD_LIGHTBOX_A11Y_ZOOM_IN,
-                    paint_plus,
-                    on_zoom_in,
-                );
-                let mut div_st: Style = Style::default();
-                div_st
-                    .get_mut_layout()
-                    .set_width(Length::Number(1.0))
-                    .set_height(Length::Number(18.0))
-                    .set_margin(Edges::symmetric(0.0, 2.0));
-                div_st.get_mut_paint().set_background(Some(
-                    Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_DIVIDER_ALPHA),
-                ));
-                let div_id: NodeId = scene_tree.create_view(div_st);
-                let close_btn: NodeId = build_lightbox_icon_button(
-                    scene_tree,
-                    MD_LIGHTBOX_A11Y_CLOSE,
-                    paint_close,
-                    on_close_btn,
-                );
-                scene_tree.append_children(
-                    pill_id,
-                    &[zoom_out_btn, reset_btn_id, zoom_in_btn, div_id, close_btn],
-                );
-                scene_tree.append_child(chrome_id, pill_id);
-                let cap_opt: Option<NodeId> = if !alt_clean.is_empty() {
-                    let max_cap_w: f32 = (init_vp.get_width() - 48.0).clamp(200.0, 640.0);
-                    let mut cap_box_st: Style = Style::default();
-                    cap_box_st
+        let (preview_img, zoom_txt_node, chrome_wrap): (NodeId, NodeId, NodeId) = scene_build
+            .with_write(
+                |scene_tree: &mut SceneTree| {
+                    let mut stage_st: Style = Style::default();
+                    stage_st
                         .get_mut_layout()
-                        .set_flex_direction(FlexDirection::Row)
-                        .set_max_width(Length::Number(max_cap_w))
-                        .set_padding(Edges::symmetric(4.0, 12.0))
+                        .set_position(Position::Absolute)
+                        .set_top(Some(0.0))
+                        .set_right(Some(0.0))
+                        .set_bottom(Some(0.0))
+                        .set_left(Some(0.0))
+                        .set_width(Length::Percent(100.0))
+                        .set_height(Length::Percent(100.0))
+                        .set_flex_direction(FlexDirection::Column)
                         .set_justify_content(JustifyContent::Center)
                         .set_align_items(AlignItems::Center)
                         .set_overflow(Overflow::Hidden);
-                    cap_box_st
+                    stage_st.get_mut_paint().set_stop_scroll_propagation(true);
+                    let stage_node: NodeId = scene_tree.create_view(stage_st);
+                    let mut img_st: Style = Style::default();
+                    img_st
+                        .get_mut_layout()
+                        .set_width(Length::Number(init_fit_w))
+                        .set_height(Length::Number(init_fit_h))
+                        .set_flex_shrink(0.0);
+                    img_st
+                        .get_mut_paint()
+                        .set_radius(CornerRadius::all(live_g.get_radius_md()))
+                        .set_cursor(CursorIcon::Pointer)
+                        .set_stop_scroll_propagation(true)
+                        .set_stop_event_propagation(true);
+                    let preview_id: NodeId = scene_tree.create_image(buf, img_st);
+                    if let Some(node) = scene_tree.get_node_mut(preview_id) {
+                        let height_val: &mut EventHandlers = node.get_mut_handlers();
+                        height_val.set_on_click(Some(Rc::clone(&on_img_click)));
+                        height_val.set_on_pointer_down(Some(Rc::clone(&on_img_down)));
+                        height_val.set_on_pointer_move(Some(Rc::clone(&on_img_move)));
+                        height_val.set_on_pointer_up(Some(Rc::clone(&on_drag_end)));
+                        height_val.set_on_pointer_cancel(Some(Rc::clone(&on_drag_end)));
+                        height_val.set_on_scroll(Some(Rc::clone(&on_wheel_zoom)));
+                        let label: String = if alt_clean.is_empty() {
+                            MD_LIGHTBOX_A11Y_PREVIEW.to_string()
+                        } else {
+                            alt_clean.clone()
+                        };
+                        *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, label));
+                    }
+                    scene_tree.append_child(stage_node, preview_id);
+                    let mut chrome_st: Style = Style::default();
+                    chrome_st
+                        .get_mut_layout()
+                        .set_position(Position::Absolute)
+                        .set_bottom(Some(20.0 + init_safe.get_bottom()))
+                        .set_left(Some(0.0))
+                        .set_right(Some(0.0))
+                        .set_flex_direction(FlexDirection::Column)
+                        .set_justify_content(JustifyContent::Center)
+                        .set_align_items(AlignItems::Center)
+                        .set_row_gap(SPACE_SM)
+                        .set_column_gap(SPACE_SM);
+                    let chrome_id: NodeId = scene_tree.create_view(chrome_st);
+                    let sup_scrim: Rc<Cell<bool>> = Rc::clone(&suppress_next_click);
+                    let on_scrim_click: EventHandler =
+                        Rc::new(RefCell::new(move |ui_event_primary: &Event| {
+                            let target: NodeId = ui_event_primary.get_target();
+                            if (target == lb_portal || target == stage_node || target == chrome_id)
+                                && !sup_scrim.replace(false)
+                            {
+                                let _: bool = open_sig.set_if_changed(false);
+                            }
+                        }));
+                    if let Some(node) = scene_tree.get_node_mut(lb_portal) {
+                        node.get_mut_handlers().set_on_click(Some(on_scrim_click));
+                    }
+                    for scrim_id in [lb_portal, stage_node, chrome_id].into_iter() {
+                        if let Some(node) = scene_tree.get_node_mut(scrim_id) {
+                            let span_height: &mut EventHandlers = node.get_mut_handlers();
+                            span_height.set_on_pointer_up(Some(Rc::clone(&on_drag_end)));
+                            span_height.set_on_pointer_cancel(Some(Rc::clone(&on_drag_end)));
+                            span_height.set_on_scroll(Some(Rc::clone(&on_wheel_zoom)));
+                            span_height.set_on_key_down(Some(Rc::clone(&on_portal_key)));
+                        }
+                    }
+                    let mut pill_st: Style = Style::default();
+                    pill_st
+                        .get_mut_layout()
+                        .set_flex_direction(FlexDirection::Row)
+                        .set_align_items(AlignItems::Center)
+                        .set_justify_content(JustifyContent::Center)
+                        .set_padding(Edges::symmetric(6.0, 10.0))
+                        .set_row_gap(SPACE_XS)
+                        .set_column_gap(SPACE_XS)
+                        .set_overflow(Overflow::Hidden);
+                    pill_st
                         .get_mut_paint()
                         .set_background(Some(
                             Color::hex(MD_LIGHTBOX_SURFACE_RGB)
-                                .with_alpha(MD_LIGHTBOX_CAPTION_BG_ALPHA),
+                                .with_alpha(MD_LIGHTBOX_TOOLBAR_BG_ALPHA),
                         ))
+                        .set_border(Border::new(
+                            1.0,
+                            Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_BORDER_ALPHA),
+                        ))
+                        .set_radius(CornerRadius::all(RADIUS_PILL))
+                        .set_shadow(Some(live_g.get_shadow_lg()))
+                        .set_pointer_events(PointerEvents::Auto)
+                        .set_stop_event_propagation(true)
+                        .set_stop_scroll_propagation(true);
+                    let pill_id: NodeId = scene_tree.create_view(pill_st);
+                    let zoom_out_btn: NodeId = build_lightbox_icon_button(
+                        scene_tree,
+                        MD_LIGHTBOX_A11Y_ZOOM_OUT,
+                        paint_minus,
+                        on_zoom_out,
+                    );
+                    let mut reset_btn_st: Style = Style::default();
+                    reset_btn_st
+                        .get_mut_layout()
+                        .set_flex_direction(FlexDirection::Row)
+                        .set_min_width(Length::Number(56.0))
+                        .set_height(Length::Number(MD_LIGHTBOX_BUTTON_SIZE))
+                        .set_flex_shrink(0.0)
+                        .set_padding(Edges::symmetric(0.0, 10.0))
+                        .set_justify_content(JustifyContent::Center)
+                        .set_align_items(AlignItems::Center)
+                        .set_overflow(Overflow::Hidden);
+                    reset_btn_st
+                        .get_mut_paint()
+                        .set_background(Some(Color::hex(MD_LIGHTBOX_BUTTON_BACKGROUND)))
                         .set_border(Border::new(
                             1.0,
                             Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_DIVIDER_ALPHA),
                         ))
-                        .set_radius(CornerRadius::all(live_g.get_radius_md()))
-                        .set_pointer_events(PointerEvents::Auto)
+                        .set_radius(CornerRadius::all(RADIUS_PILL))
+                        .set_cursor(CursorIcon::Pointer)
                         .set_stop_event_propagation(true);
-                    let cap_box_id: NodeId = scene_tree.create_view(cap_box_st);
-                    let mut cap_txt_st: Style = Style::default();
-                    cap_txt_st
-                        .get_mut_layout()
-                        .set_width(Length::Percent(100.0));
-                    cap_txt_st
+                    let reset_btn_id: NodeId = scene_tree.create_view(reset_btn_st);
+                    if let Some(node) = scene_tree.get_node_mut(reset_btn_id) {
+                        node.get_mut_handlers().set_on_click(Some(on_zoom_reset));
+                        node.get_mut_interaction().set_focusable(true);
+                        *node.get_mut_a11y() = Some(A11yProps::new(
+                            A11yRole::Button,
+                            MD_LIGHTBOX_A11Y_RESET_ZOOM.to_string(),
+                        ));
+                    }
+                    let mut z_txt_st: Style = Style::default();
+                    z_txt_st
                         .get_mut_text()
+                        .set_family(FontFamily::Monospace)
                         .set_font_size(12.5)
-                        .set_color(caption_fg)
+                        .set_weight(FontWeight::SemiBold)
+                        .set_color(fg_col)
                         .set_align(TextAlign::Center)
-                        .set_overflow(TextOverflow::Wrap);
-                    let cap_txt_id: NodeId = scene_tree.create_text(alt_clean.clone(), cap_txt_st);
-                    scene_tree.append_child(cap_box_id, cap_txt_id);
-                    scene_tree.append_child(chrome_id, cap_box_id);
-                    Some(cap_box_id)
-                } else {
-                    None
-                };
-                scene_tree.replace_children(lb_portal, vec![stage_node, chrome_id]);
-                (preview_id, z_txt_id, chrome_id, cap_opt)
-            },
-            (
-                NodeId::default(),
-                NodeId::default(),
-                NodeId::default(),
-                None,
-            ),
-        );
+                        .set_overflow(TextOverflow::Clip);
+                    let z_txt_id: NodeId =
+                        scene_tree.create_text(format_lightbox_zoom_pct(1.0), z_txt_st);
+                    scene_tree.append_child(reset_btn_id, z_txt_id);
+                    let zoom_in_btn: NodeId = build_lightbox_icon_button(
+                        scene_tree,
+                        MD_LIGHTBOX_A11Y_ZOOM_IN,
+                        paint_plus,
+                        on_zoom_in,
+                    );
+                    let mut div_st: Style = Style::default();
+                    div_st
+                        .get_mut_layout()
+                        .set_width(Length::Number(1.0))
+                        .set_height(Length::Number(18.0))
+                        .set_margin(Edges::symmetric(0.0, 2.0));
+                    div_st.get_mut_paint().set_background(Some(
+                        Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_DIVIDER_ALPHA),
+                    ));
+                    let div_id: NodeId = scene_tree.create_view(div_st);
+                    let close_btn: NodeId = build_lightbox_icon_button(
+                        scene_tree,
+                        MD_LIGHTBOX_A11Y_CLOSE,
+                        paint_close,
+                        on_close_btn,
+                    );
+                    scene_tree.append_children(
+                        pill_id,
+                        &[zoom_out_btn, reset_btn_id, zoom_in_btn, div_id, close_btn],
+                    );
+                    scene_tree.append_child(chrome_id, pill_id);
+                    scene_tree.replace_children(lb_portal, vec![stage_node, chrome_id]);
+                    (preview_id, z_txt_id, chrome_id)
+                },
+                (NodeId::default(), NodeId::default(), NodeId::default()),
+            );
         let handle_geo: SceneHandle = ctx_open.get_scene().clone();
         let handle_open: SceneHandle = ctx_open.get_scene().clone();
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -5494,7 +5442,6 @@ pub(crate) fn attach_image_lightbox_trigger(
                 let disp_w: f32 = (fit.0 * coord_z).max(1.0);
                 let disp_h: f32 = (fit.1 * coord_z).max(1.0);
                 let pct_str: String = format_lightbox_zoom_pct(coord_z);
-                let max_cap_w: f32 = (box_size.get_width() - 48.0).clamp(200.0, 640.0);
                 handle_geo.with_write(
                     |tree_ref: &mut SceneTree| {
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -5527,15 +5474,6 @@ pub(crate) fn attach_image_lightbox_trigger(
                                 .get_mut_layout()
                                 .set_bottom(Some(20.0 + safe.get_bottom()));
                             tree_ref.mark_dirty(chrome_wrap, dirty_l | DIRTY_PAINT);
-                        }
-                        if let Some(cap_id) = caption_pill_opt
-                            && let Some(normal_vec) = tree_ref.get_node_mut(cap_id)
-                        {
-                            normal_vec
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_max_width(Length::Number(max_cap_w));
-                            tree_ref.mark_dirty(cap_id, dirty_l | DIRTY_PAINT);
                         }
                     },
                     (),

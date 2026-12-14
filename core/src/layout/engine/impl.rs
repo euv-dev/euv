@@ -1310,18 +1310,24 @@ impl LayoutEngine {
             (None, false) => resolved_w.unwrap_or(content_outer_w),
         };
         let mut final_h: f32 = resolved_h.unwrap_or(content_outer_h);
+        final_w = final_w.clamp(min_w, max_w).max(0.0);
+        final_h = final_h.clamp(min_h, max_h).max(0.0);
         if let Some(ratio) = aspect_ratio
             && ratio.is_finite()
             && ratio > 0.0
         {
             if resolved_w.is_some() && resolved_h.is_none() {
-                final_h = final_w / ratio;
+                final_h = (final_w / ratio).clamp(min_h, max_h).max(0.0);
+                if max_h.is_finite() && final_h * ratio + 0.5 < final_w {
+                    final_w = (final_h * ratio).clamp(min_w, max_w).max(0.0);
+                }
             } else if resolved_h.is_some() && resolved_w.is_none() {
-                final_w = final_h * ratio;
+                final_w = (final_h * ratio).clamp(min_w, max_w).max(0.0);
+                if max_w.is_finite() && final_w / ratio + 0.5 < final_h {
+                    final_h = (final_w / ratio).clamp(min_h, max_h).max(0.0);
+                }
             }
         }
-        final_w = final_w.clamp(min_w, max_w).max(0.0);
-        final_h = final_h.clamp(min_h, max_h).max(0.0);
         let final_size: Size = Size::new(final_w, final_h);
         let mut final_deps: u8 = own_deps | (child_deps & LAYOUT_DEP_VIEWPORT);
         let mut final_min_aw: f32 = 0.0;

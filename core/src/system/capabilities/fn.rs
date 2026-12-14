@@ -96,6 +96,18 @@ pub fn clear_theme_query_bridge() {
     EXTERNAL_THEME_QUERY_BRIDGE.store(null_mut(), Ordering::Release);
 }
 
+/// Updates the process-local clipboard fallback cache without invoking OS or DOM clipboard commands.
+///
+/// # Arguments
+///
+/// - `&str` - UTF-8 text string to store in the in-process fallback cache.
+pub fn cache_clipboard_text(text: &str) {
+    if let Some(cache_guard) = safe_rwlock_write(&NATIVE_CLIPBOARD_CACHE) {
+        let mut cache_guard: RwLockWriteGuard<'_, Option<String>> = cache_guard;
+        *cache_guard = Some(text.to_string());
+    }
+}
+
 /// Clears the process-local clipboard fallback cache for isolated tests.
 pub fn clear_clipboard_cache() {
     if let Some(cache_guard) = safe_rwlock_write(&NATIVE_CLIPBOARD_CACHE) {
@@ -140,6 +152,22 @@ pub fn read_system_clipboard() -> Option<String> {
     }
     safe_rwlock_read(&NATIVE_CLIPBOARD_CACHE)
         .and_then(|guard: RwLockReadGuard<'_, Option<String>>| guard.clone())
+}
+
+/// Requests UTF-8 plain text from the host OS or browser clipboard asynchronously, invoking `on_ready` immediately on native targets and via `navigator.clipboard.readText()` with cache fallback on WebAssembly.
+///
+/// # Arguments
+///
+/// - `ClipboardReadCallback` - Callback receiving `Some(String)` when clipboard text is available, or `None` otherwise.
+pub fn request_system_clipboard(on_ready: ClipboardReadCallback) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_read_clipboard_async(on_ready);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        on_ready(read_system_clipboard());
+    }
 }
 
 /// Maps the Windows registry `AppsUseLightTheme` DWORD value into `ThemeMode`.

@@ -17,6 +17,10 @@ pub struct EventHandlers {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) on_click: Option<EventHandler>,
+    /// Secondary right-click / context menu callback.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) on_context_menu: Option<EventHandler>,
     /// Pointer down callback.
     #[debug(skip)]
     #[get(skip)]

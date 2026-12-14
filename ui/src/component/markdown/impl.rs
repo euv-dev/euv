@@ -509,6 +509,91 @@ impl EuvMarkdownListItem {
     }
 }
 
+/// Constructors for custom `EuvCodeBlock` header actions.
+impl EuvCodeBlockAction {
+    /// Creates an icon-only top-right header action button with an accessible label and click callback.
+    ///
+    /// # Arguments
+    ///
+    /// - `EuvIconName` - Native vector icon glyph rendered inside the button.
+    /// - `LabelStr` - Accessible button label.
+    /// - `CallbackFn` - Click callback invoked when the user activates this action.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured icon-only header action descriptor.
+    #[must_use]
+    pub fn icon<LabelStr, CallbackFn>(
+        icon: EuvIconName,
+        label: LabelStr,
+        on_click: CallbackFn,
+    ) -> Self
+    where
+        LabelStr: Into<String>,
+        CallbackFn: Fn(&Event) + 'static,
+    {
+        Self {
+            label: label.into(),
+            icon: Some(icon),
+            show_label: false,
+            on_click: Some(Rc::new(on_click)),
+        }
+    }
+
+    /// Creates a text-labeled top-right header action button with a click callback.
+    ///
+    /// # Arguments
+    ///
+    /// - `LabelStr` - Visible and accessible button label.
+    /// - `CallbackFn` - Click callback invoked when the user activates this action.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured text-labeled header action descriptor.
+    #[must_use]
+    pub fn text<LabelStr, CallbackFn>(label: LabelStr, on_click: CallbackFn) -> Self
+    where
+        LabelStr: Into<String>,
+        CallbackFn: Fn(&Event) + 'static,
+    {
+        Self {
+            label: label.into(),
+            icon: None,
+            show_label: true,
+            on_click: Some(Rc::new(on_click)),
+        }
+    }
+
+    /// Creates an icon-and-text top-right header action button with a click callback.
+    ///
+    /// # Arguments
+    ///
+    /// - `EuvIconName` - Native vector icon glyph rendered before the label.
+    /// - `LabelStr` - Visible and accessible button label.
+    /// - `CallbackFn` - Click callback invoked when the user activates this action.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured icon-and-text header action descriptor.
+    #[must_use]
+    pub fn icon_text<LabelStr, CallbackFn>(
+        icon: EuvIconName,
+        label: LabelStr,
+        on_click: CallbackFn,
+    ) -> Self
+    where
+        LabelStr: Into<String>,
+        CallbackFn: Fn(&Event) + 'static,
+    {
+        Self {
+            label: label.into(),
+            icon: Some(icon),
+            show_label: true,
+            on_click: Some(Rc::new(on_click)),
+        }
+    }
+}
+
 /// Fluent builder helpers for `EuvCodeBlock`.
 impl EuvCodeBlock {
     /// Sets the syntax-highlighting language using `EuvCodeLanguage` (e.g. `EuvCodeLanguage::Rust`, `EuvCodeLanguage::Custom("my-dsl".into())`, or any string convertible via `Into<EuvCodeLanguage>`).
@@ -642,6 +727,70 @@ impl EuvCodeBlock {
     #[must_use]
     pub fn collapsed_by_default(mut self, collapsed: bool) -> Self {
         self.set_collapsed_by_default(collapsed);
+        self
+    }
+
+    /// Controls whether the icon-only expand/collapse toggle button is shown in the top-right header (`false` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source code block.
+    /// - `bool` - `true` to render the icon-only expand/collapse button, `false` to hide it.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated code block.
+    #[must_use]
+    pub fn show_collapse_button(mut self, enabled: bool) -> Self {
+        self.set_show_collapse_button(enabled);
+        self
+    }
+
+    /// Controls whether the built-in fullscreen action button is shown in the top-right header (`true` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source code block.
+    /// - `bool` - `true` to render the built-in fullscreen button, `false` to omit it.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated code block.
+    #[must_use]
+    pub fn show_fullscreen_button(mut self, enabled: bool) -> Self {
+        self.set_show_fullscreen_button(Some(enabled));
+        self
+    }
+
+    /// Replaces the custom top-right header action button list rendered after built-in toolbar actions.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source code block.
+    /// - `Vec<EuvCodeBlockAction>` - Ordered list of custom header actions.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated code block.
+    #[must_use]
+    pub fn header_actions(mut self, actions: Vec<EuvCodeBlockAction>) -> Self {
+        self.set_header_actions(actions);
+        self
+    }
+
+    /// Appends one custom top-right header action button after built-in toolbar actions.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source code block.
+    /// - `EuvCodeBlockAction` - Custom header action descriptor.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated code block.
+    #[must_use]
+    pub fn header_action(mut self, action: EuvCodeBlockAction) -> Self {
+        self.get_mut_header_actions().push(action);
         self
     }
 
@@ -1189,6 +1338,9 @@ impl EuvCodeBlock {
             size_mode,
             fill_height,
             collapsed_by_default,
+            show_collapse_button,
+            show_fullscreen_button,
+            header_actions,
             default_preview,
             preview_disabled,
             text_select,
@@ -1196,6 +1348,8 @@ impl EuvCodeBlock {
             ..
         } = self;
         let fill_parent_height: bool = *fill_height;
+        let show_collapse_toggle: bool = *show_collapse_button;
+        let show_fullscreen_btn: bool = show_fullscreen_button.unwrap_or(true);
         let init_collapsed: bool = *collapsed_by_default;
         let preview_kind: Option<CodePreviewKind> = if *preview_disabled {
             None
@@ -1362,24 +1516,128 @@ impl EuvCodeBlock {
             .set_column_gap(SPACE_XS)
             .set_overflow(Overflow::Hidden);
         let right_row: NodeId = tree.create_view(right_st);
-        let toggle_btn_st: Style = toolbar_action_button_style(tokens, false, false, false);
-        let toggle_hover_paint: PaintStyle =
-            toolbar_action_button_style(tokens, false, true, false).get_paint();
-        let init_toggle_label: &'static str = if init_collapsed {
-            CODE_BUTTON_EXPAND
+        let toggle_btn_pair: Option<(NodeId, NodeId)> = if show_collapse_toggle {
+            let init_toggle_label: &'static str = if init_collapsed {
+                CODE_BUTTON_EXPAND
+            } else {
+                CODE_BUTTON_COLLAPSE
+            };
+            let on_toggle_btn: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+                let next: bool = !collapsed_sig.get_untracked();
+                let _: bool = collapsed_sig.set_if_changed(next);
+            }));
+            let paint_toggle_icon = move |bounds: Rect, draw_commands: &mut DisplayList| {
+                let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+                let icon_fg: Color =
+                    resolve_toolbar_action_surface(cur_tok.get_palette(), false, false).get_fg();
+                let icon_name: EuvIconName = if collapsed_sig.get_untracked() {
+                    EuvIconName::ChevronDown
+                } else {
+                    EuvIconName::ChevronUp
+                };
+                draw_euv_icon(icon_name, bounds, draw_commands, icon_fg);
+            };
+            Some(mount_toolbar_icon_button_in_tree(
+                tree,
+                ctx.get_scene().clone(),
+                base_tokens,
+                init_toggle_label,
+                on_toggle_btn,
+                paint_toggle_icon,
+            ))
         } else {
-            CODE_BUTTON_COLLAPSE
+            None
         };
-        let toggle_btn: NodeId = tree.create_view(toggle_btn_st);
-        let mut toggle_lbl_st: Style = Style::default();
-        toggle_lbl_st
-            .get_mut_text()
-            .set_font_size(11.0)
-            .set_weight(FontWeight::SemiBold)
-            .set_color(action_surface.get_fg())
-            .set_overflow(TextOverflow::Clip);
-        let toggle_lbl: NodeId = tree.create_text(init_toggle_label.to_string(), toggle_lbl_st);
-        tree.append_child(toggle_btn, toggle_lbl);
+        let mut custom_action_nodes: Vec<NodeId> = Vec::with_capacity(header_actions.len());
+        let mut custom_pill_entries: Vec<(NodeId, Option<NodeId>, Option<NodeId>)> = Vec::new();
+        for action in header_actions.iter() {
+            let cb_opt: Option<CodeBlockActionCallback> = action.on_click.clone();
+            let on_action_click: EventHandler = Rc::new(RefCell::new(move |ev: &Event| {
+                if let Some(cb) = cb_opt.as_ref() {
+                    cb(ev);
+                }
+            }));
+            let action_label: String = action.get_label().clone();
+            if let Some(icon_name) = action.get_icon()
+                && !action.get_show_label()
+            {
+                let paint_custom_icon = move |bounds: Rect, draw_commands: &mut DisplayList| {
+                    let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+                    let icon_fg: Color =
+                        resolve_toolbar_action_surface(cur_tok.get_palette(), false, false)
+                            .get_fg();
+                    draw_euv_icon(icon_name, bounds, draw_commands, icon_fg);
+                };
+                let (btn_id, _): (NodeId, NodeId) = mount_toolbar_icon_button_in_tree(
+                    tree,
+                    ctx.get_scene().clone(),
+                    base_tokens,
+                    action_label,
+                    on_action_click,
+                    paint_custom_icon,
+                );
+                custom_action_nodes.push(btn_id);
+            } else {
+                let mut act_btn_st: Style =
+                    toolbar_action_button_style(tokens, false, false, false);
+                act_btn_st.get_mut_layout().set_column_gap(SPACE_XS);
+                let act_hover_paint: PaintStyle =
+                    toolbar_action_button_style(tokens, false, true, false).get_paint();
+                let act_btn: NodeId = tree.create_view(act_btn_st);
+                let icon_node_opt: Option<NodeId> =
+                    action.get_icon().map(|icon_name: EuvIconName| {
+                        let icon_st: Style = style! {
+                            Width::Size(Length::Number(13.0))
+                            Height::Size(Length::Number(13.0))
+                            Flex::Shrink(FlexFactor::None)
+                        };
+                        let paint_act_icon: CanvasDrawCallback = Rc::new(RefCell::new(
+                            move |bounds: Rect, draw_commands: &mut DisplayList| {
+                                let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+                                let icon_fg: Color = resolve_toolbar_action_surface(
+                                    cur_tok.get_palette(),
+                                    false,
+                                    false,
+                                )
+                                .get_fg();
+                                draw_euv_icon(icon_name, bounds, draw_commands, icon_fg);
+                            },
+                        ));
+                        let c_node: NodeId = tree.create_canvas_with_caching(
+                            icon_st,
+                            CanvasCaching::RetainedStatic,
+                            paint_act_icon,
+                        );
+                        tree.append_child(act_btn, c_node);
+                        c_node
+                    });
+                let lbl_node_opt: Option<NodeId> =
+                    if action.get_show_label() || icon_node_opt.is_none() {
+                        let mut act_lbl_st: Style = Style::default();
+                        act_lbl_st
+                            .get_mut_text()
+                            .set_font_size(11.0)
+                            .set_weight(FontWeight::SemiBold)
+                            .set_color(action_surface.get_fg())
+                            .set_overflow(TextOverflow::Clip);
+                        let lbl_id: NodeId = tree.create_text(action_label.clone(), act_lbl_st);
+                        tree.append_child(act_btn, lbl_id);
+                        Some(lbl_id)
+                    } else {
+                        None
+                    };
+                if let Some(a_node) = tree.get_node_mut(act_btn) {
+                    a_node
+                        .get_mut_handlers()
+                        .set_on_click(Some(on_action_click));
+                    a_node.get_mut_interaction().set_focusable(true);
+                    let _: &mut SceneNode = a_node.set_hover_style(Some(act_hover_paint));
+                    *a_node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Button, action_label));
+                }
+                custom_action_nodes.push(act_btn);
+                custom_pill_entries.push((act_btn, icon_node_opt, lbl_node_opt));
+            }
+        }
         let preview_btn_pair: Option<(NodeId, NodeId)> = preview_kind.map(|_: CodePreviewKind| {
             let p_btn_st: Style = toolbar_action_button_style(tokens, false, false, false);
             let p_hover_paint: PaintStyle =
@@ -1662,6 +1920,8 @@ impl EuvCodeBlock {
         inline_copy_slot.set((copy_btn, copy_txt_node));
         let header_scene: SceneHandle = ctx.get_scene().clone();
         let header_first_run: Cell<bool> = Cell::new(true);
+        let custom_pills_for_theme: Vec<(NodeId, Option<NodeId>, Option<NodeId>)> =
+            custom_pill_entries.clone();
         let (header_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
@@ -1704,25 +1964,32 @@ impl EuvCodeBlock {
                         }
                         let next_hover: PaintStyle =
                             toolbar_action_button_style(live_tok, false, true, false).get_paint();
-                        if let Some(bn) = scene_tree.get_node_mut(toggle_btn) {
-                            let _: &mut PaintStyle = bn
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_act.get_bg()))
-                                .set_border(Border::new(
-                                    live_geom.get_border_width(),
-                                    live_act.get_border(),
-                                ))
-                                .set_radius(CornerRadius::all(live_geom.get_radius_sm()));
-                            let _: &mut SceneNode = bn.set_hover_style(Some(next_hover));
-                            scene_tree.mark_dirty(toggle_btn, DIRTY_PAINT);
-                        }
-                        if let Some(ln) = scene_tree.get_node_mut(toggle_lbl) {
-                            let _: &mut TextStyle = ln
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(live_act.get_fg());
-                            scene_tree.mark_dirty(toggle_lbl, DIRTY_PAINT);
+                        for (act_btn, icon_opt, lbl_opt) in custom_pills_for_theme.iter() {
+                            if let Some(ab_node) = scene_tree.get_node_mut(*act_btn) {
+                                let _: &mut PaintStyle = ab_node
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(live_act.get_bg()))
+                                    .set_border(Border::new(
+                                        live_geom.get_border_width(),
+                                        live_act.get_border(),
+                                    ))
+                                    .set_radius(CornerRadius::all(live_geom.get_radius_sm()));
+                                let _: &mut SceneNode = ab_node.set_hover_style(Some(next_hover));
+                                scene_tree.mark_dirty(*act_btn, DIRTY_PAINT);
+                            }
+                            if let Some(icon_id) = icon_opt {
+                                scene_tree.mark_dirty(*icon_id, DIRTY_PAINT);
+                            }
+                            if let Some(lbl_id) = lbl_opt
+                                && let Some(al_node) = scene_tree.get_node_mut(*lbl_id)
+                            {
+                                let _: &mut TextStyle = al_node
+                                    .get_mut_style()
+                                    .get_mut_text()
+                                    .set_color(live_act.get_fg());
+                                scene_tree.mark_dirty(*lbl_id, DIRTY_PAINT);
+                            }
                         }
                         if let Some((p_btn, p_lbl)) = preview_btn_pair {
                             if let Some(pb_node) = scene_tree.get_node_mut(p_btn) {
@@ -1762,10 +2029,17 @@ impl EuvCodeBlock {
         });
         mark_theme_owned(
             tree,
-            &[
-                header_row, dot_red, dot_yellow, dot_green, toggle_btn, toggle_lbl, div_node,
-            ],
+            &[header_row, dot_red, dot_yellow, dot_green, div_node],
         );
+        for (act_btn, icon_opt, lbl_opt) in custom_pill_entries.into_iter() {
+            mark_theme_owned(tree, &[act_btn]);
+            if let Some(icon_id) = icon_opt {
+                mark_theme_owned(tree, &[icon_id]);
+            }
+            if let Some(lbl_id) = lbl_opt {
+                mark_theme_owned(tree, &[lbl_id]);
+            }
+        }
         if let Some((p_btn, p_lbl)) = preview_btn_pair {
             mark_theme_owned(tree, &[p_btn, p_lbl]);
         }
@@ -1993,19 +2267,6 @@ impl EuvCodeBlock {
                 (),
             );
         }));
-        let on_toggle_btn: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
-            let next: bool = !collapsed_sig.get_untracked();
-            let _: bool = collapsed_sig.set_if_changed(next);
-        }));
-        if let Some(t_node) = tree.get_node_mut(toggle_btn) {
-            t_node.get_mut_handlers().set_on_click(Some(on_toggle_btn));
-            t_node.get_mut_interaction().set_focusable(true);
-            let _: &mut SceneNode = t_node.set_hover_style(Some(toggle_hover_paint));
-            *t_node.get_mut_a11y() = Some(A11yProps::new(
-                A11yRole::Button,
-                init_toggle_label.to_string(),
-            ));
-        }
         let handle_collapse: SceneHandle = ctx.get_scene().clone();
         let ctx_preview: Context = ctx.clone();
         let code_for_preview: Rc<str> = Rc::from(code.as_str());
@@ -2111,17 +2372,14 @@ impl EuvCodeBlock {
                                 .set_radius(next_hdr_radius);
                             scene_tree.mark_dirty(header_row, DIRTY_PAINT);
                         }
-                        if let Some(t_btn) = scene_tree.get_node_mut(toggle_btn) {
-                            *t_btn.get_mut_a11y() = Some(A11yProps::new(
-                                A11yRole::Button,
-                                next_toggle_lbl.to_string(),
-                            ));
-                        }
-                        if let Some(t_lbl) = scene_tree.get_node_mut(toggle_lbl) {
-                            let _: &mut SceneNode =
-                                t_lbl.set_kind(NodeKind::Text(next_toggle_lbl.to_string()));
-                            let dirty_text_layout: u16 = DIRTY_TEXT | DIRTY_LAYOUT;
-                            scene_tree.mark_dirty(toggle_lbl, dirty_text_layout | DIRTY_PAINT);
+                        if let Some((toggle_btn, toggle_icon)) = toggle_btn_pair {
+                            if let Some(t_btn) = scene_tree.get_node_mut(toggle_btn) {
+                                *t_btn.get_mut_a11y() = Some(A11yProps::new(
+                                    A11yRole::Button,
+                                    next_toggle_lbl.to_string(),
+                                ));
+                            }
+                            scene_tree.mark_dirty(toggle_icon, DIRTY_PAINT);
                         }
                         if let Some((p_btn, p_lbl)) = preview_btn_pair {
                             if let Some(pb_n) = scene_tree.get_node_mut(p_btn) {
@@ -2162,15 +2420,23 @@ impl EuvCodeBlock {
             })
         });
         tree.attach_scope(root, collapse_scope);
-        let fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
-            .a11y_label(CODE_BUTTON_FULLSCREEN)
-            .on_click_handler(on_open_fs_handler)
-            .mount_in_tree(tree, ctx.get_scene().clone());
+        let mut right_children: Vec<NodeId> = Vec::with_capacity(4 + custom_action_nodes.len());
         if let Some((p_btn, _)) = preview_btn_pair {
-            tree.append_children(right_row, &[p_btn, toggle_btn, copy_btn, fs_btn]);
-        } else {
-            tree.append_children(right_row, &[toggle_btn, copy_btn, fs_btn]);
+            right_children.push(p_btn);
         }
+        if let Some((t_btn, _)) = toggle_btn_pair {
+            right_children.push(t_btn);
+        }
+        right_children.push(copy_btn);
+        if show_fullscreen_btn {
+            let fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
+                .a11y_label(CODE_BUTTON_FULLSCREEN)
+                .on_click_handler(on_open_fs_handler)
+                .mount_in_tree(tree, ctx.get_scene().clone());
+            right_children.push(fs_btn);
+        }
+        right_children.extend(custom_action_nodes);
+        tree.append_children(right_row, &right_children);
         if let Some(p_host) = preview_host_opt {
             tree.append_children(
                 root,
@@ -2730,11 +2996,11 @@ impl EuvMarkdownInlineCode {
         txt_st
             .get_mut_layout()
             .set_max_width(Length::Percent(100.0))
-            .set_overflow(Overflow::Hidden);
+            .set_min_width(Length::Number(0.0));
         txt_st
             .get_mut_text()
-            .set_overflow(TextOverflow::Clip)
-            .set_align(TextAlign::Center)
+            .set_overflow(TextOverflow::Wrap)
+            .set_align(TextAlign::Left)
             .set_font_size(12.0)
             .set_family(FontFamily::Monospace)
             .set_weight(FontWeight::Normal)
@@ -3144,13 +3410,16 @@ impl EuvMarkdownParagraph {
                 &resolved,
                 is_badge_hint,
             );
+            let ratio: f32 = (buf.get_width().max(1) as f32) / (buf.get_height().max(1) as f32);
             let mut img_st: Style = Style::default();
             img_st
                 .get_mut_layout()
                 .set_width(Length::Number(dw))
-                .set_height(Length::Number(dh))
-                .set_flex_shrink(0.0)
-                .set_max_width(Length::Percent(100.0));
+                .set_height(Length::Auto)
+                .set_max_width(Length::Percent(100.0))
+                .set_max_height(Length::Number(dh))
+                .set_aspect_ratio(Some(ratio))
+                .set_flex_shrink(0.0);
             img_st
                 .get_mut_paint()
                 .set_radius(CornerRadius::all(geometry.get_radius_sm()));
@@ -3178,35 +3447,28 @@ impl EuvMarkdownParagraph {
             return host_id;
         }
         let alt_trimmed: &str = alt.trim();
-        let placeholder_node: NodeId = if !alt_trimmed.is_empty() {
-            let mut cap_st: Style = Style::default();
-            cap_st
-                .get_mut_layout()
-                .set_max_width(Length::Percent(100.0));
-            cap_st
-                .get_mut_text()
-                .set_font_size(if is_badge_hint { 11.0 } else { 12.0 })
-                .set_color(palette.get_muted_foreground());
-            tree.create_text(alt_trimmed.to_string(), cap_st)
-        } else {
-            let mut skel_st: Style = Style::default();
-            skel_st
-                .get_mut_layout()
-                .set_width(Length::Number(MD_BADGE_MIN_WIDTH))
-                .set_height(Length::Number(if is_badge_hint {
-                    MD_BADGE_HEIGHT
-                } else {
-                    18.0
-                }))
-                .set_flex_shrink(0.0)
-                .set_overflow(Overflow::Hidden);
-            skel_st
-                .get_mut_paint()
-                .set_radius(CornerRadius::all(geometry.get_radius_sm()))
-                .set_background(Some(palette.get_muted().with_alpha(96)))
-                .set_pointer_events(PointerEvents::None);
-            tree.create_view(skel_st)
-        };
+        let mut skel_st: Style = Style::default();
+        skel_st
+            .get_mut_layout()
+            .set_width(Length::Number(MD_BADGE_MIN_WIDTH))
+            .set_height(Length::Number(if is_badge_hint {
+                MD_BADGE_HEIGHT
+            } else {
+                18.0
+            }))
+            .set_flex_shrink(0.0)
+            .set_overflow(Overflow::Hidden);
+        skel_st
+            .get_mut_paint()
+            .set_radius(CornerRadius::all(geometry.get_radius_sm()))
+            .set_background(Some(palette.get_muted().with_alpha(64)))
+            .set_pointer_events(PointerEvents::None);
+        let placeholder_node: NodeId = tree.create_view(skel_st);
+        if !alt_trimmed.is_empty()
+            && let Some(node) = tree.get_node_mut(placeholder_node)
+        {
+            *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, alt_trimmed.to_string()));
+        }
         if let Some(lb_portal) = lb_portal_opt {
             tree.append_children(host_id, &[placeholder_node, lb_portal]);
         } else {
@@ -3234,13 +3496,17 @@ impl EuvMarkdownParagraph {
                             if scene_tree.get_node(host_id).is_none() {
                                 return;
                             }
+                            let ratio: f32 =
+                                (buf.get_width().max(1) as f32) / (buf.get_height().max(1) as f32);
                             let mut img_st: Style = Style::default();
                             img_st
                                 .get_mut_layout()
                                 .set_width(Length::Number(dw))
-                                .set_height(Length::Number(dh))
-                                .set_flex_shrink(0.0)
-                                .set_max_width(Length::Percent(100.0));
+                                .set_height(Length::Auto)
+                                .set_max_width(Length::Percent(100.0))
+                                .set_max_height(Length::Number(dh))
+                                .set_aspect_ratio(Some(ratio))
+                                .set_flex_shrink(0.0);
                             img_st
                                 .get_mut_paint()
                                 .set_radius(CornerRadius::all(radius_sm));
@@ -6376,7 +6642,6 @@ impl EuvMarkdownImage {
         tokens: ThemeTokens,
         lb_portal: NodeId,
     ) -> Vec<NodeId> {
-        let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
         let (dw, dh): (f32, f32) = EuvMarkdownParagraph::fit_image_dims(
             buf.get_width(),
@@ -6384,12 +6649,16 @@ impl EuvMarkdownImage {
             MD_IMAGE_MAX_DISPLAY_WIDTH,
             MD_IMAGE_MAX_DISPLAY_HEIGHT,
         );
+        let ratio: f32 = (buf.get_width().max(1) as f32) / (buf.get_height().max(1) as f32);
         let mut img_st: Style = Style::default();
         img_st
             .get_mut_layout()
             .set_width(Length::Number(dw))
-            .set_height(Length::Number(dh))
-            .set_max_width(Length::Percent(100.0));
+            .set_height(Length::Auto)
+            .set_max_width(Length::Percent(100.0))
+            .set_max_height(Length::Number(dh))
+            .set_aspect_ratio(Some(ratio))
+            .set_flex_shrink(0.0);
         img_st
             .get_mut_paint()
             .set_radius(CornerRadius::all(geometry.get_radius_md()))
@@ -6409,19 +6678,7 @@ impl EuvMarkdownImage {
             buf_slot,
             (alt.to_string(), tokens),
         );
-        let mut out: Vec<NodeId> = Vec::with_capacity(3);
-        out.push(img_node);
-        if !alt.trim().is_empty() {
-            let mut cap_st: Style = Style::default();
-            cap_st.get_mut_layout().set_width(Length::Percent(100.0));
-            cap_st
-                .get_mut_text()
-                .set_font_size(12.0)
-                .set_color(palette.get_muted_foreground());
-            out.push(tree.create_text(alt.trim().to_string(), cap_st));
-        }
-        out.push(lb_portal);
-        out
+        vec![img_node, lb_portal]
     }
 }
 
@@ -6449,6 +6706,7 @@ impl EuvMarkdownImage {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
             .set_width(Length::Percent(100.0))
+            .set_flex_shrink(0.0)
             .set_align_items(AlignItems::Start)
             .set_row_gap(SPACE_XS)
             .set_column_gap(SPACE_XS)
@@ -6486,23 +6744,18 @@ impl EuvMarkdownImage {
                     .set_width(Length::Percent(100.0))
                     .set_max_width(Length::Number(MD_IMAGE_MAX_DISPLAY_WIDTH))
                     .set_height(Length::Number(MD_IMAGE_LOADING_PLACEHOLDER_HEIGHT))
-                    .set_justify_content(JustifyContent::Center)
-                    .set_align_items(AlignItems::Center)
+                    .set_flex_shrink(0.0)
                     .set_overflow(Overflow::Hidden);
                 ph_st
                     .get_mut_paint()
-                    .set_background(Some(palette.get_muted().with_alpha(96)))
+                    .set_background(Some(palette.get_muted().with_alpha(44)))
                     .set_radius(CornerRadius::all(geometry.get_radius_md()))
                     .set_pointer_events(PointerEvents::None);
                 let ph_id: NodeId = tree.create_view(ph_st);
-                if !alt_trimmed.is_empty() {
-                    let mut txt_st: Style = Style::default();
-                    txt_st
-                        .get_mut_text()
-                        .set_font_size(12.5)
-                        .set_color(palette.get_muted_foreground());
-                    let txt_id: NodeId = tree.create_text(alt_trimmed.clone(), txt_st);
-                    tree.append_child(ph_id, txt_id);
+                if !alt_trimmed.is_empty()
+                    && let Some(node) = tree.get_node_mut(ph_id)
+                {
+                    *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, alt_trimmed));
                 }
                 tree.append_children(root_id, &[ph_id, portal_id]);
                 (root_id, portal_id)
@@ -7083,6 +7336,7 @@ impl EuvMarkdown {
                                     .line_numbers(true)
                                     .size_mode(active_cb_mode)
                                     .collapsed_by_default(cb_collapsed)
+                                    .show_collapse_button(cb_collapsed)
                                     .allow_preview(allow_cb_preview);
                                 if let Some(mode) = code_select {
                                     cb_block = cb_block.text_select(mode);
@@ -7242,6 +7496,7 @@ impl EuvMarkdown {
                         .line_numbers(true)
                         .size_mode(active_cb_mode)
                         .collapsed_by_default(cb_collapsed)
+                        .show_collapse_button(cb_collapsed)
                         .allow_preview(allow_cb_preview);
                     if let Some(mode) = code_select {
                         cb_block = cb_block.text_select(mode);

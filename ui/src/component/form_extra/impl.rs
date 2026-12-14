@@ -157,6 +157,7 @@ impl EuvTextarea {
                 on_change: on_change_cb
             }
         };
+        attach_input_context_menu(node, base_tokens);
         let handle: SceneHandle = ctx.get_scene().clone();
         let prev_key: Cell<ThemeKey> = Cell::new(tok.key());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {

@@ -861,6 +861,14 @@ pub fn euv_web_boot() {
         on_move.as_ref().unchecked_ref(),
     ));
     on_move.forget();
+    let on_ctx_menu: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |ev: JsValue| {
+        web_prevent_default(&ev);
+    }) as Box<dyn FnMut(JsValue)>);
+    drop(
+        canvas
+            .add_event_listener_with_callback("contextmenu", on_ctx_menu.as_ref().unchecked_ref()),
+    );
+    on_ctx_menu.forget();
     let canvas_down: HtmlCanvasElement = canvas.clone();
     let on_down: Closure<dyn FnMut(web_sys::PointerEvent)> =
         Closure::wrap(Box::new(move |cursor_point: web_sys::PointerEvent| {
@@ -1034,6 +1042,9 @@ pub fn euv_web_boot() {
             );
             let ime_active: bool = WEB_IME_ACTIVE.with(Cell::get);
             let cmd_or_ctrl: bool = mods.get_ctrl() || mods.get_meta();
+            if cmd_or_ctrl && matches!(key.as_str(), "v" | "V") {
+                return;
+            }
             let is_nav_or_edit_key: bool = matches!(
                 key.as_str(),
                 WEB_KEY_ARROW_UP
@@ -1045,9 +1056,12 @@ pub fn euv_web_boot() {
                     | WEB_KEY_BACKSPACE
                     | WEB_KEY_DELETE
             );
+            let is_undo_redo: bool = matches!(key.as_str(), "z" | "Z" | "y" | "Y");
+            let is_cut_key: bool = matches!(key.as_str(), "x" | "X");
             let should_prevent: bool = if cmd_or_ctrl {
                 matches!(code_str.as_str(), WEB_CODE_KEY_K | WEB_CODE_KEY_A)
-                    || (ime_active && is_nav_or_edit_key)
+                    || is_undo_redo
+                    || (ime_active && (is_nav_or_edit_key || is_cut_key))
             } else if ime_active {
                 is_nav_or_edit_key || key.as_str() == WEB_KEY_TAB
             } else {
@@ -1088,7 +1102,7 @@ pub fn euv_web_boot() {
                 web_queue_text_input(pasted);
             }
         }) as Box<dyn FnMut(JsValue)>);
-    drop(win.add_event_listener_with_callback(WEB_EVENT_PASTE, on_paste.as_ref().unchecked_ref()));
+    drop(doc.add_event_listener_with_callback(WEB_EVENT_PASTE, on_paste.as_ref().unchecked_ref()));
     on_paste.forget();
     let on_copy: Closure<dyn FnMut(JsValue)> =
         Closure::wrap(Box::new(move |ui_event_inner: JsValue| {
@@ -1103,6 +1117,19 @@ pub fn euv_web_boot() {
         }) as Box<dyn FnMut(JsValue)>);
     drop(doc.add_event_listener_with_callback(WEB_EVENT_COPY, on_copy.as_ref().unchecked_ref()));
     on_copy.forget();
+    let on_cut: Closure<dyn FnMut(JsValue)> =
+        Closure::wrap(Box::new(move |ui_event_cut: JsValue| {
+            if web_is_copy_proxy_event(&ui_event_cut) {
+                return;
+            }
+            if let Some(cut_text) = web_cut_selected_text()
+                && web_write_copy_event_text(&ui_event_cut, &cut_text)
+            {
+                web_prevent_default(&ui_event_cut);
+            }
+        }) as Box<dyn FnMut(JsValue)>);
+    drop(doc.add_event_listener_with_callback(WEB_EVENT_CUT, on_cut.as_ref().unchecked_ref()));
+    on_cut.forget();
     let win_resize: Window = win.clone();
     let on_resize: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
         WEB_OBSERVER_HAS_RECT.with(|flag: &Cell<bool>| flag.set(false));
@@ -1930,10 +1957,40 @@ fn web_selected_text_snapshot() -> Option<String> {
             return None;
         };
         let (app, _): &(App, ShowcaseState) = guard.as_ref()?;
-        app.get_scene()
+        let selected: Option<String> = app
+            .get_scene()
             .get_selected_text()
-            .filter(|text_value: &String| !text_value.is_empty())
+            .filter(|text_value: &String| !text_value.is_empty());
+        if let Some(ref text) = selected {
+            cache_clipboard_text(text.as_str());
+        }
+        selected
     })
+}
+
+/// Cuts and returns the selected text from the focused editable input in the active WebAssembly showcase scene without invoking DOM `execCommand`.
+///
+/// # Returns
+///
+/// - `Option<String>` - Non-empty cut UTF-8 text, or `None` when nothing was cut.
+#[cfg(target_arch = "wasm32")]
+fn web_cut_selected_text() -> Option<String> {
+    let cut_text: Option<String> =
+        WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+            let Ok(mut guard) = slot.try_borrow_mut() else {
+                return None;
+            };
+            let (app, _): &mut (App, ShowcaseState) = guard.as_mut()?;
+            app.take_cut_selection()
+                .filter(|text_value: &String| !text_value.is_empty())
+        });
+    if cut_text.is_some() {
+        WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
+        if let Some(win) = window() {
+            web_start_raf_pump(&win);
+        }
+    }
+    cut_text
 }
 
 /// Writes `text` into a DOM `copy` event's `clipboardData.setData("text/plain", text)`.
@@ -2552,14 +2609,12 @@ fn web_pointer_from_dom(
         point_coords.alt_key(),
         point_coords.meta_key(),
     );
-    PointerEvent::new(
-        pid,
-        device,
-        Point::new(pos_x, pos_y),
-        PointerButton::Primary,
-        pressure,
-        mods,
-    )
+    let btn: PointerButton = match point_coords.button() {
+        2 => PointerButton::Secondary,
+        1 => PointerButton::Auxiliary,
+        _ => PointerButton::Primary,
+    };
+    PointerEvent::new(pid, device, Point::new(pos_x, pos_y), btn, pressure, mods)
 }
 
 /// Returns whether any interactive game/simulation viewport is active in the WebAssembly showcase without allocating a route `String`.
@@ -3456,6 +3511,33 @@ fn web_report_host_refresh_rate(measured_hz: f32) {
     }
 }
 
+/// Resolves the live Web presentation path from an actively presented frame, returning `None` on idle or `SkippedNoDamage` frames so telemetry never oscillates between `GpuDirect` and `GpuUpload`.
+///
+/// # Arguments
+///
+/// - `&FrameStats` - Frame telemetry emitted by `App::step_game_frame`.
+/// - `bool` - Whether `App::is_idle()` reported an idle/no-damage tick.
+///
+/// # Returns
+///
+/// - `Option<ShowcaseWebPresentationPath>` - Updated active presentation path for rendered frames, or `None` to keep the previous path on skipped/idle ticks.
+#[must_use]
+pub fn resolve_web_live_presentation_path(
+    stats: &FrameStats,
+    is_idle: bool,
+) -> Option<ShowcaseWebPresentationPath> {
+    if is_idle || stats.present_outcome() == PresentOutcome::SkippedNoDamage {
+        return None;
+    }
+    if stats.get_gpu_direct_draw() {
+        Some(ShowcaseWebPresentationPath::GpuDirect)
+    } else if stats.get_active_mode() == RenderMode::Software {
+        Some(ShowcaseWebPresentationPath::Canvas2d)
+    } else {
+        Some(ShowcaseWebPresentationPath::GpuUpload)
+    }
+}
+
 /// Steps one coalesced WebAssembly frame during `requestAnimationFrame` with accurate real-time `dt_secs`.
 ///
 /// # Arguments
@@ -3486,14 +3568,9 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
             app.set_adaptive_switch_mode(desired_mode);
         }
         let step_stats: Option<FrameStats> = app.step_game_frame(dt_secs).ok();
-        if let Some(stats) = step_stats {
-            let live_path: ShowcaseWebPresentationPath = if stats.get_gpu_direct_draw() {
-                ShowcaseWebPresentationPath::GpuDirect
-            } else if stats.get_active_mode() == RenderMode::Software {
-                ShowcaseWebPresentationPath::Canvas2d
-            } else {
-                ShowcaseWebPresentationPath::GpuUpload
-            };
+        if let Some(stats) = step_stats
+            && let Some(live_path) = resolve_web_live_presentation_path(&stats, app.is_idle())
+        {
             WEB_DUAL_CANVAS_COORDINATOR.with(|cell: &RefCell<ShowcaseWebDualCanvasCoordinator>| {
                 if let Ok(mut coord_mut) = cell.try_borrow_mut()
                     && coord_mut.get_active().get_path() != live_path

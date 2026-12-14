@@ -18,3 +18,33 @@ pub const CHECKBOX_BOX_SIZE: f32 = 18.0;
 
 /// Maximum `EuvCheckbox` corner radius so the rounded-square box never reads as a circular radio.
 pub const CHECKBOX_MAX_RADIUS: f32 = 5.0;
+
+/// Overlay stack identifier for the native input right-click context menu.
+pub(crate) const INPUT_CTX_MENU_OVERLAY_NAME: &str = "EuvInputContextMenu";
+
+/// Accessible label for the floating input context menu card.
+pub(crate) const INPUT_CTX_MENU_A11Y: &str = "Input context menu";
+
+/// Fixed width in logical pixels for the floating input context menu card.
+pub(crate) const INPUT_CTX_MENU_WIDTH: f32 = 172.0;
+
+/// Estimated height in logical pixels used to clamp the floating input context menu inside the viewport.
+pub(crate) const INPUT_CTX_MENU_EST_HEIGHT: f32 = 148.0;
+
+/// Uniform row height in logical pixels for input context menu items.
+pub(crate) const INPUT_CTX_MENU_ITEM_HEIGHT: f32 = 32.0;
+
+/// Minimum viewport edge margin in logical pixels for clamped input context menus.
+pub(crate) const INPUT_CTX_MENU_MARGIN: f32 = 8.0;
+
+/// Accessible and visible label for the Cut context menu action.
+pub(crate) const INPUT_CTX_LABEL_CUT: &str = "Cut";
+
+/// Accessible and visible label for the Copy context menu action.
+pub(crate) const INPUT_CTX_LABEL_COPY: &str = "Copy";
+
+/// Accessible and visible label for the Paste context menu action.
+pub(crate) const INPUT_CTX_LABEL_PASTE: &str = "Paste";
+
+/// Accessible and visible label for the Select All context menu action.
+pub(crate) const INPUT_CTX_LABEL_SELECT_ALL: &str = "Select All";

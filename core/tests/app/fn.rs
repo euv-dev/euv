@@ -6246,3 +6246,429 @@ fn slide_fade_transition_invalidates_subtree_bounds_so_revealed_controls_stay_cl
         "revealed slide-fade child button must fire click"
     );
 }
+
+#[test]
+fn secondary_right_click_dispatches_context_menu_without_triggering_click() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 240).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
+    let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let ctx_pos: Rc<Cell<Option<Point>>> = Rc::new(Cell::new(None));
+    let clicks_build: Rc<Cell<u32>> = Rc::clone(&clicks);
+    let ctx_pos_build: Rc<Cell<Option<Point>>> = Rc::clone(&ctx_pos);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .direction(FlexDirection::Column)
+                .padding(Edges::all(12.0)),
+        );
+        let row_btn: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(48.0))
+                .direction(FlexDirection::Row)
+                .background(Color::rgb(240, 244, 248)),
+        );
+        let label: NodeId = ctx.text("Thread Row".to_string(), Style::default());
+        let c_cb: Rc<Cell<u32>> = Rc::clone(&clicks_build);
+        ctx.on_click(row_btn, move |_: &Event| {
+            c_cb.set(c_cb.get().saturating_add(1));
+        });
+        let cm_cb: Rc<Cell<Option<Point>>> = Rc::clone(&ctx_pos_build);
+        ctx.on_context_menu(row_btn, move |ev: &Event| {
+            if let EventKind::ContextMenu(pt) = ev.get_kind() {
+                cm_cb.set(Some(*pt));
+            }
+        });
+        ctx.append(row_btn, label);
+        ctx.append(root, row_btn);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let wid: WindowId = app.get_window_state().get_id();
+    let right_pt: Point = Point::new(80.0, 32.0);
+    let right_ev: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        right_pt,
+        PointerButton::Secondary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, right_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, right_ev));
+    let _: FrameStats = app.step_frame().expect("post right-click frame");
+    assert_eq!(ctx_pos.get(), Some(right_pt));
+    assert_eq!(clicks.get(), 0);
+}
+
+#[test]
+fn interactive_wheel_event_on_custom_scroll_handler_delivers_full_delta_without_truncation() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 300).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::Web, 2.0, SafeAreaInsets::default());
+    let mut app: App = App::with_platform(config_spec, Box::new(backend)).unwrap();
+    let received_dy: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
+    let received_cb: Rc<Cell<f32>> = Rc::clone(&received_dy);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let stage: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .background(Color::rgb(12, 12, 16)),
+        );
+        let dy_cell: Rc<Cell<f32>> = Rc::clone(&received_cb);
+        ctx.on_scroll(stage, move |ev: &Event| {
+            if let EventKind::Scroll(delta) = ev.get_kind() {
+                dy_cell.set(dy_cell.get() + delta.get_y());
+            }
+        });
+        stage
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(200.0, 150.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("wheel frame");
+    assert!(
+        (received_dy.get() + 48.0).abs() < 0.05,
+        "non-ScrollView custom wheel handler must receive full delta (-48.0) on interactive platforms, got {}",
+        received_dy.get()
+    );
+}
+
+#[test]
+fn incremental_gpu_image_atlas_widens_to_4096_before_resetting_shelves() {
+    let mut atlas: IncrementalGpuImageAtlas = IncrementalGpuImageAtlas::default();
+    let mut placements: Vec<GpuImagePlacement> = Vec::with_capacity(4);
+    for idx in 0..4u32 {
+        let mut pixels: Vec<u8> = vec![0u8; 2044 * 1533 * 4];
+        let val: u8 = ((idx + 1) * 53) as u8;
+        pixels[0] = val;
+        let last_idx: usize = pixels.len() - 4;
+        pixels[last_idx] = val;
+        let placed: GpuImagePlacement = atlas
+            .insert_or_get(2044, 1533, pixels.as_slice())
+            .expect("2044x1533 photo placement");
+        placements.push(placed);
+    }
+    assert_eq!(atlas.get_width(), 4096);
+    assert_eq!(atlas.get_height(), 4096);
+    assert_eq!(
+        atlas.get_shelf_reset_epoch(),
+        0,
+        "4 large 2044x1533 photos must fit by widening 2048 -> 4096 with zero shelf resets"
+    );
+    assert_eq!(placements.len(), 4);
+}
+
+#[test]
+fn input_select_all_cut_prioritizes_focused_input_and_spans_full_panned_width() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(420, 220).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
+    let doc_text_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let input_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let changed_val: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let doc_set: Rc<Cell<NodeId>> = Rc::clone(&doc_text_slot);
+    let input_set: Rc<Cell<NodeId>> = Rc::clone(&input_slot);
+    let changed_cb: Rc<RefCell<String>> = Rc::clone(&changed_val);
+    let long_value: String = "abcdefghijklmnopqrstuvwxyz0123456789_long_tail".to_string();
+    let long_mount: String = long_value.clone();
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .direction(FlexDirection::Column)
+                .gap(12.0)
+                .padding(Edges::all(12.0)),
+        );
+        let doc_txt: NodeId = ctx.text("Document Heading".to_string(), Style::default());
+        let mut input_st: Style = Style::default()
+            .width(Length::Number(140.0))
+            .height(Length::Number(36.0))
+            .padding(Edges::symmetric(8.0, 10.0))
+            .background(Color::rgb(255, 255, 255));
+        let _: &mut TextStyle = input_st.get_mut_text().set_font_size(14.0);
+        let input_id: NodeId = ctx.input(
+            InputNodeState::new(
+                long_mount.clone(),
+                String::new(),
+                long_mount.len(),
+                false,
+                false,
+                false,
+            ),
+            input_st,
+        );
+        let cb_ref: Rc<RefCell<String>> = Rc::clone(&changed_cb);
+        ctx.on_change(input_id, move |ev: &Event| {
+            if let EventKind::Change(next_val) = ev.get_kind() {
+                *cb_ref.borrow_mut() = next_val.clone();
+            }
+        });
+        doc_set.set(doc_txt);
+        input_set.set(input_id);
+        ctx.append(root, doc_txt);
+        ctx.append(root, input_id);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let doc_id: NodeId = doc_text_slot.get();
+    let input_id: NodeId = input_slot.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_text_selection(Some(SelectionState::single(doc_id, 0, 8)));
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_id));
+            if let Some(node) = tree.get_node_mut(input_id)
+                && let NodeKind::Input(state) = node.get_mut_kind()
+            {
+                state.set_caret(long_value.len());
+            }
+            let dirty_mask: u16 = DIRTY_LAYOUT + DIRTY_PAINT + DIRTY_TEXT;
+            tree.mark_dirty(input_id, dirty_mask);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().expect("focused input frame");
+    let wid: WindowId = app.get_window_state().get_id();
+    let cmd_mods: Modifiers = Modifiers::new(false, false, false, true);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('a'), cmd_mods, false),
+    ));
+    assert_eq!(
+        app.get_scene().get_selected_text().as_deref(),
+        Some(long_value.as_str())
+    );
+    let mut dl: DisplayList = DisplayList::default();
+    let sel_color: Color = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, Size::new(420.0, 220.0), 1.0, COLOR_WHITE, &mut dl);
+            tree.effective_selection_color(input_id)
+        },
+        DEFAULT_TEXT_SELECTION_COLOR,
+    );
+    let max_sel_w: f32 = dl
+        .get_commands()
+        .iter()
+        .filter_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::FillRoundedRect { rect, color, .. } if *color == sel_color => {
+                Some(rect.get_width())
+            }
+            _ => None,
+        })
+        .fold(0.0_f32, f32::max);
+    assert!(
+        max_sel_w >= 120.0,
+        "panned single-line Cmd+A selection highlight must span full text width, got {max_sel_w}"
+    );
+    let caret_count: usize = dl
+        .get_commands()
+        .iter()
+        .filter(|cmd: &&DrawCommand| {
+            matches!(
+                cmd,
+                DrawCommand::FillRoundedRect { rect, .. }
+                    if rect.get_width() <= 2.5 && rect.get_height() >= 10.0
+            )
+        })
+        .count();
+    assert_eq!(
+        caret_count, 0,
+        "blinking caret must be hidden while an active input range selection is displayed"
+    );
+    let cut_res: Option<String> = app.cut_selection();
+    assert_eq!(cut_res.as_deref(), Some(long_value.as_str()));
+    assert_eq!(changed_val.borrow().as_str(), "");
+    assert_eq!(app.read_clipboard().as_deref(), Some(long_value.as_str()));
+}
+
+#[test]
+fn take_cut_selection_returns_removed_text_and_none_when_unfocused() {
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(400, 200)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("take cut selection app");
+    let input_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let input_set: Rc<Cell<NodeId>> = Rc::clone(&input_slot);
+    let last_change: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let change_sink: Rc<RefCell<String>> = Rc::clone(&last_change);
+    let mount_fn = move || -> NodeId {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .direction(FlexDirection::Column)
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0)),
+        );
+        let init_val: String = "cut me please".to_string();
+        let inp: NodeId = ctx.input(
+            InputNodeState::new(
+                init_val.clone(),
+                String::new(),
+                init_val.len(),
+                false,
+                false,
+                false,
+            ),
+            Style::default()
+                .width(Length::Number(240.0))
+                .height(Length::Number(36.0)),
+        );
+        let on_change_cb = move |ev: &Event| {
+            if let EventKind::Change(val) = ev.get_kind() {
+                *change_sink.borrow_mut() = val.clone();
+            }
+        };
+        ctx.on_change(inp, on_change_cb);
+        ctx.append(root, inp);
+        input_set.set(inp);
+        root
+    };
+    let _: NodeId = app.mount(mount_fn);
+    let _: FrameStats = app.step_frame().expect("cut frame 1");
+    assert_eq!(app.take_cut_selection(), None);
+    let inp_id: NodeId = input_slot.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(inp_id));
+            if let Some(node) = tree.get_node_mut(inp_id)
+                && let NodeKind::Input(state) = node.get_mut_kind()
+            {
+                state.select_all();
+            }
+            let mask: u16 = DIRTY_LAYOUT + DIRTY_PAINT + DIRTY_TEXT;
+            tree.mark_dirty(inp_id, mask);
+        },
+        (),
+    );
+    assert_eq!(app.take_cut_selection().as_deref(), Some("cut me please"));
+    assert_eq!(last_change.borrow().as_str(), "");
+    assert_eq!(app.take_cut_selection(), None);
+    let plain_view_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let disabled_inp_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let fixed_barrier_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let pv_set: Rc<Cell<NodeId>> = Rc::clone(&plain_view_slot);
+    let di_set: Rc<Cell<NodeId>> = Rc::clone(&disabled_inp_slot);
+    let fb_set: Rc<Cell<NodeId>> = Rc::clone(&fixed_barrier_slot);
+    let mut cfg2: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg2
+        .get_mut_window()
+        .set_size(400, 240)
+        .set_render(RenderConfig::software());
+    let mut app2: App = App::headless(cfg2).expect("context menu branches app");
+    let mount_fn2 = move || -> NodeId {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .direction(FlexDirection::Column)
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0)),
+        );
+        let plain: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(180.0))
+                .height(Length::Number(40.0)),
+        );
+        let disabled_inp: NodeId = ctx.input(
+            InputNodeState::new("locked".to_string(), String::new(), 6, false, false, true),
+            Style::default()
+                .width(Length::Number(180.0))
+                .height(Length::Number(40.0)),
+        );
+        let no_cb_inp: NodeId = ctx.input(
+            InputNodeState::new(
+                "plain cut".to_string(),
+                String::new(),
+                9,
+                false,
+                false,
+                false,
+            ),
+            Style::default()
+                .width(Length::Number(180.0))
+                .height(Length::Number(40.0)),
+        );
+        let mut barrier_st: Style = Style::default()
+            .width(Length::Number(120.0))
+            .height(Length::Number(40.0));
+        let _: &mut LayoutStyle = barrier_st
+            .get_mut_layout()
+            .set_position(Position::Fixed)
+            .set_left(Some(220.0))
+            .set_top(Some(10.0));
+        let _: &mut PaintStyle = barrier_st.get_mut_paint().set_stop_event_propagation(true);
+        let barrier: NodeId = ctx.view(barrier_st);
+        ctx.append_many(root, &[plain, disabled_inp, no_cb_inp, barrier]);
+        pv_set.set(plain);
+        di_set.set(disabled_inp);
+        fb_set.set(no_cb_inp);
+        root
+    };
+    let _: NodeId = app2.mount(mount_fn2);
+    let _: FrameStats = app2.step_frame().expect("ctx branches frame");
+    let wid2: WindowId = app2.get_window_state().get_id();
+    let pv_id: NodeId = plain_view_slot.get();
+    let no_cb_id: NodeId = fixed_barrier_slot.get();
+    app2.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(pv_id));
+        },
+        (),
+    );
+    assert_eq!(app2.take_cut_selection(), None);
+    app2.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(no_cb_id));
+            if let Some(node) = tree.get_node_mut(no_cb_id)
+                && let NodeKind::Input(state) = node.get_mut_kind()
+            {
+                state.select_all();
+            }
+        },
+        (),
+    );
+    assert_eq!(app2.take_cut_selection().as_deref(), Some("plain cut"));
+    let _dis_id: NodeId = disabled_inp_slot.get();
+    let pts: [Point; 4] = [
+        Point::new(-50.0, -50.0),
+        Point::new(20.0, 20.0),
+        Point::new(20.0, 60.0),
+        Point::new(250.0, 25.0),
+    ];
+    for pt in pts.into_iter() {
+        app2.dispatch_window_event(WindowEvent::PointerDown(
+            wid2,
+            PointerEvent::new(
+                1,
+                PointerDevice::Mouse,
+                pt,
+                PointerButton::Secondary,
+                1.0,
+                Modifiers::default(),
+            ),
+        ));
+    }
+}

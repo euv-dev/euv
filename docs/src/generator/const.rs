@@ -177,7 +177,7 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{padding:10px 12
 .sidebar,.toc,.code-wrap pre,.table-wrap,.search-results,.mermaid-body,.math-display{scrollbar-width:none;-ms-overflow-style:none}
 .sidebar::-webkit-scrollbar,.toc::-webkit-scrollbar,.code-wrap pre::-webkit-scrollbar,.table-wrap::-webkit-scrollbar,.search-results::-webkit-scrollbar,.mermaid-body::-webkit-scrollbar,.math-display::-webkit-scrollbar{width:0;height:0;display:none}
 .toc-title{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted-fg);margin-bottom:10px}
-.toc a{display:block;font-size:12.5px;color:var(--muted-fg);padding:4px 0 4px 8px;border-left:2px solid transparent;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toc a{display:flex;align-items:center;min-height:30px;line-height:1.35;font-size:12.5px;color:var(--muted-fg);padding:4px 8px;border-left:2px solid transparent;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .toc a:hover{background:var(--muted);}.toc a.active{color:var(--fg);font-weight:600;border-left-color:var(--accent)}.toc a.lvl3{padding-left:18px}.toc a.lvl4{padding-left:28px}
 .toc-disclosure{display:none;margin:0 0 20px;padding:10px 14px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
 .toc-disclosure>summary{cursor:pointer;font-size:13.5px;font-weight:600;color:var(--fg)}

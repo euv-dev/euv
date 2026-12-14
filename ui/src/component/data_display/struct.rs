@@ -145,12 +145,15 @@ pub struct EuvList {
 }
 
 /// Hierarchical node entry inside `EuvTree`.
-#[derive(Clone, Debug, Eq, Getter, New, PartialEq)]
+#[derive(Clone, Data, Debug, Eq, New, PartialEq)]
 pub struct EuvTreeNode {
     /// Visible node label.
     pub(crate) label: String,
     /// Nested child tree nodes.
     pub(crate) children: Vec<Self>,
+    /// Optional stable selection identifier (defaults to `label` when absent).
+    #[new(skip)]
+    pub(crate) id: Option<String>,
 }
 
 /// Indented hierarchical tree viewer component with interactive branch folding and optional node selection.
@@ -164,6 +167,10 @@ pub struct EuvTree {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) selected: Option<Signal<Option<String>>>,
+    /// When `true`, branch nodes start collapsed so only top-level entries are visible initially.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) collapsed_by_default: bool,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,

@@ -195,6 +195,7 @@ impl EuvInput {
                 on_change: on_input_change
             }
         };
+        attach_input_context_menu(node, base_tokens);
         let handle: SceneHandle = ctx.get_scene().clone();
         let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
         let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());

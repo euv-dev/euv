@@ -862,3 +862,235 @@ fn mobile_web_showcase_top_bar_sits_flush_across_landscape_and_preserves_cutouts
     reset_fullscreen_state();
     reset_reactive_runtime();
 }
+
+#[test]
+fn web_showcase_routes_have_zero_vertical_layout_oscillation_across_scroll_and_hover() {
+    for (vp_w, vp_h, label) in [
+        (390u32, 844u32, "mobile_web"),
+        (1280u32, 800u32, "desktop_web"),
+    ] {
+        reset_reactive_runtime();
+        set_reduced_motion(false);
+        EuvOverlayStack::clear();
+        reset_fullscreen_state();
+        let (mut app, state): (App, ShowcaseState) =
+            create_showcase_app_for_platform_with_viewport(
+                PlatformKind::Web,
+                RenderMode::Software,
+                vp_w,
+                vp_h,
+                2.0,
+                SafeAreaInsets::default(),
+            )
+            .expect("web showcase oscillation probe app");
+        let wid: WindowId = app.get_window_state().get_id();
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        for spec in SHOWCASE_ROUTES.iter() {
+            let route: &str = spec.get_path();
+            if matches!(
+                route,
+                "/game" | "/game3d" | "/water" | "/blender-studio" | "/stress"
+            ) {
+                continue;
+            }
+            let _: bool = state.get_route().set_if_changed(route.to_string());
+            for _ in 0..4 {
+                let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            }
+            let cx: f32 = (vp_w as f32) * 0.5;
+            let cy: f32 = (vp_h as f32) * 0.5;
+            app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(cx, cy)));
+            for step_idx in 0..16 {
+                app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 90.0)));
+                let mut scroll_trace: Vec<Vec<(NodeId, f32)>> = Vec::with_capacity(6);
+                let mut node_y_trace: Vec<Vec<(NodeId, f32)>> = Vec::with_capacity(6);
+                for _ in 0..6 {
+                    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+                    let scrolls: Vec<(NodeId, f32)> = app.get_scene().with_read(
+                        |tree: &SceneTree| {
+                            tree.scroll_nodes()
+                                .iter()
+                                .filter_map(|&sid: &NodeId| {
+                                    if !tree.is_node_visible(sid) {
+                                        return None;
+                                    }
+                                    tree.get_node(sid).map(|sn: &SceneNode| {
+                                        let sy: f32 = sn
+                                            .virtual_scroll_metrics()
+                                            .map(|(v_off, _): (f32, f32)| v_off)
+                                            .unwrap_or_else(|| {
+                                                sn.get_layout_box().get_scroll_offset().get_y()
+                                            });
+                                        (sid, sy)
+                                    })
+                                })
+                                .collect()
+                        },
+                        Vec::new(),
+                    );
+                    let ys: Vec<(NodeId, f32)> = app.get_scene().with_read(
+                        |tree: &SceneTree| {
+                            tree.get_nodes()
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(i, n): (usize, &SceneNode)| {
+                                    if !n.get_alive() {
+                                        return None;
+                                    }
+                                    let nid: NodeId = NodeId::new(i as u32, n.get_generation());
+                                    if !tree.is_node_visible(nid) {
+                                        return None;
+                                    }
+                                    if let Some(pid) = n.parent_id()
+                                        && tree.get_node(pid).is_some_and(|p: &SceneNode| {
+                                            p.virtual_scroll_metrics().is_some()
+                                        })
+                                    {
+                                        return None;
+                                    }
+                                    let r: Rect = tree.node_screen_bounds(nid)?;
+                                    if r.get_width() < 20.0 || r.get_height() < 20.0 {
+                                        return None;
+                                    }
+                                    if r.bottom() < 0.0 || r.get_y() > (vp_h as f32) {
+                                        return None;
+                                    }
+                                    Some((nid, r.get_y()))
+                                })
+                                .take(80)
+                                .collect()
+                        },
+                        Vec::new(),
+                    );
+                    scroll_trace.push(scrolls);
+                    node_y_trace.push(ys);
+                }
+                for frame_i in 2..scroll_trace.len() {
+                    for &(sid, y2) in scroll_trace[frame_i].iter() {
+                        let Some(&(_, y1)) =
+                            scroll_trace[frame_i - 1].iter().find(|&&(id, _)| id == sid)
+                        else {
+                            continue;
+                        };
+                        let Some(&(_, y0)) =
+                            scroll_trace[frame_i - 2].iter().find(|&&(id, _)| id == sid)
+                        else {
+                            continue;
+                        };
+                        let d1: f32 = y1 - y0;
+                        let d2: f32 = y2 - y1;
+                        assert!(
+                            !(d1.abs() > 0.5 && d2.abs() > 0.5 && d1 * d2 < 0.0),
+                            "scroll_y oscillated on {label} route={route} step={step_idx} node={sid:?}: y0={y0:.2} y1={y1:.2} y2={y2:.2}"
+                        );
+                    }
+                    for &(nid, y2) in node_y_trace[frame_i].iter() {
+                        let Some(&(_, y1)) =
+                            node_y_trace[frame_i - 1].iter().find(|&&(id, _)| id == nid)
+                        else {
+                            continue;
+                        };
+                        let Some(&(_, y0)) =
+                            node_y_trace[frame_i - 2].iter().find(|&&(id, _)| id == nid)
+                        else {
+                            continue;
+                        };
+                        let d1: f32 = y1 - y0;
+                        let d2: f32 = y2 - y1;
+                        assert!(
+                            !(d1.abs() > 1.0 && d2.abs() > 1.0 && d1 * d2 < 0.0),
+                            "layout y oscillated on {label} route={route} step={step_idx} node={nid:?}: y0={y0:.2} y1={y1:.2} y2={y2:.2}"
+                        );
+                    }
+                }
+            }
+        }
+        EuvOverlayStack::clear();
+        reset_fullscreen_state();
+        reset_reactive_runtime();
+    }
+}
+
+#[test]
+fn web_settings_adaptive_card_does_not_oscillate_across_skipped_frames() {
+    reset_reactive_runtime();
+    set_reduced_motion(true);
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let mut direct_stats: FrameStats = FrameStats::default();
+    let _: &mut FrameStats = direct_stats
+        .set_active_mode(RenderMode::Hardware)
+        .set_gpu_direct_draw(true);
+    direct_stats.record_present_outcome(PresentOutcome::Presented);
+    assert_eq!(
+        resolve_web_live_presentation_path(&direct_stats, false),
+        Some(ShowcaseWebPresentationPath::GpuDirect)
+    );
+    let mut skipped_stats: FrameStats = direct_stats;
+    let _: &mut FrameStats = skipped_stats.set_gpu_direct_draw(false);
+    skipped_stats.record_present_outcome(PresentOutcome::SkippedNoDamage);
+    assert_eq!(
+        resolve_web_live_presentation_path(&skipped_stats, true),
+        None
+    );
+    assert_eq!(
+        resolve_web_live_presentation_path(&skipped_stats, false),
+        None
+    );
+
+    let (mut app, state): (App, ShowcaseState) = create_showcase_app_for_platform_with_viewport(
+        PlatformKind::Web,
+        RenderMode::Software,
+        390,
+        844,
+        2.0,
+        SafeAreaInsets::default(),
+    )
+    .expect("settings web stability app");
+    let _: bool = state.get_route().set_if_changed(ROUTE_SETTINGS.to_string());
+    for _ in 0..40 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if app.is_idle() {
+            break;
+        }
+    }
+    let mut coord: ShowcaseWebDualCanvasCoordinator =
+        ShowcaseWebDualCanvasCoordinator::with_initial_path(
+            ShowcaseWebPresentationPath::GpuDirect,
+            390,
+            844,
+        );
+    coord.set_cpu_mirror_active(false);
+    state.sync_adaptive_from_web_coordinator(&mut app, &coord);
+    for _ in 0..10 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if app.is_idle() {
+            break;
+        }
+    }
+    assert!(app.is_idle());
+    let initial_backend: String = state.get_adaptive_active_backend().get_untracked();
+    let initial_upload: String = state.get_adaptive_upload_strategy().get_untracked();
+    assert_eq!(initial_backend, ADAPTIVE_BACKEND_WEBGL2_DIRECT);
+    assert_eq!(initial_upload, ADAPTIVE_UPLOAD_DIRECT_GPU);
+    for _ in 0..10 {
+        let stats: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if let Some(next_path) = resolve_web_live_presentation_path(&stats, app.is_idle()) {
+            coord.get_mut_active().set_path(next_path);
+            coord.set_cpu_mirror_active(next_path.uses_cpu_mirror());
+        }
+        state.sync_adaptive_from_web_coordinator(&mut app, &coord);
+    }
+    assert_eq!(
+        state.get_adaptive_active_backend().get_untracked(),
+        initial_backend
+    );
+    assert_eq!(
+        state.get_adaptive_upload_strategy().get_untracked(),
+        initial_upload
+    );
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    reset_reactive_runtime();
+}

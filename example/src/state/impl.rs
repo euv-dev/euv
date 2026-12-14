@@ -1332,30 +1332,32 @@ impl ShowcaseState {
         upload_strategy: &str,
         handoff_counts: (u64, u64, u64),
     ) {
-        let _: bool = self
-            .get_adaptive_active_backend()
-            .set_if_changed(active_backend.to_string());
-        let _: bool = self
-            .get_adaptive_recommended_backend()
-            .set_if_changed(recommended_backend.to_string());
-        let _: bool = self
-            .get_adaptive_cpu_mirror_active()
-            .set_if_changed(cpu_mirror_active);
-        let _: bool = self
-            .get_adaptive_present_timing_source()
-            .set_if_changed(timing_source.to_string());
-        let _: bool = self
-            .get_adaptive_upload_strategy()
-            .set_if_changed(upload_strategy.to_string());
-        let _: bool = self
-            .get_adaptive_handoff_attempts()
-            .set_if_changed(handoff_counts.0);
-        let _: bool = self
-            .get_adaptive_handoff_successes()
-            .set_if_changed(handoff_counts.1);
-        let _: bool = self
-            .get_adaptive_handoff_aborts()
-            .set_if_changed(handoff_counts.2);
+        batch(|| {
+            let _: bool = self
+                .get_adaptive_active_backend()
+                .set_if_changed(active_backend.to_string());
+            let _: bool = self
+                .get_adaptive_recommended_backend()
+                .set_if_changed(recommended_backend.to_string());
+            let _: bool = self
+                .get_adaptive_cpu_mirror_active()
+                .set_if_changed(cpu_mirror_active);
+            let _: bool = self
+                .get_adaptive_present_timing_source()
+                .set_if_changed(timing_source.to_string());
+            let _: bool = self
+                .get_adaptive_upload_strategy()
+                .set_if_changed(upload_strategy.to_string());
+            let _: bool = self
+                .get_adaptive_handoff_attempts()
+                .set_if_changed(handoff_counts.0);
+            let _: bool = self
+                .get_adaptive_handoff_successes()
+                .set_if_changed(handoff_counts.1);
+            let _: bool = self
+                .get_adaptive_handoff_aborts()
+                .set_if_changed(handoff_counts.2);
+        });
     }
 
     /// Formats a human-readable backend label from a `(GraphicsBackend, RenderBackendCandidate)` pair.
@@ -1471,7 +1473,14 @@ impl ShowcaseState {
         app: &mut App,
         coord: &ShowcaseWebDualCanvasCoordinator,
     ) {
-        self.sync_adaptive_from_app(app);
+        let desired_mode: AdaptiveSwitchMode = if self.get_adaptive_auto_switch().get_untracked() {
+            AdaptiveSwitchMode::AutoSwitch
+        } else {
+            AdaptiveSwitchMode::RecommendOnly
+        };
+        if app.adaptive_switch_mode() != desired_mode {
+            app.set_adaptive_switch_mode(desired_mode);
+        }
         let active_path: ShowcaseWebPresentationPath = coord.get_active().get_path();
         let active_label: &str = match active_path {
             ShowcaseWebPresentationPath::GpuDirect => ADAPTIVE_BACKEND_WEBGL2_DIRECT,

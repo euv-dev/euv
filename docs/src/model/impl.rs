@@ -197,7 +197,7 @@ impl DocSite {
             .next()
             .unwrap_or(route)
             .trim_end_matches('/')
-            .trim_end_matches(".html");
+            .trim_end_matches(DOCS_EXT_HTML);
         let normalized: String = if cleaned.is_empty() {
             "/".to_string()
         } else if cleaned.starts_with('/') {
@@ -208,6 +208,248 @@ impl DocSite {
         self.get_pages()
             .iter()
             .find(|page: &&DocPage| page.get_route() == &normalized)
+    }
+
+    /// Decodes percent-encoded UTF-8 escape sequences (`%XX`) in a Markdown link path or anchor fragment.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw URL path or anchor slice.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Decoded UTF-8 string preserving invalid escape sequences verbatim.
+    #[must_use]
+    pub fn decode_percent_utf8(raw: &str) -> String {
+        if !raw.contains('%') {
+            return raw.to_string();
+        }
+        let bytes: &[u8] = raw.as_bytes();
+        let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+        let mut idx: usize = 0;
+        while idx < bytes.len() {
+            if bytes[idx] == b'%'
+                && idx + 2 < bytes.len()
+                && let (Some(hi), Some(lo)) = (
+                    Self::hex_nibble(bytes[idx + 1]),
+                    Self::hex_nibble(bytes[idx + 2]),
+                )
+            {
+                out.push((hi << 4) | lo);
+                idx += 3;
+                continue;
+            }
+            out.push(bytes[idx]);
+            idx += 1;
+        }
+        String::from_utf8(out).unwrap_or_else(|_| raw.to_string())
+    }
+
+    /// Parses one ASCII hexadecimal nibble into `0..=15`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - ASCII byte candidate.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u8>` - Numeric nibble value when valid hexadecimal.
+    const fn hex_nibble(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    /// Resolves a relative or root-absolute path against `base_segs`, normalizing `.` and `..`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[&str]` - Base directory segments of the source page.
+    /// - `&str` - Relative or root-absolute link path (forward-slash normalized).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Normalized path segments without leading/trailing slashes.
+    fn join_path_segments(base_segs: &[&str], rel_path: &str) -> Vec<String> {
+        let mut stack: Vec<String> = base_segs
+            .iter()
+            .filter(|seg: &&&str| !seg.is_empty())
+            .map(|seg: &&str| (*seg).to_string())
+            .collect();
+        for seg in rel_path.split('/') {
+            if seg.is_empty() || seg == "." {
+                continue;
+            }
+            if seg == ".." {
+                let _: Option<String> = stack.pop();
+            } else {
+                stack.push(seg.to_string());
+            }
+        }
+        stack
+    }
+
+    /// Strips a case-insensitive `.md` or `.html` filename extension from `segment`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Final path segment.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Segment stem without Markdown or HTML extension.
+    fn strip_doc_ext(segment: &str) -> &str {
+        if segment.len() > DOCS_EXT_MD.len()
+            && segment[segment.len() - DOCS_EXT_MD.len()..].eq_ignore_ascii_case(DOCS_EXT_MD)
+        {
+            &segment[..segment.len() - DOCS_EXT_MD.len()]
+        } else if segment.len() > DOCS_EXT_HTML.len()
+            && segment[segment.len() - DOCS_EXT_HTML.len()..].eq_ignore_ascii_case(DOCS_EXT_HTML)
+        {
+            &segment[..segment.len() - DOCS_EXT_HTML.len()]
+        } else {
+            segment
+        }
+    }
+
+    /// Converts normalized filesystem path segments into a canonical slugified documentation route.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[String]` - Normalized path segments.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Canonical route beginning with `/`.
+    fn canonical_route_from_segments(segments: &[String]) -> String {
+        if segments.is_empty() {
+            return "/".to_string();
+        }
+        let last_idx: usize = segments.len() - 1;
+        let mut route_segs: Vec<String> = Vec::with_capacity(segments.len());
+        for (idx, seg) in segments.iter().enumerate() {
+            let clean_seg: &str = if idx == last_idx {
+                Self::strip_doc_ext(seg.as_str())
+            } else {
+                seg.as_str()
+            };
+            if idx == last_idx
+                && (clean_seg.eq_ignore_ascii_case("readme")
+                    || clean_seg.eq_ignore_ascii_case("index"))
+            {
+                continue;
+            }
+            let slugged: String = slugify(clean_seg);
+            if slugged.is_empty() {
+                route_segs.push(clean_seg.to_ascii_lowercase());
+            } else {
+                route_segs.push(slugged);
+            }
+        }
+        if route_segs.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{}", route_segs.join("/"))
+        }
+    }
+
+    /// Looks up a page by its relative Markdown `source_rel_path` (exact, `.md`, `/README.md`, or `/index.md`, ASCII case-insensitive).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation site reference.
+    /// - `&str` - Normalized forward-slash relative path without leading slash.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&DocPage>` - Matching page when found.
+    fn find_by_source_rel_path(&self, rel_path: &str) -> Option<&DocPage> {
+        let trimmed: &str = rel_path.trim_matches('/');
+        if trimmed.is_empty() {
+            return self
+                .get_pages()
+                .iter()
+                .find(|page: &&DocPage| {
+                    let src: &str = page.get_source_rel_path().as_str();
+                    src.eq_ignore_ascii_case("README.md") || src.eq_ignore_ascii_case("index.md")
+                })
+                .or_else(|| self.find_by_route("/"));
+        }
+        let cand_md: String = format!("{trimmed}.md");
+        let cand_readme: String = format!("{trimmed}/README.md");
+        let cand_index: String = format!("{trimmed}/index.md");
+        self.get_pages().iter().find(|page: &&DocPage| {
+            let src: &str = page.get_source_rel_path().as_str();
+            !src.is_empty()
+                && (src.eq_ignore_ascii_case(trimmed)
+                    || src.eq_ignore_ascii_case(cand_md.as_str())
+                    || src.eq_ignore_ascii_case(cand_readme.as_str())
+                    || src.eq_ignore_ascii_case(cand_index.as_str()))
+        })
+    }
+
+    /// Resolves an internal documentation link (`./core/README.md`, `../cli/update.md`, `./core/panic_forensics.md`, `../core/`, `/euv/ui/api`, etc.) relative to `current_route`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation site reference.
+    /// - `&str` - Active page canonical route providing base directory context.
+    /// - `&str` - Clicked Markdown link destination (may include `#fragment` or `?query`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&DocPage>` - Target documentation page if `href` resolves within this site.
+    #[must_use]
+    pub fn resolve_doc_link(&self, current_route: &str, href: &str) -> Option<&DocPage> {
+        let raw_no_frag: &str = href.trim().split('#').next().unwrap_or("").trim();
+        let raw_path: &str = raw_no_frag.split('?').next().unwrap_or("").trim();
+        if raw_path.is_empty() {
+            return self.find_by_route(current_route);
+        }
+        let decoded: String = Self::decode_percent_utf8(raw_path).replace('\\', "/");
+        if decoded.starts_with('/') {
+            if let Some(exact) = self.find_by_route(decoded.as_str()) {
+                return Some(exact);
+            }
+            let segs: Vec<String> = Self::join_path_segments(&[], decoded.as_str());
+            let joined_rel: String = segs.join("/");
+            if let Some(page) = self.find_by_source_rel_path(joined_rel.as_str()) {
+                return Some(page);
+            }
+            let canonical: String = Self::canonical_route_from_segments(segs.as_slice());
+            return self.find_by_route(canonical.as_str());
+        }
+        let base_dir: String = self
+            .find_by_route(current_route)
+            .map(DocPage::directory_path)
+            .unwrap_or_else(|| current_route.trim_matches('/').to_string());
+        let base_segs: Vec<&str> = base_dir
+            .split('/')
+            .filter(|seg: &&str| !seg.is_empty())
+            .collect();
+        let joined_segs: Vec<String> =
+            Self::join_path_segments(base_segs.as_slice(), decoded.as_str());
+        let joined_rel: String = joined_segs.join("/");
+        if let Some(page) = self.find_by_source_rel_path(joined_rel.as_str()) {
+            return Some(page);
+        }
+        let canonical_rel: String = Self::canonical_route_from_segments(joined_segs.as_slice());
+        if let Some(page) = self.find_by_route(canonical_rel.as_str()) {
+            return Some(page);
+        }
+        if let Some(exact) = self.find_by_route(decoded.as_str()) {
+            return Some(exact);
+        }
+        let root_segs: Vec<String> = Self::join_path_segments(&[], decoded.as_str());
+        let root_rel: String = root_segs.join("/");
+        if let Some(page) = self.find_by_source_rel_path(root_rel.as_str()) {
+            return Some(page);
+        }
+        let root_canonical: String = Self::canonical_route_from_segments(root_segs.as_slice());
+        self.find_by_route(root_canonical.as_str())
     }
 
     /// Builds compact full-text search index entries for every page in this site.

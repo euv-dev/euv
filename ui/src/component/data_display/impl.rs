@@ -637,6 +637,39 @@ impl EuvList {
     }
 }
 
+/// Builder helpers for `EuvTreeNode`.
+impl EuvTreeNode {
+    /// Attaches an explicit selection identifier to this tree node.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source tree node.
+    /// - `impl Into<String>` - Stable selection identifier or route path.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated tree node carrying the configured identifier.
+    #[must_use]
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        let _: &mut Self = self.set_id(Some(id.into()));
+        self
+    }
+
+    /// Returns the optional explicit selection identifier attached to this tree node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Tree node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Explicit selection identifier when configured.
+    #[must_use]
+    pub fn node_id(&self) -> Option<&str> {
+        self.try_get_id().as_deref()
+    }
+}
+
 /// Builder, state-color helpers, and recursive rendering methods for `EuvTree`.
 impl EuvTree {
     /// Resolves `(row_bg, label_fg)` colors for a tree row under `palette` and `is_selected`.
@@ -676,6 +709,22 @@ impl EuvTree {
         self
     }
 
+    /// Configures whether branch nodes start expanded (`true`, default) or collapsed (`false`, showing only level-1 entries initially).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source tree component.
+    /// - `bool` - `true` to expand all branches initially; `false` to collapse all branches initially.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated interactive tree.
+    #[must_use]
+    pub fn default_expanded(mut self, expanded: bool) -> Self {
+        self.set_collapsed_by_default(!expanded);
+        self
+    }
+
     /// Recursively builds interactive indented VS Code Explorer-style tree row nodes for `nodes` with mathematically centered disclosure chevrons.
     ///
     /// # Arguments
@@ -685,7 +734,8 @@ impl EuvTree {
     /// - `(ThemeTokens, ThemePalette, ThemeGeometry)` - Active fallback tokens, palette, and geometry.
     /// - `Option<Signal<Option<String>>>` - Optional active selection signal.
     /// - `Option<&str>` - Initial selected label snapshot for first-paint styling.
-    /// - `&mut Vec<(NodeId, NodeId, Option<NodeId>, String)>` - Collector of `(row_node, label_node, chevron_node, label)` tuples for O(1) selector binding.
+    /// - `bool` - Initial expanded state for branch nodes.
+    /// - `&mut Vec<(NodeId, NodeId, Option<NodeId>, String)>` - Collector of `(row_node, label_node, chevron_node, select_key)` tuples for O(1) selector binding.
     ///
     /// # Returns
     ///
@@ -696,6 +746,7 @@ impl EuvTree {
         theme: (ThemeTokens, ThemePalette, ThemeGeometry),
         selected: Option<Signal<Option<String>>>,
         init_selected: Option<&str>,
+        init_expanded: bool,
         bound_rows: &mut Vec<(NodeId, NodeId, Option<NodeId>, String)>,
     ) -> Vec<NodeId> {
         let ctx: Context = current_context();
@@ -708,11 +759,15 @@ impl EuvTree {
         let mut out: Vec<NodeId> = Vec::with_capacity(nodes.len() * 2);
         for node in nodes.iter() {
             let has_children: bool = !node.get_children().is_empty();
-            let expanded: Signal<bool> = Signal::new(true);
+            let expanded: Signal<bool> = Signal::new(init_expanded);
             let indent: f32 = (depth as f32) * TREE_INDENT_STEP;
             let label_str: String = node.get_label().clone();
-            let lbl_click: String = label_str.clone();
-            let is_init_sel: bool = init_selected == Some(label_str.as_str());
+            let select_key: String = node
+                .node_id()
+                .map(str::to_string)
+                .unwrap_or_else(|| label_str.clone());
+            let lbl_click: String = select_key.clone();
+            let is_init_sel: bool = init_selected == Some(select_key.as_str());
             let (init_bg, init_fg): (Color, Color) = Self::row_colors(palette, is_init_sel);
             let chevron_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
             let chevron_for_click: Rc<Cell<NodeId>> = Rc::clone(&chevron_cell);
@@ -775,7 +830,7 @@ impl EuvTree {
             };
             let mut chevron_node_opt: Option<NodeId> = None;
             let row: NodeId = if has_children {
-                let lbl_for_paint: String = label_str.clone();
+                let lbl_for_paint: String = select_key.clone();
                 let chevron_style: Style = style! {
                     Width::Size(Length::Number(TREE_CHEVRON_SIZE))
                     Height::Size(Length::Number(TREE_CHEVRON_SIZE))
@@ -805,6 +860,9 @@ impl EuvTree {
                 let row_built: NodeId = view! {
                     row {
                         style: row_style
+                        role: A11yRole::Button
+                        a11y_label: label_str.clone()
+                        focusable: true
                         on_click: on_row_click
                         canvas {
                             node_ref: chev_id
@@ -821,6 +879,9 @@ impl EuvTree {
                 view! {
                     row {
                         style: row_style
+                        role: A11yRole::Link
+                        a11y_label: label_str.clone()
+                        focusable: true
                         on_click: on_row_click
                         { label_node }
                     }
@@ -839,7 +900,7 @@ impl EuvTree {
                 );
             }
             if selected.is_some() {
-                bound_rows.push((row, label_node, chevron_node_opt, label_str));
+                bound_rows.push((row, label_node, chevron_node_opt, select_key));
             }
             out.push(row);
             if has_children {
@@ -849,6 +910,7 @@ impl EuvTree {
                     theme,
                     selected,
                     init_selected,
+                    init_expanded,
                     bound_rows,
                 );
                 let guide_margin_left: f32 = SPACE_SM + indent + TREE_CHEVRON_SIZE * 0.5;
@@ -924,7 +986,10 @@ impl EuvTree {
         let theme_palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
         let Self {
-            roots, selected, ..
+            roots,
+            selected,
+            collapsed_by_default,
+            ..
         } = self;
         let init_selected: Option<String> =
             selected.and_then(|sig: Signal<Option<String>>| sig.get_untracked());
@@ -935,6 +1000,7 @@ impl EuvTree {
             (base_tokens, theme_palette, geometry),
             *selected,
             init_selected.as_deref(),
+            !*collapsed_by_default,
             &mut bound_rows,
         );
         let column_style: Style = style! {

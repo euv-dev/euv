@@ -171,6 +171,7 @@ impl EuvStreamingMarkdown {
         } else {
             style! {
                 Width::Max(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
                 Flex::Direction(FlexDirection::Column)
                 Flex::AlignItems(AlignItems::Start)
                 Space::Gap(Length::Number(SPACE_SM))
@@ -188,6 +189,7 @@ impl EuvStreamingMarkdown {
         } else {
             style! {
                 Width::Max(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
                 Flex::Direction(FlexDirection::Column)
                 Flex::AlignItems(AlignItems::Start)
                 Space::Gap(Length::Number(SPACE_SM))
@@ -210,6 +212,7 @@ impl EuvStreamingMarkdown {
         } else {
             style! {
                 Width::Max(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
                 Layout::Display(Display::None)
                 Flex::Direction(FlexDirection::Column)
                 Flex::AlignItems(AlignItems::Start)

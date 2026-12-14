@@ -595,6 +595,38 @@ pub fn draw_euv_icon(
                 stroke_width,
             );
         }
+        EuvIconName::ChevronUp => {
+            icon_line(
+                display_list,
+                icon_pt(ox, oy, tex_u, 3.6, 10.6),
+                icon_pt(ox, oy, tex_u, 8.0, 5.8),
+                color,
+                stroke_width,
+            );
+            icon_line(
+                display_list,
+                icon_pt(ox, oy, tex_u, 8.0, 5.8),
+                icon_pt(ox, oy, tex_u, 12.4, 10.6),
+                color,
+                stroke_width,
+            );
+        }
+        EuvIconName::ChevronRight => {
+            icon_line(
+                display_list,
+                icon_pt(ox, oy, tex_u, 5.8, 3.6),
+                icon_pt(ox, oy, tex_u, 10.6, 8.0),
+                color,
+                stroke_width,
+            );
+            icon_line(
+                display_list,
+                icon_pt(ox, oy, tex_u, 10.6, 8.0),
+                icon_pt(ox, oy, tex_u, 5.8, 12.4),
+                color,
+                stroke_width,
+            );
+        }
         EuvIconName::ArrowLeft => {
             icon_line(
                 display_list,

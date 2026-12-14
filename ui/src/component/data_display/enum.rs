@@ -48,6 +48,10 @@ pub enum EuvIconName {
     Trash,
     /// Downward disclosure chevron glyph.
     ChevronDown,
+    /// Upward disclosure chevron glyph.
+    ChevronUp,
+    /// Rightward disclosure chevron glyph.
+    ChevronRight,
     /// Leftward navigation arrow glyph.
     ArrowLeft,
     /// Rightward navigation arrow glyph.

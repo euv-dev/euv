@@ -123,7 +123,6 @@ pub(crate) const DOCS_DIR_COLLAPSE_ALL_KO: &str = "모두 접기";
 pub(crate) const DOCS_DIR_TOGGLE_PREFIX: &str = "Toggle ";
 pub(crate) const DOCS_DIR_FILTER_PREFIX: &str = "Filter ";
 pub(crate) const DOCS_HOME_FEATURE_CARD_HEIGHT: f32 = 152.0;
-pub(crate) const DOCS_HOME_PROJECT_CARD_HEIGHT: f32 = 136.0;
 pub(crate) const DOCS_SECTION_INDEX_CARD_HEIGHT: f32 = 104.0;
 pub(crate) const DOCS_DIR_AUTO_EXPAND_MAX_PROJECTS: usize = 6;
 pub(crate) const DOCS_DIR_AUTO_EXPAND_MAX_PAGES: usize = 40;
@@ -213,7 +212,7 @@ pub(crate) const DOCS_SEARCH_MODAL_MAX_WIDTH: f32 = 560.0;
 pub(crate) const DOCS_SEARCH_MODAL_MAX_HEIGHT: f32 = 640.0;
 pub(crate) const DOCS_SEARCH_MODAL_MAX_TOP: f32 = 96.0;
 pub(crate) const DOCS_SEARCH_MODAL_CHROME_HEIGHT: f32 = 112.0;
-pub(crate) const DOCS_RIGHT_TOC_WIDTH: f32 = 228.0;
+pub(crate) const DOCS_RIGHT_TOC_WIDTH: f32 = 248.0;
 /// Ergonomic centered reading prose maximum width in logical pixels for PC and ultrawide documentation articles.
 pub(crate) const DOCS_ARTICLE_PROSE_MAX_WIDTH: f32 = 820.0;
 /// Maximum combined width in logical pixels of the centered article + sticky right TOC row on wide and ultrawide PC displays (`820px` prose + `32px` gap + `228px` TOC).

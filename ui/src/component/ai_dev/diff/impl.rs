@@ -349,11 +349,11 @@ impl EuvDiffViewer {
         (gutter_row, code_row)
     }
 
-    /// Mounts one VS Code-styled Side-by-Side half-pane line as separate `(gutter_row, code_or_hatch_row)` handles so each pane shares a single horizontal scroll container with zero per-line scrollbars.
+    /// Mounts one VS Code-styled Side-by-Side half-pane line as separate `(gutter_row, code_or_filler_row)` handles so each pane shares a single horizontal scroll container with zero per-line scrollbars.
     ///
     /// # Arguments
     ///
-    /// - `Option<&DiffLine>` - Optional line occupying this side (`None` renders VS Code `diffEditor.diagonalFill` diagonal hatch filler).
+    /// - `Option<&DiffLine>` - Optional line occupying this side (`None` renders a clean recessed neutral filler row).
     /// - `bool` - `true` for left (old) pane, `false` for right (new) pane.
     /// - `CodeLang` - Resolved syntax highlighting language.
     /// - `&mut CodeTokenizerState` - Mutable cross-line tokenizer state.
@@ -373,13 +373,13 @@ impl EuvDiffViewer {
         let palette: ThemePalette = tokens.get_palette();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Some(line) = line_opt else {
-            let diag_color: Color = eva.get_diff_diagonal();
+            let filler_bg: Color = eva.get_header_bg();
             let blank_gutter_row_st: Style = style! {
                 Height::Size(Length::Number(DIFF_LINE_HEIGHT))
                 Flex::Shrink(FlexFactor::None)
                 Flex::Direction(FlexDirection::Row)
                 Flex::AlignItems(AlignItems::Stretch)
-                Paint::Background(eva.get_background())
+                Paint::Background(filler_bg)
                 Text::SelectMode(TextSelectMode::None)
             };
             let blank_bar_st: Style = style! {
@@ -392,7 +392,7 @@ impl EuvDiffViewer {
                 Width::Size(Length::Number(DIFF_GUTTER_WIDTH + SPACE_XS * 2.0 + DIFF_SIGN_WIDTH))
                 Flex::AlignSelf(AlignSelf::Stretch)
                 Flex::Shrink(FlexFactor::None)
-                Paint::Background(eva.get_background())
+                Paint::Background(filler_bg)
             };
             let gutter_row: NodeId = view! {
                 row {
@@ -405,46 +405,20 @@ impl EuvDiffViewer {
                     }
                 }
             };
-            let hatch_st: Style = style! {
+            let filler_st: Style = style! {
                 Width::Min(Length::Percent(100.0))
                 Height::Size(Length::Number(DIFF_LINE_HEIGHT))
                 Flex::Shrink(FlexFactor::None)
                 Flex::AlignSelf(AlignSelf::Stretch)
-                Paint::Background(eva.get_background())
+                Paint::Background(filler_bg)
+                Text::SelectMode(TextSelectMode::None)
             };
-            let paint_diagonal = move |bounds: Rect, list: &mut DisplayList| {
-                let w: f32 = bounds.get_width();
-                let h: f32 = bounds.get_height();
-                if w <= 0.0 || h <= 0.0 {
-                    return;
-                }
-                let x0: f32 = bounds.get_x();
-                let y0: f32 = bounds.get_y();
-                let mut offset: f32 = -h;
-                while offset < w + h {
-                    let sx: f32 = (x0 + offset).max(x0);
-                    let sy: f32 = y0 + (sx - (x0 + offset));
-                    let ex: f32 = (x0 + offset + h).min(x0 + w);
-                    let ey: f32 = y0 + (ex - (x0 + offset));
-                    if ex > sx && ey > sy {
-                        list.push(DrawCommand::Line {
-                            from: Point::new(sx, ey),
-                            to: Point::new(ex, sy),
-                            color: diag_color,
-                            width: DIFF_DIAGONAL_STROKE_PX,
-                        });
-                    }
-                    offset += DIFF_DIAGONAL_STEP_PX;
+            let filler_row: NodeId = view! {
+                view {
+                    style: filler_st
                 }
             };
-            let hatch_row: NodeId = view! {
-                canvas {
-                    style: hatch_st
-                    caching: CanvasCaching::RetainedStatic
-                    painter: paint_diagonal
-                }
-            };
-            return (gutter_row, hatch_row);
+            return (gutter_row, filler_row);
         };
         let (row_bg, gutter_bg, word_bg, sign_col, bar_col): (Color, Color, Color, Color, Color) =
             diff_vscode_line_colors(line.get_kind(), eva, palette);

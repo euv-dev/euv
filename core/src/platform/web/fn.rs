@@ -847,6 +847,54 @@ pub(crate) fn web_write_clipboard(text: &str) -> bool {
     exec_ok || async_ok
 }
 
+/// Asynchronously reads UTF-8 plain text via `navigator.clipboard.readText()` on WebAssembly, falling back to the in-process clipboard cache when browser permissions deny or lack the Clipboard API.
+///
+/// # Arguments
+///
+/// - `ClipboardReadCallback` - Callback receiving the resolved clipboard text, if any.
+pub(crate) fn web_read_clipboard_async(on_ready: ClipboardReadCallback) {
+    let fallback: Option<String> = read_system_clipboard();
+    let Some(win) = window() else {
+        on_ready(fallback);
+        return;
+    };
+    let nav: Navigator = win.navigator();
+    if let Ok(clip) = Reflect::get(nav.as_ref(), &JsValue::from_str(WEB_PROP_CLIPBOARD))
+        && !clip.is_null()
+        && !clip.is_undefined()
+        && let Ok(read_val) = Reflect::get(&clip, &JsValue::from_str(WEB_METHOD_READ_TEXT))
+        && let Ok(read_fn) = read_val.dyn_into::<Function>()
+        && let Ok(promise_val) = read_fn.call0(&clip)
+        && let Ok(then_val) = Reflect::get(&promise_val, &JsValue::from_str(WEB_METHOD_THEN))
+        && let Ok(then_fn) = then_val.dyn_into::<Function>()
+    {
+        let on_ok_cb: ClipboardReadCallback = Rc::clone(&on_ready);
+        let fallback_ok: Option<String> = fallback.clone();
+        let on_ok: Closure<dyn FnMut(JsValue)> = Closure::once(move |val: JsValue| {
+            let resolved: Option<String> = val
+                .as_string()
+                .filter(|s: &String| !s.is_empty())
+                .or(fallback_ok);
+            on_ok_cb(resolved);
+            notify_frame_needed();
+        });
+        let on_err_cb: ClipboardReadCallback = Rc::clone(&on_ready);
+        let on_err: Closure<dyn FnMut(JsValue)> = Closure::once(move |_: JsValue| {
+            on_err_cb(fallback);
+            notify_frame_needed();
+        });
+        let _: Result<JsValue, JsValue> = then_fn.call2(
+            &promise_val,
+            on_ok.as_ref().unchecked_ref(),
+            on_err.as_ref().unchecked_ref(),
+        );
+        on_ok.forget();
+        on_err.forget();
+        return;
+    }
+    on_ready(fallback);
+}
+
 /// Queries live `document.hidden` directly from the browser DOM.
 ///
 /// # Returns

@@ -30,10 +30,6 @@ pub(crate) const DIFF_CODE_LINE_HEIGHT: f32 = 1.62;
 pub(crate) const DIFF_ROW_TINT_ALPHA: u8 = 36;
 /// Inline word highlight tint opacity for legacy `diff_line_colors` helper.
 pub(crate) const DIFF_WORD_TINT_ALPHA: u8 = 76;
-/// Diagonal hatch spacing in logical pixels for unmatched Side-by-Side diff filler cells (`diffEditor.diagonalFill`).
-pub(crate) const DIFF_DIAGONAL_STEP_PX: f32 = 8.0;
-/// Diagonal hatch stroke width in logical pixels for unmatched Side-by-Side diff filler cells.
-pub(crate) const DIFF_DIAGONAL_STROKE_PX: f32 = 1.0;
 /// Minimum available logical width in pixels required for `DiffViewMode::Auto` to render two-column Side-by-Side layout before collapsing to single-column Unified.
 pub(crate) const DIFF_SIDE_BY_SIDE_MIN_WIDTH: f32 = 760.0;
 /// Inner interactive height in logical pixels for a collapsed unchanged hunk bar.

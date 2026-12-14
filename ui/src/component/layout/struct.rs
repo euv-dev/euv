@@ -39,6 +39,22 @@ pub struct EuvAppShell {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) breadcrumb: Option<Signal<String>>,
+    /// Optional interactive `(label, route)` breadcrumb trail rendered as clickable path links in the desktop top header bar.
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) breadcrumb_trail: Option<Signal<Vec<(String, String)>>>,
+    /// Optional click callback invoked with the target route when a top-bar breadcrumb segment is clicked.
+    #[new(skip)]
+    #[debug(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) on_breadcrumb_click: Option<ShellBreadcrumbClickHandler>,
+    /// When `true`, suppresses the built-in mobile header hamburger menu button (for shells supplying their own drawer toggle in `mobile_header_actions`).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) hide_mobile_menu_button: bool,
     /// Optional mobile bottom navigation bar displayed exclusively on Mobile (`< 960px`) and hidden with zero padding reservation on Desktop (`>= 960px`).
     #[new(skip)]
     #[get(skip)]

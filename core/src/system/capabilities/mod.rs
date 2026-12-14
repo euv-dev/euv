@@ -4,8 +4,9 @@ mod r#fn;
 mod r#impl;
 mod r#static;
 mod r#struct;
+mod r#type;
 
-pub use {r#const::*, r#enum::*, r#fn::*, r#struct::*};
+pub use {r#const::*, r#enum::*, r#fn::*, r#struct::*, r#type::*};
 
 pub(crate) use r#static::*;
 

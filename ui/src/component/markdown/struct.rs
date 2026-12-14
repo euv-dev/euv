@@ -193,6 +193,23 @@ pub struct EuvMarkdownFootnote {
     pub(crate) content: String,
 }
 
+/// Custom top-right header action descriptor rendered inside `EuvCodeBlock`.
+#[derive(Clone, CustomDebug, Data)]
+pub struct EuvCodeBlockAction {
+    /// Accessible button label and optional visible text caption.
+    pub(crate) label: String,
+    /// Optional native vector icon rendered inside the action button.
+    #[get(type(copy))]
+    pub(crate) icon: Option<EuvIconName>,
+    /// When `true`, displays `label` as visible text alongside any configured `icon`.
+    #[get(type(copy))]
+    pub(crate) show_label: bool,
+    /// Optional click handler invoked when the user activates this action button.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) on_click: Option<CodeBlockActionCallback>,
+}
+
 /// VS Code `Eva Light Bold` / `Eva Dark Bold` syntax-highlighted native code block with H+V scrolling, line numbers, fullscreen modal, selectable text, and animated copy action.
 #[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]
@@ -239,6 +256,20 @@ pub struct EuvCodeBlock {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) collapsed_by_default: bool,
+    /// When `true`, renders the icon-only expand/collapse toggle button in the top-right header (`false` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) show_collapse_button: bool,
+    /// Optional override controlling visibility of the built-in fullscreen action button (`None` defaults to `true`).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) show_fullscreen_button: Option<bool>,
+    /// Ordered custom top-right header action buttons rendered after built-in toolbar actions.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) header_actions: Vec<EuvCodeBlockAction>,
     /// When `true`, mounts previewable Markdown/HTML code blocks directly in live Preview mode instead of Code mode (`false` by default).
     #[new(skip)]
     #[get(type(copy))]

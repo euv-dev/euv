@@ -11,6 +11,7 @@ impl EventHandlers {
     pub const fn empty() -> Self {
         Self {
             on_click: None,
+            on_context_menu: None,
             on_pointer_down: None,
             on_pointer_move: None,
             on_pointer_up: None,
@@ -39,6 +40,7 @@ impl EventHandlers {
     pub fn is_empty(&self) -> bool {
         let Self {
             on_click,
+            on_context_menu,
             on_pointer_down,
             on_pointer_move,
             on_pointer_up,
@@ -52,6 +54,7 @@ impl EventHandlers {
             on_blur,
         } = self;
         on_click.is_none()
+            && on_context_menu.is_none()
             && on_pointer_down.is_none()
             && on_pointer_move.is_none()
             && on_pointer_up.is_none()
@@ -79,6 +82,7 @@ impl EventHandlers {
     pub fn handler_for(&self, kind: &EventKind) -> Option<EventHandler> {
         let Self {
             on_click,
+            on_context_menu,
             on_pointer_down,
             on_pointer_move,
             on_pointer_up,
@@ -93,6 +97,7 @@ impl EventHandlers {
         } = self;
         match kind {
             EventKind::Click(_) => on_click.clone(),
+            EventKind::ContextMenu(_) => on_context_menu.clone(),
             EventKind::PointerDown(_) => on_pointer_down.clone(),
             EventKind::PointerMove(_) => on_pointer_move.clone(),
             EventKind::PointerUp(_) => on_pointer_up.clone(),

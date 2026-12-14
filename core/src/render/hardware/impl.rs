@@ -1636,6 +1636,8 @@ impl HardwareRenderer {
             layer_id,
             per_glyph_atlas: *per_glyph_atlas,
             glyph_atlas_rev: readback.get_glyph_atlas().get_revision(),
+            image_atlas_rev: gpu_image_atlas.get_revision(),
+            image_shelf_reset_epoch: gpu_image_atlas.get_shelf_reset_epoch(),
         };
         if *retained_batch_key == Some(cache_key)
             && *active_batches <= batches.len()
@@ -1729,13 +1731,14 @@ impl HardwareRenderer {
         let mut culled_instances: usize = 0;
         let mut uploaded_instances: usize = 0;
         let mut clear_color: Color = COLOR_WHITE;
-        for repack_attempt in 0..3usize {
+        for repack_attempt in 0..4usize {
             let img_slot_cap: u32 = match repack_attempt {
                 0 => GPU_IMAGE_ATLAS_DEFAULT_SLOT_MAX_DIM,
                 1 => 1020,
-                _ => 508,
+                2 => 508,
+                _ => 252,
             };
-            let attempt_img_reset_epoch: u64 = gpu_image_atlas.get_shelf_reset_epoch();
+            let mut attempt_img_reset_epoch: u64 = gpu_image_atlas.get_shelf_reset_epoch();
             let mut emitted_image_in_attempt: bool = false;
             let mut needs_image_repack: bool = false;
             let mut rgba_scratch: Vec<u8> = Vec::new();
@@ -2325,13 +2328,16 @@ impl HardwareRenderer {
                                                 img_slot_cap,
                                             )
                                         };
-                                        if emitted_image_in_attempt
-                                            && gpu_image_atlas.get_shelf_reset_epoch()
-                                                != attempt_img_reset_epoch
+                                        if gpu_image_atlas.get_shelf_reset_epoch()
+                                            != attempt_img_reset_epoch
                                         {
-                                            needs_image_repack = true;
-                                            repack_line_aborted = true;
-                                            break;
+                                            if emitted_image_in_attempt && repack_attempt < 3 {
+                                                needs_image_repack = true;
+                                                repack_line_aborted = true;
+                                                break;
+                                            }
+                                            attempt_img_reset_epoch =
+                                                gpu_image_atlas.get_shelf_reset_epoch();
                                         }
                                         emitted_image_in_attempt = true;
                                         let next_img_w: u32 = gpu_image_atlas.get_width();
@@ -2711,11 +2717,12 @@ impl HardwareRenderer {
                             .map_or([0, 0, u16::MAX, u16::MAX], |slot: GpuImagePlacement| {
                                 slot.get_uv_rect()
                             });
-                        if emitted_image_in_attempt
-                            && gpu_image_atlas.get_shelf_reset_epoch() != attempt_img_reset_epoch
-                        {
-                            needs_image_repack = true;
-                            break;
+                        if gpu_image_atlas.get_shelf_reset_epoch() != attempt_img_reset_epoch {
+                            if emitted_image_in_attempt && repack_attempt < 3 {
+                                needs_image_repack = true;
+                                break;
+                            }
+                            attempt_img_reset_epoch = gpu_image_atlas.get_shelf_reset_epoch();
                         }
                         emitted_image_in_attempt = true;
                         let next_img_w: u32 = gpu_image_atlas.get_width();
@@ -2814,11 +2821,12 @@ impl HardwareRenderer {
                             .map_or([0, 0, u16::MAX, u16::MAX], |slot: GpuImagePlacement| {
                                 slot.get_uv_rect()
                             });
-                        if emitted_image_in_attempt
-                            && gpu_image_atlas.get_shelf_reset_epoch() != attempt_img_reset_epoch
-                        {
-                            needs_image_repack = true;
-                            break;
+                        if gpu_image_atlas.get_shelf_reset_epoch() != attempt_img_reset_epoch {
+                            if emitted_image_in_attempt && repack_attempt < 3 {
+                                needs_image_repack = true;
+                                break;
+                            }
+                            attempt_img_reset_epoch = gpu_image_atlas.get_shelf_reset_epoch();
                         }
                         emitted_image_in_attempt = true;
                         let next_img_w: u32 = gpu_image_atlas.get_width();
@@ -2975,11 +2983,12 @@ impl HardwareRenderer {
                                     *src_rect,
                                 )
                             });
-                        if emitted_image_in_attempt
-                            && gpu_image_atlas.get_shelf_reset_epoch() != attempt_img_reset_epoch
-                        {
-                            needs_image_repack = true;
-                            break;
+                        if gpu_image_atlas.get_shelf_reset_epoch() != attempt_img_reset_epoch {
+                            if emitted_image_in_attempt && repack_attempt < 3 {
+                                needs_image_repack = true;
+                                break;
+                            }
+                            attempt_img_reset_epoch = gpu_image_atlas.get_shelf_reset_epoch();
                         }
                         emitted_image_in_attempt = true;
                         let next_img_w: u32 = gpu_image_atlas.get_width();
@@ -3087,7 +3096,7 @@ impl HardwareRenderer {
                     }
                 }
             }
-            if needs_image_repack && repack_attempt < 2 {
+            if needs_image_repack && repack_attempt < 3 {
                 gpu_image_atlas.reset_for_frame_repack();
                 current_img_w = gpu_image_atlas.get_width();
                 current_img_h = gpu_image_atlas.get_height();
@@ -3164,6 +3173,8 @@ impl HardwareRenderer {
         *retained_clear_color = clear_color;
         *retained_batch_key = Some(RetainedHardwareBatchKey {
             glyph_atlas_rev: readback.get_glyph_atlas().get_revision(),
+            image_atlas_rev: gpu_image_atlas.get_revision(),
+            image_shelf_reset_epoch: gpu_image_atlas.get_shelf_reset_epoch(),
             ..cache_key
         });
         let pixels: usize = if *enable_readback {

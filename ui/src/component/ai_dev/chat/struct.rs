@@ -107,6 +107,11 @@ pub struct EuvChatMessage {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) code_blocks_collapsed_by_default: bool,
+    /// When `true`, stretches the message card bubble to `100%` of its container width so left and right outer margins stay strictly equal (`false` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) full_width_bubble: bool,
     /// Optional style overrides merged onto the outer message card (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]
