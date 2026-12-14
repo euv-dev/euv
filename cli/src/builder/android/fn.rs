@@ -1167,7 +1167,296 @@ fn compile_android_java_dex(
     fs::read(dex_dir.join(ANDROID_CLASSES_DEX_NAME))
 }
 
-/// Signs and verifies the aligned APK using either a custom keystore or an auto-created debug keystore.
+/// Decodes a standard RFC 4648 base64 string (ignoring ASCII whitespace) into raw bytes.
+///
+/// # Arguments
+///
+/// - `&str` - Base64-encoded input text.
+///
+/// # Returns
+///
+/// - `io::Result<Vec<u8>>` - Decoded raw byte payload or `InvalidData` on malformed input.
+pub fn decode_signing_base64(input: &str) -> io::Result<Vec<u8>> {
+    let mut cleaned: Vec<u8> = Vec::with_capacity(input.len());
+    for byte in input.bytes() {
+        if !byte.is_ascii_whitespace() {
+            cleaned.push(byte);
+        }
+    }
+    if cleaned.is_empty() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            ERR_ANDROID_KEYSTORE_BASE64_EMPTY,
+        ));
+    }
+    if !cleaned.len().is_multiple_of(4) {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            ERR_ANDROID_KEYSTORE_BASE64_INVALID,
+        ));
+    }
+    let decode_sextet: fn(u8) -> Option<u8> = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out: Vec<u8> = Vec::with_capacity((cleaned.len() / 4) * 3);
+    let total_chunks: usize = cleaned.len() / 4;
+    for (chunk_idx, chunk) in cleaned.as_chunks::<4>().0.iter().enumerate() {
+        let is_last: bool = chunk_idx + 1 == total_chunks;
+        let pad_third: bool = chunk[2] == b'=';
+        let pad_fourth: bool = chunk[3] == b'=';
+        if (pad_third || pad_fourth) && !is_last {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                ERR_ANDROID_KEYSTORE_BASE64_INVALID,
+            ));
+        }
+        if pad_third && !pad_fourth {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                ERR_ANDROID_KEYSTORE_BASE64_INVALID,
+            ));
+        }
+        let Some(v0) = decode_sextet(chunk[0]) else {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                ERR_ANDROID_KEYSTORE_BASE64_INVALID,
+            ));
+        };
+        let Some(v1) = decode_sextet(chunk[1]) else {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                ERR_ANDROID_KEYSTORE_BASE64_INVALID,
+            ));
+        };
+        let v2: u8 = if pad_third {
+            0
+        } else {
+            let Some(val) = decode_sextet(chunk[2]) else {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    ERR_ANDROID_KEYSTORE_BASE64_INVALID,
+                ));
+            };
+            val
+        };
+        let v3: u8 = if pad_fourth {
+            0
+        } else {
+            let Some(val) = decode_sextet(chunk[3]) else {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    ERR_ANDROID_KEYSTORE_BASE64_INVALID,
+                ));
+            };
+            val
+        };
+        out.push((v0 << 2) | (v1 >> 4));
+        if !pad_third {
+            out.push((v1 << 4) | (v2 >> 2));
+        }
+        if !pad_fourth {
+            out.push((v2 << 6) | v3);
+        }
+    }
+    Ok(out)
+}
+
+/// Parses `KEY=VALUE` pairs from a local Android signing credential env file.
+///
+/// # Arguments
+///
+/// - `&str` - Raw UTF-8 contents of the `.env` file.
+///
+/// # Returns
+///
+/// - `BTreeMap<String, String>` - Parsed key-value map ignoring blank lines and `#` comments.
+#[must_use]
+pub fn parse_signing_env_file(contents: &str) -> BTreeMap<String, String> {
+    let mut map: BTreeMap<String, String> = BTreeMap::new();
+    for raw_line in contents.lines() {
+        let trimmed: &str = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((raw_key, raw_val)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key: &str = raw_key.trim();
+        let val_trimmed: &str = raw_val.trim();
+        let unquoted: &str = if (val_trimmed.starts_with('"') && val_trimmed.ends_with('"'))
+            || (val_trimmed.starts_with('\'') && val_trimmed.ends_with('\''))
+        {
+            if val_trimmed.len() >= 2 {
+                &val_trimmed[1..val_trimmed.len() - 1]
+            } else {
+                val_trimmed
+            }
+        } else {
+            val_trimmed
+        };
+        if !key.is_empty() && !unquoted.is_empty() {
+            let _: Option<String> = map.insert(key.to_string(), unquoted.to_string());
+        }
+    }
+    map
+}
+
+/// Checks whether a boolean flag string value is enabled (`"1"`, `"true"`, or `"yes"`).
+///
+/// # Arguments
+///
+/// - `Option<String>` - Optional environment variable value.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the value is a truthy flag string.
+fn is_signing_flag_value_enabled(raw: Option<String>) -> bool {
+    let Some(val) = raw else {
+        return false;
+    };
+    let lower: String = val.trim().to_ascii_lowercase();
+    lower == "1" || lower == ENV_TRUTHY_TRUE || lower == "yes"
+}
+
+/// Reads a trimmed non-empty value from an environment lookup closure.
+///
+/// # Arguments
+///
+/// - `&F` - Environment variable lookup function.
+/// - `&str` - Environment variable name.
+///
+/// # Returns
+///
+/// - `Option<String>` - Trimmed non-empty string value when set.
+fn lookup_non_empty_env<F>(env_lookup: &F, env_key: &str) -> Option<String>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let raw: String = env_lookup(env_key)?;
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Resolves signing keystore path, credentials, and optional temporary file path using injectable env and home lookups.
+///
+/// # Arguments
+///
+/// - `&AndroidBuildConfig` - Android build configuration with optional keystore overrides.
+/// - `&Path` - Staging directory used if `EUV_ANDROID_KEYSTORE_BASE64` must be materialized.
+/// - `F` - Environment variable lookup closure.
+/// - `Option<PathBuf>` - Resolved user home directory when available.
+///
+/// # Returns
+///
+/// - `io::Result<(PathBuf, String, String, String, Option<PathBuf>)>` - Tuple of `(keystore_path, store_pass, key_pass, key_alias, temp_file_to_cleanup)`.
+pub fn resolve_android_signing_spec_with_env<F>(
+    config: &AndroidBuildConfig,
+    temp_dir: &Path,
+    env_lookup: F,
+    home_dir_opt: Option<PathBuf>,
+) -> io::Result<(PathBuf, String, String, String, Option<PathBuf>)>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let require_release: bool = is_signing_flag_value_enabled(lookup_non_empty_env(
+        &env_lookup,
+        ENV_EUV_ANDROID_REQUIRE_RELEASE_KEYSTORE,
+    ));
+    let mut local_env_map: BTreeMap<String, String> = BTreeMap::new();
+    let mut temp_ks_file: Option<PathBuf> = None;
+    let ks_path: PathBuf = if let Some(custom) = config.try_get_keystore_path() {
+        custom.clone()
+    } else if let Some(env_ks) = lookup_non_empty_env(&env_lookup, ENV_EUV_ANDROID_KEYSTORE) {
+        PathBuf::from(env_ks)
+    } else if let Some(env_b64) = lookup_non_empty_env(&env_lookup, ENV_EUV_ANDROID_KEYSTORE_BASE64)
+    {
+        let decoded: Vec<u8> = decode_signing_base64(&env_b64)?;
+        fs::create_dir_all(temp_dir)?;
+        let materialized: PathBuf = temp_dir.join(ANDROID_TEMP_KEYSTORE_FILE);
+        fs::write(&materialized, decoded)?;
+        #[cfg(unix)]
+        {
+            let _: io::Result<()> = fs::set_permissions(
+                &materialized,
+                Permissions::from_mode(ANDROID_KEYSTORE_FILE_MODE),
+            );
+        }
+        temp_ks_file = Some(materialized.clone());
+        materialized
+    } else {
+        let home_dir: PathBuf = home_dir_opt
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, ERR_ANDROID_HOME_MISSING))?;
+        let release_ks: PathBuf = home_dir.join(ANDROID_RELEASE_KEYSTORE_REL);
+        if release_ks.is_file() {
+            let release_env: PathBuf = home_dir.join(ANDROID_RELEASE_KEYSTORE_ENV_REL);
+            if let Ok(env_text) = fs::read_to_string(&release_env) {
+                local_env_map = parse_signing_env_file(&env_text);
+            }
+            release_ks
+        } else if require_release {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                ERR_ANDROID_RELEASE_KEYSTORE_REQUIRED,
+            ));
+        } else {
+            home_dir.join(ANDROID_DEBUG_KEYSTORE_REL)
+        }
+    };
+    let ks_pass: String = config
+        .try_get_keystore_pass()
+        .clone()
+        .or_else(|| lookup_non_empty_env(&env_lookup, ENV_EUV_ANDROID_KEYSTORE_PASS))
+        .or_else(|| local_env_map.get(ENV_EUV_ANDROID_KEYSTORE_PASS).cloned())
+        .unwrap_or_else(|| ANDROID_DEFAULT_KEYSTORE_PASS.to_string());
+    let key_pass: String = config
+        .try_get_key_pass()
+        .clone()
+        .or_else(|| lookup_non_empty_env(&env_lookup, ENV_EUV_ANDROID_KEY_PASS))
+        .or_else(|| local_env_map.get(ENV_EUV_ANDROID_KEY_PASS).cloned())
+        .unwrap_or_else(|| ks_pass.clone());
+    let key_alias: String = config
+        .try_get_key_alias()
+        .clone()
+        .or_else(|| lookup_non_empty_env(&env_lookup, ENV_EUV_ANDROID_KEY_ALIAS))
+        .or_else(|| local_env_map.get(ENV_EUV_ANDROID_KEY_ALIAS).cloned())
+        .unwrap_or_else(|| ANDROID_DEFAULT_KEY_ALIAS.to_string());
+    Ok((ks_path, ks_pass, key_pass, key_alias, temp_ks_file))
+}
+
+/// Resolves signing keystore path, credentials, and optional temporary file path for APK signing.
+///
+/// # Arguments
+///
+/// - `&AndroidBuildConfig` - Android build configuration with optional keystore overrides.
+/// - `&Path` - Staging directory used if `EUV_ANDROID_KEYSTORE_BASE64` must be materialized.
+///
+/// # Returns
+///
+/// - `io::Result<(PathBuf, String, String, String, Option<PathBuf>)>` - Tuple of `(keystore_path, store_pass, key_pass, key_alias, temp_file_to_cleanup)`.
+fn resolve_android_signing_spec(
+    config: &AndroidBuildConfig,
+    temp_dir: &Path,
+) -> io::Result<(PathBuf, String, String, String, Option<PathBuf>)> {
+    resolve_android_signing_spec_with_env(
+        config,
+        temp_dir,
+        |key: &str| env::var(key).ok(),
+        resolve_user_home_dir(),
+    )
+}
+
+/// Signs and verifies the aligned APK using a persistent release keystore, explicit override, or auto-created debug keystore.
 ///
 /// # Arguments
 ///
@@ -1179,28 +1468,20 @@ fn compile_android_java_dex(
 /// # Returns
 ///
 /// - `io::Result<()>` - Signing and verification outcome.
-fn sign_and_verify_apk(
+pub(crate) fn sign_and_verify_apk(
     config: &AndroidBuildConfig,
     toolchain: &AndroidToolchain,
     aligned_apk: &Path,
     apk_out: &Path,
 ) -> io::Result<()> {
-    let ks_path: PathBuf = resolve_android_keystore_path(config)?;
-    let ks_pass: String = config
-        .try_get_keystore_pass()
-        .clone()
-        .or_else(|| env::var(ENV_EUV_ANDROID_KEYSTORE_PASS).ok())
-        .unwrap_or_else(|| ANDROID_DEFAULT_KEYSTORE_PASS.to_string());
-    let key_pass: String = config
-        .try_get_key_pass()
-        .clone()
-        .or_else(|| env::var(ENV_EUV_ANDROID_KEY_PASS).ok())
-        .unwrap_or_else(|| ks_pass.clone());
-    let key_alias: String = config
-        .try_get_key_alias()
-        .clone()
-        .or_else(|| env::var(ENV_EUV_ANDROID_KEY_ALIAS).ok())
-        .unwrap_or_else(|| ANDROID_DEFAULT_KEY_ALIAS.to_string());
+    let staging_dir: &Path = aligned_apk.parent().unwrap_or_else(|| Path::new("."));
+    let (ks_path, ks_pass, key_pass, key_alias, temp_ks_file): (
+        PathBuf,
+        String,
+        String,
+        String,
+        Option<PathBuf>,
+    ) = resolve_android_signing_spec(config, staging_dir)?;
     if !ks_path.is_file() {
         if let Some(ks_parent) = ks_path.parent() {
             fs::create_dir_all(ks_parent)?;
@@ -1231,12 +1512,18 @@ fn sign_and_verify_apk(
             &[],
         )?;
     }
-    let ks_pass_arg: String = format!("pass:{ks_pass}");
-    let key_pass_arg: String = format!("pass:{key_pass}");
-    run_checked_command(
+    let ks_pass_arg: String = format!("{APKSIGNER_PASS_PREFIX}{ks_pass}");
+    let key_pass_arg: String = format!("{APKSIGNER_PASS_PREFIX}{key_pass}");
+    let sign_outcome: io::Result<Output> = run_checked_command(
         toolchain.get_apksigner_bin(),
         &[
             OsStr::new(ARG_SIGN),
+            OsStr::new(ARG_V1_SIGNING_ENABLED),
+            OsStr::new(ARG_BOOL_TRUE),
+            OsStr::new(ARG_V2_SIGNING_ENABLED),
+            OsStr::new(ARG_BOOL_TRUE),
+            OsStr::new(ARG_V3_SIGNING_ENABLED),
+            OsStr::new(ARG_BOOL_TRUE),
             OsStr::new(ARG_KS),
             ks_path.as_os_str(),
             OsStr::new(ARG_KS_PASS),
@@ -1251,10 +1538,18 @@ fn sign_and_verify_apk(
         ],
         None,
         &[],
-    )?;
+    );
+    if let Some(temp_path) = temp_ks_file {
+        let _: io::Result<()> = fs::remove_file(temp_path);
+    }
+    let _: Output = sign_outcome?;
     let _: Output = run_checked_command(
         toolchain.get_apksigner_bin(),
-        &[OsStr::new(ARG_VERIFY), apk_out.as_os_str()],
+        &[
+            OsStr::new(ARG_VERIFY),
+            OsStr::new(ARG_PRINT_CERTS),
+            apk_out.as_os_str(),
+        ],
         None,
         &[],
     )?;
@@ -1486,30 +1781,6 @@ fn resolve_android_ndk_root(sdk_root: &Path) -> io::Result<PathBuf> {
             ndk_parent.display()
         ),
     ))
-}
-
-/// Resolves the target Android keystore file path from config, env, or `~/.android/debug.keystore`.
-///
-/// # Arguments
-///
-/// - `&AndroidBuildConfig` - Android build configuration.
-///
-/// # Returns
-///
-/// - `io::Result<PathBuf>` - Resolved keystore path.
-fn resolve_android_keystore_path(config: &AndroidBuildConfig) -> io::Result<PathBuf> {
-    if let Some(custom) = config.try_get_keystore_path() {
-        return Ok(custom.clone());
-    }
-    if let Ok(env_ks) = env::var(ENV_EUV_ANDROID_KEYSTORE) {
-        let trimmed: &str = env_ks.trim();
-        if !trimmed.is_empty() {
-            return Ok(PathBuf::from(trimmed));
-        }
-    }
-    let home_dir: PathBuf = resolve_user_home_dir()
-        .ok_or_else(|| Error::new(ErrorKind::NotFound, ERR_ANDROID_HOME_MISSING))?;
-    Ok(home_dir.join(ANDROID_DEBUG_KEYSTORE_REL))
 }
 
 /// Resolves the target Android AVD name from config, environment variables, or target kind defaults.

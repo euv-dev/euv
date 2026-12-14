@@ -390,6 +390,12 @@ jobs:
           echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
           echo "${SDK_ROOT}/build-tools/${BUILD_TOOLS}" >> "$GITHUB_PATH"
       - name: build signed release android apk
+        env:
+          EUV_ANDROID_KEYSTORE_BASE64: ${{ secrets.EUV_ANDROID_KEYSTORE_BASE64 }}
+          EUV_ANDROID_KEYSTORE_PASS: ${{ secrets.EUV_ANDROID_KEYSTORE_PASS }}
+          EUV_ANDROID_KEY_PASS: ${{ secrets.EUV_ANDROID_KEY_PASS }}
+          EUV_ANDROID_KEY_ALIAS: ${{ secrets.EUV_ANDROID_KEY_ALIAS }}
+          EUV_ANDROID_REQUIRE_RELEASE_KEYSTORE: '1'
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
@@ -400,6 +406,7 @@ jobs:
             --version "${VERSION}" \
             --out-file "dist/release-assets/EuvShowcase-${VERSION}-android-arm64.apk"
           aapt2 dump badging "dist/release-assets/EuvShowcase-${VERSION}-android-arm64.apk" | grep -F "versionName='$VERSION'"
+          apksigner verify --print-certs "dist/release-assets/EuvShowcase-${VERSION}-android-arm64.apk"
           ls -lh dist/release-assets
       - name: upload android release asset
         uses: actions/upload-artifact@v4

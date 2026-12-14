@@ -1291,3 +1291,159 @@ fn focused_input_lifts_above_soft_keyboard_with_clearance_and_clamps_on_hide() {
     assert!((read_scroll_offset(&app, scroll_id).get_y() - base_max_y).abs() <= 0.5);
     reset_reactive_runtime();
 }
+
+#[test]
+fn keyboard_avoidance_overlay_lift_is_idempotent_without_steady_state_jitter() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let mut root_style: Style = Style::default();
+    let _: &mut LayoutStyle = root_style
+        .get_mut_layout()
+        .set_position(Position::Relative)
+        .set_width(Length::Number(390.0))
+        .set_height(Length::Number(800.0));
+    let _: &mut SceneNode = tree.get_node_mut(root).unwrap().set_style(root_style);
+    let mut portal_style: Style = Style::default();
+    let _: &mut LayoutStyle = portal_style
+        .get_mut_layout()
+        .set_position(Position::Absolute)
+        .set_bottom(Some(0.0))
+        .set_left(Some(0.0))
+        .set_right(Some(0.0))
+        .set_width(Length::Number(390.0))
+        .set_height(Length::Number(64.0));
+    let portal_id: NodeId = tree.create_node(NodeKind::Portal, portal_style);
+    let mut input_style: Style = Style::default();
+    let _: &mut LayoutStyle = input_style
+        .get_mut_layout()
+        .set_width(Length::Number(360.0))
+        .set_height(Length::Number(44.0));
+    let input_id: NodeId =
+        tree.create_node(NodeKind::Input(InputNodeState::default()), input_style);
+    tree.append_child(portal_id, input_id);
+    tree.append_child(root, portal_id);
+    let mut layout_engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = layout_engine.compute(&mut tree, Size::new(390.0, 800.0));
+    tree.get_mut_focus().set_focused(Some(input_id));
+    assert!(tree.set_keyboard_inset(true, 300.0, 800.0, 44.0));
+    assert!(tree.ensure_focused_input_visible_above_keyboard());
+    let first_ty: f32 = tree
+        .get_node(portal_id)
+        .unwrap()
+        .style_ref()
+        .paint_ref()
+        .get_transform()
+        .get_translate_y();
+    assert!(first_ty < -10.0);
+    assert!(
+        !tree.ensure_focused_input_visible_above_keyboard(),
+        "repeated steady-state avoidance must be a no-op with zero jitter"
+    );
+    let second_ty: f32 = tree
+        .get_node(portal_id)
+        .unwrap()
+        .style_ref()
+        .paint_ref()
+        .get_transform()
+        .get_translate_y();
+    assert!((second_ty - first_ty).abs() <= 0.001);
+    assert!(tree.set_keyboard_inset(true, 340.0, 800.0, 44.0));
+    assert!(tree.ensure_focused_input_visible_above_keyboard());
+    let third_ty: f32 = tree
+        .get_node(portal_id)
+        .unwrap()
+        .style_ref()
+        .paint_ref()
+        .get_transform()
+        .get_translate_y();
+    assert!(third_ty < second_ty - 10.0);
+    if let Some(input_mut) = tree.get_node_mut(input_id) {
+        let _: &mut LayoutBox = input_mut
+            .get_mut_layout_box()
+            .set_bounds(Rect::new(0.0, 0.0, 0.0, 0.0));
+    }
+    assert!(!tree.ensure_focused_input_visible_above_keyboard());
+    let restored_ty: f32 = tree
+        .get_node(portal_id)
+        .unwrap()
+        .style_ref()
+        .paint_ref()
+        .get_transform()
+        .get_translate_y();
+    assert!((restored_ty - third_ty).abs() <= 0.01);
+    if let Some(input_mut) = tree.get_node_mut(input_id) {
+        let _: &mut LayoutStyle = input_mut
+            .get_mut_style()
+            .get_mut_layout()
+            .set_display(Display::None);
+    }
+    assert!(tree.ensure_focused_input_visible_above_keyboard());
+}
+
+#[test]
+fn pointer_click_survives_mid_tap_node_rebuild_within_slop() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(320, 240).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let clicks_cb: Rc<Cell<u32>> = Rc::clone(&clicks);
+    let host_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let host_write: Rc<Cell<NodeId>> = Rc::clone(&host_cell);
+    let btn_style: Style = Style::default()
+        .width(Length::Number(140.0))
+        .height(Length::Number(48.0))
+        .background(Color::hex(0x2563EB));
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let host: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(320.0))
+                .height(Length::Number(240.0)),
+        );
+        let btn: NodeId = ctx.view(btn_style);
+        let c0: Rc<Cell<u32>> = Rc::clone(&clicks_cb);
+        ctx.on_click(btn, move |_: &Event| {
+            c0.set(c0.get() + 1);
+        });
+        ctx.append(host, btn);
+        host_write.set(host);
+        host
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 50.0, 24.0),
+    ));
+    let clicks_rebuilt: Rc<Cell<u32>> = Rc::clone(&clicks);
+    let rebuilt_btn: NodeId = app.get_scene().with_write(
+        |tree: &mut SceneTree| -> NodeId {
+            let next_btn: NodeId = tree.create_view(btn_style);
+            let handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+                clicks_rebuilt.set(clicks_rebuilt.get() + 1);
+            }));
+            if let Some(node) = tree.get_node_mut(next_btn) {
+                node.get_mut_handlers().set_on_click(Some(handler));
+            }
+            tree.replace_children(host_cell.get(), vec![next_btn]);
+            next_btn
+        },
+        NodeId::default(),
+    );
+    assert_ne!(rebuilt_btn, NodeId::default());
+    let _: FrameStats = app.step_frame().expect("rebuilt frame");
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, 52.0, 25.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("click frame");
+    assert_eq!(
+        clicks.get(),
+        1,
+        "tap whose origin button was rebuilt in place within touch slop must still click"
+    );
+    reset_reactive_runtime();
+}

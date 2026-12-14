@@ -4342,3 +4342,125 @@ fn mobile_web_app_shell_top_bar_sits_flush_at_canvas_top_with_bottom_safe_area()
     );
     reset_reactive_runtime();
 }
+
+#[test]
+fn mobile_web_landscape_and_side_safe_area_keep_top_bar_flush_without_losing_cutout_clearance() {
+    set_reduced_motion(true);
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let cases: [(&str, u32, u32, SafeAreaInsets, f32, f32); 2] = [
+        (
+            "symmetric-landscape-browser",
+            844,
+            390,
+            SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0),
+            59.0,
+            59.0,
+        ),
+        (
+            "asymmetric-punchhole-browser",
+            844,
+            390,
+            SafeAreaInsets::new(0.0, 0.0, 0.0, 36.0),
+            36.0,
+            0.0,
+        ),
+    ];
+    for (label, vp_w, vp_h, web_safe, min_left, min_right) in cases {
+        let route_sig: Signal<String> = Signal::new("/home".to_string());
+        let mut win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = win
+            .set_size(vp_w, vp_h)
+            .set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = cfg.set_window(win);
+        let backend: Box<dyn PlatformBackend> = Box::new(HeadlessPlatform::emulating(
+            PlatformKind::Web,
+            3.0,
+            web_safe,
+        ));
+        let mut app: App = App::with_platform(cfg, backend).expect("mobile web landscape shell");
+        let wid: WindowId = app.get_window_state().get_id();
+        let _: NodeId = app.mount(move || {
+            let bottom_nav: NodeId = EuvBottomNav::new(
+                vec![
+                    EuvNavItem::new("/home".to_string(), "Home".to_string()),
+                    EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+                ],
+                route_sig,
+                tokens,
+            )
+            .mount();
+            let sidebar: NodeId = view! {
+                column {
+                    text { "Navigation" }
+                }
+            };
+            let content: NodeId = view! {
+                column {
+                    text { "Landscape Web Body" }
+                }
+            };
+            EuvAppShell::new("EuvWebLand".to_string(), sidebar, content, tokens)
+                .bottom_nav(bottom_nav)
+                .auto_hide_chrome_on_scroll(true)
+                .mount()
+        });
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, web_safe));
+        let _: FrameStats = app.step_frame().expect("landscape frame 1");
+        let _: FrameStats = app.step_frame().expect("landscape frame 2");
+        let found: Option<(Rect, Edges)> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if let NodeKind::Text(text_val) = node.get_kind()
+                        && text_val == "EuvWebLand"
+                        && tree.is_node_interactive(nid)
+                        && let Some(brand_row_id) = node.parent_id()
+                        && let Some(brand_row) = tree.get_node(brand_row_id)
+                        && let Some(top_bar_id) = brand_row.parent_id()
+                        && let Some(top_bar_node) = tree.get_node(top_bar_id)
+                        && let Some(top_bar_rect) = tree.node_screen_bounds(top_bar_id)
+                    {
+                        return Some((
+                            top_bar_rect,
+                            top_bar_node.style_ref().get_layout().get_padding(),
+                        ));
+                    }
+                }
+                None
+            },
+            None,
+        );
+        let (bar_rect, bar_pad): (Rect, Edges) =
+            found.expect("mobile web landscape top_bar must exist");
+        assert!(
+            bar_rect.get_y().abs() < 0.01,
+            "{label}: top_bar must sit at Canvas y=0, got {:?}",
+            bar_rect
+        );
+        assert!(
+            bar_pad.get_top().abs() < 0.01,
+            "{label}: web top_bar with safe.top==0 must have 0 top padding, got {:?}",
+            bar_pad
+        );
+        assert!(
+            (bar_rect.get_height() - MOBILE_HEADER_HEIGHT).abs() < 0.01,
+            "{label}: web top_bar must keep MOBILE_HEADER_HEIGHT (44dp), got {}",
+            bar_rect.get_height()
+        );
+        assert!(
+            bar_pad.get_left() >= min_left + SPACE_SM - 0.01
+                && bar_pad.get_right() >= min_right + SPACE_SM - 0.01,
+            "{label}: web top_bar must preserve side cutout clearance, got {:?}",
+            bar_pad
+        );
+        reset_reactive_runtime();
+        EuvOverlayStack::clear();
+        reset_fullscreen_state();
+    }
+}

@@ -1397,3 +1397,134 @@ fn diff_viewer_json_tree_and_success_icon_align_with_code_block_toolbar_spec() {
     }
     clear_provided_theme();
 }
+
+#[test]
+fn code_block_fullscreen_long_content_scrolls_vertically_with_gutter_in_sync() {
+    reset_reactive_runtime();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    set_reduced_motion(true);
+    let init_tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Dark);
+    provide_theme(theme_state);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let long_code: String = (1..=140)
+        .map(|line_no: usize| {
+            format!("let line_{line_no:03}: usize = {line_no} * 2; // long fullscreen scroll check")
+        })
+        .collect::<Vec<String>>()
+        .join("\n");
+    let code_root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let code_root_write: Rc<Cell<NodeId>> = Rc::clone(&code_root_cell);
+    let _: NodeId = app.mount(move || {
+        let code_node: NodeId = EuvCodeBlock::new(long_code, init_tokens)
+            .language("rust")
+            .filename("src/long.rs")
+            .mount();
+        code_root_write.set(code_node);
+        code_node
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let fs_btn_center: Point = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<Point> {
+                let mut stack: Vec<NodeId> = vec![code_root_cell.get()];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if node.a11y_props_ref().is_some_and(|props: &A11yProps| {
+                            props.get_role() == A11yRole::Button
+                                && props.get_label().as_str() == FULLSCREEN_BTN_ENTER_LABEL
+                        }) && let Some(rect) = tree.node_screen_bounds(nid)
+                        {
+                            return Some(Point::new(
+                                rect.get_x() + rect.get_width() * 0.5,
+                                rect.get_y() + rect.get_height() * 0.5,
+                            ));
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("fullscreen expand button bounds");
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(fs_btn_center.get_x(), fs_btn_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(fs_btn_center.get_x(), fs_btn_center.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("fullscreen opened");
+    let (body_scroll_id, max_scroll_y, scroll_center): (NodeId, f32, Point) = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<(NodeId, f32, Point)> {
+                let fs_portal: NodeId =
+                    tree.children_iter(code_root_cell.get())
+                        .find(|cid: &NodeId| {
+                            tree.get_node(*cid).is_some_and(|n: &SceneNode| {
+                                matches!(n.get_kind(), NodeKind::Portal)
+                            })
+                        })?;
+                let mut stack: Vec<NodeId> = vec![fs_portal];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if matches!(node.get_kind(), NodeKind::ScrollView)
+                            && node.style_ref().paint_ref().get_stop_scroll_propagation()
+                        {
+                            let lb: &LayoutBox = node.layout_box_ref();
+                            let max_y: f32 = (lb.get_content_size().get_height()
+                                - lb.get_bounds().get_height())
+                            .max(0.0);
+                            let rect: Rect = tree.node_screen_bounds(nid)?;
+                            return Some((
+                                nid,
+                                max_y,
+                                Point::new(
+                                    rect.get_x() + rect.get_width() * 0.5,
+                                    rect.get_y() + rect.get_height() * 0.5,
+                                ),
+                            ));
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("fullscreen code body scroll view");
+    assert!(
+        max_scroll_y > 1000.0,
+        "140-line fullscreen code block must expose large vertical scroll range, got max_scroll_y={max_scroll_y}"
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(scroll_center.get_x(), scroll_center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 600.0)));
+    let _: FrameStats = app.step_frame().expect("after wheel scroll");
+    let scrolled_y: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| -> f32 {
+            tree.get_node(body_scroll_id)
+                .map(|n: &SceneNode| n.layout_box_ref().get_scroll_offset().get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(
+        scrolled_y >= 550.0,
+        "vertical wheel scroll inside fullscreen code body must advance scroll_y (got {scrolled_y}, max={max_scroll_y})"
+    );
+    clear_provided_theme();
+}

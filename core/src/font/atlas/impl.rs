@@ -888,6 +888,7 @@ impl GlyphAtlas {
         provider: &dyn SystemFontProvider,
     ) -> u32 {
         let Self {
+            entries,
             ascii_tables,
             entry_last_used,
             entry_fence_ids,
@@ -896,8 +897,12 @@ impl GlyphAtlas {
             cache_hits,
             ..
         } = self;
-        let cached: u32 = ascii_tables[table_idx].slots[byte as usize];
-        if cached != u32::MAX {
+        let cached: u32 = ascii_tables
+            .get(table_idx)
+            .map_or(u32::MAX, |table: &AsciiGlyphStyleTable| {
+                table.slots[byte as usize]
+            });
+        if cached != u32::MAX && (cached as usize) < entries.len() {
             *cache_hits = cache_hits.wrapping_add(1);
             *lru_clock = lru_clock.wrapping_add(1);
             if let Some(tick) = entry_last_used.get_mut(cached as usize) {
@@ -909,24 +914,24 @@ impl GlyphAtlas {
             return cached;
         }
         let (size_tenths, bold, monospace, italic): (u16, bool, bool, bool) = key_meta;
-        let key: GlyphKey = GlyphKey {
-            codepoint: byte as char,
-            size_tenths,
-            bold,
-            monospace,
-            italic,
-        };
-        let slot: u32 = self.get_or_rasterize_slot_with(key, provider);
-        let Self { ascii_tables, .. } = self;
-        ascii_tables[table_idx].slots[byte as usize] = slot;
         if byte.is_ascii_digit() {
+            let evictions_before: u64 = self.get_evictions();
             for digit in ASCII_DIGIT_ZERO..=ASCII_DIGIT_NINE {
                 if digit == byte {
                     continue;
                 }
                 let already_cached: bool = {
-                    let Self { ascii_tables, .. } = self;
-                    ascii_tables[table_idx].slots[digit as usize] != u32::MAX
+                    let Self {
+                        entries,
+                        ascii_tables,
+                        ..
+                    } = self;
+                    ascii_tables
+                        .get(table_idx)
+                        .is_some_and(|table: &AsciiGlyphStyleTable| {
+                            let d_cached: u32 = table.slots[digit as usize];
+                            d_cached != u32::MAX && (d_cached as usize) < entries.len()
+                        })
                 };
                 if !already_cached {
                     let d_key: GlyphKey = GlyphKey {
@@ -938,9 +943,26 @@ impl GlyphAtlas {
                     };
                     let d_slot: u32 = self.get_or_rasterize_slot_with(d_key, provider);
                     let Self { ascii_tables, .. } = self;
-                    ascii_tables[table_idx].slots[digit as usize] = d_slot;
+                    if let Some(table) = ascii_tables.get_mut(table_idx) {
+                        table.slots[digit as usize] = d_slot;
+                    }
+                    if self.get_evictions() != evictions_before {
+                        break;
+                    }
                 }
             }
+        }
+        let key: GlyphKey = GlyphKey {
+            codepoint: byte as char,
+            size_tenths,
+            bold,
+            monospace,
+            italic,
+        };
+        let slot: u32 = self.get_or_rasterize_slot_with(key, provider);
+        let Self { ascii_tables, .. } = self;
+        if let Some(table) = ascii_tables.get_mut(table_idx) {
+            table.slots[byte as usize] = slot;
         }
         slot
     }
@@ -1058,6 +1080,7 @@ impl GlyphAtlas {
         let packed_key: u64 = Self::pack_glyph_key(key);
         {
             let Self {
+                entries,
                 glyph_index,
                 entry_last_used,
                 entry_fence_ids,
@@ -1071,7 +1094,7 @@ impl GlyphAtlas {
                 for table in ascii_tables.iter() {
                     if table.style_sig == style_sig {
                         let cached: u32 = table.slots[code as usize];
-                        if cached != u32::MAX {
+                        if cached != u32::MAX && (cached as usize) < entries.len() {
                             *cache_hits = cache_hits.wrapping_add(1);
                             *lru_clock = lru_clock.wrapping_add(1);
                             if let Some(tick) = entry_last_used.get_mut(cached as usize) {
@@ -1137,6 +1160,7 @@ impl GlyphAtlas {
         let packed_key: u64 = Self::pack_glyph_key(key);
         {
             let Self {
+                entries,
                 glyph_index,
                 entry_last_used,
                 entry_fence_ids,
@@ -1162,7 +1186,7 @@ impl GlyphAtlas {
                     *last_ascii_style_sig = style_sig;
                     *last_ascii_table_idx = idx;
                     let cached: u32 = ascii_tables[idx].slots[code as usize];
-                    if cached != u32::MAX {
+                    if cached != u32::MAX && (cached as usize) < entries.len() {
                         *cache_hits = cache_hits.wrapping_add(1);
                         let tick: u64 = lru_clock.wrapping_add(1);
                         *lru_clock = tick;

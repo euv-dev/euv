@@ -69,6 +69,54 @@ fn web_safe_area_css_parser_is_strictly_zero_when_absent_and_exact_when_present(
     assert!((notched_browser.get_bottom() - 34.0).abs() < 0.01);
     assert_eq!(notched_browser.get_left(), 0.0);
     assert_eq!(notched_browser.get_right(), 0.0);
+    let android_tab: SafeAreaInsets = sanitize_web_safe_area_insets(
+        SafeAreaInsets::new(36.0, 0.0, 24.0, 0.0),
+        false,
+        755.0,
+        915.0,
+        0.0,
+    );
+    assert_eq!(android_tab, SafeAreaInsets::new(0.0, 0.0, 24.0, 0.0));
+    let ios_tab_leaked: SafeAreaInsets = sanitize_web_safe_area_insets(
+        SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        false,
+        793.0,
+        852.0,
+        0.0,
+    );
+    assert_eq!(ios_tab_leaked, SafeAreaInsets::new(0.0, 0.0, 34.0, 0.0));
+    let pwa_standalone: SafeAreaInsets = sanitize_web_safe_area_insets(
+        SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        true,
+        852.0,
+        852.0,
+        0.0,
+    );
+    assert_eq!(pwa_standalone, SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
+    let full_bleed_tab: SafeAreaInsets = sanitize_web_safe_area_insets(
+        SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        false,
+        852.0,
+        852.0,
+        0.0,
+    );
+    assert_eq!(full_bleed_tab, SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
+    let landscape_tab: SafeAreaInsets = sanitize_web_safe_area_insets(
+        SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0),
+        false,
+        340.0,
+        393.0,
+        0.0,
+    );
+    assert_eq!(landscape_tab, SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0));
+    let offset_canvas: SafeAreaInsets = sanitize_web_safe_area_insets(
+        SafeAreaInsets::new(47.0, 0.0, 0.0, 0.0),
+        true,
+        844.0,
+        844.0,
+        47.0,
+    );
+    assert_eq!(offset_canvas, SafeAreaInsets::default());
 }
 
 #[test]

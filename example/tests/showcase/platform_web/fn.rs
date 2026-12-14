@@ -781,3 +781,84 @@ fn web_platform_and_app_contain_zero_eval_function_constructors() {
     assert!(!core_web_fn.contains("Function::new_with_args"));
     assert!(!core_web_fn.contains("Function::new_no_args"));
 }
+
+#[test]
+fn mobile_web_showcase_top_bar_sits_flush_across_landscape_and_preserves_cutouts() {
+    reset_reactive_runtime();
+    set_reduced_motion(true);
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let land_safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0);
+    let (mut app, _): (App, ShowcaseState) = create_showcase_app_for_platform_with_viewport(
+        PlatformKind::Web,
+        RenderMode::Software,
+        844,
+        390,
+        3.0,
+        land_safe,
+    )
+    .expect("showcase mobile web landscape app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let inspect_top_bar: fn(&App) -> Option<(Rect, Edges)> =
+        |app_ref: &App| -> Option<(Rect, Edges)> {
+            app_ref.get_scene().with_read(
+                |tree: &SceneTree| {
+                    for (idx, node) in tree.get_nodes().iter().enumerate() {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        let lay: LayoutStyle = node.style_ref().get_layout();
+                        if lay.get_z_index() == Z_INDEX_CHROME
+                            && lay.get_display() == Display::Flex
+                            && tree.is_node_visible(nid)
+                            && let Some(top_bar_id) = tree.children_iter(nid).next()
+                            && let Some(top_bar_node) = tree.get_node(top_bar_id)
+                            && let Some(top_bar_rect) = tree.node_screen_bounds(top_bar_id)
+                            && top_bar_rect.get_width() >= 300.0
+                            && top_bar_rect.get_height() >= 36.0
+                            && top_bar_rect.get_height() <= 160.0
+                        {
+                            return Some((
+                                top_bar_rect,
+                                top_bar_node.style_ref().get_layout().get_padding(),
+                            ));
+                        }
+                    }
+                    None
+                },
+                None,
+            )
+        };
+    let (bar_rect, bar_pad): (Rect, Edges) =
+        inspect_top_bar(&app).expect("showcase mobile web top bar must be visible");
+    assert!(
+        bar_rect.get_y().abs() < 0.01 && bar_pad.get_top().abs() < 0.01,
+        "showcase mobile web landscape top bar must sit flush at Canvas y=0 with 0 top padding, got rect={bar_rect:?} pad={bar_pad:?}"
+    );
+    assert!(
+        (bar_rect.get_height() - MOBILE_HEADER_HEIGHT).abs() < 0.01,
+        "showcase mobile web top bar must keep MOBILE_HEADER_HEIGHT (44dp), got {}",
+        bar_rect.get_height()
+    );
+    assert!(
+        bar_pad.get_left() >= 59.0 && bar_pad.get_right() >= 59.0,
+        "showcase mobile web top bar must preserve side safe-area insets, got {bar_pad:?}"
+    );
+    let notch_safe: SafeAreaInsets = SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0);
+    app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 3.0));
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, notch_safe));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let (_, notch_pad): (Rect, Edges) =
+        inspect_top_bar(&app).expect("showcase notched web top bar must be visible");
+    assert!(
+        notch_pad.get_top() >= 59.0,
+        "showcase real top safe area must still keep controls below obstruction, got {notch_pad:?}"
+    );
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    reset_reactive_runtime();
+}
