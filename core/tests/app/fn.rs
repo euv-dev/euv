@@ -6105,3 +6105,144 @@ fn mobile_touch_selection_edge_branches_and_overlay_invariants() {
     let _: FrameStats = app.step_frame().expect("mouse down dismisses touch mode");
     assert!(!app.get_scene().is_touch_selection_active());
 }
+
+#[test]
+fn slide_fade_transition_invalidates_subtree_bounds_so_revealed_controls_stay_clickable() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
+    let dock_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let dock_cell_build: Rc<Cell<NodeId>> = Rc::clone(&dock_cell);
+    let btn_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let btn_cell_build: Rc<Cell<NodeId>> = Rc::clone(&btn_cell);
+    let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let clicks_build: Rc<Cell<u32>> = Rc::clone(&clicks);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0)),
+        );
+        let portal: NodeId = ctx.portal(
+            Style::default()
+                .position(Position::Absolute)
+                .inset(None, Some(0.0), Some(0.0), Some(0.0))
+                .width(Length::Percent(100.0))
+                .direction(FlexDirection::Column)
+                .z_index(100),
+        );
+        let spacer_hidden: NodeId = ctx.view(Style::default().display(Display::None));
+        let dock: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Number(160.0))
+                .padding(Edges::all(8.0))
+                .background(Color::rgb(255, 255, 255)),
+        );
+        let btn: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(40.0))
+                .height(Length::Number(40.0))
+                .background(Color::rgb(37, 99, 235)),
+        );
+        let clicks_cb: Rc<Cell<u32>> = Rc::clone(&clicks_build);
+        ctx.on_click(btn, move |_ev: &Event| {
+            clicks_cb.set(clicks_cb.get().saturating_add(1));
+        });
+        ctx.append(dock, btn);
+        ctx.append_many(portal, &[spacer_hidden, dock]);
+        ctx.append(root, portal);
+        dock_cell_build.set(dock);
+        btn_cell_build.set(btn);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let dock_id: NodeId = dock_cell.get();
+    let btn_id: NodeId = btn_cell.get();
+    let wid: WindowId = app.get_window_state().get_id();
+
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.start_transition(NodeTransition::fade(dock_id, 1.0, 0.9, 0.05, false));
+        },
+        (),
+    );
+    for _ in 0..8 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("fade step");
+    }
+
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.start_transition(NodeTransition::slide_fade(
+                dock_id,
+                Point::new(0.0, 0.0),
+                Point::new(0.0, 172.0),
+                1.0,
+                0.0,
+                0.15,
+                true,
+            ));
+        },
+        (),
+    );
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("hide step");
+    }
+
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.start_transition(NodeTransition::slide_fade(
+                dock_id,
+                Point::new(0.0, 172.0),
+                Point::new(0.0, 0.0),
+                0.0,
+                1.0,
+                0.15,
+                false,
+            ));
+        },
+        (),
+    );
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("reveal step");
+    }
+
+    let btn_rect: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| tree.node_screen_bounds(btn_id).unwrap_or_default(),
+        Rect::default(),
+    );
+    let click_pt: Point = Point::new(
+        btn_rect.get_x() + btn_rect.get_width() * 0.5,
+        btn_rect.get_y() + btn_rect.get_height() * 0.5,
+    );
+    let hit_id: Option<NodeId> = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| hit_test(tree, click_pt), None);
+    assert_eq!(
+        hit_id,
+        Some(btn_id),
+        "revealed slide-fade child button must be hit-testable at {click_pt:?}"
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(click_pt.get_x(), click_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(click_pt.get_x(), click_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(click_pt.get_x(), click_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("post click frame");
+    assert_eq!(
+        clicks.get(),
+        1,
+        "revealed slide-fade child button must fire click"
+    );
+}
