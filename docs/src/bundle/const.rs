@@ -97,6 +97,19 @@ pub fn euv_docs_pointer_event(
 }
 
 #[wasm_bindgen]
+pub fn euv_docs_pointer_event_button(
+    kind: u8,
+    pointer_id: u32,
+    is_touch: bool,
+    x: f32,
+    y: f32,
+    pressure: f32,
+    button: u8,
+) -> u64 {
+    euv_docs::wasm_docs_pointer_event_button(kind, pointer_id, is_touch, x, y, pressure, button)
+}
+
+#[wasm_bindgen]
 pub fn euv_docs_scroll(dx: f32, dy: f32) -> u64 {
     euv_docs::wasm_docs_scroll(dx, dy)
 }
@@ -129,6 +142,11 @@ pub fn euv_docs_has_focused_input() -> bool {
 #[wasm_bindgen]
 pub fn euv_docs_copy_selected() -> String {
     euv_docs::wasm_docs_copy_selected()
+}
+
+#[wasm_bindgen]
+pub fn euv_docs_cut_selected() -> String {
+    euv_docs::wasm_docs_cut_selected()
 }
 
 #[wasm_bindgen]
@@ -260,15 +278,17 @@ const safeCoord=(v)=>Number.isFinite(v)?v:0;
 const drainCoalescedInput=()=>{if(hasPendingMove){hasPendingMove=false;euv_docs_pointer_event(0,mvPid,mvTouch,mvX,mvY,mvPress);}if(hasPendingWheel){hasPendingWheel=false;const dx=whDx,dy=whDy;whDx=0;whDy=0;euv_docs_scroll_at(whX,whY,dx,dy);}};
 cvs.addEventListener('webglcontextlost',(ev)=>{ev.preventDefault();clearIdleTimer();wakeRaf();});
 cvs.addEventListener('webglcontextrestored',()=>{lastPw=0;lastPh=0;scheduleResize(null);wakeRaf();});
-cvs.addEventListener('pointerdown',(ev)=>{drainCoalescedInput();const x=safeCoord(ev.clientX-cvsLeft),y=safeCoord(ev.clientY-cvsTop);if(isTouch(ev)){try{cvs.setPointerCapture(ev.pointerId);}catch(_){}}euv_docs_pointer_event(1,ev.pointerId>>>0,isTouch(ev),x,y,press(ev)||1.0);syncImeFocus();wakeRaf();});
+cvs.addEventListener('contextmenu',(ev)=>{ev.preventDefault();});
+cvs.addEventListener('pointerdown',(ev)=>{drainCoalescedInput();const x=safeCoord(ev.clientX-cvsLeft),y=safeCoord(ev.clientY-cvsTop);if(isTouch(ev)){try{cvs.setPointerCapture(ev.pointerId);}catch(_){}}const btn=(typeof ev.button==='number'&&ev.button>=0)?(ev.button&255):0;if(typeof euv_docs_pointer_event_button==='function'){euv_docs_pointer_event_button(1,ev.pointerId>>>0,isTouch(ev),x,y,press(ev)||1.0,btn);}else{euv_docs_pointer_event(1,ev.pointerId>>>0,isTouch(ev),x,y,press(ev)||1.0);}syncImeFocus();wakeRaf();});
 cvs.addEventListener('pointermove',(ev)=>{hasPendingMove=true;mvPid=ev.pointerId>>>0;mvTouch=isTouch(ev);mvX=safeCoord(ev.clientX-cvsLeft);mvY=safeCoord(ev.clientY-cvsTop);mvPress=press(ev);wakeRaf();});
-cvs.addEventListener('pointerup',(ev)=>{drainCoalescedInput();const x=safeCoord(ev.clientX-cvsLeft),y=safeCoord(ev.clientY-cvsTop);try{cvs.releasePointerCapture(ev.pointerId);}catch(_){}euv_docs_pointer_event(2,ev.pointerId>>>0,isTouch(ev),x,y,0.0);syncImeFocus();wakeRaf();});
+cvs.addEventListener('pointerup',(ev)=>{drainCoalescedInput();const x=safeCoord(ev.clientX-cvsLeft),y=safeCoord(ev.clientY-cvsTop);try{cvs.releasePointerCapture(ev.pointerId);}catch(_){}const btn=(typeof ev.button==='number'&&ev.button>=0)?(ev.button&255):0;if(typeof euv_docs_pointer_event_button==='function'){euv_docs_pointer_event_button(2,ev.pointerId>>>0,isTouch(ev),x,y,0.0,btn);}else{euv_docs_pointer_event(2,ev.pointerId>>>0,isTouch(ev),x,y,0.0);}syncImeFocus();wakeRaf();});
 cvs.addEventListener('pointercancel',(ev)=>{drainCoalescedInput();const x=safeCoord(ev.clientX-cvsLeft),y=safeCoord(ev.clientY-cvsTop);try{cvs.releasePointerCapture(ev.pointerId);}catch(_){}euv_docs_pointer_event(3,ev.pointerId>>>0,isTouch(ev),x,y,0.0);wakeRaf();});
 cvs.addEventListener('wheel',(ev)=>{ev.preventDefault();const mult=ev.deltaMode===1?24:(ev.deltaMode===2?(window.innerHeight||800):1);let dx=safeCoord(ev.deltaX*mult),dy=safeCoord(ev.deltaY*mult);if(ev.shiftKey&&Math.abs(dx)<0.01&&Math.abs(dy)>0.01){dx=dy;dy=0;}hasPendingWheel=true;whX=safeCoord(ev.clientX-cvsLeft);whY=safeCoord(ev.clientY-cvsTop);whDx+=dx;whDy+=dy;wakeRaf();},{passive:false});
 }
-window.addEventListener('keydown',(ev)=>{if(imeComposing||ev.isComposing||ev.key==='Process'||ev.keyCode===229){return;}const cmd=!!(ev.ctrlKey||ev.metaKey);const isSinglePrintable=!cmd&&!ev.altKey&&typeof ev.key==='string'&&Array.from(ev.key).length===1;if(imeActive&&isSinglePrintable){return;}if((cmd&&(ev.key==='k'||ev.key==='K'||ev.key==='a'||ev.key==='A'))||(!cmd&&(ev.key==='PageDown'||ev.key==='PageUp'||ev.key==='Home'||ev.key==='End'||ev.key==='ArrowDown'||ev.key==='ArrowUp'||ev.key==='ArrowLeft'||ev.key==='ArrowRight'||ev.key==='Backspace'||ev.key==='Delete'||(imeActive&&ev.key==='Tab')))){ev.preventDefault();}euv_docs_key_down_mods(ev.key,!!ev.ctrlKey,!!ev.shiftKey,!!ev.altKey,!!ev.metaKey);syncImeFocus();wakeRaf();});
-window.addEventListener('paste',(ev)=>{if(!imeActive)return;const t=ev.clipboardData&&ev.clipboardData.getData('text/plain');if(t&&typeof euv_docs_text_input==='function'){ev.preventDefault();euv_docs_text_input(t);wakeRaf();}});
+window.addEventListener('keydown',(ev)=>{if(imeComposing||ev.isComposing||ev.key==='Process'||ev.keyCode===229){return;}const cmd=!!(ev.ctrlKey||ev.metaKey);const kl=typeof ev.key==='string'?ev.key.toLowerCase():'';if(cmd&&kl==='v'){return;}const isSinglePrintable=!cmd&&!ev.altKey&&typeof ev.key==='string'&&Array.from(ev.key).length===1;if(imeActive&&isSinglePrintable){return;}const hasInput=imeActive||(typeof euv_docs_has_focused_input==='function'&&!!euv_docs_has_focused_input());if((cmd&&(kl==='k'||kl==='a'||kl==='z'||kl==='y'||(hasInput&&kl==='x')))||(!cmd&&(ev.key==='PageDown'||ev.key==='PageUp'||ev.key==='Home'||ev.key==='End'||ev.key==='ArrowDown'||ev.key==='ArrowUp'||ev.key==='ArrowLeft'||ev.key==='ArrowRight'||ev.key==='Backspace'||ev.key==='Delete'||(hasInput&&ev.key==='Tab')))){ev.preventDefault();}euv_docs_key_down_mods(ev.key,!!ev.ctrlKey,!!ev.shiftKey,!!ev.altKey,!!ev.metaKey);syncImeFocus();wakeRaf();});
+document.addEventListener('paste',(ev)=>{const hasInput=imeActive||(typeof euv_docs_has_focused_input==='function'&&!!euv_docs_has_focused_input());if(!hasInput)return;const t=ev.clipboardData&&ev.clipboardData.getData('text/plain');if(t&&typeof euv_docs_text_input==='function'){ev.preventDefault();euv_docs_text_input(t);wakeRaf();}});
 document.addEventListener('copy',(ev)=>{const t=ev.target;if(t&&t.getAttribute&&t.getAttribute('data-euv-copy-proxy')==='1'){return;}const s=euv_docs_copy_selected();if(s&&ev.clipboardData){ev.clipboardData.setData('text/plain',s);ev.preventDefault();}});
+document.addEventListener('cut',(ev)=>{const t=ev.target;if(t&&t.getAttribute&&t.getAttribute('data-euv-copy-proxy')==='1'){return;}if(typeof euv_docs_cut_selected!=='function'){return;}const s=euv_docs_cut_selected();if(s&&ev.clipboardData){ev.clipboardData.setData('text/plain',s);ev.preventDefault();syncImeFocus();wakeRaf();}});
 function frame(ts){rafId=0;if(document.hidden)return;inFrame=true;wakePending=false;let active=false;try{const curDpr=safeDpr();if(resizeDirty||Math.abs(curDpr-lastDpr)>0.001){applyPendingResize();}if(hasPendingMove){hasPendingMove=false;euv_docs_pointer_event(0,mvPid,mvTouch,mvX,mvY,mvPress);}if(hasPendingWheel){hasPendingWheel=false;const dx=whDx,dy=whDy;whDx=0;whDy=0;euv_docs_scroll_at(whX,whY,dx,dy);}const rawDt=(ts-prevTs)/1000;const dt=Number.isFinite(rawDt)?Math.min(0.1,Math.max(0,rawDt)):0.016;prevTs=Number.isFinite(ts)?ts:performance.now();euv_docs_tick(dt);active=wakePending||hasPendingMove||hasPendingWheel||resizeDirty||(typeof euv_docs_needs_frame==='function'&&euv_docs_needs_frame());}finally{inFrame=false;}if(active&&!rafId){rafId=requestAnimationFrame(frame);}else if(!rafId){scheduleIdleSettle();}}
 __euvBooted=true;
 __euvBooting=false;

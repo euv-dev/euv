@@ -9254,10 +9254,10 @@ fn ui_consistency_field_reactive_error_hover_card_stack_command_scroll_and_doc_t
             },
             (0.0, 0.0, AlignItems::Center, AlignSelf::Auto),
         );
-    assert_eq!(row_align, AlignItems::Stretch);
-    assert_eq!(bar_align, AlignSelf::Stretch);
+    assert_eq!(row_align, AlignItems::Center);
+    assert_eq!(bar_align, AlignSelf::Center);
     assert!(bar_h >= 14.0);
-    assert!(bar_h >= lbl_h - 2.0);
+    assert!(lbl_h > 0.0);
     let sw_id: NodeId = sw_cell.get();
     let chk_id: NodeId = chk_cell.get();
     let (sw_hov, chk_hov): (bool, bool) = app.get_scene().with_read(

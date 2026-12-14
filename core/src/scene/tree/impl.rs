@@ -5477,8 +5477,17 @@ impl SceneTree {
             cursor = node.parent_id();
         }
         let accent: Color = self.get_touch_selection_theme().get_accent();
-        if accent.get_alpha() > 0 {
-            Color::rgba(accent.get_red(), accent.get_green(), accent.get_blue(), 84)
+        let max_ch: u8 = accent
+            .get_red()
+            .max(accent.get_green())
+            .max(accent.get_blue());
+        let min_ch: u8 = accent
+            .get_red()
+            .min(accent.get_green())
+            .min(accent.get_blue());
+        let has_chroma: bool = max_ch.saturating_sub(min_ch) >= 28;
+        if accent.get_alpha() > 0 && has_chroma {
+            Color::rgba(accent.get_red(), accent.get_green(), accent.get_blue(), 88)
         } else {
             DEFAULT_TEXT_SELECTION_COLOR
         }
@@ -6085,15 +6094,14 @@ impl SceneTree {
     /// - `Option<String>` - Selected text string, or `None` when no text is selected.
     #[must_use]
     pub fn get_selected_text(&self) -> Option<String> {
-        if let Some(sel) = self.extract_selected_text_filtered(None) {
-            return Some(sel);
+        if let Some(focused) = self.get_focus().focused_node()
+            && let Some(node) = self.get_node(focused)
+            && let NodeKind::Input(state) = node.get_kind()
+            && let Some(input_sel) = state.selected_text()
+        {
+            return Some(input_sel.to_string());
         }
-        let focused: NodeId = self.get_focus().focused_node()?;
-        let node: &SceneNode = self.get_node(focused)?;
-        if let NodeKind::Input(state) = node.get_kind() {
-            return state.selected_text().map(str::to_string);
-        }
-        None
+        self.extract_selected_text_filtered(None)
     }
 
     /// Returns the currently selected UTF-8 substring only when the active selection lies inside `container`'s subtree.
@@ -8105,6 +8113,28 @@ impl Context {
                     if paint.get_cursor() == CursorIcon::Default {
                         paint.set_cursor(CursorIcon::Pointer);
                     }
+                }
+            },
+            (),
+        );
+    }
+
+    /// Registers a secondary right-click context-menu handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Build context.
+    /// - `NodeId` - Target node.
+    /// - `CallbackFn` - Context-menu callback closure receiving `EventKind::ContextMenu(Point)`.
+    pub fn on_context_menu<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        self.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(node_id) {
+                    node.get_mut_handlers().set_on_context_menu(Some(handler));
                 }
             },
             (),

@@ -214,3 +214,14 @@ jobs:
           if last_error is not None:
               raise RuntimeError(f'Live GitHub Pages verification failed: {last_error}') from last_error
           PY
+
+      - name: upload showcase artifact to devhub.vip
+        env:
+          PAGE_ARTIFACT_API_KEY: ${{ secrets.PAGE_ARTIFACT_API_KEY }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/upload_page_artifact.py \
+            --directory dist/web \
+            --org euv-dev \
+            --repo euv \
+            --base-url https://devhub.vip

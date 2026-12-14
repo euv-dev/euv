@@ -328,6 +328,7 @@ impl EuvAutocomplete {
                 }
             }
         };
+        attach_input_context_menu(input_node, base_tokens);
         let sugg_key: Rc<[String]> = Rc::clone(&suggestions_rc);
         let cb_key: Option<EuvInputStrCallback> = on_select_cb;
         let on_key_nav = move |ui_event: &Event| {
@@ -699,6 +700,7 @@ impl EuvSearchBar {
                 }
             }
         };
+        attach_input_context_menu(input_node, base_tokens);
         if disabled {
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
@@ -1281,6 +1283,7 @@ impl EuvMentionInput {
                 }
             }
         };
+        attach_input_context_menu(input_node, base_tokens);
         let cands_key: Rc<[EuvMentionCandidate]> = Rc::clone(&candidates_rc);
         let cb_key: Option<EuvInputStrCallback> = on_mention_cb;
         let on_key_nav = move |ui_event: &Event| {

@@ -142,6 +142,22 @@ impl EuvChatMessage {
         self
     }
 
+    /// Configures whether the chat message card stretches to `100%` container width for strictly symmetric left and right margins (`false` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source message component.
+    /// - `bool` - `true` to stretch the bubble card to `100%` width, `false` to shrink-wrap short messages up to `100%` max width.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated message component.
+    #[must_use]
+    pub fn full_width_bubble(mut self, enabled: bool) -> Self {
+        let _: &mut Self = self.set_full_width_bubble(enabled);
+        self
+    }
+
     /// Registers a copy callback invoked with the message Markdown source.
     ///
     /// # Arguments
@@ -260,6 +276,7 @@ impl EuvChatMessage {
         let streaming_sig: Signal<bool> = self.get_is_streaming();
         let citations_sig: Option<Signal<Vec<CitationSource>>> = self.get_citations();
         let cb_collapsed: bool = self.get_code_blocks_collapsed_by_default();
+        let full_width_bubble: bool = self.get_full_width_bubble();
         let Self {
             message_id,
             author,
@@ -334,10 +351,11 @@ impl EuvChatMessage {
             Text::Size(Length::Number(11.0))
             Text::Color(palette.get_muted_foreground())
         };
-        let bubble_st: Style = if is_user {
+        let bubble_st: Style = if full_width_bubble {
             style! {
-                Width::Max(Length::Percent(82.0))
-                Width::Min(Length::Number(44.0))
+                Width::Size(Length::Percent(100.0))
+                Width::Max(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
                 Flex::Direction(FlexDirection::Column)
                 Flex::AlignItems(AlignItems::Start)
                 Space::Gap(Length::Number(SPACE_XS))
@@ -349,8 +367,8 @@ impl EuvChatMessage {
             }
         } else {
             style! {
-                Width::Max(Length::Percent(92.0))
-                Width::Min(Length::Number(44.0))
+                Width::Max(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
                 Flex::Direction(FlexDirection::Column)
                 Flex::AlignItems(AlignItems::Start)
                 Space::Gap(Length::Number(SPACE_XS))
@@ -382,6 +400,7 @@ impl EuvChatMessage {
         let body_node: NodeId = if is_user && citations_sig.is_none() {
             let user_txt_st: Style = style! {
                 Width::Max(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
                 Text::Size(Length::Number(14.0))
                 Text::LineHeight(LineHeight::Number(1.45))
                 Text::Color(card_surf.get_fg())
@@ -1710,6 +1729,7 @@ impl EuvChatComposer {
         if has_attach {
             ctx.append_many(attach_row, attach_chips.as_slice());
         }
+        attach_input_context_menu(input_node, base_tokens);
         let handle_key: SceneHandle = ctx.get_scene().clone();
         let handle_btn_clear: SceneHandle = ctx.get_scene().clone();
         ctx.on_key(input_node, move |ui_event: &Event| {
@@ -1746,7 +1766,7 @@ impl EuvChatComposer {
                         next_val.push('\n');
                     }
                     let _: bool = value_sig.set_if_changed(next_val);
-                } else if !streaming_sig.get_untracked() {
+                } else {
                     let cur: String = handle_key.with_read(
                         |tree: &SceneTree| {
                             tree.get_node(input_node)
@@ -1835,19 +1855,22 @@ impl EuvChatComposer {
                     (),
                 );
             });
+            let has_draft_memo: Memo<bool> = Memo::new(move || !value_sig.get().trim().is_empty());
             let _: Effect = Effect::new(move || {
                 let is_stream: bool = streaming_sig.get();
+                let show_send_during_stream: bool = is_stream && has_draft_memo.get();
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
                 let send_cb_local: Option<ChatSendCallback> = send_cb_btn.as_ref().map(Rc::clone);
                 let stop_cb_local: Option<ChatActionCallback> = stop_cb_btn.as_ref().map(Rc::clone);
                 let handle_btn_local: SceneHandle = handle_btn_clear.clone();
-                let btn_node: NodeId = with_context(ctx_btn.clone(), || {
+                let btn_nodes: Vec<NodeId> = with_context(ctx_btn.clone(), || {
                     let live_pal: ThemePalette = tok.get_palette();
                     let icon_st: Style = style! {
                         Width::Size(Length::Number(15.0))
                         Height::Size(Length::Number(15.0))
                         Interact::PointerEvents(PointerEvents::None)
                     };
+                    let mut out: Vec<NodeId> = Vec::with_capacity(2);
                     if is_stream {
                         let stop_surf: SurfaceColors = live_pal.surface(SurfaceRole::Destructive);
                         let stop_fg: Color = stop_surf.get_fg();
@@ -1862,7 +1885,7 @@ impl EuvChatComposer {
                             Interact::Cursor(CursorIcon::Pointer)
                             Flex::Shrink(FlexFactor::None)
                         };
-                        view! {
+                        let stop_btn: NodeId = view! {
                             row {
                                 style: stop_st
                                 role: A11yRole::Button
@@ -1879,8 +1902,10 @@ impl EuvChatComposer {
                                     }
                                 }
                             }
-                        }
-                    } else {
+                        };
+                        out.push(stop_btn);
+                    }
+                    if !is_stream || show_send_during_stream {
                         let send_surf: SurfaceColors = live_pal.surface(SurfaceRole::Primary);
                         let send_fg: Color = send_surf.get_fg();
                         let send_st: Style = style! {
@@ -1895,7 +1920,7 @@ impl EuvChatComposer {
                             Interact::Cursor(CursorIcon::Pointer)
                             Flex::Shrink(FlexFactor::None)
                         };
-                        view! {
+                        let send_btn: NodeId = view! {
                             row {
                                 style: send_st
                                 role: A11yRole::Button
@@ -1968,10 +1993,12 @@ impl EuvChatComposer {
                                     }
                                 }
                             }
-                        }
+                        };
+                        out.push(send_btn);
                     }
+                    out
                 });
-                handle_btn.replace_children_safe(action_host, vec![btn_node]);
+                handle_btn.replace_children_safe(action_host, btn_nodes);
             });
             let _: Effect = Effect::new(move || {
                 if !has_models {

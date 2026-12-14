@@ -206,6 +206,100 @@ impl DocsViewerState {
         self.get_site().get_title().clone()
     }
 
+    /// Recursively collects the ancestor `(title, navigable_route)` chain for `target_route` inside `nodes`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[DocCatalogNode]` - Current sibling level of the documentation catalog tree.
+    /// - `&str` - Active canonical target route.
+    /// - `&mut Vec<(String, String)>` - Accumulator populated with ordered ancestor `(label, route)` pairs on match.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `target_route` was located within `nodes`.
+    fn collect_catalog_trail(
+        nodes: &[DocCatalogNode],
+        target_route: &str,
+        out: &mut Vec<(String, String)>,
+    ) -> bool {
+        for node in nodes.iter() {
+            let direct_ok: Option<String> = node
+                .try_get_route()
+                .as_ref()
+                .filter(|_: &&String| !node.get_is_dir() || !node.get_index_disabled())
+                .cloned();
+            let nav_route: String = direct_ok
+                .clone()
+                .or_else(|| node.click_target_route().map(str::to_string))
+                .or_else(|| node.try_get_first_child_route().clone())
+                .or_else(|| node.try_get_route().clone())
+                .unwrap_or_default();
+            if node.try_get_route().as_deref() == Some(target_route) {
+                out.push((node.get_title().clone(), nav_route));
+                return true;
+            }
+            if !node.get_children().is_empty() {
+                let mark: usize = out.len();
+                out.push((node.get_title().clone(), nav_route));
+                if Self::collect_catalog_trail(node.get_children(), target_route, out) {
+                    return true;
+                }
+                out.truncate(mark);
+            }
+        }
+        false
+    }
+
+    /// Builds an ordered clickable `(label, target_route)` breadcrumb trail for `route` from the catalog hierarchy.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation viewer state reference.
+    /// - `&str` - Active canonical route path.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(String, String)>` - Ordered `(label, route)` segments for desktop top-bar and article breadcrumbs (empty on the home page).
+    #[must_use]
+    pub fn breadcrumb_trail_for_route(&self, route: &str) -> Vec<(String, String)> {
+        if route == DOCS_DIRECTORY_ROUTE {
+            return vec![(
+                self.directory_page_title().to_string(),
+                DOCS_DIRECTORY_ROUTE.to_string(),
+            )];
+        }
+        let home_path: String = self.home_route();
+        if route == home_path {
+            return Vec::new();
+        }
+        let mut trail: Vec<(String, String)> = Vec::new();
+        if Self::collect_catalog_trail(self.get_catalog_tree(), route, &mut trail) {
+            return trail;
+        }
+        if let Some(page) = self.find_page_fast(route) {
+            if !page.get_section().is_empty()
+                && !page.get_section().eq_ignore_ascii_case(page.get_title())
+            {
+                let sec_route: String = self
+                    .get_catalog_tree()
+                    .iter()
+                    .find(|n: &&DocCatalogNode| {
+                        n.get_title().eq_ignore_ascii_case(page.get_section())
+                    })
+                    .and_then(|n: &DocCatalogNode| {
+                        n.click_target_route()
+                            .map(str::to_string)
+                            .or_else(|| n.try_get_first_child_route().clone())
+                            .or_else(|| n.try_get_route().clone())
+                    })
+                    .unwrap_or_else(|| home_path.clone());
+                trail.push((page.get_section().clone(), sec_route));
+            }
+            trail.push((page.get_title().clone(), page.get_route().clone()));
+        }
+        trail
+    }
+
     /// Returns all visible readable page routes in canonical directory-tree order.
     ///
     /// # Arguments

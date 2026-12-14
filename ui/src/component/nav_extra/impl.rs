@@ -92,6 +92,7 @@ impl EuvBreadcrumb {
                     }
                 };
                 let row_ninth_style: Style = style! {
+                    Height::Min(Length::Number(26.0))
                     Flex::AlignItems(AlignItems::Center)
                     Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
                     Paint::Radius(Length::Number(geometry.get_radius_sm()))
@@ -100,6 +101,7 @@ impl EuvBreadcrumb {
                     Interact::Cursor(CursorIcon::Pointer)
                 };
                 let text_tenth_style: Style = style! {
+                    Flex::AlignSelf(AlignSelf::Center)
                     Text::Size(Length::Number(13.0))
                     Text::Weight(if is_cur { FontWeight::SemiBold } else { FontWeight::Normal })
                     Text::Color(init_fg)
@@ -108,6 +110,8 @@ impl EuvBreadcrumb {
                     row {
                         node_ref: row_id
                         style: row_ninth_style
+                        role: A11yRole::Link
+                        a11y_label: seg.clone()
                         on_click: on_pick
                         on_pointer_enter: on_enter
                         on_pointer_leave: on_leave

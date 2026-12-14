@@ -3664,13 +3664,23 @@ impl PaintPass {
                         )
                     } else {
                         text_style.set_overflow(TextOverflow::Clip);
+                        let full_text_w: f32 = if is_empty_value {
+                            text_avail_w
+                        } else {
+                            DeterministicTextMeasurer
+                                .measure_size(rendered_text.as_str(), text_style, None)
+                                .get_width()
+                                .ceil()
+                                + 4.0
+                        };
+                        let run_w: f32 = (text_avail_w + single_line_pan_offset).max(full_text_w);
                         let v_off_phys: f32 =
                             (((shifted_content.get_height() - line_h) * 0.5) * scale).round();
                         let text_y: f32 = (cy0 + total_off_y + v_off_phys) * inv_scale;
                         Rect::new(
                             text_origin_x - single_line_pan_offset,
                             text_y,
-                            text_avail_w,
+                            run_w,
                             line_h,
                         )
                     };
@@ -3713,7 +3723,7 @@ impl PaintPass {
                                     (sy1 - sy0).max(inv_scale),
                                 ),
                                 color: sel_color,
-                                radius: CornerRadius::default(),
+                                radius: CornerRadius::all(2.0),
                                 border: Border::default(),
                             });
                         }

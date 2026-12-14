@@ -5495,92 +5495,177 @@ fn pack_frame_image_atlas(
     if images.is_empty() {
         return (None, Vec::new());
     }
-    let mut max_w: u32 = 1;
-    let mut sum_w: u32 = 1;
-    for entry in images.iter() {
-        let cw: u32 = entry.crop.get_width();
-        max_w = max_w.max(cw.saturating_add(2));
-        sum_w = sum_w.saturating_add(cw.saturating_add(1));
-    }
-    let atlas_w: u32 = sum_w
-        .clamp(64, 2048)
-        .max(max_w)
-        .next_power_of_two()
-        .min(DIRECT_GPU_ATLAS_MAX_DIM);
+    let max_dim: u32 = DIRECT_GPU_ATLAS_MAX_DIM.min(4096);
     let max_h_by_budget: u32 = (DIRECT_GPU_ATLAS_MAX_BYTES
-        / ((atlas_w as usize).saturating_mul(4).max(4)))
-    .min(DIRECT_GPU_ATLAS_MAX_DIM as usize) as u32;
-    let atlas_h_limit: u32 = max_h_by_budget.max(64);
-    let mut placements: Vec<(u32, u32, u32, u32, bool)> = Vec::with_capacity(images.len());
-    let mut cx: u32 = 1;
-    let mut cy: u32 = 1;
-    let mut shelf_h: u32 = 0;
-    for entry in images.iter() {
-        let clamped_w: u32 = entry.crop.get_width().min(atlas_w.saturating_sub(2)).max(1);
-        let clamped_h: u32 = entry
-            .crop
-            .get_height()
-            .min(atlas_h_limit.saturating_sub(2))
-            .max(1);
-        if cx.saturating_add(clamped_w).saturating_add(1) > atlas_w {
-            cx = 1;
-            cy = cy.saturating_add(shelf_h).saturating_add(1);
-            shelf_h = 0;
+        / ((max_dim as usize).saturating_mul(4).max(4)))
+    .min(max_dim as usize) as u32;
+    let atlas_cap_h: u32 = max_h_by_budget.max(64);
+    let slot_caps: [u32; 4] = [2044, 1020, 508, 252];
+    let mut chosen_w: u32 = 64;
+    let mut chosen_h: u32 = 64;
+    let mut chosen_placements: Vec<(u32, u32, u32, u32)> = Vec::new();
+    for (attempt_idx, &slot_cap) in slot_caps.iter().enumerate() {
+        let cap_dim: u32 = slot_cap.min(max_dim.saturating_sub(2)).max(1);
+        let mut scaled_dims: Vec<(u32, u32)> = Vec::with_capacity(images.len());
+        let mut max_w: u32 = 1;
+        let mut sum_w: u32 = 1;
+        for entry in images.iter() {
+            let cw: u32 = entry.crop.get_width().max(1);
+            let ch: u32 = entry.crop.get_height().max(1);
+            let (pw, ph): (u32, u32) = if cw <= cap_dim && ch <= cap_dim {
+                (cw, ch)
+            } else {
+                let fit: f32 = ((cap_dim as f32) / (cw as f32)).min((cap_dim as f32) / (ch as f32));
+                (
+                    ((cw as f32) * fit).floor().max(1.0) as u32,
+                    ((ch as f32) * fit).floor().max(1.0) as u32,
+                )
+            };
+            max_w = max_w.max(pw.saturating_add(2));
+            sum_w = sum_w.saturating_add(pw.saturating_add(1));
+            scaled_dims.push((pw, ph));
         }
-        let fits: bool = cy.saturating_add(clamped_h).saturating_add(1) <= atlas_h_limit;
-        if fits {
-            placements.push((cx, cy, clamped_w, clamped_h, true));
-            cx = cx.saturating_add(clamped_w).saturating_add(1);
-            shelf_h = shelf_h.max(clamped_h);
-        } else {
-            placements.push((0, 0, 0, 0, false));
+        let atlas_w: u32 = sum_w
+            .clamp(64, max_dim)
+            .max(max_w)
+            .next_power_of_two()
+            .min(max_dim);
+        let atlas_h_limit: u32 = (DIRECT_GPU_ATLAS_MAX_BYTES
+            / ((atlas_w as usize).saturating_mul(4).max(4)))
+        .min(atlas_cap_h as usize)
+        .max(64) as u32;
+        let mut placements: Vec<(u32, u32, u32, u32)> = Vec::with_capacity(images.len());
+        let mut cx: u32 = 1;
+        let mut cy: u32 = 1;
+        let mut shelf_h: u32 = 0;
+        let mut all_fit: bool = true;
+        for &(pw, ph) in scaled_dims.iter() {
+            let clamped_w: u32 = pw.min(atlas_w.saturating_sub(2)).max(1);
+            let clamped_h: u32 = ph.min(atlas_h_limit.saturating_sub(2)).max(1);
+            if cx.saturating_add(clamped_w).saturating_add(1) > atlas_w {
+                cx = 1;
+                cy = cy.saturating_add(shelf_h).saturating_add(1);
+                shelf_h = 0;
+            }
+            if cy.saturating_add(clamped_h).saturating_add(1) <= atlas_h_limit {
+                placements.push((cx, cy, clamped_w, clamped_h));
+                cx = cx.saturating_add(clamped_w).saturating_add(1);
+                shelf_h = shelf_h.max(clamped_h);
+            } else {
+                all_fit = false;
+                placements.push((0, 0, 0, 0));
+            }
+        }
+        if all_fit || attempt_idx + 1 == slot_caps.len() {
+            chosen_w = atlas_w;
+            chosen_h = cy
+                .saturating_add(shelf_h)
+                .saturating_add(1)
+                .clamp(64, atlas_h_limit);
+            chosen_placements = placements;
+            break;
         }
     }
-    let atlas_h: u32 = cy
-        .saturating_add(shelf_h)
-        .saturating_add(1)
-        .clamp(64, atlas_h_limit);
-    let byte_len: usize = (atlas_w as usize)
-        .saturating_mul(atlas_h as usize)
+    let byte_len: usize = (chosen_w as usize)
+        .saturating_mul(chosen_h as usize)
         .saturating_mul(4)
         .min(DIRECT_GPU_ATLAS_MAX_BYTES);
     let mut pixels: Vec<u8> = vec![0; byte_len];
     let mut uvs: Vec<[u16; 4]> = Vec::with_capacity(images.len());
     for (idx, entry) in images.iter().enumerate() {
-        let (dx, dy, copy_w, copy_h, fits): (u32, u32, u32, u32, bool) = placements[idx];
-        if !fits {
+        let (dx, dy, dst_w, dst_h): (u32, u32, u32, u32) = chosen_placements[idx];
+        if dst_w == 0 || dst_h == 0 {
             uvs.push([0, 0, 0, 0]);
             continue;
         }
-        let sx: u32 = entry.crop.get_x();
-        let sy: u32 = entry.crop.get_y();
-        let valid_w: u32 = copy_w.min(entry.src_w.saturating_sub(sx));
-        let valid_h: u32 = copy_h.min(entry.src_h.saturating_sub(sy));
-        for row in 0..valid_h {
-            let src_off: usize = ((sy.saturating_add(row) as usize)
-                .saturating_mul(entry.src_w as usize)
-                .saturating_add(sx as usize))
-            .saturating_mul(4);
-            let dst_off: usize = ((dy.saturating_add(row) as usize)
-                .saturating_mul(atlas_w as usize)
-                .saturating_add(dx as usize))
-            .saturating_mul(4);
-            let row_bytes: usize = (valid_w as usize).saturating_mul(4);
-            if src_off.saturating_add(row_bytes) <= entry.pixels.len()
-                && dst_off.saturating_add(row_bytes) <= pixels.len()
-            {
-                pixels[dst_off..dst_off + row_bytes]
-                    .copy_from_slice(&entry.pixels[src_off..src_off + row_bytes]);
+        let sx0_crop: u32 = entry.crop.get_x();
+        let sy0_crop: u32 = entry.crop.get_y();
+        let src_crop_w: u32 = entry
+            .crop
+            .get_width()
+            .min(entry.src_w.saturating_sub(sx0_crop));
+        let src_crop_h: u32 = entry
+            .crop
+            .get_height()
+            .min(entry.src_h.saturating_sub(sy0_crop));
+        if src_crop_w == 0 || src_crop_h == 0 {
+            uvs.push([0, 0, 0, 0]);
+            continue;
+        }
+        if dst_w == src_crop_w && dst_h == src_crop_h {
+            for row in 0..dst_h {
+                let src_off: usize = ((sy0_crop.saturating_add(row) as usize)
+                    .saturating_mul(entry.src_w as usize)
+                    .saturating_add(sx0_crop as usize))
+                .saturating_mul(4);
+                let dst_off: usize = ((dy.saturating_add(row) as usize)
+                    .saturating_mul(chosen_w as usize)
+                    .saturating_add(dx as usize))
+                .saturating_mul(4);
+                let row_bytes: usize = (dst_w as usize).saturating_mul(4);
+                if src_off.saturating_add(row_bytes) <= entry.pixels.len()
+                    && dst_off.saturating_add(row_bytes) <= pixels.len()
+                {
+                    pixels[dst_off..dst_off + row_bytes]
+                        .copy_from_slice(&entry.pixels[src_off..src_off + row_bytes]);
+                }
+            }
+        } else {
+            let scale_x: f32 = (src_crop_w as f32) / (dst_w as f32);
+            let scale_y: f32 = (src_crop_h as f32) / (dst_h as f32);
+            let max_sx: u32 = src_crop_w.saturating_sub(1);
+            let max_sy: u32 = src_crop_h.saturating_sub(1);
+            let src_stride: usize = (entry.src_w as usize).saturating_mul(4);
+            let dst_stride: usize = (chosen_w as usize).saturating_mul(4);
+            for row in 0..dst_h {
+                let fy: f32 = (((row as f32) + 0.5) * scale_y - 0.5).clamp(0.0, max_sy as f32);
+                let sy0: u32 = fy.floor() as u32;
+                let sy1: u32 = (sy0 + 1).min(max_sy);
+                let wy1: u32 = ((fy - (sy0 as f32)) * 256.0).round() as u32;
+                let wy0: u32 = 256 - wy1;
+                let src_row0: usize =
+                    (sy0_crop.saturating_add(sy0) as usize).saturating_mul(src_stride);
+                let src_row1: usize =
+                    (sy0_crop.saturating_add(sy1) as usize).saturating_mul(src_stride);
+                let dst_row_off: usize = (dy.saturating_add(row) as usize)
+                    .saturating_mul(dst_stride)
+                    .saturating_add((dx as usize).saturating_mul(4));
+                for col in 0..dst_w {
+                    let fx: f32 = (((col as f32) + 0.5) * scale_x - 0.5).clamp(0.0, max_sx as f32);
+                    let sx0: u32 = fx.floor() as u32;
+                    let sx1: u32 = (sx0 + 1).min(max_sx);
+                    let wx1: u32 = ((fx - (sx0 as f32)) * 256.0).round() as u32;
+                    let wx0: u32 = 256 - wx1;
+                    let o00: usize = src_row0 + (sx0_crop.saturating_add(sx0) as usize) * 4;
+                    let o10: usize = src_row0 + (sx0_crop.saturating_add(sx1) as usize) * 4;
+                    let o01: usize = src_row1 + (sx0_crop.saturating_add(sx0) as usize) * 4;
+                    let o11: usize = src_row1 + (sx0_crop.saturating_add(sx1) as usize) * 4;
+                    let dst_off: usize = dst_row_off + (col as usize) * 4;
+                    if o11 + 4 <= entry.pixels.len() && dst_off + 4 <= pixels.len() {
+                        let w00: u32 = wx0 * wy0;
+                        let w10: u32 = wx1 * wy0;
+                        let w01: u32 = wx0 * wy1;
+                        let w11: u32 = wx1 * wy1;
+                        for ch in 0..4usize {
+                            let sum: u32 = u32::from(entry.pixels[o00 + ch]) * w00
+                                + u32::from(entry.pixels[o10 + ch]) * w10
+                                + u32::from(entry.pixels[o01 + ch]) * w01
+                                + u32::from(entry.pixels[o11 + ch]) * w11
+                                + 32_768;
+                            pixels[dst_off + ch] = (sum >> 16).min(255) as u8;
+                        }
+                    }
+                }
             }
         }
         uvs.push(encode_atlas_uv_rect(
-            atlas_w, atlas_h, dx, dy, valid_w, valid_h,
+            chosen_w, chosen_h, dx, dy, dst_w, dst_h,
         ));
     }
     (
         Some(DirectGpuAtlasUpload {
-            width: atlas_w,
-            height: atlas_h,
+            width: chosen_w,
+            height: chosen_h,
             revision,
             pixels,
         }),

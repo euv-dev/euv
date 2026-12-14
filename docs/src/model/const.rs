@@ -18,3 +18,5 @@ pub(crate) const DOCS_DEFAULT_LANG: &str = "en-US";
 pub(crate) const DOCS_DEFAULT_TOC_LABEL: &str = "On this page";
 pub(crate) const DOCS_DEFAULT_PREV_LABEL: &str = "Previous";
 pub(crate) const DOCS_DEFAULT_NEXT_LABEL: &str = "Next";
+pub(crate) const DOCS_EXT_MD: &str = ".md";
+pub(crate) const DOCS_EXT_HTML: &str = ".html";

@@ -1260,7 +1260,7 @@ pub(crate) fn mount_streaming_paragraph(
         Flex::Direction(FlexDirection::Row)
         Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Center)
-        Layout::Overflow(Overflow::Hidden)
+        Layout::Overflow(Overflow::Visible)
         Space::RowGap(Length::Number(4.0))
         Space::ColumnGap(Length::Number(0.0))
     };
@@ -1632,7 +1632,8 @@ pub(crate) fn mount_streaming_block(
             let mut cb_block: EuvCodeBlock = EuvCodeBlock::new(code.clone(), tokens)
                 .language(language.clone())
                 .line_numbers(true)
-                .collapsed_by_default(code_blocks_collapsed_by_default);
+                .collapsed_by_default(code_blocks_collapsed_by_default)
+                .show_collapse_button(code_blocks_collapsed_by_default);
             if let Some(fname) = title {
                 cb_block = cb_block.filename(fname.clone());
             } else if *is_streaming_open && is_diagram_fence_lang(language.as_str()) {

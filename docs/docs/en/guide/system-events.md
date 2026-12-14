@@ -40,15 +40,18 @@ let network: Signal<NetworkStatus> = use_network_status();
 let keyboard_h: Signal<f32> = use_keyboard_height();
 let safe_area: Signal<SafeAreaInsets> = use_safe_area();
 
-let _sub_all: SystemEventSubscription = on_system_event(move |ev: &SystemEvent| {
+let handle_system_event = move |ev: &SystemEvent| {
     let _: &SystemEvent = ev;
-});
-let _sub_bg: SystemEventSubscription = on_background(move || {
+};
+let handle_background = move || {
     // Flush draft state or pause background telemetry
-});
-let _sub_net: SystemEventSubscription = on_network_change(move |status: NetworkStatus| {
+};
+let handle_network = move |status: NetworkStatus| {
     let _: bool = status.is_online();
-});
+};
+let _sub_all: SystemEventSubscription = on_system_event(handle_system_event);
+let _sub_bg: SystemEventSubscription = on_background(handle_background);
+let _sub_net: SystemEventSubscription = on_network_change(handle_network);
 ```
 
 Available typed hooks: `on_system_event`, `on_appear`, `on_disappear`, `on_foreground`, `on_background`, `on_inactive`, `on_terminate`, `on_focus_change`, `on_resize`, `on_safe_area_change`, `on_orientation_change`, `on_theme_change`, `on_locale_change`, `on_keyboard_change`, `on_memory_warning`, `on_low_power_change`, `on_network_change`, `on_system_back`, `on_deep_link`, and `on_clipboard_change`.

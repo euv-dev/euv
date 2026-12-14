@@ -302,6 +302,9 @@ pub(crate) const WEB_EVENT_PASTE: &str = "paste";
 /// DOM event name for clipboard copy delivery of selected canvas text.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_EVENT_COPY: &str = "copy";
+/// DOM event name for clipboard cut delivery of selected canvas input text.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_EVENT_CUT: &str = "cut";
 /// HTML attribute marking `euv-core`'s offscreen copy proxy `<textarea>` so native `copy` events pass through.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_ATTR_COPY_PROXY: &str = "data-euv-copy-proxy";

@@ -132,8 +132,9 @@ impl EuvDocToc {
             let mut lbl_id: NodeId = NodeId::default();
             let row_eighth_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
-                Space::Padding(Edges::new(4.0, SPACE_SM, 4.0, SPACE_XS + indent))
-                Flex::AlignItems(AlignItems::Stretch)
+                Height::Min(Length::Number(30.0))
+                Space::Padding(Edges::new(5.0, SPACE_SM, 5.0, SPACE_XS + indent))
+                Flex::AlignItems(AlignItems::Center)
                 Space::Gap(Length::Number(SPACE_SM))
                 Paint::Radius(Length::Number(row_radius))
                 Paint::Background(init_row_bg)
@@ -142,8 +143,8 @@ impl EuvDocToc {
             };
             let view_fifth_style: Style = style! {
                 Width::Size(Length::Number(2.5))
-                Height::Min(Length::Number(14.0))
-                Flex::AlignSelf(AlignSelf::Stretch)
+                Height::Size(Length::Number(14.0))
+                Flex::AlignSelf(AlignSelf::Center)
                 Flex::Shrink(FlexFactor::None)
                 Paint::Radius(Length::Number(RADIUS_PILL))
                 Paint::Background(init_bar_bg)
@@ -152,6 +153,7 @@ impl EuvDocToc {
                 Flex::Grow(FlexFactor::One)
                 Flex::Shrink(FlexFactor::One)
                 Width::Min(Length::Number(0.0))
+                Flex::AlignSelf(AlignSelf::Center)
                 Text::Size(Length::Number(12.5))
                 Text::Weight(if is_active { FontWeight::SemiBold } else { FontWeight::Normal })
                 Text::Color(init_lbl_fg)

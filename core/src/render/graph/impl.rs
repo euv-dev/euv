@@ -606,6 +606,22 @@ impl IncrementalGpuImageAtlas {
                 .min(GPU_IMAGE_ATLAS_MAX_DIM);
             if target_h > self.get_height() {
                 self.grow_dimensions(self.get_width(), target_h);
+            } else if self.get_width() < GPU_IMAGE_ATLAS_MAX_DIM {
+                let prev_w: u32 = self.get_width();
+                let next_w: u32 = prev_w
+                    .saturating_mul(2)
+                    .max(prev_w.saturating_add(need_w))
+                    .next_power_of_two()
+                    .min(GPU_IMAGE_ATLAS_MAX_DIM);
+                if next_w > prev_w && prev_w.saturating_add(need_w) <= next_w {
+                    self.grow_dimensions(next_w, self.get_height());
+                    self.set_cursor_x(prev_w.saturating_add(pad));
+                    self.set_cursor_y(pad);
+                    self.set_shelf_height(0);
+                } else {
+                    self.grow_dimensions(next_w, self.get_height());
+                    self.reset_shelves();
+                }
             } else {
                 self.reset_shelves();
                 if pack_h.saturating_add(pad.saturating_mul(2)) > self.get_height() {

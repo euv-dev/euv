@@ -2496,6 +2496,70 @@ impl App {
         Some(selected)
     }
 
+    /// Cuts the active selection from the currently focused `NodeKind::Input`, updates the local clipboard cache, fires `EventKind::Change`, and returns the removed text without invoking OS clipboard write commands.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Cut UTF-8 text when a focused editable input held a non-empty selection.
+    pub fn take_cut_selection(&mut self) -> Option<String> {
+        let scene: SceneHandle = self.get_scene().clone();
+        let (cut_text, cut_cbs): (Option<String>, Vec<(EventHandler, Event)>) = scene.with_write(
+            |tree: &mut SceneTree| {
+                tree.set_caret_visible(true);
+                let Some(focused_id) = tree.get_focus().focused_node() else {
+                    return (None, Vec::new());
+                };
+                let mut out: Vec<(EventHandler, Event)> = Vec::new();
+                let mut cut: Option<String> = None;
+                if let Some(node) = tree.get_node_mut(focused_id)
+                    && let NodeKind::Input(state) = node.get_mut_kind()
+                    && let Some(removed) = state.cut_selected()
+                {
+                    let updated: String = state.get_value().clone();
+                    cut = Some(removed);
+                    if let Some(handler) = node
+                        .get_handlers()
+                        .handler_for(&EventKind::Change(String::new()))
+                    {
+                        out.push((handler, Event::new(focused_id, EventKind::Change(updated))));
+                    }
+                }
+                if cut.is_some() {
+                    let mask: u16 = DIRTY_LAYOUT + DIRTY_PAINT + DIRTY_TEXT;
+                    tree.mark_dirty(focused_id, mask);
+                }
+                (cut, out)
+            },
+            (None, Vec::new()),
+        );
+        if let Some(removed) = cut_text {
+            cache_clipboard_text(removed.as_str());
+            self.sync_ime_focus();
+            Self::invoke_callbacks(cut_cbs);
+            return Some(removed);
+        }
+        None
+    }
+
+    /// Cuts the active selection from the currently focused `NodeKind::Input`, copies it to the clipboard, fires `EventKind::Change`, and returns the removed text.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Cut UTF-8 text when a focused editable input held a non-empty selection.
+    pub fn cut_selection(&mut self) -> Option<String> {
+        let removed: String = self.take_cut_selection()?;
+        let _: Result<(), PlatformError> = self.write_clipboard(removed.as_str());
+        Some(removed)
+    }
+
     /// Hit-tests `pos` in logical screen coordinates against a `NodeKind::Text` node to resolve its character index.
     ///
     /// # Arguments
@@ -2584,11 +2648,35 @@ impl App {
             )
         } else {
             text_style.set_overflow(TextOverflow::Clip);
+            let display_str: String = if state.get_password() {
+                "*".repeat(state.get_value().chars().count())
+            } else {
+                state.get_value().clone()
+            };
+            let pan_offset: f32 = if node.get_interaction().get_focused() && text_avail_w > 8.0 {
+                let caret_prefix: &str = state.caret_prefix_for_display(display_str.as_str());
+                let caret_w: f32 = DeterministicTextMeasurer
+                    .measure_size(caret_prefix, text_style, None)
+                    .get_width();
+                let visible_limit: f32 = (text_avail_w - 6.0).max(1.0);
+                if caret_w > visible_limit {
+                    caret_w - visible_limit
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            let full_w: f32 = DeterministicTextMeasurer
+                .measure_size(display_str.as_str(), text_style, None)
+                .get_width()
+                .ceil()
+                + 4.0;
             let v_off: f32 = ((screen_content.get_height() - line_h) * 0.5).max(0.0);
             Rect::new(
-                text_origin_x,
+                text_origin_x - pan_offset,
                 screen_content.get_y() + v_off,
-                text_avail_w,
+                (text_avail_w + pan_offset).max(full_w),
                 line_h,
             )
         };
@@ -8025,6 +8113,78 @@ impl App {
     fn handle_pointer_down_event(&mut self, ptr: PointerEvent) {
         let pos: Point = ptr.get_position();
         let pid: u64 = ptr.get_pointer_id();
+        if ptr.get_button() == PointerButton::Secondary {
+            let viewport_size: Size = self.get_window_state().logical_size();
+            let in_viewport: bool = Self::point_in_viewport(pos, viewport_size);
+            self.set_pointer_inside_window(in_viewport);
+            let scene: SceneHandle = self.get_scene().clone();
+            let (callbacks, focused_changed): (Vec<(EventHandler, Event)>, bool) = scene
+                .with_write(
+                    |tree: &mut SceneTree| {
+                        let mut out: Vec<(EventHandler, Event)> = Vec::new();
+                        let mut did_focus: bool = false;
+                        let hit: Option<NodeId> = if in_viewport {
+                            hit_test(tree, pos)
+                        } else {
+                            None
+                        };
+                        let mut focus_walk: Option<NodeId> = hit;
+                        while let Some(fid) = focus_walk {
+                            let Some(fnode) = tree.get_node(fid) else {
+                                break;
+                            };
+                            if let NodeKind::Input(state) = fnode.get_kind() {
+                                if !state.get_disabled()
+                                    && tree.get_focus().focused_node() != Some(fid)
+                                {
+                                    out.extend(tree.update_focus(Some(fid)));
+                                    did_focus = true;
+                                }
+                                break;
+                            }
+                            if matches!(fnode.get_kind(), NodeKind::Portal)
+                                || fnode.style_ref().layout_ref().get_position() == Position::Fixed
+                            {
+                                break;
+                            }
+                            focus_walk = fnode.parent_id();
+                        }
+                        let mut bubble: Option<NodeId> = hit;
+                        while let Some(id) = bubble {
+                            if let Some(node) = tree.get_node(id) {
+                                let is_barrier: bool = matches!(node.get_kind(), NodeKind::Portal)
+                                    || node.style_ref().layout_ref().get_position()
+                                        == Position::Fixed;
+                                if let Some(handler) = node
+                                    .get_handlers()
+                                    .handler_for(&EventKind::ContextMenu(pos))
+                                {
+                                    out.push((
+                                        handler,
+                                        Event::new(id, EventKind::ContextMenu(pos)),
+                                    ));
+                                    break;
+                                }
+                                if is_barrier
+                                    || node.get_style().get_paint().get_stop_event_propagation()
+                                {
+                                    break;
+                                }
+                                bubble = node.parent_id();
+                            } else {
+                                break;
+                            }
+                        }
+                        (out, did_focus)
+                    },
+                    (Vec::new(), false),
+                );
+            if focused_changed {
+                self.sync_ime_focus();
+            }
+            Self::invoke_callbacks(callbacks);
+            return;
+        }
         if ptr.get_device() == PointerDevice::Touch {
             self.set_last_pointer_device(PointerDevice::Touch);
             self.set_last_touch_event_ns(self.get_monotonic_clock_ns().max(1));
@@ -8727,6 +8887,9 @@ impl App {
     fn handle_pointer_up_event(&mut self, ptr: PointerEvent) {
         let pos: Point = ptr.get_position();
         let pid: u64 = ptr.get_pointer_id();
+        if ptr.get_button() == PointerButton::Secondary {
+            return;
+        }
         if ptr.get_device() == PointerDevice::Touch {
             self.set_last_pointer_device(PointerDevice::Touch);
             self.set_last_touch_event_ns(self.get_monotonic_clock_ns().max(1));
@@ -9233,16 +9396,52 @@ impl App {
             } = self;
             *smooth_scroll_target
         };
-        let locked: Option<NodeId> = self.get_scene().with_read(
-            |tree: &SceneTree| {
-                find_scroll_chain_target(tree, hit_test(tree, pos), delta).or_else(|| {
-                    prev_smooth_target.filter(|id: &NodeId| {
+        let (locked, direct_non_scroll_handler): (Option<NodeId>, bool) =
+            self.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let hit: Option<NodeId> = hit_test(tree, pos);
+                    let chain_target: Option<NodeId> = find_scroll_chain_target(tree, hit, delta);
+                    if chain_target.is_some() {
+                        return (chain_target, false);
+                    }
+                    let mut cur: Option<NodeId> = hit;
+                    let mut has_custom_handler: bool = false;
+                    while let Some(cid) = cur {
+                        let Some(node) = tree.get_node(cid) else {
+                            break;
+                        };
+                        let metrics: ScrollAxisMetrics = node_scroll_metrics_in_tree(tree, cid);
+                        if !metrics.get_is_scroll_box()
+                            && node
+                                .get_handlers()
+                                .handler_for(&EventKind::Scroll(delta))
+                                .is_some()
+                        {
+                            has_custom_handler = true;
+                            break;
+                        }
+                        if is_overlay_scroll_barrier(node) {
+                            break;
+                        }
+                        cur = node.parent_id();
+                    }
+                    if has_custom_handler {
+                        return (None, true);
+                    }
+                    let fallback: Option<NodeId> = prev_smooth_target.filter(|id: &NodeId| {
                         tree.get_node(*id).is_some() && tree.is_node_visible(*id)
-                    })
-                })
-            },
-            None,
-        );
+                    });
+                    (fallback, false)
+                },
+                (None, false),
+            );
+        if direct_non_scroll_handler {
+            self.set_smooth_scroll_pending(Point::default());
+            self.set_smooth_scroll_velocity(Point::default());
+            self.set_smooth_scroll_target(None);
+            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None, pos);
+            return;
+        }
         self.enqueue_smooth_scroll(delta, pos, locked, SMOOTH_SCROLL_MAX_PENDING_DP);
     }
 
@@ -9757,6 +9956,7 @@ impl App {
                     {
                         let changed: bool = state.select_all();
                         if changed {
+                            tree.clear_text_selection();
                             tree.mark_dirty(focused_id, DIRTY_PAINT | DIRTY_TEXT);
                         }
                         return true;

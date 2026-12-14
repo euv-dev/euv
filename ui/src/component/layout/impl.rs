@@ -339,6 +339,57 @@ impl EuvAppShell {
         self
     }
 
+    /// Binds a reactive list of `(label, route)` breadcrumb segments rendered as clickable links in the desktop top header bar.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source app shell.
+    /// - `Signal<Vec<(String, String)>>` - Reactive ordered `(label, target_route)` breadcrumb trail.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated app shell.
+    #[must_use]
+    pub fn breadcrumb_trail(mut self, trail: Signal<Vec<(String, String)>>) -> Self {
+        self.set_breadcrumb_trail(Some(trail));
+        self
+    }
+
+    /// Registers a callback invoked with the clicked segment's target route when an interactive top-bar breadcrumb item is activated.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source app shell.
+    /// - `CallbackFn` - Route navigation handler invoked with the selected breadcrumb route.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated app shell.
+    #[must_use]
+    pub fn on_breadcrumb_click<CallbackFn>(mut self, handler: CallbackFn) -> Self
+    where
+        CallbackFn: Fn(&str) + 'static,
+    {
+        self.set_on_breadcrumb_click(Some(Rc::new(handler)));
+        self
+    }
+
+    /// Controls whether the built-in mobile header hamburger menu button is shown (`true` by default when no bottom nav is present).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source app shell.
+    /// - `bool` - Pass `false` when `mobile_header_actions` already provides the drawer toggle button.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated app shell.
+    #[must_use]
+    pub fn show_mobile_menu_button(mut self, show: bool) -> Self {
+        self.set_hide_mobile_menu_button(!show);
+        self
+    }
+
     /// Attaches a mobile bottom navigation bar displayed exclusively on Mobile (`< 960px`) and hidden with zero bottom reservation on Desktop (`>= 960px`).
     ///
     /// # Arguments
@@ -1537,6 +1588,7 @@ impl EuvAppShell {
         let overlay_count_sig: Signal<usize> = EuvOverlayStack::active_count_signal();
         let show_fps: bool = self.get_show_fps();
         let auto_hide_enabled: bool = self.get_auto_hide_chrome_on_scroll();
+        let hide_mobile_menu_btn: bool = self.get_hide_mobile_menu_button();
         let Self {
             brand,
             sidebar,
@@ -1546,6 +1598,8 @@ impl EuvAppShell {
             mobile_header_actions,
             sidebar_footer,
             breadcrumb,
+            breadcrumb_trail,
+            on_breadcrumb_click,
             bottom_nav,
             swipe_routes,
             swipe_routes_enabled,
@@ -1568,6 +1622,10 @@ impl EuvAppShell {
         let mobile_header_actions: Option<NodeId> = *mobile_header_actions;
         let sidebar_footer: Option<NodeId> = *sidebar_footer;
         let breadcrumb: Option<Signal<String>> = *breadcrumb;
+        let breadcrumb_trail: Option<Signal<Vec<(String, String)>>> = *breadcrumb_trail;
+        let on_breadcrumb_click_opt: Option<ShellBreadcrumbClickHandler> =
+            on_breadcrumb_click.clone();
+        let has_interactive_trail: bool = breadcrumb_trail.is_some();
         let bottom_nav: Option<NodeId> = *bottom_nav;
         let page_padding: Option<Signal<Edges>> = *page_padding;
         let swipe_routes_enabled: Option<Signal<bool>> = *swipe_routes_enabled;
@@ -1676,6 +1734,7 @@ impl EuvAppShell {
         let mut desktop_brand_txt: NodeId = NodeId::default();
         let mut desktop_crumb_sep: NodeId = NodeId::default();
         let mut crumb_txt: NodeId = NodeId::default();
+        let mut crumb_trail_row: NodeId = NodeId::default();
         let mut main_area: NodeId = NodeId::default();
         let mut bottom_bar_host: NodeId = NodeId::default();
         let mut drawer_portal: NodeId = NodeId::default();
@@ -1838,8 +1897,8 @@ impl EuvAppShell {
         let on_toggle_menu_btn = move |_: &Event| {
             let _: bool = menu_open.set(!menu_open.get_untracked());
         };
-        let show_menu_btn: bool =
-            !has_bottom_nav || (has_custom_brand_action && drawer_open_opt.is_none());
+        let show_menu_btn: bool = !hide_mobile_menu_btn
+            && (!has_bottom_nav || (has_custom_brand_action && drawer_open_opt.is_none()));
         let top_brand_cb: Option<ShellBrandClickHandler> = on_brand_click_opt.clone();
         let top_brand_url: Option<String> = brand_url_opt.clone();
         let on_top_brand_click = move |ui_event: &Event| {
@@ -2027,6 +2086,16 @@ impl EuvAppShell {
             Text::Color(palette.get_muted_foreground())
             Layout::Overflow(Overflow::Hidden)
             Text::Overflow(TextOverflow::Ellipsis)
+        };
+        let crumb_trail_row_style: Style = style! {
+            Layout::Display(Display::None)
+            Flex::Direction(FlexDirection::Row)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(2.0))
+            Layout::Overflow(Overflow::Hidden)
         };
         let row_ninth_style: Style = style! {
             Flex::Shrink(FlexFactor::None)
@@ -2261,6 +2330,10 @@ impl EuvAppShell {
                                     node_ref: crumb_txt
                                     style: text_quaternary_style
                                     { String::new() }
+                                }
+                                row {
+                                    node_ref: crumb_trail_row
+                                    style: crumb_trail_row_style
                                 }
                             }
                             row {
@@ -2844,8 +2917,9 @@ impl EuvAppShell {
                     } else {
                         trimmed.to_string()
                     };
-                    let show_desktop_crumb: bool =
-                        !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(&brand_for_crumb);
+                    let show_desktop_crumb: bool = !has_interactive_trail
+                        && !trimmed.is_empty()
+                        && !trimmed.eq_ignore_ascii_case(&brand_for_crumb);
                     let desktop_crumb_disp: Display = if show_desktop_crumb {
                         Display::Flex
                     } else {
@@ -2864,21 +2938,165 @@ impl EuvAppShell {
                                 item_count_slot.set_kind(NodeKind::Text(mobile_text));
                                 tree.mark_dirty(top_title_txt, dirty_all);
                             }
-                            if let Some(item_count_2) = tree.get_node_mut(desktop_crumb_sep) {
-                                item_count_2
+                            if !has_interactive_trail {
+                                if let Some(item_count_2) = tree.get_node_mut(desktop_crumb_sep) {
+                                    item_count_2
+                                        .get_mut_style()
+                                        .get_mut_layout()
+                                        .set_display(desktop_crumb_disp);
+                                    tree.mark_dirty(desktop_crumb_sep, dirty_all);
+                                }
+                                if let Some(item_count_3) = tree.get_node_mut(crumb_txt) {
+                                    item_count_3
+                                        .get_mut_style()
+                                        .get_mut_layout()
+                                        .set_display(desktop_crumb_disp);
+                                    item_count_3.set_kind(NodeKind::Text(desktop_text));
+                                    tree.mark_dirty(crumb_txt, dirty_all);
+                                }
+                            }
+                        },
+                        (),
+                    );
+                });
+            }
+            if let Some(trail_sig) = breadcrumb_trail {
+                let trail_ctx: Context = ctx.clone();
+                let trail_scene: SceneHandle = handle.clone();
+                let trail_click_cb: Option<ShellBreadcrumbClickHandler> =
+                    on_breadcrumb_click_opt.clone();
+                let _: Effect = Effect::new(move || {
+                    let segments: Vec<(String, String)> = trail_sig.get();
+                    let live_tok: ThemeTokens = use_live_tokens(tokens);
+                    let live_p: ThemePalette = live_tok.get_palette();
+                    let live_g: ThemeGeometry = live_tok.get_geometry();
+                    let show_trail: bool = !segments.is_empty();
+                    let trail_disp: Display = if show_trail {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    };
+                    let old_kids: Vec<NodeId> = trail_scene.with_read(
+                        |tree: &SceneTree| tree.children_vec(crumb_trail_row),
+                        Vec::new(),
+                    );
+                    for kid in old_kids.into_iter() {
+                        trail_scene.remove_and_dispose_child(crumb_trail_row, kid);
+                    }
+                    let mut new_kids: Vec<NodeId> = Vec::with_capacity(segments.len() * 2);
+                    if show_trail {
+                        let last_idx: usize = segments.len().saturating_sub(1);
+                        let muted_fg: Color = live_p.get_muted_foreground();
+                        let active_fg: Color = live_p.get_foreground();
+                        let hover_bg: Color = live_p
+                            .interaction_colors(InteractionRole::GhostSurface, false, true, false)
+                            .get_bg();
+                        let seg_radius: f32 = live_g.get_radius_sm();
+                        for (idx, (label, target_route)) in segments.into_iter().enumerate() {
+                            if idx > 0 {
+                                let sep_node: NodeId = with_context(trail_ctx.clone(), || {
+                                    let sep_st: Style = style! {
+                                        Flex::Shrink(FlexFactor::None)
+                                        Space::Padding(Edges::symmetric(0.0, 2.0))
+                                        Text::Size(Length::Number(12.0))
+                                        Text::Color(muted_fg)
+                                    };
+                                    view! {
+                                        text {
+                                            style: sep_st
+                                            { SHELL_BREADCRUMB_SEP }
+                                        }
+                                    }
+                                });
+                                new_kids.push(sep_node);
+                            }
+                            let is_last: bool = idx == last_idx;
+                            let clickable: bool =
+                                !target_route.trim().is_empty() && trail_click_cb.is_some();
+                            let cb_item: Option<ShellBreadcrumbClickHandler> =
+                                trail_click_cb.clone();
+                            let route_owned: String = target_route;
+                            let on_pick = move |_: &Event| {
+                                if let Some(cb) = cb_item.as_ref() {
+                                    cb(route_owned.as_str());
+                                }
+                            };
+                            let seg_row: NodeId = with_context(trail_ctx.clone(), || {
+                                let row_st: Style = style! {
+                                    Flex::Direction(FlexDirection::Row)
+                                    Height::Size(Length::Number(26.0))
+                                    Flex::Shrink(if is_last { FlexFactor::One } else { FlexFactor::None })
+                                    Width::Min(Length::Number(0.0))
+                                    Flex::AlignItems(AlignItems::Center)
+                                    Space::Padding(Edges::symmetric(0.0, 6.0))
+                                    Paint::Radius(Length::Number(seg_radius))
+                                    Paint::Background(COLOR_TRANSPARENT)
+                                    Layout::Overflow(Overflow::Hidden)
+                                    Interact::Cursor(if clickable { CursorIcon::Pointer } else { CursorIcon::Default })
+                                };
+                                let lbl_st: Style = style! {
+                                    Flex::Shrink(FlexFactor::One)
+                                    Width::Min(Length::Number(0.0))
+                                    Flex::AlignSelf(AlignSelf::Center)
+                                    Text::Size(Length::Number(13.0))
+                                    Text::Weight(if is_last { FontWeight::SemiBold } else { FontWeight::Normal })
+                                    Text::Color(if is_last { active_fg } else { muted_fg })
+                                    Layout::Overflow(Overflow::Hidden)
+                                    Text::Overflow(TextOverflow::Ellipsis)
+                                };
+                                view! {
+                                    row {
+                                        style: row_st
+                                        role: if clickable { A11yRole::Link } else { A11yRole::Group }
+                                        a11y_label: label.clone()
+                                        on_click: on_pick
+                                        text {
+                                            style: lbl_st
+                                            { label }
+                                        }
+                                    }
+                                }
+                            });
+                            if clickable {
+                                trail_scene.with_write(
+                                    |tree: &mut SceneTree| {
+                                        if let Some(node) = tree.get_node_mut(seg_row) {
+                                            let mut hov_paint: PaintStyle =
+                                                node.style_ref().get_paint();
+                                            let _: &mut PaintStyle =
+                                                hov_paint.set_background(Some(hover_bg));
+                                            let _: &mut SceneNode =
+                                                node.set_hover_style(Some(hov_paint));
+                                        }
+                                    },
+                                    (),
+                                );
+                            }
+                            new_kids.push(seg_row);
+                        }
+                    }
+                    trail_scene.with_write(
+                        |tree: &mut SceneTree| {
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            let dirty_all: u16 = dirty_l | DIRTY_PAINT;
+                            if let Some(sep_node) = tree.get_node_mut(desktop_crumb_sep) {
+                                sep_node
                                     .get_mut_style()
                                     .get_mut_layout()
-                                    .set_display(desktop_crumb_disp);
+                                    .set_display(trail_disp);
                                 tree.mark_dirty(desktop_crumb_sep, dirty_all);
                             }
-                            if let Some(item_count_3) = tree.get_node_mut(crumb_txt) {
-                                item_count_3
+                            if let Some(trail_node) = tree.get_node_mut(crumb_trail_row) {
+                                trail_node
                                     .get_mut_style()
                                     .get_mut_layout()
-                                    .set_display(desktop_crumb_disp);
-                                item_count_3.set_kind(NodeKind::Text(desktop_text));
-                                tree.mark_dirty(crumb_txt, dirty_all);
+                                    .set_display(trail_disp);
                             }
+                            for kid in new_kids.into_iter() {
+                                tree.append_child(crumb_trail_row, kid);
+                            }
+                            tree.mark_dirty(crumb_trail_row, dirty_all);
+                            tree.mark_dirty(desktop_top_bar, dirty_all);
                         },
                         (),
                     );
@@ -2967,6 +3185,12 @@ impl EuvAppShell {
                     && !is_fullscreen
                     && !exited_fullscreen
                     && was_dock_hidden != dock_hidden;
+                if !overlay_top_bar && (top_toggled || dock_toggled) {
+                    let mut toggled_tracker: ChromeScrollAutoHideState =
+                        hide_state_for_layout.get();
+                    toggled_tracker.reset_with_suppression(2);
+                    hide_state_for_layout.set(toggled_tracker);
+                }
                 let live_layout_tok: ThemeTokens = live_tokens_untracked(tokens);
                 let top_inset: f32 = safe.get_top().max(0.0);
                 let bottom_inset: f32 = safe.get_bottom().max(0.0);

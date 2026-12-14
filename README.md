@@ -53,11 +53,12 @@ cargo add euv@0.73.0 euv-ui@0.73.0
 Replace `src/main.rs` with this counter. The label tracks `count`; the button reads the previous value without registering a new subscription.
 
 ```rust
-use std::env::args_os;
+use std::{env::args_os, ffi::OsString};
 use {euv::*, euv_ui::*};
 
 fn main() -> Result<(), PlatformError> {
-    let headless: bool = args_os().skip(1).any(|arg| arg == "--headless");
+    let is_headless_arg = |arg: OsString| -> bool { arg == "--headless" };
+    let headless: bool = args_os().skip(1).any(is_headless_arg);
     let config: AppConfig = AppConfig::default();
     let mut app: App = if headless {
         App::headless(config)?
@@ -66,7 +67,7 @@ fn main() -> Result<(), PlatformError> {
     };
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let count: Signal<u32> = Signal::new(0);
-    let _: NodeId = app.mount(move || {
+    let build_root = move || -> NodeId {
         let layout: Style = style! {
             Flex::Direction(FlexDirection::Column)
             Space::Padding(Edges::all(SPACE_LG))
@@ -88,7 +89,8 @@ fn main() -> Result<(), PlatformError> {
                 }
             }
         }
-    });
+    };
+    let _: NodeId = app.mount(build_root);
     let _: FrameStats = app.run_frames(headless.then_some(1))?;
     Ok(())
 }

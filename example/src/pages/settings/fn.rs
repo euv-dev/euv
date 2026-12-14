@@ -587,6 +587,7 @@ pub(crate) fn mount_settings_adaptive_render_card(
     };
     let cell_style: Style = style! {
         Width::Size(Length::Percent(100.0))
+        Height::Min(Length::Number(58.0))
         Space::Padding(Edges::all(SPACE_SM))
         Space::Gap(Length::Number(SPACE_XS))
         Paint::Background(palette.get_background())
@@ -598,12 +599,14 @@ pub(crate) fn mount_settings_adaptive_render_card(
         Width::Size(Length::Percent(100.0))
         Text::Size(Length::Number(11.5))
         Text::Color(palette.get_muted_foreground())
+        Text::Overflow(TextOverflow::Wrap)
     };
     let kpi_val_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Text::Size(Length::Number(13.0))
         Text::Weight(FontWeight::SemiBold)
         Text::Color(palette.get_foreground())
+        Text::Overflow(TextOverflow::Wrap)
     };
     let card_node: NodeId = view! {
         EuvSection {

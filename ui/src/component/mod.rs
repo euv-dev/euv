@@ -38,6 +38,7 @@ pub use {
 };
 
 pub(crate) use {
+    form::attach_input_context_menu,
     html_preview::{render_html_preview, render_html_preview_in_tree},
     overlay_extra::{
         FLOATING_PORTAL_GAP, FLOATING_PORTAL_MAX_HEIGHT, FloatingPortalAnchor,

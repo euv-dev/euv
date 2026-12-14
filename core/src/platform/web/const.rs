@@ -653,6 +653,12 @@ pub(crate) const WEB_PROP_CLIPBOARD: &str = "clipboard";
 /// `Clipboard.writeText` method name.
 pub(crate) const WEB_METHOD_WRITE_TEXT: &str = "writeText";
 
+/// `Clipboard.readText` method name.
+pub(crate) const WEB_METHOD_READ_TEXT: &str = "readText";
+
+/// `Promise.then` method name for asynchronous browser clipboard reads.
+pub(crate) const WEB_METHOD_THEN: &str = "then";
+
 /// `HTMLTextAreaElement.value` property name.
 pub(crate) const WEB_PROP_VALUE: &str = "value";
 

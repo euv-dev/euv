@@ -3,6 +3,9 @@ use super::*;
 /// Shared string callback type used for Markdown, Mermaid, and documentation navigation actions.
 pub type MarkdownStrCallback = Rc<dyn Fn(&str)>;
 
+/// Click callback type invoked by custom header action buttons in `EuvCodeBlock`.
+pub type CodeBlockActionCallback = Rc<dyn Fn(&Event)>;
+
 /// Shared task-checkbox toggle callback `(item_index, checked)` for GFM checklists.
 pub(crate) type MarkdownTaskCallback = Rc<dyn Fn(usize, bool)>;
 

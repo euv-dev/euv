@@ -5,6 +5,8 @@ use super::*;
 pub enum EventKind {
     /// Primary click or tap activation.
     Click(Point),
+    /// Secondary right-click or context-menu activation.
+    ContextMenu(Point),
     /// Pointer contact down (mouse press, finger touch, stylus down).
     PointerDown(Point),
     /// Pointer motion over or dragging the node.
