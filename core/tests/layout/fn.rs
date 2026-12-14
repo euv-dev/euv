@@ -3468,3 +3468,95 @@ fn text_size_cache_wrap_epsilon_boundary_never_poisons_narrower_wrap_height() {
     );
     assert!(at_mobile.size.get_height() >= 58.0);
 }
+
+#[test]
+fn non_blur_portal_and_bulk_growth_layout_damage_paths() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let viewport: Size = Size::new(800.0, 600.0);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let bg_style: Style = Style::default()
+        .width(Length::Number(800.0))
+        .height(Length::Number(600.0));
+    let bg_id: NodeId = tree.create_view(bg_style);
+    tree.append_child(root, bg_id);
+
+    let mut plain_portal_st: Style = Style::default();
+    plain_portal_st
+        .get_mut_layout()
+        .set_position(Position::Fixed)
+        .set_left(Some(40.0))
+        .set_top(Some(40.0))
+        .set_width(Length::Number(180.0))
+        .set_height(Length::Number(90.0));
+    let plain_portal: NodeId = tree.create_portal(plain_portal_st);
+    tree.append_child(root, plain_portal);
+
+    let mut blur_portal_st: Style = Style::default();
+    blur_portal_st
+        .get_mut_layout()
+        .set_position(Position::Fixed)
+        .set_left(Some(320.0))
+        .set_top(Some(40.0))
+        .set_width(Length::Number(180.0))
+        .set_height(Length::Number(90.0));
+    let blur_portal: NodeId = tree.create_portal(blur_portal_st);
+    tree.append_child(root, blur_portal);
+    tree.set_backdrop_blur(blur_portal, 12.0);
+
+    let _: (LayoutStats, LayoutDamageReport) = engine.compute_with_damage(&mut tree, viewport, 1.0);
+    let _: (DamageRegion, bool) = tree.collect_surgical_paint_damage(1.0, true);
+
+    if let Some(node) = tree.get_node_mut(plain_portal) {
+        let _: &mut LayoutStyle = node
+            .get_mut_style()
+            .get_mut_layout()
+            .set_left(Some(60.0))
+            .set_top(Some(80.0));
+    }
+    tree.mark_dirty(plain_portal, DIRTY_LAYOUT | DIRTY_PAINT);
+    let (_, plain_report): (LayoutStats, LayoutDamageReport) =
+        engine.compute_with_damage(&mut tree, viewport, 1.0);
+    assert_eq!(plain_report.fallback_kind, LAYOUT_FALLBACK_NONE);
+    assert!(!plain_report.damage.get_full_damage());
+    assert!(plain_report.damage.rect_count > 0);
+
+    if let Some(node) = tree.get_node_mut(blur_portal) {
+        let _: &mut LayoutStyle = node
+            .get_mut_style()
+            .get_mut_layout()
+            .set_left(Some(340.0))
+            .set_top(Some(70.0));
+    }
+    tree.mark_dirty(blur_portal, DIRTY_LAYOUT | DIRTY_PAINT);
+    let (_, blur_report): (LayoutStats, LayoutDamageReport) =
+        engine.compute_with_damage(&mut tree, viewport, 1.0);
+    assert_eq!(blur_report.fallback_kind, LAYOUT_FALLBACK_PORTAL);
+    assert!(blur_report.damage.get_full_damage());
+
+    let mut zero_bounds_style: Style = Style::default();
+    zero_bounds_style
+        .get_mut_layout()
+        .set_width(Length::Number(0.0))
+        .set_height(Length::Number(0.0));
+    let zero_node: NodeId = tree.create_view(zero_bounds_style);
+    tree.append_child(bg_id, zero_node);
+    let _: (LayoutStats, LayoutDamageReport) = engine.compute_with_damage(&mut tree, viewport, 1.0);
+    let _: (DamageRegion, bool) = tree.collect_surgical_paint_damage(1.0, true);
+    tree.mark_dirty(zero_node, DIRTY_PAINT);
+    let (zero_dmg, _): (DamageRegion, bool) = tree.collect_surgical_paint_damage(1.0, true);
+    assert!(zero_dmg.get_full_damage());
+
+    let mut batch: Vec<NodeId> = Vec::with_capacity(PARALLEL_LAYOUT_TREE_THRESHOLD + 8);
+    let child_style: Style = Style::default()
+        .width(Length::Number(20.0))
+        .height(Length::Number(20.0));
+    for _ in 0..(PARALLEL_LAYOUT_TREE_THRESHOLD + 8) {
+        batch.push(tree.create_view(child_style));
+    }
+    tree.append_children(bg_id, &batch);
+    let (_, bulk_report): (LayoutStats, LayoutDamageReport) =
+        engine.compute_with_damage(&mut tree, viewport, 1.0);
+    assert_eq!(bulk_report.fallback_kind, LAYOUT_FALLBACK_OVERFLOW);
+    assert!(bulk_report.damage.get_full_damage());
+}

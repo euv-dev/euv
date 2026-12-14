@@ -48,6 +48,7 @@ impl LayoutEngine {
         viewport: Size,
         scale: f32,
     ) -> (LayoutStats, LayoutDamageReport) {
+        let bulk_growth_fast_path: bool = self.should_bypass_damage_for_bulk_growth(tree);
         {
             let Self {
                 track_damage,
@@ -56,10 +57,16 @@ impl LayoutEngine {
                 split_cache,
                 ..
             } = self;
-            *track_damage = true;
-            *damage_fallback = LAYOUT_FALLBACK_NONE;
+            *track_damage = !bulk_growth_fast_path;
+            *damage_fallback = if bulk_growth_fast_path {
+                LAYOUT_FALLBACK_OVERFLOW
+            } else {
+                LAYOUT_FALLBACK_NONE
+            };
             layout_snapshots.clear();
-            split_cache.begin_snapshot_pass();
+            if !bulk_growth_fast_path {
+                split_cache.begin_snapshot_pass();
+            }
         }
         let safe_viewport: Size = sanitize_layout_viewport(viewport);
         let safe_scale: f32 = sanitize_layout_scale(scale);
@@ -112,7 +119,7 @@ impl LayoutEngine {
             }
             let is_portal_or_fixed: bool = matches!(node.get_kind(), NodeKind::Portal)
                 || node.style_ref().layout_ref().get_position() == Position::Fixed;
-            if is_portal_or_fixed {
+            if is_portal_or_fixed && tree.backdrop_blur_radius(snap.id) > 0.0 {
                 final_fallback = LAYOUT_FALLBACK_PORTAL;
                 break;
             }
@@ -379,17 +386,52 @@ impl LayoutEngine {
         stats
     }
 
+    /// Returns `true` when bulk tree growth exceeds the parallel layout threshold so damage snapshotting can be bypassed in favor of multi-threaded parallel layout.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Layout engine reference.
+    /// - `&SceneTree` - Retained scene tree about to be laid out.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when parallel layout should handle a bulk growth frame directly.
+    #[must_use]
+    fn should_bypass_damage_for_bulk_growth(&self, tree: &SceneTree) -> bool {
+        let Self {
+            parallel_disabled,
+            last_topology_revision,
+            last_live_node_count,
+            ..
+        } = self;
+        if *parallel_disabled {
+            return false;
+        }
+        let live_nodes: usize = tree.live_node_count();
+        if live_nodes < PARALLEL_LAYOUT_TREE_THRESHOLD {
+            return false;
+        }
+        let root_id: NodeId = tree.get_root();
+        let Some(root_node) = tree.get_node(root_id) else {
+            return false;
+        };
+        root_node.get_dirty().intersects(DIRTY_SUBTREE_LAYOUT)
+            && tree.get_topology_revision() != *last_topology_revision
+            && live_nodes >= last_live_node_count.saturating_add(PARALLEL_LAYOUT_TREE_THRESHOLD)
+    }
+
     /// Evaluates whether the current pass should run via `ParallelLayoutSolver` or sparse serial `SplitLayoutCache`.
     ///
     /// # Arguments
     ///
+    /// - `&Self` - Layout engine reference.
     /// - `&SceneTree` - Retained scene tree under layout.
     /// - `NodeId` - Active root node handle.
     /// - `AvailableSpace` - Root viewport constraint space.
     ///
     /// # Returns
     ///
-    /// - `bool`: `true` when full/wide parallel dispatch wins over sparse serial caching.
+    /// - `bool` - `true` when full/wide parallel dispatch wins over sparse serial caching.
     fn should_use_parallel_pass(
         &self,
         tree: &SceneTree,

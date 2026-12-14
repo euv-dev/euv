@@ -4395,7 +4395,11 @@ impl App {
                     }
                     let damage_rect_opt: Option<Rect> = damage.resolve(phys_w, phys_h);
                     let r_us: u64 = Self::phase_lap_us(&mut phase_mark);
-                    if damage_rect_opt.is_none() && !layout_needed {
+                    let has_pending_scroll_work: bool =
+                        !tree.get_pending_scroll_into_view().is_empty()
+                            || (tree.get_keyboard_inset_height() > 0.0
+                                && tree.get_keyboard_avoidance_pending());
+                    if damage_rect_opt.is_none() && !layout_needed && !has_pending_scroll_work {
                         return (
                             s_rev,
                             trans_after,
@@ -4436,29 +4440,10 @@ impl App {
                     if clamp_after_resize || l_stats.get_nodes_computed() > 0 {
                         scroll_adjusted_after_layout |= clamp_tree_scroll_offsets(tree);
                     }
-                    if scroll_adjusted_after_layout && !damage.get_full_damage() {
-                        let scroll_count: usize = tree.scroll_nodes().len();
-                        for idx in 0..scroll_count {
-                            let sid: NodeId = tree.scroll_nodes()[idx];
-                            if let Some(scroll_node) = tree.get_node(sid)
-                                && scroll_node.get_dirty().intersects(DIRTY_SCROLL)
-                                && let Some(logical_rect) = tree.node_conservative_logical_rect(sid)
-                            {
-                                damage.add_rect(Rect::new(
-                                    (logical_rect.get_x() * scale).floor(),
-                                    (logical_rect.get_y() * scale).floor(),
-                                    (logical_rect.get_width() * scale).ceil() + 2.0,
-                                    (logical_rect.get_height() * scale).ceil() + 2.0,
-                                ));
-                            }
-                        }
-                    }
+                    let mut programmatic_scroll_hit: bool = false;
                     if tree.flush_scroll_into_view_requests() {
                         scroll_adjusted_after_layout = true;
-                        damage = DamageRegion::full();
-                        if full_reason == FullRedrawReason::None {
-                            full_reason = FullRedrawReason::Forced;
-                        }
+                        programmatic_scroll_hit = true;
                     }
                     if tree.get_keyboard_inset_height() > 0.0 {
                         let cur_vp_h: f32 = viewport.get_height();
@@ -4477,6 +4462,28 @@ impl App {
                             && tree.ensure_focused_input_visible_above_keyboard()
                         {
                             scroll_adjusted_after_layout = true;
+                            programmatic_scroll_hit = true;
+                        }
+                    }
+                    if scroll_adjusted_after_layout && !damage.get_full_damage() {
+                        let scroll_count: usize = tree.scroll_nodes().len();
+                        let mut added_scroll_rect: bool = false;
+                        for idx in 0..scroll_count {
+                            let sid: NodeId = tree.scroll_nodes()[idx];
+                            if let Some(scroll_node) = tree.get_node(sid)
+                                && scroll_node.get_dirty().intersects(DIRTY_SCROLL)
+                                && let Some(logical_rect) = tree.node_conservative_logical_rect(sid)
+                            {
+                                damage.add_rect(Rect::new(
+                                    (logical_rect.get_x() * scale).floor(),
+                                    (logical_rect.get_y() * scale).floor(),
+                                    (logical_rect.get_width() * scale).ceil() + 2.0,
+                                    (logical_rect.get_height() * scale).ceil() + 2.0,
+                                ));
+                                added_scroll_rect = true;
+                            }
+                        }
+                        if programmatic_scroll_hit && !added_scroll_rect {
                             damage = DamageRegion::full();
                             if full_reason == FullRedrawReason::None {
                                 full_reason = FullRedrawReason::Forced;
