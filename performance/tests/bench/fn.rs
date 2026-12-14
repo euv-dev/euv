@@ -180,6 +180,18 @@ fn stress_matrix_reports_tail_percentiles_ab_parity_and_json() {
     let filtered: StressMatrixReport = run_filtered_stress_matrix(Some("stress_terminal_tui_diff"));
     assert_eq!(filtered.get_entries().len(), 1);
     assert!(filtered.partial_damage_ab().is_none());
+    let portal_entry: StressMatrixEntry = stress_floating_portal_overlay_240hz(24);
+    assert_eq!(
+        portal_entry.get_name().as_str(),
+        "stress_floating_portal_overlay_240hz"
+    );
+    assert!(
+        portal_entry
+            .get_detail()
+            .contains("sibling_displacements=0"),
+        "floating portal overlays must keep exact 0 sibling displacements: {}",
+        portal_entry.get_detail()
+    );
 }
 
 #[test]

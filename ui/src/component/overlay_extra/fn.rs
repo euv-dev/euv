@@ -332,12 +332,13 @@ pub(crate) fn bind_floating_portal_effect(
     let pending_retry: Rc<Cell<u64>> = Rc::new(Cell::new(0));
     let cleanup_ctx: Context = ctx.clone();
     let cleanup_retry: Rc<Cell<u64>> = Rc::clone(&pending_retry);
-    on_cleanup(move || {
+    let cleanup_fn = move || {
         let timer: u64 = cleanup_retry.replace(0);
         if timer != 0 {
             cleanup_ctx.cancel_timeout(timer);
         }
-    });
+    };
+    on_cleanup(cleanup_fn);
     Effect::new(move || {
         let is_open: bool = open.get();
         let vp: Size = vp_sig.get();

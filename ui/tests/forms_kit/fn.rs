@@ -1629,3 +1629,142 @@ fn range_slider_overlap_pointer_and_keyboard_disambiguation_at_min_mid_max() {
     trigger_key_on(&app, slider_track, KeyCode::ArrowLeft);
     assert_eq!(range_sig.get_untracked(), (49.0, 50.0));
 }
+
+#[test]
+fn floating_portal_dropdowns_never_displace_siblings_or_leave_collapse_blanks() {
+    reset_reactive_runtime();
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let range_sig: Signal<EuvDateRange> = Signal::new(EuvDateRange::default());
+    let date_open: Signal<bool> = Signal::new(false);
+    let auto_val: Signal<String> = Signal::new(String::new());
+    let mention_val: Signal<String> = Signal::new(String::new());
+    let nav_active: Signal<Option<usize>> = Signal::new(None);
+    let sib_after_date: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sib_after_auto: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sib_after_mention: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sib_after_nav: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let s1: Rc<Cell<NodeId>> = Rc::clone(&sib_after_date);
+    let s2: Rc<Cell<NodeId>> = Rc::clone(&sib_after_auto);
+    let s3: Rc<Cell<NodeId>> = Rc::clone(&sib_after_mention);
+    let s4: Rc<Cell<NodeId>> = Rc::clone(&sib_after_nav);
+    let mut app: App = headless_test_app();
+    let mount_fn = move || -> NodeId {
+        let date_node: NodeId = EuvDateRangePicker::new(range_sig, date_open, tok).mount();
+        let auto_node: NodeId = EuvAutocomplete::new(
+            auto_val,
+            vec!["Alpha".to_string(), "Beta".to_string(), "Gamma".to_string()],
+            tok,
+        )
+        .placeholder("Auto query")
+        .mount();
+        let mention_node: NodeId = EuvMentionInput::new(
+            mention_val,
+            vec![
+                EuvMentionCandidate::new("alice".to_string(), "Alice".to_string()),
+                EuvMentionCandidate::new("bob".to_string(), "Bob".to_string()),
+            ],
+            tok,
+        )
+        .placeholder("Mention box")
+        .mount();
+        let nav_node: NodeId = EuvNavigationMenu::new(
+            vec![
+                ("Core".to_string(), "Core runtime details.".to_string()),
+                ("UI".to_string(), "Floating portal UI.".to_string()),
+            ],
+            nav_active,
+            tok,
+        )
+        .mount();
+        let marker_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(24.0))
+        };
+        let wrap_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        let mut m1: NodeId = NodeId::default();
+        let mut m2: NodeId = NodeId::default();
+        let mut m3: NodeId = NodeId::default();
+        let mut m4: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            column {
+                style: wrap_st
+                { date_node }
+                view { node_ref: m1 style: marker_st text { "After Date" } }
+                { auto_node }
+                view { node_ref: m2 style: marker_st text { "After Auto" } }
+                { mention_node }
+                view { node_ref: m3 style: marker_st text { "After Mention" } }
+                { nav_node }
+                view { node_ref: m4 style: marker_st text { "After Nav" } }
+            }
+        };
+        s1.set(m1);
+        s2.set(m2);
+        s3.set(m3);
+        s4.set(m4);
+        root
+    };
+    let _: NodeId = app.mount(mount_fn);
+    let _: FrameStats = app.step_frame().expect("baseline frame");
+    fn read_y(a: &App, id: NodeId) -> f32 {
+        a.get_scene().with_read(
+            |tree: &SceneTree| tree.node_screen_bounds(id).unwrap_or_default().get_y(),
+            0.0,
+        )
+    }
+    let y0: [f32; 4] = [
+        read_y(&app, sib_after_date.get()),
+        read_y(&app, sib_after_auto.get()),
+        read_y(&app, sib_after_mention.get()),
+        read_y(&app, sib_after_nav.get()),
+    ];
+    let _: bool = date_open.set(true);
+    let _: FrameStats = app.step_frame().expect("date open frame");
+    assert!((read_y(&app, sib_after_date.get()) - y0[0]).abs() <= 0.5);
+    let _: bool = date_open.set(false);
+    let _: FrameStats = app
+        .step_game_frame(1.0 / 60.0)
+        .expect("date mid-close frame");
+    assert!((read_y(&app, sib_after_date.get()) - y0[0]).abs() <= 0.5);
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("date close settle");
+    }
+    assert!((read_y(&app, sib_after_date.get()) - y0[0]).abs() <= 0.5);
+    let auto_input: NodeId = find_node_by_a11y_label(&app, "Auto query");
+    trigger_key_on(&app, auto_input, KeyCode::ArrowDown);
+    let _: FrameStats = app.step_frame().expect("auto open frame");
+    assert!((read_y(&app, sib_after_auto.get()) - y0[1]).abs() <= 0.5);
+    trigger_key_on(&app, auto_input, KeyCode::Escape);
+    let _: FrameStats = app
+        .step_game_frame(1.0 / 60.0)
+        .expect("auto mid-close frame");
+    assert!((read_y(&app, sib_after_auto.get()) - y0[1]).abs() <= 0.5);
+    let mention_input: NodeId = find_node_by_a11y_label(&app, "Mention box");
+    dispatch_pointer_on(&app, mention_input, EventKind::Change("Hi @al".to_string()));
+    let _: FrameStats = app.step_frame().expect("mention open frame");
+    assert!((read_y(&app, sib_after_mention.get()) - y0[2]).abs() <= 0.5);
+    trigger_key_on(&app, mention_input, KeyCode::Escape);
+    let _: FrameStats = app
+        .step_game_frame(1.0 / 60.0)
+        .expect("mention mid-close frame");
+    assert!((read_y(&app, sib_after_mention.get()) - y0[2]).abs() <= 0.5);
+    let _: bool = nav_active.set(Some(0));
+    let _: FrameStats = app.step_frame().expect("nav open frame");
+    assert!((read_y(&app, sib_after_nav.get()) - y0[3]).abs() <= 0.5);
+    let _: bool = nav_active.set(None);
+    let _: FrameStats = app
+        .step_game_frame(1.0 / 60.0)
+        .expect("nav mid-close frame");
+    assert!((read_y(&app, sib_after_nav.get()) - y0[3]).abs() <= 0.5);
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("nav close settle");
+    }
+    assert!((read_y(&app, sib_after_nav.get()) - y0[3]).abs() <= 0.5);
+    let _: usize = EuvOverlayStack::dismiss_all();
+    reset_reactive_runtime();
+}

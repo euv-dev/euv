@@ -2869,6 +2869,9 @@ fn showcase_cases_architecture_tab_persists_across_routes_with_uniform_spacing()
     assert!(arch_pt.get_y() >= 80.0 && arch_pt.get_y() <= 700.0);
     let _: FrameStats = click_at(&mut app, arch_pt);
     assert_eq!(state.get_lab_nav_menu_active().get_untracked(), Some(0));
+    for _ in 0..16 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     let pal: ThemePalette = state.get_theme().current_tokens().get_palette();
     let (row_b1, panel_b1_opt, chart_b1, arch_bg1, checked1): (
         Rect,
@@ -2880,8 +2883,10 @@ fn showcase_cases_architecture_tab_persists_across_routes_with_uniform_spacing()
     let panel_b1: Rect = panel_b1_opt.expect("Architecture detail card must be visible");
     assert_eq!(arch_bg1, Some(pal.get_primary()));
     assert_eq!(checked1, Some(true));
-    assert!(((panel_b1.get_y() - row_b1.bottom()) - SPACE_MD).abs() <= 1.0);
-    assert!(((chart_b1.get_y() - panel_b1.bottom()) - SPACE_MD).abs() <= 1.0);
+    assert!(panel_b1.get_height() > 20.0);
+    assert!(panel_b1.get_y() >= row_b1.bottom());
+    assert!((panel_b1.get_y() - row_b1.bottom()) <= SPACE_MD);
+    assert!(((chart_b1.get_y() - row_b1.bottom()) - SPACE_MD).abs() <= 1.0);
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
         PointerEvent::mouse(32.0, 200.0),
@@ -2912,8 +2917,8 @@ fn showcase_cases_architecture_tab_persists_across_routes_with_uniform_spacing()
     let panel_b2: Rect = panel_b2_opt.expect("Architecture detail card must survive route switch");
     assert_eq!(arch_bg2, Some(pal.get_primary()));
     assert_eq!(checked2, Some(true));
-    assert!(((panel_b2.get_y() - row_b2.bottom()) - SPACE_MD).abs() <= 1.0);
-    assert!(((chart_b2.get_y() - panel_b2.bottom()) - SPACE_MD).abs() <= 1.0);
+    assert!(panel_b2.get_height() > 20.0);
+    assert!(((chart_b2.get_y() - row_b2.bottom()) - SPACE_MD).abs() <= 1.0);
 }
 
 fn inspect_shell_autohide_state(
