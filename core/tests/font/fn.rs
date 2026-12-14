@@ -1159,3 +1159,75 @@ fn for_each_wrapped_line_matches_measure_across_ascii_cjk_emoji_and_overflow_mod
         }
     }
 }
+
+#[test]
+fn pack_rgba_atlas_incremental_append_matches_full_pack_and_resets_on_clear_and_eviction() {
+    let style: TextStyle = *TextStyle::default().set_font_size(16.0);
+    let mut incremental: GlyphAtlas = GlyphAtlas::default();
+    let batch_one: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    for ch in batch_one.chars() {
+        let key: GlyphKey = GlyphKey::from_text_style(ch, 16.0, style);
+        let _: &RasterizedGlyph = incremental.get_or_rasterize(key);
+    }
+    let packed_one: PackedGlyphAtlas = incremental.pack_rgba_atlas();
+    let packed_one_cached: PackedGlyphAtlas = incremental.pack_rgba_atlas();
+    assert_eq!(packed_one.get_width(), packed_one_cached.get_width());
+    assert_eq!(packed_one.get_height(), packed_one_cached.get_height());
+    assert_eq!(packed_one.get_revision(), packed_one_cached.get_revision());
+    drop(packed_one);
+    drop(packed_one_cached);
+
+    let batch_two: &str = "!@#$%^&*()-_=+[]{}|;:',.<>?/`~";
+    for ch in batch_two.chars() {
+        let key: GlyphKey = GlyphKey::from_text_style(ch, 16.0, style);
+        let _: &RasterizedGlyph = incremental.get_or_rasterize(key);
+    }
+    let packed_two: PackedGlyphAtlas = incremental.pack_rgba_atlas();
+    let mut fresh: GlyphAtlas = GlyphAtlas::default();
+    for ch in batch_one.chars().chain(batch_two.chars()) {
+        let key: GlyphKey = GlyphKey::from_text_style(ch, 16.0, style);
+        let _: &RasterizedGlyph = fresh.get_or_rasterize(key);
+    }
+    let packed_fresh: PackedGlyphAtlas = fresh.pack_rgba_atlas();
+    assert_eq!(packed_two.get_width(), packed_fresh.get_width());
+    assert_eq!(packed_two.get_height(), packed_fresh.get_height());
+    assert_eq!(packed_two.get_regions(), packed_fresh.get_regions());
+    assert_eq!(packed_two.get_pixels(), packed_fresh.get_pixels());
+    drop(packed_two);
+
+    for code in 0x4E00u32..0x4EC0u32 {
+        if let Some(ch) = char::from_u32(code) {
+            let key: GlyphKey = GlyphKey::from_text_style(ch, 16.0, style);
+            let _: &RasterizedGlyph = incremental.get_or_rasterize(key);
+        }
+    }
+    let packed_grown: PackedGlyphAtlas = incremental.pack_rgba_atlas();
+    for code in 0x4E00u32..0x4EC0u32 {
+        if let Some(ch) = char::from_u32(code) {
+            let key: GlyphKey = GlyphKey::from_text_style(ch, 16.0, style);
+            let _: &RasterizedGlyph = fresh.get_or_rasterize(key);
+        }
+    }
+    let packed_fresh_grown: PackedGlyphAtlas = fresh.pack_rgba_atlas();
+    assert_eq!(packed_grown.get_width(), packed_fresh_grown.get_width());
+    assert_eq!(packed_grown.get_height(), packed_fresh_grown.get_height());
+    assert_eq!(packed_grown.get_regions(), packed_fresh_grown.get_regions());
+    assert_eq!(packed_grown.get_pixels(), packed_fresh_grown.get_pixels());
+
+    incremental.set_budget_bytes(2048);
+    let extra_key: GlyphKey = GlyphKey::from_text_style('Z', 28.0, style);
+    let _: &RasterizedGlyph = incremental.get_or_rasterize(extra_key);
+    let packed_after_evict: PackedGlyphAtlas = incremental.pack_rgba_atlas();
+    assert_eq!(
+        packed_after_evict.get_regions().len(),
+        incremental.get_entries().len()
+    );
+    assert!(packed_after_evict.get_regions().contains_key(&extra_key));
+
+    incremental.clear();
+    let solo_key: GlyphKey = GlyphKey::from_text_style('A', 16.0, style);
+    let _: &RasterizedGlyph = incremental.get_or_rasterize(solo_key);
+    let packed_after_clear: PackedGlyphAtlas = incremental.pack_rgba_atlas();
+    assert_eq!(packed_after_clear.get_regions().len(), 1);
+    assert!(packed_after_clear.get_regions().contains_key(&solo_key));
+}

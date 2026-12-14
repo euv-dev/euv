@@ -10308,3 +10308,89 @@ fn hardware_renderer_ring_full_retry_and_staging_rollback_preserve_slot_state() 
     HardwareRenderer::rollback_staging_acquisition(&mut ring, slot_idx, fence_id);
     assert!(!ring.get_slots()[slot_idx].get_in_flight());
 }
+
+#[test]
+fn input_single_line_caret_and_ime_preedit_emit_expected_draw_commands() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    tree.set_style(
+        root,
+        Style::default()
+            .width(Length::Number(240.0))
+            .height(Length::Number(80.0)),
+    );
+    let mut input_state: InputNodeState = InputNodeState::text("Hello world typing test");
+    let _: &mut InputNodeState = input_state.set_caret(input_state.get_value().len());
+    let _: &mut InputNodeState = input_state.set_selection_anchor(Some(0));
+    let _: &mut InputNodeState = input_state.set_preedit("ni".to_string());
+    let input_node: NodeId = tree.create_node(
+        NodeKind::Input(input_state),
+        Style::default()
+            .width(Length::Number(140.0))
+            .height(Length::Number(36.0))
+            .padding(Edges::all(6.0))
+            .font_size(14.0)
+            .color(COLOR_BLACK),
+    );
+    tree.append_child(root, input_node);
+    let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_node));
+    tree.set_caret_visible(true);
+    let mut layout: LayoutEngine = LayoutEngine::default();
+    let vp: Size = Size::new(240.0, 80.0);
+    let _: LayoutStats = layout.compute(&mut tree, vp);
+    let mut dl: DisplayList = DisplayList::default();
+    PaintPass::build(&tree, vp, 2.0, COLOR_WHITE, &mut dl);
+    let mut found_text: Option<String> = None;
+    let mut found_caret: Option<String> = None;
+    let mut fill_count: usize = 0;
+    for cmd in dl.get_commands().iter() {
+        match cmd {
+            DrawCommand::TextRun { text, .. } => {
+                found_text = Some(text.clone());
+            }
+            DrawCommand::TextCaret { text, .. } => {
+                found_caret = Some(text.clone());
+            }
+            DrawCommand::FillRoundedRect { .. } => {
+                fill_count += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(found_text.as_deref(), Some("Hello world typing testni"));
+    assert_eq!(found_caret.as_deref(), Some("Hello world typing testni"));
+    assert!(fill_count >= 2);
+}
+
+#[test]
+fn hardware_renderer_reuses_rgba_scratch_across_color_glyph_frames() {
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend(
+        GraphicsBackend::Metal,
+        256,
+        128,
+        RenderConfig::hardware(),
+        false,
+    );
+    let mut dl: DisplayList = DisplayList::default();
+    dl.set_viewport(Size::new(128.0, 64.0));
+    dl.set_scale_factor(2.0);
+    dl.push(DrawCommand::Clear(COLOR_WHITE));
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(8.0, 8.0, 200.0, 40.0),
+        text: "Rocket 🚀 Spark ✨ Check ✅".to_string(),
+        style: *TextStyle::default().set_font_size(20.0),
+    });
+    let first: (usize, usize) = hw.render(&dl, DamageRegion::full()).unwrap();
+    assert!(first.0 > 0);
+    let mut dl2: DisplayList = DisplayList::default();
+    dl2.set_viewport(Size::new(128.0, 64.0));
+    dl2.set_scale_factor(2.0);
+    dl2.push(DrawCommand::Clear(COLOR_WHITE));
+    dl2.push(DrawCommand::TextRun {
+        rect: Rect::new(12.0, 12.0, 200.0, 40.0),
+        text: "Rocket 🚀 Spark ✨ Fire 🔥".to_string(),
+        style: *TextStyle::default().set_font_size(20.0),
+    });
+    let second: (usize, usize) = hw.render(&dl2, DamageRegion::full()).unwrap();
+    assert!(second.0 > 0);
+}

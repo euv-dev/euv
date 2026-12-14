@@ -222,6 +222,5 @@ jobs:
           set -euo pipefail
           python3 scripts/ci/upload_page_artifact.py \
             --directory dist/web \
-            --org euv-dev \
-            --repo euv \
+            --name euv \
             --base-url https://devhub.vip

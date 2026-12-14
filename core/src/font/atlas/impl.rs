@@ -321,8 +321,12 @@ impl GlyphAtlas {
                 entry_fence_ids,
                 resident_bytes,
                 dpi_hysteresis_restores,
+                packed_rgba_cache,
                 ..
             } = self;
+            if let Ok(mut guard) = packed_rgba_cache.inner.try_write() {
+                *guard = None;
+            }
             let count: usize = snapshot.entries.len();
             *entries = snapshot.entries;
             *entry_last_used = snapshot.entry_last_used;
@@ -358,10 +362,14 @@ impl GlyphAtlas {
             pending_reclaim,
             pending_reclaim_bytes,
             reclaimed_entries,
+            packed_rgba_cache,
             cluster_entries,
             cluster_index,
             ..
         } = self;
+        if let Ok(mut guard) = packed_rgba_cache.inner.try_write() {
+            *guard = None;
+        }
         let completed: u64 = *completed_fence_id;
         for (idx, (_, glyph)) in entries.iter().enumerate() {
             let bytes: usize = Self::entry_bytes(glyph);
@@ -406,6 +414,7 @@ impl GlyphAtlas {
             pending_reclaim,
             pending_reclaim_bytes,
             reclaimed_entries,
+            packed_rgba_cache,
             ..
         } = self;
         let count: usize = entries.len();
@@ -467,6 +476,9 @@ impl GlyphAtlas {
         }
         for table in ascii_tables.iter_mut() {
             table.slots.fill(u32::MAX);
+        }
+        if let Ok(mut guard) = packed_rgba_cache.inner.try_write() {
+            *guard = None;
         }
         *revision = revision.wrapping_add(1);
     }
@@ -1612,10 +1624,10 @@ impl GlyphAtlas {
         } = self;
         if let Ok(guard) = packed_rgba_cache.inner.try_read()
             && let Some(cached) = guard.as_ref()
-            && cached.get_revision() == rev
-            && cached.get_regions().len() == glyph_count
+            && cached.packed.get_revision() == rev
+            && cached.packed_entry_count == glyph_count
         {
-            return cached.clone();
+            return cached.packed.clone();
         }
         let mut total_row_w: u32 = 1;
         let mut max_glyph_w: u32 = 0;
@@ -1642,6 +1654,73 @@ impl GlyphAtlas {
         } else {
             preferred_w
         };
+        if let Ok(mut guard) = packed_rgba_cache.inner.try_write() {
+            if let Some(cached) = guard.as_ref()
+                && cached.packed.get_revision() == rev
+                && cached.packed_entry_count == glyph_count
+            {
+                return cached.packed.clone();
+            }
+            if let Some(state) = guard.take()
+                && state.packed_entry_count > 0
+                && glyph_count > state.packed_entry_count
+                && state.packed.get_width() == atlas_w
+            {
+                let prev_count: usize = state.packed_entry_count;
+                let delta_count: usize = glyph_count - prev_count;
+                let mut cursor_x: u32 = state.cursor_x;
+                let mut cursor_y: u32 = state.cursor_y;
+                let mut shelf_h: u32 = state.shelf_h;
+                let mut regions_arc: Arc<HashMap<GlyphKey, (u32, u32, u32, u32)>> =
+                    state.packed.get_regions().clone();
+                let mut pixels_arc: Arc<Vec<u8>> = state.packed.get_pixels().clone();
+                drop(state);
+                let regions_mut: &mut HashMap<GlyphKey, (u32, u32, u32, u32)> =
+                    Arc::make_mut(&mut regions_arc);
+                regions_mut.reserve(delta_count);
+                let mut delta_placements: Vec<(usize, u32, u32)> = Vec::with_capacity(delta_count);
+                for (offset, (key, glyph)) in entries[prev_count..].iter().enumerate() {
+                    let gw: u32 = glyph.get_width();
+                    let gh: u32 = glyph.get_height();
+                    if cursor_x + gw + 1 > atlas_w {
+                        cursor_x = 1;
+                        cursor_y += shelf_h + 1;
+                        shelf_h = 0;
+                    }
+                    let _: Option<(u32, u32, u32, u32)> =
+                        regions_mut.insert(*key, (cursor_x, cursor_y, gw, gh));
+                    delta_placements.push((prev_count + offset, cursor_x, cursor_y));
+                    cursor_x += gw + 1;
+                    shelf_h = shelf_h.max(gh);
+                }
+                let atlas_h: u32 = (cursor_y + shelf_h + 1).max(ATLAS_MIN_DIM);
+                let atlas_w_usize: usize = atlas_w as usize;
+                let target_len: usize = atlas_w_usize * (atlas_h as usize) * 4;
+                let pixels_mut: &mut Vec<u8> = Arc::make_mut(&mut pixels_arc);
+                if pixels_mut.len() < target_len {
+                    pixels_mut.resize(target_len, 0);
+                }
+                for &(entry_idx, rx, ry) in delta_placements.iter() {
+                    Self::blit_glyph_to_rgba(
+                        &entries[entry_idx].1,
+                        pixels_mut,
+                        atlas_w_usize,
+                        rx,
+                        ry,
+                    );
+                }
+                let packed: PackedGlyphAtlas =
+                    PackedGlyphAtlas::new(atlas_w, atlas_h, pixels_arc, regions_arc, rev);
+                *guard = Some(CachedPackedRgbaState {
+                    packed: packed.clone(),
+                    packed_entry_count: glyph_count,
+                    cursor_x,
+                    cursor_y,
+                    shelf_h,
+                });
+                return packed;
+            }
+        }
         let mut cursor_x: u32 = 1;
         let mut cursor_y: u32 = 1;
         let mut shelf_h: u32 = 0;
@@ -1687,7 +1766,13 @@ impl GlyphAtlas {
         let packed: PackedGlyphAtlas =
             PackedGlyphAtlas::new(atlas_w, atlas_h, Arc::new(pixels), Arc::new(regions), rev);
         if let Ok(mut guard) = packed_rgba_cache.inner.try_write() {
-            *guard = Some(packed.clone());
+            *guard = Some(CachedPackedRgbaState {
+                packed: packed.clone(),
+                packed_entry_count: glyph_count,
+                cursor_x,
+                cursor_y,
+                shelf_h,
+            });
         }
         packed
     }
