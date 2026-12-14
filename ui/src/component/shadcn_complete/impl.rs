@@ -1950,13 +1950,15 @@ impl EuvNavigationMenu {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let mut ctx: Context = current_context();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
         let active: Signal<Option<usize>> = self.get_active();
         let init_active: Option<usize> = active.get_untracked();
+        let init_open: bool = init_active.is_some();
+        let panel_open: Signal<bool> = Signal::new(init_open);
         let Self { items, .. } = self.clone();
         let summaries: Rc<[String]> = Rc::from(
             items
@@ -2069,21 +2071,31 @@ impl EuvNavigationMenu {
                 let mut panel_st: Style = Style::default();
                 panel_st
                     .get_mut_layout()
-                    .set_display(if init_active.is_some() {
+                    .set_display(if init_open {
                         Display::Flex
                     } else {
                         Display::None
                     })
+                    .set_position(Position::Fixed)
                     .set_flex_direction(FlexDirection::Column)
                     .set_width(Length::Percent(100.0))
                     .set_padding(Edges::all(SPACE_MD))
-                    .set_overflow(Overflow::Hidden);
+                    .set_overflow(Overflow::Scroll)
+                    .set_z_index(Z_INDEX_FLOATING);
                 panel_st
                     .get_mut_paint()
                     .set_background(Some(init_muted.get_bg()))
                     .set_border(Border::new(init_bw, init_muted.get_border()))
-                    .set_radius(init_rad_md);
-                let panel: NodeId = tree.create_view(panel_st);
+                    .set_radius(init_rad_md)
+                    .set_shadow(Some(init_g.get_shadow_md()))
+                    .set_pointer_events(if init_open {
+                        PointerEvents::Auto
+                    } else {
+                        PointerEvents::None
+                    })
+                    .set_stop_event_propagation(true)
+                    .set_stop_scroll_propagation(true);
+                let panel: NodeId = tree.create_portal(panel_st);
                 let mut panel_txt_st: Style = Style::default();
                 panel_txt_st
                     .get_mut_layout()
@@ -2109,12 +2121,38 @@ impl EuvNavigationMenu {
             },
             ([NodeId::default(); 4], Vec::new()),
         );
+        attach_floating_portal_close_keys(&mut ctx, panel_open, &[trigger_row_id, panel_id]);
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let scene_eff: SceneHandle = scene.clone();
+        let scene_portal: SceneHandle = scene.clone();
         let (nav_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            let _: Effect = Effect::new(move || {
+                if !panel_open.get() && active.get_untracked().is_some() {
+                    let _: bool = active.set_if_changed(None);
+                }
+            });
+            let _: Effect = bind_floating_portal_effect(
+                ctx.clone(),
+                scene_portal,
+                panel_open,
+                vp_sig,
+                safe_sig,
+                FloatingPortalAnchor {
+                    trigger: trigger_row_id,
+                    popup: panel_id,
+                    backdrop: None,
+                    match_trigger_width: true,
+                    max_height_cap: FLOATING_PORTAL_MAX_HEIGHT,
+                    extra_dirty: None,
+                },
+                init_open,
+            );
             let prev_state: Cell<(Option<usize>, ThemeKey)> =
                 Cell::new((init_active, init_tok.key()));
             Effect::new(move || {
                 let next_active: Option<usize> = active.get();
+                let _: bool = panel_open.set_if_changed(next_active.is_some());
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
                 let (old_active, old_key): (Option<usize>, ThemeKey) =
                     prev_state.replace((next_active, live_tok.key()));
@@ -2135,11 +2173,6 @@ impl EuvNavigationMenu {
                 let summary_str: String = next_active
                     .and_then(|outer_index: usize| summaries.get(outer_index).cloned())
                     .unwrap_or_default();
-                let panel_disp: Display = if next_active.is_some() {
-                    Display::Flex
-                } else {
-                    Display::None
-                };
                 scene_eff.with_write(
                     |tree: &mut SceneTree| {
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
@@ -2185,13 +2218,12 @@ impl EuvNavigationMenu {
                         }
                         if let Some(node) = tree.get_node_mut(panel_id) {
                             let element_style: &mut Style = node.get_mut_style();
-                            element_style.get_mut_layout().set_display(panel_disp);
                             element_style
                                 .get_mut_paint()
                                 .set_background(Some(live_muted.get_bg()))
                                 .set_border(Border::new(border_width, live_muted.get_border()))
                                 .set_radius(rad_md);
-                            tree.mark_dirty(panel_id, dirty_all);
+                            tree.mark_dirty(panel_id, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(panel_txt_id) {
                             node.get_mut_style()

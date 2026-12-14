@@ -71,6 +71,9 @@ pub(crate) const DATE_RANGE_SEPARATOR: &str = " -> ";
 /// Height of each calendar day cell in logical pixels.
 pub(crate) const DATE_CELL_HEIGHT: f32 = 30.0;
 
+/// Maximum viewport-clamped height of the floating `EuvDateRangePicker` calendar portal.
+pub(crate) const DATE_RANGE_POPOVER_MAX_HEIGHT: f32 = 420.0;
+
 /// Range slider track height in logical pixels.
 pub(crate) const RANGE_SLIDER_TRACK_HEIGHT: f32 = 6.0;
 

@@ -6596,7 +6596,7 @@ fn navigation_menu_active_highlight_uniform_spacing_and_sonner_no_double_gap() {
         find_a11y_button_center(&app, "Architecture", 0).expect("Architecture tab must be visible");
     click_point_in_ui(&mut app, arch_pt);
     assert_eq!(active_sig.get_untracked(), Some(0));
-    let (tab_row_b, panel_b, active_bg, active_checked, inactive_bg, inactive_checked): (
+    let (tab_row_b, _panel_b, active_bg, active_checked, inactive_bg, inactive_checked): (
         Rect,
         Rect,
         Option<Color>,
@@ -6628,9 +6628,30 @@ fn navigation_menu_active_highlight_uniform_spacing_and_sonner_no_double_gap() {
     assert_eq!(active_checked, Some(true));
     assert_eq!(inactive_bg, Some(palette.get_muted()));
     assert_eq!(inactive_checked, Some(false));
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..20 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let settled_panel_b: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let nav_kids: Vec<NodeId> = tree.children_vec(nav_ref.get());
+            tree.node_screen_bounds(nav_kids[1]).unwrap_or_default()
+        },
+        Rect::default(),
+    );
     let below_b1: Rect = bounds_of(&app, below_nav_ref.get());
-    assert!(((panel_b.get_y() - tab_row_b.bottom()) - SPACE_MD).abs() <= 0.5);
-    assert!(((below_b1.get_y() - panel_b.bottom()) - SPACE_MD).abs() <= 0.5);
+    assert!(
+        (below_b1.get_y() - below_b0.get_y()).abs() <= 0.5,
+        "floating EuvNavigationMenu portal must not displace sibling below_nav: before={} after={}",
+        below_b0.get_y(),
+        below_b1.get_y()
+    );
+    assert!(
+        settled_panel_b.get_y() >= tab_row_b.bottom() - 0.5,
+        "floating EuvNavigationMenu portal must anchor below trigger row: panel={} tab_bottom={}",
+        settled_panel_b.get_y(),
+        tab_row_b.bottom()
+    );
     let _: bool = messages_sig.set_if_changed(vec![(
         "Saved".to_string(),
         "Saved successfully".to_string(),

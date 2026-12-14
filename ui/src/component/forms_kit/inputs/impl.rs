@@ -145,6 +145,10 @@ impl EuvAutocomplete {
         };
         let popover_style: Style = style! {
             Layout::Display(Display::None)
+            Interact::PointerEvents(PointerEvents::None)
+            Flex::Direction(FlexDirection::Column)
+            Layout::Position(Position::Fixed)
+            Space::Inset(Inset::new(Some(init_geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0)))
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(CONTROL_INSET))
             Space::Gap(Length::Number(CONTROL_INSET))
@@ -152,7 +156,10 @@ impl EuvAutocomplete {
             Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_lg()))
             Paint::Shadow(init_geometry.get_shadow_md())
-            Layout::Overflow(Overflow::Hidden)
+            Layout::Overflow(Overflow::Scroll)
+            Interact::StopEvent(Toggle::On)
+            Interact::StopScroll(Toggle::On)
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FLOATING))
         };
         let on_input_change = move |ui_event: &Event| {
             if disabled {
@@ -319,7 +326,7 @@ impl EuvAutocomplete {
                     a11y_disabled: disabled
                     on_change: on_input_change
                 }
-                column {
+                portal {
                     node_ref: popover_node
                     style: popover_style
                     role: A11yRole::List
@@ -380,40 +387,29 @@ impl EuvAutocomplete {
             ctx.on_key(input_node, on_key_nav.clone());
             ctx.on_key(popover_node, on_key_nav);
         }
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let handle_open: SceneHandle = ctx.get_scene().clone();
         let handle_sync: SceneHandle = ctx.get_scene().clone();
-        let prev_open: Cell<bool> = Cell::new(false);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open_sig, AUTOCOMPLETE_OVERLAY_NAME, Z_INDEX_FLOATING);
-            let _: Effect = Effect::new(move || {
-                let is_open: bool = open_sig.get();
-                if prev_open.replace(is_open) == is_open {
-                    return;
-                }
-                handle_open.with_write(
-                    |tree: &mut SceneTree| {
-                        tree.cancel_subtree_transitions(popover_node);
-                        if let Some(panel) = tree.get_node_mut(popover_node) {
-                            let st: &mut Style = panel.get_mut_style();
-                            if is_open {
-                                let _: &mut LayoutStyle =
-                                    st.get_mut_layout().set_display(Display::Flex);
-                                let _: &mut PaintStyle =
-                                    st.get_mut_paint().set_pointer_events(PointerEvents::Auto);
-                            } else {
-                                let _: &mut LayoutStyle =
-                                    st.get_mut_layout().set_display(Display::None);
-                                let _: &mut PaintStyle =
-                                    st.get_mut_paint().set_pointer_events(PointerEvents::None);
-                            }
-                        }
-                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        tree.mark_dirty(popover_node, dirty_l | DIRTY_PAINT);
-                    },
-                    (),
-                );
-            });
+            let _: Effect = bind_floating_portal_effect(
+                ctx.clone(),
+                handle_open,
+                open_sig,
+                vp_sig,
+                safe_sig,
+                FloatingPortalAnchor {
+                    trigger: input_node,
+                    popup: popover_node,
+                    backdrop: None,
+                    match_trigger_width: true,
+                    max_height_cap: FLOATING_PORTAL_MAX_HEIGHT,
+                    extra_dirty: None,
+                },
+                false,
+            );
             Effect::new(move || {
                 let next_val: String = value_sig.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
@@ -1095,6 +1091,10 @@ impl EuvMentionInput {
         };
         let popover_style: Style = style! {
             Layout::Display(if init_active { Display::Flex } else { Display::None })
+            Interact::PointerEvents(if init_active { PointerEvents::Auto } else { PointerEvents::None })
+            Flex::Direction(FlexDirection::Column)
+            Layout::Position(Position::Fixed)
+            Space::Inset(Inset::new(Some(input_height + FLOATING_PORTAL_GAP), None, None, Some(0.0)))
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(CONTROL_INSET))
             Space::Gap(Length::Number(CONTROL_INSET))
@@ -1102,7 +1102,10 @@ impl EuvMentionInput {
             Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_lg()))
             Paint::Shadow(init_geometry.get_shadow_md())
-            Layout::Overflow(Overflow::Hidden)
+            Layout::Overflow(Overflow::Scroll)
+            Interact::StopEvent(Toggle::On)
+            Interact::StopScroll(Toggle::On)
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FLOATING))
         };
         let on_input_change = move |ui_event: &Event| {
             if disabled {
@@ -1274,7 +1277,7 @@ impl EuvMentionInput {
                     a11y_disabled: disabled
                     on_change: on_input_change
                 }
-                column {
+                portal {
                     node_ref: popover_node
                     style: popover_style
                     role: A11yRole::List
@@ -1337,42 +1340,32 @@ impl EuvMentionInput {
             ctx.on_key(input_node, on_key_nav.clone());
             ctx.on_key(popover_node, on_key_nav);
         }
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let handle_open: SceneHandle = ctx.get_scene().clone();
         let handle_sync: SceneHandle = ctx.get_scene().clone();
-        let prev_open: Cell<bool> = Cell::new(init_active);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = EuvOverlayStack::bind_signal(
                 popup_open_sig,
                 MENTION_OVERLAY_NAME,
                 Z_INDEX_FLOATING,
             );
-            let _: Effect = Effect::new(move || {
-                let is_open: bool = popup_open_sig.get();
-                if prev_open.replace(is_open) == is_open {
-                    return;
-                }
-                handle_open.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(panel) = tree.get_node_mut(popover_node) {
-                            let st: &mut Style = panel.get_mut_style();
-                            let _: &mut LayoutStyle = st.get_mut_layout().set_display(if is_open {
-                                Display::Flex
-                            } else {
-                                Display::None
-                            });
-                            let _: &mut PaintStyle =
-                                st.get_mut_paint().set_pointer_events(if is_open {
-                                    PointerEvents::Auto
-                                } else {
-                                    PointerEvents::None
-                                });
-                        }
-                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        tree.mark_dirty(popover_node, dirty_l | DIRTY_PAINT);
-                    },
-                    (),
-                );
-            });
+            let _: Effect = bind_floating_portal_effect(
+                ctx.clone(),
+                handle_open,
+                popup_open_sig,
+                vp_sig,
+                safe_sig,
+                FloatingPortalAnchor {
+                    trigger: input_node,
+                    popup: popover_node,
+                    backdrop: None,
+                    match_trigger_width: true,
+                    max_height_cap: FLOATING_PORTAL_MAX_HEIGHT,
+                    extra_dirty: None,
+                },
+                init_active,
+            );
             Effect::new(move || {
                 let next_val: String = value_sig.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);

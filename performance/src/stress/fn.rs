@@ -2089,6 +2089,189 @@ pub fn stress_cold_start_ttff(iterations: usize) -> (StressMatrixEntry, ColdStar
     (entry, report)
 }
 
+/// Stress-tests rapid 240Hz floating portal open/close transitions across `EuvDateRangePicker`, `EuvNavigationMenu`, and `EuvSelect`, verifying exact zero sibling reflow on every frame.
+///
+/// # Arguments
+///
+/// - `usize` - Number of 240Hz toggle and transition frames to measure.
+///
+/// # Returns
+///
+/// - `StressMatrixEntry` - Tail latencies (`p99.9`), 240Hz budget stats, and sibling reflow displacement counter.
+#[must_use]
+pub fn stress_floating_portal_overlay_240hz(iterations: usize) -> StressMatrixEntry {
+    reset_reactive_runtime();
+    let _: usize = EuvOverlayStack::dismiss_all();
+    let count: usize = iterations.max(1);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let palette: ThemePalette = tokens.get_palette();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(1280, 720).set_render(RenderConfig::hardware());
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win);
+    let backend: Box<dyn PlatformBackend> = Box::new(
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
+            .with_refresh_rate_hz(240.0),
+    );
+    let Ok(mut app) = App::with_platform(config_spec, backend) else {
+        return StressMatrixEntry::new(
+            STRESS_FLOATING_PORTAL_240HZ_NAME.to_string(),
+            LatencyDistribution::default(),
+            String::from(STRESS_INIT_FAILED),
+        );
+    };
+    app.set_telemetry_enabled(true);
+    let date_range: Signal<EuvDateRange> = Signal::new(EuvDateRange::default());
+    let date_open: Signal<bool> = Signal::new(false);
+    let nav_active: Signal<Option<usize>> = Signal::new(None);
+    let select_idx: Signal<usize> = Signal::new(0);
+    let select_open: Signal<bool> = Signal::new(false);
+    let sibling_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sibling_mount: Rc<Cell<NodeId>> = Rc::clone(&sibling_slot);
+    let mount_fn = move || -> NodeId {
+        let root_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(Length::Number(SPACE_SM))
+            Paint::Background(palette.get_background())
+        };
+        let marker_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(28.0))
+            Paint::Background(palette.get_card())
+        };
+        let txt_st: Style = style! {
+            Text::Size(Length::Number(13.0))
+            Text::Color(palette.get_foreground())
+        };
+        let date_node: NodeId = EuvDateRangePicker::new(date_range, date_open, tokens).mount();
+        let nav_node: NodeId = EuvNavigationMenu::new(
+            vec![
+                (
+                    STRESS_PORTAL_NAV_A.to_string(),
+                    STRESS_PORTAL_NAV_A_DESC.to_string(),
+                ),
+                (
+                    STRESS_PORTAL_NAV_B.to_string(),
+                    STRESS_PORTAL_NAV_B_DESC.to_string(),
+                ),
+            ],
+            nav_active,
+            tokens,
+        )
+        .mount();
+        let sel_node: NodeId = EuvSelect::new(
+            vec![
+                STRESS_PORTAL_OPT_A.to_string(),
+                STRESS_PORTAL_OPT_B.to_string(),
+                STRESS_PORTAL_OPT_C.to_string(),
+            ],
+            select_idx,
+            select_open,
+            tokens,
+        )
+        .mount();
+        let mut sibling_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            column {
+                style: root_st
+                EuvHeader {
+                    title: STRESS_PORTAL_TITLE.to_string()
+                    subtitle: BENCH_SUBTITLE.to_string()
+                    tokens: tokens
+                }
+                { date_node }
+                { nav_node }
+                { sel_node }
+                view {
+                    node_ref: sibling_id
+                    style: marker_st
+                    text {
+                        style: txt_st
+                        { STRESS_PORTAL_SIBLING_LABEL }
+                    }
+                }
+            }
+        };
+        sibling_mount.set(sibling_id);
+        root
+    };
+    let _: NodeId = app.mount(mount_fn);
+    for _ in 0..2usize {
+        let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+    }
+    let sib_id: NodeId = sibling_slot.get();
+    let baseline_y: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| tree.node_screen_bounds(sib_id).unwrap_or_default().get_y(),
+        0.0,
+    );
+    let mut sibling_displacements: usize = 0;
+    let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
+    let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+    for step in 0..count {
+        match step % 12 {
+            0 => {
+                let _: bool = date_open.set_if_changed(true);
+            }
+            2 => {
+                let _: bool = date_open.set_if_changed(false);
+            }
+            4 => {
+                let _: bool = nav_active.set_if_changed(Some(0));
+            }
+            6 => {
+                let _: bool = nav_active.set_if_changed(None);
+            }
+            8 => {
+                let _: bool = select_open.set_if_changed(true);
+            }
+            10 => {
+                let _: bool = select_open.set_if_changed(false);
+            }
+            _ => {}
+        }
+        let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
+        let started: Instant = Instant::now();
+        let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+        let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
+        let alloc_delta: AllocationSnapshot =
+            snapshot_raw_alloc_counters().delta_since(alloc_before);
+        let cur_y: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| tree.node_screen_bounds(sib_id).unwrap_or_default().get_y(),
+            0.0,
+        );
+        if (cur_y - baseline_y).abs() > 0.5 {
+            sibling_displacements += 1;
+        }
+        let tel: FrameTelemetry = app.last_frame_telemetry();
+        accum.record_frame(elapsed_us, alloc_delta);
+        accum.record_frame_telemetry(&tel);
+    }
+    drop(alloc_guard);
+    let _: usize = EuvOverlayStack::dismiss_all();
+    accum.set_layout_delta(
+        layout_before,
+        app.last_frame_telemetry().get_layout_telemetry(),
+    );
+    let latency: LatencyDistribution = accum.finish();
+    let detail: String = format!(
+        "1280x720 portals_240hz sibling_displacements={} jitter={:.1}us miss240={:.2}% fps={:.0} allocs={:.1}/f bytes={:.0}B/f",
+        sibling_displacements,
+        latency.get_jitter_us(),
+        latency.get_missed_240hz_pct(),
+        latency.get_effective_fps(),
+        latency.get_mean_allocs_per_frame(),
+        latency.get_mean_bytes_per_frame(),
+    );
+    StressMatrixEntry::new(
+        STRESS_FLOATING_PORTAL_240HZ_NAME.to_string(),
+        latency,
+        detail,
+    )
+}
+
 /// Runs all §03/§08 stress-test verification matrix scenarios with default production iteration counts.
 ///
 /// # Returns
@@ -2197,6 +2380,11 @@ pub fn run_filtered_stress_matrix(filter: Option<&str>) -> StressMatrixReport {
             stress_cold_start_ttff(STRESS_TTFF_DEFAULT_ITERS);
         entries.push(entry);
         cold_start_ttff = Some(ttff);
+    }
+    if matches_stress_filter(STRESS_FLOATING_PORTAL_240HZ_NAME, filter) {
+        entries.push(stress_floating_portal_overlay_240hz(
+            STRESS_FLOATING_PORTAL_DEFAULT_ITERS,
+        ));
     }
     let mut report: StressMatrixReport = StressMatrixReport::new(entries, partial_damage_ab);
     if let Some(ttff) = cold_start_ttff {

@@ -440,6 +440,10 @@ impl EuvDateRangePicker {
         };
         let popover_style: Style = style! {
             Layout::Display(if init_open { Display::Flex } else { Display::None })
+            Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
+            Flex::Direction(FlexDirection::Column)
+            Layout::Position(Position::Fixed)
+            Space::Inset(Inset::new(Some(init_geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0)))
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
             Space::Gap(Length::Number(SPACE_SM))
@@ -447,7 +451,10 @@ impl EuvDateRangePicker {
             Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_lg()))
             Paint::Shadow(init_geometry.get_shadow_md())
-            Layout::Overflow(Overflow::Hidden)
+            Layout::Overflow(Overflow::Scroll)
+            Interact::StopEvent(Toggle::On)
+            Interact::StopScroll(Toggle::On)
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_FLOATING))
         };
         let presets_row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -789,7 +796,7 @@ impl EuvDateRangePicker {
                         painter: paint_chevron
                     }
                 }
-                column {
+                portal {
                     node_ref: popover_node
                     style: popover_style
                     role: A11yRole::Dialog
@@ -841,78 +848,36 @@ impl EuvDateRangePicker {
                 }
             }
         };
-        let on_key_close = move |ui_event: &Event| {
-            if matches!(
-                ui_event.get_kind(),
-                EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-            ) {
-                let _: bool = open_sig.set_if_changed(false);
-            }
-        };
-        ctx.on_key(trigger_node, on_key_close);
-        ctx.on_key(popover_node, on_key_close);
+        let backdrop: NodeId =
+            mount_floating_portal_backdrop(&mut ctx, open_sig, Z_INDEX_FLOATING, init_open);
+        ctx.append(root, backdrop);
+        attach_floating_portal_close_keys(&mut ctx, open_sig, &[trigger_node, popover_node]);
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let handle_open: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = ctx.get_scene().clone();
-        let prev_open: Cell<bool> = Cell::new(init_open);
         let preset_nodes_fx: Vec<NodeId> = preset_nodes.clone();
         let preset_txts_fx: Vec<NodeId> = preset_text_nodes.clone();
         let weekday_txts_fx: Vec<NodeId> = weekday_text_nodes.clone();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open_sig, DATE_RANGE_OVERLAY_NAME, Z_INDEX_FLOATING);
-            let _: Effect = Effect::new(move || {
-                let is_open: bool = open_sig.get();
-                if prev_open.replace(is_open) == is_open {
-                    return;
-                }
-                handle_open.with_write(
-                    |tree: &mut SceneTree| {
-                        tree.cancel_subtree_transitions(popover_node);
-                        if let Some(panel) = tree.get_node_mut(popover_node) {
-                            let st: &mut Style = panel.get_mut_style();
-                            if is_open {
-                                let _: &mut LayoutStyle =
-                                    st.get_mut_layout().set_display(Display::Flex);
-                                let _: &mut PaintStyle =
-                                    st.get_mut_paint().set_pointer_events(PointerEvents::Auto);
-                            } else {
-                                let _: &mut PaintStyle =
-                                    st.get_mut_paint().set_pointer_events(PointerEvents::None);
-                            }
-                        }
-                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        tree.mark_dirty(popover_node, dirty_l | DIRTY_PAINT);
-                        if is_open {
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    popover_node,
-                                    Point::new(0.0, -6.0),
-                                    Point::new(0.0, 0.0),
-                                    0.0,
-                                    1.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        } else {
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    popover_node,
-                                    Point::new(0.0, 0.0),
-                                    Point::new(0.0, -6.0),
-                                    1.0,
-                                    0.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    true,
-                                )
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
-                        }
-                    },
-                    (),
-                );
-            });
+            let _: Effect = bind_floating_portal_effect(
+                ctx.clone(),
+                handle_open,
+                open_sig,
+                vp_sig,
+                safe_sig,
+                FloatingPortalAnchor {
+                    trigger: trigger_node,
+                    popup: popover_node,
+                    backdrop: Some(backdrop),
+                    match_trigger_width: true,
+                    max_height_cap: DATE_RANGE_POPOVER_MAX_HEIGHT,
+                    extra_dirty: None,
+                },
+                init_open,
+            );
             Effect::new(move || {
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
                 let live_p: ThemePalette = live_tok.get_palette();
