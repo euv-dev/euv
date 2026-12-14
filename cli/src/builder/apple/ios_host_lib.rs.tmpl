@@ -4,8 +4,8 @@ use std::ffi::{CStr, CString, c_char, c_void};
 
 use euv::{
     AdaptiveUploadPlan, App, Color, DamageRegion, DeviceMotionSample, DirectGpuScenePass,
-    Framebuffer, GpuAtlasPixelFormat, GpuBatch, GpuDriver, GraphicsBackend, ImeEvent,
-    IosPresentTelemetry, KeyCode, KeyEvent, MIN_REFRESH_RATE_HZ, MemoryPressure,
+    Framebuffer, GpuAtlasPixelFormat, GpuBatch, GpuDriver, GpuFrameSubmission, GraphicsBackend,
+    ImeEvent, IosPresentTelemetry, KeyCode, KeyEvent, MIN_REFRESH_RATE_HZ, MemoryPressure,
     MobileFailoverAction, MobileFailoverController, MobilePresentPath, MobileSurfaceFault,
     MobileUploadStrategy, Modifiers, NativeGpuDriver, NetworkStatus, PixelDirtyRect, PlatformKind,
     PointerEvent, PresentOutcome, RenderMode, SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent,
