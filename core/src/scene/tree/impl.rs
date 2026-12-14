@@ -4254,43 +4254,16 @@ impl SceneTree {
         self.set_created_since_damage(0);
         self.get_mut_extra_logical_damage().clear();
         if !full {
-            let dirty_len: usize = self.get_dirty_paint_nodes().len();
-            let ancestor_clear: u16 = DIRTY_SUBTREE_PAINT | DIRTY_SUBTREE_COMPOSITE;
-            for step_index in 0..dirty_len {
-                let nid: NodeId = self.get_dirty_paint_nodes()[step_index];
-                let mut parent_opt: Option<NodeId> = match self.get_node_mut(nid) {
-                    Some(node) => {
-                        node.get_mut_dirty().remove(clear_mask);
-                        node.parent_id()
-                    }
-                    None => None,
-                };
-                if let Some(meta) = self.get_mut_meta().get_mut(nid.get_index() as usize) {
-                    let next_dirty: u16 = meta.get_dirty() & !clear_mask;
-                    let next_flags: u16 = meta.get_flags() & !NODE_FLAG_IN_DIRTY_PAINT_QUEUE;
-                    let _: &mut NodeMeta = meta.set_dirty(next_dirty).set_flags(next_flags);
-                }
-                while let Some(ancestor_id) = parent_opt {
-                    let ancestor_idx: usize = ancestor_id.get_index() as usize;
-                    if let Some(ancestor) = self.get_node_mut(ancestor_id) {
-                        if (ancestor.get_dirty().get_bits() & ancestor_clear) == 0 {
-                            break;
-                        }
-                        ancestor.get_mut_dirty().remove(ancestor_clear);
-                        parent_opt = ancestor.parent_id();
-                    } else {
-                        break;
-                    }
-                    if let Some(meta) = self.get_mut_meta().get_mut(ancestor_idx) {
-                        let next_dirty: u16 = meta.get_dirty() & !ancestor_clear;
-                        let _: &mut NodeMeta = meta.set_dirty(next_dirty);
-                    }
-                }
-            }
-            self.get_mut_dirty_paint_nodes().clear();
+            self.clear_tracked_dirty_paint_nodes(clear_mask);
             return (region, layout_pending);
         }
+        let needs_arena_scan: bool =
+            self.get_full_damage_pending() || self.get_full_damage_overflow();
         self.set_full_damage_pending(false);
+        if !needs_arena_scan {
+            self.clear_tracked_dirty_paint_nodes(clear_mask);
+            return (DamageRegion::full(), layout_pending);
+        }
         self.clear_dirty_paint_queue();
         let node_count: usize = self.get_nodes().len();
         for idx in 0..node_count {
@@ -4307,6 +4280,49 @@ impl SceneTree {
             }
         }
         (DamageRegion::full(), layout_pending)
+    }
+
+    /// Clears paint/composite dirty flags strictly on tracked dirty-paint queue entries and their dirty ancestor chains in O(dirty) time.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `u16` - Bitmask of node dirty flags to remove.
+    fn clear_tracked_dirty_paint_nodes(&mut self, clear_mask: u16) {
+        let dirty_len: usize = self.get_dirty_paint_nodes().len();
+        let ancestor_clear: u16 = DIRTY_SUBTREE_PAINT | DIRTY_SUBTREE_COMPOSITE;
+        for step_index in 0..dirty_len {
+            let nid: NodeId = self.get_dirty_paint_nodes()[step_index];
+            let mut parent_opt: Option<NodeId> = match self.get_node_mut(nid) {
+                Some(node) => {
+                    node.get_mut_dirty().remove(clear_mask);
+                    node.parent_id()
+                }
+                None => None,
+            };
+            if let Some(meta) = self.get_mut_meta().get_mut(nid.get_index() as usize) {
+                let next_dirty: u16 = meta.get_dirty() & !clear_mask;
+                let next_flags: u16 = meta.get_flags() & !NODE_FLAG_IN_DIRTY_PAINT_QUEUE;
+                let _: &mut NodeMeta = meta.set_dirty(next_dirty).set_flags(next_flags);
+            }
+            while let Some(ancestor_id) = parent_opt {
+                let ancestor_idx: usize = ancestor_id.get_index() as usize;
+                if let Some(ancestor) = self.get_node_mut(ancestor_id) {
+                    if (ancestor.get_dirty().get_bits() & ancestor_clear) == 0 {
+                        break;
+                    }
+                    ancestor.get_mut_dirty().remove(ancestor_clear);
+                    parent_opt = ancestor.parent_id();
+                } else {
+                    break;
+                }
+                if let Some(meta) = self.get_mut_meta().get_mut(ancestor_idx) {
+                    let next_dirty: u16 = meta.get_dirty() & !ancestor_clear;
+                    let _: &mut NodeMeta = meta.set_dirty(next_dirty);
+                }
+            }
+        }
+        self.get_mut_dirty_paint_nodes().clear();
     }
 
     /// Consumes and returns whether the most recent dirty-paint accumulation overflowed `DIRTY_PAINT_FULL_THRESHOLD`.

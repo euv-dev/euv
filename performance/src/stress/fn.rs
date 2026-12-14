@@ -2257,8 +2257,9 @@ pub fn stress_floating_portal_overlay_240hz(iterations: usize) -> StressMatrixEn
     );
     let latency: LatencyDistribution = accum.finish();
     let detail: String = format!(
-        "1280x720 portals_240hz sibling_displacements={} jitter={:.1}us miss240={:.2}% fps={:.0} allocs={:.1}/f bytes={:.0}B/f",
+        "1280x720 portals_240hz sibling_displacements={} full_redraws={} jitter={:.1}us miss240={:.2}% fps={:.0} allocs={:.1}/f bytes={:.0}B/f",
         sibling_displacements,
+        latency.get_full_redraw_count(),
         latency.get_jitter_us(),
         latency.get_missed_240hz_pct(),
         latency.get_effective_fps(),

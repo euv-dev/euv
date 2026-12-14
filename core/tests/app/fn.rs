@@ -6672,3 +6672,106 @@ fn take_cut_selection_returns_removed_text_and_none_when_unfocused() {
         ));
     }
 }
+
+#[test]
+fn scroll_into_view_and_keyboard_avoidance_emit_surgical_container_damage() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(800, 600).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("app");
+    app.set_telemetry_enabled(true);
+    let scroll_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let target_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let input_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let s_mount: Rc<Cell<NodeId>> = Rc::clone(&scroll_slot);
+    let t_mount: Rc<Cell<NodeId>> = Rc::clone(&target_slot);
+    let i_mount: Rc<Cell<NodeId>> = Rc::clone(&input_slot);
+    let mount_fn = move || -> NodeId {
+        let mut ctx: Context = current_context();
+        let root_st: Style = Style::default()
+            .column()
+            .width(Length::Number(800.0))
+            .height(Length::Number(600.0));
+        let root: NodeId = ctx.view(root_st);
+        let mut scroll_st: Style = Style::default()
+            .column()
+            .width(Length::Number(400.0))
+            .height(Length::Number(300.0));
+        scroll_st.get_mut_layout().set_overflow(Overflow::Scroll);
+        let scroll: NodeId = ctx.view(scroll_st);
+        ctx.append(root, scroll);
+        let mut spacer_st: Style = Style::default()
+            .width(Length::Number(380.0))
+            .height(Length::Number(520.0));
+        spacer_st.get_mut_layout().set_flex_shrink(0.0);
+        let spacer: NodeId = ctx.view(spacer_st);
+        ctx.append(scroll, spacer);
+        let mut target_st: Style = Style::default()
+            .width(Length::Number(380.0))
+            .height(Length::Number(40.0));
+        target_st.get_mut_layout().set_flex_shrink(0.0);
+        let target: NodeId = ctx.view(target_st);
+        ctx.append(scroll, target);
+        let mut inp_st: Style = Style::default()
+            .width(Length::Number(380.0))
+            .height(Length::Number(40.0));
+        inp_st.get_mut_layout().set_flex_shrink(0.0);
+        let inp: NodeId = ctx.get_scene().with_write(
+            |tree: &mut SceneTree| tree.create_input(InputNodeState::default(), inp_st),
+            NodeId::default(),
+        );
+        ctx.append(scroll, inp);
+        s_mount.set(scroll);
+        t_mount.set(target);
+        i_mount.set(inp);
+        root
+    };
+    let _: NodeId = app.mount(mount_fn);
+    let _: FrameStats = app.step_frame().expect("frame 0");
+    let _: FrameStats = app.step_frame().expect("frame 1");
+
+    let scroll_id: NodeId = scroll_slot.get();
+    let target_id: NodeId = target_slot.get();
+    let input_id: NodeId = input_slot.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.request_scroll_into_view(target_id);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().expect("scroll into view frame");
+    let scroll_y_after: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(scroll_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(scroll_y_after > 100.0);
+    let tel_siv: FrameTelemetry = app.last_frame_telemetry();
+    assert_eq!(tel_siv.get_full_redraw_reason(), FullRedrawReason::None);
+
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(scroll_id, Point::new(0.0, 0.0));
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_id));
+            let _: &mut SceneTree = tree
+                .set_keyboard_inset_height(360.0)
+                .set_keyboard_avoidance_pending(true);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().expect("keyboard avoidance frame");
+    let scroll_y_kb: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(scroll_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(scroll_y_kb > 0.0);
+}
