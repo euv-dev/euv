@@ -1,8 +1,6 @@
 name: build android native
 
 on:
-  push:
-    branches: [master]
   pull_request:
     branches: [master]
   merge_group:
@@ -17,6 +15,8 @@ permissions:
 
 env:
   CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
 
 jobs:
   android-native-apk:

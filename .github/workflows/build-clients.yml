@@ -1,8 +1,6 @@
 name: build clients
 
 on:
-  push:
-    branches: [master]
   pull_request:
     branches: [master]
   merge_group:
@@ -17,6 +15,8 @@ permissions:
 
 env:
   CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
 
 jobs:
   build-native:
@@ -84,8 +84,7 @@ jobs:
           set -euo pipefail
           VERSION="$(python -B scripts/package_version.py)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example
-          cargo build --release --target "${{ matrix.target }}" -p euv-cli --bin euv
+          cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example -p euv-cli --bin euv
           OUT_DIR="dist/client-${{ matrix.platform }}"
           mkdir -p "${OUT_DIR}"
           cp "target/${{ matrix.target }}/release/euv-example${{ matrix.ext }}" "${OUT_DIR}/euv-example${{ matrix.ext }}"
