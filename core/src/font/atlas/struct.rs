@@ -114,11 +114,26 @@ pub struct PackedMultiPageGlyphAtlas {
     pub(crate) evicted_pages: u64,
 }
 
+/// Incremental shelf-packing snapshot cached inside `CachedPackedRgbaAtlas` so appending new glyphs blits only delta entries.
+#[derive(Clone, Debug)]
+pub(crate) struct CachedPackedRgbaState {
+    /// Latest packed RGBA8 glyph atlas snapshot.
+    pub(crate) packed: PackedGlyphAtlas,
+    /// Number of leading `GlyphAtlas::entries` already packed into `packed`.
+    pub(crate) packed_entry_count: usize,
+    /// Horizontal shelf cursor in pixels after packing `packed_entry_count` entries.
+    pub(crate) cursor_x: u32,
+    /// Vertical shelf cursor in pixels after packing `packed_entry_count` entries.
+    pub(crate) cursor_y: u32,
+    /// Active shelf height in pixels after packing `packed_entry_count` entries.
+    pub(crate) shelf_h: u32,
+}
+
 /// Thread-safe revision-keyed cache holding the latest packed RGBA8 glyph atlas snapshot without cloning pixel buffers.
 #[derive(Debug, Default)]
 pub(crate) struct CachedPackedRgbaAtlas {
-    /// Cached `PackedGlyphAtlas` guarded by an `RwLock` so `GlyphAtlas` remains `Sync` across parallel raster threads.
-    pub(crate) inner: RwLock<Option<PackedGlyphAtlas>>,
+    /// Cached incremental `PackedGlyphAtlas` state guarded by an `RwLock` so `GlyphAtlas` remains `Sync` across parallel raster threads.
+    pub(crate) inner: RwLock<Option<CachedPackedRgbaState>>,
 }
 
 /// Memoized glyph rasterization cache shared across frames with O(1) slot indexing, ASCII direct tables, bounded LRU budget, and hit/miss telemetry.

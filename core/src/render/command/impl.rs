@@ -3558,7 +3558,7 @@ impl PaintPass {
                         is_focused && !preedit_str.is_empty() && !input_state.get_password();
                     let is_empty_value: bool = input_state.get_value().is_empty() && !has_preedit;
                     let mut preedit_char_range: Option<(usize, usize)> = None;
-                    let mut preedit_caret_prefix: Option<String> = None;
+                    let mut preedit_prefix_byte_len: Option<usize> = None;
                     let rendered_text: String = if is_empty_value {
                         text_style.set_color(text_style.get_color().multiply_alpha(opacity * 0.58));
                         display_list.alloc_text(input_state.get_placeholder().as_str())
@@ -3593,13 +3593,11 @@ impl PaintPass {
                         let char_start: usize = before.chars().count();
                         let char_end: usize = char_start + preedit_str.chars().count();
                         preedit_char_range = Some((char_start, char_end));
-                        let mut prefix_buf: String =
-                            String::with_capacity(before.len() + preedit_str.len());
-                        prefix_buf.push_str(before);
-                        prefix_buf.push_str(preedit_str);
-                        preedit_caret_prefix = Some(prefix_buf.clone());
+                        preedit_prefix_byte_len = Some(before.len() + preedit_str.len());
                         let mut combined: String = display_list.alloc_text("");
-                        combined.push_str(prefix_buf.as_str());
+                        combined.reserve(before.len() + preedit_str.len() + after.len());
+                        combined.push_str(before);
+                        combined.push_str(preedit_str);
                         combined.push_str(after);
                         combined
                     } else {
@@ -3619,8 +3617,8 @@ impl PaintPass {
                         (text_style.get_font_size() * text_style.get_line_height()).max(1.0);
                     let show_caret: bool = is_focused && tree.get_caret_visible();
                     let caret_text: String = if is_focused && !is_empty_value {
-                        if let Some(prefix_str) = preedit_caret_prefix.as_deref() {
-                            display_list.alloc_text(prefix_str)
+                        if let Some(prefix_len) = preedit_prefix_byte_len {
+                            display_list.alloc_text(&rendered_text[..prefix_len])
                         } else {
                             let caret_prefix: &str =
                                 input_state.caret_prefix_for_display(rendered_text.as_str());
@@ -3638,6 +3636,7 @@ impl PaintPass {
                     let text_origin_x: f32 = shifted_content.get_x() + clearance_logical;
                     let text_avail_w: f32 =
                         (shifted_content.get_width() - clearance_logical).max(0.0);
+                    let mut measured_caret_w: Option<f32> = None;
                     let single_line_pan_offset: f32 = if !input_state.get_multiline()
                         && is_focused
                         && !is_empty_value
@@ -3646,6 +3645,7 @@ impl PaintPass {
                         let caret_width: f32 = DeterministicTextMeasurer
                             .measure_size(caret_text.as_str(), text_style, None)
                             .get_width();
+                        measured_caret_w = Some(caret_width);
                         let visible_limit: f32 = (text_avail_w - 6.0).max(1.0);
                         if caret_width > visible_limit {
                             ((caret_width - visible_limit) * scale).round() * inv_scale
@@ -3666,6 +3666,10 @@ impl PaintPass {
                         text_style.set_overflow(TextOverflow::Clip);
                         let full_text_w: f32 = if is_empty_value {
                             text_avail_w
+                        } else if let Some(caret_w) = measured_caret_w
+                            && caret_text.len() == rendered_text.len()
+                        {
+                            caret_w.ceil() + 4.0
                         } else {
                             DeterministicTextMeasurer
                                 .measure_size(rendered_text.as_str(), text_style, None)
@@ -3728,21 +3732,25 @@ impl PaintPass {
                             });
                         }
                     }
-                    display_list.push(DrawCommand::TextRun {
-                        rect: run_rect,
-                        text: rendered_text.clone(),
-                        style: text_style,
-                    });
-                    if let Some(pe_range) = preedit_char_range {
-                        let pe_color: Color = text_style.get_color().multiply_alpha(0.75);
-                        let pe_rects: Vec<Rect> = compute_text_selection_rects(
+                    let preedit_rects: Vec<Rect> = if let Some(pe_range) = preedit_char_range {
+                        compute_text_selection_rects(
                             rendered_text.as_str(),
                             text_style,
                             run_rect,
                             pe_range,
-                        );
+                        )
+                    } else {
+                        Vec::new()
+                    };
+                    display_list.push(DrawCommand::TextRun {
+                        rect: run_rect,
+                        text: rendered_text,
+                        style: text_style,
+                    });
+                    if !preedit_rects.is_empty() {
+                        let pe_color: Color = text_style.get_color().multiply_alpha(0.75);
                         let ul_h: f32 = (1.5 * scale).round().max(1.0) * inv_scale;
-                        for pe_rect in pe_rects.into_iter() {
+                        for pe_rect in preedit_rects.into_iter() {
                             let ux0: f32 = (pe_rect.get_x() * scale).round() * inv_scale;
                             let ux1: f32 = (pe_rect.right() * scale).round() * inv_scale;
                             let uy: f32 = ((pe_rect.bottom() - ul_h) * scale).round() * inv_scale;

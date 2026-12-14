@@ -1248,6 +1248,7 @@ impl HardwareRenderer {
             retained_clear_color: COLOR_WHITE,
             retained_batch_hits: 0,
             line_glyphs_scratch: Vec::with_capacity(64),
+            rgba_scratch: Vec::new(),
             text_run_cache: GpuTextRunCache::default(),
         }
     }
@@ -1620,6 +1621,7 @@ impl HardwareRenderer {
             retained_clear_color,
             retained_batch_hits,
             line_glyphs_scratch,
+            rgba_scratch,
             text_run_cache,
         } = self;
         let layer_scroll: [f32; 2] = *active_scroll_offset;
@@ -1741,7 +1743,7 @@ impl HardwareRenderer {
             let mut attempt_img_reset_epoch: u64 = gpu_image_atlas.get_shelf_reset_epoch();
             let mut emitted_image_in_attempt: bool = false;
             let mut needs_image_repack: bool = false;
-            let mut rgba_scratch: Vec<u8> = Vec::new();
+            rgba_scratch.clear();
             clip_stack.clear();
             clip_stack.push(full_entry);
             blur_passes.clear();

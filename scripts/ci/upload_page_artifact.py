@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Upload a complete static site through authenticated, digest-bound per-file requests with retries."""
+"""Upload a complete static site using authenticated, digest-bound chunks with retries."""
 
 import argparse
-import concurrent.futures
 import hashlib
 import http.client
 import json
@@ -10,34 +9,24 @@ import os
 from pathlib import Path
 import re
 import sys
-import threading
+import tarfile
+import tempfile
 import time
-import unicodedata
 from urllib.parse import urlsplit
 
 ATTEMPTS = 9
 SESSION_ATTEMPTS = 3
 SLUG_PATTERN = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-MAX_FILE_BYTES = 16 * 1024 * 1024
-MAX_FILE_COUNT = 8192
-MAX_TOTAL_BYTES = 512 * 1024 * 1024
-MAX_PATH_BYTES = 4096
-MAX_PATH_DEPTH = 128
 INDEX_FILE = "index.html"
 EXCLUDED_PARTS = {".DS_Store", ".git", ".deploy"}
-FILE_DIGEST_HEADER = "X-File-SHA256"
+CHUNK_DIGEST_HEADER = "X-Chunk-SHA256"
 UPLOAD_BYTES_PER_SECOND = 4 * 1024
-MIN_REQUEST_TIMEOUT = 120
+MIN_REQUEST_TIMEOUT = 180
 MAX_REQUEST_TIMEOUT = 3600
-UPLOAD_WORKERS = 6
 
 
 class UploadError(Exception):
     """A failed upload that must not be reported as a successful deployment."""
-
-
-def sha256_bytes(payload):
-    return hashlib.sha256(payload).hexdigest()
 
 
 def sha256_file(path):
@@ -111,22 +100,6 @@ def request_json(base_url, method, path, key=None, body=None, content_type=None,
     raise UploadError("Request failed after the initial attempt and retries")
 
 
-def safe_relative_path(relative):
-    """Mirror the server's path rules so an unsafe tree is refused before any request."""
-    if (
-        not relative
-        or len(relative.encode("utf-8")) > MAX_PATH_BYTES
-        or relative.startswith("/")
-        or "\\" in relative
-        or ":" in relative
-        or any(unicodedata.category(character) == "Cc" for character in relative)
-    ):
-        raise UploadError("The site contains an unsafe file path")
-    parts = relative.split("/")
-    if len(parts) > MAX_PATH_DEPTH or any(part in {"", ".", ".."} for part in parts):
-        raise UploadError("The site contains an unsafe file path")
-
-
 def validate_base_url(base_url):
     parsed = urlsplit(base_url)
     if (
@@ -142,176 +115,119 @@ def validate_base_url(base_url):
         raise UploadError("Non-loopback uploads require HTTPS")
 
 
-def build_manifest(directory):
+def build_archive(directory, archive):
+    """Archive regular files only, excluding platform metadata without following symlinks."""
     if not directory.is_dir() or not (directory / INDEX_FILE).is_file():
-        raise UploadError("Site directory is missing index.html")
-    entries = []
-    total_bytes = 0
-    for path in sorted(directory.rglob("*")):
-        relative = path.relative_to(directory).as_posix()
-        parts = relative.split("/")
-        if any(part in EXCLUDED_PARTS for part in parts):
-            continue
-        if path.is_symlink():
-            raise UploadError("The site contains a symbolic link")
-        if not path.is_file():
-            continue
-        safe_relative_path(relative)
-        size = path.stat().st_size
-        if size > MAX_FILE_BYTES:
-            raise UploadError(f"File exceeds per-file limit ({size} bytes): {relative}")
-        total_bytes += size
-        if len(entries) >= MAX_FILE_COUNT or total_bytes > MAX_TOTAL_BYTES:
-            raise UploadError("The site exceeds the permitted file or byte budget")
-        entries.append({"path": relative, "bytes": size, "sha256": sha256_file(path)})
-    if not any(entry["path"] == INDEX_FILE for entry in entries):
-        raise UploadError("Site manifest is missing index.html")
-    return entries
+        raise UploadError("The site directory must contain index.html")
+    count = 0
+    with tarfile.open(archive, "w:gz", format=tarfile.USTAR_FORMAT, dereference=False) as target:
+        for path in sorted(directory.rglob("*")):
+            relative = path.relative_to(directory)
+            if any(part.startswith("._") or part in EXCLUDED_PARTS for part in relative.parts):
+                continue
+            if path.is_symlink():
+                raise UploadError("The site contains a symbolic link")
+            if path.is_dir():
+                continue
+            if not path.is_file():
+                raise UploadError("The site contains a non-regular file")
+            target.add(path, arcname=relative.as_posix(), recursive=False)
+            count += 1
+    if count == 0:
+        raise UploadError("The site directory contains no files")
+    return count
 
 
-def encode_manifest(entries):
-    return "".join(
-        f"{entry['path']}\t{entry['bytes']}\t{entry['sha256']}\n" for entry in entries
-    ).encode("utf-8")
-
-
-def encode_manifest_request(entries):
-    return json.dumps({"files": entries}, separators=(",", ":")).encode("utf-8")
-
-
-def upload_one_file(base_url, key, prefix, upload_id, index, entry, directory):
-    payload = (directory / entry["path"]).read_bytes()
-    if len(payload) != entry["bytes"] or sha256_bytes(payload) != entry["sha256"]:
-        raise UploadError("A site file changed while uploading")
-    receipt = request_json(
-        base_url,
-        "PUT",
-        f"{prefix}/uploads/{upload_id}/files/{index}",
-        key,
-        payload,
-        "application/octet-stream",
-        {FILE_DIGEST_HEADER: entry["sha256"]},
-    )
-    if (
-        not isinstance(receipt, dict)
-        or receipt.get("index") != index
-        or receipt.get("path") != entry["path"]
-        or receipt.get("bytes") != entry["bytes"]
-        or receipt.get("sha256") != entry["sha256"]
-    ):
-        raise UploadError("File receipt did not match the uploaded file")
-
-
-def upload_files(base_url, key, prefix, upload_id, entries, directory, workers=UPLOAD_WORKERS):
-    completed = 0
-    print_lock = threading.Lock()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {
-            pool.submit(
-                upload_one_file, base_url, key, prefix, upload_id, index, entry, directory
-            ): entry
-            for index, entry in enumerate(entries)
-        }
-        for future in concurrent.futures.as_completed(futures):
-            future.result()
-            with print_lock:
-                completed += 1
-                print(
-                    f"Uploaded file {completed}/{len(entries)}: {futures[future]['path']}",
-                    flush=True,
+def upload_once(directory, name, base_url, key):
+    prefix = "/api/page-artifacts/" + name
+    with tempfile.TemporaryDirectory(prefix="page-upload-", dir=os.environ.get("TMPDIR")) as scratch:
+        archive = Path(scratch) / "site.tar.gz"
+        files = build_archive(directory, archive)
+        size = archive.stat().st_size
+        digest = sha256_file(archive)
+        data = request_json(
+            base_url,
+            "POST",
+            prefix + "/uploads",
+            key,
+            json.dumps({"archiveBytes": size, "archiveSha256": digest}).encode("utf-8"),
+            "application/json",
+        )
+        if not isinstance(data, dict):
+            raise UploadError("Invalid upload session payload")
+        upload_id = data.get("uploadId")
+        chunk_size = data.get("chunkSizeBytes")
+        chunk_count = data.get("chunkCount")
+        if not isinstance(upload_id, str) or not re.fullmatch(r"[A-Za-z0-9-]+", upload_id):
+            raise UploadError("Invalid upload session identifier")
+        if (
+            type(chunk_size) is not int
+            or not 0 < chunk_size <= 8 * 1024 * 1024
+            or type(chunk_count) is not int
+            or chunk_count != (size + chunk_size - 1) // chunk_size
+        ):
+            raise UploadError("Invalid chunk parameters")
+        with archive.open("rb") as source:
+            for index in range(chunk_count):
+                chunk = source.read(chunk_size)
+                request_json(
+                    base_url,
+                    "PUT",
+                    f"{prefix}/uploads/{upload_id}/chunks/{index}",
+                    key,
+                    chunk,
+                    "application/octet-stream",
+                    {CHUNK_DIGEST_HEADER: hashlib.sha256(chunk).hexdigest()},
                 )
+                print(f"Uploaded chunk {index + 1}/{chunk_count}", flush=True)
+        request_json(base_url, "POST", f"{prefix}/uploads/{upload_id}/commit", key, b"")
+        catalog = request_json(base_url, "GET", "/api/page-artifacts")
+        if not isinstance(catalog, dict) or not isinstance(catalog.get("artifacts"), list):
+            raise UploadError("Invalid catalog after commit")
+        entries = [
+            item
+            for item in catalog["artifacts"]
+            if isinstance(item, dict) and item.get("name") == name
+        ]
+        if (
+            len(entries) != 1
+            or entries[0].get("sha256") != digest
+            or type(entries[0].get("fileCount")) is not int
+            or entries[0]["fileCount"] != files
+        ):
+            raise UploadError("Published catalog does not match the complete uploaded archive")
+        result = {
+            "name": name,
+            "archiveBytes": size,
+            "sha256": digest,
+            "fileCount": files,
+            "url": base_url.rstrip("/") + "/pages/" + name + "/",
+        }
+        print(json.dumps(result, sort_keys=True), flush=True)
+        return result
 
 
-def upload_once(directory, org, repo, base_url, key):
-    qualifier = org + "/" + repo
-    prefix = "/api/page-artifacts/" + qualifier
-    entries = build_manifest(directory)
-    manifest = encode_manifest(entries)
-    manifest_sha256 = sha256_bytes(manifest)
-    total_bytes = sum(entry["bytes"] for entry in entries)
-
-    session = request_json(
-        base_url,
-        "POST",
-        prefix + "/uploads",
-        key,
-        encode_manifest_request(entries),
-        "application/json",
-    )
-    if not isinstance(session, dict):
-        raise UploadError("Invalid upload session payload")
-    upload_id = session.get("uploadId")
-    file_count = session.get("fileCount")
-    announced = session.get("manifestSha256")
-    if not isinstance(upload_id, str) or not re.fullmatch(r"[A-Za-z0-9-]+", upload_id):
-        raise UploadError("Invalid upload session identifier")
-    if type(file_count) is not int or file_count != len(entries):
-        raise UploadError("Upload session file count does not match the announced manifest")
-    if announced != manifest_sha256:
-        raise UploadError("Upload session manifest digest does not match the announced manifest")
-
-    upload_files(base_url, key, prefix, upload_id, entries, directory)
-
-    receipt = request_json(base_url, "POST", f"{prefix}/uploads/{upload_id}/commit", key, b"")
-    if not isinstance(receipt, dict):
-        raise UploadError("Invalid commit receipt")
-    expected_receipt = {
-        "name": qualifier,
-        "org": org,
-        "repo": repo,
-        "fileCount": len(entries),
-        "totalBytes": total_bytes,
-        "sha256": manifest_sha256,
-    }
-    if any(receipt.get(field) != value for field, value in expected_receipt.items()):
-        raise UploadError("Commit receipt does not match the uploaded artifact")
-
-    catalog = request_json(base_url, "GET", "/api/page-artifacts")
-    if not isinstance(catalog, dict) or not isinstance(catalog.get("artifacts"), list):
-        raise UploadError("Invalid catalog after commit")
-    matches = [
-        item
-        for item in catalog["artifacts"]
-        if isinstance(item, dict)
-        and item.get("name") == qualifier
-        and item.get("org") == org
-        and item.get("repo") == repo
-    ]
-    if len(matches) != 1:
-        raise UploadError("Published catalog does not contain exactly one matching artifact")
-    published = matches[0]
-    if (
-        published.get("sha256") != manifest_sha256
-        or type(published.get("fileCount")) is not int
-        or published["fileCount"] != len(entries)
-        or type(published.get("totalBytes")) is not int
-        or published["totalBytes"] != total_bytes
-    ):
-        raise UploadError("Published catalog does not match the uploaded artifact")
-    result = dict(expected_receipt, url=base_url.rstrip("/") + "/pages/" + qualifier + "/")
-    print(json.dumps(result, sort_keys=True), flush=True)
-    return result
-
-
-def upload(directory, org, repo, base_url, key):
-    if not re.fullmatch(SLUG_PATTERN, org) or not re.fullmatch(SLUG_PATTERN, repo):
-        raise UploadError("Invalid organization or repository name")
+def upload(directory, name, base_url, key, session_attempts=SESSION_ATTEMPTS):
+    if not re.fullmatch(SLUG_PATTERN, name):
+        raise UploadError("Invalid project name")
     validate_base_url(base_url)
     if not key or "\r" in key or "\n" in key:
         raise UploadError("PAGE_ARTIFACT_API_KEY is missing or invalid")
+    if session_attempts < 1:
+        raise UploadError("Session attempts must be at least 1")
     last_error = None
-    for session_try in range(SESSION_ATTEMPTS):
+    for session_try in range(session_attempts):
         if session_try:
             delay = min(30, 5 * session_try)
             print(
-                f"Retrying full page-artifact upload session ({session_try + 1}/{SESSION_ATTEMPTS}) after {delay}s...",
+                f"Retrying full page-artifact upload session ({session_try + 1}/{session_attempts}) after {delay}s...",
                 file=sys.stderr,
                 flush=True,
             )
             time.sleep(delay)
         try:
-            return upload_once(directory, org, repo, base_url, key)
-        except (UploadError, OSError) as error:
+            return upload_once(directory, name, base_url, key)
+        except (UploadError, OSError, tarfile.TarError) as error:
             last_error = error
             if isinstance(error, UploadError) and "rejected permanently" in str(error):
                 raise
@@ -321,19 +237,19 @@ def upload(directory, org, repo, base_url, key):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, required=True)
-    parser.add_argument("--org", required=True, help="artifact organization slug")
-    parser.add_argument("--repo", required=True, help="artifact repository slug")
+    parser.add_argument("--name", default="euv", help="page artifact slug")
     parser.add_argument("--base-url", default="https://devhub.vip")
+    parser.add_argument("--session-attempts", type=int, default=SESSION_ATTEMPTS)
     args = parser.parse_args()
     try:
         upload(
             args.directory.resolve(),
-            args.org,
-            args.repo,
+            args.name,
             args.base_url,
             os.environ.get("PAGE_ARTIFACT_API_KEY", ""),
+            session_attempts=args.session_attempts,
         )
-    except (UploadError, OSError) as error:
+    except (UploadError, OSError, tarfile.TarError) as error:
         message = str(error) if isinstance(error, UploadError) else type(error).__name__
         print("Upload failed: " + message, file=sys.stderr)
         return 1
