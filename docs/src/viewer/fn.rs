@@ -4501,6 +4501,7 @@ fn mount_unlocked_doc_article(
         let headings_for_spy: Rc<RefCell<Vec<(String, NodeId)>>> = Rc::clone(&heading_nodes_cache);
         let persist_for_spy: Rc<RefCell<(String, f32, String)>> =
             Rc::clone(&last_persisted_for_toc);
+        let last_scrolled_toc_slug: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
         Effect::new(move || {
             let _: u64 = scroll_tick_sig.get();
             let _: Size = vp_sig.get();
@@ -4662,7 +4663,7 @@ fn mount_unlocked_doc_article(
                                         .set_transform(Transform2D::new(
                                             0.0, sticky_y, 1.0, 1.0, 0.0,
                                         ));
-                                    tree.mark_dirty(right_toc_host, DIRTY_PAINT);
+                                    tree.mark_dirty(right_toc_host, DIRTY_COMPOSITE);
                                 }
                             }
                         }
@@ -4719,9 +4720,12 @@ fn mount_unlocked_doc_article(
                         .unwrap_or_else(|| toc_slug_sig.get_untracked());
                     if is_wide
                         && !target_slug.is_empty()
+                        && let Ok(mut last_slug) = last_scrolled_toc_slug.try_borrow_mut()
+                        && last_slug.as_str() != target_slug.as_str()
                         && let Ok(map) = row_nodes_for_spy.try_borrow()
                         && let Some(&toc_row_id) = map.get(&target_slug)
                     {
+                        *last_slug = target_slug.clone();
                         let _: bool =
                             scroll_node_into_scroll_view(tree, right_toc_scroll, toc_row_id, 20.0);
                     }

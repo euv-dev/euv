@@ -67,7 +67,7 @@ impl HostCapabilityProbe {
         record_probe_tool(&mut available_tools, BIN_HDC, &[ARG_VERSION]);
         record_probe_tool(&mut available_tools, BIN_CRATE_CLI, &[ARG_VERSION]);
         record_probe_tool(&mut available_tools, BIN_NODE, &[ARG_VERSION]);
-        let simctl_out: String = probe_host_tool(BIN_XCRUN, &[ARG_SIMCTL, ARG_HELP]);
+        let simctl_out: String = probe_host_tool(BIN_XCRUN, &[ARG_FIND, ARG_SIMCTL]);
         if simctl_out != STATUS_MISSING {
             let _: Option<String> =
                 available_tools.insert(TOOL_KEY_SIMCTL.to_string(), STATUS_OK.to_string());

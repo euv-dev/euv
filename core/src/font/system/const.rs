@@ -183,6 +183,8 @@ pub(crate) const SYM_FT_SET_PIXEL_SIZES: &str = "FT_Set_Pixel_Sizes";
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const SYM_FT_SET_CHAR_SIZE: &str = "FT_Set_Char_Size";
 #[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const SYM_FT_SELECT_SIZE: &str = "FT_Select_Size";
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const FT_DPI_72: u32 = 72;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const SYM_FT_GET_CHAR_INDEX: &str = "FT_Get_Char_Index";
@@ -280,6 +282,21 @@ pub(crate) const LINUX_CJK_FONT_CANDIDATES: [&str; 4] = [
     "/system/fonts/HarmonyOS_Sans_TC_Regular.ttf",
     "/system/fonts/NotoSansCJK-Regular.ttc",
 ];
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const LINUX_EMOJI_FONT_CANDIDATES: [&str; 6] = [
+    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+    "/usr/share/fonts/truetype/ancient-scripts/Symbola_hint.ttf",
+    "/usr/share/fonts/truetype/noto/NotoEmoji-Regular.ttf",
+];
+#[cfg(all(target_os = "linux", target_env = "ohos"))]
+pub(crate) const LINUX_EMOJI_FONT_CANDIDATES: [&str; 3] = [
+    "/system/fonts/HMOSColorEmojiCompat.ttf",
+    "/system/fonts/NotoColorEmoji.ttf",
+    "/system/fonts/NotoColorEmojiFlags.ttf",
+];
 #[cfg(target_os = "android")]
 pub(crate) const LIB_ANDROID_SONAME: &str = "libandroid.so";
 #[cfg(target_os = "android")]
@@ -334,6 +351,12 @@ pub(crate) const ANDROID_CJK_FONT_CANDIDATES: [&str; 3] = [
     "/system/fonts/NotoSansCJK-Regular.ttc",
     "/system/fonts/NotoSansSC-Regular.otf",
     "/system/fonts/DroidSansFallback.ttf",
+];
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_EMOJI_FONT_CANDIDATES: [&str; 3] = [
+    "/system/fonts/NotoColorEmoji.ttf",
+    "/system/fonts/NotoColorEmojiLegacy.ttf",
+    "/system/fonts/NotoColorEmojiFlags.ttf",
 ];
 
 #[cfg(target_arch = "wasm32")]

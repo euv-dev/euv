@@ -3755,3 +3755,107 @@ fn linux_platform_live_system_theme_sync_updates_windows_and_throttles() {
         WindowEvent::ThemeChanged(ev_wid, mode) if *ev_wid == wid && *mode == initial
     )));
 }
+
+#[test]
+fn decode_utf16_wm_char_handles_bmp_emoji_surrogate_pairs_and_controls() {
+    let mut pending: Option<u16> = None;
+    assert_eq!(decode_utf16_wm_char(&mut pending, b'A' as u16), Some('A'));
+    assert_eq!(pending, None);
+    assert_eq!(decode_utf16_wm_char(&mut pending, 0x4E2D), Some('中'));
+    assert_eq!(decode_utf16_wm_char(&mut pending, 0x000D), None);
+    assert_eq!(decode_utf16_wm_char(&mut pending, 0xDE00), None);
+    assert_eq!(decode_utf16_wm_char(&mut pending, 0xD83D), None);
+    assert_eq!(pending, Some(0xD83D));
+    assert_eq!(decode_utf16_wm_char(&mut pending, 0xDE00), Some('😀'));
+    assert_eq!(pending, None);
+    assert_eq!(decode_utf16_wm_char(&mut pending, 0xD83D), None);
+    assert_eq!(decode_utf16_wm_char(&mut pending, 0xD83D), None);
+    assert_eq!(decode_utf16_wm_char(&mut pending, 0xDE80), Some('🚀'));
+    assert_eq!(decode_utf16_wm_char(&mut pending, 0xD83D), None);
+    assert_eq!(decode_utf16_wm_char(&mut pending, b'!' as u16), Some('!'));
+    assert_eq!(pending, None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_drain_pending_ime_events_delivers_async_emoji_commits() {
+    let wid1: WindowId = WindowId::new(11);
+    let wid2: WindowId = WindowId::new(22);
+    let cfg: WindowConfig = WindowConfig::default();
+    let rec1: MacOsWindowRecord = MacOsWindowRecord {
+        config: cfg.clone(),
+        state: WindowState::from_config(wid1, &cfg, 2.0),
+        ns_window: 0x1001,
+        ns_view: 0x2001,
+        metal_layer: 0,
+        ns_delegate: 0,
+        revealed: false,
+        pointer_inside: false,
+        last_screen_ptr: 0,
+        saved_windowed_frame: None,
+        saved_style_mask: 0,
+        presentation_path: MacOsPresentationPath::GpuDirect,
+        cpu_mirror_active: false,
+        last_telemetry: MacOsPresentTelemetry::default(),
+        metal_driver: None,
+        cached_glyph_atlas: (0, 0, 0),
+        cached_image_atlas: (0, 0, 0),
+    };
+    let rec2: MacOsWindowRecord = MacOsWindowRecord {
+        config: cfg.clone(),
+        state: WindowState::from_config(wid2, &cfg, 2.0),
+        ns_window: 0x1002,
+        ns_view: 0x2002,
+        metal_layer: 0,
+        ns_delegate: 0,
+        revealed: false,
+        pointer_inside: false,
+        last_screen_ptr: 0,
+        saved_windowed_frame: None,
+        saved_style_mask: 0,
+        presentation_path: MacOsPresentationPath::GpuDirect,
+        cpu_mirror_active: false,
+        last_telemetry: MacOsPresentTelemetry::default(),
+        metal_driver: None,
+        cached_glyph_atlas: (0, 0, 0),
+        cached_image_atlas: (0, 0, 0),
+    };
+    let mut windows: HashMap<WindowId, MacOsWindowRecord> = HashMap::new();
+    let _: Option<MacOsWindowRecord> = windows.insert(wid1, rec1);
+    let _: Option<MacOsWindowRecord> = windows.insert(wid2, rec2);
+    let mut out: Vec<WindowEvent> = Vec::new();
+    {
+        let mut guard: RwLockWriteGuard<'static, MacOsImeState> = MACOS_IME_STATE.blocking_write();
+        guard.pending_events.clear();
+        guard.active_window_ptr = 0x1002;
+    }
+    macos_drain_pending_ime_events(&windows, &mut out);
+    assert!(out.is_empty());
+    {
+        let mut guard: RwLockWriteGuard<'static, MacOsImeState> = MACOS_IME_STATE.blocking_write();
+        guard
+            .pending_events
+            .push(ImeEvent::Commit("😀👨‍👩‍👧‍👦👍🏽🇨🇳".to_string()));
+        guard.active_window_ptr = 0x1002;
+    }
+    macos_drain_pending_ime_events(&windows, &mut out);
+    assert_eq!(out.len(), 1);
+    assert!(matches!(
+        &out[0],
+        WindowEvent::Ime(wid, ImeEvent::Commit(txt)) if *wid == wid2 && txt == "😀👨‍👩‍👧‍👦👍🏽🇨🇳"
+    ));
+    out.clear();
+    {
+        let mut guard: RwLockWriteGuard<'static, MacOsImeState> = MACOS_IME_STATE.blocking_write();
+        guard
+            .pending_events
+            .push(ImeEvent::Commit("🚀".to_string()));
+        guard.active_window_ptr = 0;
+    }
+    macos_drain_pending_ime_events(&windows, &mut out);
+    assert_eq!(out.len(), 1);
+    assert!(matches!(
+        &out[0],
+        WindowEvent::Ime(_, ImeEvent::Commit(txt)) if txt == "🚀"
+    ));
+}

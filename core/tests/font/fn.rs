@@ -1231,3 +1231,84 @@ fn pack_rgba_atlas_incremental_append_matches_full_pack_and_resets_on_clear_and_
     assert_eq!(packed_after_clear.get_regions().len(), 1);
     assert!(packed_after_clear.get_regions().contains_key(&solo_key));
 }
+
+#[test]
+fn scale_rgba_bitmap_bilinear_resamples_emoji_strikes_and_handles_empty_bounds() {
+    let mut dst: Vec<u8> = Vec::new();
+    let mut src: Vec<u8> = vec![0u8; 4 * 4 * 4];
+    for y in 0..4usize {
+        for x in 0..4usize {
+            let off: usize = (y * 4 + x) * 4;
+            if x < 2 {
+                src[off] = 240;
+                src[off + 1] = 80;
+                src[off + 2] = 20;
+                src[off + 3] = 255;
+            } else {
+                src[off] = 0;
+                src[off + 1] = 0;
+                src[off + 2] = 0;
+                src[off + 3] = 0;
+            }
+        }
+    }
+    scale_rgba_bitmap_bilinear(&src, (4, 4), (2, 2), &mut dst);
+    assert_eq!(dst.len(), 2 * 2 * 4);
+    assert!(dst[0] >= 230 && dst[1] >= 70 && dst[2] <= 30 && dst[3] >= 240);
+    assert_eq!(dst[7], 0);
+    scale_rgba_bitmap_bilinear(&src, (4, 4), (6, 6), &mut dst);
+    assert_eq!(dst.len(), 6 * 6 * 4);
+    assert!(dst[3] > 200);
+    scale_rgba_bitmap_bilinear(&src[..4], (4, 4), (2, 2), &mut dst);
+    assert_eq!(dst, vec![0u8; 16]);
+    scale_rgba_bitmap_bilinear(&src, (0, 4), (2, 2), &mut dst);
+    assert_eq!(dst, vec![0u8; 16]);
+}
+
+#[test]
+fn external_cluster_rasterizer_hook_and_input_state_preserve_verbatim_emoji() {
+    fn mock_color_cluster(
+        cluster: &str,
+        _physical_size: f32,
+        _style: TextStyle,
+    ) -> Option<RasterizedGlyph> {
+        if cluster == "👨‍👩‍👧‍👦" {
+            let rgba: Vec<u8> = vec![
+                255, 200, 40, 255, 255, 200, 40, 255, 40, 120, 255, 255, 40, 120, 255, 255,
+            ];
+            return Some(RasterizedGlyph::new(2, 2, 20, rgba));
+        }
+        None
+    }
+    let style: TextStyle = *TextStyle::default().set_font_size(20.0);
+    register_external_cluster_rasterizer(Some(mock_color_cluster));
+    let hooked: RasterizedGlyph =
+        rasterize_native_cluster("👨‍👩‍👧‍👦", 20.0, style).expect("hooked cluster");
+    assert!(hooked.is_color_rgba());
+    assert_eq!(hooked.get_width(), 2);
+    assert_eq!(hooked.get_advance(), 20);
+    register_external_cluster_rasterizer(None);
+    let mut input: InputNodeState = InputNodeState::default();
+    input.insert_str("Hi 😀👨‍👩‍👧‍👦👍🏽🇨🇳");
+    assert_eq!(input.get_value(), "Hi 😀👨‍👩‍👧‍👦👍🏽🇨🇳");
+    input.backspace();
+    assert_eq!(input.get_value(), "Hi 😀👨‍👩‍👧‍👦👍🏽");
+    input.move_left(false, false, false);
+    input.move_left(false, false, true);
+    assert_eq!(input.selected_text(), Some("👨‍👩‍👧‍👦"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_freetype_color_emoji_and_cluster_rasterization_smoke() {
+    let style: TextStyle = *TextStyle::default().set_font_size(24.0);
+    let emoji_key: GlyphKey = GlyphKey::from_text_style('😀', 24.0, style);
+    let _: Option<RasterizedGlyph> = rasterize_native_glyph(emoji_key);
+    let cluster: RasterizedGlyph =
+        rasterize_native_cluster("😀", 24.0, style).expect("linux emoji cluster");
+    assert!(cluster.is_color_rgba());
+    assert!(cluster.get_width() > 0 && cluster.get_height() > 0);
+    let zwj: RasterizedGlyph =
+        rasterize_native_cluster("👨‍👩‍👧‍👦", 24.0, style).expect("linux zwj cluster");
+    assert!(zwj.is_color_rgba());
+}

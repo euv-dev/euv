@@ -5,13 +5,24 @@ mod r#impl;
 mod r#static;
 mod r#struct;
 mod r#trait;
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 mod r#type;
 
-pub use {r#const::*, r#enum::*, r#fn::*, r#struct::*, r#trait::*};
+pub use {
+    r#const::*, r#enum::*, r#fn::*, r#struct::*, r#trait::*, r#type::ExternalClusterRasterizerFn,
+};
 
 pub(crate) use r#static::*;
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
-pub(crate) use r#type::*;
+#[cfg(target_os = "android")]
+pub(crate) use r#type::{
+    AFontCloseFn, AFontGetCollectionIndexFn, AFontGetFilePathFn, AFontMatcherCreateFn,
+    AFontMatcherDestroyFn, AFontMatcherMatchFn, AFontMatcherSetStyleFn,
+};
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) use r#type::{
+    FtDoneFaceFn, FtDoneFreeTypeFn, FtGetCharIndexFn, FtInitFreeTypeFn, FtLoadGlyphFn, FtNewFaceFn,
+    FtSelectSizeFn, FtSetCharSizeFn, FtSetPixelSizesFn,
+};
+#[cfg(target_os = "windows")]
+pub(crate) use r#type::{WinComReleaseFn, WinDWriteCreateFactoryFn};
 
 use super::*;

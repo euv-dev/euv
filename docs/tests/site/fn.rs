@@ -554,3 +554,72 @@ fn docs_wasm_boot_shim_watches_dpr_and_guards_pinch_zoom() {
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("finally{inFrame=false;}"));
     assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("Number.isFinite"));
 }
+
+#[test]
+fn docs_search_ranks_exact_and_prefix_titles_above_route_summary_and_body() {
+    let body_hit: DocPage = parse_markdown_page(
+        "/guides/misc",
+        "Guides",
+        "---\ntitle: Miscellaneous\ntagline: General notes\n---\n\nMentions Button in body.\n",
+    );
+    let summary_hit: DocPage = parse_markdown_page(
+        "/guides/actions",
+        "Guides",
+        "---\ntitle: Actions\ntagline: Interactive Button triggers\n---\n\nDetails.\n",
+    );
+    let route_hit: DocPage = parse_markdown_page(
+        "/components/button-group",
+        "Components",
+        "---\ntitle: Action Bar\ntagline: Grouped controls\n---\n\nDetails.\n",
+    );
+    let contains_hit: DocPage = parse_markdown_page(
+        "/components/icon-button",
+        "Components",
+        "---\ntitle: Icon Button\ntagline: Compact trigger\n---\n\nDetails.\n",
+    );
+    let prefix_hit: DocPage = parse_markdown_page(
+        "/components/buttons",
+        "Components",
+        "---\ntitle: Button Variants\ntagline: Style matrix\n---\n\nDetails.\n",
+    );
+    let exact_hit: DocPage = parse_markdown_page(
+        "/components/button",
+        "Components",
+        "---\ntitle: Button\ntagline: Primary control\n---\n\nDetails.\n",
+    );
+    let unrelated: DocPage = parse_markdown_page(
+        "/components/slider",
+        "Components",
+        "---\ntitle: Slider\ntagline: Numeric range\n---\n\nDetails.\n",
+    );
+    let site: DocSite = DocSite::new(
+        "Docs".to_string(),
+        "Test".to_string(),
+        vec![
+            body_hit,
+            summary_hit,
+            route_hit,
+            contains_hit,
+            prefix_hit,
+            exact_hit,
+            unrelated,
+        ],
+    );
+    assert_eq!(site.search("").len(), 7);
+    let results: Vec<&DocPage> = site.search("button");
+    let titles: Vec<&str> = results
+        .iter()
+        .map(|page: &&DocPage| page.get_title().as_str())
+        .collect();
+    assert_eq!(
+        titles,
+        vec![
+            "Button",
+            "Button Variants",
+            "Icon Button",
+            "Action Bar",
+            "Actions",
+            "Miscellaneous",
+        ]
+    );
+}

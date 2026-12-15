@@ -451,6 +451,8 @@ pub(crate) struct FreeTypeLib {
     pub(crate) set_pixel_sizes: FtSetPixelSizesFn,
     /// Optional resolved `FT_Set_Char_Size` function pointer for exact sub-pixel fractional font sizing.
     pub(crate) set_char_size: Option<FtSetCharSizeFn>,
+    /// Optional resolved `FT_Select_Size` function pointer for fixed-strike CBDT/CBLC color emoji fonts.
+    pub(crate) select_size: Option<FtSelectSizeFn>,
     /// Resolved `FT_Get_Char_Index` function pointer.
     pub(crate) get_char_index: FtGetCharIndexFn,
     /// Resolved `FT_Load_Glyph` function pointer.
@@ -526,10 +528,14 @@ pub(crate) struct FreeTypeRuntime {
     pub(crate) mono_bold: FtLazyFace,
     /// Lazily opened CJK / Unicode fallback face (opened only when primary face misses a codepoint).
     pub(crate) cjk: FtLazyFace,
+    /// Lazily opened color emoji fallback face (opened only for color emoji pictographs).
+    pub(crate) emoji: FtLazyFace,
     /// Resolved `FT_Set_Pixel_Sizes` function pointer.
     pub(crate) set_pixel_sizes: FtSetPixelSizesFn,
     /// Optional resolved `FT_Set_Char_Size` function pointer for exact sub-pixel fractional font sizing.
     pub(crate) set_char_size: Option<FtSetCharSizeFn>,
+    /// Optional resolved `FT_Select_Size` function pointer for fixed-strike CBDT/CBLC color emoji fonts.
+    pub(crate) select_size: Option<FtSelectSizeFn>,
     /// Resolved `FT_Get_Char_Index` function pointer.
     pub(crate) get_char_index: FtGetCharIndexFn,
     /// Resolved `FT_Load_Glyph` function pointer.
