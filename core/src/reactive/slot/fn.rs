@@ -34,14 +34,14 @@ where
     ValueType: 'static,
 {
     if is_sbo_inline::<ValueType>() {
-        // SAFETY: Caller guarantees `storage` holds an initialized inline `T` and owns it exclusively.
+        let value_ptr: RawPtr<ValueType> = RawPtr::from_ptr(storage).cast::<ValueType>();
         unsafe {
-            drop_in_place(storage.cast::<ValueType>());
+            value_ptr.drop_in_place();
         }
     } else {
-        // SAFETY: Caller guarantees `storage` holds a valid `Box::into_raw` `*mut T` pointer.
+        let slot_ptr: RawPtr<*mut ValueType> = RawPtr::from_ptr(storage).cast::<*mut ValueType>();
         unsafe {
-            let boxed_ptr: *mut ValueType = storage.cast::<*mut ValueType>().read();
+            let boxed_ptr: *mut ValueType = slot_ptr.read_unaligned();
             drop(Box::from_raw(boxed_ptr));
         }
     }

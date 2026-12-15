@@ -4920,6 +4920,47 @@ fn app_handles_non_finite_events_zero_resize_cycle_rejection_stale_teardown_and_
 }
 
 #[test]
+fn inline_data_uri_image_decodes_synchronously_and_caches() {
+    clear_network_image_cache();
+    let one_px_png: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let first: ImageBuffer = cached_network_image(one_px_png).expect("decode 1x1 png data uri");
+    assert_eq!(first.get_width(), 1);
+    assert_eq!(first.get_height(), 1);
+    let second: ImageBuffer = cached_network_image(one_px_png).expect("hit cached 1x1 png");
+    assert_eq!(second.get_width(), 1);
+    assert!(cached_network_image("data:image/png;base64,@@@invalid@@@").is_none());
+    assert!(cached_network_image("data:image/svg+xml;utf8,<svg/>").is_none());
+    clear_network_image_cache();
+}
+
+#[test]
+fn terminal_input_parser_decodes_modified_csi_arrow_sequence() {
+    let mut parser: TerminalInputParser = TerminalInputParser::default();
+    let wid: WindowId = WindowId::new(1);
+    let events: Vec<WindowEvent> = parser.feed(wid, b"\x1b[1;5A");
+    assert_eq!(events.len(), 1);
+    let matched: bool = match events.first() {
+        Some(WindowEvent::KeyDown(ev_wid, key)) => {
+            *ev_wid == wid && key.get_code() == KeyCode::ArrowUp && key.get_modifiers().get_ctrl()
+        }
+        _ => false,
+    };
+    assert!(matched, "expected Ctrl+ArrowUp, got {events:?}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_cf_string_preference_and_theme_notify_cover_branches() {
+    let locale: Option<String> = macos_cf_string_preference("AppleLocale");
+    assert!(locale.is_some());
+    assert!(macos_cf_string_preference("AppleLanguages").is_none());
+    assert!(macos_cf_string_preference("__euv_nonexistent_pref_key__").is_none());
+    assert!(macos_cf_string_preference("bad\0key").is_none());
+    macos_notify_system_theme_changed();
+    let _: ThemeMode = macos_system_theme();
+}
+
+#[test]
 fn gpu_present_fault_recovery_and_scene_nan_text_hit_test_branches_stay_safe() {
     #[derive(Clone, Copy)]
     enum GpuFaultKind {

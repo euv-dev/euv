@@ -6680,6 +6680,49 @@ impl EuvMarkdownImage {
         );
         vec![img_node, lb_portal]
     }
+    /// Applies a completed asynchronous image load result to a mounted Markdown image container, replacing the placeholder with the decoded figure or collapsing the container when unavailable.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Active scene tree containing the mounted Markdown image nodes.
+    /// - `Context` - Reactive UI context for lightbox trigger binding.
+    /// - `(NodeId, NodeId)` - Pair of `(root_container, lightbox_portal)` node identifiers.
+    /// - `&str` - Accessible alternate image caption.
+    /// - `ThemeTokens` - Active design tokens.
+    /// - `Option<ImageBuffer>` - Decoded RGBA8 image buffer, or `None` when loading failed.
+    pub fn apply_loaded_image_result(
+        tree: &mut SceneTree,
+        ctx: Context,
+        nodes: (NodeId, NodeId),
+        alt: &str,
+        tokens: ThemeTokens,
+        loaded: Option<ImageBuffer>,
+    ) {
+        let (root, lb_portal): (NodeId, NodeId) = nodes;
+        if tree.get_node(lb_portal).is_none() {
+            return;
+        }
+        let Some(rnode) = tree.get_node_mut(root) else {
+            return;
+        };
+        let next_display: Display = if loaded.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        let _: &mut LayoutStyle = rnode
+            .get_mut_style()
+            .get_mut_layout()
+            .set_display(next_display);
+        let kids: Vec<NodeId> = match loaded {
+            Some(buf) => Self::build_loaded_figure_children(tree, ctx, buf, alt, tokens, lb_portal),
+            None => vec![lb_portal],
+        };
+        tree.replace_children(root, kids);
+        let dirty_mask: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
+        tree.mark_dirty(root, dirty_mask);
+        notify_frame_needed();
+    }
 }
 
 /// Component rendering implementation for [`EuvMarkdownImage`].
@@ -6765,33 +6808,22 @@ impl EuvMarkdownImage {
         let alt_cb: String = alt;
         let scene_cb: SceneHandle = scene;
         let ctx_cb: Context = ctx;
-        request_network_image(
-            &resolved,
-            Rc::new(move |loaded: Option<ImageBuffer>| {
-                if let Some(buf) = loaded {
-                    let alt_inner: String = alt_cb.clone();
-                    let ctx_inner: Context = ctx_cb.clone();
-                    scene_cb.with_write(
-                        |tree: &mut SceneTree| {
-                            if tree.get_node(root).is_none() || tree.get_node(lb_portal).is_none() {
-                                return;
-                            }
-                            let kids: Vec<NodeId> = Self::build_loaded_figure_children(
-                                tree,
-                                ctx_inner,
-                                buf,
-                                alt_inner.as_str(),
-                                tokens,
-                                lb_portal,
-                            );
-                            tree.replace_children(root, kids);
-                            notify_frame_needed();
-                        },
-                        (),
-                    );
-                }
-            }),
-        );
+        let on_loaded = move |loaded: Option<ImageBuffer>| {
+            let alt_inner: String = alt_cb.clone();
+            let ctx_inner: Context = ctx_cb.clone();
+            let apply_cb = move |tree: &mut SceneTree| {
+                Self::apply_loaded_image_result(
+                    tree,
+                    ctx_inner,
+                    (root, lb_portal),
+                    alt_inner.as_str(),
+                    tokens,
+                    loaded,
+                );
+            };
+            scene_cb.with_write(apply_cb, ());
+        };
+        request_network_image(&resolved, Rc::new(on_loaded));
         root
     }
 }

@@ -47,15 +47,11 @@ pub(crate) fn engine_worker_thread_loop(
             }
             slot.parked.store(0, Ordering::Relaxed);
         };
-        // SAFETY: Caller pins `EngineDispatchJob` on stack until every dispatched worker increments `workers_done`.
-        let job: &EngineDispatchJob = unsafe { &*(job_ptr as *const EngineDispatchJob) };
-        // SAFETY: `job.payload_ptr` remains valid until this worker increments `workers_done`.
-        let invoke_result: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(|| {
-            // SAFETY: `job.payload_ptr` remains valid until this worker increments `workers_done`.
-            unsafe {
+        let job: &EngineDispatchJob = unsafe { ref_from_addr::<EngineDispatchJob>(job_ptr) };
+        let invoke_result: Result<(), Box<dyn Any + Send>> =
+            catch_unwind(AssertUnwindSafe(|| unsafe {
                 (job.invoke)(job.payload_ptr, worker_lane_id);
-            }
-        }));
+            }));
         if invoke_result.is_err() {
             slot.alive.store(0, Ordering::SeqCst);
         }
@@ -83,9 +79,8 @@ pub(crate) unsafe fn parallel_chunks_trampoline<WorkFn>(payload_ptr: usize, work
 where
     WorkFn: Fn(usize, usize, usize) + Sync,
 {
-    // SAFETY: Caller pins `ParallelChunksState` on stack for the duration of `dispatch_raw`.
     let state: &ParallelChunksState<'_, WorkFn> =
-        unsafe { &*(payload_ptr as *const ParallelChunksState<'_, WorkFn>) };
+        unsafe { ref_from_addr::<ParallelChunksState<'_, WorkFn>>(payload_ptr) };
     loop {
         let chunk_index: usize = state.next_chunk.fetch_add(1, Ordering::AcqRel);
         if chunk_index >= state.chunk_count {
@@ -115,9 +110,8 @@ pub(crate) unsafe fn parallel_steal_trampoline<ItemType, WorkFn>(
     ItemType: Sync,
     WorkFn: Fn(usize, &ItemType, usize) + Sync,
 {
-    // SAFETY: Caller pins `ParallelStealState` on stack for the duration of `dispatch_raw`.
     let state: &ParallelStealState<'_, ItemType, WorkFn> =
-        unsafe { &*(payload_ptr as *const ParallelStealState<'_, ItemType, WorkFn>) };
+        unsafe { ref_from_addr::<ParallelStealState<'_, ItemType, WorkFn>>(payload_ptr) };
     let total_items: usize = state.items.len();
     loop {
         let item_index: usize = state.next_index.fetch_add(1, Ordering::AcqRel);

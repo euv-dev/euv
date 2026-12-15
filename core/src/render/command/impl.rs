@@ -1683,7 +1683,8 @@ impl PaintPass {
                 NodeKind::Canvas(CanvasCaching::RetainedStatic) => {
                     Self::fx_fold(&mut acc.2, tree.node_paint_epoch(cid) as u64);
                     if let Some(callback_fn) = child.canvas_callback() {
-                        let cb_addr: u64 = (Rc::as_ptr(&callback_fn) as *const ()) as usize as u64;
+                        let cb_addr: u64 =
+                            RawAddr::from_ptr(Rc::as_ptr(&callback_fn)).as_usize() as u64;
                         Self::fx_fold(&mut acc.2, cb_addr);
                     }
                     4
@@ -2203,7 +2204,7 @@ impl PaintPass {
         let clamped_scale: f32 = scale_factor.max(0.5);
         let focus: FocusManager = tree.get_focus();
         let sig: PaintSceneSignature = PaintSceneSignature {
-            tree_ptr: (tree as *const SceneTree) as usize,
+            tree_ptr: RawAddr::from_ref(tree).as_usize(),
             tree_revision: tree.get_revision(),
             viewport_w_bits: viewport.get_width().to_bits(),
             viewport_h_bits: viewport.get_height().to_bits(),
@@ -2872,7 +2873,7 @@ impl PaintPass {
         };
         let first_bounds: Rect = first_node.layout_box.get_bounds();
         let last_bounds: Rect = last_node.layout_box.get_bounds();
-        let tree_ptr: usize = (tree as *const SceneTree) as usize;
+        let tree_ptr: usize = RawAddr::from_ref(tree).as_usize();
         let slot_idx: usize = (container_id.get_index() as usize) & (PAINT_SCROLL_INDEX_SLOTS - 1);
         cache.ensure_slots();
         let index: &mut ScrollChildIndex = &mut cache.scroll_indices[slot_idx];

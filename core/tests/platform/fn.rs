@@ -3681,3 +3681,77 @@ fn macos_ime_transient_contention_never_drops_state_or_composition() {
         *reset = MacOsImeState::default();
     });
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_platform_live_system_theme_sync_updates_windows_and_throttles() {
+    let mut linux: LinuxPlatform = LinuxPlatform::default();
+    let initial: ThemeMode = linux.get_last_theme();
+    let toggled: ThemeMode = match initial {
+        ThemeMode::Dark => ThemeMode::Light,
+        ThemeMode::Light => ThemeMode::Dark,
+    };
+    let _: Vec<WindowEvent> = linux.poll_events();
+    let _: Vec<WindowEvent> = linux.wait_for_events_timeout(0);
+    if let Some(expired) = Instant::now().checked_sub(Duration::from_millis(1_000)) {
+        linux.last_system_poll = expired;
+    }
+    linux.sync_system_theme_if_due();
+    linux.apply_system_theme(initial);
+    linux.apply_system_theme(toggled);
+    assert_eq!(linux.get_last_theme(), toggled);
+    let sys_events: Vec<WindowEvent> = linux.wait_for_events();
+    assert!(sys_events.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::System(SystemEvent::ThemeChanged(mode)) if *mode == toggled
+    )));
+    let wid: WindowId = WindowId::new(1);
+    let cfg: WindowConfig = WindowConfig::default();
+    let state: WindowState = WindowState::from_config(wid, &cfg, 1.0);
+    let rec: LinuxWindowRecord = LinuxWindowRecord {
+        config: cfg,
+        state,
+        is_wayland: false,
+        display: 0,
+        window: 0,
+        gc: 0,
+        visual: 0,
+        depth: 24,
+        wm_delete_atom: 0,
+        revealed: false,
+        mit_shm_available: false,
+        wayland_vulkan_wsi: false,
+        xlib_vulkan_wsi: false,
+        wl_compositor: 0,
+        wl_shm: 0,
+        wl_surface_version: 0,
+        wayland_output_refresh_milli_hz: 0,
+        wayland_presentation_time_ns: 0,
+        wayland_frame_callback_pending: false,
+        presentation_mode: LinuxPresentationMode::GpuDirect,
+        cpu_mirror_active: false,
+        last_telemetry: LinuxPresentTelemetry::default(),
+        wayland_shm: None,
+        egl_gles: None,
+        xdg_wm_base: 0,
+        xdg_surface: 0,
+        xdg_toplevel: 0,
+        xdg_state: None,
+    };
+    let _: Option<LinuxWindowRecord> = linux.get_mut_windows().insert(wid, rec);
+    linux.apply_system_theme(initial);
+    assert_eq!(
+        linux
+            .get_windows()
+            .get(&wid)
+            .expect("window present")
+            .get_state()
+            .get_system_theme(),
+        initial
+    );
+    let win_events: Vec<WindowEvent> = linux.poll_events();
+    assert!(win_events.iter().any(|ev: &WindowEvent| matches!(
+        ev,
+        WindowEvent::ThemeChanged(ev_wid, mode) if *ev_wid == wid && *mode == initial
+    )));
+}

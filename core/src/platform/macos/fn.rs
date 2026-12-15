@@ -199,6 +199,72 @@ unsafe extern "C" {
     ///
     /// - `*const c_void` - CoreFoundation object pointer.
     fn CFRelease(cf: *const c_void);
+    /// Returns the CoreFoundation runtime type identifier for `cf`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - CoreFoundation object pointer.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - CoreFoundation type identifier.
+    fn CFGetTypeID(cf: *const c_void) -> usize;
+    /// Returns the CoreFoundation runtime type identifier for `CFStringRef`.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - `CFString` type identifier.
+    fn CFStringGetTypeID() -> usize;
+    /// Global domain identifier (`kCFPreferencesAnyApplication`) for macOS system preferences.
+    static kCFPreferencesAnyApplication: *const c_void;
+    /// Synchronizes cached CoreFoundation preferences for `application_id` from disk/cfprefsd.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - CoreFoundation application identifier (`kCFPreferencesAnyApplication`).
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Non-zero when synchronization succeeded.
+    fn CFPreferencesAppSynchronize(application_id: *const c_void) -> u8;
+    /// Copies the live preference value for `key` from `application_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Preference key (`CFStringRef`).
+    /// - `*const c_void` - Application domain (`kCFPreferencesAnyApplication`).
+    ///
+    /// # Returns
+    ///
+    /// - `*const c_void` - Retained `CFPropertyListRef` or null if unset.
+    fn CFPreferencesCopyAppValue(
+        key: *const c_void,
+        application_id: *const c_void,
+    ) -> *const c_void;
+    /// Returns the macOS CoreFoundation distributed notification center handle.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Distributed `CFNotificationCenterRef`.
+    fn CFNotificationCenterGetDistributedCenter() -> *mut c_void;
+    /// Registers an observer callback on a CoreFoundation notification center.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Target `CFNotificationCenterRef`.
+    /// - `*const c_void` - Arbitrary observer token pointer.
+    /// - `*const c_void` - Notification callback function pointer.
+    /// - `*const c_void` - Notification name (`CFStringRef`).
+    /// - `*const c_void` - Optional sender object filter.
+    /// - `isize` - Suspension behavior constant.
+    fn CFNotificationCenterAddObserver(
+        center: *mut c_void,
+        observer: *const c_void,
+        callback: *const c_void,
+        name: *const c_void,
+        object: *const c_void,
+        suspension_behavior: isize,
+    );
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -2981,13 +3047,106 @@ pub fn macos_backing_scale_factor() -> f32 {
     if scale > 0.0 { scale as f32 } else { 1.0 }
 }
 
-/// Detects the current macOS system appearance (`Light` or `Dark`) via `NSApplication.effectiveAppearance` with `NSUserDefaults AppleInterfaceStyle` fallback.
+/// Marks the macOS system appearance state dirty and wakes any idle AppKit event loop immediately.
+pub fn macos_notify_system_theme_changed() {
+    MACOS_SYSTEM_THEME_DIRTY.store(true, Ordering::Release);
+    macos_post_wakeup_event();
+}
+
+/// CoreFoundation distributed notification callback invoked when macOS Light/Dark appearance switches live.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Notification center pointer (unused).
+/// - `*mut c_void` - Observer token pointer (unused).
+/// - `*const c_void` - Notification name pointer (unused).
+/// - `*const c_void` - Sender object pointer (unused).
+/// - `*const c_void` - Optional user-info dictionary pointer (unused).
+unsafe extern "C" fn macos_theme_changed_callback(
+    _center: *mut c_void,
+    _observer: *mut c_void,
+    _name: *const c_void,
+    _object: *const c_void,
+    _user_info: *const c_void,
+) {
+    macos_notify_system_theme_changed();
+}
+
+/// Registers a one-time distributed CoreFoundation observer for `AppleInterfaceThemeChangedNotification` waking idle AppKit windows immediately.
+pub(crate) fn macos_install_theme_observer() {
+    if MACOS_THEME_OBSERVER_INSTALLED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let notif_name: *const c_void =
+        macos_ns_string(MACOS_APPLE_INTERFACE_THEME_CHANGED_NOTIF).cast_const();
+    unsafe {
+        let center: *mut c_void = CFNotificationCenterGetDistributedCenter();
+        if !notif_name.is_null() && !center.is_null() {
+            let null_ptr: *const c_void = null_mut::<c_void>().cast_const();
+            CFNotificationCenterAddObserver(
+                center,
+                null_ptr,
+                macos_theme_changed_callback as *const c_void,
+                notif_name,
+                null_ptr,
+                CF_NOTIFICATION_SUSPENSION_BEHAVIOR_DELIVER_IMMEDIATELY,
+            );
+        }
+    }
+}
+
+/// Reads a live string preference from the global macOS `CFPreferences` domain (`kCFPreferencesAnyApplication`).
+///
+/// # Arguments
+///
+/// - `&str` - Preference key name (for example `"AppleInterfaceStyle"`).
+///
+/// # Returns
+///
+/// - `Option<String>` - Decoded UTF-8 preference string when present and typed as `CFString`.
+#[must_use]
+pub fn macos_cf_string_preference(key: &str) -> Option<String> {
+    let key_cf: *const c_void = macos_ns_string(key).cast_const();
+    if key_cf.is_null() {
+        return None;
+    }
+    unsafe {
+        let domain: *const c_void = kCFPreferencesAnyApplication;
+        let _: u8 = CFPreferencesAppSynchronize(domain);
+        let val_cf: *const c_void = CFPreferencesCopyAppValue(key_cf, domain);
+        if val_cf.is_null() {
+            return None;
+        }
+        let result: Option<String> = if CFGetTypeID(val_cf) == CFStringGetTypeID() {
+            let utf8_ptr: *const c_char =
+                objc_send_ptr0(val_cf as *mut c_void, objc_sel(OBJC_SEL_UTF8_STRING))
+                    .cast::<c_char>();
+            if utf8_ptr.is_null() {
+                None
+            } else {
+                CStr::from_ptr(utf8_ptr).to_str().ok().map(str::to_string)
+            }
+        } else {
+            None
+        };
+        CFRelease(val_cf);
+        result
+    }
+}
+
+/// Detects the current macOS system appearance (`Light` or `Dark`) via live global `CFPreferences` with `NSApplication.effectiveAppearance` fallback.
 ///
 /// # Returns
 ///
 /// - `ThemeMode` - Detected macOS appearance mode.
 #[must_use]
 pub fn macos_system_theme() -> ThemeMode {
+    if let Some(cf_style) = macos_cf_string_preference(MACOS_APPLE_INTERFACE_STYLE_KEY) {
+        return parse_macos_appearance_name(None, Some(cf_style.as_str()));
+    }
     let app_cls: *mut c_void = objc_class(OBJC_CLS_NS_APPLICATION);
     let app: *mut c_void = objc_send_ptr0(app_cls, objc_sel(OBJC_SEL_SHARED_APP));
     let appearance: *mut c_void = objc_send_ptr0(app, objc_sel(OBJC_SEL_EFFECTIVE_APPEARANCE));
@@ -2997,28 +3156,9 @@ pub fn macos_system_theme() -> ThemeMode {
     let appearance_name: Option<String> = if utf8_ptr.is_null() {
         None
     } else {
-        // SAFETY: `UTF8String` returns a valid null-terminated C string when non-null.
         unsafe { CStr::from_ptr(utf8_ptr).to_str().ok().map(str::to_string) }
     };
-    let apple_style: Option<String> = if appearance_name.is_some() {
-        None
-    } else {
-        let defaults_cls: *mut c_void = objc_class(OBJC_CLS_NS_USER_DEFAULTS);
-        let defaults: *mut c_void =
-            objc_send_ptr0(defaults_cls, objc_sel(OBJC_SEL_STANDARD_USER_DEFAULTS));
-        let key_ns: *mut c_void = macos_ns_string(MACOS_APPLE_INTERFACE_STYLE_KEY);
-        let style_ns: *mut c_void =
-            objc_send_ptr1(defaults, objc_sel(OBJC_SEL_STRING_FOR_KEY), key_ns);
-        let style_utf8: *const c_char =
-            objc_send_ptr0(style_ns, objc_sel(OBJC_SEL_UTF8_STRING)).cast::<c_char>();
-        if style_utf8.is_null() {
-            None
-        } else {
-            // SAFETY: `UTF8String` returns a valid null-terminated C string when non-null.
-            unsafe { CStr::from_ptr(style_utf8).to_str().ok().map(str::to_string) }
-        }
-    };
-    parse_macos_appearance_name(appearance_name.as_deref(), apple_style.as_deref())
+    parse_macos_appearance_name(appearance_name.as_deref(), None)
 }
 
 /// Applies anti-stretch top-left gravity, display sync mode, and initial transaction state onto a `CAMetalLayer*`.

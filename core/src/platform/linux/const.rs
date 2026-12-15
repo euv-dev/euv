@@ -562,6 +562,8 @@ pub(crate) const WL_OPCODE_SURFACE_FRAME: u32 = 3;
 
 /// POSIX `POLLIN` event bit (`0x0001`).
 pub(crate) const LINUX_POLLIN: i16 = 0x0001;
+/// Throttle interval in milliseconds for polling Linux desktop theme changes.
+pub(crate) const LINUX_SYSTEM_POLL_INTERVAL_MS: u64 = 500;
 
 /// Linux `O_NONBLOCK | O_CLOEXEC` flags (`0x0008_0800`) for `pipe2`.
 pub(crate) const LINUX_PIPE_NONBLOCK_CLOEXEC: i32 = 0x0008_0800;

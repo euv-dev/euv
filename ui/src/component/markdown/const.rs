@@ -173,9 +173,6 @@ pub const EVA_DARK_DIFF_UNCHANGED_FG: u32 = 0xB0B7C3;
 pub const EVA_DARK_BRACKETS_RGB: [u32; 6] =
     [0x838FA7, 0xCF68E1, 0xA78CFA, 0xFF6AB3, 0x56B7C3, 0x3EC141];
 
-pub(crate) const CODE_DOT_RED: u32 = 0xFF5F56;
-pub(crate) const CODE_DOT_YELLOW: u32 = 0xFFBD2E;
-pub(crate) const CODE_DOT_GREEN: u32 = 0x27C93F;
 pub(crate) const CODE_DEFAULT_LANG: &str = "text";
 pub(crate) const CODE_LANG_RUST: &str = "rust";
 pub(crate) const CODE_LANG_DIFF: &str = "diff";

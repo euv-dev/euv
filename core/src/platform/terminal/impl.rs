@@ -528,14 +528,15 @@ impl TerminalInputParser {
             return;
         }
         let body_str: &str = from_utf8(body).unwrap_or("");
-        let mut nums: Vec<u32> = Vec::with_capacity(2);
+        let mut nums: StackBuf<u32, 4> = StackBuf::new();
         for seg in body_str.split(';') {
             if let Ok(val) = seg.parse::<u32>() {
-                nums.push(val);
+                let _: Result<(), u32> = nums.try_push(val);
             }
         }
-        let mods: Modifiers = if nums.len() >= 2 {
-            terminal_decode_csi_modifiers(nums[1])
+        let num_slice: &[u32] = nums.as_slice();
+        let mods: Modifiers = if num_slice.len() >= 2 {
+            terminal_decode_csi_modifiers(num_slice[1])
         } else {
             Modifiers::default()
         };
@@ -550,7 +551,7 @@ impl TerminalInputParser {
                 KeyCode::Tab,
                 Modifiers::new(true, mods.get_ctrl(), mods.get_alt(), mods.get_meta()),
             ),
-            VT_BYTE_TILDE => match nums.first().copied().unwrap_or(0) {
+            VT_BYTE_TILDE => match num_slice.first().copied().unwrap_or(0) {
                 1 | 7 => (KeyCode::Home, mods),
                 3 => (KeyCode::Delete, mods),
                 4 | 8 => (KeyCode::End, mods),

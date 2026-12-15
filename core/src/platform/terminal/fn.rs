@@ -759,18 +759,19 @@ pub(crate) fn terminal_parse_sgr_mouse(
     cell_w: f32,
     cell_h: f32,
 ) -> Option<WindowEvent> {
-    let mut parts: Vec<u32> = Vec::with_capacity(3);
+    let mut parts: StackBuf<u32, 4> = StackBuf::new();
     for token in params.split(';') {
         if let Ok(val) = token.parse::<u32>() {
-            parts.push(val);
+            let _: Result<(), u32> = parts.try_push(val);
         }
     }
-    if parts.len() < 3 {
+    let slice: &[u32] = parts.as_slice();
+    if slice.len() < 3 {
         return None;
     }
-    let code: u32 = parts[0];
-    let col: u32 = parts[1].saturating_sub(1);
-    let row: u32 = parts[2].saturating_sub(1);
+    let code: u32 = slice[0];
+    let col: u32 = slice[1].saturating_sub(1);
+    let row: u32 = slice[2].saturating_sub(1);
     let pos: Point = Point::new(
         ((col as f32) + 0.5) * cell_w.max(1.0),
         ((row as f32) + 0.5) * cell_h.max(1.0),

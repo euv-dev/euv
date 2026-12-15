@@ -213,18 +213,14 @@ impl EngineWorkerPool {
             }
             return;
         };
-        // A previous epoch can retire panicking workers before releasing this guard.
-        let mut live_slots: [usize; ENGINE_WORKER_MAX_THREADS] = [0; ENGINE_WORKER_MAX_THREADS];
-        let mut live_count: usize = 0;
+        let mut live_slots: StackBuf<usize, ENGINE_WORKER_MAX_THREADS> = StackBuf::new();
         for (slot_idx, handle) in handles.iter().enumerate() {
             if shared.slots[slot_idx].alive.load(Ordering::Acquire) != 0 && !handle.is_finished() {
-                live_slots[live_count] = slot_idx;
-                live_count += 1;
+                let _: Result<(), usize> = live_slots.try_push(slot_idx);
             }
         }
-        let dispatch_workers: usize = live_count.min(max_workers);
+        let dispatch_workers: usize = live_slots.len().min(max_workers);
         if dispatch_workers == 0 {
-            // SAFETY: Caller guarantees `payload_ptr` is valid for `invoke`.
             unsafe {
                 invoke(payload_ptr, 0);
             }
@@ -237,11 +233,10 @@ impl EngineWorkerPool {
             caller_thread: current(),
             workers_done: AlignedAtomicUsize::default(),
         };
-        shared.active_job.store(
-            (&job as *const EngineDispatchJob) as usize,
-            Ordering::Release,
-        );
-        for &slot_idx in &live_slots[..dispatch_workers] {
+        shared
+            .active_job
+            .store(addr_from_ref(&job), Ordering::Release);
+        for &slot_idx in &live_slots.as_slice()[..dispatch_workers] {
             let slot: &EngineWorkerSlot = &shared.slots[slot_idx];
             let next_epoch: usize = slot.epoch.load(Ordering::Relaxed).wrapping_add(1);
             slot.epoch.store(next_epoch, Ordering::SeqCst);
@@ -324,7 +319,7 @@ impl EngineWorkerPool {
                 work_fn: &work_fn,
             };
             let max_workers: usize = chunk_count.saturating_sub(1);
-            let payload_ptr: usize = (&state as *const ParallelChunksState<'_, WorkFn>) as usize;
+            let payload_ptr: usize = addr_from_ref(&state);
             self.dispatch_raw(
                 payload_ptr,
                 parallel_chunks_trampoline::<WorkFn>,
@@ -365,8 +360,7 @@ impl EngineWorkerPool {
                 work_fn: &work_fn,
             };
             let max_workers: usize = items.len().saturating_sub(1);
-            let payload_ptr: usize =
-                (&state as *const ParallelStealState<'_, ItemType, WorkFn>) as usize;
+            let payload_ptr: usize = addr_from_ref(&state);
             self.dispatch_raw(
                 payload_ptr,
                 parallel_steal_trampoline::<ItemType, WorkFn>,

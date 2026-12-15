@@ -829,6 +829,8 @@ impl Default for LinuxPlatform {
             wake_read_fd,
             wake_write_fd,
             active_present_mode: PresentMode::Immediate,
+            last_theme: detect_linux_system_theme(),
+            last_system_poll: Instant::now(),
         }
     }
 }
@@ -843,6 +845,56 @@ impl LinuxPlatform {
     pub fn push_system_event(&mut self, event: SystemEvent) {
         self.get_mut_pending_events()
             .push(WindowEvent::System(event));
+    }
+
+    /// Applies an observed Linux desktop `ThemeMode`, updating cached window states and enqueuing `ThemeChanged` when it flips.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Linux platform.
+    /// - `ThemeMode` - Newly observed Linux desktop appearance mode.
+    pub(crate) fn apply_system_theme(&mut self, cur_theme: ThemeMode) {
+        let Self {
+            windows,
+            pending_events,
+            last_theme,
+            ..
+        } = self;
+        if cur_theme == *last_theme {
+            return;
+        }
+        *last_theme = cur_theme;
+        let mut primary_wid: Option<WindowId> = None;
+        for (wid, rec) in windows.iter_mut() {
+            if primary_wid.is_none() {
+                primary_wid = Some(*wid);
+            }
+            rec.get_mut_state().set_system_theme(cur_theme);
+        }
+        if let Some(wid) = primary_wid {
+            pending_events.push(WindowEvent::ThemeChanged(wid, cur_theme));
+        } else {
+            pending_events.push(WindowEvent::System(SystemEvent::ThemeChanged(cur_theme)));
+        }
+    }
+
+    /// Polls live Linux desktop appearance on a throttled interval and enqueues `ThemeChanged` when it flips.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Linux platform.
+    pub(crate) fn sync_system_theme_if_due(&mut self) {
+        {
+            let Self {
+                last_system_poll, ..
+            } = self;
+            if last_system_poll.elapsed() < Duration::from_millis(LINUX_SYSTEM_POLL_INTERVAL_MS) {
+                return;
+            }
+            *last_system_poll = Instant::now();
+        }
+        let cur_theme: ThemeMode = detect_linux_system_theme();
+        self.apply_system_theme(cur_theme);
     }
 
     /// Records a Wayland `wl_output.mode` refresh rate in millihertz (e.g. `240000` -> `240Hz`) for `id`.
@@ -1572,6 +1624,7 @@ impl PlatformBackend for LinuxPlatform {
     ///
     /// - `Vec<WindowEvent>` - Pending events.
     fn poll_events(&mut self) -> Vec<WindowEvent> {
+        self.sync_system_theme_if_due();
         let Self {
             windows,
             pending_events,
@@ -1596,6 +1649,8 @@ impl PlatformBackend for LinuxPlatform {
         if pending_events.is_empty() && !windows.is_empty() {
             linux_x11_wait_events(windows, pending_events, wake_fd);
         }
+        self.sync_system_theme_if_due();
+        let Self { pending_events, .. } = self;
         take(pending_events)
     }
 
@@ -1620,6 +1675,8 @@ impl PlatformBackend for LinuxPlatform {
             let clamped_ms: i32 = timeout_ms.min(i32::MAX as u32) as i32;
             linux_x11_wait_events_timeout(windows, pending_events, wake_fd, clamped_ms);
         }
+        self.sync_system_theme_if_due();
+        let Self { pending_events, .. } = self;
         take(pending_events)
     }
 

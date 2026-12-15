@@ -2026,12 +2026,13 @@ pub(crate) fn blur_horiz_strip(desc: &BlurPassDesc, ly_start: usize, ly_end: usi
     if strip_start.saturating_add(strip_elems) > desc.horiz_len {
         return;
     }
-    // SAFETY: Caller guarantees `fb_ptr` points to immutable framebuffer bytes of length `fb_len` during Pass 1.
-    let fb_pixels: &[u8] = unsafe { from_raw_parts(desc.fb_ptr as *const u8, desc.fb_len) };
-    // SAFETY: Each strip writes strictly disjoint row ranges `[strip_start .. strip_start + strip_elems)` inside `horiz_len`.
+    let fb_pixels: &[u8] =
+        unsafe { from_raw_parts(RawAddr::new(desc.fb_ptr).as_const_ptr::<u8>(), desc.fb_len) };
     let horiz_strip: &mut [[u8; 4]] = unsafe {
         from_raw_parts_mut(
-            (desc.horiz_ptr as *mut [u8; 4]).add(strip_start),
+            RawAddr::new(desc.horiz_ptr)
+                .as_mut_ptr::<[u8; 4]>()
+                .add(strip_start),
             strip_elems,
         )
     };
@@ -2238,12 +2239,20 @@ pub(crate) fn blur_vert_strip(desc: &BlurPassDesc, y_start: u32, y_end: u32) -> 
     if strip_start.saturating_add(strip_bytes) > desc.fb_len {
         return 0;
     }
-    // SAFETY: Caller guarantees `horiz_ptr` points to immutable Pass-1 output of length `horiz_len` during Pass 2.
-    let horiz: &[[u8; 4]] =
-        unsafe { from_raw_parts(desc.horiz_ptr as *const [u8; 4], desc.horiz_len) };
-    // SAFETY: Each strip mutates strictly disjoint framebuffer rows `[clamped_y0 .. clamped_y1)` within `fb_len`.
-    let fb_strip: &mut [u8] =
-        unsafe { from_raw_parts_mut((desc.fb_ptr as *mut u8).add(strip_start), strip_bytes) };
+    let horiz: &[[u8; 4]] = unsafe {
+        from_raw_parts(
+            RawAddr::new(desc.horiz_ptr).as_const_ptr::<[u8; 4]>(),
+            desc.horiz_len,
+        )
+    };
+    let fb_strip: &mut [u8] = unsafe {
+        from_raw_parts_mut(
+            RawAddr::new(desc.fb_ptr)
+                .as_mut_ptr::<u8>()
+                .add(strip_start),
+            strip_bytes,
+        )
+    };
     blur_vert_strip_slices(fb_strip, horiz, desc, (clamped_y0, clamped_y1))
 }
 
@@ -2411,8 +2420,7 @@ pub fn warm_band_worker_pool_async() {
 /// - `usize` - Executing worker lane index (unused by `BandJob`).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) unsafe fn band_job_trampoline(payload_ptr: usize, _worker_lane: usize) {
-    // SAFETY: Caller pins `BandJob` on stack until `EngineWorkerPool::dispatch_raw` returns.
-    let job: &BandJob = unsafe { &*(payload_ptr as *const BandJob) };
+    let job: &BandJob = unsafe { ref_from_addr::<BandJob>(payload_ptr) };
     run_band_job_loop(job);
 }
 
@@ -2470,11 +2478,11 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
             return;
         }
         BandJobKind::HashTiles => {
-            let framebuffer: &Framebuffer = unsafe { &*(job.tasks_ptr as *const Framebuffer) };
+            let framebuffer: &Framebuffer = unsafe { ref_from_addr::<Framebuffer>(job.tasks_ptr) };
             let total_chunks: usize = job.tasks_len;
-            let hash_tiles_ptr: *mut u64 = job.commands_ptr as *mut u64;
+            let hash_tiles_ptr: *mut u64 = RawAddr::new(job.commands_ptr).as_mut_ptr::<u64>();
             let total_tiles: usize = job.commands_len;
-            let dirty_bits_ptr: *const u64 = job.prepped_ptr as *const u64;
+            let dirty_bits_ptr: *const u64 = RawAddr::new(job.prepped_ptr).as_const_ptr::<u64>();
             let tiles_x: usize = job.prepped_len.max(1);
             loop {
                 let chunk_idx: usize = job.next_idx.value.fetch_add(1, Ordering::AcqRel);
@@ -2511,36 +2519,61 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
         }
         BandJobKind::RasterBands => {}
     }
-    let tasks: &[BandTaskSlice] =
-        unsafe { from_raw_parts(job.tasks_ptr as *const BandTaskSlice, job.tasks_len) };
-    let commands: &[DrawCommand] =
-        unsafe { from_raw_parts(job.commands_ptr as *const DrawCommand, job.commands_len) };
-    let prepped: &[PreppedCommand] =
-        unsafe { from_raw_parts(job.prepped_ptr as *const PreppedCommand, job.prepped_len) };
+    let tasks: &[BandTaskSlice] = unsafe {
+        from_raw_parts(
+            RawAddr::new(job.tasks_ptr).as_const_ptr::<BandTaskSlice>(),
+            job.tasks_len,
+        )
+    };
+    let commands: &[DrawCommand] = unsafe {
+        from_raw_parts(
+            RawAddr::new(job.commands_ptr).as_const_ptr::<DrawCommand>(),
+            job.commands_len,
+        )
+    };
+    let prepped: &[PreppedCommand] = unsafe {
+        from_raw_parts(
+            RawAddr::new(job.prepped_ptr).as_const_ptr::<PreppedCommand>(),
+            job.prepped_len,
+        )
+    };
     let bin_cmds_all: Option<&[u32]> = if job.bin_cmds_ptr != 0 {
-        Some(unsafe { from_raw_parts(job.bin_cmds_ptr as *const u32, job.bin_cmds_len) })
+        Some(unsafe {
+            from_raw_parts(
+                RawAddr::new(job.bin_cmds_ptr).as_const_ptr::<u32>(),
+                job.bin_cmds_len,
+            )
+        })
     } else {
         None
     };
-    let positioned_glyphs: &[PositionedGlyph] =
-        unsafe { from_raw_parts(job.glyphs_ptr as *const PositionedGlyph, job.glyphs_len) };
-    let caret_rects: &[Rect] =
-        unsafe { from_raw_parts(job.caret_rects_ptr as *const Rect, job.caret_rects_len) };
+    let positioned_glyphs: &[PositionedGlyph] = unsafe {
+        from_raw_parts(
+            RawAddr::new(job.glyphs_ptr).as_const_ptr::<PositionedGlyph>(),
+            job.glyphs_len,
+        )
+    };
+    let caret_rects: &[Rect] = unsafe {
+        from_raw_parts(
+            RawAddr::new(job.caret_rects_ptr).as_const_ptr::<Rect>(),
+            job.caret_rects_len,
+        )
+    };
     let rounded_clips: &[RoundedClipMask] = unsafe {
         from_raw_parts(
-            job.rounded_clips_ptr as *const RoundedClipMask,
+            RawAddr::new(job.rounded_clips_ptr).as_const_ptr::<RoundedClipMask>(),
             job.rounded_clips_len,
         )
     };
     let corner_masks: &[CachedCornerMask] = unsafe {
         from_raw_parts(
-            job.corner_masks_ptr as *const CachedCornerMask,
+            RawAddr::new(job.corner_masks_ptr).as_const_ptr::<CachedCornerMask>(),
             job.corner_masks_len,
         )
     };
-    let atlas: &GlyphAtlas = unsafe { &*(job.atlas_ptr as *const GlyphAtlas) };
+    let atlas: &GlyphAtlas = unsafe { ref_from_addr::<GlyphAtlas>(job.atlas_ptr) };
     let scrim_luts: Option<&[[u8; 256]; 4]> = if job.scrim_luts_ptr != 0 {
-        Some(unsafe { &*(job.scrim_luts_ptr as *const [[u8; 256]; 4]) })
+        Some(unsafe { ref_from_addr::<[[u8; 256]; 4]>(job.scrim_luts_ptr) })
     } else {
         None
     };
@@ -2551,11 +2584,18 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
             break;
         }
         let task: BandTaskSlice = tasks[idx];
-        let pixels: &mut [u8] =
-            unsafe { from_raw_parts_mut(task.get_pixels_ptr() as *mut u8, task.get_pixels_len()) };
+        let pixels: &mut [u8] = unsafe {
+            from_raw_parts_mut(
+                RawAddr::new(task.get_pixels_ptr()).as_mut_ptr::<u8>(),
+                task.get_pixels_len(),
+            )
+        };
         if task.get_base_src_ptr() != 0 {
             let src_slice: &[u8] = unsafe {
-                from_raw_parts(task.get_base_src_ptr() as *const u8, task.get_pixels_len())
+                from_raw_parts(
+                    RawAddr::new(task.get_base_src_ptr()).as_const_ptr::<u8>(),
+                    task.get_pixels_len(),
+                )
             };
             restore_band_strip(
                 pixels,

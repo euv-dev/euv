@@ -159,19 +159,19 @@ impl EuvJsonTree {
             Width::Size(Length::Number(9.0))
             Height::Size(Length::Number(9.0))
             Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(Color::hex(CODE_DOT_RED))
+            Paint::Background(init_pal.get_destructive())
         };
         let dot_yellow_style: Style = style! {
             Width::Size(Length::Number(9.0))
             Height::Size(Length::Number(9.0))
             Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(Color::hex(CODE_DOT_YELLOW))
+            Paint::Background(init_pal.get_warning())
         };
         let dot_green_style: Style = style! {
             Width::Size(Length::Number(9.0))
             Height::Size(Length::Number(9.0))
             Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(Color::hex(CODE_DOT_GREEN))
+            Paint::Background(init_pal.get_success())
         };
         let title_st: Style = style! {
             Flex::Grow(FlexFactor::One)

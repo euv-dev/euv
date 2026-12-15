@@ -75,7 +75,7 @@ impl Engine3dWorkerPool {
                             park_timeout(Duration::from_micros(ENGINE3D_WORKER_PARK_TIMEOUT_US));
                         };
                         // SAFETY: The winning compare-exchange exclusively claims this pointer, and the caller keeps `job` alive until this worker publishes completion.
-                        let job: &Engine3dJob = unsafe { &*(job_ptr as *const Engine3dJob) };
+                        let job: &Engine3dJob = unsafe { ref_from_addr::<Engine3dJob>(job_ptr) };
                         let job_result: Result<(), Box<dyn Any + Send>> =
                             catch_unwind(AssertUnwindSafe(|| run_engine3d_job_loop(job)));
                         if job_result.is_err() {
@@ -274,22 +274,22 @@ impl RtProbeGridSoa {
             valid,
         } = self;
         RtProbeGridMutPtrs {
-            shadow: shadow.as_mut_ptr() as usize,
-            refl_r: refl_r.as_mut_ptr() as usize,
-            refl_g: refl_g.as_mut_ptr() as usize,
-            refl_b: refl_b.as_mut_ptr() as usize,
-            gi_r: gi_r.as_mut_ptr() as usize,
-            gi_g: gi_g.as_mut_ptr() as usize,
-            gi_b: gi_b.as_mut_ptr() as usize,
-            ao: ao.as_mut_ptr() as usize,
-            depth: depth.as_mut_ptr() as usize,
-            nx: nx.as_mut_ptr() as usize,
-            ny: ny.as_mut_ptr() as usize,
-            nz: nz.as_mut_ptr() as usize,
-            world_x: world_x.as_mut_ptr() as usize,
-            world_y: world_y.as_mut_ptr() as usize,
-            world_z: world_z.as_mut_ptr() as usize,
-            valid: valid.as_mut_ptr() as usize,
+            shadow: RawAddr::from_mut_ptr(shadow.as_mut_ptr()),
+            refl_r: RawAddr::from_mut_ptr(refl_r.as_mut_ptr()),
+            refl_g: RawAddr::from_mut_ptr(refl_g.as_mut_ptr()),
+            refl_b: RawAddr::from_mut_ptr(refl_b.as_mut_ptr()),
+            gi_r: RawAddr::from_mut_ptr(gi_r.as_mut_ptr()),
+            gi_g: RawAddr::from_mut_ptr(gi_g.as_mut_ptr()),
+            gi_b: RawAddr::from_mut_ptr(gi_b.as_mut_ptr()),
+            ao: RawAddr::from_mut_ptr(ao.as_mut_ptr()),
+            depth: RawAddr::from_mut_ptr(depth.as_mut_ptr()),
+            nx: RawAddr::from_mut_ptr(nx.as_mut_ptr()),
+            ny: RawAddr::from_mut_ptr(ny.as_mut_ptr()),
+            nz: RawAddr::from_mut_ptr(nz.as_mut_ptr()),
+            world_x: RawAddr::from_mut_ptr(world_x.as_mut_ptr()),
+            world_y: RawAddr::from_mut_ptr(world_y.as_mut_ptr()),
+            world_z: RawAddr::from_mut_ptr(world_z.as_mut_ptr()),
+            valid: RawAddr::from_mut_ptr(valid.as_mut_ptr()),
         }
     }
 }
@@ -307,7 +307,7 @@ impl RtProbeGridMutPtrs {
         let Self { valid, .. } = *self;
         // SAFETY: Caller guarantees `idx` lies within this tile's strictly disjoint probe rectangle.
         unsafe {
-            *(valid as *mut u8).add(idx) = 0;
+            *valid.as_mut_ptr::<u8>().add(idx) = 0;
         }
     }
 
@@ -328,9 +328,9 @@ impl RtProbeGridMutPtrs {
         } = *self;
         // SAFETY: Caller guarantees `idx` lies within this tile's strictly disjoint probe rectangle.
         unsafe {
-            *(p_wx as *mut f32).add(idx) = world_p.get_x();
-            *(p_wy as *mut f32).add(idx) = world_p.get_y();
-            *(p_wz as *mut f32).add(idx) = world_p.get_z();
+            *p_wx.as_mut_ptr::<f32>().add(idx) = world_p.get_x();
+            *p_wy.as_mut_ptr::<f32>().add(idx) = world_p.get_y();
+            *p_wz.as_mut_ptr::<f32>().add(idx) = world_p.get_z();
         }
     }
 
@@ -369,19 +369,19 @@ impl RtProbeGridMutPtrs {
         let (refl, gi, normal): (Vec3, Vec3, Vec3) = vectors;
         // SAFETY: Caller guarantees `idx` lies within this tile's strictly disjoint probe rectangle.
         unsafe {
-            *(p_shadow as *mut f32).add(idx) = shadow;
-            *(p_rr as *mut f32).add(idx) = refl.get_x();
-            *(p_rg as *mut f32).add(idx) = refl.get_y();
-            *(p_rb as *mut f32).add(idx) = refl.get_z();
-            *(p_gr as *mut f32).add(idx) = gi.get_x();
-            *(p_gg as *mut f32).add(idx) = gi.get_y();
-            *(p_gb as *mut f32).add(idx) = gi.get_z();
-            *(p_ao as *mut f32).add(idx) = ao;
-            *(p_depth as *mut f32).add(idx) = depth;
-            *(p_nx as *mut f32).add(idx) = normal.get_x();
-            *(p_ny as *mut f32).add(idx) = normal.get_y();
-            *(p_nz as *mut f32).add(idx) = normal.get_z();
-            *(p_valid as *mut u8).add(idx) = 1;
+            *p_shadow.as_mut_ptr::<f32>().add(idx) = shadow;
+            *p_rr.as_mut_ptr::<f32>().add(idx) = refl.get_x();
+            *p_rg.as_mut_ptr::<f32>().add(idx) = refl.get_y();
+            *p_rb.as_mut_ptr::<f32>().add(idx) = refl.get_z();
+            *p_gr.as_mut_ptr::<f32>().add(idx) = gi.get_x();
+            *p_gg.as_mut_ptr::<f32>().add(idx) = gi.get_y();
+            *p_gb.as_mut_ptr::<f32>().add(idx) = gi.get_z();
+            *p_ao.as_mut_ptr::<f32>().add(idx) = ao;
+            *p_depth.as_mut_ptr::<f32>().add(idx) = depth;
+            *p_nx.as_mut_ptr::<f32>().add(idx) = normal.get_x();
+            *p_ny.as_mut_ptr::<f32>().add(idx) = normal.get_y();
+            *p_nz.as_mut_ptr::<f32>().add(idx) = normal.get_z();
+            *p_valid.as_mut_ptr::<u8>().add(idx) = 1;
         }
     }
 }
@@ -2586,10 +2586,10 @@ impl Renderer3D {
         }
         let inv_w: f32 = 1.0 / ((SKY3D_LUT_W - 1) as f32);
         let inv_h: f32 = 1.0 / ((SKY3D_LUT_H - 1) as f32);
-        let lut_ptr: usize = sky_lut.as_mut_ptr() as usize;
+        let lut_ptr: RawAddr = RawAddr::from_mut_ptr(sky_lut.as_mut_ptr());
         let sun_copy: DirectionalLight3D = *sun;
         parallel_for_ranges(SKY3D_LUT_H, 16, |y0: usize, y1: usize| {
-            let base: *mut [f32; 3] = lut_ptr as *mut [f32; 3];
+            let base: *mut [f32; 3] = lut_ptr.as_mut_ptr::<[f32; 3]>();
             for row_idx in y0..y1 {
                 let sv: f32 = (row_idx as f32) * inv_h * 2.0 - 1.0;
                 // SAFETY: `parallel_for_ranges` partitions `[0, SKY3D_LUT_H)` into disjoint rows of `sky_lut`.
@@ -2984,7 +2984,7 @@ impl Renderer3D {
     /// - `&TileRasterProbeInputs<'_>` - Read-only binned triangles, shading records, BVH4/BVH8, and object-space dynamic instances.
     /// - `usize` - Inclusive start tile index.
     /// - `usize` - Exclusive end tile index.
-    /// - `(usize, usize, RtProbeGridMutPtrs)` - Writable base addresses `(depth_base, gtri_base, probe_ptrs)`.
+    /// - `(RawAddr, RawAddr, RtProbeGridMutPtrs)` - Writable base addresses `(depth_base, gtri_base, probe_ptrs)`.
     ///
     /// # Returns
     ///
@@ -2994,9 +2994,9 @@ impl Renderer3D {
         inputs: &TileRasterProbeInputs<'_>,
         tile_start: usize,
         tile_end: usize,
-        outputs: (usize, usize, RtProbeGridMutPtrs),
+        outputs: (RawAddr, RawAddr, RtProbeGridMutPtrs),
     ) -> (usize, usize) {
-        let (depth_base, gtri_base, probe_ptrs): (usize, usize, RtProbeGridMutPtrs) = outputs;
+        let (depth_base, gtri_base, probe_ptrs): (RawAddr, RawAddr, RtProbeGridMutPtrs) = outputs;
         let width_val: usize = frame_context.width;
         let height_val: usize = frame_context.height;
         let gw: usize = frame_context.grid_width;
@@ -3046,8 +3046,10 @@ impl Renderer3D {
                     let dst_off: usize = (py0 + ly) * width_val + px0;
                     // SAFETY: Tiles cover strictly disjoint `(px0..px1) x (py0..py1)` rectangles inside the global G-Buffer.
                     unsafe {
-                        from_raw_parts_mut((depth_base as *mut f32).add(dst_off), tw).fill(0.0);
-                        from_raw_parts_mut((gtri_base as *mut u32).add(dst_off), tw).fill(u32::MAX);
+                        from_raw_parts_mut(depth_base.as_mut_ptr::<f32>().add(dst_off), tw)
+                            .fill(0.0);
+                        from_raw_parts_mut(gtri_base.as_mut_ptr::<u32>().add(dst_off), tw)
+                            .fill(u32::MAX);
                     }
                 }
                 if let (Some(gx0), Some(gy0)) = (px0.checked_div(step), py0.checked_div(step)) {
@@ -3162,10 +3164,12 @@ impl Renderer3D {
                 let src_off: usize = ly * tw;
                 // SAFETY: Tiles cover strictly disjoint `(px0..px1) x (py0..py1)` rectangles inside the global G-Buffer.
                 unsafe {
-                    (depth_base as *mut f32)
+                    depth_base
+                        .as_mut_ptr::<f32>()
                         .add(dst_off)
                         .copy_from_nonoverlapping(local_depth.as_ptr().add(src_off), tw);
-                    (gtri_base as *mut u32)
+                    gtri_base
+                        .as_mut_ptr::<u32>()
                         .add(dst_off)
                         .copy_from_nonoverlapping(local_gtri.as_ptr().add(src_off), tw);
                 }
@@ -4424,24 +4428,22 @@ impl Renderer3D {
         if min_len >= 96_000 && bh >= 64 {
             let grain: usize = (bh / 16).clamp(8, 24);
             let src_a: &[[f32; 4]] = &buf_a[..min_len];
-            let dst_b_base: usize = buf_b.as_mut_ptr() as usize;
+            let dst_b_base: RawAddr = RawAddr::from_mut_ptr(buf_b.as_mut_ptr());
             parallel_for_ranges(bh, grain, |y0: usize, y1: usize| {
-                // SAFETY: `parallel_for_ranges` partitions `0..bh` into disjoint row bands within `buf_b[..min_len]`.
                 let out_band: &mut [[f32; 4]] = unsafe {
                     from_raw_parts_mut(
-                        (dst_b_base as *mut [f32; 4]).add(y0 * border_width),
+                        dst_b_base.as_mut_ptr::<[f32; 4]>().add(y0 * border_width),
                         (y1 - y0) * border_width,
                     )
                 };
                 Self::blur_bloom_horiz_band(border_width, src_a, y0, out_band);
             });
             let src_b: &[[f32; 4]] = &buf_b[..min_len];
-            let dst_a_base: usize = buf_a.as_mut_ptr() as usize;
+            let dst_a_base: RawAddr = RawAddr::from_mut_ptr(buf_a.as_mut_ptr());
             parallel_for_ranges(bh, grain, |y0: usize, y1: usize| {
-                // SAFETY: `parallel_for_ranges` partitions `0..bh` into disjoint row bands within `buf_a[..min_len]`.
                 let out_band: &mut [[f32; 4]] = unsafe {
                     from_raw_parts_mut(
-                        (dst_a_base as *mut [f32; 4]).add(y0 * border_width),
+                        dst_a_base.as_mut_ptr::<[f32; 4]>().add(y0 * border_width),
                         (y1 - y0) * border_width,
                     )
                 };
@@ -17811,12 +17813,11 @@ impl Renderer3D {
                 }
             }
             let vis_slice: &[(f32, usize)] = visible_scratch.as_slice();
-            let chunks_base: usize = geom_chunks_scratch.as_mut_ptr() as usize;
+            let chunks_base: RawAddr = RawAddr::from_mut_ptr(geom_chunks_scratch.as_mut_ptr());
             parallel_for_ranges(GEOM_PARALLEL_CHUNKS, 1, |c0: usize, c1: usize| {
                 for ci in c0..c1 {
-                    // SAFETY: `parallel_for_ranges` partitions `0..GEOM_PARALLEL_CHUNKS` into strictly disjoint indices.
                     let chunk: &mut GeomChunkScratch =
-                        unsafe { &mut *(chunks_base as *mut GeomChunkScratch).add(ci) };
+                        unsafe { &mut *chunks_base.as_mut_ptr::<GeomChunkScratch>().add(ci) };
                     chunk.shaded_tris.clear();
                     chunk.smooth_tris.clear();
                     chunk.raster_tris.clear();
@@ -17932,28 +17933,29 @@ impl Renderer3D {
                 tile_tri_indices_scratch
                     .reserve(total_tile_indices - tile_tri_indices_scratch.len());
             }
-            let shaded_dst_base: usize = shaded_tris.as_mut_ptr() as usize;
-            let smooth_dst_base: usize = smooth_tris.as_mut_ptr() as usize;
-            let raster_dst_base: usize = raster_tris_scratch.as_mut_ptr() as usize;
-            let tile_idx_dst_base: usize = tile_tri_indices_scratch.as_mut_ptr() as usize;
+            let shaded_dst_base: RawAddr = RawAddr::from_mut_ptr(shaded_tris.as_mut_ptr());
+            let smooth_dst_base: RawAddr = RawAddr::from_mut_ptr(smooth_tris.as_mut_ptr());
+            let raster_dst_base: RawAddr = RawAddr::from_mut_ptr(raster_tris_scratch.as_mut_ptr());
+            let tile_idx_dst_base: RawAddr =
+                RawAddr::from_mut_ptr(tile_tri_indices_scratch.as_mut_ptr());
             parallel_for_ranges(GEOM_PARALLEL_CHUNKS, 1, |c0: usize, c1: usize| {
                 for ci in c0..c1 {
-                    // SAFETY: `parallel_for_ranges` partitions `0..GEOM_PARALLEL_CHUNKS` into disjoint chunks; prefix sums assign strictly disjoint destination slices in `smooth_tris`, `shaded_tris`, `raster_tris_scratch`, and `tile_tri_indices_scratch`.
                     unsafe {
                         let chunk: &mut GeomChunkScratch =
-                            &mut *(chunks_base as *mut GeomChunkScratch).add(ci);
+                            &mut *chunks_base.as_mut_ptr::<GeomChunkScratch>().add(ci);
                         let tri_base: usize = chunk_tri_bases[ci] as usize;
                         let tri_base_u32: u32 = chunk_tri_bases[ci];
                         let smooth_base: usize = chunk_smooth_bases[ci] as usize;
                         let smooth_base_u32: u32 = chunk_smooth_bases[ci];
                         let smooth_len: usize = chunk.smooth_tris.len();
                         if smooth_len > 0 {
-                            (smooth_dst_base as *mut GSmoothTri)
+                            smooth_dst_base
+                                .as_mut_ptr::<GSmoothTri>()
                                 .add(smooth_base)
                                 .copy_from_nonoverlapping(chunk.smooth_tris.as_ptr(), smooth_len);
                         }
                         let shaded_dst: *mut GShadeTri =
-                            (shaded_dst_base as *mut GShadeTri).add(tri_base);
+                            shaded_dst_base.as_mut_ptr::<GShadeTri>().add(tri_base);
                         for (local_i, &shaded_rec) in chunk.shaded_tris.iter().enumerate() {
                             let mut shifted_tri: GShadeTri = shaded_rec;
                             if shifted_tri.smooth_idx != u32::MAX {
@@ -17962,8 +17964,8 @@ impl Renderer3D {
                             shaded_dst.add(local_i).write(shifted_tri);
                         }
                         let raster_dst: *mut RasterTri2D =
-                            (raster_dst_base as *mut RasterTri2D).add(tri_base);
-                        let tile_idx_dst: *mut u32 = tile_idx_dst_base as *mut u32;
+                            raster_dst_base.as_mut_ptr::<RasterTri2D>().add(tri_base);
+                        let tile_idx_dst: *mut u32 = tile_idx_dst_base.as_mut_ptr::<u32>();
                         for (local_slot, &rt) in chunk.raster_tris.iter().enumerate() {
                             let mut shifted: RasterTri2D = rt;
                             shifted.tri_id += tri_base_u32;
@@ -18252,8 +18254,8 @@ impl Renderer3D {
                 tiles_x,
                 sky_lut: sky_lut.as_slice(),
             };
-            let depth_base: usize = depth_buffer.as_mut_ptr() as usize;
-            let gtri_base: usize = g_tri_idx.as_mut_ptr() as usize;
+            let depth_base: RawAddr = RawAddr::from_mut_ptr(depth_buffer.as_mut_ptr());
+            let gtri_base: RawAddr = RawAddr::from_mut_ptr(g_tri_idx.as_mut_ptr());
             let probe_ptrs: RtProbeGridMutPtrs = rt_probes.mut_ptrs();
             let tile_grain: usize = 2;
             parallel_for_ranges(total_tiles, tile_grain, |t0: usize, t1: usize| {
@@ -18352,18 +18354,16 @@ impl Renderer3D {
                 sky_lut: sky_lut.as_slice(),
                 aces_lut: aces_lut.as_slice(),
             };
-            let color_base: usize = color_buffer.as_mut_ptr() as usize;
-            let luma_base: usize = luma_buffer.as_mut_ptr() as usize;
-            let bloom_base: usize = bloom_a.as_mut_ptr() as usize;
+            let color_base: RawAddr = RawAddr::from_mut_ptr(color_buffer.as_mut_ptr());
+            let luma_base: RawAddr = RawAddr::from_mut_ptr(luma_buffer.as_mut_ptr());
+            let bloom_base: RawAddr = RawAddr::from_mut_ptr(bloom_a.as_mut_ptr());
             let bloom_total_len: usize = bloom_a.len();
-            // Bound wide bands to avoid stranding an expensive road span on the final worker.
             let shade_grain: usize =
                 if rt_mode == RayTracingMode::FullPathTracedGi && w_usize <= 1_024 {
                     8
                 } else {
                     4
                 };
-            // Schedule the more expensive foreground while the entire worker pool is available.
             let shade_bands: usize = h_usize.div_ceil(shade_grain);
             parallel_for_ranges(shade_bands, 1, |first: usize, end: usize| {
                 let (y0, y1): (usize, usize) = if rt_mode == RayTracingMode::FullPathTracedGi {
@@ -18372,24 +18372,24 @@ impl Renderer3D {
                     (first * shade_grain, (end * shade_grain).min(h_usize))
                 };
                 let rows: usize = y1 - y0;
-                // SAFETY: `shade_grain` is a multiple of 4 and `parallel_for_ranges` yields disjoint row bands.
                 let c_band: &mut [u8] = unsafe {
                     from_raw_parts_mut(
-                        (color_base as *mut u8).add(y0 * w_usize * 4),
+                        color_base.as_mut_ptr::<u8>().add(y0 * w_usize * 4),
                         rows * w_usize * 4,
                     )
                 };
-                // SAFETY: Disjoint luma row band for `[y0, y1)`.
                 let l_band: &mut [u8] = unsafe {
-                    from_raw_parts_mut((luma_base as *mut u8).add(y0 * w_usize), rows * w_usize)
+                    from_raw_parts_mut(
+                        luma_base.as_mut_ptr::<u8>().add(y0 * w_usize),
+                        rows * w_usize,
+                    )
                 };
                 let b_start: usize = (y0 / 4) * border_width;
                 let b_end: usize = ((y1.div_ceil(4)) * border_width).min(bloom_total_len);
                 let b_band: &mut [[f32; 4]] = if b_start < b_end {
-                    // SAFETY: Since `y0` and non-final `y1` are multiples of 4, `[b_start, b_end)` ranges are disjoint.
                     unsafe {
                         from_raw_parts_mut(
-                            (bloom_base as *mut [f32; 4]).add(b_start),
+                            bloom_base.as_mut_ptr::<[f32; 4]>().add(b_start),
                             b_end - b_start,
                         )
                     }

@@ -442,37 +442,37 @@ pub(crate) struct ProbeBandContext<'a> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RtProbeGridMutPtrs {
     /// Base pointer for `shadow`.
-    pub(crate) shadow: usize,
+    pub(crate) shadow: RawAddr,
     /// Base pointer for `refl_r`.
-    pub(crate) refl_r: usize,
+    pub(crate) refl_r: RawAddr,
     /// Base pointer for `refl_g`.
-    pub(crate) refl_g: usize,
+    pub(crate) refl_g: RawAddr,
     /// Base pointer for `refl_b`.
-    pub(crate) refl_b: usize,
+    pub(crate) refl_b: RawAddr,
     /// Base pointer for `gi_r`.
-    pub(crate) gi_r: usize,
+    pub(crate) gi_r: RawAddr,
     /// Base pointer for `gi_g`.
-    pub(crate) gi_g: usize,
+    pub(crate) gi_g: RawAddr,
     /// Base pointer for `gi_b`.
-    pub(crate) gi_b: usize,
+    pub(crate) gi_b: RawAddr,
     /// Base pointer for `ao`.
-    pub(crate) ao: usize,
+    pub(crate) ao: RawAddr,
     /// Base pointer for `depth`.
-    pub(crate) depth: usize,
+    pub(crate) depth: RawAddr,
     /// Base pointer for `nx`.
-    pub(crate) nx: usize,
+    pub(crate) nx: RawAddr,
     /// Base pointer for `ny`.
-    pub(crate) ny: usize,
+    pub(crate) ny: RawAddr,
     /// Base pointer for `nz`.
-    pub(crate) nz: usize,
+    pub(crate) nz: RawAddr,
     /// Base pointer for `world_x`.
-    pub(crate) world_x: usize,
+    pub(crate) world_x: RawAddr,
     /// Base pointer for `world_y`.
-    pub(crate) world_y: usize,
+    pub(crate) world_y: RawAddr,
     /// Base pointer for `world_z`.
-    pub(crate) world_z: usize,
+    pub(crate) world_z: RawAddr,
     /// Base pointer for `valid`.
-    pub(crate) valid: usize,
+    pub(crate) valid: RawAddr,
 }
 
 /// Shared read-only inputs for fused Barrier 1 tiled rasterization and L1-hot coherent 2x2 probe packet tracing.

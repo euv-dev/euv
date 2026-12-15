@@ -448,17 +448,13 @@ pub(crate) const NS_DEFAULT_RUN_LOOP_MODE: &str = "kCFRunLoopDefaultMode";
 /// AppKit event mask matching any event (`NSEventMaskAny`).
 pub(crate) const NS_EVENT_MASK_ANY: usize = usize::MAX;
 
-/// Objective-C class name for `NSUserDefaults`.
-pub(crate) const OBJC_CLS_NS_USER_DEFAULTS: &str = "NSUserDefaults\0";
-
-/// Objective-C selector for `standardUserDefaults` on `NSUserDefaults`.
-pub(crate) const OBJC_SEL_STANDARD_USER_DEFAULTS: &str = "standardUserDefaults\0";
-
-/// Objective-C selector for `stringForKey:` on `NSUserDefaults`.
-pub(crate) const OBJC_SEL_STRING_FOR_KEY: &str = "stringForKey:\0";
-
-/// Foundation `NSUserDefaults` key storing macOS Dark/Light appearance (`AppleInterfaceStyle`).
+/// Foundation `NSUserDefaults` / `CFPreferences` key storing macOS Dark/Light appearance (`AppleInterfaceStyle`).
 pub(crate) const MACOS_APPLE_INTERFACE_STYLE_KEY: &str = "AppleInterfaceStyle";
+/// CoreFoundation distributed notification posted when macOS Light/Dark appearance switches live.
+pub(crate) const MACOS_APPLE_INTERFACE_THEME_CHANGED_NOTIF: &str =
+    "AppleInterfaceThemeChangedNotification";
+/// CoreFoundation suspension behavior delivering distributed theme notifications immediately (`4`).
+pub(crate) const CF_NOTIFICATION_SUSPENSION_BEHAVIOR_DELIVER_IMMEDIATELY: isize = 4;
 
 /// AppKit style mask bit for titled window.
 pub(crate) const NS_WINDOW_STYLE_TITLED: usize = 1 << 0;
