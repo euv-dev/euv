@@ -1263,6 +1263,26 @@ fn scale_rgba_bitmap_bilinear_resamples_emoji_strikes_and_handles_empty_bounds()
     assert_eq!(dst, vec![0u8; 16]);
     scale_rgba_bitmap_bilinear(&src, (0, 4), (2, 2), &mut dst);
     assert_eq!(dst, vec![0u8; 16]);
+    let mut bgra_strike: Vec<u8> = vec![0u8; 32 * 32 * 4];
+    for px in bgra_strike.as_chunks_mut::<4>().0 {
+        px[0] = 30;
+        px[1] = 180;
+        px[2] = 250;
+        px[3] = 255;
+    }
+    let (sw, sh, sadv, sadv_q4, sbx): (u32, u32, u32, u32, i16) =
+        decode_and_scale_freetype_color_strike(&bgra_strike, (32, 32, 32 * 4), 16.0, &mut dst);
+    assert_eq!(sw, 20);
+    assert_eq!(sh, 19);
+    assert_eq!(sadv, 18);
+    assert!(sadv_q4 >= sadv);
+    assert_eq!(sbx, 0);
+    assert_eq!(dst.len(), (sw as usize) * (sh as usize) * 4);
+    let mid_off: usize = ((sh as usize / 2) * (sw as usize) + (sw as usize / 2)) * 4;
+    assert!(dst[mid_off] >= 240 && dst[mid_off + 1] >= 170 && dst[mid_off + 2] <= 40);
+    let (nw, nh, _, _, _): (u32, u32, u32, u32, i16) =
+        decode_and_scale_freetype_color_strike(&bgra_strike, (32, 32, 32 * 4), f32::NAN, &mut dst);
+    assert!(nw >= 4 && nh >= 8);
 }
 
 #[test]

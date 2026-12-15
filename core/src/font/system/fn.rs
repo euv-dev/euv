@@ -616,7 +616,9 @@ pub fn rasterize_native_cluster(
             for ch in cluster.chars() {
                 if !is_zero_width_or_combining(ch) {
                     let key: GlyphKey = GlyphKey::from_text_style(ch, physical_size, style);
-                    if let Some(native) = rasterize_native_glyph(key) {
+                    if let Some(native) = rasterize_native_glyph(key)
+                        && native.is_color_rgba()
+                    {
                         return Some(native);
                     }
                     break;
@@ -3640,33 +3642,23 @@ fn rasterize_freetype_entry_metrics_into(
         .clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
     let size_tenths: u32 = (size_px_f32 * 10.0).round() as u32;
     #[cfg(target_os = "linux")]
-    let (bold_list, mono_list, mono_bold_list, cjk_list, emoji_list): (
-        &[&str],
-        &[&str],
-        &[&str],
-        &[&str],
-        &[&str],
-    ) = (
+    let (bold_list, mono_list, mono_bold_list, cjk_list): (&[&str], &[&str], &[&str], &[&str]) = (
         &LINUX_BOLD_FONT_CANDIDATES,
         &LINUX_MONO_FONT_CANDIDATES,
         &LINUX_MONO_BOLD_FONT_CANDIDATES,
         &LINUX_CJK_FONT_CANDIDATES,
-        &LINUX_EMOJI_FONT_CANDIDATES,
     );
+    #[cfg(target_os = "linux")]
+    let emoji_list: &[&str] = &LINUX_EMOJI_FONT_CANDIDATES;
     #[cfg(target_os = "android")]
-    let (bold_list, mono_list, mono_bold_list, cjk_list, emoji_list): (
-        &[&str],
-        &[&str],
-        &[&str],
-        &[&str],
-        &[&str],
-    ) = (
+    let (bold_list, mono_list, mono_bold_list, cjk_list): (&[&str], &[&str], &[&str], &[&str]) = (
         &ANDROID_BOLD_FONT_CANDIDATES,
         &ANDROID_MONO_FONT_CANDIDATES,
         &ANDROID_MONO_BOLD_FONT_CANDIDATES,
         &ANDROID_CJK_FONT_CANDIDATES,
-        &ANDROID_EMOJI_FONT_CANDIDATES,
     );
+    #[cfg(target_os = "android")]
+    let emoji_list: &[&str] = &ANDROID_EMOJI_FONT_CANDIDATES;
     let lib: *mut c_void = runtime_ref.library;
     let new_face: FtNewFaceFn = runtime_ref.new_face;
     let get_char_index: FtGetCharIndexFn = runtime_ref.get_char_index;
@@ -3892,52 +3884,12 @@ fn rasterize_freetype_entry_metrics_into(
             && bmp_h > 0
             && (bmp_h as f32) > (size_px_f32 * 1.35)
         {
-            let mut raw_strike: Vec<u8> = Vec::new();
-            decode_freetype_bitmap_into(
+            return Some(decode_and_scale_freetype_color_strike(
                 src_slice,
-                (bmp_w as u32, bmp_h as u32, pitch, FT_PIXEL_MODE_BGRA),
-                (bmp_w as u32, bmp_h as u32, 0, 0),
-                &mut raw_strike,
-            );
-            let out_h: u32 = ((size_px_f32 * 1.04).ceil().max(8.0) as u32) + 2;
-            let target_h: u32 =
-                (size_px_f32.round().max(4.0) as u32).min(out_h.saturating_sub(2).max(1));
-            let target_w: u32 = (((bmp_w as f32) * (target_h as f32)) / (bmp_h as f32))
-                .round()
-                .max(1.0) as u32;
-            let mut scaled: Vec<u8> = Vec::new();
-            scale_rgba_bitmap_bilinear(
-                raw_strike.as_slice(),
-                (bmp_w as u32, bmp_h as u32),
-                (target_w, target_h),
-                &mut scaled,
-            );
-            let out_w: u32 = target_w.saturating_add(4).max(4);
-            let advance: u32 = target_w.saturating_add(2).max(1);
-            let advance_q4: u32 =
-                ((advance as f32) * GLYPH_ADVANCE_Q4_SCALE).round().max(1.0) as u32;
-            let dst_x0: usize = 1;
-            let dst_y0: usize = (out_h.saturating_sub(target_h) / 2) as usize;
-            dst.clear();
-            dst.resize(
-                (out_w as usize)
-                    .saturating_mul(out_h as usize)
-                    .saturating_mul(4),
-                0,
-            );
-            for row in 0..(target_h as usize) {
-                let src_off: usize = row.saturating_mul(target_w as usize).saturating_mul(4);
-                let dst_off: usize = (dst_y0 + row)
-                    .saturating_mul(out_w as usize)
-                    .saturating_add(dst_x0)
-                    .saturating_mul(4);
-                let row_bytes: usize = (target_w as usize).saturating_mul(4);
-                if dst_off + row_bytes <= dst.len() && src_off + row_bytes <= scaled.len() {
-                    dst[dst_off..dst_off + row_bytes]
-                        .copy_from_slice(&scaled[src_off..src_off + row_bytes]);
-                }
-            }
-            return Some((out_w, out_h, advance, advance_q4, 0));
+                (bmp_w as u32, bmp_h as u32, pitch),
+                size_px_f32,
+                dst,
+            ));
         }
         let ascent: i32 = ((size_rec.metrics.ascender + 63) >> 6)
             .max((size_px_f32 * 0.80).ceil() as isize) as i32;
@@ -4186,6 +4138,76 @@ pub fn scale_rgba_bitmap_bilinear(
             }
         }
     }
+}
+
+/// Decodes an oversized FreeType `FT_PIXEL_MODE_BGRA` fixed bitmap strike and bilinearly scales it to `size_px`, writing centered straight RGBA8 pixels into `dst`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw FreeType BGRA bitmap bytes (`bmp_h * abs_pitch`).
+/// - `(u32, u32, i32)` - Source bitmap tuple `(bmp_w, bmp_h, pitch)`.
+/// - `f32` - Desired logical-to-physical pixel height.
+/// - `&mut Vec<u8>` - Reusable straight RGBA8 output buffer overwritten with padded glyph pixels.
+///
+/// # Returns
+///
+/// - `(u32, u32, u32, u32, i16)` - Scaled glyph metrics `(out_w, out_h, advance, advance_q4, bearing_x)`.
+pub fn decode_and_scale_freetype_color_strike(
+    src_slice: &[u8],
+    src_spec: (u32, u32, i32),
+    size_px: f32,
+    dst: &mut Vec<u8>,
+) -> (u32, u32, u32, u32, i16) {
+    let (bmp_w, bmp_h, pitch): (u32, u32, i32) = src_spec;
+    let mut raw_strike: Vec<u8> = Vec::new();
+    decode_freetype_bitmap_into(
+        src_slice,
+        (bmp_w, bmp_h, pitch, FT_PIXEL_MODE_BGRA),
+        (bmp_w, bmp_h, 0, 0),
+        &mut raw_strike,
+    );
+    let clamped_px: f32 = if size_px.is_finite() {
+        size_px.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX)
+    } else {
+        GLYPH_MIN_PHYSICAL_PX
+    };
+    let out_h: u32 = ((clamped_px * 1.04).ceil().max(8.0) as u32) + 2;
+    let target_h: u32 = (clamped_px.round().max(4.0) as u32).min(out_h.saturating_sub(2).max(1));
+    let target_w: u32 = (((bmp_w.max(1) as f32) * (target_h as f32)) / (bmp_h.max(1) as f32))
+        .round()
+        .max(1.0) as u32;
+    let mut scaled: Vec<u8> = Vec::new();
+    scale_rgba_bitmap_bilinear(
+        raw_strike.as_slice(),
+        (bmp_w, bmp_h),
+        (target_w, target_h),
+        &mut scaled,
+    );
+    let out_w: u32 = target_w.saturating_add(4).max(4);
+    let advance: u32 = target_w.saturating_add(2).max(1);
+    let advance_q4: u32 = ((advance as f32) * GLYPH_ADVANCE_Q4_SCALE).round().max(1.0) as u32;
+    let dst_x0: usize = 1;
+    let dst_y0: usize = (out_h.saturating_sub(target_h) / 2) as usize;
+    dst.clear();
+    dst.resize(
+        (out_w as usize)
+            .saturating_mul(out_h as usize)
+            .saturating_mul(4),
+        0,
+    );
+    let row_bytes: usize = (target_w as usize).saturating_mul(4);
+    for row in 0..(target_h as usize) {
+        let src_off: usize = row.saturating_mul(row_bytes);
+        let dst_off: usize = (dst_y0 + row)
+            .saturating_mul(out_w as usize)
+            .saturating_add(dst_x0)
+            .saturating_mul(4);
+        if dst_off + row_bytes <= dst.len() && src_off + row_bytes <= scaled.len() {
+            dst[dst_off..dst_off + row_bytes]
+                .copy_from_slice(&scaled[src_off..src_off + row_bytes]);
+        }
+    }
+    (out_w, out_h, advance, advance_q4, 0)
 }
 
 /// Rasterizes a glyph on Linux / Android directly into reusable `dst` storage via FreeType 2 + Android `AFontMatcher`.

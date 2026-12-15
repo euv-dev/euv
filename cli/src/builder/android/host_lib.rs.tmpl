@@ -333,9 +333,10 @@ fn android_jni_rasterize_cluster(
     }
     let c_cluster: CString = CString::new(cluster).ok()?;
     let size_px: f32 = physical_size.clamp(6.0, 512.0);
-    let style_flags: i32 = (if style.get_font_weight().is_bold() { 1 } else { 0 })
-        | (if style.get_italic() { 2 } else { 0 })
-        | (if style.get_monospace() { 4 } else { 0 });
+    let style_key: GlyphKey = GlyphKey::from_text_style('A', size_px, style);
+    let style_flags: i32 = (if style_key.get_bold() { 1 } else { 0 })
+        | (if style_key.get_italic() { 2 } else { 0 })
+        | (if style_key.get_monospace() { 4 } else { 0 });
     let env: JniEnv = env_ptr.cast();
     unsafe {
         let table: &JniNativeInterface = &*(*env);
