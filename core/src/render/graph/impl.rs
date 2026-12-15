@@ -484,7 +484,7 @@ impl IncrementalGpuImageAtlas {
             return None;
         }
         let slice: &[u8] = &rgba_pixels[..required];
-        let ptr_addr: usize = slice.as_ptr() as usize;
+        let ptr_addr: usize = RawAddr::from_ptr(slice.as_ptr()).as_usize();
         let last_off: usize = required.saturating_sub(4);
         let mid_off: usize = (required / 2) & !3usize;
         let q1_off: usize = (required / 4) & !3usize;

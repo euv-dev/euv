@@ -18492,12 +18492,12 @@ impl Renderer3D {
                     bloom_tile_active: bloom_tile_active.as_slice(),
                     taa_history: aa_buffer.as_slice(),
                 };
-                let tmp_base: usize = tsr_internal_scratch.as_mut_ptr() as usize;
+                let tmp_base: RawAddr = RawAddr::from_mut_ptr(tsr_internal_scratch.as_mut_ptr());
                 let post_grain: usize = 8;
                 parallel_for_ranges(h_usize, post_grain, |y0: usize, y1: usize| {
                     // SAFETY: `tsr_internal_scratch` has capacity `>= byte_len` and row ranges are disjoint.
                     unsafe {
-                        let band_ptr: *mut u8 = (tmp_base as *mut u8).add(y0 * w_usize * 4);
+                        let band_ptr: *mut u8 = tmp_base.as_mut_ptr::<u8>().add(y0 * w_usize * 4);
                         Self::post_process_band(
                             (w_usize, h_usize, border_width, bh),
                             &post_inputs,
@@ -18540,13 +18540,13 @@ impl Renderer3D {
                     bloom_tile_active: bloom_tile_active.as_slice(),
                     taa_history: aa_buffer.as_slice(),
                 };
-                let out_base: usize = out_pixels.as_mut_ptr() as usize;
+                let out_base: RawAddr = RawAddr::from_mut_ptr(out_pixels.as_mut_ptr());
                 let post_grain: usize = 8;
                 parallel_for_ranges(h_usize, post_grain, |y0: usize, y1: usize| {
                     // SAFETY: `out_pixels` has capacity `>= byte_len`, `parallel_for_ranges` partitions `0..h_usize`
                     // into disjoint row ranges, and `post_process_band` writes all `(y1 - y0) * w_usize * 4` bytes.
                     unsafe {
-                        let band_ptr: *mut u8 = (out_base as *mut u8).add(y0 * w_usize * 4);
+                        let band_ptr: *mut u8 = out_base.as_mut_ptr::<u8>().add(y0 * w_usize * 4);
                         Self::post_process_band(
                             (w_usize, h_usize, border_width, bh),
                             &post_inputs,

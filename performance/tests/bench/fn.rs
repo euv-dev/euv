@@ -192,6 +192,32 @@ fn stress_matrix_reports_tail_percentiles_ab_parity_and_json() {
         "floating portal overlays must keep exact 0 sibling displacements: {}",
         portal_entry.get_detail()
     );
+    let chart_report: StressMatrixReport =
+        run_filtered_stress_matrix(Some("stress_echart_clipped_card_240hz"));
+    assert_eq!(chart_report.get_entries().len(), 1);
+    let chart_entry: &StressMatrixEntry = &chart_report.get_entries()[0];
+    assert!(
+        chart_entry.get_detail().contains("overflows=0"),
+        "clipped echart card must never overflow: {}",
+        chart_entry.get_detail()
+    );
+    assert!(
+        chart_entry.get_detail().contains("clip_imbalances=0"),
+        "clipped echart display list must balance PushClip/PopClip: {}",
+        chart_entry.get_detail()
+    );
+    let input_report: StressMatrixReport =
+        run_filtered_stress_matrix(Some("stress_input_trailing_and_theme_switch_240hz"));
+    assert_eq!(input_report.get_entries().len(), 1);
+    assert!(input_report.get_entries()[0].get_latency().get_iterations() >= 12);
+    let chat_report: StressMatrixReport =
+        run_filtered_stress_matrix(Some("stress_chat_stream_markdown_240hz"));
+    assert_eq!(chat_report.get_entries().len(), 1);
+    assert!(chat_report.get_entries()[0].get_latency().get_iterations() >= 12);
+    let pool_report: StressMatrixReport =
+        run_filtered_stress_matrix(Some("stress_resource_pool_ui_isolation_240hz"));
+    assert_eq!(pool_report.get_entries().len(), 1);
+    assert!(pool_report.get_entries()[0].get_latency().get_iterations() >= 16);
 }
 
 #[test]

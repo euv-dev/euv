@@ -320,8 +320,8 @@ fn resolve_tex_image_node(
 /// - `u64` - Matching `old_address` or `0` if not a block root.
 #[must_use]
 fn resolve_view_address(view: &BlendStructView<'_>, offset_to_addr: &HashMap<usize, u64>) -> u64 {
-    let base_ptr: usize = view.get_archive().get_data().as_ptr() as usize;
-    let slice_ptr: usize = view.get_bytes().as_ptr() as usize;
+    let base_ptr: usize = RawAddr::from_ptr(view.get_archive().get_data().as_ptr()).as_usize();
+    let slice_ptr: usize = RawAddr::from_ptr(view.get_bytes().as_ptr()).as_usize();
     let rel_off: usize = slice_ptr.saturating_sub(base_ptr);
     offset_to_addr.get(&rel_off).copied().unwrap_or(0)
 }
