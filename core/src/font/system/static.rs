@@ -3,6 +3,9 @@ use super::*;
 /// Optional process-wide native glyph rasterizer hook registered by mobile/OS host bridges.
 pub(crate) static EXTERNAL_GLYPH_RASTERIZER: AtomicPtr<()> = AtomicPtr::new(null_mut());
 
+/// Optional process-wide native grapheme cluster rasterizer hook registered by mobile/OS host bridges.
+pub(crate) static EXTERNAL_CLUSTER_RASTERIZER: AtomicPtr<()> = AtomicPtr::new(null_mut());
+
 /// Process-wide toggle enabling native OS glyph advance metrics across layout, wrapping, and rendering.
 pub(crate) static NATIVE_TEXT_METRICS_ENABLED: AtomicBool = AtomicBool::new(false);
 

@@ -47,5 +47,7 @@ pub(crate) use linux::{
     linux_x11_nonfatal_error_handler, linux_x11_syms, linux_xdg_surface_configure,
     linux_xdg_toplevel_close, linux_xdg_toplevel_configure, linux_xdg_wm_base_ping,
 };
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use macos::{MACOS_IME_STATE, macos_drain_pending_ime_events};
 
 use super::*;

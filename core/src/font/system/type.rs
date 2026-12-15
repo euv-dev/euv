@@ -1,5 +1,7 @@
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 use super::*;
+
+/// External platform-host native grapheme cluster rasterizer function pointer signature.
+pub type ExternalClusterRasterizerFn = fn(&str, f32, TextStyle) -> Option<RasterizedGlyph>;
 
 /// Windows DirectWrite `DWriteCreateFactory` ABI function pointer type.
 #[cfg(target_os = "windows")]
@@ -35,6 +37,10 @@ pub(crate) type FtSetPixelSizesFn = unsafe extern "C" fn(*mut FtFaceRec, u32, u3
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) type FtSetCharSizeFn =
     unsafe extern "C" fn(*mut FtFaceRec, isize, isize, u32, u32) -> i32;
+
+/// FreeType `FT_Select_Size` C ABI function pointer type for fixed-strike CBDT/CBLC color emoji fonts.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) type FtSelectSizeFn = unsafe extern "C" fn(*mut FtFaceRec, i32) -> i32;
 
 /// FreeType `FT_Get_Char_Index` C ABI function pointer type.
 #[cfg(any(target_os = "linux", target_os = "android"))]

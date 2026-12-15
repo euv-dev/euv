@@ -2446,6 +2446,40 @@ pub(crate) fn macos_translate_single_event(
     forward_to_appkit
 }
 
+/// Drains asynchronous macOS `NSTextInputClient` events (such as Emoji & Symbols Character Viewer, Touch Bar, or Dictation commits) into `out_events`.
+///
+/// # Arguments
+///
+/// - `&HashMap<WindowId, MacOsWindowRecord>` - Open native macOS windows.
+/// - `&mut Vec<WindowEvent>` - Output event queue receiving drained `WindowEvent::Ime` items.
+pub(crate) fn macos_drain_pending_ime_events(
+    windows: &HashMap<WindowId, MacOsWindowRecord>,
+    out_events: &mut Vec<WindowEvent>,
+) {
+    let (active_win_ptr, drained): (usize, Vec<ImeEvent>) = {
+        let mut guard: RwLockWriteGuard<'static, MacOsImeState> = write_macos_ime_state();
+        if guard.pending_events.is_empty() {
+            return;
+        }
+        (guard.active_window_ptr, take(&mut guard.pending_events))
+    };
+    let target_wid_opt: Option<WindowId> = windows
+        .iter()
+        .find_map(|(&wid, rec): (&WindowId, &MacOsWindowRecord)| {
+            if active_win_ptr != 0 && rec.get_ns_window() == active_win_ptr {
+                Some(wid)
+            } else {
+                None
+            }
+        })
+        .or_else(|| windows.keys().next().copied());
+    if let Some(target_wid) = target_wid_opt {
+        for ime_ev in drained.into_iter() {
+            out_events.push(WindowEvent::Ime(target_wid, ime_ev));
+        }
+    }
+}
+
 /// Translates and forwards a single dequeued AppKit `NSEvent*` into `out_events` and AppKit's responder chain.
 ///
 /// # Arguments
@@ -2463,6 +2497,7 @@ pub(crate) fn macos_dispatch_single_event(
     if macos_translate_single_event(event, windows, out_events) {
         let _: *mut c_void = objc_send_ptr1(app, objc_sel(OBJC_SEL_SEND_EVENT), event);
     }
+    macos_drain_pending_ime_events(windows, out_events);
 }
 
 /// Dequeues AppKit `NSEvent`s without invoking `sendEvent:`, retaining forwarded events as `NativeModalToken::MacOsEvent` for zero-aliasing modal dispatch.
@@ -2537,6 +2572,7 @@ pub(crate) fn macos_dequeue_native_events(
         }
         processed += 1;
     }
+    macos_drain_pending_ime_events(windows, out_events);
 }
 
 /// Forwards retained macOS modal events via `-[NSApplication sendEvent:]` and releases each event outside `&mut PlatformBackend` borrows.
@@ -2810,6 +2846,7 @@ pub(crate) fn macos_pump_events(
         macos_dispatch_single_event(app, event, windows, out_events);
         processed += 1;
     }
+    macos_drain_pending_ime_events(windows, out_events);
     let _: *mut c_void = objc_send_ptr0(app, objc_sel(OBJC_SEL_UPDATE_WINDOWS));
 }
 
@@ -2878,6 +2915,7 @@ pub(crate) fn macos_wait_next_event_timeout(
     if !event.is_null() {
         macos_dispatch_single_event(app, event, windows, out_events);
     }
+    macos_drain_pending_ime_events(windows, out_events);
     let _: *mut c_void = objc_send_ptr0(app, objc_sel(OBJC_SEL_UPDATE_WINDOWS));
 }
 

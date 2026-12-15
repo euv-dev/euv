@@ -1407,3 +1407,29 @@ pub fn detect_terminal_system_theme(default_mode: ThemeMode) -> ThemeMode {
     }
     default_mode
 }
+
+/// Decodes one Win32 `WM_CHAR` UTF-16 code unit into a Unicode scalar, buffering high surrogates (`0xD800..=0xDBFF`) until the matching low surrogate (`0xDC00..=0xDFFF`) arrives.
+///
+/// # Arguments
+///
+/// - `&mut Option<u16>` - Pending high surrogate slot carried across consecutive `WM_CHAR` messages.
+/// - `u16` - Incoming UTF-16 code unit from Win32 `WM_CHAR` `wParam`.
+///
+/// # Returns
+///
+/// - `Option<char>` - Decoded non-control Unicode scalar (including supplementary-plane emoji), or `None` when awaiting a trailing surrogate or filtering control codes.
+#[must_use]
+pub fn decode_utf16_wm_char(pending_high: &mut Option<u16>, code_unit: u16) -> Option<char> {
+    if (0xD800..=0xDBFF).contains(&code_unit) {
+        *pending_high = Some(code_unit);
+        return None;
+    }
+    if (0xDC00..=0xDFFF).contains(&code_unit) {
+        let high: u16 = pending_high.take()?;
+        let combined: u32 =
+            0x10000 + (((u32::from(high) - 0xD800) << 10) | (u32::from(code_unit) - 0xDC00));
+        return char::from_u32(combined).filter(|ch: &char| !ch.is_control());
+    }
+    *pending_high = None;
+    char::from_u32(u32::from(code_unit)).filter(|ch: &char| !ch.is_control())
+}

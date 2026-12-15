@@ -148,7 +148,7 @@ impl DocSite {
         }
     }
 
-    /// Searches pages matching `query` (case-insensitive) across title, route, and content blocks.
+    /// Searches pages matching `query` (case-insensitive) across title, route, summary, and content blocks, ordered by relevance rank with display order preserved on ties.
     ///
     /// # Arguments
     ///
@@ -157,16 +157,22 @@ impl DocSite {
     ///
     /// # Returns
     ///
-    /// - `Vec<&DocPage>` - Matching pages in display order.
+    /// - `Vec<&DocPage>` - Matching pages ordered by match specificity (title exact, title prefix, title substring, route, summary, body).
     #[must_use]
     pub fn search(&self, query: &str) -> Vec<&DocPage> {
         let needle: String = query.trim().to_ascii_lowercase();
         if needle.is_empty() {
             return self.get_pages().iter().collect();
         }
-        self.get_pages()
+        let mut ranked: Vec<(u8, &DocPage)> = self
+            .get_pages()
             .iter()
-            .filter(|page: &&DocPage| page.matches_query(&needle))
+            .filter_map(|page: &DocPage| page.search_rank(&needle).map(|rank: u8| (rank, page)))
+            .collect();
+        ranked.sort_by_key(|&(rank, _): &(u8, &DocPage)| rank);
+        ranked
+            .into_iter()
+            .map(|(_, page): (u8, &DocPage)| page)
             .collect()
     }
 
@@ -822,7 +828,7 @@ impl DocPage {
         words.div_ceil(DOCS_WORDS_PER_MINUTE).max(1)
     }
 
-    /// Returns `true` if `needle` (already lowercased) matches the title, route, summary, or any block.
+    /// Computes a relevance rank for `needle` (already lowercased), where lower values represent stronger matches.
     ///
     /// # Arguments
     ///
@@ -831,15 +837,43 @@ impl DocPage {
     ///
     /// # Returns
     ///
-    /// - `bool` - Whether the page matches.
+    /// - `Option<u8>` - `0` title exact, `1` title prefix, `2` title contains, `3` route contains, `4` summary contains, `5` body/block match, or `None` when unmatched.
     #[must_use]
-    pub fn matches_query(&self, needle: &str) -> bool {
-        if self.get_title().to_ascii_lowercase().contains(needle)
-            || self.get_route().to_ascii_lowercase().contains(needle)
-            || self.get_summary().to_ascii_lowercase().contains(needle)
-        {
-            return true;
+    pub fn search_rank(&self, needle: &str) -> Option<u8> {
+        let title_lower: String = self.get_title().to_ascii_lowercase();
+        if title_lower == needle {
+            return Some(0);
         }
+        if title_lower.starts_with(needle) {
+            return Some(1);
+        }
+        if title_lower.contains(needle) {
+            return Some(2);
+        }
+        if self.get_route().to_ascii_lowercase().contains(needle) {
+            return Some(3);
+        }
+        if self.get_summary().to_ascii_lowercase().contains(needle) {
+            return Some(4);
+        }
+        if self.matches_body_query(needle) {
+            return Some(5);
+        }
+        None
+    }
+
+    /// Returns whether this page's markdown body or parsed content blocks contain `needle` (already lowercased).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation page reference.
+    /// - `&str` - Lowercased search query.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether any body or block text matches.
+    #[must_use]
+    fn matches_body_query(&self, needle: &str) -> bool {
         if !self.get_markdown_body().is_empty()
             && self
                 .get_markdown_body()
@@ -869,6 +903,21 @@ impl DocPage {
                 }
                 DocBlock::HorizontalRule => false,
             })
+    }
+
+    /// Returns `true` if `needle` (already lowercased) matches the title, route, summary, or any block.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation page reference.
+    /// - `&str` - Lowercased search query.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the page matches.
+    #[must_use]
+    pub fn matches_query(&self, needle: &str) -> bool {
+        self.search_rank(needle).is_some()
     }
 }
 

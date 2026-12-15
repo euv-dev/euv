@@ -500,6 +500,45 @@ pub fn register_external_glyph_rasterizer(rasterizer: fn(GlyphKey) -> Option<Ras
     EXTERNAL_GLYPH_RASTERIZER.store(raw, Ordering::Release);
 }
 
+/// Registers or clears an external platform-host native grapheme cluster rasterizer callback (for example Android JNI `Canvas.drawText`).
+///
+/// # Arguments
+///
+/// - `Option<ExternalClusterRasterizerFn>` - Optional native cluster rasterizer function pointer (`None` clears the hook).
+pub fn register_external_cluster_rasterizer(rasterizer: Option<ExternalClusterRasterizerFn>) {
+    let raw: *mut () = match rasterizer {
+        Some(func) => func as *mut (),
+        None => null_mut(),
+    };
+    EXTERNAL_CLUSTER_RASTERIZER.store(raw, Ordering::Release);
+}
+
+/// Invokes the registered external native grapheme cluster rasterizer if one has been installed.
+///
+/// # Arguments
+///
+/// - `&str` - Extended grapheme cluster UTF-8 slice.
+/// - `f32` - Effective physical font size in pixels.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `Option<RasterizedGlyph>` - Native alpha8 or straight RGBA8 bitmap from the host OS bridge.
+#[must_use]
+fn try_external_cluster_rasterizer(
+    cluster: &str,
+    physical_size: f32,
+    style: TextStyle,
+) -> Option<RasterizedGlyph> {
+    let raw: *mut () = EXTERNAL_CLUSTER_RASTERIZER.load(Ordering::Acquire);
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: `raw` was exclusively stored by `register_external_cluster_rasterizer` from a valid `ExternalClusterRasterizerFn` pointer.
+    let func: ExternalClusterRasterizerFn = unsafe { transmute(raw) };
+    func(cluster, physical_size, style)
+}
+
 /// Invokes the registered external native glyph rasterizer if one has been installed.
 ///
 /// # Arguments
@@ -555,6 +594,9 @@ pub fn rasterize_native_cluster(
     if cluster.is_empty() {
         return Some(RasterizedGlyph::new(0, 0, 0, Vec::new()));
     }
+    if let Some(ext) = try_external_cluster_rasterizer(cluster, physical_size, style) {
+        return Some(ext);
+    }
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
     {
         rasterize_coretext_cluster(cluster, physical_size, style)
@@ -571,6 +613,17 @@ pub fn rasterize_native_cluster(
     )))]
     {
         if is_emoji_presentation_cluster(cluster) {
+            for ch in cluster.chars() {
+                if !is_zero_width_or_combining(ch) {
+                    let key: GlyphKey = GlyphKey::from_text_style(ch, physical_size, style);
+                    if let Some(native) = rasterize_native_glyph(key)
+                        && native.is_color_rgba()
+                    {
+                        return Some(native);
+                    }
+                    break;
+                }
+            }
             return Some(rasterize_emoji_deterministic(cluster, physical_size));
         }
         for ch in cluster.chars() {
@@ -2978,6 +3031,7 @@ fn load_freetype_lib() -> Option<FreeTypeLib> {
         let s_done_face: CString = CString::new(SYM_FT_DONE_FACE).ok()?;
         let s_set_px: CString = CString::new(SYM_FT_SET_PIXEL_SIZES).ok()?;
         let s_set_char: CString = CString::new(SYM_FT_SET_CHAR_SIZE).ok()?;
+        let s_select_size: CString = CString::new(SYM_FT_SELECT_SIZE).ok()?;
         let s_char_idx: CString = CString::new(SYM_FT_GET_CHAR_INDEX).ok()?;
         let s_load: CString = CString::new(SYM_FT_LOAD_GLYPH).ok()?;
         for &soname in LIB_FREETYPE_CANDIDATES.iter() {
@@ -2996,6 +3050,7 @@ fn load_freetype_lib() -> Option<FreeTypeLib> {
                 let p_done_face: *mut c_void = dlsym(handle, s_done_face.as_ptr());
                 let p_set_px: *mut c_void = dlsym(handle, s_set_px.as_ptr());
                 let p_set_char: *mut c_void = dlsym(handle, s_set_char.as_ptr());
+                let p_select_size: *mut c_void = dlsym(handle, s_select_size.as_ptr());
                 let p_char_idx: *mut c_void = dlsym(handle, s_char_idx.as_ptr());
                 let p_load: *mut c_void = dlsym(handle, s_load.as_ptr());
                 if p_init.is_null()
@@ -3018,6 +3073,11 @@ fn load_freetype_lib() -> Option<FreeTypeLib> {
                 } else {
                     Some(transmute::<*mut c_void, FtSetCharSizeFn>(p_set_char))
                 };
+                let select_size: Option<FtSelectSizeFn> = if p_select_size.is_null() {
+                    None
+                } else {
+                    Some(transmute::<*mut c_void, FtSelectSizeFn>(p_select_size))
+                };
                 return Some(FreeTypeLib {
                     handle_addr: handle as usize,
                     init: transmute::<*mut c_void, FtInitFreeTypeFn>(p_init),
@@ -3026,6 +3086,7 @@ fn load_freetype_lib() -> Option<FreeTypeLib> {
                     done_face,
                     set_pixel_sizes: transmute::<*mut c_void, FtSetPixelSizesFn>(p_set_px),
                     set_char_size,
+                    select_size,
                     get_char_index: transmute::<*mut c_void, FtGetCharIndexFn>(p_char_idx),
                     load_glyph: transmute::<*mut c_void, FtLoadGlyphFn>(p_load),
                 });
@@ -3300,12 +3361,13 @@ pub(crate) fn release_freetype_runtime(runtime_ref: &mut FreeTypeRuntime) {
     // SAFETY: Every face and library handle was created by this thread's `FreeTypeRuntime`.
     unsafe {
         if let Some(done_face) = runtime_ref.done_face {
-            let faces: [&mut *mut FtFaceRec; 5] = [
+            let faces: [&mut *mut FtFaceRec; 6] = [
                 &mut runtime_ref.regular.face,
                 &mut runtime_ref.bold.face,
                 &mut runtime_ref.mono.face,
                 &mut runtime_ref.mono_bold.face,
                 &mut runtime_ref.cjk.face,
+                &mut runtime_ref.emoji.face,
             ];
             for face_ptr in faces.into_iter() {
                 if !face_ptr.is_null() {
@@ -3401,12 +3463,13 @@ fn freetype_resolve_lazy_face(
     slot.face
 }
 
-/// Ensures `slot.face` is configured to `size_tenths` (`px * 10`), using `FT_Set_Char_Size` for exact fractional pixel sizing and falling back to `FT_Set_Pixel_Sizes` for fixed-strike fonts.
+/// Ensures `slot.face` is configured to `size_tenths` (`px * 10`), using `FT_Set_Char_Size` for exact fractional pixel sizing and falling back to `FT_Set_Pixel_Sizes` and `FT_Select_Size` for fixed-strike fonts.
 ///
 /// # Arguments
 ///
 /// - `Option<FtSetCharSizeFn>` - Optional resolved `FT_Set_Char_Size` function pointer.
 /// - `FtSetPixelSizesFn` - Resolved `FT_Set_Pixel_Sizes` function pointer.
+/// - `Option<FtSelectSizeFn>` - Optional resolved `FT_Select_Size` function pointer for CBDT/CBLC fixed strikes.
 /// - `&mut FtLazyFace` - Target loaded FreeType face slot.
 /// - `u32` - Desired physical pixel height in tenths (`px * 10`).
 ///
@@ -3417,6 +3480,7 @@ fn freetype_resolve_lazy_face(
 fn freetype_ensure_pixel_size(
     set_char_size: Option<FtSetCharSizeFn>,
     set_pixel_sizes: FtSetPixelSizesFn,
+    select_size: Option<FtSelectSizeFn>,
     slot: &mut FtLazyFace,
     size_tenths: u32,
 ) -> bool {
@@ -3436,7 +3500,13 @@ fn freetype_ensure_pixel_size(
         // SAFETY: `slot.face` is a valid opened `FT_Face` belonging to this thread's FreeType library.
         let err: i32 = unsafe { set_pixel_sizes(slot.face, 0, size_px_int) };
         if err != 0 {
-            return false;
+            let Some(select_fn) = select_size else {
+                return false;
+            };
+            // SAFETY: `slot.face` is a valid fixed-strike `FT_Face`; strike index 0 selects the primary bitmap strike.
+            if unsafe { select_fn(slot.face, 0) } != 0 {
+                return false;
+            }
         }
     }
     slot.last_size_tenths = size_tenths;
@@ -3477,8 +3547,10 @@ fn init_freetype_runtime() -> Option<FreeTypeRuntime> {
         mono: FtLazyFace::unprobed(),
         mono_bold: FtLazyFace::unprobed(),
         cjk: FtLazyFace::unprobed(),
+        emoji: FtLazyFace::unprobed(),
         set_pixel_sizes: lib.set_pixel_sizes,
         set_char_size: lib.set_char_size,
+        select_size: lib.select_size,
         get_char_index: lib.get_char_index,
         load_glyph: lib.load_glyph,
         #[cfg(target_os = "android")]
@@ -3576,6 +3648,8 @@ fn rasterize_freetype_entry_metrics_into(
         &LINUX_MONO_BOLD_FONT_CANDIDATES,
         &LINUX_CJK_FONT_CANDIDATES,
     );
+    #[cfg(target_os = "linux")]
+    let emoji_list: &[&str] = &LINUX_EMOJI_FONT_CANDIDATES;
     #[cfg(target_os = "android")]
     let (bold_list, mono_list, mono_bold_list, cjk_list): (&[&str], &[&str], &[&str], &[&str]) = (
         &ANDROID_BOLD_FONT_CANDIDATES,
@@ -3583,11 +3657,14 @@ fn rasterize_freetype_entry_metrics_into(
         &ANDROID_MONO_BOLD_FONT_CANDIDATES,
         &ANDROID_CJK_FONT_CANDIDATES,
     );
+    #[cfg(target_os = "android")]
+    let emoji_list: &[&str] = &ANDROID_EMOJI_FONT_CANDIDATES;
     let lib: *mut c_void = runtime_ref.library;
     let new_face: FtNewFaceFn = runtime_ref.new_face;
     let get_char_index: FtGetCharIndexFn = runtime_ref.get_char_index;
     let set_pixel_sizes: FtSetPixelSizesFn = runtime_ref.set_pixel_sizes;
     let set_char_size: Option<FtSetCharSizeFn> = runtime_ref.set_char_size;
+    let select_size: Option<FtSelectSizeFn> = runtime_ref.select_size;
     let load_glyph: FtLoadGlyphFn = runtime_ref.load_glyph;
     let mut primary_slot: u8 = 0;
     if key.get_monospace() {
@@ -3687,12 +3764,27 @@ fn rasterize_freetype_entry_metrics_into(
         _ => runtime_ref.regular.face,
     };
     let codepoint: usize = key.get_codepoint() as usize;
+    let prefer_emoji_face: bool = is_default_color_emoji_scalar(key.get_codepoint());
     // SAFETY: Faces and function pointers are initialized by `init_freetype_runtime` and valid for thread lifetime.
     unsafe {
         let mut active_slot: u8 = primary_slot;
         #[cfg(target_os = "android")]
         let mut android_fb_idx: Option<usize> = None;
-        let mut glyph_idx: u32 = get_char_index(primary_face, codepoint);
+        let mut glyph_idx: u32 = 0;
+        if prefer_emoji_face {
+            let emoji_face: *mut FtFaceRec =
+                freetype_resolve_lazy_face(lib, new_face, &mut runtime_ref.emoji, emoji_list, true);
+            if !emoji_face.is_null() {
+                let emoji_idx: u32 = get_char_index(emoji_face, codepoint);
+                if emoji_idx != 0 {
+                    active_slot = 6;
+                    glyph_idx = emoji_idx;
+                }
+            }
+        }
+        if glyph_idx == 0 {
+            glyph_idx = get_char_index(primary_face, codepoint);
+        }
         if glyph_idx == 0 {
             #[cfg(target_os = "android")]
             if let Some(fb_idx) = android_resolve_fallback_slot(runtime_ref, key) {
@@ -3712,6 +3804,22 @@ fn rasterize_freetype_entry_metrics_into(
                     if cjk_idx != 0 {
                         active_slot = 4;
                         glyph_idx = cjk_idx;
+                    }
+                }
+            }
+            if glyph_idx == 0 && !prefer_emoji_face {
+                let emoji_face: *mut FtFaceRec = freetype_resolve_lazy_face(
+                    lib,
+                    new_face,
+                    &mut runtime_ref.emoji,
+                    emoji_list,
+                    true,
+                );
+                if !emoji_face.is_null() {
+                    let emoji_idx: u32 = get_char_index(emoji_face, codepoint);
+                    if emoji_idx != 0 {
+                        active_slot = 6;
+                        glyph_idx = emoji_idx;
                     }
                 }
             }
@@ -3736,9 +3844,16 @@ fn rasterize_freetype_entry_metrics_into(
                 let fb_idx: usize = android_fb_idx?;
                 &mut runtime_ref.android_fallbacks[fb_idx].slot
             }
+            6 => &mut runtime_ref.emoji,
             _ => &mut runtime_ref.regular,
         };
-        if !freetype_ensure_pixel_size(set_char_size, set_pixel_sizes, slot_ref, size_tenths) {
+        if !freetype_ensure_pixel_size(
+            set_char_size,
+            set_pixel_sizes,
+            select_size,
+            slot_ref,
+            size_tenths,
+        ) {
             return None;
         }
         let active_face: *mut FtFaceRec = slot_ref.face;
@@ -3753,6 +3868,29 @@ fn rasterize_freetype_entry_metrics_into(
         }
         let slot: &FtGlyphSlotRec = &*face_ref.glyph;
         let size_rec: &FtSizeRec = &*face_ref.size;
+        let bmp_w: i32 = slot.bitmap.width as i32;
+        let bmp_h: i32 = slot.bitmap.rows as i32;
+        let pitch: i32 = slot.bitmap.pitch;
+        let abs_pitch: usize = pitch.unsigned_abs() as usize;
+        let src_slice: &[u8] =
+            if bmp_w > 0 && bmp_h > 0 && abs_pitch > 0 && !slot.bitmap.buffer.is_null() {
+                let total_src_bytes: usize = (bmp_h as usize).saturating_mul(abs_pitch);
+                from_raw_parts(slot.bitmap.buffer, total_src_bytes)
+            } else {
+                &[]
+            };
+        if slot.bitmap.pixel_mode == FT_PIXEL_MODE_BGRA
+            && bmp_w > 0
+            && bmp_h > 0
+            && (bmp_h as f32) > (size_px_f32 * 1.35)
+        {
+            return Some(decode_and_scale_freetype_color_strike(
+                src_slice,
+                (bmp_w as u32, bmp_h as u32, pitch),
+                size_px_f32,
+                dst,
+            ));
+        }
         let ascent: i32 = ((size_rec.metrics.ascender + 63) >> 6)
             .max((size_px_f32 * 0.80).ceil() as isize) as i32;
         let descent: i32 = (((-size_rec.metrics.descender) + 63) >> 6)
@@ -3760,8 +3898,6 @@ fn rasterize_freetype_entry_metrics_into(
         let out_h: u32 = ((ascent + descent).max(8) as u32) + 2;
         let adv_px: i32 = (((slot.advance.x + 32) >> 6) as i32).max(1);
         let advance_q4: u32 = ((slot.advance.x.max(0) + 2) >> 2).max(1) as u32;
-        let bmp_w: i32 = slot.bitmap.width as i32;
-        let bmp_h: i32 = slot.bitmap.rows as i32;
         let bearing_x: i16 = slot.bitmap_left.min(0).clamp(i16::MIN as i32, 0) as i16;
         let dst_x0: i32 = slot
             .bitmap_left
@@ -3773,15 +3909,6 @@ fn rasterize_freetype_entry_metrics_into(
             .saturating_add(3)
             .max(4) as u32;
         let advance: u32 = adv_px as u32;
-        let pitch: i32 = slot.bitmap.pitch;
-        let abs_pitch: usize = pitch.unsigned_abs() as usize;
-        let src_slice: &[u8] =
-            if bmp_w > 0 && bmp_h > 0 && abs_pitch > 0 && !slot.bitmap.buffer.is_null() {
-                let total_src_bytes: usize = (bmp_h as usize).saturating_mul(abs_pitch);
-                from_raw_parts(slot.bitmap.buffer, total_src_bytes)
-            } else {
-                &[]
-            };
         decode_freetype_bitmap_into(
             src_slice,
             (
@@ -3938,6 +4065,149 @@ pub fn decode_freetype_bitmap_into(
             }
         }
     }
+}
+
+/// Resamples a straight RGBA8 bitmap to `dst_dims` using premultiplied bilinear interpolation to preserve clean alpha edges on fixed-strike color emoji bitmaps.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Source straight RGBA8 pixel bytes (`src_w * src_h * 4`).
+/// - `(u32, u32)` - Source bitmap `(width, height)` in pixels.
+/// - `(u32, u32)` - Destination bitmap `(width, height)` in pixels.
+/// - `&mut Vec<u8>` - Reusable destination straight RGBA8 buffer overwritten with resampled pixels.
+pub fn scale_rgba_bitmap_bilinear(
+    src: &[u8],
+    src_dims: (u32, u32),
+    dst_dims: (u32, u32),
+    dst: &mut Vec<u8>,
+) {
+    let (src_w_u32, src_h_u32): (u32, u32) = src_dims;
+    let (dst_w_u32, dst_h_u32): (u32, u32) = dst_dims;
+    let dst_w: usize = dst_w_u32 as usize;
+    let dst_h: usize = dst_h_u32 as usize;
+    let out_len: usize = dst_w.saturating_mul(dst_h).saturating_mul(4);
+    dst.clear();
+    dst.resize(out_len, 0);
+    let src_w: usize = src_w_u32 as usize;
+    let src_h: usize = src_h_u32 as usize;
+    let need_src: usize = src_w.saturating_mul(src_h).saturating_mul(4);
+    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 || src.len() < need_src {
+        return;
+    }
+    let scale_x: f32 = (src_w as f32) / (dst_w as f32);
+    let scale_y: f32 = (src_h as f32) / (dst_h as f32);
+    for dy in 0..dst_h {
+        let sy_center: f32 = (((dy as f32) + 0.5) * scale_y - 0.5).clamp(0.0, (src_h - 1) as f32);
+        let y0: usize = sy_center.floor() as usize;
+        let y1: usize = (y0 + 1).min(src_h - 1);
+        let wy1: f32 = sy_center - (y0 as f32);
+        let wy0: f32 = 1.0 - wy1;
+        for dx in 0..dst_w {
+            let sx_center: f32 =
+                (((dx as f32) + 0.5) * scale_x - 0.5).clamp(0.0, (src_w - 1) as f32);
+            let x0: usize = sx_center.floor() as usize;
+            let x1: usize = (x0 + 1).min(src_w - 1);
+            let wx1: f32 = sx_center - (x0 as f32);
+            let wx0: f32 = 1.0 - wx1;
+            let samples: [(usize, usize, f32); 4] = [
+                (x0, y0, wx0 * wy0),
+                (x1, y0, wx1 * wy0),
+                (x0, y1, wx0 * wy1),
+                (x1, y1, wx1 * wy1),
+            ];
+            let mut acc_r: f32 = 0.0;
+            let mut acc_g: f32 = 0.0;
+            let mut acc_b: f32 = 0.0;
+            let mut acc_a: f32 = 0.0;
+            for (sx, sy, weight) in samples {
+                let off: usize = (sy * src_w + sx) * 4;
+                let alpha: f32 = (src[off + 3] as f32) / 255.0;
+                let w_alpha: f32 = weight * alpha;
+                acc_r += (src[off] as f32) * w_alpha;
+                acc_g += (src[off + 1] as f32) * w_alpha;
+                acc_b += (src[off + 2] as f32) * w_alpha;
+                acc_a += w_alpha;
+            }
+            let dst_off: usize = (dy * dst_w + dx) * 4;
+            if acc_a > 1e-4 {
+                let inv_a: f32 = 1.0 / acc_a;
+                dst[dst_off] = (acc_r * inv_a).round().clamp(0.0, 255.0) as u8;
+                dst[dst_off + 1] = (acc_g * inv_a).round().clamp(0.0, 255.0) as u8;
+                dst[dst_off + 2] = (acc_b * inv_a).round().clamp(0.0, 255.0) as u8;
+                dst[dst_off + 3] = (acc_a * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+/// Decodes an oversized FreeType `FT_PIXEL_MODE_BGRA` fixed bitmap strike and bilinearly scales it to `size_px`, writing centered straight RGBA8 pixels into `dst`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw FreeType BGRA bitmap bytes (`bmp_h * abs_pitch`).
+/// - `(u32, u32, i32)` - Source bitmap tuple `(bmp_w, bmp_h, pitch)`.
+/// - `f32` - Desired logical-to-physical pixel height.
+/// - `&mut Vec<u8>` - Reusable straight RGBA8 output buffer overwritten with padded glyph pixels.
+///
+/// # Returns
+///
+/// - `(u32, u32, u32, u32, i16)` - Scaled glyph metrics `(out_w, out_h, advance, advance_q4, bearing_x)`.
+pub fn decode_and_scale_freetype_color_strike(
+    src_slice: &[u8],
+    src_spec: (u32, u32, i32),
+    size_px: f32,
+    dst: &mut Vec<u8>,
+) -> (u32, u32, u32, u32, i16) {
+    let (bmp_w, bmp_h, pitch): (u32, u32, i32) = src_spec;
+    let mut raw_strike: Vec<u8> = Vec::new();
+    decode_freetype_bitmap_into(
+        src_slice,
+        (bmp_w, bmp_h, pitch, FT_PIXEL_MODE_BGRA),
+        (bmp_w, bmp_h, 0, 0),
+        &mut raw_strike,
+    );
+    let clamped_px: f32 = if size_px.is_finite() {
+        size_px.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX)
+    } else {
+        GLYPH_MIN_PHYSICAL_PX
+    };
+    let out_h: u32 = ((clamped_px * 1.04).ceil().max(8.0) as u32) + 2;
+    let target_h: u32 = (clamped_px.round().max(4.0) as u32).min(out_h.saturating_sub(2).max(1));
+    let target_w: u32 = (((bmp_w.max(1) as f32) * (target_h as f32)) / (bmp_h.max(1) as f32))
+        .round()
+        .max(1.0) as u32;
+    let mut scaled: Vec<u8> = Vec::new();
+    scale_rgba_bitmap_bilinear(
+        raw_strike.as_slice(),
+        (bmp_w, bmp_h),
+        (target_w, target_h),
+        &mut scaled,
+    );
+    let out_w: u32 = target_w.saturating_add(4).max(4);
+    let advance: u32 = target_w.saturating_add(2).max(1);
+    let advance_q4: u32 = ((advance as f32) * GLYPH_ADVANCE_Q4_SCALE).round().max(1.0) as u32;
+    let dst_x0: usize = 1;
+    let dst_y0: usize = (out_h.saturating_sub(target_h) / 2) as usize;
+    dst.clear();
+    dst.resize(
+        (out_w as usize)
+            .saturating_mul(out_h as usize)
+            .saturating_mul(4),
+        0,
+    );
+    let row_bytes: usize = (target_w as usize).saturating_mul(4);
+    for row in 0..(target_h as usize) {
+        let src_off: usize = row.saturating_mul(row_bytes);
+        let dst_off: usize = (dst_y0 + row)
+            .saturating_mul(out_w as usize)
+            .saturating_add(dst_x0)
+            .saturating_mul(4);
+        if dst_off + row_bytes <= dst.len() && src_off + row_bytes <= scaled.len() {
+            dst[dst_off..dst_off + row_bytes]
+                .copy_from_slice(&scaled[src_off..src_off + row_bytes]);
+        }
+    }
+    (out_w, out_h, advance, advance_q4, 0)
 }
 
 /// Rasterizes a glyph on Linux / Android directly into reusable `dst` storage via FreeType 2 + Android `AFontMatcher`.

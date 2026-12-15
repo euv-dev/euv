@@ -1082,9 +1082,14 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
             win32_push_event(hwnd, Win32EventPayload::KeyUp(code, mods));
         }
         WM_CHAR => {
-            if let Some(ch) = char::from_u32(w_param as u32)
-                && !ch.is_control()
-            {
+            let decoded: Option<char> =
+                WIN32_PENDING_HIGH_SURROGATE.with(|cell: &Cell<Option<u16>>| {
+                    let mut pending: Option<u16> = cell.get();
+                    let out: Option<char> = decode_utf16_wm_char(&mut pending, w_param as u16);
+                    cell.set(pending);
+                    out
+                });
+            if let Some(ch) = decoded {
                 win32_push_event(hwnd, Win32EventPayload::Text(ch));
             }
         }

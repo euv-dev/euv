@@ -24,9 +24,10 @@ use euv::{
     MobileUploadStrategy, Modifiers, NativeSystemFont, NetworkStatus, PBR_MAX_LOCAL_LIGHTS,
     PBR_PSO_VARIANT_ALPHA_BLEND, PixelDirtyRect, Point, PointerEvent, PresentOutcome, PrimKind,
     QuantizedSkinVertex3D, QuantizedVertex3D, RasterizedGlyph, Rect, RenderMode, SafeAreaInsets,
-    SystemEvent, ThemeMode, WindowEvent, WindowId, damage_region_to_pixel_dirty_rects,
+    SystemEvent, TextStyle, ThemeMode, WindowEvent, WindowId, damage_region_to_pixel_dirty_rects,
     gles3_scissor_from_top_down, gles3_ui_instance_attribs, is_frame_needed,
-    register_external_glyph_rasterizer, register_frame_wakeup, register_native_action_bridge,
+    register_external_cluster_rasterizer, register_external_glyph_rasterizer,
+    register_frame_wakeup, register_native_action_bridge,
     reset_reactive_runtime, select_adaptive_upload_plan,
 };
 use euv_example::{ShowcaseState, create_showcase_app_for_platform};
@@ -102,6 +103,7 @@ static JAVA_VM_REF: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static BRIDGE_CLASS_REF: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static ACTION_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static GLYPH_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static CLUSTER_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static WAKE_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 #[unsafe(no_mangle)]
@@ -252,6 +254,29 @@ fn android_native_action_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
     }
 }
 
+fn decode_android_jni_glyph_bytes(raw: &[u8]) -> Option<RasterizedGlyph> {
+    if raw.len() < 12 {
+        return None;
+    }
+    let out_w: u32 = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+    let out_h: u32 = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
+    let advance: u32 = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]);
+    let needed: usize = (out_w as usize).saturating_mul(out_h as usize);
+    let rgba_needed: usize = needed.saturating_mul(4);
+    if out_w == 0 || out_h == 0 || needed == 0 {
+        return None;
+    }
+    if raw.len() == 12 + rgba_needed {
+        let rgba: Vec<u8> = raw[12..12 + rgba_needed].to_vec();
+        return Some(RasterizedGlyph::new(out_w, out_h, advance.max(1), rgba));
+    }
+    if raw.len() < 12 + needed {
+        return None;
+    }
+    let coverage: Vec<u8> = raw[12..12 + needed].to_vec();
+    Some(RasterizedGlyph::new(out_w, out_h, advance.max(1), coverage))
+}
+
 fn android_jni_rasterize_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     let env_ptr: *mut c_void = ACTIVE_JNI_ENV.with(Cell::get);
     let cls_ptr: JClass = BRIDGE_CLASS_REF.load(Ordering::Acquire);
@@ -291,15 +316,65 @@ fn android_jni_rasterize_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
         if region_threw {
             return None;
         }
-        let out_w: u32 = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
-        let out_h: u32 = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
-        let advance: u32 = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]);
-        let needed: usize = (out_w as usize).saturating_mul(out_h as usize);
-        if out_w == 0 || out_h == 0 || total_len < 12 + needed {
+        decode_android_jni_glyph_bytes(&raw)
+    }
+}
+
+fn android_jni_rasterize_cluster(
+    cluster: &str,
+    physical_size: f32,
+    style: TextStyle,
+) -> Option<RasterizedGlyph> {
+    let env_ptr: *mut c_void = ACTIVE_JNI_ENV.with(Cell::get);
+    let cls_ptr: JClass = BRIDGE_CLASS_REF.load(Ordering::Acquire);
+    let mid_ptr: JMethodId = CLUSTER_METHOD.load(Ordering::Acquire);
+    if env_ptr.is_null() || cls_ptr.is_null() || mid_ptr.is_null() || cluster.is_empty() {
+        return None;
+    }
+    let c_cluster: CString = CString::new(cluster).ok()?;
+    let size_px: f32 = physical_size.clamp(6.0, 512.0);
+    let style_key: GlyphKey = GlyphKey::from_text_style('A', size_px, style);
+    let style_flags: i32 = (if style_key.get_bold() { 1 } else { 0 })
+        | (if style_key.get_italic() { 2 } else { 0 })
+        | (if style_key.get_monospace() { 4 } else { 0 });
+    let env: JniEnv = env_ptr.cast();
+    unsafe {
+        let table: &JniNativeInterface = &*(*env);
+        let j_text: JObject = (table.new_string_utf)(env, c_cluster.as_ptr());
+        if jni_clear_pending_exception(env) || j_text.is_null() {
+            if !j_text.is_null() {
+                (table.delete_local_ref)(env, j_text);
+            }
             return None;
         }
-        let coverage: Vec<u8> = raw[12..12 + needed].to_vec();
-        Some(RasterizedGlyph::new(out_w, out_h, advance.max(1), coverage))
+        let args: [JValue; 3] = [
+            JValue { l: j_text },
+            JValue { f: size_px },
+            JValue { i: style_flags },
+        ];
+        let arr: JByteArray = (table.call_static_object_method_a)(env, cls_ptr, mid_ptr, args.as_ptr());
+        let call_threw: bool = jni_clear_pending_exception(env);
+        (table.delete_local_ref)(env, j_text);
+        if call_threw || arr.is_null() {
+            if !arr.is_null() {
+                (table.delete_local_ref)(env, arr);
+            }
+            return None;
+        }
+        let len_i32: i32 = (table.get_array_length)(env, arr);
+        if jni_clear_pending_exception(env) || len_i32 < 12 {
+            (table.delete_local_ref)(env, arr);
+            return None;
+        }
+        let total_len: usize = len_i32 as usize;
+        let mut raw: Vec<u8> = vec![0u8; total_len];
+        (table.get_byte_array_region)(env, arr, 0, len_i32, raw.as_mut_ptr().cast::<i8>());
+        let region_threw: bool = jni_clear_pending_exception(env);
+        (table.delete_local_ref)(env, arr);
+        if region_threw {
+            return None;
+        }
+        decode_android_jni_glyph_bytes(&raw)
     }
 }
 
@@ -3636,6 +3711,13 @@ pub extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeCreate(
                     c"(IFI)[B".as_ptr(),
                 );
                 let _: bool = jni_clear_pending_exception(env);
+                let cluster_mid: JMethodId = (table.get_static_method_id)(
+                    env,
+                    global_cls,
+                    c"rasterizeCluster".as_ptr(),
+                    c"(Ljava/lang/String;FI)[B".as_ptr(),
+                );
+                let _: bool = jni_clear_pending_exception(env);
                 let wake_mid: JMethodId = (table.get_static_method_id)(
                     env,
                     global_cls,
@@ -3652,6 +3734,10 @@ pub extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeCreate(
                     if !glyph_mid.is_null() {
                         GLYPH_METHOD.store(glyph_mid, Ordering::Release);
                         register_external_glyph_rasterizer(android_jni_rasterize_glyph);
+                    }
+                    if !cluster_mid.is_null() {
+                        CLUSTER_METHOD.store(cluster_mid, Ordering::Release);
+                        register_external_cluster_rasterizer(Some(android_jni_rasterize_cluster));
                     }
                     if !wake_mid.is_null() {
                         WAKE_METHOD.store(wake_mid, Ordering::Release);

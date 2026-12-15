@@ -14,4 +14,6 @@ thread_local! {
     pub(crate) static WIN32_EVENT_QUEUE: RefCell<Vec<Win32QueuedEvent>> = const { RefCell::new(Vec::new()) };
     /// Thread-local cached high-resolution Win32 waitable timer handle breaking the 15.625ms sleep cap.
     pub(crate) static WIN32_WAITABLE_TIMER: Cell<isize> = const { Cell::new(0) };
+    /// Thread-local pending UTF-16 high surrogate carried across consecutive Win32 `WM_CHAR` messages for supplementary-plane emoji.
+    pub(crate) static WIN32_PENDING_HIGH_SURROGATE: Cell<Option<u16>> = const { Cell::new(None) };
 }
