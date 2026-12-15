@@ -622,4 +622,71 @@ fn docs_search_ranks_exact_and_prefix_titles_above_route_summary_and_body() {
             "Miscellaneous",
         ]
     );
+    let long_para: String = format!(
+        "{} reactive signal {} {}",
+        "prefix ".repeat(14),
+        "中文🚀",
+        "suffix ".repeat(14)
+    );
+    let snippet_page: DocPage = parse_markdown_page(
+        "/guides/snippets",
+        "Guides",
+        &format!(
+            "---\ntitle: Snippets\ntagline: Compact summary text\n---\n\n## Section Heading\n\n{long_para}\n\n```rust\nlet token_code = 42;\n```\n\n![Architecture diagram](./arch.png)\n\n| Metric | Value |\n| :--- | :--- |\n| latency_p95 | 0.42ms |\n\n---\n"
+        ),
+    );
+    assert_eq!(snippet_page.search_snippet("   ", 40), None);
+    assert_eq!(
+        snippet_page.search_snippet("compact", 40).as_deref(),
+        Some("Compact summary text")
+    );
+    let windowed: String = snippet_page
+        .search_snippet("signal", 32)
+        .expect("windowed paragraph snippet");
+    assert!(windowed.starts_with('…') && windowed.ends_with('…'));
+    assert!(windowed.contains("signal"));
+    assert!(
+        snippet_page
+            .search_snippet("token_code", 40)
+            .expect("code snippet")
+            .contains("token_code")
+    );
+    assert!(
+        snippet_page
+            .search_snippet("diagram", 40)
+            .expect("image alt snippet")
+            .contains("Architecture diagram")
+    );
+    assert!(
+        snippet_page
+            .search_snippet("Metric", 40)
+            .expect("table header snippet")
+            .contains("Metric")
+    );
+    assert!(
+        snippet_page
+            .search_snippet("latency_p95", 40)
+            .expect("table cell snippet")
+            .contains("latency_p95")
+    );
+    assert_eq!(
+        snippet_page.search_snippet("nonexistent_term_xyz", 40),
+        None
+    );
+    let hit_site: DocSite =
+        DocSite::new("Docs".to_string(), "Test".to_string(), vec![snippet_page]);
+    let all_hits: Vec<(&DocPage, u8, Option<String>)> = hit_site.search_hits("", 40);
+    assert_eq!(all_hits.len(), 1);
+    assert_eq!(all_hits[0].1, 0);
+    assert_eq!(all_hits[0].2.as_deref(), Some("Compact summary text"));
+    let matched_hits: Vec<(&DocPage, u8, Option<String>)> = hit_site.search_hits("latency_p95", 40);
+    assert_eq!(matched_hits.len(), 1);
+    assert_eq!(matched_hits[0].1, 5);
+    assert!(
+        matched_hits[0]
+            .2
+            .as_deref()
+            .expect("matched snippet")
+            .contains("latency_p95")
+    );
 }

@@ -16,7 +16,7 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
     let bio: Signal<String> = state.get_bio();
     let domain_val: Signal<String> = state.get_lab_input_group_val();
     let email_val: Signal<String> = Signal::new(FORMS_EMAIL_INITIAL.to_string());
-    let secret_val: Signal<String> = Signal::new(FORMS_SECRET_INITIAL.to_string());
+    let secret_val: Signal<String> = Signal::new(String::new());
     let locked_val: Signal<String> = Signal::new(FORMS_LOCKED_INITIAL.to_string());
     let handle_input: NodeId = view! {
         EuvInput {

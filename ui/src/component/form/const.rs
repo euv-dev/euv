@@ -48,3 +48,12 @@ pub(crate) const INPUT_CTX_LABEL_PASTE: &str = "Paste";
 
 /// Accessible and visible label for the Select All context menu action.
 pub(crate) const INPUT_CTX_LABEL_SELECT_ALL: &str = "Select All";
+
+/// Accessible label for the password visibility toggle when the field is currently masked.
+pub(crate) const PASSWORD_TOGGLE_A11Y_SHOW: &str = "Show password";
+
+/// Accessible label for the password visibility toggle when plaintext is currently visible.
+pub(crate) const PASSWORD_TOGGLE_A11Y_HIDE: &str = "Hide password";
+
+/// Vector icon canvas size in logical pixels for the password visibility toggle button.
+pub(crate) const PASSWORD_TOGGLE_ICON_PX: f32 = 16.0;

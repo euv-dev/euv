@@ -16,6 +16,7 @@ mod parallel;
 mod platform;
 mod reactive;
 mod render;
+mod resource;
 mod runtime;
 mod scene;
 mod style;
@@ -29,8 +30,8 @@ mod tests;
 
 pub use {
     app::*, dynamic::*, font::*, game::*, layout::*, media::*, panic_forensics::*, parallel::*,
-    platform::*, reactive::*, render::*, runtime::*, scene::*, style::*, sync_lock::*, system::*,
-    window::*,
+    platform::*, reactive::*, render::*, resource::*, runtime::*, scene::*, style::*, sync_lock::*,
+    system::*, window::*,
 };
 
 #[cfg(all(test, target_os = "linux"))]
@@ -78,9 +79,11 @@ use std::process::{Command, Stdio};
 use std::ptr::copy_nonoverlapping;
 #[cfg(any(all(unix, not(target_os = "android")), windows))]
 use std::ptr::null;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 #[cfg(any(test, windows, target_os = "android", target_os = "linux"))]
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SendError, SyncSender, sync_channel};
+use std::sync::mpsc::{RecvTimeoutError, SendError, SyncSender, sync_channel};
 #[cfg(target_arch = "wasm32")]
 use std::sync::{Arc, OnceLock};
 #[cfg(any(test, windows, target_os = "android", target_os = "linux"))]
@@ -136,6 +139,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::{
     runtime::{Handle, RuntimeFlavor},
+    sync::{Mutex, MutexGuard},
     task::block_in_place,
 };
 use {

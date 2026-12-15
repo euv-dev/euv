@@ -27,7 +27,6 @@ pub(crate) const FORMS_EMAIL_INITIAL: &str = "invalid-email";
 pub(crate) const FORMS_EMAIL_PLACEHOLDER: &str = "team@euv.dev";
 pub(crate) const FORMS_EMAIL_ERROR: &str = "Enter a valid address containing '@' and a domain.";
 pub(crate) const FORMS_FIELD_SECRET: &str = "API Signing Secret";
-pub(crate) const FORMS_SECRET_INITIAL: &str = "euv_live_9482";
 pub(crate) const FORMS_SECRET_PLACEHOLDER: &str = "Secret token...";
 pub(crate) const FORMS_FIELD_LOCKED: &str = "Read-Only Environment";
 pub(crate) const FORMS_LOCKED_INITIAL: &str = "production-us-west";

@@ -5,6 +5,7 @@
 //! euv and euv-ui.
 
 mod codec;
+mod command;
 mod generator;
 mod model;
 mod parser;
@@ -18,7 +19,7 @@ mod tests;
 
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub use bundle::*;
-pub use {codec::*, generator::*, model::*, parser::*, viewer::*};
+pub use {codec::*, command::*, generator::*, model::*, parser::*, viewer::*};
 
 pub(crate) use parser::{
     deduplicate_slug, heading_level_num, load_doc_site_excluding, section_sort_rank,
