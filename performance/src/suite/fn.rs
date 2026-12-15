@@ -2352,6 +2352,119 @@ pub fn bench_ui_datatable_filter_select(iterations: usize) -> BenchMetric {
     )
 }
 
+/// Benchmarks `render_echart_in_viewport` with strict viewport clipping across repeated narrow-card renders.
+///
+/// # Arguments
+///
+/// - `usize` - Number of clipped chart display-list renders to measure.
+///
+/// # Returns
+///
+/// - `BenchMetric` - Measured clipped chart render throughput and latency.
+#[must_use]
+pub fn bench_ui_echart_clipped_render(iterations: usize) -> BenchMetric {
+    reset_reactive_runtime();
+    let count: usize = iterations.max(1);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let opt: EuvChartOption = EuvChartOption::default()
+        .title(EuvChartTitle::new(BENCH_ECHART_TITLE))
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .x_axis(EuvChartAxis::category(vec![
+            "Q1".to_string(),
+            "Q2".to_string(),
+            "Q3".to_string(),
+            "Q4".to_string(),
+            "Q5".to_string(),
+            "Q6".to_string(),
+        ]))
+        .y_axis(EuvChartAxis::default())
+        .add_series(EuvChartSeries::new(
+            BENCH_ECHART_SERIES,
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
+                14.0, 28.0, 22.0, 39.0, 31.0, 46.0,
+            ])),
+        ));
+    let state: EuvChartState = EuvChartState::from_option(&opt);
+    let bounds: Rect = Rect::new(0.0, 0.0, 480.0, 192.0);
+    let visible: Rect = Rect::new(0.0, 0.0, 240.0, 192.0);
+    let start: Instant = Instant::now();
+    let mut total_cmds: usize = 0;
+    for _ in 0..count {
+        let mut dl: DisplayList = DisplayList::default();
+        let _: EuvChartRenderResult =
+            render_echart_in_viewport(&opt, &state, bounds, visible, tokens, &mut dl);
+        total_cmds += dl.get_commands().len();
+    }
+    build_metric(
+        BENCH_UI_ECHART_CLIP_NAME,
+        count,
+        start.elapsed(),
+        format!("draws={total_cmds} visible=240x192"),
+    )
+}
+
+/// Benchmarks mounting and stepping `EuvInput::trailing` paired with `EuvChatMessage` bubbles across frames.
+///
+/// # Arguments
+///
+/// - `usize` - Number of mount-and-frame cycles to measure.
+///
+/// # Returns
+///
+/// - `BenchMetric` - Measured trailing-input and chat-bubble mount throughput.
+#[must_use]
+pub fn bench_ui_input_trailing_and_chat_mount(iterations: usize) -> BenchMetric {
+    let count: usize = iterations.max(1);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let start: Instant = Instant::now();
+    let mut rendered_nodes: usize = 0;
+    for _ in 0..count {
+        reset_reactive_runtime();
+        let val_sig: Signal<String> = Signal::new(String::from(BENCH_TITLE));
+        let msg_sig: Signal<String> = Signal::new(String::from(BENCH_CHAT_BODY));
+        let mut cfg: AppConfig = AppConfig::default();
+        let mut win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = win.set_size(420, 480);
+        let _: &mut AppConfig = cfg.set_window(win);
+        rendered_nodes += App::headless(cfg)
+            .map(|mut app: App| {
+                let _: NodeId = app.mount(move || {
+                    let btn: NodeId = EuvButton::new(BENCH_TRAILING_BTN.to_string(), tokens)
+                        .small()
+                        .mount();
+                    let inp: NodeId =
+                        EuvInput::new(val_sig, BENCH_TRAILING_HINT.to_string(), tokens)
+                            .trailing(btn)
+                            .mount();
+                    let msg: NodeId = EuvChatMessage::new(
+                        ChatRole::Assistant,
+                        msg_sig,
+                        Signal::new(false),
+                        tokens,
+                    )
+                    .author(BENCH_CHAT_AUTHOR)
+                    .render();
+                    view! {
+                        column {
+                            { msg }
+                            { inp }
+                        }
+                    }
+                });
+                let _: Result<FrameStats, PlatformError> = app.step_frame();
+                app.get_scene()
+                    .with_read(|tree: &SceneTree| tree.live_node_count(), 0)
+            })
+            .unwrap_or(0);
+    }
+    build_metric(
+        BENCH_UI_TRAILING_CHAT_NAME,
+        count,
+        start.elapsed(),
+        format!("nodes={rendered_nodes}"),
+    )
+}
+
 /// Runs the complete reproducible benchmark and stress-test suite across reactivity, layout, virtual lists, WASM OTA, high-DPI rendering, input, UI, and game physics.
 ///
 /// # Returns
@@ -2373,7 +2486,7 @@ pub fn run_full_benchmark_suite() -> BenchReport {
 /// - `BenchReport` - Aggregated results for all matching benchmarks.
 #[must_use]
 pub fn run_filtered_benchmark_suite(filter: Option<&str>) -> BenchReport {
-    let entries: [BenchCase; 29] = [
+    let entries: [BenchCase; 31] = [
         BenchCase {
             name: BENCH_REACTIVE_NAME,
             runner: || bench_reactive_signals_and_memos(10_000),
@@ -2485,6 +2598,14 @@ pub fn run_filtered_benchmark_suite(filter: Option<&str>) -> BenchReport {
         BenchCase {
             name: BENCH_UI_DATATABLE_NAME,
             runner: || bench_ui_datatable_filter_select(100),
+        },
+        BenchCase {
+            name: BENCH_UI_ECHART_CLIP_NAME,
+            runner: || bench_ui_echart_clipped_render(120),
+        },
+        BenchCase {
+            name: BENCH_UI_TRAILING_CHAT_NAME,
+            runner: || bench_ui_input_trailing_and_chat_mount(12),
         },
         BenchCase {
             name: TTFF_BENCH_NAME,
