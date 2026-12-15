@@ -37,6 +37,7 @@ mod reactive;
 mod reactive_coherency;
 mod render;
 mod render_scratch;
+mod resource;
 mod runtime_prod;
 mod scroll_chain;
 mod scroll_smooth;

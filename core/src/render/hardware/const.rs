@@ -60,12 +60,14 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     let corner = corners[vid % 6u];
     let vp = max(u_layer.viewport, vec2<f32>(1.0, 1.0));
     let kind = inst.kind_flags & 0xFu;
+    let sub_kind = (inst.kind_flags >> 4u) & 0x3u;
     let params = unpack2x16float(inst.extra_param);
     let raw_origin = inst.rect.xy - u_layer.scroll_offset;
     let snap_bounds = (kind == 7u || kind == 8u) || (kind == 0u && (params.x > 0.0 || inst.rect.z <= 2.5 || inst.rect.w <= 2.5));
+    let snap_origin = (kind == 3u || kind == 4u) || (kind == 5u && sub_kind == 1u);
     let snap_p0 = floor(raw_origin + vec2<f32>(0.5, 0.5));
     let snap_p1 = max(floor(raw_origin + inst.rect.zw + vec2<f32>(0.5, 0.5)), snap_p0 + vec2<f32>(1.0, 1.0));
-    let quad_origin = select(raw_origin, snap_p0, snap_bounds);
+    let quad_origin = select(raw_origin, snap_p0, snap_bounds || snap_origin);
     let quad_size = select(inst.rect.zw, snap_p1 - snap_p0, snap_bounds);
     let px = quad_origin + corner * quad_size;
     let ndc = vec2<f32>((px.x / vp.x) * 2.0 - 1.0, 1.0 - (px.y / vp.y) * 2.0);
@@ -188,14 +190,24 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         return vec4<f32>(clamp(in.color.rgb + vec3<f32>(d, d, d), vec3<f32>(0.0), vec3<f32>(1.0)), clamp(sa + d * 0.5, 0.0, 1.0) * clip_cov);
     }
     if (kind == 3u) {
-        let glyph_cov = textureSample(glyph_atlas_r8, u_sampler, in.uv).r;
+        let gd = vec2<i32>(textureDimensions(glyph_atlas_r8));
+        let gc = clamp(vec2<i32>(floor(in.uv * vec2<f32>(gd))), vec2<i32>(0, 0), max(gd - vec2<i32>(1, 1), vec2<i32>(0, 0)));
+        let glyph_cov = textureLoad(glyph_atlas_r8, gc, 0).r;
         return vec4<f32>(in.color.rgb, clamp(in.color.a * glyph_cov, 0.0, 1.0) * clip_cov);
     }
     if (kind == 4u) {
-        let emoji = textureSample(glyph_atlas_rgba8, u_sampler, in.uv);
+        let ed = vec2<i32>(textureDimensions(glyph_atlas_rgba8));
+        let ec = clamp(vec2<i32>(floor(in.uv * vec2<f32>(ed))), vec2<i32>(0, 0), max(ed - vec2<i32>(1, 1), vec2<i32>(0, 0)));
+        let emoji = textureLoad(glyph_atlas_rgba8, ec, 0);
         return vec4<f32>(emoji.rgb, emoji.a * in.color.a * clip_cov);
     }
     if (kind == 5u) {
+        if (sub_kind == 1u) {
+            let id = vec2<i32>(textureDimensions(image_tex));
+            let ic = clamp(vec2<i32>(floor(in.uv * vec2<f32>(id))), vec2<i32>(0, 0), max(id - vec2<i32>(1, 1), vec2<i32>(0, 0)));
+            let texel = textureLoad(image_tex, ic, 0);
+            return vec4<f32>(texel.rgb * in.color.rgb, texel.a * in.color.a * clip_cov);
+        }
         let texel = textureSample(image_tex, u_sampler, in.uv);
         return vec4<f32>(texel.rgb * in.color.rgb, texel.a * in.color.a * cov_box * clip_cov);
     }
@@ -404,12 +416,14 @@ vertex QuadIn euv_ui_vertex(
     float2 corner = corners[vid % 6u];
     float2 vp = max(layer.viewport_size, float2(1.0f, 1.0f));
     uint kind = inst.kind_flags & 0xFu;
+    uint sub_kind = (inst.kind_flags >> 4u) & 0x3u;
     float2 params = float2(as_type<half2>(inst.extra_param));
     float2 raw_origin = inst.rect.xy - layer.scroll_offset;
     bool snap_bounds = (kind == 7u || kind == 8u) || (kind == 0u && (params.x > 0.0f || inst.rect.z <= 2.5f || inst.rect.w <= 2.5f));
+    bool snap_origin = (kind == 3u || kind == 4u) || (kind == 5u && sub_kind == 1u);
     float2 snap_p0 = floor(raw_origin + 0.5f);
     float2 snap_p1 = max(floor(raw_origin + inst.rect.zw + 0.5f), snap_p0 + 1.0f);
-    float2 quad_origin = snap_bounds ? snap_p0 : raw_origin;
+    float2 quad_origin = (snap_bounds || snap_origin) ? snap_p0 : raw_origin;
     float2 quad_size = snap_bounds ? (snap_p1 - snap_p0) : inst.rect.zw;
     float2 px = quad_origin + corner * quad_size;
     float2 ndc = float2((px.x / vp.x) * 2.0f - 1.0f, 1.0f - (px.y / vp.y) * 2.0f);
@@ -513,6 +527,7 @@ fragment float4 euv_ui_fragment(
         }
     }
     constexpr sampler linear_sampler(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
+    constexpr sampler nearest_sampler(mag_filter::nearest, min_filter::nearest, address::clamp_to_edge);
     uint kind = in.kind_flags & 0xFu;
     uint sub_kind = (in.kind_flags >> 4u) & 0x3u;
     float r_top = (in.local_pos.x < 0.0f) ? in.radii.x : in.radii.y;
@@ -539,14 +554,18 @@ fragment float4 euv_ui_fragment(
         return float4(clamp(in.color.rgb + d, 0.0f, 1.0f), clamp(sa + d * 0.5f, 0.0f, 1.0f) * clip_cov);
     }
     if (kind == 3u) {
-        float glyph_cov = glyph_atlas_r8.sample(linear_sampler, in.uv).r;
+        float glyph_cov = glyph_atlas_r8.sample(nearest_sampler, in.uv).r;
         return float4(in.color.rgb, clamp(in.color.a * glyph_cov, 0.0f, 1.0f) * clip_cov);
     }
     if (kind == 4u) {
-        float4 emoji = glyph_atlas_rgba8.sample(linear_sampler, in.uv);
+        float4 emoji = glyph_atlas_rgba8.sample(nearest_sampler, in.uv);
         return float4(emoji.rgb, emoji.a * in.color.a * clip_cov);
     }
     if (kind == 5u) {
+        if (sub_kind == 1u) {
+            float4 texel = image_tex.sample(nearest_sampler, in.uv);
+            return float4(texel.rgb * in.color.rgb, texel.a * in.color.a * clip_cov);
+        }
         float4 texel = image_tex.sample(linear_sampler, in.uv);
         return float4(texel.rgb * in.color.rgb, texel.a * in.color.a * cov_box * clip_cov);
     }
@@ -747,12 +766,14 @@ vec4 unpack_rgba8(uint c) {
 void main() {
     vec2 vp = max(u_viewport, vec2(1.0));
     uint kind = a_kind_extra.x & 0xFu;
+    uint sub_kind = (a_kind_extra.x >> 4u) & 0x3u;
     vec2 params = unpackHalf2x16(a_kind_extra.y);
     vec2 raw_origin = a_rect.xy - u_scroll_offset - u_tile_origin;
     bool snap_bounds = (kind == 7u || kind == 8u) || (kind == 0u && (params.x > 0.0 || a_rect.z <= 2.5 || a_rect.w <= 2.5));
+    bool snap_origin = (kind == 3u || kind == 4u) || (kind == 5u && sub_kind == 1u);
     vec2 snap_p0 = floor(raw_origin + 0.5);
     vec2 snap_p1 = max(floor(raw_origin + a_rect.zw + 0.5), snap_p0 + 1.0);
-    vec2 quad_origin = snap_bounds ? snap_p0 : raw_origin;
+    vec2 quad_origin = (snap_bounds || snap_origin) ? snap_p0 : raw_origin;
     vec2 quad_size = snap_bounds ? (snap_p1 - snap_p0) : a_rect.zw;
     vec2 px = quad_origin + a_corner * quad_size;
     vec2 ndc = vec2((px.x / vp.x) * 2.0 - 1.0, 1.0 - (px.y / vp.y) * 2.0);
@@ -909,16 +930,27 @@ void main() {
         return;
     }
     if (kind == 3u) {
-        float glyph_cov = texture(u_glyph_r8, v_uv).r;
+        ivec2 gd = textureSize(u_glyph_r8, 0);
+        ivec2 gc = clamp(ivec2(floor(v_uv * vec2(gd))), ivec2(0), max(gd - ivec2(1), ivec2(0)));
+        float glyph_cov = texelFetch(u_glyph_r8, gc, 0).r;
         frag_color = vec4(v_color.rgb, clamp(v_color.a * glyph_cov, 0.0, 1.0) * clip_cov);
         return;
     }
     if (kind == 4u) {
-        vec4 emoji = texture(u_glyph_rgba8, v_uv);
+        ivec2 ed = textureSize(u_glyph_rgba8, 0);
+        ivec2 ec = clamp(ivec2(floor(v_uv * vec2(ed))), ivec2(0), max(ed - ivec2(1), ivec2(0)));
+        vec4 emoji = texelFetch(u_glyph_rgba8, ec, 0);
         frag_color = vec4(emoji.rgb, emoji.a * v_color.a * clip_cov);
         return;
     }
     if (kind == 5u) {
+        if (sub_kind == 1u) {
+            ivec2 id = textureSize(u_image_tex, 0);
+            ivec2 ic = clamp(ivec2(floor(v_uv * vec2(id))), ivec2(0), max(id - ivec2(1), ivec2(0)));
+            vec4 texel = texelFetch(u_image_tex, ic, 0);
+            frag_color = vec4(texel.rgb * v_color.rgb, texel.a * v_color.a * clip_cov);
+            return;
+        }
         vec4 texel = texture(u_image_tex, v_uv);
         frag_color = vec4(texel.rgb * v_color.rgb, texel.a * v_color.a * cov_box * clip_cov);
         return;
@@ -1119,12 +1151,14 @@ PSInput VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float2 corner = corners[vid % 6u];
     float2 vp = max(viewport_size, float2(1.0, 1.0));
     uint kind = inst.kind_flags & 0xFu;
+    uint sub_kind = (inst.kind_flags >> 4u) & 0x3u;
     float2 params = float2(f16tof32(inst.extra_param & 0xFFFFu), f16tof32(inst.extra_param >> 16u));
     float2 raw_origin = inst.rect.xy - scroll_offset;
     bool snap_bounds = (kind == 7u || kind == 8u) || (kind == 0u && (params.x > 0.0 || inst.rect.z <= 2.5 || inst.rect.w <= 2.5));
+    bool snap_origin = (kind == 3u || kind == 4u) || (kind == 5u && sub_kind == 1u);
     float2 snap_p0 = floor(raw_origin + 0.5);
     float2 snap_p1 = max(floor(raw_origin + inst.rect.zw + 0.5), snap_p0 + 1.0);
-    float2 quad_origin = snap_bounds ? snap_p0 : raw_origin;
+    float2 quad_origin = (snap_bounds || snap_origin) ? snap_p0 : raw_origin;
     float2 quad_size = snap_bounds ? (snap_p1 - snap_p0) : inst.rect.zw;
     float2 px = quad_origin + corner * quad_size;
     float2 ndc = float2((px.x / vp.x) * 2.0 - 1.0, 1.0 - (px.y / vp.y) * 2.0);
@@ -1247,14 +1281,30 @@ float4 PSMain(PSInput input) : SV_TARGET {
         return float4(saturate(input.color.rgb + d), saturate(sa + d * 0.5) * clip_cov);
     }
     if (kind == 3u) {
-        float glyph_cov = GlyphAtlasR8.Sample(LinearSampler, input.uv);
+        uint gw;
+        uint gh;
+        GlyphAtlasR8.GetDimensions(gw, gh);
+        int2 gc = clamp(int2(floor(input.uv * float2(gw, gh))), int2(0, 0), max(int2(gw, gh) - int2(1, 1), int2(0, 0)));
+        float glyph_cov = GlyphAtlasR8.Load(int3(gc, 0));
         return float4(input.color.rgb, saturate(input.color.a * glyph_cov) * clip_cov);
     }
     if (kind == 4u) {
-        float4 emoji = GlyphAtlasRgba8.Sample(LinearSampler, input.uv);
+        uint ew;
+        uint eh;
+        GlyphAtlasRgba8.GetDimensions(ew, eh);
+        int2 ec = clamp(int2(floor(input.uv * float2(ew, eh))), int2(0, 0), max(int2(ew, eh) - int2(1, 1), int2(0, 0)));
+        float4 emoji = GlyphAtlasRgba8.Load(int3(ec, 0));
         return float4(emoji.rgb, emoji.a * input.color.a * clip_cov);
     }
     if (kind == 5u) {
+        if (sub_kind == 1u) {
+            uint iw;
+            uint ih;
+            ImageTex.GetDimensions(iw, ih);
+            int2 ic = clamp(int2(floor(input.uv * float2(iw, ih))), int2(0, 0), max(int2(iw, ih) - int2(1, 1), int2(0, 0)));
+            float4 texel = ImageTex.Load(int3(ic, 0));
+            return float4(texel.rgb * input.color.rgb, texel.a * input.color.a * clip_cov);
+        }
         float4 texel = ImageTex.Sample(LinearSampler, input.uv);
         return float4(texel.rgb * input.color.rgb, texel.a * input.color.a * cov_box * clip_cov);
     }

@@ -427,3 +427,107 @@ fn focused_control_rings_track_theme_updates_across_all_schemes() {
         }
     }
 }
+
+#[test]
+fn password_input_clears_placeholder_initial_value_and_toggles_plaintext_without_overlap() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let placeholder_text: String = "Secret token...".to_string();
+    let value: Signal<String> = Signal::new(placeholder_text.clone());
+    let root_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let root_capture: Rc<Cell<NodeId>> = Rc::clone(&root_ref);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(480, 320).clone());
+    let mut app: App = App::headless(config).unwrap();
+    let _: NodeId = app.mount(move || {
+        let pwd: NodeId = EuvInput::new(value, placeholder_text, tokens)
+            .password(true)
+            .mount();
+        root_capture.set(pwd);
+        pwd
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(value.get_untracked().is_empty());
+    let _: bool = value.set("my_secret_123".to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let root_id: NodeId = root_ref.get();
+    let (input_id, btn_id, input_bounds, btn_bounds, initial_masked): (
+        NodeId,
+        NodeId,
+        Rect,
+        Rect,
+        bool,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let children: Vec<NodeId> = tree.children_vec(root_id);
+            let in_id: NodeId = children[0];
+            let toggle_id: NodeId = children[1];
+            let in_node: &SceneNode = tree.get_node(in_id).unwrap();
+            let toggle_node: &SceneNode = tree.get_node(toggle_id).unwrap();
+            let masked: bool = match in_node.get_kind() {
+                NodeKind::Input(st) => st.get_password(),
+                _ => false,
+            };
+            (
+                in_id,
+                toggle_id,
+                in_node.get_layout_box().get_bounds(),
+                toggle_node.get_layout_box().get_bounds(),
+                masked,
+            )
+        },
+        (
+            NodeId::default(),
+            NodeId::default(),
+            Rect::default(),
+            Rect::default(),
+            false,
+        ),
+    );
+    assert!(initial_masked);
+    assert!(input_bounds.get_width() > 0.0);
+    assert!(btn_bounds.get_width() > 0.0);
+    assert!(input_bounds.right() <= btn_bounds.get_x() + 0.5);
+    let click_x: f32 = btn_bounds.get_x() + btn_bounds.get_width() * 0.5;
+    let click_y: f32 = btn_bounds.get_y() + btn_bounds.get_height() * 0.5;
+    let wid: WindowId = app.get_window_state().get_id();
+    let click_ev: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        Point::new(click_x, click_y),
+        PointerButton::Primary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, click_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, click_ev));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (masked_after_show, btn_label_show): (bool, String) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let masked: bool = match tree.get_node(input_id).unwrap().get_kind() {
+                NodeKind::Input(st) => st.get_password(),
+                _ => true,
+            };
+            let lbl: String = tree
+                .get_node(btn_id)
+                .and_then(|n: &SceneNode| n.a11y_props_ref())
+                .map(|p: &A11yProps| p.get_label().to_string())
+                .unwrap_or_default();
+            (masked, lbl)
+        },
+        (true, String::new()),
+    );
+    assert!(!masked_after_show);
+    assert_eq!(btn_label_show, "Hide password");
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, click_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, click_ev));
+    let _: FrameStats = app.step_frame().unwrap();
+    let masked_after_hide: bool = app.get_scene().with_read(
+        |tree: &SceneTree| match tree.get_node(input_id).unwrap().get_kind() {
+            NodeKind::Input(st) => st.get_password(),
+            _ => false,
+        },
+        false,
+    );
+    assert!(masked_after_hide);
+}

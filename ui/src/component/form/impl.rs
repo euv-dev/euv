@@ -101,9 +101,18 @@ impl EuvInput {
         let theme_palette: ThemePalette = init_tok.get_palette();
         let theme_geometry: ThemeGeometry = init_tok.get_geometry();
         let sig: Signal<String> = self.get_value();
-        let initial: String = sig.get_untracked();
-        let caret: usize = initial.len();
         let password: bool = self.get_password();
+        let Self { placeholder, .. } = self;
+        let placeholder_owned: String = placeholder.clone();
+        let raw_initial: String = sig.get_untracked();
+        let initial: String =
+            if password && !placeholder_owned.is_empty() && raw_initial == placeholder_owned {
+                let _: bool = sig.set_if_changed(String::new());
+                String::new()
+            } else {
+                raw_initial
+            };
+        let caret: usize = initial.len();
         let initial_a11y: String = if password {
             String::new()
         } else {
@@ -112,8 +121,6 @@ impl EuvInput {
         let disabled: bool = self.get_disabled();
         let borderless: bool = self.get_borderless();
         let input_size: EuvInputSize = self.get_size();
-        let Self { placeholder, .. } = self;
-        let placeholder_owned: String = placeholder.clone();
         let a11y_label: String = placeholder_owned.clone();
         let surface_role: SurfaceRole = if disabled {
             SurfaceRole::Muted
@@ -178,13 +185,121 @@ impl EuvInput {
                 let _: bool = sig.set_if_changed(val.clone());
             }
         };
-        let node: NodeId = view! {
+        if !password {
+            let node: NodeId = view! {
+                input {
+                    style: style
+                    value: initial.clone()
+                    placeholder: placeholder_owned
+                    caret: caret
+                    password: false
+                    multiline: false
+                    disabled: disabled
+                    focusable: !disabled
+                    role: A11yRole::TextInput
+                    a11y_label: a11y_label.clone()
+                    a11y_value: initial_a11y
+                    a11y_disabled: disabled
+                    on_change: on_input_change
+                }
+            };
+            attach_input_context_menu(node, base_tokens);
+            let handle: SceneHandle = ctx.get_scene().clone();
+            let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+            let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
+            let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let next_val: String = sig.get();
+                    let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                    let theme_changed: bool = prev_key.replace(live_tok.key()) != live_tok.key();
+                    let fallback_label: Rc<str> = a11y_fallback.clone();
+                    handle.mutate(move |tree: &mut SceneTree| {
+                        let mut changed: bool = false;
+                        if let Some(item_count) = tree.get_node_mut(node) {
+                            if let NodeKind::Input(input_state) = item_count.get_mut_kind()
+                                && input_state.get_value() != &next_val
+                            {
+                                let len: usize = next_val.len();
+                                input_state.set_value(next_val.clone());
+                                input_state.set_caret(len);
+                                changed = true;
+                            }
+                            if theme_changed {
+                                let live_p: ThemePalette = live_tok.get_palette();
+                                let live_g: ThemeGeometry = live_tok.get_geometry();
+                                let surf: SurfaceColors = live_p.surface(surface_role);
+                                let computed_style: &mut Style = item_count.get_mut_style();
+                                computed_style.get_mut_text().set_color(surf.get_fg());
+                                if !borderless {
+                                    computed_style
+                                        .get_mut_paint()
+                                        .set_background(Some(surf.get_bg()))
+                                        .set_border(Border::new(
+                                            live_g.get_border_width(),
+                                            surf.get_border(),
+                                        ))
+                                        .set_focus_ring(Some(Border::new(
+                                            live_g.get_ring_width(),
+                                            live_p.get_ring(),
+                                        )));
+                                } else {
+                                    computed_style.get_mut_paint().set_focus_ring(None);
+                                }
+                                changed = true;
+                            }
+                            if let Some(a11y) = item_count.get_mut_a11y().as_mut() {
+                                a11y.set_value(next_val.clone());
+                                a11y.set_disabled(disabled);
+                            } else {
+                                let mut next_a11y: A11yProps =
+                                    A11yProps::new(A11yRole::TextInput, fallback_label.to_string());
+                                next_a11y.set_value(next_val.clone());
+                                next_a11y.set_disabled(disabled);
+                                item_count.set_a11y(Some(next_a11y));
+                            }
+                        }
+                        if changed {
+                            tree.mark_dirty(node, DIRTY_PAINT);
+                        }
+                    });
+                })
+            });
+            ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+                mark_theme_owned(tree, &[node]);
+                tree.attach_scope(node, scope);
+            });
+            return node;
+        }
+        let revealed_sig: Signal<bool> = Signal::new(false);
+        let mut wrapper_style: Style = style;
+        wrapper_style
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Row)
+            .set_align_items(AlignItems::Center)
+            .set_padding(Edges::all(0.0))
+            .set_overflow(Overflow::Hidden);
+        wrapper_style.get_mut_paint().set_focus_ring(None);
+        let mut inner_style: Style = Style::default();
+        inner_style
+            .get_mut_layout()
+            .set_flex_grow(1.0)
+            .set_flex_shrink(1.0)
+            .set_min_width(Length::Number(0.0))
+            .set_height(Length::Percent(100.0))
+            .set_padding(Edges::new(0.0, SPACE_XS, 0.0, pad_x))
+            .set_overflow(Overflow::Hidden);
+        inner_style.set_text(style.get_text());
+        inner_style
+            .get_mut_paint()
+            .set_background(Some(COLOR_TRANSPARENT))
+            .set_focus_ring(None);
+        let input_node: NodeId = view! {
             input {
-                style: style
+                style: inner_style
                 value: initial.clone()
                 placeholder: placeholder_owned
                 caret: caret
-                password: password
+                password: true
                 multiline: false
                 disabled: disabled
                 focusable: !disabled
@@ -195,80 +310,179 @@ impl EuvInput {
                 on_change: on_input_change
             }
         };
-        attach_input_context_menu(node, base_tokens);
+        attach_input_context_menu(input_node, base_tokens);
+        let btn_w: f32 = ctrl_h.clamp(32.0, 44.0);
+        let btn_hover_bg: Color = theme_palette
+            .interaction_colors(InteractionRole::GhostSurface, false, true, false)
+            .get_bg();
+        let mut toggle_style: Style = style! {
+            Width::Size(Length::Number(btn_w))
+            Height::Size(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::None)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::Center)
+            Paint::Radius(Length::Number(theme_geometry.get_radius_sm().max(0.0)))
+            Paint::Background(COLOR_TRANSPARENT)
+            Interact::StopEvent(Toggle::On)
+        };
+        if !disabled {
+            toggle_style.get_mut_paint().set_cursor(CursorIcon::Pointer);
+        }
+        let icon_style: Style = style! {
+            Width::Size(Length::Number(PASSWORD_TOGGLE_ICON_PX))
+            Height::Size(Length::Number(PASSWORD_TOGGLE_ICON_PX))
+        };
+        let paint_eye = move |bounds: Rect, display_list: &mut DisplayList| {
+            let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+            let stroke_col: Color = live_tok.get_palette().get_muted_foreground();
+            let is_shown: bool = revealed_sig.get_untracked();
+            paint_password_eye_icon(bounds, display_list, stroke_col, is_shown);
+        };
+        let on_toggle_click = move |_: &Event| {
+            if !disabled {
+                let next_show: bool = !revealed_sig.get_untracked();
+                let _: bool = revealed_sig.set_if_changed(next_show);
+            }
+        };
+        let toggle_icon: NodeId = view! {
+            canvas {
+                style: icon_style
+                painter: paint_eye
+            }
+        };
+        let toggle_btn: NodeId = view! {
+            row {
+                style: toggle_style
+                role: A11yRole::Button
+                a11y_label: PASSWORD_TOGGLE_A11Y_SHOW.to_string()
+                a11y_disabled: disabled
+                focusable: false
+                on_click: on_toggle_click
+                { toggle_icon }
+            }
+        };
+        let root_node: NodeId = view! {
+            row {
+                style: wrapper_style
+                role: A11yRole::Group
+                a11y_label: a11y_label.clone()
+                a11y_value: String::new()
+                a11y_disabled: disabled
+                { input_node }
+                { toggle_btn }
+            }
+        };
         let handle: SceneHandle = ctx.get_scene().clone();
         let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
         let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let next_val: String = sig.get();
+                let is_revealed: bool = revealed_sig.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
                 let theme_changed: bool = prev_key.replace(live_tok.key()) != live_tok.key();
                 let fallback_label: Rc<str> = a11y_fallback.clone();
                 handle.mutate(move |tree: &mut SceneTree| {
-                    let mut changed: bool = false;
-                    if let Some(item_count) = tree.get_node_mut(node) {
-                        if let NodeKind::Input(input_state) = item_count.get_mut_kind()
-                            && input_state.get_value() != &next_val
-                        {
-                            let len: usize = next_val.len();
-                            input_state.set_value(next_val.clone());
-                            input_state.set_caret(len);
-                            changed = true;
+                    let mut input_changed: bool = false;
+                    let mut root_changed: bool = false;
+                    let live_p: ThemePalette = live_tok.get_palette();
+                    let live_g: ThemeGeometry = live_tok.get_geometry();
+                    let surf: SurfaceColors = live_p.surface(surface_role);
+                    if let Some(in_node) = tree.get_node_mut(input_node) {
+                        if let NodeKind::Input(input_state) = in_node.get_mut_kind() {
+                            if input_state.get_value() != &next_val {
+                                let len: usize = next_val.len();
+                                input_state.set_value(next_val.clone());
+                                input_state.set_caret(len);
+                                input_changed = true;
+                            }
+                            let want_masked: bool = !is_revealed;
+                            if input_state.get_password() != want_masked {
+                                input_state.set_password(want_masked);
+                                input_changed = true;
+                            }
                         }
                         if theme_changed {
-                            let live_p: ThemePalette = live_tok.get_palette();
-                            let live_g: ThemeGeometry = live_tok.get_geometry();
-                            let surf: SurfaceColors = live_p.surface(surface_role);
-                            let computed_style: &mut Style = item_count.get_mut_style();
-                            computed_style.get_mut_text().set_color(surf.get_fg());
+                            in_node
+                                .get_mut_style()
+                                .get_mut_text()
+                                .set_color(surf.get_fg());
+                            input_changed = true;
+                        }
+                        if let Some(a11y) = in_node.get_mut_a11y().as_mut() {
+                            a11y.set_value(String::new());
+                            a11y.set_disabled(disabled);
+                        } else {
+                            let mut next_a11y: A11yProps =
+                                A11yProps::new(A11yRole::TextInput, fallback_label.to_string());
+                            next_a11y.set_value(String::new());
+                            next_a11y.set_disabled(disabled);
+                            in_node.set_a11y(Some(next_a11y));
+                        }
+                    }
+                    if let Some(wrap_node) = tree.get_node_mut(root_node) {
+                        if theme_changed {
                             if !borderless {
-                                computed_style
+                                wrap_node
+                                    .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(surf.get_bg()))
                                     .set_border(Border::new(
                                         live_g.get_border_width(),
                                         surf.get_border(),
-                                    ))
-                                    .set_focus_ring(Some(Border::new(
-                                        live_g.get_ring_width(),
-                                        live_p.get_ring(),
-                                    )));
-                            } else {
-                                computed_style.get_mut_paint().set_focus_ring(None);
+                                    ));
                             }
-                            changed = true;
+                            root_changed = true;
                         }
-                        if let Some(a11y) = item_count.get_mut_a11y().as_mut() {
-                            a11y.set_value(if password {
-                                String::new()
-                            } else {
-                                next_val.clone()
-                            });
+                        if let Some(a11y) = wrap_node.get_mut_a11y().as_mut() {
+                            a11y.set_value(String::new());
                             a11y.set_disabled(disabled);
-                        } else {
-                            let mut next_a11y: A11yProps =
-                                A11yProps::new(A11yRole::TextInput, fallback_label.to_string());
-                            next_a11y.set_value(if password {
-                                String::new()
-                            } else {
-                                next_val.clone()
-                            });
-                            next_a11y.set_disabled(disabled);
-                            item_count.set_a11y(Some(next_a11y));
                         }
                     }
-                    if changed {
-                        tree.mark_dirty(node, DIRTY_PAINT);
+                    if let Some(btn_node) = tree.get_node_mut(toggle_btn) {
+                        if !disabled {
+                            let hov_bg: Color = live_p
+                                .interaction_colors(
+                                    InteractionRole::GhostSurface,
+                                    false,
+                                    true,
+                                    false,
+                                )
+                                .get_bg();
+                            let mut hov_paint: PaintStyle = btn_node.get_style().get_paint();
+                            let _: &mut PaintStyle = hov_paint.set_background(Some(hov_bg));
+                            let _: &mut SceneNode = btn_node.set_hover_style(Some(hov_paint));
+                        }
+                        if let Some(a11y) = btn_node.get_mut_a11y().as_mut() {
+                            a11y.set_label(if is_revealed {
+                                PASSWORD_TOGGLE_A11Y_HIDE.to_string()
+                            } else {
+                                PASSWORD_TOGGLE_A11Y_SHOW.to_string()
+                            });
+                        }
                     }
+                    if input_changed {
+                        tree.mark_dirty(input_node, DIRTY_PAINT);
+                    }
+                    if root_changed {
+                        tree.mark_dirty(root_node, DIRTY_PAINT);
+                    }
+                    tree.mark_dirty(toggle_icon, DIRTY_PAINT);
                 });
             })
         });
         ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-            mark_theme_owned(tree, &[node]);
-            tree.attach_scope(node, scope);
+            if let Some(btn_node) = tree.get_node_mut(toggle_btn)
+                && !disabled
+            {
+                let mut hov_paint: PaintStyle = btn_node.get_style().get_paint();
+                let _: &mut PaintStyle = hov_paint.set_background(Some(btn_hover_bg));
+                let _: &mut SceneNode = btn_node.set_hover_style(Some(hov_paint));
+            }
+            mark_theme_owned(tree, &[root_node, input_node, toggle_btn, toggle_icon]);
+            tree.attach_scope(root_node, scope);
         });
-        node
+        root_node
     }
 }
 

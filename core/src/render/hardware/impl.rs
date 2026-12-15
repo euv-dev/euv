@@ -2108,7 +2108,7 @@ impl HardwareRenderer {
                                 );
                                 let img_kind_flags: u32 = GpuPrimitiveInstance::pack_kind_flags(
                                     PrimKind::ImageTexture,
-                                    0,
+                                    1,
                                     0,
                                     tail_state.layer_id,
                                 );
@@ -2516,7 +2516,7 @@ impl HardwareRenderer {
                                                 let kind_flags: u32 =
                                                     GpuPrimitiveInstance::pack_kind_flags(
                                                         PrimKind::ImageTexture,
-                                                        0,
+                                                        1,
                                                         0,
                                                         tail_state.layer_id,
                                                     );

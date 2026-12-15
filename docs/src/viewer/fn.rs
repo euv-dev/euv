@@ -7538,19 +7538,8 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                 return;
             }
             let all_pages: &[DocPage] = cmd_state_mount.get_site().get_pages().as_slice();
-            let mut routes: Vec<String> = Vec::with_capacity(all_pages.len());
-            let mut items: Vec<String> = Vec::with_capacity(all_pages.len() + 2);
-            for page in all_pages.iter() {
-                if !page.has_readable_content() {
-                    continue;
-                }
-                routes.push(page.get_route().clone());
-                items.push(format!("{} — {}", page.get_title(), page.get_section()));
-            }
-            let toggle_idx: usize = items.len();
-            items.push(CMD_ACTION_TOGGLE_MODE.to_string());
-            let scheme_idx: usize = items.len();
-            items.push(CMD_ACTION_NEXT_SCHEME.to_string());
+            let (items, routes, toggle_idx, scheme_idx): (Vec<String>, Vec<String>, usize, usize) =
+                build_docs_command_entries(all_pages);
             if let Ok(mut guard) = cmd_routes_slot.try_borrow_mut() {
                 *guard = routes;
             }
@@ -8676,51 +8665,36 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                 let _: bool = cmd_sel.set_if_changed(None);
                 let _: bool = cmd_open.set_if_changed(false);
             }
-            KeyCode::ArrowDown | KeyCode::ArrowUp => {
-                let items: Vec<String> = cmd_items_key
-                    .try_borrow()
-                    .map(|items: Ref<'_, Vec<String>>| items.clone())
-                    .unwrap_or_default();
+            KeyCode::ArrowDown | KeyCode::ArrowUp | KeyCode::Tab | KeyCode::Home | KeyCode::End => {
                 let query: String = cmd_query.get_untracked();
-                let indices: Vec<usize> = docs_command_result_indices(&items, &query);
-                if indices.is_empty() {
-                    return;
+                let next_sel: Option<usize> =
+                    cmd_items_key
+                        .try_borrow()
+                        .ok()
+                        .and_then(|items_ref: Ref<'_, Vec<String>>| {
+                            let indices: Vec<usize> =
+                                docs_command_result_indices(items_ref.as_slice(), &query);
+                            docs_command_next_selection(
+                                indices.as_slice(),
+                                cmd_sel.get_untracked(),
+                                *key,
+                            )
+                        });
+                if next_sel.is_some() {
+                    let _: bool = cmd_sel.set_if_changed(next_sel);
                 }
-                let selected: Option<usize> = cmd_sel.get_untracked();
-                let current: Option<usize> = selected.and_then(|selected_index: usize| {
-                    indices
-                        .iter()
-                        .position(|index: &usize| *index == selected_index)
-                });
-                let next_position: usize = match key {
-                    KeyCode::ArrowDown => {
-                        current.map_or(0, |position: usize| (position + 1) % indices.len())
-                    }
-                    KeyCode::ArrowUp => current.map_or(indices.len() - 1, |position: usize| {
-                        if position == 0 {
-                            indices.len() - 1
-                        } else {
-                            position - 1
-                        }
-                    }),
-                    _ => return,
-                };
-                let _: bool = cmd_sel.set_if_changed(indices.get(next_position).copied());
             }
             KeyCode::Enter => {
-                let items: Vec<String> = cmd_items_key
-                    .try_borrow()
-                    .map(|items: Ref<'_, Vec<String>>| items.clone())
-                    .unwrap_or_default();
                 let query: String = cmd_query.get_untracked();
-                let indices: Vec<usize> = docs_command_result_indices(&items, &query);
-                if indices.is_empty() {
-                    return;
-                }
-                let selected: Option<usize> = cmd_sel.get_untracked();
-                let target: Option<usize> = selected
-                    .filter(|index: &usize| indices.contains(index))
-                    .or_else(|| indices.first().copied());
+                let target: Option<usize> =
+                    cmd_items_key
+                        .try_borrow()
+                        .ok()
+                        .and_then(|items_ref: Ref<'_, Vec<String>>| {
+                            let indices: Vec<usize> =
+                                docs_command_result_indices(items_ref.as_slice(), &query);
+                            docs_command_resolve_enter(indices.as_slice(), cmd_sel.get_untracked())
+                        });
                 if let Some(index) = target {
                     let _: bool = cmd_sel.set_if_changed(Some(index));
                     let _: bool = cmd_activate.set_if_changed(Some(index));

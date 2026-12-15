@@ -544,3 +544,84 @@ fn docs_no_toc_article_centers_in_available_viewport_across_sidebar_breakpoints(
         }
     }
 }
+
+#[test]
+fn docs_command_keyboard_nav_supports_home_end_tab_and_arrows() {
+    assert_eq!(
+        docs_command_next_selection(&[], None, KeyCode::ArrowDown),
+        None
+    );
+    let indices: [usize; 3] = [2, 5, 9];
+    assert_eq!(
+        docs_command_next_selection(&indices, None, KeyCode::ArrowDown),
+        Some(2)
+    );
+    assert_eq!(
+        docs_command_next_selection(&indices, Some(2), KeyCode::Tab),
+        Some(5)
+    );
+    assert_eq!(
+        docs_command_next_selection(&indices, Some(9), KeyCode::Tab),
+        Some(2)
+    );
+    assert_eq!(
+        docs_command_next_selection(&indices, None, KeyCode::ArrowUp),
+        Some(9)
+    );
+    assert_eq!(
+        docs_command_next_selection(&indices, Some(2), KeyCode::ArrowUp),
+        Some(9)
+    );
+    assert_eq!(
+        docs_command_next_selection(&indices, Some(5), KeyCode::ArrowUp),
+        Some(2)
+    );
+    assert_eq!(
+        docs_command_next_selection(&indices, Some(5), KeyCode::Home),
+        Some(2)
+    );
+    assert_eq!(
+        docs_command_next_selection(&indices, Some(2), KeyCode::End),
+        Some(9)
+    );
+    assert_eq!(
+        docs_command_next_selection(&indices, Some(2), KeyCode::Space),
+        None
+    );
+    assert_eq!(docs_command_resolve_enter(&indices, Some(5)), Some(5));
+    assert_eq!(docs_command_resolve_enter(&indices, Some(99)), Some(2));
+    assert_eq!(docs_command_resolve_enter(&[], Some(5)), None);
+
+    let site: DocSite = palette_site();
+    let (items, routes, toggle_idx, scheme_idx): (Vec<String>, Vec<String>, usize, usize) =
+        build_docs_command_entries(site.get_pages().as_slice());
+    assert_eq!(items.len(), routes.len() + 2);
+    assert_eq!(toggle_idx, routes.len());
+    assert_eq!(scheme_idx, routes.len() + 1);
+
+    let (mut app, state, root): (App, DocsViewerState, NodeId) =
+        mount_palette_app(site, "/guide/start", 1280, 800);
+    let initial_scheme: DesignScheme = state.get_theme().get_scheme().get_untracked();
+    let _: bool = state.get_cmd_open().set_if_changed(true);
+    step_palette_app(&mut app);
+    invoke_palette_key(&app, root, KeyCode::End);
+    step_palette_app(&mut app);
+    invoke_palette_key(&app, root, KeyCode::Enter);
+    step_palette_app(&mut app);
+    assert_ne!(
+        state.get_theme().get_scheme().get_untracked(),
+        initial_scheme
+    );
+    assert!(!state.get_cmd_open().get_untracked());
+
+    let _: bool = state.get_cmd_open().set_if_changed(true);
+    step_palette_app(&mut app);
+    invoke_palette_key(&app, root, KeyCode::Tab);
+    step_palette_app(&mut app);
+    invoke_palette_key(&app, root, KeyCode::Home);
+    step_palette_app(&mut app);
+    invoke_palette_key(&app, root, KeyCode::Enter);
+    step_palette_app(&mut app);
+    assert_eq!(state.get_active_route().get_untracked(), "/");
+    assert!(!state.get_cmd_open().get_untracked());
+}

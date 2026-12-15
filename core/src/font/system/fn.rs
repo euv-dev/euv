@@ -1468,8 +1468,8 @@ fn ensure_coretext_rgba_scratch_context(
         }
         CGContextSetAllowsAntialiasing(ctx, true);
         CGContextSetShouldAntialias(ctx, true);
-        CGContextSetAllowsFontSmoothing(ctx, true);
-        CGContextSetShouldSmoothFonts(ctx, true);
+        CGContextSetAllowsFontSmoothing(ctx, false);
+        CGContextSetShouldSmoothFonts(ctx, false);
         CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
         cache.rgba_scratch_ctx = ctx;
         cache.rgba_scratch_w = next_w;
@@ -1550,8 +1550,8 @@ fn ensure_coretext_scratch_context(
         }
         CGContextSetAllowsAntialiasing(ctx, true);
         CGContextSetShouldAntialias(ctx, true);
-        CGContextSetAllowsFontSmoothing(ctx, true);
-        CGContextSetShouldSmoothFonts(ctx, true);
+        CGContextSetAllowsFontSmoothing(ctx, false);
+        CGContextSetShouldSmoothFonts(ctx, false);
         CGContextSetGrayFillColor(ctx, 1.0, 1.0);
         cache.scratch_ctx = ctx;
         cache.scratch_w = next_w;

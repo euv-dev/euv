@@ -1,0 +1,744 @@
+use super::*;
+
+/// Default construction for [`ResourceActivityFlag`].
+impl Default for ResourceActivityFlag {
+    /// Creates an idle [`ResourceActivityFlag`] at generation `0`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Idle lock-free resource activity flag.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Lock-free atomic state and transition polling methods for [`ResourceActivityFlag`].
+impl ResourceActivityFlag {
+    /// Creates a new idle lock-free [`ResourceActivityFlag`].
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized activity flag.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            bits: Arc::new(AtomicU8::new(RESOURCE_ACTIVITY_IDLE)),
+            generation: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    /// Reads the current `RESOURCE_ACTIVITY_*` bitmask without locking or blocking.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Current active bitmask.
+    #[must_use]
+    pub fn state(&self) -> u8 {
+        let Self { bits, .. } = self;
+        bits.load(Ordering::Acquire)
+    }
+
+    /// Returns `true` when any activity bit is set.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when active, `false` when idle.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.state() != RESOURCE_ACTIVITY_IDLE
+    }
+
+    /// Returns `true` when every bit in `mask` is currently active.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Bitmask of `RESOURCE_ACTIVITY_*` flags to test.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when all bits in `mask` are set.
+    #[must_use]
+    pub fn has_flag(&self, mask: u8) -> bool {
+        (self.state() & mask) == mask
+    }
+
+    /// Replaces the activity bitmask atomically and bumps the generation counter when the value changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Replacement bitmask value.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the bitmask changed.
+    pub fn set_state(&self, next: u8) -> bool {
+        let Self { bits, generation } = self;
+        let prev: u8 = bits.swap(next, Ordering::AcqRel);
+        if prev != next {
+            let _: u64 = generation.fetch_add(1, Ordering::AcqRel);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Sets or clears the bits in `mask` atomically and bumps the generation counter when the mask changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Bitmask of `RESOURCE_ACTIVITY_*` flags to update.
+    /// - `bool` - `true` to set bits, `false` to clear bits.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the bitmask changed.
+    pub fn set_flag(&self, mask: u8, active: bool) -> bool {
+        let Self { bits, generation } = self;
+        let prev: u8 = if active {
+            bits.fetch_or(mask, Ordering::AcqRel)
+        } else {
+            bits.fetch_and(!mask, Ordering::AcqRel)
+        };
+        let next: u8 = if active { prev | mask } else { prev & !mask };
+        if prev != next {
+            let _: u64 = generation.fetch_add(1, Ordering::AcqRel);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Reads the monotonic transition generation counter without locking.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Current generation token.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        let Self { generation, .. } = self;
+        generation.load(Ordering::Acquire)
+    }
+
+    /// Explicitly increments the generation token to trigger immediate UI-side re-sync.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Newly incremented generation token.
+    pub fn bump_generation(&self) -> u64 {
+        let Self { generation, .. } = self;
+        generation.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+    }
+
+    /// Returns `Some(current_bits)` and advances `last_generation` only when the atomic generation changed since the caller's previous check.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut u64` - Caller-owned last observed generation token.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u8>` - Latest activity bitmask when a transition occurred, or `None` when unchanged.
+    pub fn poll_changed(&self, last_generation: &mut u64) -> Option<u8> {
+        let cur_gen: u64 = self.generation();
+        if cur_gen != *last_generation {
+            *last_generation = cur_gen;
+            Some(self.state())
+        } else {
+            None
+        }
+    }
+}
+
+/// Default construction for [`FramePollPacer`].
+impl Default for FramePollPacer {
+    /// Creates a [`FramePollPacer`] using [`RESOURCE_DEFAULT_POLL_INTERVAL_MS`].
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default frame poll pacer.
+    fn default() -> Self {
+        Self::new(RESOURCE_DEFAULT_POLL_INTERVAL_MS)
+    }
+}
+
+/// Cadence gating methods for [`FramePollPacer`].
+impl FramePollPacer {
+    /// Creates a new [`FramePollPacer`] with a minimum steady-state cadence of `interval_ms` milliseconds.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Minimum steady-state polling interval in milliseconds (clamped to `>= 1`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured poll pacer.
+    #[must_use]
+    pub fn new(interval_ms: u64) -> Self {
+        Self {
+            interval_ms: interval_ms.max(1),
+            last_poll_ms: 0,
+            last_generation: 0,
+            initialized: false,
+        }
+    }
+
+    /// Returns `true` when the UI frame loop should poll now: immediately upon first call or generation change, or once `interval_ms` has elapsed.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Current monotonic frame clock in milliseconds.
+    /// - `u64` - Live generation token from [`ResourceActivityFlag::generation`].
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a status poll is due on this frame.
+    #[must_use]
+    pub fn should_poll(&self, now_ms: u64, live_generation: u64) -> bool {
+        let Self {
+            interval_ms,
+            last_poll_ms,
+            last_generation,
+            initialized,
+        } = *self;
+        if !initialized || live_generation != last_generation {
+            return true;
+        }
+        now_ms.saturating_sub(last_poll_ms) >= interval_ms
+    }
+
+    /// Records that a poll completed at `now_ms` for `live_generation`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Monotonic completion timestamp in milliseconds.
+    /// - `u64` - Observed resource generation token.
+    pub fn mark_polled(&mut self, now_ms: u64, live_generation: u64) {
+        let Self {
+            last_poll_ms,
+            last_generation,
+            initialized,
+            ..
+        } = self;
+        *last_poll_ms = now_ms;
+        *last_generation = live_generation;
+        *initialized = true;
+    }
+
+    /// Checks whether a poll is due and atomically updates internal pacer state when returning `true`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Current monotonic frame clock in milliseconds.
+    /// - `u64` - Live resource generation token.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the caller should execute its throttled poll work this frame.
+    pub fn try_acquire_poll(&mut self, now_ms: u64, live_generation: u64) -> bool {
+        if self.should_poll(now_ms, live_generation) {
+            self.mark_polled(now_ms, live_generation);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Default construction for [`BudgetedEventChannel`].
+impl<T> Default for BudgetedEventChannel<T> {
+    /// Creates an empty [`BudgetedEventChannel`].
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty frame-budgeted event channel.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Non-blocking enqueue and frame-budgeted drain operations for [`BudgetedEventChannel`].
+impl<T> BudgetedEventChannel<T> {
+    /// Creates a new frame-budgeted channel for delivering off-thread resource completions to the UI thread.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized channel.
+    #[must_use]
+    pub fn new() -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (sender, receiver): (Sender<T>, Receiver<T>) = channel();
+            Self { sender, receiver }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self {
+                queue: Rc::new(RefCell::new(VecDeque::new())),
+            }
+        }
+    }
+
+    /// Enqueues one resource completion payload without blocking the producer.
+    ///
+    /// # Arguments
+    ///
+    /// - `T` - Completion event payload.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when accepted into the channel.
+    pub fn push(&self, event: T) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { sender, .. } = self;
+            sender.send(event).is_ok()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Self { queue } = self;
+            queue.borrow_mut().push_back(event);
+            true
+        }
+    }
+
+    /// Clones a thread-safe `Sender<T>` handle for background workers on native targets.
+    ///
+    /// # Returns
+    ///
+    /// - `Sender<T>` - Cloned non-blocking sender handle.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn sender(&self) -> Sender<T> {
+        let Self { sender, .. } = self;
+        sender.clone()
+    }
+
+    /// Drains queued events on the UI thread until empty, `max_items` reached, or `budget_us` elapsed.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Hard upper bound on events committed in this frame (clamped to `>= 1`).
+    /// - `u64` - Maximum wall-clock microsecond budget for this frame (`0` disables time cutoff).
+    /// - `F` - UI-thread commit callback receiving each drained event.
+    ///
+    /// # Returns
+    ///
+    /// - `ResourceDrainReceipt` - Count of drained events and whether remaining events were deferred for frame-rate protection.
+    pub fn drain_within_budget<F>(
+        &self,
+        max_items: usize,
+        budget_us: u64,
+        mut on_event: F,
+    ) -> ResourceDrainReceipt
+    where
+        F: FnMut(T),
+    {
+        let limit: usize = max_items.max(1);
+        #[cfg(not(target_arch = "wasm32"))]
+        let started: Instant = Instant::now();
+        let mut drained_count: usize = 0;
+        let mut deferred_by_budget: bool = false;
+        while drained_count < limit {
+            #[cfg(not(target_arch = "wasm32"))]
+            if budget_us > 0
+                && drained_count > 0
+                && (started.elapsed().as_micros() as u64) >= budget_us
+            {
+                deferred_by_budget = true;
+                break;
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _: u64 = budget_us;
+            let next_event: Option<T> = {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let Self { receiver, .. } = self;
+                    match receiver.try_recv() {
+                        Ok(ev) => Some(ev),
+                        Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => None,
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let Self { queue } = self;
+                    queue.borrow_mut().pop_front()
+                }
+            };
+            let Some(ev) = next_event else {
+                break;
+            };
+            on_event(ev);
+            drained_count += 1;
+        }
+        if !deferred_by_budget && drained_count >= limit {
+            deferred_by_budget = true;
+        }
+        ResourceDrainReceipt::new(drained_count, deferred_by_budget)
+    }
+}
+
+/// Default construction for [`ResourceIsolationPool`].
+impl Default for ResourceIsolationPool {
+    /// Creates a [`ResourceIsolationPool`] sized via [`recommended_background_worker_count`].
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized isolated background resource worker pool.
+    fn default() -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        let total_cpus: usize = available_parallelism().map(usize::from).unwrap_or(4);
+        #[cfg(target_arch = "wasm32")]
+        let total_cpus: usize = 1;
+        Self::with_workers(recommended_background_worker_count(total_cpus))
+    }
+}
+
+/// Task dispatch and telemetry operations for [`ResourceIsolationPool`].
+impl ResourceIsolationPool {
+    /// Returns the process-wide global [`ResourceIsolationPool`] singleton shared by audio, voice, media, and disk I/O subsystems.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static Self` - Global isolated resource worker pool.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn global() -> &'static Self {
+        RESOURCE_ISOLATION_GLOBAL.get_or_init(Self::default)
+    }
+
+    /// Creates an isolated low-priority worker pool with `worker_count` persistent OS threads (clamped to `1..=RESOURCE_ISOLATION_MAX_WORKERS`).
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Requested background worker thread count.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Ready background resource pool.
+    #[must_use]
+    pub fn with_workers(worker_count: usize) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let count: usize = worker_count.clamp(1, RESOURCE_ISOLATION_MAX_WORKERS);
+            let shared: Arc<ResourcePoolShared> = Arc::new(ResourcePoolShared {
+                queues: Mutex::new(ResourceQueueState::default()),
+                shutdown: AtomicBool::new(false),
+                submitted: AtomicU64::new(0),
+                completed: AtomicU64::new(0),
+                in_flight: AtomicUsize::new(0),
+            });
+            let mut workers: Vec<JoinHandle<()>> = Vec::with_capacity(count);
+            for idx in 0..count {
+                let worker_shared: Arc<ResourcePoolShared> = Arc::clone(&shared);
+                let spawned: Result<JoinHandle<()>, io::Error> = Builder::new()
+                    .name(format!("euv-resource-{idx}"))
+                    .spawn(move || run_resource_worker_loop(worker_shared));
+                if let Ok(handle) = spawned {
+                    workers.push(handle);
+                }
+            }
+            Self {
+                worker_count: workers.len(),
+                shared,
+                workers,
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: usize = worker_count;
+            Self {
+                worker_count: 0,
+                submitted: AtomicU64::new(0),
+                completed: AtomicU64::new(0),
+            }
+        }
+    }
+
+    /// Submits a background resource or media job onto the isolated low-priority worker pool without blocking the caller.
+    ///
+    /// # Arguments
+    ///
+    /// - `ResourcePriority` - Execution priority tier within the isolated pool.
+    /// - `F` - Closure performing audio/media/model/disk work off the UI thread.
+    pub fn submit<F>(&self, priority: ResourcePriority, job: F)
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                shared, workers, ..
+            } = self;
+            let _: u64 = shared.submitted.fetch_add(1, Ordering::AcqRel);
+            let _: usize = shared.in_flight.fetch_add(1, Ordering::AcqRel);
+            let boxed: ResourceJob = Box::new(job);
+            if workers.is_empty() {
+                let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(boxed));
+                let _: u64 = shared.completed.fetch_add(1, Ordering::AcqRel);
+                let _: usize = shared.in_flight.fetch_sub(1, Ordering::AcqRel);
+                return;
+            }
+            let wake_worker: Option<Thread> =
+                if let Some(mut guard) = lock_resource_queue(&shared.queues) {
+                    match priority {
+                        ResourcePriority::Interactive => guard.interactive.push_back(boxed),
+                        ResourcePriority::Media => guard.media.push_back(boxed),
+                        ResourcePriority::Background => guard.background.push_back(boxed),
+                    }
+                    guard.parked_workers.pop()
+                } else {
+                    None
+                };
+            if let Some(worker) = wake_worker {
+                worker.unpark();
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Self {
+                submitted,
+                completed,
+                ..
+            } = self;
+            let _: ResourcePriority = priority;
+            let _: u64 = submitted.fetch_add(1, Ordering::AcqRel);
+            let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(job));
+            let _: u64 = completed.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// Returns the number of live isolated OS worker threads owned by this pool.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Active worker thread count.
+    #[must_use]
+    pub fn worker_count(&self) -> usize {
+        let Self { worker_count, .. } = *self;
+        worker_count
+    }
+
+    /// Returns the cumulative count of jobs submitted to this pool.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Total submitted job count.
+    #[must_use]
+    pub fn submitted_count(&self) -> u64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { shared, .. } = self;
+            shared.submitted.load(Ordering::Acquire)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Self { submitted, .. } = self;
+            submitted.load(Ordering::Acquire)
+        }
+    }
+
+    /// Returns the cumulative count of jobs completed by this pool.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Total completed job count.
+    #[must_use]
+    pub fn completed_count(&self) -> u64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { shared, .. } = self;
+            shared.completed.load(Ordering::Acquire)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Self { completed, .. } = self;
+            completed.load(Ordering::Acquire)
+        }
+    }
+
+    /// Returns the current number of queued or executing background resource jobs.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Active in-flight job count.
+    #[must_use]
+    pub fn in_flight_count(&self) -> usize {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { shared, .. } = self;
+            shared.in_flight.load(Ordering::Acquire)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            0
+        }
+    }
+}
+
+/// Graceful shutdown and worker join lifecycle for [`ResourceIsolationPool`].
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for ResourceIsolationPool {
+    /// Signals pool shutdown, wakes all parked resource workers, and joins them cleanly.
+    fn drop(&mut self) {
+        let Self {
+            shared, workers, ..
+        } = self;
+        shared.shutdown.store(true, Ordering::Release);
+        let parked: Vec<Thread> = if let Some(mut guard) = lock_resource_queue(&shared.queues) {
+            take(&mut guard.parked_workers)
+        } else {
+            Vec::new()
+        };
+        for worker in parked.into_iter() {
+            worker.unpark();
+        }
+        for handle in workers.drain(..) {
+            let _: Result<(), Box<dyn Any + Send>> = handle.join();
+        }
+    }
+}
+
+/// Non-blocking snapshot reads and isolated background refreshes for [`CachedResourceSnapshot`].
+impl<T> CachedResourceSnapshot<T>
+where
+    T: Clone + Send + Sync + 'static,
+{
+    /// Creates an empty non-blocking resource metadata cache with the specified `ttl_ms`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Minimum refresh interval in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty snapshot cache.
+    #[must_use]
+    pub fn new(ttl_ms: u64) -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(CachedResourceEntry {
+                value: None,
+                updated_at_ms: 0,
+            })),
+            ttl_ms: ttl_ms.max(1),
+            version: Arc::new(AtomicU64::new(0)),
+            dirty: Arc::new(AtomicBool::new(true)),
+            refreshing: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Reads the cached snapshot strictly via non-blocking `try_read`, guaranteeing zero UI-thread lock stalls.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<T>` - Cloned cached snapshot when available without contention.
+    #[must_use]
+    pub fn try_get(&self) -> Option<T> {
+        let Self { inner, .. } = self;
+        let guard: RwLockReadGuard<'_, CachedResourceEntry<T>> = try_safe_rwlock_read(inner)?;
+        guard.value.clone()
+    }
+
+    /// Stores a freshly computed snapshot immediately and clears the dirty flag.
+    ///
+    /// # Arguments
+    ///
+    /// - `T` - Updated resource snapshot value.
+    /// - `u64` - Monotonic timestamp in milliseconds.
+    pub fn store(&self, value: T, now_ms: u64) {
+        let Self {
+            inner,
+            version,
+            dirty,
+            ..
+        } = self;
+        if let Some(mut guard) = safe_rwlock_write(inner) {
+            guard.value = Some(value);
+            guard.updated_at_ms = now_ms;
+            dirty.store(false, Ordering::Release);
+            let _: u64 = version.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// Marks the cached snapshot dirty so the next `trigger_refresh_if_stale` call reloads it asynchronously.
+    pub fn invalidate(&self) {
+        let Self { dirty, .. } = self;
+        dirty.store(true, Ordering::Release);
+    }
+
+    /// Returns the monotonic snapshot version counter incremented on every completed refresh.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Current snapshot version.
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        let Self { version, .. } = self;
+        version.load(Ordering::Acquire)
+    }
+
+    /// Returns `true` while an asynchronous background refresh is currently executing.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when refresh is in flight.
+    #[must_use]
+    pub fn is_refreshing(&self) -> bool {
+        let Self { refreshing, .. } = self;
+        refreshing.load(Ordering::Acquire)
+    }
+
+    /// Dispatches `loader` onto `pool` when the snapshot is empty, dirty, or older than `ttl_ms`, deduplicating concurrent refresh requests.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ResourceIsolationPool` - Isolated background worker pool executing `loader`.
+    /// - `u64` - Current monotonic timestamp in milliseconds.
+    /// - `F` - Off-thread loader closure producing the updated snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a background refresh job was scheduled.
+    pub fn trigger_refresh_if_stale<F>(
+        &self,
+        pool: &ResourceIsolationPool,
+        now_ms: u64,
+        loader: F,
+    ) -> bool
+    where
+        F: FnOnce() -> T + Send + 'static,
+    {
+        let Self {
+            inner,
+            ttl_ms,
+            dirty,
+            refreshing,
+            ..
+        } = self;
+        let stale: bool = if dirty.load(Ordering::Acquire) {
+            true
+        } else if let Some(guard) = try_safe_rwlock_read(inner) {
+            guard.value.is_none() || now_ms.saturating_sub(guard.updated_at_ms) >= *ttl_ms
+        } else {
+            false
+        };
+        if !stale {
+            return false;
+        }
+        if refreshing.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        let target: Self = self.clone();
+        pool.submit(ResourcePriority::Background, move || {
+            let loaded: Result<T, Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(loader));
+            if let Ok(value) = loaded {
+                target.store(value, now_ms);
+            }
+            let Self {
+                refreshing: done_flag,
+                ..
+            } = &target;
+            done_flag.store(false, Ordering::Release);
+        });
+        true
+    }
+}

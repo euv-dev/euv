@@ -176,6 +176,51 @@ impl DocSite {
             .collect()
     }
 
+    /// Searches pages matching `query` (case-insensitive) and returns ranked pages paired with their relevance tier and contextual match snippet.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation site reference.
+    /// - `&str` - Search query text.
+    /// - `usize` - Maximum character length for each extracted snippet window.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(&DocPage, u8, Option<String>)>` - Ranked `(page, rank, snippet)` tuples with display order preserved on ties.
+    #[must_use]
+    pub fn search_hits(
+        &self,
+        query: &str,
+        max_snippet_chars: usize,
+    ) -> Vec<(&DocPage, u8, Option<String>)> {
+        let needle: String = query.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return self
+                .get_pages()
+                .iter()
+                .map(|page: &DocPage| {
+                    let fallback: Option<String> = if page.get_summary().trim().is_empty() {
+                        None
+                    } else {
+                        Some(page.get_summary().trim().to_string())
+                    };
+                    (page, 0u8, fallback)
+                })
+                .collect();
+        }
+        let mut ranked: Vec<(&DocPage, u8, Option<String>)> = self
+            .get_pages()
+            .iter()
+            .filter_map(|page: &DocPage| {
+                let rank: u8 = page.search_rank(&needle)?;
+                let snippet: Option<String> = page.search_snippet(&needle, max_snippet_chars);
+                Some((page, rank, snippet))
+            })
+            .collect();
+        ranked.sort_by_key(|&(_, rank, _): &(&DocPage, u8, Option<String>)| rank);
+        ranked
+    }
+
     /// Looks up a page by its canonical route path (normalizing trailing slashes and `.html`).
     ///
     /// # Arguments
@@ -918,6 +963,110 @@ impl DocPage {
     #[must_use]
     pub fn matches_query(&self, needle: &str) -> bool {
         self.search_rank(needle).is_some()
+    }
+
+    /// Extracts a single-line, Unicode-safe contextual excerpt centered around the first match of `query` in summary or content blocks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation page reference.
+    /// - `&str` - Search query text (matched case-insensitively).
+    /// - `usize` - Maximum character length for the returned snippet window (clamped to at least 16).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Trimmed contextual match excerpt with leading/trailing ellipses when windowed, or `None` if no snippet source matches.
+    #[must_use]
+    pub fn search_snippet(&self, query: &str, max_chars: usize) -> Option<String> {
+        let needle: String = query.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
+        let limit: usize = max_chars.max(16);
+        if let Some(hit) = Self::window_snippet(self.get_summary(), &needle, limit) {
+            return Some(hit);
+        }
+        for block in self.get_blocks().iter() {
+            match block {
+                DocBlock::Heading { text, .. }
+                | DocBlock::Paragraph(text)
+                | DocBlock::ListItem(text)
+                | DocBlock::BlockQuote(text) => {
+                    if let Some(hit) = Self::window_snippet(text, &needle, limit) {
+                        return Some(hit);
+                    }
+                }
+                DocBlock::Code { code, .. } => {
+                    if let Some(hit) = Self::window_snippet(code, &needle, limit) {
+                        return Some(hit);
+                    }
+                }
+                DocBlock::Image { alt, .. } => {
+                    if let Some(hit) = Self::window_snippet(alt, &needle, limit) {
+                        return Some(hit);
+                    }
+                }
+                DocBlock::Table { headers, rows } => {
+                    for header in headers.iter() {
+                        if let Some(hit) = Self::window_snippet(header, &needle, limit) {
+                            return Some(hit);
+                        }
+                    }
+                    for row in rows.iter() {
+                        for cell in row.iter() {
+                            if let Some(hit) = Self::window_snippet(cell, &needle, limit) {
+                                return Some(hit);
+                            }
+                        }
+                    }
+                }
+                DocBlock::HorizontalRule => {}
+            }
+        }
+        Self::window_snippet(self.get_markdown_body(), &needle, limit)
+    }
+
+    /// Normalizes whitespace in `source` and extracts a char-boundary-safe excerpt around the first case-insensitive match of `needle`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source text candidate.
+    /// - `&str` - Pre-lowercased non-empty search needle.
+    /// - `usize` - Maximum character count for the excerpt window.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Centered single-line excerpt when `needle` occurs in `source`.
+    #[must_use]
+    fn window_snippet(source: &str, needle: &str, max_chars: usize) -> Option<String> {
+        let collapsed: String = source.split_whitespace().collect::<Vec<&str>>().join(" ");
+        if collapsed.is_empty() {
+            return None;
+        }
+        let lower: String = collapsed.to_ascii_lowercase();
+        let match_byte: usize = lower.find(needle)?;
+        let chars: Vec<char> = collapsed.chars().collect();
+        let match_char: usize = lower[..match_byte].chars().count();
+        let needle_chars: usize = needle.chars().count();
+        if chars.len() <= max_chars {
+            return Some(collapsed);
+        }
+        let half_pad: usize = max_chars.saturating_sub(needle_chars) / 2;
+        let start_char: usize = match_char
+            .saturating_sub(half_pad)
+            .min(chars.len().saturating_sub(max_chars));
+        let end_char: usize = (start_char + max_chars).min(chars.len());
+        let core: String = chars[start_char..end_char].iter().collect();
+        let trimmed: &str = core.trim();
+        let mut out: String = String::with_capacity(trimmed.len() + 6);
+        if start_char > 0 {
+            out.push('…');
+        }
+        out.push_str(trimmed);
+        if end_char < chars.len() {
+            out.push('…');
+        }
+        Some(out)
     }
 }
 

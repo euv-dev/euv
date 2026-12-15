@@ -1,5 +1,64 @@
 use super::*;
 
+/// Paints a crisp GPU-vector Eye (`revealed == false`) or Eye-Off (`revealed == true`) icon inside `bounds`.
+///
+/// # Arguments
+///
+/// - `Rect` - Target logical bounds of the icon canvas.
+/// - `&mut DisplayList` - Active frame display list receiving vector strokes and pupil circle.
+/// - `Color` - Foreground stroke color matching active input palette.
+/// - `bool` - When `true`, draws a diagonal slash indicating plaintext is visible and clicking will hide it.
+pub(crate) fn paint_password_eye_icon(
+    bounds: Rect,
+    display_list: &mut DisplayList,
+    stroke: Color,
+    revealed: bool,
+) {
+    let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+    let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+    let rx: f32 = (bounds.get_width() * 0.42).max(4.0);
+    let ry: f32 = (bounds.get_height() * 0.25).max(2.5);
+    let stroke_w: f32 = 1.5;
+    let left_pt: Point = Point::new(cx - rx, cy);
+    let top_l: Point = Point::new(cx - rx * 0.45, cy - ry);
+    let top_r: Point = Point::new(cx + rx * 0.45, cy - ry);
+    let right_pt: Point = Point::new(cx + rx, cy);
+    let bot_r: Point = Point::new(cx + rx * 0.45, cy + ry);
+    let bot_l: Point = Point::new(cx - rx * 0.45, cy + ry);
+    let outline_segs: [(Point, Point); 6] = [
+        (left_pt, top_l),
+        (top_l, top_r),
+        (top_r, right_pt),
+        (right_pt, bot_r),
+        (bot_r, bot_l),
+        (bot_l, left_pt),
+    ];
+    for (from, to) in outline_segs {
+        display_list.push(DrawCommand::Line {
+            from,
+            to,
+            width: stroke_w,
+            color: stroke,
+        });
+    }
+    let pupil_r: f32 = (ry * 0.55).clamp(1.6, 2.4);
+    display_list.push(DrawCommand::Circle {
+        center: Point::new(cx, cy),
+        radius: pupil_r,
+        color: stroke,
+    });
+    if revealed {
+        let slash_dx: f32 = rx * 0.85;
+        let slash_dy: f32 = ry * 1.35;
+        display_list.push(DrawCommand::Line {
+            from: Point::new(cx - slash_dx, cy + slash_dy),
+            to: Point::new(cx + slash_dx, cy - slash_dy),
+            width: stroke_w + 0.15,
+            color: stroke,
+        });
+    }
+}
+
 /// Sanitizes pasted UTF-8 text according to whether the target input supports multiple lines.
 ///
 /// # Arguments
