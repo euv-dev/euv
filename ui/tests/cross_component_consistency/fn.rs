@@ -1112,3 +1112,106 @@ fn combobox_escape_from_pointer_focused_option_closes_without_selecting() {
     assert_eq!(selected.get_untracked(), 0);
     assert!(!open.get_untracked());
 }
+
+#[test]
+fn round10_cross_viewport_light_dark_trailing_input_chart_and_chat_e2e() {
+    let viewports: [(u32, u32); 5] = [
+        (320, 640),
+        (390, 844),
+        (768, 1024),
+        (1280, 800),
+        (1920, 1080),
+    ];
+    for (vw, vh) in viewports {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            reset_reactive_runtime();
+            let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, mode);
+            let mounted_theme: UiThemeState = theme.clone();
+            let tokens: ThemeTokens = theme.current_tokens();
+            let val_sig: Signal<String> = Signal::new("https://devhub.vip".to_string());
+            let card_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let chart_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let input_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+            let card_cap: Rc<Cell<NodeId>> = Rc::clone(&card_ref);
+            let chart_cap: Rc<Cell<NodeId>> = Rc::clone(&chart_ref);
+            let input_cap: Rc<Cell<NodeId>> = Rc::clone(&input_ref);
+            let mut app: App = headless_app(vw, vh);
+            let _: NodeId = app.mount(move || {
+                provide_theme(mounted_theme);
+                let pal: ThemePalette = tokens.get_palette();
+                let action_btn: NodeId = EuvButton::new("Go".to_string(), tokens)
+                    .ghost()
+                    .small()
+                    .mount();
+                let inp_node: NodeId = EuvInput::new(val_sig, "Endpoint".to_string(), tokens)
+                    .trailing(action_btn)
+                    .mount();
+                input_cap.set(inp_node);
+                let opt: EuvChartOption = EuvChartOption::default()
+                    .title(EuvChartTitle::new("Cross-Viewport Metric"))
+                    .x_axis(EuvChartAxis::category(vec![
+                        "A".to_string(),
+                        "B".to_string(),
+                        "C".to_string(),
+                        "D".to_string(),
+                    ]))
+                    .y_axis(EuvChartAxis::default())
+                    .add_series(EuvChartSeries::new(
+                        "Ops",
+                        EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
+                            12.0, 25.0, 19.0, 34.0,
+                        ])),
+                    ));
+                let chart_node: NodeId = EuvEChart::new(opt, tokens)
+                    .style(style! { Height::Size(Length::Number(180.0)) })
+                    .mount();
+                chart_cap.set(chart_node);
+                let msg_node: NodeId = EuvChatMessage::new(
+                    ChatRole::User,
+                    Signal::new("Verify multi-viewport containment.".to_string()),
+                    Signal::new(false),
+                    tokens,
+                )
+                .author("User")
+                .render();
+                let card_st: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Width::Min(Length::Number(0.0))
+                    Flex::Direction(FlexDirection::Column)
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Space::Padding(Edges::all(SPACE_SM))
+                    Paint::Background(pal.get_card())
+                    Layout::Overflow(Overflow::Hidden)
+                };
+                let mut card_id: NodeId = NodeId::default();
+                let root: NodeId = view! {
+                    column {
+                        node_ref: card_id
+                        style: card_st
+                        { inp_node }
+                        { chart_node }
+                        { msg_node }
+                    }
+                };
+                card_cap.set(card_id);
+                root
+            });
+            let _: FrameStats = app.step_frame().unwrap();
+            let card_rect: Rect = node_bounds(&app, card_ref.get());
+            let chart_rect: Rect = node_bounds(&app, chart_ref.get());
+            let input_rect: Rect = node_bounds(&app, input_ref.get());
+            let card_right: f32 = card_rect.get_x() + card_rect.get_width();
+            assert!(
+                chart_rect.get_x() + chart_rect.get_width() <= card_right + 1.0,
+                "chart overflowed card at {vw}x{vh} {mode:?}"
+            );
+            assert!(
+                input_rect.get_x() + input_rect.get_width() <= card_right + 1.0,
+                "trailing input overflowed card at {vw}x{vh} {mode:?}"
+            );
+            theme.toggle_mode();
+            let _: FrameStats = app.step_frame().unwrap();
+            clear_provided_theme();
+        }
+    }
+}
