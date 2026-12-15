@@ -42,12 +42,12 @@ flowchart LR
 
 ## Quick Start
 
-Create a Rust 2024 binary crate. The example below uses the published `0.73.0` packages.
+Create a Rust 2024 binary crate and add `euv` and `euv-ui`:
 
 ```sh
 cargo new --edition 2024 euv-counter
 cd euv-counter
-cargo add euv@0.73.0 euv-ui@0.73.0
+cargo add euv euv-ui
 ```
 
 Replace `src/main.rs` with this counter. The label tracks `count`; the button reads the previous value without registering a new subscription.
