@@ -69,7 +69,7 @@ fn invoke_engine3d_chunk<CallbackFn>(ctx_ptr: usize, start: usize, end: usize)
 where
     CallbackFn: Fn(usize, usize) + Sync,
 {
-    let work: &CallbackFn = unsafe { &*(ctx_ptr as *const CallbackFn) };
+    let work: &CallbackFn = unsafe { ref_from_addr::<CallbackFn>(ctx_ptr) };
     work(start, end);
 }
 
@@ -103,22 +103,21 @@ pub(crate) fn parallel_for_ranges_on_pool<CallbackFn>(
         work(0, total_items);
         return;
     };
-    let mut live_slots: [usize; ENGINE3D_WORKER_MAX_THREADS] = [0; ENGINE3D_WORKER_MAX_THREADS];
-    let mut live_count: usize = 0;
+    let mut live_slots: StackBuf<usize, ENGINE3D_WORKER_MAX_THREADS> = StackBuf::new();
     for (slot_idx, handle) in pool.handles.iter().enumerate() {
         if pool.shared.slots[slot_idx].alive.load(Ordering::Acquire) != 0 && !handle.is_finished() {
-            live_slots[live_count] = slot_idx;
-            live_count += 1;
+            let _: Result<(), usize> = live_slots.try_push(slot_idx);
         }
     }
-    let dispatch_workers: usize = live_count.min(total_chunks.saturating_sub(1));
+    let live_slice: &[usize] = live_slots.as_slice();
+    let dispatch_workers: usize = live_slice.len().min(total_chunks.saturating_sub(1));
     if dispatch_workers == 0 {
         work(0, total_items);
         return;
     }
     let job: Engine3dJob = Engine3dJob {
         trampoline: invoke_engine3d_chunk::<CallbackFn>,
-        ctx_ptr: (&raw const work) as usize,
+        ctx_ptr: addr_from_ref(&work),
         total_items,
         chunk_size: grain,
         total_chunks,
@@ -131,18 +130,17 @@ pub(crate) fn parallel_for_ranges_on_pool<CallbackFn>(
         },
     };
     let shared: &Engine3dPoolShared = &pool.shared;
-    let job_ptr: usize = (&raw const job) as usize;
-    for &slot_idx in &live_slots[..dispatch_workers] {
+    let job_ptr: usize = addr_from_ref(&job);
+    for &slot_idx in &live_slice[..dispatch_workers] {
         let slot: &Engine3dWorkerSlot = &shared.slots[slot_idx];
         slot.pending.store(job_ptr, Ordering::Release);
-        // Leave a token even if the worker is between its last pending load and park.
         pool.handles[slot_idx].thread().unpark();
     }
     let mut secondary: Vec<Box<dyn Any + Send>> = Vec::new();
     let cleanup_guard: Engine3dDispatchCleanup<'_> = Engine3dDispatchCleanup {
         shared,
         job: &job,
-        dispatched_slots: &live_slots[..dispatch_workers],
+        dispatched_slots: &live_slice[..dispatch_workers],
     };
     let Err(primary) = catch_unwind(AssertUnwindSafe(|| run_engine3d_job_loop(&job))) else {
         return;

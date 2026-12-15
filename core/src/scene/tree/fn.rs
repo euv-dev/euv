@@ -331,6 +331,26 @@ pub fn cache_network_image(url: &str, buffer: ImageBuffer) {
         });
 }
 
+/// Decodes an inline `data:image/...;base64,...` URI into an `ImageBuffer` synchronously without network I/O.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate image URL or data URI.
+///
+/// # Returns
+///
+/// - `Option<ImageBuffer>` - Decoded RGBA8 buffer when `url` is a valid raster image base64 data URI.
+fn decode_inline_data_uri_image(url: &str) -> Option<ImageBuffer> {
+    let rest: &str = url
+        .strip_prefix("data:image/")
+        .or_else(|| url.strip_prefix("DATA:IMAGE/"))?;
+    let marker_idx: usize = rest.find(";base64,")?;
+    let payload: &str = &rest[(marker_idx + 8)..];
+    let raw_bytes: Vec<u8> = decode_base64(payload).ok()?;
+    let decoded: DecodedRgbaImage = decode_raster_image_rgba(raw_bytes.as_slice()).ok()?;
+    Some(decoded.into_image_buffer())
+}
+
 /// Looks up a previously decoded `ImageBuffer` for `url` in O(1) without triggering network I/O.
 ///
 /// # Arguments
@@ -342,14 +362,23 @@ pub fn cache_network_image(url: &str, buffer: ImageBuffer) {
 /// - `Option<ImageBuffer>` - Cached RGBA8 image buffer when available.
 #[must_use]
 pub fn cached_network_image(url: &str) -> Option<ImageBuffer> {
-    NETWORK_IMAGE_CACHE
+    let trimmed: &str = url.trim();
+    let hit: Option<ImageBuffer> = NETWORK_IMAGE_CACHE
         .try_with(|slot: &RefCell<HashMap<String, ImageBuffer>>| {
             slot.try_borrow()
                 .ok()
-                .and_then(|map: Ref<'_, HashMap<String, ImageBuffer>>| map.get(url).cloned())
+                .and_then(|map: Ref<'_, HashMap<String, ImageBuffer>>| map.get(trimmed).cloned())
         })
         .ok()
-        .flatten()
+        .flatten();
+    if hit.is_some() {
+        return hit;
+    }
+    if let Some(decoded) = decode_inline_data_uri_image(trimmed) {
+        cache_network_image(trimmed, decoded.clone());
+        return Some(decoded);
+    }
+    None
 }
 
 /// Clears all entries from the thread-local decoded network image cache and pending waiter registry.

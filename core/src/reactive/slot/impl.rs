@@ -15,22 +15,6 @@ impl SboStorage {
         }
     }
 
-    /// Returns a raw const pointer to the start of the aligned buffer.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Storage buffer reference.
-    ///
-    /// # Returns
-    ///
-    /// - `*const u8` - 8-byte-aligned const byte pointer.
-    #[must_use]
-    #[inline(always)]
-    pub(crate) const fn as_ptr(&self) -> *const u8 {
-        let Self { words } = self;
-        words.as_ptr().cast::<u8>()
-    }
-
     /// Returns a raw mutable pointer to the start of the aligned buffer.
     ///
     /// # Arguments
@@ -132,16 +116,14 @@ impl SignalSlot {
         let mut storage: SboStorage = SboStorage::uninit();
         let vtable: &'static SignalVTable = SignalVTable::of::<ValueType>();
         if is_sbo_inline::<ValueType>() {
-            let dst: *mut ValueType = storage.as_mut_ptr().cast::<ValueType>();
-            // SAFETY: `is_sbo_inline::<T>()` guarantees `size_of::<T>() <= 24` and `align_of::<T>() <= 8`.
-            // `storage` is 24 bytes aligned to 8 and uninitialized, so writing `value` is sound.
+            let dst: RawPtr<ValueType> = RawPtr::from_ptr(storage.as_mut_ptr()).cast::<ValueType>();
             unsafe {
                 dst.write(value);
             }
         } else {
             let boxed_ptr: *mut ValueType = Box::into_raw(Box::new(value));
-            let dst: *mut *mut ValueType = storage.as_mut_ptr().cast::<*mut ValueType>();
-            // SAFETY: `*mut T` has size `<= 8 <= 24` and alignment `<= 8`. `storage` is 24 bytes aligned to 8.
+            let dst: RawPtr<*mut ValueType> =
+                RawPtr::from_ptr(storage.as_mut_ptr()).cast::<*mut ValueType>();
             unsafe {
                 dst.write(boxed_ptr);
             }
@@ -224,14 +206,14 @@ impl SignalSlot {
             return None;
         }
         if is_sbo_inline::<ValueType>() {
-            let src: *const ValueType = storage.as_ptr().cast::<ValueType>();
-            // SAFETY: `vt.type_id` matched `T` and `is_sbo_inline::<T>()` guarantees `storage` holds an initialized inline `T`.
-            Some(unsafe { &*src })
+            let src: RawPtr<ValueType> = RawPtr::from_ref(storage).cast::<ValueType>();
+            Some(unsafe { src.as_ref() })
         } else {
-            // SAFETY: `vt.type_id` matched `T` and `!is_sbo_inline::<T>()` guarantees `storage` holds a valid `Box::into_raw` `*mut T`.
+            let slot_ptr: RawPtr<*mut ValueType> =
+                RawPtr::from_ref(storage).cast::<*mut ValueType>();
             unsafe {
-                let boxed_ptr: *mut ValueType = storage.as_ptr().cast::<*mut ValueType>().read();
-                Some(&*boxed_ptr)
+                let boxed_ptr: RawPtr<ValueType> = RawPtr::from_ptr(slot_ptr.read_unaligned());
+                Some(boxed_ptr.as_ref())
             }
         }
     }
@@ -259,15 +241,14 @@ impl SignalSlot {
             return None;
         }
         if is_sbo_inline::<ValueType>() {
-            let src: *mut ValueType = storage.as_mut_ptr().cast::<ValueType>();
-            // SAFETY: `vt.type_id` matched `T`, `&mut self` grants exclusive access, and `storage` holds an initialized inline `T`.
-            Some(unsafe { &mut *src })
+            let src: RawPtr<ValueType> = RawPtr::from_mut(storage).cast::<ValueType>();
+            Some(unsafe { src.as_mut() })
         } else {
-            // SAFETY: `vt.type_id` matched `T`, `&mut self` grants exclusive access, and `storage` holds a valid `Box::into_raw` `*mut T`.
+            let slot_ptr: RawPtr<*mut ValueType> =
+                RawPtr::from_mut(storage).cast::<*mut ValueType>();
             unsafe {
-                let boxed_ptr: *mut ValueType =
-                    storage.as_mut_ptr().cast::<*mut ValueType>().read();
-                Some(&mut *boxed_ptr)
+                let boxed_ptr: RawPtr<ValueType> = RawPtr::from_ptr(slot_ptr.read_unaligned());
+                Some(boxed_ptr.as_mut())
             }
         }
     }

@@ -891,6 +891,7 @@ public final class EuvActivity extends Activity {
         private boolean insetsSyncedToNative = false;
         private boolean lastSyncedImeVisible = false;
         private int lastDispatchedDarkMode = -1;
+        private volatile int pendingDarkMode = -1;
         private String lastDispatchedLocale = null;
         private int lastDispatchedLowPower = -1;
         private float lastAppliedRenderScale = 0.0f;
@@ -1581,6 +1582,11 @@ public final class EuvActivity extends Activity {
                     initBottom,
                     initLeft
                 );
+                if (handle != 0 && pendingDarkMode >= 0 && lastDispatchedDarkMode != pendingDarkMode) {
+                    int queuedDark = pendingDarkMode;
+                    lastDispatchedDarkMode = queuedDark;
+                    EuvNativeBridge.nativeThemeChanged(handle, queuedDark);
+                }
                 if (handle != 0 && pendingDeepLinkUtf8 != null) {
                     byte[] queuedDeepLink = pendingDeepLinkUtf8;
                     pendingDeepLinkUtf8 = null;
@@ -1758,12 +1764,13 @@ public final class EuvActivity extends Activity {
         void dispatchThemeChanged(boolean isDark) {
             if (destroyed) return;
             int darkFlag = isDark ? 1 : 0;
+            pendingDarkMode = darkFlag;
             if (lastDispatchedDarkMode == darkFlag) {
                 return;
             }
-            lastDispatchedDarkMode = darkFlag;
             renderHandler.post(() -> {
-                if (!destroyed && handle != 0) {
+                if (!destroyed && handle != 0 && lastDispatchedDarkMode != darkFlag) {
+                    lastDispatchedDarkMode = darkFlag;
                     EuvNativeBridge.nativeThemeChanged(handle, darkFlag);
                     if (EuvNativeBridge.nativeNeedsFrame(handle) != 0) {
                         scheduleNextFrameOnRenderThread(true);

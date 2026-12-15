@@ -3751,7 +3751,7 @@ impl App {
             needs_post_sync,
         } = batch;
         if !modal_tokens.is_empty() {
-            let app_addr: usize = (self as *mut Self) as usize;
+            let app_addr: usize = RawAddr::from_mut(self).as_usize();
             let _guard: LiveResizeTrampolineGuard =
                 install_live_resize_trampoline(Self::dispatch_live_resize_trampoline, app_addr);
             dispatch_native_modal_tokens(modal_tokens);
@@ -3774,8 +3774,7 @@ impl App {
         if app_addr == 0 {
             return;
         }
-        // SAFETY: `app_addr` points to the live `App` on the current thread while `poll_or_wait_events` holds no sub-borrows and `LIVE_RESIZE_IN_PROGRESS` prevents re-entrancy.
-        let app: &mut Self = unsafe { &mut *(app_addr as *mut Self) };
+        let app: &mut Self = unsafe { RawAddr::new(app_addr).as_mut::<Self>() };
         match action {
             NativeLiveResizeAction::Begin { native_window } => {
                 let wid: WindowId = {

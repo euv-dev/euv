@@ -210,13 +210,13 @@ impl DirtySpanCoalescer {
         }
         let mut run_start: Option<usize> = None;
         for (idx, prim) in current.iter().enumerate() {
-            // SAFETY: `GpuPrimitiveInstance` is `#[repr(C)]` 64 bytes with no uninitialized padding bytes.
             let prev_words: &[u64; 8] = unsafe {
-                &*(&retained_primitives[idx] as *const GpuPrimitiveInstance).cast::<[u64; 8]>()
+                RawPtr::from_ref(&retained_primitives[idx])
+                    .cast::<[u64; 8]>()
+                    .as_ref()
             };
-            // SAFETY: `GpuPrimitiveInstance` is `#[repr(C)]` 64 bytes with no uninitialized padding bytes.
             let cur_words: &[u64; 8] =
-                unsafe { &*(prim as *const GpuPrimitiveInstance).cast::<[u64; 8]>() };
+                unsafe { RawPtr::from_ref(prim).cast::<[u64; 8]>().as_ref() };
             if prev_words != cur_words {
                 retained_primitives[idx] = *prim;
                 if run_start.is_none() {

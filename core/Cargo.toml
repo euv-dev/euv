@@ -23,6 +23,7 @@ devtools = []
 serde = { workspace = true }
 tokio = { workspace = true }
 serde_json = { workspace = true }
+raw-ptr-cast = { workspace = true }
 lombok-macros = { workspace = true }
 
 [target.'cfg(target_arch="wasm32")'.dependencies]

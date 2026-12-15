@@ -5186,3 +5186,81 @@ fn code_block_custom_header_actions_retheme_and_invoke_callbacks() {
     EuvOverlayStack::dismiss_all();
     reset_reactive_runtime();
 }
+
+#[test]
+fn markdown_image_apply_loaded_result_covers_loaded_failed_and_detached_paths() {
+    reset_reactive_runtime();
+    EuvOverlayStack::dismiss_all();
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let tokens: ThemeTokens = theme_state.current_tokens();
+    let scene: SceneHandle = SceneHandle::new_tree();
+    let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
+    let detached: NodeId = NodeId::new(999_999, 1);
+    let (root, portal): (NodeId, NodeId) = scene.with_write(
+        |tree: &mut SceneTree| {
+            let r: NodeId = tree.create_view(Style::default());
+            let p: NodeId = tree.create_view(Style::default());
+            tree.append_children(r, &[p]);
+            (r, p)
+        },
+        (NodeId::default(), NodeId::default()),
+    );
+    let buf: ImageBuffer = ImageBuffer::new(4, 2, vec![255u8; 4 * 2 * 4]);
+    let ctx_ok: Context = ctx.clone();
+    let ctx_none: Context = ctx.clone();
+    let ctx_miss_p: Context = ctx.clone();
+    let ctx_miss_r: Context = ctx;
+    let apply_all = move |tree: &mut SceneTree| {
+        EuvMarkdownImage::apply_loaded_image_result(
+            tree,
+            ctx_ok,
+            (root, portal),
+            "hero",
+            tokens,
+            Some(buf),
+        );
+        let disp_ok: Display = tree
+            .get_node(root)
+            .expect("root exists")
+            .style_ref()
+            .get_layout()
+            .get_display();
+        assert_eq!(disp_ok, Display::Flex);
+        assert_eq!(tree.children_vec(root).len(), 2);
+        EuvMarkdownImage::apply_loaded_image_result(
+            tree,
+            ctx_none,
+            (root, portal),
+            "hero",
+            tokens,
+            None,
+        );
+        let disp_none: Display = tree
+            .get_node(root)
+            .expect("root exists")
+            .style_ref()
+            .get_layout()
+            .get_display();
+        assert_eq!(disp_none, Display::None);
+        assert_eq!(tree.children_vec(root), vec![portal]);
+        EuvMarkdownImage::apply_loaded_image_result(
+            tree,
+            ctx_miss_p,
+            (root, detached),
+            "hero",
+            tokens,
+            None,
+        );
+        EuvMarkdownImage::apply_loaded_image_result(
+            tree,
+            ctx_miss_r,
+            (detached, portal),
+            "hero",
+            tokens,
+            None,
+        );
+    };
+    scene.with_write(apply_all, ());
+    EuvOverlayStack::dismiss_all();
+    reset_reactive_runtime();
+}

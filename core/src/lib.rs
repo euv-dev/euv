@@ -39,6 +39,8 @@ use platform::{
     linux_xdg_surface_configure, linux_xdg_toplevel_close, linux_xdg_toplevel_configure,
     linux_xdg_wm_base_ping,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use raw_ptr_cast::{addr_from_ref, ref_from_addr};
 #[cfg(target_arch = "aarch64")]
 use std::arch::aarch64::{
     float32x4_t, uint32x4_t, vaddq_f32, vaddvq_f32, vaddvq_u32, vandq_u32, vcgeq_f32, vcleq_f32,
@@ -98,7 +100,7 @@ use std::{
     ops::{Add, Mul, Sub},
     panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind, resume_unwind, set_hook, take_hook},
     path::{Path, PathBuf},
-    ptr::{drop_in_place, null_mut},
+    ptr::null_mut,
     rc::Rc,
     slice::{from_raw_parts, from_raw_parts_mut},
     str::{Chars, from_utf8},
@@ -138,6 +140,7 @@ use tokio::{
 };
 use {
     lombok_macros::{CustomDebug, Data, Getter, New},
+    raw_ptr_cast::{RawAddr, RawPtr, StackBuf},
     serde::{
         Deserialize, Serialize,
         ser::{SerializeStruct, Serializer},

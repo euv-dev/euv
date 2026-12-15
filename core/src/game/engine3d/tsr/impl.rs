@@ -633,9 +633,9 @@ impl TsrUpscaler {
             } = self;
             let hist_rgba_ref: &[u8] = history_rgba.as_slice();
             let hist_depth_ref: &[f32] = history_inv_w.as_slice();
-            let out_base: usize = out_rgba.as_mut_ptr() as usize;
-            let next_hist_base: usize = next_history_rgba.as_mut_ptr() as usize;
-            let next_depth_base: usize = next_inv_w.as_mut_ptr() as usize;
+            let out_base: RawAddr = RawAddr::from_mut_ptr(out_rgba.as_mut_ptr());
+            let next_hist_base: RawAddr = RawAddr::from_mut_ptr(next_history_rgba.as_mut_ptr());
+            let next_depth_base: RawAddr = RawAddr::from_mut_ptr(next_inv_w.as_mut_ptr());
             parallel_for_ranges(dst_h, TSR_PARALLEL_ROW_GRAIN, |y0: usize, y1: usize| {
                 for dst_y in y0..y1 {
                     let row_out: usize = dst_y * dst_w;
@@ -669,11 +669,12 @@ impl TsrUpscaler {
                         let hist_ptr: *const u8 = hist_rgba_ref.as_ptr();
                         let hist_depth_ptr: *const f32 = hist_depth_ref.as_ptr();
                         let dst_row_bytes: usize = dst_w * 4;
-                        let out_row_ptr: *mut u8 = (out_base as *mut u8).wrapping_add(row_out * 4);
+                        let out_row_ptr: *mut u8 =
+                            out_base.as_mut_ptr::<u8>().wrapping_add(row_out * 4);
                         let next_hist_row_ptr: *mut u8 =
-                            (next_hist_base as *mut u8).wrapping_add(row_out * 4);
+                            next_hist_base.as_mut_ptr::<u8>().wrapping_add(row_out * 4);
                         let next_depth_row_ptr: *mut f32 =
-                            (next_depth_base as *mut f32).wrapping_add(row_out);
+                            next_depth_base.as_mut_ptr::<f32>().wrapping_add(row_out);
                         let x_fast_start: usize = 2;
                         let x_fast_end: usize = dst_w.saturating_sub(6);
                         while dst_x < x_fast_start.min(dst_w) {
@@ -1705,11 +1706,12 @@ impl TsrUpscaler {
                         let hist_ptr: *const u8 = hist_rgba_ref.as_ptr();
                         let hist_depth_ptr: *const f32 = hist_depth_ref.as_ptr();
                         let dst_row_bytes: usize = dst_w * 4;
-                        let out_row_ptr: *mut u8 = (out_base as *mut u8).wrapping_add(row_out * 4);
+                        let out_row_ptr: *mut u8 =
+                            out_base.as_mut_ptr::<u8>().wrapping_add(row_out * 4);
                         let next_hist_row_ptr: *mut u8 =
-                            (next_hist_base as *mut u8).wrapping_add(row_out * 4);
+                            next_hist_base.as_mut_ptr::<u8>().wrapping_add(row_out * 4);
                         let next_depth_row_ptr: *mut f32 =
-                            (next_depth_base as *mut f32).wrapping_add(row_out);
+                            next_depth_base.as_mut_ptr::<f32>().wrapping_add(row_out);
                         let lane_offsets: [f32; 4] = [0.0, 1.0, 2.0, 3.0];
                         let step_sx4: f32 = step_sc[0] * 4.0;
                         let step_sy4: f32 = step_sc[1] * 4.0;
@@ -2501,15 +2503,17 @@ impl TsrUpscaler {
                         // SAFETY: `parallel_for_ranges` partitions `0..dst_h` into strictly disjoint rows;
                         // `out_rgba` and `next_history_rgba` have capacity `>= dst_bytes` and `next_inv_w` has length `dst_pixels`.
                         unsafe {
-                            (out_base as *mut u8)
+                            out_base
+                                .as_mut_ptr::<u8>()
                                 .add(out_off)
                                 .cast::<[u8; 4]>()
                                 .write(packed);
-                            (next_hist_base as *mut u8)
+                            next_hist_base
+                                .as_mut_ptr::<u8>()
                                 .add(out_off)
                                 .cast::<[u8; 4]>()
                                 .write(packed);
-                            *(next_depth_base as *mut f32).add(dst_idx) = dilated_inv_w;
+                            *next_depth_base.as_mut_ptr::<f32>().add(dst_idx) = dilated_inv_w;
                         }
                         ray_sx += step_sc[0];
                         ray_sy += step_sc[1];

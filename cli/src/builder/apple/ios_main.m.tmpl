@@ -824,6 +824,17 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     }
 }
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (previousTraitCollection == nil
+        || previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
+        [self syncThemeTrait];
+    }
+}
+#pragma clang diagnostic pop
+
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     if (!self.window && _handle) {

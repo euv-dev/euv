@@ -45,3 +45,9 @@ pub(crate) static MACOS_DEFAULT_RUNLOOP_MODE_NS: OnceLock<usize> = OnceLock::new
 
 /// Retained `NSString*` cache for `kCAGravityTopLeft` avoiding per-present Cocoa allocations.
 pub(crate) static MACOS_CA_GRAVITY_TOP_LEFT_NS: OnceLock<usize> = OnceLock::new();
+
+/// Guard ensuring the CoreFoundation `AppleInterfaceThemeChangedNotification` distributed observer is installed once.
+pub(crate) static MACOS_THEME_OBSERVER_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+/// Flag raised by the macOS distributed notification callback when OS light/dark appearance changes.
+pub(crate) static MACOS_SYSTEM_THEME_DIRTY: AtomicBool = AtomicBool::new(false);

@@ -127,14 +127,17 @@ impl UiThemeState {
         let tokens_memo: Memo<ThemeTokens> = self.get_tokens();
         let sys_dark_sig: Signal<bool> = ctx.get_system_prefers_dark();
         let scene: SceneHandle = ctx.get_scene().clone();
-        Effect::new(move || {
+        let fx_body = move || {
             let pref: ThemeModePreference = pref_sig.get();
             let sys_dark: bool = sys_dark_sig.get();
-            let _: bool = mode_sig.set_if_changed(pref.resolve(sys_dark));
+            if mode_sig.set_if_changed(pref.resolve(sys_dark)) {
+                notify_frame_needed();
+            }
             if active_theme_state().is_none() {
                 tokens_memo.get().sync_touch_selection_theme(&scene);
             }
-        })
+        };
+        Effect::new(fx_body)
     }
 
     /// Loads persisted `UiPersistedPrefs` from `ctx` under `storage_key`, binds live OS appearance tracking, and auto-persists every subsequent scheme or mode preference change.
@@ -184,11 +187,18 @@ impl UiThemeState {
         let persist_key: String = storage_key.to_string();
         let last_saved: Cell<(DesignScheme, ThemeModePreference)> =
             Cell::new((scheme_sig.get_untracked(), pref_sig.get_untracked()));
-        let fx: Effect = Effect::new(move || {
+        let tokens_memo: Memo<ThemeTokens> = self.get_tokens();
+        let scene_sync: SceneHandle = ctx.get_scene().clone();
+        let fx_body = move || {
             let cur_scheme: DesignScheme = scheme_sig.get();
             let cur_pref: ThemeModePreference = pref_sig.get();
             let cur_sys_dark: bool = sys_dark_sig.get();
-            let _: bool = mode_sig.set_if_changed(cur_pref.resolve(cur_sys_dark));
+            if mode_sig.set_if_changed(cur_pref.resolve(cur_sys_dark)) {
+                notify_frame_needed();
+            }
+            if active_theme_state().is_none() {
+                tokens_memo.get().sync_touch_selection_theme(&scene_sync);
+            }
             if last_saved.replace((cur_scheme, cur_pref)) != (cur_scheme, cur_pref) {
                 let mut next_prefs: UiPersistedPrefs =
                     UiPersistedPrefs::load_from_context(&persist_ctx, &persist_key)
@@ -198,7 +208,8 @@ impl UiThemeState {
                     .set_mode_preference(cur_pref);
                 let _: bool = next_prefs.save_to_context(&persist_ctx, &persist_key);
             }
-        });
+        };
+        let fx: Effect = Effect::new(fx_body);
         (initial_prefs, fx)
     }
 

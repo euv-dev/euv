@@ -12,7 +12,7 @@ categories = ["gui", "rendering", "wasm"]
 exclude.workspace = true
 
 [workspace.package]
-version = "0.73.8"
+version = "0.73.9"
 readme = "README.md"
 edition = "2024"
 authors = ["root@devhub.vip"]
@@ -53,12 +53,12 @@ resolver = "3"
 crate-type = ["rlib"]
 
 [workspace.dependencies]
-euv = { path = ".", version = "0.73.8" }
-euv-ui = { path = "ui", version = "0.73.8" }
-euv-core = { path = "core", version = "0.73.8" }
-euv-docs = { path = "docs", version = "0.73.8" }
-euv-macros = { path = "macros", version = "0.73.8" }
-euv-automation = { path = "automation", version = "0.73.8" }
+euv = { path = ".", version = "0.73.9" }
+euv-ui = { path = "ui", version = "0.73.9" }
+euv-core = { path = "core", version = "0.73.9" }
+euv-docs = { path = "docs", version = "0.73.9" }
+euv-macros = { path = "macros", version = "0.73.9" }
+euv-automation = { path = "automation", version = "0.73.9" }
 
 quote = "1.0.47"
 chrono = "0.4.45"
@@ -67,6 +67,7 @@ crate-cli = "11.4.1"
 hyperlane = "23.6.1"
 serde_yaml = "0.9.34"
 serde_json = "1.0.157"
+raw-ptr-cast = "11.5.0"
 lombok-macros = "11.4.1"
 wasm-bindgen = "0.2.130"
 pulldown-cmark = "0.13.6"

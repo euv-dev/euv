@@ -236,10 +236,10 @@ impl LiquidOpticalRenderer {
             }
             return;
         }
-        let sky_ptr: usize = dst_lut.as_mut_ptr() as usize;
+        let sky_ptr: RawAddr = RawAddr::from_mut_ptr(dst_lut.as_mut_ptr());
         let grain: usize = if row_count <= 16 { 4 } else { 12 };
         parallel_for_ranges(row_count, grain, |r0: usize, r1: usize| {
-            let base: *mut [f32; 3] = sky_ptr as *mut [f32; 3];
+            let base: *mut [f32; 3] = sky_ptr.as_mut_ptr::<[f32; 3]>();
             for rel_row in r0..r1 {
                 let row_idx: usize = row_start + rel_row;
                 let norm_v: f32 = (row_idx as f32) * inv_sky_h;
@@ -310,10 +310,10 @@ impl LiquidOpticalRenderer {
             }
             return;
         }
-        let refl_ptr: usize = dst_lut.as_mut_ptr() as usize;
+        let refl_ptr: RawAddr = RawAddr::from_mut_ptr(dst_lut.as_mut_ptr());
         let grain: usize = if row_count <= 12 { 4 } else { 16 };
         parallel_for_ranges(row_count, grain, |r0: usize, r1: usize| {
-            let base: *mut [f32; 3] = refl_ptr as *mut [f32; 3];
+            let base: *mut [f32; 3] = refl_ptr.as_mut_ptr::<[f32; 3]>();
             for rel_row in r0..r1 {
                 let row_idx: usize = row_start + rel_row;
                 let sv: f32 = (row_idx as f32) * inv_refl_h * 2.0 - 1.0;
@@ -1286,12 +1286,12 @@ impl LiquidOpticalRenderer {
             sky_lut: sky_lut.as_slice(),
             refl_lut: refl_lut.as_slice(),
         };
-        let hdr_ptr: usize = hdr_rgb.as_mut_ptr() as usize;
-        let bloom_ptr: usize = bloom_a.as_mut_ptr() as usize;
+        let hdr_ptr: RawAddr = RawAddr::from_mut_ptr(hdr_rgb.as_mut_ptr());
+        let bloom_ptr: RawAddr = RawAddr::from_mut_ptr(bloom_a.as_mut_ptr());
         let hdr_stride: usize = out_w * 3;
         parallel_for_ranges(out_h, FLUID_RENDER_BAND_ROWS, |r0: usize, r1: usize| {
-            let hdr_base: *mut f32 = hdr_ptr as *mut f32;
-            let bloom_base: *mut [f32; 3] = bloom_ptr as *mut [f32; 3];
+            let hdr_base: *mut f32 = hdr_ptr.as_mut_ptr::<f32>();
+            let bloom_base: *mut [f32; 3] = bloom_ptr.as_mut_ptr::<[f32; 3]>();
             for rev_y in r0..r1 {
                 let pos_y: usize = out_h - 1 - rev_y;
                 // SAFETY: `parallel_for_ranges` partitions `[0, out_h)` into disjoint scanlines within `hdr_rgb`.
@@ -1320,10 +1320,10 @@ impl LiquidOpticalRenderer {
         let hdr_slice: &[f32] = hdr_rgb.as_slice();
         let bloom_slice: &[[f32; 3]] = bloom_a.as_slice();
         let aces_slice: &[u8] = aces_lut.as_slice();
-        let rgba_ptr: usize = rgba_out.as_mut_ptr() as usize;
+        let rgba_ptr: RawAddr = RawAddr::from_mut_ptr(rgba_out.as_mut_ptr());
         let rgba_stride: usize = out_w * 4;
         parallel_for_ranges(out_h, 16, |y0: usize, y1: usize| {
-            let rgba_base: *mut u8 = rgba_ptr as *mut u8;
+            let rgba_base: *mut u8 = rgba_ptr.as_mut_ptr::<u8>();
             for pos_y in y0..y1 {
                 let hdr_row: &[f32] = &hdr_slice[(pos_y * hdr_stride)..((pos_y + 1) * hdr_stride)];
                 // SAFETY: `parallel_for_ranges` partitions `[0, out_h)` into disjoint RGBA8 scanlines.

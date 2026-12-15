@@ -18,6 +18,7 @@ impl Default for MacOsPlatform {
     /// - `Self` - Initialized macOS backend.
     fn default() -> Self {
         macos_with_autorelease_pool(|| -> Self {
+            macos_install_theme_observer();
             let initial_theme: ThemeMode = macos_system_theme();
             let initial_low_power: bool = macos_low_power_mode();
             let initial_pb: isize = macos_pasteboard_change_count();
@@ -1247,11 +1248,16 @@ impl PlatformBackend for MacOsPlatform {
                         .push(WindowEvent::System(act_ev));
                 }
             }
-            if became_active || self.should_poll_slow_system_state() {
+            let theme_notified: bool = MACOS_SYSTEM_THEME_DIRTY.swap(false, Ordering::AcqRel);
+            let immediate_poll: bool = theme_notified || became_active;
+            if immediate_poll || self.should_poll_slow_system_state() {
                 self.mark_slow_system_polled();
                 let cur_theme: ThemeMode = macos_system_theme();
                 if cur_theme != self.get_last_theme() {
                     self.set_last_theme(cur_theme);
+                    for rec in self.get_mut_windows().values_mut() {
+                        rec.get_mut_state().set_system_theme(cur_theme);
+                    }
                     if let Some(wid) = primary_wid {
                         self.get_mut_pending_events()
                             .push(WindowEvent::ThemeChanged(wid, cur_theme));

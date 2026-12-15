@@ -1331,4 +1331,10 @@ pub struct LinuxPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) active_present_mode: PresentMode,
+    /// Last observed Linux desktop appearance mode for live `ThemeChanged` delta detection.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) last_theme: ThemeMode,
+    /// Timestamp of the last throttled Linux system appearance poll.
+    pub(crate) last_system_poll: Instant,
 }
