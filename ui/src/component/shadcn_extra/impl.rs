@@ -304,7 +304,8 @@ impl EuvCollapsible {
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
         let ctx: Context = current_context();
-        let init_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
         let open: Signal<bool> = self.get_open();
@@ -404,9 +405,32 @@ impl EuvCollapsible {
             }
         };
         let handle: SceneHandle = ctx.get_scene().clone();
+        let handle_theme: SceneHandle = handle.clone();
         let prev_open: Cell<bool> = Cell::new(init_open);
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            Effect::new(move || {
+        let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
+        let run_coll_scope = move |_: Scope| -> Effect {
+            let theme_eff = move || {
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let prev_key: ThemeKey = prev_theme.replace(live_tok.key());
+                if prev_key == live_tok.key() {
+                    return;
+                }
+                let next_hover_bg: Color = live_tok
+                    .get_palette()
+                    .interaction_colors(InteractionRole::GhostSurface, false, true, false)
+                    .get_bg();
+                let write_hover = move |tree: &mut SceneTree| {
+                    if let Some(hdr_node) = tree.get_node_mut(header_row) {
+                        let mut hover_paint: PaintStyle = hdr_node.style_ref().get_paint();
+                        let _: &mut PaintStyle = hover_paint.set_background(Some(next_hover_bg));
+                        let _: &mut SceneNode = hdr_node.set_hover_style(Some(hover_paint));
+                        tree.mark_dirty(header_row, DIRTY_PAINT);
+                    }
+                };
+                handle_theme.with_write(write_hover, ());
+            };
+            let _: Effect = Effect::new(theme_eff);
+            let open_eff = move || {
                 let is_open: bool = open.get();
                 if prev_open.replace(is_open) == is_open {
                     return;
@@ -416,28 +440,28 @@ impl EuvCollapsible {
                 } else {
                     Display::None
                 };
-                handle.with_write(
-                    |tree: &mut SceneTree| {
-                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        if let Some(item_count) = tree.get_node_mut(divider) {
-                            item_count
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(next_disp);
-                            tree.mark_dirty(divider, dirty_l | DIRTY_PAINT);
-                        }
-                        if let Some(node_entry) = tree.get_node_mut(body) {
-                            node_entry
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(next_disp);
-                            tree.mark_dirty(body, dirty_l | DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            })
-        });
+                let write_open = move |tree: &mut SceneTree| {
+                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                    if let Some(item_count) = tree.get_node_mut(divider) {
+                        item_count
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_display(next_disp);
+                        tree.mark_dirty(divider, dirty_l | DIRTY_PAINT);
+                    }
+                    if let Some(node_entry) = tree.get_node_mut(body) {
+                        node_entry
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_display(next_disp);
+                        tree.mark_dirty(body, dirty_l | DIRTY_PAINT);
+                    }
+                };
+                handle.with_write(write_open, ());
+            };
+            Effect::new(open_eff)
+        };
+        let (scope, _): (Scope, Effect) = Scope::run(run_coll_scope);
         let init_hdr_hover_bg: Color = theme_palette
             .interaction_colors(InteractionRole::GhostSurface, false, true, false)
             .get_bg();
@@ -1140,8 +1164,9 @@ impl EuvHoverCard {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
-        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let mut ctx: Context = current_context();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
         let Self {
@@ -1175,6 +1200,9 @@ impl EuvHoverCard {
             }
         };
         let mut popup: NodeId = NodeId::default();
+        let mut title_node: NodeId = NodeId::default();
+        let mut desc_node: NodeId = NodeId::default();
+        let has_desc: bool = !description.is_empty();
         let column_fifth_style: Style = style! {
             Flex::AlignItems(AlignItems::Start)
             Space::Gap(Length::Number(SPACE_XS))
@@ -1182,7 +1210,7 @@ impl EuvHoverCard {
         let column_sixth_style: Style = style! {
             Layout::Display(if init_open { Display::Flex } else { Display::None })
             Flex::Direction(FlexDirection::Column)
-            Layout::Position(Position::Absolute)
+            Layout::Position(if init_open { Position::Absolute } else { Position::Fixed })
             Space::Inset(Inset::new(Some(geometry.get_control_sm() + FLOATING_PORTAL_GAP), None, None, Some(0.0)))
             Width::Size(Length::Percent(100.0))
             Width::Max(Length::Number(320.0))
@@ -1224,11 +1252,13 @@ impl EuvHoverCard {
                     node_ref: popup
                     style: column_sixth_style
                     text {
+                        node_ref: title_node
                         style: text_seventh_style
                         { title.as_str() }
                     }
-                    if !description.is_empty() {
+                    if has_desc {
                         text {
+                            node_ref: desc_node
                             style: text_eighth_style
                             { description.as_str() }
                         }
@@ -1236,13 +1266,54 @@ impl EuvHoverCard {
                 }
             }
         };
+        attach_floating_portal_close_keys(&mut ctx, open, &[root, trigger_btn, popup]);
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let handle: SceneHandle = ctx.get_scene().clone();
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        let handle_theme: SceneHandle = handle.clone();
+        let prev_theme: Cell<ThemeKey> = Cell::new(tokens.key());
+        let has_live_theme: bool = active_theme_state().is_some();
+        let hc_ctx: Context = ctx.clone();
+        let run_hc_scope = move |_: Scope| -> Effect {
             let _: Effect = EuvOverlayStack::bind_signal(open, "EuvHoverCard", Z_INDEX_FLOATING);
+            let theme_eff = move || {
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let prev_key: ThemeKey = prev_theme.replace(live_tok.key());
+                if prev_key == live_tok.key() {
+                    return;
+                }
+                let live_p: ThemePalette = live_tok.get_palette();
+                let live_g: ThemeGeometry = live_tok.get_geometry();
+                let write_hc_theme = move |tree: &mut SceneTree| {
+                    if let Some(p_node) = tree.get_node_mut(popup) {
+                        let _: &mut PaintStyle = p_node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(live_p.get_card()))
+                            .set_border(Border::new(live_g.get_border_width(), live_p.get_border()))
+                            .set_shadow(Some(live_g.get_shadow_lg()));
+                        tree.mark_dirty(popup, DIRTY_PAINT);
+                    }
+                    if let Some(t_node) = tree.get_node_mut(title_node) {
+                        let _: &mut TextStyle = t_node
+                            .get_mut_style()
+                            .get_mut_text()
+                            .set_color(live_p.get_card_foreground());
+                        tree.mark_dirty(title_node, DIRTY_PAINT);
+                    }
+                    if has_desc && let Some(d_node) = tree.get_node_mut(desc_node) {
+                        let _: &mut TextStyle = d_node
+                            .get_mut_style()
+                            .get_mut_text()
+                            .set_color(live_p.get_muted_foreground());
+                        tree.mark_dirty(desc_node, DIRTY_PAINT);
+                    }
+                };
+                handle_theme.with_write(write_hc_theme, ());
+            };
+            let _: Effect = Effect::new(theme_eff);
             bind_floating_portal_effect(
-                ctx.clone(),
+                hc_ctx,
                 handle,
                 open,
                 vp_sig,
@@ -1257,13 +1328,19 @@ impl EuvHoverCard {
                 },
                 init_open,
             )
-        });
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.attach_scope(root, scope);
-            },
-            (),
-        );
+        };
+        let (scope, _): (Scope, Effect) = Scope::run(run_hc_scope);
+        let attach_hc = move |tree: &mut SceneTree| {
+            if has_live_theme {
+                if has_desc {
+                    mark_theme_owned(tree, &[popup, title_node, desc_node]);
+                } else {
+                    mark_theme_owned(tree, &[popup, title_node]);
+                }
+            }
+            tree.attach_scope(root, scope);
+        };
+        ctx.get_scene().with_write(attach_hc, ());
         root
     }
 }
@@ -1644,9 +1721,13 @@ impl EuvMenubar {
             ctx.append_many(root, menu_nodes.as_slice());
         }
         let handle: SceneHandle = ctx.get_scene().clone();
+        let bound_init: Vec<(NodeId, NodeId)> = bound_menus.clone();
+        let init_hover_bg: Color = theme_palette
+            .interaction_colors(InteractionRole::GhostSurface, false, true, false)
+            .get_bg();
         let prev_state: Cell<(Option<usize>, ThemeKey)> = Cell::new((init_active, init_tok.key()));
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            Effect::new(move || {
+        let run_mb_scope = move |_: Scope| -> Effect {
+            let mb_eff = move || {
                 let next_active: Option<usize> = active_menu.get();
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
                 let (old_active, old_key): (Option<usize>, ThemeKey) =
@@ -1654,35 +1735,55 @@ impl EuvMenubar {
                 if old_active == next_active && old_key == tok.key() {
                     return;
                 }
-                handle.with_write(
-                    |tree: &mut SceneTree| {
-                        for (idx, (item_id, lbl_id)) in bound_menus.iter().enumerate() {
-                            let is_open: bool = next_active == Some(idx);
-                            let (bg, fg): (Color, Color) = Self::item_colors(tok, is_open);
-                            if let Some(item_count) = tree.get_node_mut(*item_id) {
-                                item_count
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_background(Some(bg));
-                                tree.mark_dirty(*item_id, DIRTY_PAINT);
-                            }
-                            if let Some(node_entry) = tree.get_node_mut(*lbl_id) {
-                                node_entry.get_mut_style().get_mut_text().set_color(fg);
-                                tree.mark_dirty(*lbl_id, DIRTY_PAINT);
-                            }
+                let hover_bg: Color = tok
+                    .get_palette()
+                    .interaction_colors(InteractionRole::GhostSurface, false, true, false)
+                    .get_bg();
+                let bound_slice: &[(NodeId, NodeId)] = bound_menus.as_slice();
+                let write_mb = move |tree: &mut SceneTree| {
+                    for (idx, (item_id, lbl_id)) in bound_slice.iter().enumerate() {
+                        let is_open: bool = next_active == Some(idx);
+                        let (bg, fg): (Color, Color) = Self::item_colors(tok, is_open);
+                        if let Some(item_count) = tree.get_node_mut(*item_id) {
+                            item_count
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(bg));
+                            let mut hover_paint: PaintStyle = item_count.style_ref().get_paint();
+                            let _: &mut PaintStyle = hover_paint.set_background(Some(if is_open {
+                                bg
+                            } else {
+                                hover_bg
+                            }));
+                            let _: &mut SceneNode = item_count.set_hover_style(Some(hover_paint));
+                            tree.mark_dirty(*item_id, DIRTY_PAINT);
                         }
-                    },
-                    (),
-                );
-            })
-        });
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                mark_theme_owned(tree, owned_nodes.as_slice());
-                tree.attach_scope(root, scope);
-            },
-            (),
-        );
+                        if let Some(node_entry) = tree.get_node_mut(*lbl_id) {
+                            node_entry.get_mut_style().get_mut_text().set_color(fg);
+                            tree.mark_dirty(*lbl_id, DIRTY_PAINT);
+                        }
+                    }
+                };
+                handle.with_write(write_mb, ());
+            };
+            Effect::new(mb_eff)
+        };
+        let (scope, _): (Scope, Effect) = Scope::run(run_mb_scope);
+        let init_mb_write = move |tree: &mut SceneTree| {
+            for (idx, (item_id, _)) in bound_init.iter().enumerate() {
+                let is_open: bool = init_active == Some(idx);
+                if let Some(item_node) = tree.get_node_mut(*item_id) {
+                    let mut hover_paint: PaintStyle = item_node.style_ref().get_paint();
+                    if !is_open {
+                        let _: &mut PaintStyle = hover_paint.set_background(Some(init_hover_bg));
+                    }
+                    let _: &mut SceneNode = item_node.set_hover_style(Some(hover_paint));
+                }
+            }
+            mark_theme_owned(tree, owned_nodes.as_slice());
+            tree.attach_scope(root, scope);
+        };
+        ctx.get_scene().with_write(init_mb_write, ());
         root
     }
 }

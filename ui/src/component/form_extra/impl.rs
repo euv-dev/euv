@@ -1079,7 +1079,7 @@ impl EuvSelect {
             Layout::Display(if init_open { Display::Flex } else { Display::None })
             Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
             Flex::Direction(FlexDirection::Column)
-            Layout::Position(Position::Absolute)
+            Layout::Position(if init_open { Position::Absolute } else { Position::Fixed })
             Space::Inset(Inset::new(Some(geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0)))
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(CONTROL_INSET))

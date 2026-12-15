@@ -1361,7 +1361,7 @@ impl EuvPopover {
         let column_sixth_style: Style = style! {
             Layout::Display(if init_open { Display::Flex } else { Display::None })
             Flex::Direction(FlexDirection::Column)
-            Layout::Position(Position::Absolute)
+            Layout::Position(if init_open { Position::Absolute } else { Position::Fixed })
             Space::Inset(Inset::new(Some(geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0)))
             Space::Padding(Edges::all(SPACE_MD))
             Space::Gap(Length::Number(SPACE_SM))
@@ -1522,10 +1522,12 @@ impl EuvTooltip {
         let mut tip_text: NodeId = NodeId::default();
         let column_quaternary_style: Style = style! {
             Flex::AlignItems(AlignItems::Start)
-            Space::Gap(Length::Number(SPACE_XS))
         };
         let row_tertiary_style: Style = style! {
             Layout::Display(if pinned { Display::Flex } else { Display::None })
+            Layout::Position(if pinned { Position::Absolute } else { Position::Fixed })
+            Space::Inset(Inset::new(Some(geometry.get_control_sm() + FLOATING_PORTAL_GAP), None, None, Some(0.0)))
+            Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
             Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
             Paint::Background(tip_bg)
@@ -1543,7 +1545,7 @@ impl EuvTooltip {
             column {
                 style: column_quaternary_style
                 { trigger }
-                row {
+                portal {
                     node_ref: tip
                     style: row_tertiary_style
                     text {
@@ -1555,20 +1557,24 @@ impl EuvTooltip {
             }
         };
         if !pinned {
-            ctx.on_pointer_enter(wrap, move |_: &Event| {
+            let on_tip_enter = move |_: &Event| {
                 let _: bool = hovered.set_if_changed(true);
-            });
-            ctx.on_pointer_leave(wrap, move |_: &Event| {
+            };
+            let on_tip_leave = move |_: &Event| {
                 let _: bool = hovered.set_if_changed(false);
-            });
+            };
+            ctx.on_pointer_enter(wrap, on_tip_enter);
+            ctx.on_pointer_leave(wrap, on_tip_leave);
         }
         let handle_tip: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = handle_tip.clone();
-        let prev_vis: Cell<bool> = Cell::new(pinned);
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
         let has_live_theme: bool = active_theme_state().is_some();
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let _: Effect = Effect::new(move || {
+        let tip_ctx: Context = ctx.clone();
+        let run_tip_scope = move |_: Scope| -> Effect {
+            let theme_eff_fn = move || {
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
                 let prev_key: ThemeKey = prev_theme.replace(tok.key());
                 if prev_key == tok.key() {
@@ -1576,136 +1582,48 @@ impl EuvTooltip {
                 }
                 let (next_bg, next_fg): (Color, Color) = Self::tip_colors(tok.get_palette());
                 let next_shadow: Shadow = tok.get_geometry().get_shadow_md();
-                handle_theme.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(item_count) = tree.get_node_mut(tip) {
-                            item_count
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(next_bg))
-                                .set_shadow(Some(next_shadow));
-                            tree.mark_dirty(tip, DIRTY_PAINT);
-                        }
-                        if let Some(node_entry) = tree.get_node_mut(tip_text) {
-                            node_entry.get_mut_style().get_mut_text().set_color(next_fg);
-                            tree.mark_dirty(tip_text, DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
-            Effect::new(move || {
-                if pinned {
-                    return;
-                }
-                let is_vis: bool = hovered.get();
-                let was_vis: bool = prev_vis.replace(is_vis);
-                if is_vis == was_vis {
-                    return;
-                }
-                if is_vis {
-                    handle_tip.with_write(
-                        |tree: &mut SceneTree| {
-                            let was_shown: bool =
-                                tree.get_node(tip).is_some_and(|scene_node: &SceneNode| {
-                                    scene_node.style_ref().get_layout().get_display()
-                                        != Display::None
-                                });
-                            let (op, tx, ty): (f32, f32, f32) = if was_shown {
-                                tree.get_node(tip)
-                                    .map(|normal_vec: &SceneNode| {
-                                        let paint_style: PaintStyle =
-                                            normal_vec.style_ref().get_paint();
-                                        let transform_val: Transform2D =
-                                            paint_style.get_transform();
-                                        (
-                                            paint_style.get_opacity(),
-                                            transform_val.get_translate_x(),
-                                            transform_val.get_translate_y(),
-                                        )
-                                    })
-                                    .unwrap_or((0.0, 0.0, -4.0))
-                            } else {
-                                (0.0, 0.0, -4.0)
-                            };
-                            tree.cancel_subtree_transitions(tip);
-                            if let Some(total_len) = tree.get_node_mut(tip) {
-                                total_len
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_display(Display::Flex);
-                            }
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(tip, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    tip,
-                                    Point::new(tx, ty),
-                                    Point::new(0.0, 0.0),
-                                    op,
-                                    1.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        },
-                        (),
-                    );
-                } else {
-                    handle_tip.with_write(
-                        |tree: &mut SceneTree| {
-                            let is_hidden: bool =
-                                tree.get_node(tip)
-                                    .is_none_or(|scene_node_primary: &SceneNode| {
-                                        scene_node_primary.style_ref().get_layout().get_display()
-                                            == Display::None
-                                    });
-                            if is_hidden {
-                                return;
-                            }
-                            let (op, tx, ty): (f32, f32, f32) = tree
-                                .get_node(tip)
-                                .map(|scene_node_secondary: &SceneNode| {
-                                    let node_paint_style: PaintStyle =
-                                        scene_node_secondary.style_ref().get_paint();
-                                    let object_transform: Transform2D =
-                                        node_paint_style.get_transform();
-                                    (
-                                        node_paint_style.get_opacity(),
-                                        object_transform.get_translate_x(),
-                                        object_transform.get_translate_y(),
-                                    )
-                                })
-                                .unwrap_or((1.0, 0.0, 0.0));
-                            tree.cancel_subtree_transitions(tip);
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    tip,
-                                    Point::new(tx, ty),
-                                    Point::new(0.0, -4.0),
-                                    op,
-                                    0.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    true,
-                                )
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
-                        },
-                        (),
-                    );
-                }
-            })
-        });
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                if has_live_theme {
-                    mark_theme_owned(tree, &[tip, tip_text]);
-                }
-                tree.attach_scope(tip, scope);
-            },
-            (),
-        );
+                let write_theme = move |tree: &mut SceneTree| {
+                    if let Some(item_count) = tree.get_node_mut(tip) {
+                        item_count
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_bg))
+                            .set_shadow(Some(next_shadow));
+                        tree.mark_dirty(tip, DIRTY_PAINT);
+                    }
+                    if let Some(node_entry) = tree.get_node_mut(tip_text) {
+                        node_entry.get_mut_style().get_mut_text().set_color(next_fg);
+                        tree.mark_dirty(tip_text, DIRTY_PAINT);
+                    }
+                };
+                handle_theme.with_write(write_theme, ());
+            };
+            let _: Effect = Effect::new(theme_eff_fn);
+            bind_floating_portal_effect(
+                tip_ctx,
+                handle_tip,
+                hovered,
+                vp_sig,
+                safe_sig,
+                FloatingPortalAnchor {
+                    trigger,
+                    popup: tip,
+                    backdrop: None,
+                    match_trigger_width: false,
+                    max_height_cap: 0.0,
+                    extra_dirty: None,
+                },
+                pinned,
+            )
+        };
+        let (scope, _): (Scope, Effect) = Scope::run(run_tip_scope);
+        let attach_tip_scope = move |tree: &mut SceneTree| {
+            if has_live_theme {
+                mark_theme_owned(tree, &[tip, tip_text]);
+            }
+            tree.attach_scope(wrap, scope);
+        };
+        ctx.get_scene().with_write(attach_tip_scope, ());
         wrap
     }
 }
@@ -1967,7 +1885,7 @@ impl EuvDropdown {
         let column_tertiary_style: Style = style! {
             Layout::Display(if init_open { Display::Flex } else { Display::None })
             Flex::Direction(FlexDirection::Column)
-            Layout::Position(Position::Absolute)
+            Layout::Position(if init_open { Position::Absolute } else { Position::Fixed })
             Space::Inset(Inset::new(Some(geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0)))
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(CONTROL_INSET))

@@ -214,21 +214,23 @@ pub(crate) fn sync_floating_portal_open(
     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
     let dirty_all: u16 = dirty_l | DIRTY_PAINT;
     if is_open {
-        let (cur_ty, was_hidden): (f32, bool) = tree
+        let (cur_op, cur_ty, was_hidden): (f32, f32, bool) = tree
             .get_node(popup_id)
             .map(|node: &SceneNode| {
                 let hidden: bool = node.style_ref().get_layout().get_display() == Display::None;
-                let ty: f32 = node
-                    .style_ref()
-                    .get_paint()
-                    .get_transform()
-                    .get_translate_y();
-                (ty, hidden)
+                let paint: PaintStyle = node.style_ref().get_paint();
+                (
+                    paint.get_opacity(),
+                    paint.get_transform().get_translate_y(),
+                    hidden,
+                )
             })
-            .unwrap_or((-6.0, true));
+            .unwrap_or((0.15, -6.0, true));
         tree.cancel_subtree_transitions(popup_id);
         let slide_y: f32 = position_floating_portal(tree, anchor, viewport, safe);
+        let dur: f32 = motion_duration(MOTION_STANDARD_SECS);
         let start_ty: f32 = if was_hidden { slide_y } else { cur_ty };
+        let start_op: f32 = if was_hidden { 1.0 } else { cur_op.max(1.0) };
         if let Some(backdrop_id) = anchor.get_backdrop() {
             if let Some(bd_node) = tree.get_node_mut(backdrop_id) {
                 let st: &mut Style = bd_node.get_mut_style();
@@ -242,7 +244,7 @@ pub(crate) fn sync_floating_portal_open(
             let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::Flex);
             let _: &mut PaintStyle = st
                 .get_mut_paint()
-                .set_opacity(1.0)
+                .set_opacity(start_op)
                 .set_pointer_events(PointerEvents::Auto);
         }
         tree.mark_dirty(popup_id, dirty_all);
@@ -251,9 +253,9 @@ pub(crate) fn sync_floating_portal_open(
                 popup_id,
                 Point::new(0.0, start_ty),
                 Point::new(0.0, 0.0),
+                start_op,
                 1.0,
-                1.0,
-                motion_duration(MOTION_STANDARD_SECS),
+                dur,
                 false,
             )
             .with_easing(MOTION_EASE_ENTER),
@@ -353,53 +355,63 @@ pub(crate) fn bind_floating_portal_effect(
         }
         if prev_open.replace(is_open) == is_open {
             if is_open && viewport_changed {
-                handle.with_write(
-                    |tree: &mut SceneTree| {
-                        let _: f32 = position_floating_portal(tree, anchor, vp, safe);
-                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        tree.mark_dirty(anchor.get_popup(), dirty_l | DIRTY_PAINT);
-                    },
-                    (),
-                );
+                let repos_write = move |tree: &mut SceneTree| {
+                    let _: f32 = position_floating_portal(tree, anchor, vp, safe);
+                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                    tree.mark_dirty(anchor.get_popup(), dirty_l | DIRTY_PAINT);
+                };
+                handle.with_write(repos_write, ());
                 let retry_ctx: Context = ctx.clone();
                 let retry_handle: SceneHandle = handle.clone();
                 let retry_anchor: FloatingPortalAnchor = anchor;
                 let retry_slot: Rc<Cell<u64>> = Rc::clone(&pending_retry);
-                let retry_id: u64 = retry_ctx.clone().schedule_timeout(0, move || {
+                let retry_cb = move || {
                     retry_slot.set(0);
-                    retry_handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let _: f32 = position_floating_portal(tree, retry_anchor, vp, safe);
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(retry_anchor.get_popup(), dirty_l | DIRTY_PAINT);
-                        },
-                        (),
-                    );
+                    let inner_write = move |tree: &mut SceneTree| {
+                        let _: f32 = position_floating_portal(tree, retry_anchor, vp, safe);
+                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(retry_anchor.get_popup(), dirty_l | DIRTY_PAINT);
+                    };
+                    retry_handle.with_write(inner_write, ());
                     let settle_ctx: Context = retry_ctx.clone();
                     let settle_handle: SceneHandle = retry_handle.clone();
                     let settle_slot: Rc<Cell<u64>> = Rc::clone(&retry_slot);
-                    let settle_id: u64 = settle_ctx.schedule_timeout(0, move || {
+                    let settle_cb = move || {
                         settle_slot.set(0);
-                        settle_handle.with_write(
-                            |tree: &mut SceneTree| {
-                                let _: f32 = position_floating_portal(tree, retry_anchor, vp, safe);
-                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                tree.mark_dirty(retry_anchor.get_popup(), dirty_l | DIRTY_PAINT);
-                            },
-                            (),
-                        );
-                    });
+                        let settle_write = move |tree: &mut SceneTree| {
+                            let _: f32 = position_floating_portal(tree, retry_anchor, vp, safe);
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(retry_anchor.get_popup(), dirty_l | DIRTY_PAINT);
+                        };
+                        settle_handle.with_write(settle_write, ());
+                    };
+                    let settle_id: u64 = settle_ctx.schedule_timeout(0, settle_cb);
                     retry_slot.set(settle_id);
-                });
+                };
+                let retry_id: u64 = ctx.schedule_timeout(0, retry_cb);
                 pending_retry.set(retry_id);
             }
             return;
         }
-        handle.with_write(
-            |tree: &mut SceneTree| {
-                sync_floating_portal_open(tree, anchor, is_open, vp, safe);
-            },
-            (),
-        );
+        let open_write = move |tree: &mut SceneTree| {
+            sync_floating_portal_open(tree, anchor, is_open, vp, safe);
+        };
+        handle.with_write(open_write, ());
+        if is_open {
+            let reclamp_handle: SceneHandle = handle.clone();
+            let reclamp_anchor: FloatingPortalAnchor = anchor;
+            let reclamp_slot: Rc<Cell<u64>> = Rc::clone(&pending_retry);
+            let reclamp_cb = move || {
+                reclamp_slot.set(0);
+                let reclamp_write = move |tree: &mut SceneTree| {
+                    let _: f32 = position_floating_portal(tree, reclamp_anchor, vp, safe);
+                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                    tree.mark_dirty(reclamp_anchor.get_popup(), dirty_l | DIRTY_PAINT);
+                };
+                reclamp_handle.with_write(reclamp_write, ());
+            };
+            let reclamp_id: u64 = ctx.schedule_timeout(0, reclamp_cb);
+            pending_retry.set(reclamp_id);
+        }
     })
 }

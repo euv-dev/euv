@@ -11242,3 +11242,196 @@ fn ui_panic_free_nan_zoom_inverted_slider_reentrant_vlist_and_nan_chart_sort() {
     let _: bool = md_stream.set(false);
     let _: FrameStats = app.step_frame().expect("streaming markdown emoji frame");
 }
+
+#[test]
+fn round4_tooltip_portal_zero_reflow_hovercard_escape_and_live_theme_hover_styles() {
+    reset_reactive_runtime();
+    clear_provided_theme();
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let tokens: ThemeTokens = theme_state.current_tokens();
+    let hc_open: Signal<bool> = Signal::new(false);
+    let coll_open: Signal<bool> = Signal::new(false);
+    let mb_active: Signal<Option<usize>> = Signal::new(None);
+    let ns_sel: Signal<usize> = Signal::new(0);
+    let acc_open: Signal<Option<usize>> = Signal::new(None);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(900, 700).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let tip_wrap_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sibling_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let hc_root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let coll_root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let mb_root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let ns_root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let acc_root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let tw_c: Rc<Cell<NodeId>> = Rc::clone(&tip_wrap_cell);
+    let sib_c: Rc<Cell<NodeId>> = Rc::clone(&sibling_cell);
+    let hc_c: Rc<Cell<NodeId>> = Rc::clone(&hc_root_cell);
+    let coll_c: Rc<Cell<NodeId>> = Rc::clone(&coll_root_cell);
+    let mb_c: Rc<Cell<NodeId>> = Rc::clone(&mb_root_cell);
+    let ns_c: Rc<Cell<NodeId>> = Rc::clone(&ns_root_cell);
+    let acc_c: Rc<Cell<NodeId>> = Rc::clone(&acc_root_cell);
+    let theme_mount: UiThemeState = theme_state.clone();
+    let mount_fn = move || -> NodeId {
+        let mut ctx: Context = current_context();
+        provide_theme(theme_mount.clone());
+        let trigger: NodeId = EuvButton::new("Info".to_string(), tokens).mount();
+        let tip_wrap: NodeId =
+            EuvTooltip::new("Floating hint".to_string(), trigger, tokens).mount();
+        let sib_st: Style = style! {
+            Height::Size(Length::Number(32.0))
+            Width::Size(Length::Number(200.0))
+        };
+        let sibling: NodeId = ctx.view(sib_st);
+        let hc: NodeId = EuvHoverCard::new("@euv".to_string(), "Euv UI".to_string(), tokens)
+            .description("Native portal card".to_string())
+            .open(hc_open)
+            .mount();
+        let coll_body: NodeId = ctx.text("Body".to_string(), Style::default());
+        let coll: NodeId =
+            EuvCollapsible::new(coll_open, "Details".to_string(), coll_body, tokens).mount();
+        let mb: NodeId = EuvMenubar::new(
+            vec!["File".to_string(), "Edit".to_string()],
+            mb_active,
+            tokens,
+        )
+        .mount();
+        let ns: NodeId =
+            EuvNativeSelect::new(vec!["Rust".to_string(), "Wasm".to_string()], ns_sel, tokens)
+                .mount();
+        let acc: NodeId = EuvAccordion::new(
+            vec![
+                EuvAccordionItem::new("Q1".to_string(), "A1".to_string()),
+                EuvAccordionItem::new("Q2".to_string(), "A2".to_string()),
+            ],
+            acc_open,
+            tokens,
+        )
+        .mount();
+        tw_c.set(tip_wrap);
+        sib_c.set(sibling);
+        hc_c.set(hc);
+        coll_c.set(coll);
+        mb_c.set(mb);
+        ns_c.set(ns);
+        acc_c.set(acc);
+        let root_st: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(16.0))
+            Space::Gap(Length::Number(8.0))
+        };
+        let root: NodeId = ctx.view(root_st);
+        ctx.append_many(root, &[tip_wrap, sibling, hc, coll, mb, ns, acc]);
+        root
+    };
+    let _: NodeId = app.mount(mount_fn);
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let sibling_id: NodeId = sibling_cell.get();
+    let tip_wrap_id: NodeId = tip_wrap_cell.get();
+    let hc_root_id: NodeId = hc_root_cell.get();
+    let read_y = move |tree: &SceneTree| -> f32 {
+        tree.get_node(sibling_id)
+            .map(|n: &SceneNode| n.get_layout_box().get_bounds().get_y())
+            .unwrap_or(-1.0)
+    };
+    let sibling_y_before: f32 = app.get_scene().with_read(read_y, -1.0);
+    let read_tip_center = move |tree: &SceneTree| -> Point {
+        let rect: Rect = tree
+            .get_node(tip_wrap_id)
+            .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+            .unwrap_or_default();
+        Point::new(
+            rect.get_x() + rect.get_width() * 0.5,
+            rect.get_y() + rect.get_height() * 0.5,
+        )
+    };
+    let tip_pt: Point = app.get_scene().with_read(read_tip_center, Point::default());
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(tip_pt.get_x(), tip_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("hover tip frame");
+    let sibling_y_after: f32 = app.get_scene().with_read(read_y, -1.0);
+    assert!((sibling_y_after - sibling_y_before).abs() < 0.01);
+    let read_tip_pos = move |tree: &SceneTree| -> Position {
+        let tip_id: NodeId = tree.children_vec(tip_wrap_id)[1];
+        tree.get_node(tip_id)
+            .map(|n: &SceneNode| n.style_ref().get_layout().get_position())
+            .unwrap_or(Position::Relative)
+    };
+    assert_eq!(
+        app.get_scene().with_read(read_tip_pos, Position::Relative),
+        Position::Fixed
+    );
+    let _: bool = hc_open.set(true);
+    let _: FrameStats = app.step_frame().expect("hovercard open frame");
+    assert!(hc_open.get_untracked());
+    let hc_trigger: NodeId = app.get_scene().with_read(
+        move |tree: &SceneTree| tree.first_child(hc_root_id).unwrap_or_default(),
+        NodeId::default(),
+    );
+    app.get_scene().with_write(
+        move |tree: &mut SceneTree| {
+            let _: &mut FocusManager = tree.get_mut_focus().set_focused(Some(hc_trigger));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("hovercard escape frame");
+    assert!(!hc_open.get_untracked());
+    let scene_h_bg: SceneHandle = app.get_scene().clone();
+    let scene_h_child: SceneHandle = app.get_scene().clone();
+    let read_hover_bg = move |node: NodeId| -> Option<Color> {
+        let reader = move |tree: &SceneTree| -> Option<Color> {
+            tree.get_node(node).and_then(|n: &SceneNode| {
+                n.hover_paint()
+                    .and_then(|p: PaintStyle| p.background_color())
+            })
+        };
+        scene_h_bg.with_read(reader, None)
+    };
+    let read_first_child = move |parent: NodeId| -> NodeId {
+        let reader = move |tree: &SceneTree| -> NodeId {
+            let child: NodeId = tree.first_child(parent).unwrap_or_default();
+            child
+        };
+        scene_h_child.with_read(reader, NodeId::default())
+    };
+    let coll_hdr: NodeId = read_first_child(coll_root_cell.get());
+    let mb_item: NodeId = read_first_child(mb_root_cell.get());
+    let acc_card: NodeId = read_first_child(acc_root_cell.get());
+    let acc_hdr: NodeId = read_first_child(acc_card);
+    let ns_node: NodeId = ns_root_cell.get();
+    let light_ns_hover: Option<Color> = read_hover_bg(ns_node);
+    let light_coll_hover: Option<Color> = read_hover_bg(coll_hdr);
+    let light_mb_hover: Option<Color> = read_hover_bg(mb_item);
+    let light_acc_hover: Option<Color> = read_hover_bg(acc_hdr);
+    assert!(light_ns_hover.is_some());
+    assert!(light_coll_hover.is_some());
+    assert!(light_mb_hover.is_some());
+    assert!(light_acc_hover.is_some());
+    let _: bool = theme_state.get_mode().set(ThemeMode::Dark);
+    let _: FrameStats = app.step_frame().expect("dark theme switch frame");
+    assert_ne!(read_hover_bg(ns_node), light_ns_hover);
+    assert_ne!(read_hover_bg(coll_hdr), light_coll_hover);
+    assert_ne!(read_hover_bg(mb_item), light_mb_hover);
+    assert_ne!(read_hover_bg(acc_hdr), light_acc_hover);
+    let read_hc_bg = move |tree: &SceneTree| -> Option<Color> {
+        let popup_id: NodeId = tree.children_vec(hc_root_id)[1];
+        tree.get_node(popup_id)
+            .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color())
+    };
+    let dark_card_bg: Color = theme_state.current_tokens().get_palette().get_card();
+    assert_eq!(
+        app.get_scene().with_read(read_hc_bg, None),
+        Some(dark_card_bg)
+    );
+    clear_provided_theme();
+}
