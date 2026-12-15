@@ -2056,13 +2056,19 @@ fn axis_labels_highest_z_order_pinned_on_scroll_x_and_exact_radial_circles() {
     assert!(sl.get_track_rect().get_x() >= scrolled_vp.get_x());
     assert!(sl.get_track_rect().right() <= scrolled_vp.right());
     let mut last_series_clip_end: usize = 0;
+    let mut clip_depth: usize = 0;
     let mut first_axis_text_idx: Option<usize> = None;
     let mut pinned_y_label_found: bool = false;
     let mut x_label_in_band_found: bool = false;
     let mut tooltip_in_vp_found: bool = false;
     for (idx, cmd) in display_list.get_commands().iter().enumerate() {
-        if matches!(cmd, DrawCommand::PopClip) {
-            last_series_clip_end = idx;
+        if matches!(cmd, DrawCommand::PushClip(_)) {
+            clip_depth = clip_depth.saturating_add(1);
+        } else if matches!(cmd, DrawCommand::PopClip) {
+            if clip_depth >= 2 && first_axis_text_idx.is_none() {
+                last_series_clip_end = idx;
+            }
+            clip_depth = clip_depth.saturating_sub(1);
         }
         if let DrawCommand::TextRun { rect, text, style } = cmd {
             if matches!(
@@ -3914,4 +3920,94 @@ fn radial_and_topology_top_nodes_circles_and_labels_stay_in_bounds() {
             assert_display_list_unclipped(&dl, bounds, legend_bot);
         }
     }
+}
+
+#[test]
+fn echart_viewport_clip_and_narrow_card_containment_never_overflow() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let opt: EuvChartOption = EuvChartOption::default()
+        .title(EuvChartTitle::new("Compact Card Metric"))
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .x_axis(EuvChartAxis::category(vec![
+            "M1".to_string(),
+            "M2".to_string(),
+            "M3".to_string(),
+            "M4".to_string(),
+            "M5".to_string(),
+            "M6".to_string(),
+            "M7".to_string(),
+            "M8".to_string(),
+        ]))
+        .y_axis(EuvChartAxis::default())
+        .add_series(EuvChartSeries::new(
+            "Tokens",
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
+                12.0, 24.0, 18.0, 32.0, 41.0, 29.0, 38.0, 45.0,
+            ])),
+        ));
+    let state: EuvChartState = EuvChartState::from_option(&opt);
+    let bounds: Rect = Rect::new(0.0, 0.0, 480.0, 192.0);
+    let visible: Rect = Rect::new(0.0, 0.0, 240.0, 192.0);
+    let mut dl: DisplayList = DisplayList::default();
+    let _: EuvChartRenderResult =
+        render_echart_in_viewport(&opt, &state, bounds, visible, tokens, &mut dl);
+    let cmds: &[DrawCommand] = dl.get_commands().as_slice();
+    assert!(matches!(cmds.first(), Some(DrawCommand::PushClip(r)) if *r == visible));
+    assert!(matches!(cmds.last(), Some(DrawCommand::PopClip)));
+    let push_cnt: usize = cmds
+        .iter()
+        .filter(|c: &&DrawCommand| matches!(c, DrawCommand::PushClip(_)))
+        .count();
+    let pop_cnt: usize = cmds
+        .iter()
+        .filter(|c: &&DrawCommand| matches!(c, DrawCommand::PopClip))
+        .count();
+    assert_eq!(push_cnt, pop_cnt);
+    let card_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let chart_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let card_capture: Rc<Cell<NodeId>> = Rc::clone(&card_ref);
+    let chart_capture: Rc<Cell<NodeId>> = Rc::clone(&chart_ref);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(360, 480).clone());
+    let mut app: App = App::headless(config).unwrap();
+    let _: NodeId = app.mount(move || {
+        let chart_node: NodeId = EuvEChart::new(opt, tokens)
+            .style(style! { Height::Size(Length::Number(192.0)) })
+            .mount();
+        chart_capture.set(chart_node);
+        let card_style: Style = style! {
+            Width::Size(Length::Number(240.0))
+            Flex::Direction(FlexDirection::Column)
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let card_node: NodeId = view! {
+            column {
+                style: card_style
+                { chart_node }
+            }
+        };
+        card_capture.set(card_node);
+        card_node
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let (card_b, chart_b): (Rect, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let cb: Rect = tree
+                .get_node(card_ref.get())
+                .unwrap()
+                .get_layout_box()
+                .get_bounds();
+            let chb: Rect = tree
+                .get_node(chart_ref.get())
+                .unwrap()
+                .get_layout_box()
+                .get_bounds();
+            (cb, chb)
+        },
+        (Rect::default(), Rect::default()),
+    );
+    assert!(chart_b.get_width() <= card_b.get_width() + 0.5);
+    assert!(chart_b.right() <= card_b.right() + 0.5);
+    assert!(chart_b.get_height() <= 245.0);
 }

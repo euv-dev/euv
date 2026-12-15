@@ -81,6 +81,22 @@ impl EuvInput {
         self.set_style(Some(style));
         self
     }
+
+    /// Attaches an inline trailing action node (such as a submit or clear button) inside the input row.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source input.
+    /// - `NodeId` - Mounted trailing action node placed to the right of the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated input.
+    #[must_use]
+    pub fn trailing(mut self, node: NodeId) -> Self {
+        self.set_trailing(Some(node));
+        self
+    }
 }
 
 /// Component rendering implementation for [`EuvInput`].
@@ -121,6 +137,7 @@ impl EuvInput {
         let disabled: bool = self.get_disabled();
         let borderless: bool = self.get_borderless();
         let input_size: EuvInputSize = self.get_size();
+        let trailing: Option<NodeId> = self.get_trailing();
         let a11y_label: String = placeholder_owned.clone();
         let surface_role: SurfaceRole = if disabled {
             SurfaceRole::Muted
@@ -149,6 +166,7 @@ impl EuvInput {
         style
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
+            .set_min_width(Length::Number(0.0))
             .set_height(Length::Number(ctrl_h))
             .set_padding(Edges::symmetric(0.0, pad_x))
             .set_overflow(Overflow::Hidden);
@@ -185,7 +203,7 @@ impl EuvInput {
                 let _: bool = sig.set_if_changed(val.clone());
             }
         };
-        if !password {
+        if !password && trailing.is_none() {
             let node: NodeId = view! {
                 input {
                     style: style
@@ -276,9 +294,15 @@ impl EuvInput {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_align_items(AlignItems::Center)
+            .set_min_width(Length::Number(0.0))
             .set_padding(Edges::all(0.0))
             .set_overflow(Overflow::Hidden);
         wrapper_style.get_mut_paint().set_focus_ring(None);
+        let right_text_gap: f32 = if trailing.is_some() {
+            SPACE_SM
+        } else {
+            SPACE_XS
+        };
         let mut inner_style: Style = Style::default();
         inner_style
             .get_mut_layout()
@@ -286,7 +310,7 @@ impl EuvInput {
             .set_flex_shrink(1.0)
             .set_min_width(Length::Number(0.0))
             .set_height(Length::Percent(100.0))
-            .set_padding(Edges::new(0.0, SPACE_XS, 0.0, pad_x))
+            .set_padding(Edges::new(0.0, right_text_gap, 0.0, pad_x))
             .set_overflow(Overflow::Hidden);
         inner_style.set_text(style.get_text());
         inner_style
@@ -299,89 +323,123 @@ impl EuvInput {
                 value: initial.clone()
                 placeholder: placeholder_owned
                 caret: caret
-                password: true
+                password: password
                 multiline: false
                 disabled: disabled
                 focusable: !disabled
                 role: A11yRole::TextInput
                 a11y_label: a11y_label.clone()
-                a11y_value: initial_a11y
+                a11y_value: initial_a11y.clone()
                 a11y_disabled: disabled
                 on_change: on_input_change
             }
         };
         attach_input_context_menu(input_node, base_tokens);
-        let btn_w: f32 = ctrl_h.clamp(32.0, 44.0);
         let btn_hover_bg: Color = theme_palette
             .interaction_colors(InteractionRole::GhostSurface, false, true, false)
             .get_bg();
-        let mut toggle_style: Style = style! {
-            Width::Size(Length::Number(btn_w))
-            Height::Size(Length::Percent(100.0))
-            Flex::Shrink(FlexFactor::None)
-            Flex::AlignItems(AlignItems::Center)
-            Flex::JustifyContent(JustifyContent::Center)
-            Paint::Radius(Length::Number(theme_geometry.get_radius_sm().max(0.0)))
-            Paint::Background(COLOR_TRANSPARENT)
-            Interact::StopEvent(Toggle::On)
-        };
-        if !disabled {
-            toggle_style.get_mut_paint().set_cursor(CursorIcon::Pointer);
-        }
-        let icon_style: Style = style! {
-            Width::Size(Length::Number(PASSWORD_TOGGLE_ICON_PX))
-            Height::Size(Length::Number(PASSWORD_TOGGLE_ICON_PX))
-        };
-        let paint_eye = move |bounds: Rect, display_list: &mut DisplayList| {
-            let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-            let stroke_col: Color = live_tok.get_palette().get_muted_foreground();
-            let is_shown: bool = revealed_sig.get_untracked();
-            paint_password_eye_icon(bounds, display_list, stroke_col, is_shown);
-        };
-        let on_toggle_click = move |_: &Event| {
+        let password_controls: Option<(NodeId, NodeId)> = if password {
+            let btn_w: f32 = ctrl_h.clamp(32.0, 44.0);
+            let mut toggle_style: Style = style! {
+                Width::Size(Length::Number(btn_w))
+                Height::Size(Length::Percent(100.0))
+                Flex::Shrink(FlexFactor::None)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::Center)
+                Paint::Radius(Length::Number(theme_geometry.get_radius_sm().max(0.0)))
+                Paint::Background(COLOR_TRANSPARENT)
+                Interact::StopEvent(Toggle::On)
+            };
             if !disabled {
-                let next_show: bool = !revealed_sig.get_untracked();
-                let _: bool = revealed_sig.set_if_changed(next_show);
+                toggle_style.get_mut_paint().set_cursor(CursorIcon::Pointer);
             }
+            let icon_style: Style = style! {
+                Width::Size(Length::Number(PASSWORD_TOGGLE_ICON_PX))
+                Height::Size(Length::Number(PASSWORD_TOGGLE_ICON_PX))
+            };
+            let paint_eye = move |bounds: Rect, display_list: &mut DisplayList| {
+                let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+                let stroke_col: Color = live_tok.get_palette().get_muted_foreground();
+                let is_shown: bool = revealed_sig.get_untracked();
+                paint_password_eye_icon(bounds, display_list, stroke_col, is_shown);
+            };
+            let on_toggle_click = move |_: &Event| {
+                if !disabled {
+                    let next_show: bool = !revealed_sig.get_untracked();
+                    let _: bool = revealed_sig.set_if_changed(next_show);
+                }
+            };
+            let toggle_icon: NodeId = view! {
+                canvas {
+                    style: icon_style
+                    painter: paint_eye
+                }
+            };
+            let toggle_btn: NodeId = view! {
+                row {
+                    style: toggle_style
+                    role: A11yRole::Button
+                    a11y_label: PASSWORD_TOGGLE_A11Y_SHOW.to_string()
+                    a11y_disabled: disabled
+                    focusable: false
+                    on_click: on_toggle_click
+                    { toggle_icon }
+                }
+            };
+            Some((toggle_btn, toggle_icon))
+        } else {
+            None
         };
-        let toggle_icon: NodeId = view! {
-            canvas {
-                style: icon_style
-                painter: paint_eye
+        let trailing_slot: Option<NodeId> = trailing.map(|trailing_node: NodeId| {
+            let slot_style: Style = style! {
+                Height::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Center)
+                Flex::Shrink(FlexFactor::None)
+                Space::Gap(Length::Number(SPACE_XS))
+                Space::Padding(Edges::new(0.0, SPACE_XS, 0.0, 0.0))
+                Interact::StopEvent(Toggle::On)
+            };
+            view! {
+                row {
+                    style: slot_style
+                    { trailing_node }
+                }
             }
-        };
-        let toggle_btn: NodeId = view! {
-            row {
-                style: toggle_style
-                role: A11yRole::Button
-                a11y_label: PASSWORD_TOGGLE_A11Y_SHOW.to_string()
-                a11y_disabled: disabled
-                focusable: false
-                on_click: on_toggle_click
-                { toggle_icon }
-            }
-        };
+        });
         let root_node: NodeId = view! {
             row {
                 style: wrapper_style
                 role: A11yRole::Group
                 a11y_label: a11y_label.clone()
-                a11y_value: String::new()
+                a11y_value: initial_a11y
                 a11y_disabled: disabled
                 { input_node }
-                { toggle_btn }
             }
         };
+        if let Some((toggle_btn, _)) = password_controls {
+            let mut mount_ctx: Context = ctx.clone();
+            mount_ctx.append(root_node, toggle_btn);
+        }
+        if let Some(slot_node) = trailing_slot {
+            let mut mount_ctx: Context = ctx.clone();
+            mount_ctx.append(root_node, slot_node);
+        }
         let handle: SceneHandle = ctx.get_scene().clone();
         let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
         let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let next_val: String = sig.get();
-                let is_revealed: bool = revealed_sig.get();
+                let is_revealed: bool = if password { revealed_sig.get() } else { true };
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
                 let theme_changed: bool = prev_key.replace(live_tok.key()) != live_tok.key();
                 let fallback_label: Rc<str> = a11y_fallback.clone();
+                let next_a11y_val: String = if password {
+                    String::new()
+                } else {
+                    next_val.clone()
+                };
                 handle.mutate(move |tree: &mut SceneTree| {
                     let mut input_changed: bool = false;
                     let mut root_changed: bool = false;
@@ -396,10 +454,12 @@ impl EuvInput {
                                 input_state.set_caret(len);
                                 input_changed = true;
                             }
-                            let want_masked: bool = !is_revealed;
-                            if input_state.get_password() != want_masked {
-                                input_state.set_password(want_masked);
-                                input_changed = true;
+                            if password {
+                                let want_masked: bool = !is_revealed;
+                                if input_state.get_password() != want_masked {
+                                    input_state.set_password(want_masked);
+                                    input_changed = true;
+                                }
                             }
                         }
                         if theme_changed {
@@ -410,12 +470,12 @@ impl EuvInput {
                             input_changed = true;
                         }
                         if let Some(a11y) = in_node.get_mut_a11y().as_mut() {
-                            a11y.set_value(String::new());
+                            a11y.set_value(next_a11y_val.clone());
                             a11y.set_disabled(disabled);
                         } else {
                             let mut next_a11y: A11yProps =
                                 A11yProps::new(A11yRole::TextInput, fallback_label.to_string());
-                            next_a11y.set_value(String::new());
+                            next_a11y.set_value(next_a11y_val.clone());
                             next_a11y.set_disabled(disabled);
                             in_node.set_a11y(Some(next_a11y));
                         }
@@ -435,31 +495,34 @@ impl EuvInput {
                             root_changed = true;
                         }
                         if let Some(a11y) = wrap_node.get_mut_a11y().as_mut() {
-                            a11y.set_value(String::new());
+                            a11y.set_value(next_a11y_val);
                             a11y.set_disabled(disabled);
                         }
                     }
-                    if let Some(btn_node) = tree.get_node_mut(toggle_btn) {
-                        if !disabled {
-                            let hov_bg: Color = live_p
-                                .interaction_colors(
-                                    InteractionRole::GhostSurface,
-                                    false,
-                                    true,
-                                    false,
-                                )
-                                .get_bg();
-                            let mut hov_paint: PaintStyle = btn_node.get_style().get_paint();
-                            let _: &mut PaintStyle = hov_paint.set_background(Some(hov_bg));
-                            let _: &mut SceneNode = btn_node.set_hover_style(Some(hov_paint));
+                    if let Some((toggle_btn, toggle_icon)) = password_controls {
+                        if let Some(btn_node) = tree.get_node_mut(toggle_btn) {
+                            if !disabled {
+                                let hov_bg: Color = live_p
+                                    .interaction_colors(
+                                        InteractionRole::GhostSurface,
+                                        false,
+                                        true,
+                                        false,
+                                    )
+                                    .get_bg();
+                                let mut hov_paint: PaintStyle = btn_node.get_style().get_paint();
+                                let _: &mut PaintStyle = hov_paint.set_background(Some(hov_bg));
+                                let _: &mut SceneNode = btn_node.set_hover_style(Some(hov_paint));
+                            }
+                            if let Some(a11y) = btn_node.get_mut_a11y().as_mut() {
+                                a11y.set_label(if is_revealed {
+                                    PASSWORD_TOGGLE_A11Y_HIDE.to_string()
+                                } else {
+                                    PASSWORD_TOGGLE_A11Y_SHOW.to_string()
+                                });
+                            }
                         }
-                        if let Some(a11y) = btn_node.get_mut_a11y().as_mut() {
-                            a11y.set_label(if is_revealed {
-                                PASSWORD_TOGGLE_A11Y_HIDE.to_string()
-                            } else {
-                                PASSWORD_TOGGLE_A11Y_SHOW.to_string()
-                            });
-                        }
+                        tree.mark_dirty(toggle_icon, DIRTY_PAINT);
                     }
                     if input_changed {
                         tree.mark_dirty(input_node, DIRTY_PAINT);
@@ -467,19 +530,23 @@ impl EuvInput {
                     if root_changed {
                         tree.mark_dirty(root_node, DIRTY_PAINT);
                     }
-                    tree.mark_dirty(toggle_icon, DIRTY_PAINT);
                 });
             })
         });
         ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-            if let Some(btn_node) = tree.get_node_mut(toggle_btn)
-                && !disabled
-            {
-                let mut hov_paint: PaintStyle = btn_node.get_style().get_paint();
-                let _: &mut PaintStyle = hov_paint.set_background(Some(btn_hover_bg));
-                let _: &mut SceneNode = btn_node.set_hover_style(Some(hov_paint));
+            let mut owned_nodes: Vec<NodeId> = vec![root_node, input_node];
+            if let Some((toggle_btn, toggle_icon)) = password_controls {
+                if let Some(btn_node) = tree.get_node_mut(toggle_btn)
+                    && !disabled
+                {
+                    let mut hov_paint: PaintStyle = btn_node.get_style().get_paint();
+                    let _: &mut PaintStyle = hov_paint.set_background(Some(btn_hover_bg));
+                    let _: &mut SceneNode = btn_node.set_hover_style(Some(hov_paint));
+                }
+                owned_nodes.push(toggle_btn);
+                owned_nodes.push(toggle_icon);
             }
-            mark_theme_owned(tree, &[root_node, input_node, toggle_btn, toggle_icon]);
+            mark_theme_owned(tree, owned_nodes.as_slice());
             tree.attach_scope(root_node, scope);
         });
         root_node

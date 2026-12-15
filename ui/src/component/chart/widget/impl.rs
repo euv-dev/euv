@@ -1296,6 +1296,9 @@ impl EuvEChart {
         };
         let outer_style: Style = style! {
             Width::Size(width)
+            Width::Min(Length::Number(0.0))
+            Width::Max(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::One)
             Paint::Background(palette.get_card())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_lg()))
@@ -1352,12 +1355,22 @@ impl EuvEChart {
         let scroll_style: Style = style! {
             inline_scroll_st
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Width::Max(Length::Percent(100.0))
+            Height::Size(height)
+            Layout::Overflow(Overflow::Scroll)
+        };
+        let effective_canvas_min_h: f32 = match height {
+            Length::Number(explicit_h) if min_content_sz.get_height() <= 240.0 => {
+                min_content_sz.get_height().min(explicit_h.max(120.0))
+            }
+            _ => min_content_sz.get_height(),
         };
         let canvas_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Width::Min(Length::Number(min_content_sz.get_width()))
             Height::Size(height)
-            Height::Min(Length::Number(min_content_sz.get_height()))
+            Height::Min(Length::Number(effective_canvas_min_h))
             Flex::Shrink(FlexFactor::None)
             Interact::Cursor(if interactive { CursorIcon::Pointer } else { CursorIcon::Default })
         };
@@ -1680,11 +1693,19 @@ impl EuvEChart {
                             }
                             tree.set_text(subtext_txt_node, next_sub);
                             if let Some(item_count_cur) = tree.get_node_mut(chart_canvas) {
+                                let next_eff_h: f32 = match height {
+                                    Length::Number(explicit_h)
+                                        if next_min.get_height() <= 240.0 =>
+                                    {
+                                        next_min.get_height().min(explicit_h.max(120.0))
+                                    }
+                                    _ => next_min.get_height(),
+                                };
                                 item_count_cur
                                     .get_mut_style()
                                     .get_mut_layout()
                                     .set_min_width(Length::Number(next_min.get_width()))
-                                    .set_min_height(Length::Number(next_min.get_height()));
+                                    .set_min_height(Length::Number(next_eff_h));
                             }
                             tree.mark_dirty(chart_canvas, dirty_l | DIRTY_PAINT);
                         },

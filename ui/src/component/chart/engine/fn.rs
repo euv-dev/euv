@@ -68,6 +68,7 @@ pub fn render_echart_in_viewport(
         .max(16.0)
         .min(bounds.get_height());
     let vis: Rect = Rect::new(vis_x, vis_y, vis_w, vis_h);
+    display_list.push(DrawCommand::PushClip(vis));
     let theme_palette: ThemePalette = tokens.get_palette();
     let bg: Color = option
         .background_opt()
@@ -369,6 +370,7 @@ pub fn render_echart_in_viewport(
     if !matched.is_empty() {
         result.set_active_tooltip_hits(matched);
     }
+    display_list.push(DrawCommand::PopClip);
     result
 }
 
@@ -418,6 +420,7 @@ pub(crate) fn render_echart_hover_overlay(
     let matched: Vec<EuvChartDatumHit> =
         hit_test_chart(base_res.get_hits(), hover, tip.get_trigger());
     if !matched.is_empty() {
+        display_list.push(DrawCommand::PushClip(vis));
         if cartesian_rendered {
             let ptr_clip: Rect = base_res.get_plot_rect().intersect(vis).unwrap_or(vis);
             if ptr_clip.get_width() > 0.5 && ptr_clip.get_height() > 0.5 {
@@ -432,6 +435,7 @@ pub(crate) fn render_echart_hover_overlay(
             }
         }
         render_tooltip_card(display_list, vis, hover, &matched, tokens);
+        display_list.push(DrawCommand::PopClip);
     }
     matched
 }

@@ -302,19 +302,14 @@ impl EuvChatMessage {
         let is_user: bool = role == ChatRole::User;
         let is_assistant: bool = role == ChatRole::Assistant;
         let avatar_role: SurfaceRole = chat_role_avatar_surface(role);
-        let card_role: SurfaceRole = match role {
-            ChatRole::User => SurfaceRole::Muted,
-            ChatRole::Assistant => SurfaceRole::Card,
-            ChatRole::System => SurfaceRole::Muted,
-        };
-        let card_surf: SurfaceColors = palette.surface(card_role);
+        let card_surf: SurfaceColors = resolve_chat_bubble_surface(palette, role);
         let avatar_surf: SurfaceColors = palette.surface(avatar_role);
         let a11y_label: String = format!("{display_author} message");
         let root_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Column)
             Flex::AlignItems(if is_user { AlignItems::End } else { AlignItems::Start })
-            Space::Gap(Length::Number(4.0))
+            Space::Gap(Length::Number(6.0))
             Flex::Shrink(FlexFactor::None)
             Paint::Background(COLOR_TRANSPARENT)
         }
@@ -324,7 +319,7 @@ impl EuvChatMessage {
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(if is_user { JustifyContent::End } else { JustifyContent::Start })
-            Space::Gap(Length::Number(6.0))
+            Space::Gap(Length::Number(8.0))
             Space::Padding(Edges::new(0.0, 2.0, 0.0, 2.0))
         };
         let avatar_st: Style = style! {
@@ -335,11 +330,12 @@ impl EuvChatMessage {
             Flex::AlignItems(AlignItems::Center)
             Flex::Shrink(FlexFactor::None)
             Paint::Background(avatar_surf.get_bg())
+            Paint::Border(Border::new(geom.get_border_width(), avatar_surf.get_border()))
             Paint::Radius(Length::Number(RADIUS_PILL))
         };
         let avatar_txt_st: Style = style! {
-            Text::Size(Length::Number(10.0))
-            Text::Weight(FontWeight::Bold)
+            Text::Size(Length::Number(10.5))
+            Text::Weight(FontWeight::SemiBold)
             Text::Color(avatar_surf.get_fg())
         };
         let author_txt_st: Style = style! {
@@ -359,7 +355,7 @@ impl EuvChatMessage {
                 Flex::Direction(FlexDirection::Column)
                 Flex::AlignItems(AlignItems::Start)
                 Space::Gap(Length::Number(SPACE_XS))
-                Space::Padding(Edges::new(10.0, 14.0, 10.0, 14.0))
+                Space::Padding(Edges::new(11.0, 15.0, 11.0, 15.0))
                 Flex::Shrink(FlexFactor::None)
                 Paint::Background(card_surf.get_bg())
                 Paint::Border(Border::new(geom.get_border_width(), card_surf.get_border()))
@@ -372,7 +368,7 @@ impl EuvChatMessage {
                 Flex::Direction(FlexDirection::Column)
                 Flex::AlignItems(AlignItems::Start)
                 Space::Gap(Length::Number(SPACE_XS))
-                Space::Padding(Edges::new(10.0, 14.0, 10.0, 14.0))
+                Space::Padding(Edges::new(11.0, 15.0, 11.0, 15.0))
                 Flex::Shrink(FlexFactor::None)
                 Paint::Background(card_surf.get_bg())
                 Paint::Border(Border::new(geom.get_border_width(), card_surf.get_border()))
@@ -397,6 +393,7 @@ impl EuvChatMessage {
             Paint::Opacity(Opacity::Transparent)
             Interact::PointerEvents(PointerEvents::None)
         };
+        let mut user_txt_node_opt: Option<NodeId> = None;
         let body_node: NodeId = if is_user && citations_sig.is_none() {
             let user_txt_st: Style = style! {
                 Width::Max(Length::Percent(100.0))
@@ -415,6 +412,7 @@ impl EuvChatMessage {
                     { initial_text }
                 }
             };
+            user_txt_node_opt = Some(txt_node);
             let h_txt: SceneHandle = ctx.get_scene().clone();
             let (txt_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
                 Effect::new(move || {
@@ -772,7 +770,7 @@ impl EuvChatMessage {
                 }
                 let pal: ThemePalette = tok.get_palette();
                 let gm: ThemeGeometry = tok.get_geometry();
-                let next_card: SurfaceColors = pal.surface(card_role);
+                let next_card: SurfaceColors = resolve_chat_bubble_surface(pal, role);
                 let next_avatar: SurfaceColors = pal.surface(avatar_role);
                 handle.with_write(
                     |tree: &mut SceneTree| {
@@ -787,11 +785,24 @@ impl EuvChatMessage {
                                 ));
                             tree.mark_dirty(bubble_node, DIRTY_PAINT);
                         }
+                        if let Some(txt_id) = user_txt_node_opt
+                            && let Some(node) = tree.get_node_mut(txt_id)
+                        {
+                            let _: &mut TextStyle = node
+                                .get_mut_style()
+                                .get_mut_text()
+                                .set_color(next_card.get_fg());
+                            tree.mark_dirty(txt_id, DIRTY_PAINT);
+                        }
                         if let Some(node) = tree.get_node_mut(avatar_node) {
                             let _: &mut PaintStyle = node
                                 .get_mut_style()
                                 .get_mut_paint()
-                                .set_background(Some(next_avatar.get_bg()));
+                                .set_background(Some(next_avatar.get_bg()))
+                                .set_border(Border::new(
+                                    gm.get_border_width(),
+                                    next_avatar.get_border(),
+                                ));
                             tree.mark_dirty(avatar_node, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(avatar_lbl_node) {
@@ -815,10 +826,12 @@ impl EuvChatMessage {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                mark_theme_owned(
-                    tree,
-                    &[bubble_node, avatar_node, avatar_lbl_node, author_lbl_node],
-                );
+                let mut owned: Vec<NodeId> =
+                    vec![bubble_node, avatar_node, avatar_lbl_node, author_lbl_node];
+                if let Some(txt_id) = user_txt_node_opt {
+                    owned.push(txt_id);
+                }
+                mark_theme_owned(tree, owned.as_slice());
                 tree.attach_scope(mounted, scope);
             },
             (),
