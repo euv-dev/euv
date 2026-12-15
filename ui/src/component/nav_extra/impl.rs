@@ -566,9 +566,9 @@ impl EuvAccordion {
         let theme_palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
         let open_index: Signal<Option<usize>> = self.get_open_index();
-        let hovered_idx: Signal<Option<usize>> = Signal::new(None);
         let Self { items, .. } = self;
         let init_open: Option<usize> = open_index.get_untracked();
+        let (init_hover_bg, _): (Color, Color) = Self::header_colors(theme_palette, true);
         let mut entries: Vec<(NodeId, NodeId, NodeId, NodeId)> = Vec::with_capacity(items.len());
         let mut owned_nodes: Vec<NodeId> = Vec::with_capacity(items.len() * 3);
         let mut cards: Vec<NodeId> = Vec::with_capacity(items.len());
@@ -592,14 +592,6 @@ impl EuvAccordion {
                         false
                     }
                 };
-            };
-            let on_enter = move |_: &Event| {
-                let _: bool = hovered_idx.set_if_changed(Some(idx));
-            };
-            let on_leave = move |_: &Event| {
-                if hovered_idx.get_untracked() == Some(idx) {
-                    let _: bool = hovered_idx.set_if_changed(None);
-                }
             };
             let paint_chev = move |bounds: Rect, display_list: &mut DisplayList| {
                 let live_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
@@ -661,8 +653,6 @@ impl EuvAccordion {
                         role: A11yRole::Button
                         a11y_label: item.get_title().clone()
                         on_click: on_toggle
-                        on_pointer_enter: on_enter
-                        on_pointer_leave: on_leave
                         text {
                             node_ref: title_id
                             style: text_tertiary_style
@@ -703,84 +693,89 @@ impl EuvAccordion {
             ctx.append_many(root, cards.as_slice());
         }
         let handle: SceneHandle = ctx.get_scene().clone();
-        let prev_state: Cell<(Option<usize>, Option<usize>, ThemeKey)> =
-            Cell::new((init_open, None, init_tok.key()));
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            Effect::new(move || {
+        let entries_init: Vec<(NodeId, NodeId, NodeId, NodeId)> = entries.clone();
+        let prev_state: Cell<(Option<usize>, ThemeKey)> = Cell::new((init_open, init_tok.key()));
+        let run_acc_scope = move |_: Scope| -> Effect {
+            let acc_eff = move || {
                 let next_open: Option<usize> = open_index.get();
-                let next_hover: Option<usize> = hovered_idx.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-                let (old_open, old_hover, old_key): (Option<usize>, Option<usize>, ThemeKey) =
-                    prev_state.replace((next_open, next_hover, live_tok.key()));
+                let (old_open, old_key): (Option<usize>, ThemeKey) =
+                    prev_state.replace((next_open, live_tok.key()));
                 let theme_changed: bool = old_key != live_tok.key();
-                if !theme_changed && old_open == next_open && old_hover == next_hover {
+                if !theme_changed && old_open == next_open {
                     return;
                 }
                 let live_p: ThemePalette = live_tok.get_palette();
-                handle.with_write(
-                    |tree: &mut SceneTree| {
-                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                        if old_open != next_open {
-                            if let Some(old_idx) = old_open
-                                && let Some(&(_, _, old_chev, old_body)) = entries.get(old_idx)
-                            {
-                                if let Some(item_count) = tree.get_node_mut(old_body) {
-                                    item_count
-                                        .get_mut_style()
-                                        .get_mut_layout()
-                                        .set_display(Display::None);
-                                    tree.mark_dirty(old_body, dirty_l | DIRTY_PAINT);
-                                }
-                                tree.mark_dirty(old_chev, DIRTY_PAINT);
+                let entries_slice: &[(NodeId, NodeId, NodeId, NodeId)] = entries.as_slice();
+                let write_acc = move |tree: &mut SceneTree| {
+                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                    if old_open != next_open {
+                        if let Some(old_idx) = old_open
+                            && let Some(&(_, _, old_chev, old_body)) = entries_slice.get(old_idx)
+                        {
+                            if let Some(item_count) = tree.get_node_mut(old_body) {
+                                item_count
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(Display::None);
+                                tree.mark_dirty(old_body, dirty_l | DIRTY_PAINT);
                             }
-                            if let Some(new_idx) = next_open
-                                && let Some(&(_, _, new_chev, new_body)) = entries.get(new_idx)
-                            {
-                                if let Some(node_entry) = tree.get_node_mut(new_body) {
-                                    node_entry
-                                        .get_mut_style()
-                                        .get_mut_layout()
-                                        .set_display(Display::Flex);
-                                    tree.mark_dirty(new_body, dirty_l | DIRTY_PAINT);
-                                }
-                                tree.mark_dirty(new_chev, DIRTY_PAINT);
-                            }
+                            tree.mark_dirty(old_chev, DIRTY_PAINT);
                         }
-                        for (idx, &(hdr_id, title_id, chev_id, _)) in entries.iter().enumerate() {
-                            let paint_affected: bool =
-                                theme_changed || old_hover == Some(idx) || next_hover == Some(idx);
-                            if !paint_affected {
-                                continue;
+                        if let Some(new_idx) = next_open
+                            && let Some(&(_, _, new_chev, new_body)) = entries_slice.get(new_idx)
+                        {
+                            if let Some(node_entry) = tree.get_node_mut(new_body) {
+                                node_entry
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(Display::Flex);
+                                tree.mark_dirty(new_body, dirty_l | DIRTY_PAINT);
                             }
-                            let (hdr_bg, title_fg): (Color, Color) =
-                                Self::header_colors(live_p, next_hover == Some(idx));
+                            tree.mark_dirty(new_chev, DIRTY_PAINT);
+                        }
+                    }
+                    if theme_changed {
+                        let (hdr_bg, title_fg): (Color, Color) = Self::header_colors(live_p, false);
+                        let (hover_bg, _): (Color, Color) = Self::header_colors(live_p, true);
+                        for &(hdr_id, title_id, chev_id, _) in entries_slice.iter() {
                             if let Some(normal_vec) = tree.get_node_mut(hdr_id) {
                                 normal_vec
                                     .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(hdr_bg));
+                                let mut hover_paint: PaintStyle =
+                                    normal_vec.style_ref().get_paint();
+                                let _: &mut PaintStyle = hover_paint.set_background(Some(hover_bg));
+                                let _: &mut SceneNode =
+                                    normal_vec.set_hover_style(Some(hover_paint));
                                 tree.mark_dirty(hdr_id, DIRTY_PAINT);
                             }
                             if let Some(total_len) = tree.get_node_mut(title_id) {
                                 total_len.get_mut_style().get_mut_text().set_color(title_fg);
                                 tree.mark_dirty(title_id, DIRTY_PAINT);
                             }
-                            if theme_changed {
-                                tree.mark_dirty(chev_id, DIRTY_PAINT);
-                            }
+                            tree.mark_dirty(chev_id, DIRTY_PAINT);
                         }
-                    },
-                    (),
-                );
-            })
-        });
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                mark_theme_owned(tree, owned_nodes.as_slice());
-                tree.attach_scope(root, scope);
-            },
-            (),
-        );
+                    }
+                };
+                handle.with_write(write_acc, ());
+            };
+            Effect::new(acc_eff)
+        };
+        let (scope, _): (Scope, Effect) = Scope::run(run_acc_scope);
+        let init_acc_write = move |tree: &mut SceneTree| {
+            for &(hdr_id, _, _, _) in entries_init.iter() {
+                if let Some(hdr_node) = tree.get_node_mut(hdr_id) {
+                    let mut hover_paint: PaintStyle = hdr_node.style_ref().get_paint();
+                    let _: &mut PaintStyle = hover_paint.set_background(Some(init_hover_bg));
+                    let _: &mut SceneNode = hdr_node.set_hover_style(Some(hover_paint));
+                }
+            }
+            mark_theme_owned(tree, owned_nodes.as_slice());
+            tree.attach_scope(root, scope);
+        };
+        ctx.get_scene().with_write(init_acc_write, ());
         root
     }
 }

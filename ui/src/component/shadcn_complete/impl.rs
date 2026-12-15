@@ -417,7 +417,7 @@ impl EuvCombobox {
             Layout::Display(if init_open { Display::Flex } else { Display::None })
             Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
             Flex::Direction(FlexDirection::Column)
-            Layout::Position(Position::Absolute)
+            Layout::Position(if init_open { Position::Absolute } else { Position::Fixed })
             Space::Inset(Inset::new(Some(geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0)))
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(CONTROL_INSET))
@@ -1285,7 +1285,7 @@ impl EuvDatePicker {
             Layout::Display(if init_open { Display::Flex } else { Display::None })
             Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
             Flex::Direction(FlexDirection::Column)
-            Layout::Position(Position::Absolute)
+            Layout::Position(if init_open { Position::Absolute } else { Position::Fixed })
             Space::Inset(Inset::new(Some(geometry.get_control_md() + FLOATING_PORTAL_GAP), None, None, Some(0.0)))
             Width::Size(Length::Percent(100.0))
             Interact::StopEvent(Toggle::On)
@@ -1905,6 +1905,8 @@ impl EuvNativeSelect {
             Height::Size(Length::Number(14.0))
             Flex::Shrink(FlexFactor::None)
         };
+        let mut label_node: NodeId = NodeId::default();
+        let mut chevron_node: NodeId = NodeId::default();
         let native_row: NodeId = view! {
             row {
                 style: row_twelfth_style
@@ -1912,10 +1914,12 @@ impl EuvNativeSelect {
                 a11y_label: NATIVE_SELECT_A11Y_LABEL.to_string()
                 on_click: on_cycle
                 text {
+                    node_ref: label_node
                     style: text_eighteenth_style
                     { label_text }
                 }
                 canvas {
+                    node_ref: chevron_node
                     style: canvas_style
                     painter: paint_chevrons
                 }
@@ -1924,16 +1928,63 @@ impl EuvNativeSelect {
         let native_hover_bg: Color = palette
             .interaction_colors(InteractionRole::OutlineSurface, false, true, false)
             .get_bg();
-        current_context().get_scene().with_write(
-            |tree: &mut SceneTree| {
-                if let Some(node_mut) = tree.get_node_mut(native_row) {
-                    let mut hover_paint: PaintStyle = node_mut.style_ref().get_paint();
-                    let _: &mut PaintStyle = hover_paint.set_background(Some(native_hover_bg));
-                    let _: &mut SceneNode = node_mut.set_hover_style(Some(hover_paint));
+        let ctx: Context = current_context();
+        let handle_theme: SceneHandle = ctx.get_scene().clone();
+        let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
+        let has_live_theme: bool = active_theme_state().is_some();
+        let run_ns_scope = move |_: Scope| -> Effect {
+            let theme_eff = move || {
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let prev_key: ThemeKey = prev_theme.replace(live_tok.key());
+                if prev_key == live_tok.key() {
+                    return;
                 }
-            },
-            (),
-        );
+                let live_p: ThemePalette = live_tok.get_palette();
+                let live_g: ThemeGeometry = live_tok.get_geometry();
+                let next_hover_bg: Color = live_p
+                    .interaction_colors(InteractionRole::OutlineSurface, false, true, false)
+                    .get_bg();
+                let write_ns = move |tree: &mut SceneTree| {
+                    if let Some(node_mut) = tree.get_node_mut(native_row) {
+                        let _: &mut PaintStyle = node_mut
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(live_p.get_background()))
+                            .set_border(Border::new(
+                                live_g.get_border_width(),
+                                live_p.get_border(),
+                            ));
+                        let mut hover_paint: PaintStyle = node_mut.style_ref().get_paint();
+                        let _: &mut PaintStyle = hover_paint.set_background(Some(next_hover_bg));
+                        let _: &mut SceneNode = node_mut.set_hover_style(Some(hover_paint));
+                        tree.mark_dirty(native_row, DIRTY_PAINT);
+                    }
+                    if let Some(lbl_mut) = tree.get_node_mut(label_node) {
+                        let _: &mut TextStyle = lbl_mut
+                            .get_mut_style()
+                            .get_mut_text()
+                            .set_color(live_p.get_foreground());
+                        tree.mark_dirty(label_node, DIRTY_PAINT);
+                    }
+                    tree.mark_dirty(chevron_node, DIRTY_PAINT);
+                };
+                handle_theme.with_write(write_ns, ());
+            };
+            Effect::new(theme_eff)
+        };
+        let (scope, _): (Scope, Effect) = Scope::run(run_ns_scope);
+        let init_ns_write = move |tree: &mut SceneTree| {
+            if let Some(node_mut) = tree.get_node_mut(native_row) {
+                let mut hover_paint: PaintStyle = node_mut.style_ref().get_paint();
+                let _: &mut PaintStyle = hover_paint.set_background(Some(native_hover_bg));
+                let _: &mut SceneNode = node_mut.set_hover_style(Some(hover_paint));
+            }
+            if has_live_theme {
+                mark_theme_owned(tree, &[native_row, label_node, chevron_node]);
+            }
+            tree.attach_scope(native_row, scope);
+        };
+        ctx.get_scene().with_write(init_ns_write, ());
         native_row
     }
 }
@@ -3368,7 +3419,7 @@ impl EuvContextMenu {
             Layout::Display(if init_open { Display::Flex } else { Display::None })
             Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
             Flex::Direction(FlexDirection::Column)
-            Layout::Position(Position::Absolute)
+            Layout::Position(if init_open { Position::Absolute } else { Position::Fixed })
             Space::Inset(Inset::new(Some(geometry.get_control_lg() + FLOATING_PORTAL_GAP), None, None, Some(0.0)))
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(CONTROL_INSET))
