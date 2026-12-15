@@ -34,6 +34,11 @@ pub struct EuvInput {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) style: Option<Style>,
+    /// Optional trailing inline action node placed inside the input row without overlapping text.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) trailing: Option<NodeId>,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,

@@ -49,7 +49,7 @@ pub(crate) const CHAT_A11Y_THREAD: &str = "AI chat conversation thread";
 /// Accessible label for a chat composer container.
 pub(crate) const CHAT_A11Y_COMPOSER: &str = "AI chat message composer";
 /// Avatar circle diameter in logical pixels.
-pub(crate) const CHAT_AVATAR_SIZE: f32 = 24.0;
+pub(crate) const CHAT_AVATAR_SIZE: f32 = 26.0;
 /// Square edge dimension for compact chat message hover icon action buttons in logical pixels.
 pub(crate) const CHAT_ACTION_BTN_SIZE: f32 = 24.0;
 /// Minimum composer textarea height in logical pixels.

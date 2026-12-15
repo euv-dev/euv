@@ -138,6 +138,32 @@ pub(crate) fn chat_role_avatar_surface(role: ChatRole) -> SurfaceRole {
     }
 }
 
+/// Resolves the contrast-safe bubble fill, foreground, and border colors for a `ChatRole`.
+///
+/// # Arguments
+///
+/// - `ThemePalette` - Active resolved theme palette.
+/// - `ChatRole` - Message participant role.
+///
+/// # Returns
+///
+/// - `SurfaceColors` - Bubble background, guaranteed readable foreground, and refined border color.
+#[must_use]
+pub(crate) fn resolve_chat_bubble_surface(palette: ThemePalette, role: ChatRole) -> SurfaceColors {
+    match role {
+        ChatRole::User => {
+            let card_surf: SurfaceColors = palette.surface(SurfaceRole::Card);
+            let bg: Color = blend_over(palette.get_primary().with_alpha(20), card_surf.get_bg());
+            let border: Color =
+                blend_over(palette.get_primary().with_alpha(52), card_surf.get_border());
+            let fg: Color = palette.readable_foreground_with(palette.get_foreground(), bg);
+            SurfaceColors::new(bg, fg, border)
+        }
+        ChatRole::Assistant => palette.surface(SurfaceRole::Card),
+        ChatRole::System => palette.surface(SurfaceRole::Muted),
+    }
+}
+
 /// Draws a crisp vector thumbs-up or thumbs-down icon glyph inside `bounds`.
 ///
 /// # Arguments

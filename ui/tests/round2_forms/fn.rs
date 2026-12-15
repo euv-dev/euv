@@ -531,3 +531,76 @@ fn password_input_clears_placeholder_initial_value_and_toggles_plaintext_without
     );
     assert!(masked_after_hide);
 }
+
+#[test]
+fn input_trailing_slot_renders_inline_without_text_overlap_or_wrap() {
+    reset_reactive_runtime();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let value: Signal<String> = Signal::new("https://devhub.vip".to_string());
+    let clicked: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let clicked_cb: Rc<Cell<bool>> = Rc::clone(&clicked);
+    let root_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let root_capture: Rc<Cell<NodeId>> = Rc::clone(&root_ref);
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(WindowConfig::default().set_size(420, 240).clone());
+    let mut app: App = App::headless(config).unwrap();
+    let _: NodeId = app.mount(move || {
+        let on_go = move |_: &Event| {
+            clicked_cb.set(true);
+        };
+        let go_btn: NodeId = EuvButton::new("Go".to_string(), tokens)
+            .size(EuvButtonSize::Small)
+            .on_click(on_go)
+            .mount();
+        let field: NodeId = EuvInput::new(value, "Endpoint URL".to_string(), tokens)
+            .trailing(go_btn)
+            .mount();
+        root_capture.set(field);
+        field
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let root_id: NodeId = root_ref.get();
+    let (root_bounds, input_bounds, slot_bounds): (Rect, Rect, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let children: Vec<NodeId> = tree.children_vec(root_id);
+            assert_eq!(children.len(), 2);
+            let root_b: Rect = tree
+                .get_node(root_id)
+                .unwrap()
+                .get_layout_box()
+                .get_bounds();
+            let in_b: Rect = tree
+                .get_node(children[0])
+                .unwrap()
+                .get_layout_box()
+                .get_bounds();
+            let slot_b: Rect = tree
+                .get_node(children[1])
+                .unwrap()
+                .get_layout_box()
+                .get_bounds();
+            (root_b, in_b, slot_b)
+        },
+        (Rect::default(), Rect::default(), Rect::default()),
+    );
+    assert!(input_bounds.get_width() > 0.0);
+    assert!(slot_bounds.get_width() > 0.0);
+    assert!(input_bounds.right() <= slot_bounds.get_x() + 0.5);
+    assert!(slot_bounds.right() <= root_bounds.right() + 0.5);
+    assert!((input_bounds.get_y() - slot_bounds.get_y()).abs() <= 2.0);
+    let cx: f32 = slot_bounds.get_x() + slot_bounds.get_width() * 0.5;
+    let cy: f32 = slot_bounds.get_y() + slot_bounds.get_height() * 0.5;
+    let wid: WindowId = app.get_window_state().get_id();
+    let click_ev: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        Point::new(cx, cy),
+        PointerButton::Primary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, click_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, click_ev));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(clicked.get());
+}
