@@ -757,12 +757,12 @@ impl PostFxPipeline3D {
             .get_bloom_mips()
             .first()
             .map_or(0, |mip: &BloomMipBuffer3D| {
-                mip.get_pixels().as_ptr() as usize
+                RawAddr::from_ptr(mip.get_pixels().as_ptr()).as_usize()
             });
         (
             bloom_ptr,
-            self.get_graded_srgb().as_ptr() as usize,
-            self.get_output_rgba8().as_ptr() as usize,
+            RawAddr::from_ptr(self.get_graded_srgb().as_ptr()).as_usize(),
+            RawAddr::from_ptr(self.get_output_rgba8().as_ptr()).as_usize(),
         )
     }
 }

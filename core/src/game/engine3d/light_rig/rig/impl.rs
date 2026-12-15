@@ -2229,8 +2229,8 @@ impl ForwardPlusLightGrid {
     #[must_use]
     pub fn buffer_addresses(&self) -> (usize, usize) {
         (
-            self.get_cluster_indices().as_ptr() as usize,
-            self.get_light_refs().as_ptr() as usize,
+            RawAddr::from_ptr(self.get_cluster_indices().as_ptr()).as_usize(),
+            RawAddr::from_ptr(self.get_light_refs().as_ptr()).as_usize(),
         )
     }
 }

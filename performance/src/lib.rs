@@ -31,7 +31,11 @@ use std::{
     ptr::null,
     rc::Rc,
     slice::from_raw_parts,
-    sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering, fence},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering, fence},
+        mpsc::Sender,
+    },
     time::{Duration, Instant},
 };
 

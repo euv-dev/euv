@@ -186,7 +186,7 @@ impl BandWorkerPool {
                 let byte_end: usize = cur_byte_off + chunk_len;
                 if byte_end <= src_buf.len() {
                     // SAFETY: `cur_byte_off <= byte_end <= src_buf.len()` stays within `src_buf`.
-                    unsafe { src_buf.as_ptr().add(cur_byte_off) as usize }
+                    unsafe { RawAddr::from_ptr(src_buf.as_ptr().add(cur_byte_off)).as_usize() }
                 } else {
                     0
                 }
@@ -194,7 +194,7 @@ impl BandWorkerPool {
                 0
             };
             tasks.push(BandTaskSlice {
-                pixels_ptr: chunk.as_mut_ptr() as usize,
+                pixels_ptr: RawAddr::from_mut_ptr(chunk.as_mut_ptr()).as_usize(),
                 pixels_len: chunk_len,
                 width: fb_w,
                 y_start: cur_y,
@@ -2726,12 +2726,12 @@ impl SoftwareRenderer {
         let fb_pixels: &mut [u8] = framebuffer.get_mut_pixels().as_mut_slice();
         let desc: BlurPassDesc = BlurPassDesc {
             #[cfg(not(target_arch = "wasm32"))]
-            fb_ptr: fb_pixels.as_mut_ptr() as usize,
+            fb_ptr: RawAddr::from_mut_ptr(fb_pixels.as_mut_ptr()).as_usize(),
             #[cfg(not(target_arch = "wasm32"))]
             fb_len: fb_pixels.len(),
             fb_w,
             #[cfg(not(target_arch = "wasm32"))]
-            horiz_ptr: blur_horiz_scratch.as_mut_ptr() as usize,
+            horiz_ptr: RawAddr::from_mut_ptr(blur_horiz_scratch.as_mut_ptr()).as_usize(),
             #[cfg(not(target_arch = "wasm32"))]
             horiz_len: needed,
             sx0,

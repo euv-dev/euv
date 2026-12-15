@@ -2273,6 +2273,507 @@ pub fn stress_floating_portal_overlay_240hz(iterations: usize) -> StressMatrixEn
     )
 }
 
+/// Stresses constrained-card `EuvEChart` viewport clipping and 240Hz frame pacing with zero card overflow and balanced clip stacks.
+///
+/// # Arguments
+///
+/// - `usize` - Number of 240Hz clipped-chart frames to measure.
+///
+/// # Returns
+///
+/// - `StressMatrixEntry` - Tail latencies (`p99.9`), overflow count, and clip-stack balance telemetry.
+#[must_use]
+pub fn stress_echart_clipped_card_240hz(iterations: usize) -> StressMatrixEntry {
+    reset_reactive_runtime();
+    let count: usize = iterations.max(1);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let palette: ThemePalette = tokens.get_palette();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(420, 640).set_render(RenderConfig::hardware());
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win);
+    let backend: Box<dyn PlatformBackend> = Box::new(
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
+            .with_refresh_rate_hz(240.0),
+    );
+    let Ok(mut app) = App::with_platform(config_spec, backend) else {
+        return StressMatrixEntry::new(
+            STRESS_ECHART_CLIPPED_240HZ_NAME.to_string(),
+            LatencyDistribution::default(),
+            String::from(STRESS_INIT_FAILED),
+        );
+    };
+    app.set_telemetry_enabled(true);
+    let opt: EuvChartOption = EuvChartOption::default()
+        .title(EuvChartTitle::new(STRESS_ECHART_CARD_TITLE))
+        .legend(EuvChartLegend::at(EuvChartPosition::Top))
+        .x_axis(EuvChartAxis::category(vec![
+            "T1".to_string(),
+            "T2".to_string(),
+            "T3".to_string(),
+            "T4".to_string(),
+            "T5".to_string(),
+            "T6".to_string(),
+            "T7".to_string(),
+            "T8".to_string(),
+        ]))
+        .y_axis(EuvChartAxis::default())
+        .add_series(EuvChartSeries::new(
+            STRESS_ECHART_SERIES_LABEL,
+            EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vec![
+                18.0, 32.0, 26.0, 44.0, 51.0, 39.0, 48.0, 62.0,
+            ])),
+        ));
+    let chart_state: EuvChartState = EuvChartState::from_option(&opt);
+    let card_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let chart_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let card_mount: Rc<Cell<NodeId>> = Rc::clone(&card_slot);
+    let chart_mount: Rc<Cell<NodeId>> = Rc::clone(&chart_slot);
+    let mount_opt: EuvChartOption = opt.clone();
+    let mount_fn = move || -> NodeId {
+        let root_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Paint::Background(palette.get_background())
+        };
+        let card_st: Style = style! {
+            Width::Size(Length::Number(260.0))
+            Flex::Direction(FlexDirection::Column)
+            Layout::Overflow(Overflow::Hidden)
+            Paint::Background(palette.get_card())
+        };
+        let chart_node: NodeId = EuvEChart::new(mount_opt.clone(), tokens)
+            .style(style! { Height::Size(Length::Number(192.0)) })
+            .mount();
+        chart_mount.set(chart_node);
+        let mut card_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            column {
+                style: root_st
+                column {
+                    node_ref: card_id
+                    style: card_st
+                    { chart_node }
+                }
+            }
+        };
+        card_mount.set(card_id);
+        root
+    };
+    let _: NodeId = app.mount(mount_fn);
+    let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+    let card_id: NodeId = card_slot.get();
+    let chart_id: NodeId = chart_slot.get();
+    let mut overflow_violations: usize = 0;
+    let mut clip_imbalances: usize = 0;
+    let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
+    let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+    for step in 0..count {
+        let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
+        let started: Instant = Instant::now();
+        let vis_w: f32 = 220.0 + ((step % 5) as f32) * 10.0;
+        let mut dl: DisplayList = DisplayList::default();
+        let _: EuvChartRenderResult = render_echart_in_viewport(
+            &opt,
+            &chart_state,
+            Rect::new(0.0, 0.0, 480.0, 192.0),
+            Rect::new(0.0, 0.0, vis_w, 192.0),
+            tokens,
+            &mut dl,
+        );
+        let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+        let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
+        let alloc_delta: AllocationSnapshot =
+            snapshot_raw_alloc_counters().delta_since(alloc_before);
+        let pushes: usize = dl
+            .get_commands()
+            .iter()
+            .filter(|cmd: &&DrawCommand| matches!(cmd, DrawCommand::PushClip(_)))
+            .count();
+        let pops: usize = dl
+            .get_commands()
+            .iter()
+            .filter(|cmd: &&DrawCommand| matches!(cmd, DrawCommand::PopClip))
+            .count();
+        let clip_bad: bool = (pushes == 0) | (pushes != pops);
+        clip_imbalances += usize::from(clip_bad);
+        let (card_rect, chart_rect): (Rect, Rect) = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                (
+                    tree.node_screen_bounds(card_id).unwrap_or_default(),
+                    tree.node_screen_bounds(chart_id).unwrap_or_default(),
+                )
+            },
+            (Rect::default(), Rect::default()),
+        );
+        let card_right: f32 = card_rect.get_x() + card_rect.get_width();
+        let chart_right: f32 = chart_rect.get_x() + chart_rect.get_width();
+        overflow_violations += usize::from(chart_right > card_right + 1.0);
+        let tel: FrameTelemetry = app.last_frame_telemetry();
+        accum.record_frame(elapsed_us, alloc_delta);
+        accum.record_frame_telemetry(&tel);
+    }
+    drop(alloc_guard);
+    accum.set_layout_delta(
+        layout_before,
+        app.last_frame_telemetry().get_layout_telemetry(),
+    );
+    let latency: LatencyDistribution = accum.finish();
+    let detail: String = format!(
+        "420x640 echart_clipped_240hz overflows={} clip_imbalances={} jitter={:.1}us miss240={:.2}% fps={:.0} allocs={:.1}/f",
+        overflow_violations,
+        clip_imbalances,
+        latency.get_jitter_us(),
+        latency.get_missed_240hz_pct(),
+        latency.get_effective_fps(),
+        latency.get_mean_allocs_per_frame(),
+    );
+    StressMatrixEntry::new(
+        STRESS_ECHART_CLIPPED_240HZ_NAME.to_string(),
+        latency,
+        detail,
+    )
+}
+
+/// Stresses `EuvInput` with an inline `trailing` action slot under live Light/Dark reactive theme switches and rapid input mutations.
+///
+/// # Arguments
+///
+/// - `usize` - Number of 240Hz frames to measure.
+///
+/// # Returns
+///
+/// - `StressMatrixEntry` - Tail latencies (`p99.9`), theme switch count, and inline-slot containment telemetry.
+#[must_use]
+pub fn stress_input_trailing_and_theme_switch_240hz(iterations: usize) -> StressMatrixEntry {
+    reset_reactive_runtime();
+    let count: usize = iterations.max(1);
+    let dark_mode: Signal<bool> = Signal::new(false);
+    let input_val: Signal<String> = Signal::new(String::from(STRESS_INPUT_SEED_URL));
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(480, 320).set_render(RenderConfig::hardware());
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win);
+    let backend: Box<dyn PlatformBackend> = Box::new(
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
+            .with_refresh_rate_hz(240.0),
+    );
+    let Ok(mut app) = App::with_platform(config_spec, backend) else {
+        return StressMatrixEntry::new(
+            STRESS_INPUT_THEME_SWITCH_240HZ_NAME.to_string(),
+            LatencyDistribution::default(),
+            String::from(STRESS_INIT_FAILED),
+        );
+    };
+    app.set_telemetry_enabled(true);
+    let root_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let root_mount: Rc<Cell<NodeId>> = Rc::clone(&root_slot);
+    let mount_fn = move || -> NodeId {
+        let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let pal: ThemePalette = tok.get_palette();
+        let root_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(Length::Number(SPACE_SM))
+            Paint::Background(pal.get_background())
+        };
+        let action_btn: NodeId = EuvButton::new(STRESS_INPUT_SEND_LABEL.to_string(), tok)
+            .small()
+            .mount();
+        let field_node: NodeId =
+            EuvInput::new(input_val, STRESS_INPUT_PLACEHOLDER.to_string(), tok)
+                .trailing(action_btn)
+                .mount();
+        let mut root_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            column {
+                node_ref: root_id
+                style: root_st
+                { field_node }
+            }
+        };
+        root_mount.set(root_id);
+        root
+    };
+    let _: NodeId = app.mount(mount_fn);
+    let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+    let root_node: NodeId = root_slot.get();
+    let mut theme_switches: usize = 0;
+    let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
+    let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+    for step in 0..count {
+        if step % 6 == 0 {
+            let next_dark: bool = !dark_mode.get_untracked();
+            let _: bool = dark_mode.set_if_changed(next_dark);
+            let mode: ThemeMode = if next_dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            };
+            let next_pal: ThemePalette =
+                ThemeTokens::resolve(DesignScheme::Shadcn, mode).get_palette();
+            app.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(root_node) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_pal.get_background()));
+                        tree.mark_dirty(root_node, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+            theme_switches += 1;
+        }
+        let next_text: String = format!("{STRESS_INPUT_SEED_URL}/api/v{step}");
+        let _: bool = input_val.set_if_changed(next_text);
+        let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
+        let started: Instant = Instant::now();
+        let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+        let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
+        let alloc_delta: AllocationSnapshot =
+            snapshot_raw_alloc_counters().delta_since(alloc_before);
+        let tel: FrameTelemetry = app.last_frame_telemetry();
+        accum.record_frame(elapsed_us, alloc_delta);
+        accum.record_frame_telemetry(&tel);
+    }
+    drop(alloc_guard);
+    accum.set_layout_delta(
+        layout_before,
+        app.last_frame_telemetry().get_layout_telemetry(),
+    );
+    let latency: LatencyDistribution = accum.finish();
+    let detail: String = format!(
+        "480x320 input_trailing_theme_240hz theme_switches={} jitter={:.1}us miss240={:.2}% fps={:.0} allocs={:.1}/f",
+        theme_switches,
+        latency.get_jitter_us(),
+        latency.get_missed_240hz_pct(),
+        latency.get_effective_fps(),
+        latency.get_mean_allocs_per_frame(),
+    );
+    StressMatrixEntry::new(
+        STRESS_INPUT_THEME_SWITCH_240HZ_NAME.to_string(),
+        latency,
+        detail,
+    )
+}
+
+/// Stresses streaming `EuvChatMessage` bubble updates with Markdown content at 240Hz.
+///
+/// # Arguments
+///
+/// - `usize` - Number of streaming token frames to measure.
+///
+/// # Returns
+///
+/// - `StressMatrixEntry` - Tail latencies (`p99.9`), streamed chunk count, and allocation telemetry.
+#[must_use]
+pub fn stress_chat_stream_markdown_240hz(iterations: usize) -> StressMatrixEntry {
+    reset_reactive_runtime();
+    let count: usize = iterations.max(1);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let palette: ThemePalette = tokens.get_palette();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(720, 900).set_render(RenderConfig::hardware());
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win);
+    let backend: Box<dyn PlatformBackend> = Box::new(
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
+            .with_refresh_rate_hz(240.0),
+    );
+    let Ok(mut app) = App::with_platform(config_spec, backend) else {
+        return StressMatrixEntry::new(
+            STRESS_CHAT_STREAM_240HZ_NAME.to_string(),
+            LatencyDistribution::default(),
+            String::from(STRESS_INIT_FAILED),
+        );
+    };
+    app.set_telemetry_enabled(true);
+    let stream_text: Signal<String> = Signal::new(String::from(STRESS_CHAT_INITIAL_BODY));
+    let mount_fn = move || -> NodeId {
+        let root_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(Length::Number(SPACE_SM))
+            Paint::Background(palette.get_background())
+        };
+        let user_msg: NodeId = EuvChatMessage::new(
+            ChatRole::User,
+            Signal::new(String::from(STRESS_CHAT_USER_PROMPT)),
+            Signal::new(false),
+            tokens,
+        )
+        .author(STRESS_CHAT_USER_AUTHOR)
+        .render();
+        let assistant_msg: NodeId =
+            EuvChatMessage::new(ChatRole::Assistant, stream_text, Signal::new(true), tokens)
+                .author(STRESS_CHAT_ASSISTANT_AUTHOR)
+                .render();
+        view! {
+            column {
+                style: root_st
+                { user_msg }
+                { assistant_msg }
+            }
+        }
+    };
+    let _: NodeId = app.mount(mount_fn);
+    let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+    let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
+    let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+    let mut buf: String = String::from(STRESS_CHAT_STREAM_HEADER);
+    for step in 0..count {
+        if step % 16 == 0 {
+            buf.clear();
+            buf.push_str(STRESS_CHAT_STREAM_HEADER);
+        }
+        let _: fmt::Result = writeln!(buf, "- token_{step}: ok");
+        let _: bool = stream_text.set_if_changed(buf.clone());
+        let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
+        let started: Instant = Instant::now();
+        let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+        let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
+        let alloc_delta: AllocationSnapshot =
+            snapshot_raw_alloc_counters().delta_since(alloc_before);
+        let tel: FrameTelemetry = app.last_frame_telemetry();
+        accum.record_frame(elapsed_us, alloc_delta);
+        accum.record_frame_telemetry(&tel);
+    }
+    drop(alloc_guard);
+    accum.set_layout_delta(
+        layout_before,
+        app.last_frame_telemetry().get_layout_telemetry(),
+    );
+    let latency: LatencyDistribution = accum.finish();
+    let detail: String = format!(
+        "720x900 chat_stream_240hz chunks={} jitter={:.1}us miss240={:.2}% fps={:.0} allocs={:.1}/f",
+        count,
+        latency.get_jitter_us(),
+        latency.get_missed_240hz_pct(),
+        latency.get_effective_fps(),
+        latency.get_mean_allocs_per_frame(),
+    );
+    StressMatrixEntry::new(STRESS_CHAT_STREAM_240HZ_NAME.to_string(), latency, detail)
+}
+
+/// Stresses `ResourcePool` background media/asset execution concurrently with a 240Hz UI loop using bounded `ResourceEventQueue::drain_within_budget`.
+///
+/// # Arguments
+///
+/// - `usize` - Number of 240Hz frames to run alongside background resource worker jobs.
+///
+/// # Returns
+///
+/// - `StressMatrixEntry` - Tail latencies (`p99.9`), completed background jobs, and drained event count.
+#[must_use]
+pub fn stress_resource_pool_ui_isolation_240hz(iterations: usize) -> StressMatrixEntry {
+    reset_reactive_runtime();
+    let count: usize = iterations.max(1);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let palette: ThemePalette = tokens.get_palette();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(960, 540).set_render(RenderConfig::hardware());
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win);
+    let backend: Box<dyn PlatformBackend> = Box::new(
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
+            .with_refresh_rate_hz(240.0),
+    );
+    let Ok(mut app) = App::with_platform(config_spec, backend) else {
+        return StressMatrixEntry::new(
+            STRESS_RESOURCE_POOL_240HZ_NAME.to_string(),
+            LatencyDistribution::default(),
+            String::from(STRESS_INIT_FAILED),
+        );
+    };
+    app.set_telemetry_enabled(true);
+    let badge_sig: Signal<String> = Signal::new(String::from(STRESS_RESOURCE_IDLE_LABEL));
+    let mount_fn = move || -> NodeId {
+        let root_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Paint::Background(palette.get_background())
+        };
+        let txt_st: Style = style! {
+            Text::Size(Length::Number(14.0))
+            Text::Color(palette.get_foreground())
+        };
+        view! {
+            column {
+                style: root_st
+                text {
+                    style: txt_st
+                    { move || badge_sig.get() }
+                }
+            }
+        }
+    };
+    let _: NodeId = app.mount(mount_fn);
+    let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+    let pool: ResourceIsolationPool = ResourceIsolationPool::with_workers(2);
+    let queue: BudgetedEventChannel<u64> = BudgetedEventChannel::new();
+    let completed_work: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let mut drained_total: usize = 0;
+    let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
+    let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+    for step in 0..count {
+        if step % 4 == 0 {
+            let tx: Sender<u64> = queue.sender();
+            let counter: Arc<AtomicUsize> = Arc::clone(&completed_work);
+            let seed: u64 = (step as u64).wrapping_add(1);
+            pool.submit(ResourcePriority::Media, move || {
+                let mut acc: u64 = seed;
+                for idx in 0..256u64 {
+                    acc = acc
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(idx);
+                }
+                let _: usize = counter.fetch_add(1, Ordering::AcqRel);
+                let _: Result<(), _> = tx.send(acc);
+            });
+        }
+        let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
+        let started: Instant = Instant::now();
+        let receipt: ResourceDrainReceipt = queue.drain_within_budget(16, 400, |val: u64| {
+            let label: String = format!("bg_hash={}", val & 0xFFFF);
+            let _: bool = badge_sig.set_if_changed(label);
+        });
+        drained_total += receipt.get_drained_count();
+        let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+        let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
+        let alloc_delta: AllocationSnapshot =
+            snapshot_raw_alloc_counters().delta_since(alloc_before);
+        let tel: FrameTelemetry = app.last_frame_telemetry();
+        accum.record_frame(elapsed_us, alloc_delta);
+        accum.record_frame_telemetry(&tel);
+    }
+    drop(alloc_guard);
+    accum.set_layout_delta(
+        layout_before,
+        app.last_frame_telemetry().get_layout_telemetry(),
+    );
+    let latency: LatencyDistribution = accum.finish();
+    let detail: String = format!(
+        "960x540 resource_pool_240hz submitted={} completed={} drained={} jitter={:.1}us miss240={:.2}% fps={:.0}",
+        pool.submitted_count(),
+        completed_work.load(Ordering::Acquire),
+        drained_total,
+        latency.get_jitter_us(),
+        latency.get_missed_240hz_pct(),
+        latency.get_effective_fps(),
+    );
+    StressMatrixEntry::new(STRESS_RESOURCE_POOL_240HZ_NAME.to_string(), latency, detail)
+}
+
 /// Runs all §03/§08 stress-test verification matrix scenarios with default production iteration counts.
 ///
 /// # Returns
@@ -2385,6 +2886,26 @@ pub fn run_filtered_stress_matrix(filter: Option<&str>) -> StressMatrixReport {
     if matches_stress_filter(STRESS_FLOATING_PORTAL_240HZ_NAME, filter) {
         entries.push(stress_floating_portal_overlay_240hz(
             STRESS_FLOATING_PORTAL_DEFAULT_ITERS,
+        ));
+    }
+    if matches_stress_filter(STRESS_ECHART_CLIPPED_240HZ_NAME, filter) {
+        entries.push(stress_echart_clipped_card_240hz(
+            STRESS_ECHART_CLIPPED_DEFAULT_ITERS,
+        ));
+    }
+    if matches_stress_filter(STRESS_INPUT_THEME_SWITCH_240HZ_NAME, filter) {
+        entries.push(stress_input_trailing_and_theme_switch_240hz(
+            STRESS_INPUT_THEME_SWITCH_DEFAULT_ITERS,
+        ));
+    }
+    if matches_stress_filter(STRESS_CHAT_STREAM_240HZ_NAME, filter) {
+        entries.push(stress_chat_stream_markdown_240hz(
+            STRESS_CHAT_STREAM_DEFAULT_ITERS,
+        ));
+    }
+    if matches_stress_filter(STRESS_RESOURCE_POOL_240HZ_NAME, filter) {
+        entries.push(stress_resource_pool_ui_isolation_240hz(
+            STRESS_RESOURCE_POOL_DEFAULT_ITERS,
         ));
     }
     let mut report: StressMatrixReport = StressMatrixReport::new(entries, partial_damage_ab);

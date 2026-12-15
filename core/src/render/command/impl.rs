@@ -753,7 +753,10 @@ impl DisplayList {
                     hash,
                     ((buffer.get_width() as u64) << 32) | (buffer.get_height() as u64),
                 );
-                Self::mix_hash(hash, buffer.get_pixels().as_ptr() as usize as u64);
+                Self::mix_hash(
+                    hash,
+                    RawAddr::from_ptr(buffer.get_pixels().as_ptr()).as_usize() as u64,
+                );
                 Self::mix_hash(
                     hash,
                     ((radius.max_radius().to_bits() as u64) << 32) | (opacity.to_bits() as u64),
@@ -778,7 +781,7 @@ impl DisplayList {
                         | (rect.get_height().to_bits() as u64),
                 );
                 Self::mix_hash(hash, ((*width as u64) << 32) | (*height as u64));
-                Self::mix_hash(hash, pixels.as_ptr() as usize as u64);
+                Self::mix_hash(hash, RawAddr::from_ptr(pixels.as_ptr()).as_usize() as u64);
                 Self::mix_hash(
                     hash,
                     ((radius.max_radius().to_bits() as u64) << 32) | (opacity.to_bits() as u64),
@@ -853,7 +856,10 @@ impl DisplayList {
                     ((rect.get_width().to_bits() as u64) << 32)
                         | (rect.get_height().to_bits() as u64),
                 );
-                Self::mix_hash(hash, buffer.get_pixels().as_ptr() as usize as u64);
+                Self::mix_hash(
+                    hash,
+                    RawAddr::from_ptr(buffer.get_pixels().as_ptr()).as_usize() as u64,
+                );
                 Self::mix_hash(
                     hash,
                     ((src_rect.get_x().to_bits() as u64) << 32)
@@ -1677,7 +1683,10 @@ impl PaintPass {
                         &mut acc.2,
                         ((buf.get_width() as u64) << 32) | (buf.get_height() as u64),
                     );
-                    Self::fx_fold(&mut acc.2, buf.get_pixels().as_ptr() as usize as u64);
+                    Self::fx_fold(
+                        &mut acc.2,
+                        RawAddr::from_ptr(buf.get_pixels().as_ptr()).as_usize() as u64,
+                    );
                     3
                 }
                 NodeKind::Canvas(CanvasCaching::RetainedStatic) => {

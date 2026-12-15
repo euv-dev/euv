@@ -382,7 +382,7 @@ impl VolumetricFogVolume3D {
     pub fn froxel_buffer_metrics(&self) -> (usize, usize) {
         (
             self.get_froxel_buffer().capacity(),
-            self.get_froxel_buffer().as_ptr() as usize,
+            RawAddr::from_ptr(self.get_froxel_buffer().as_ptr()).as_usize(),
         )
     }
 }

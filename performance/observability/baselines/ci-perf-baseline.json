@@ -1,0 +1,10 @@
+{
+  "schema_version": "ci-perf-baseline/v1",
+  "bootstrap": true,
+  "runner": "ubuntu-latest",
+  "commit": "seed",
+  "updated_at": "2026-12-10T00:00:00Z",
+  "benchmark_count": 0,
+  "geo_mean_ops_per_sec": 0.0,
+  "metrics": []
+}

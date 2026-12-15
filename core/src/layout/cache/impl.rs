@@ -1243,7 +1243,7 @@ impl SplitLayoutCache {
         dirty_text: bool,
     ) -> Option<(u64, u64, u32, bool)> {
         let text_len: u32 = u32::try_from(text.len()).ok()?;
-        let text_ptr: usize = text.as_ptr() as usize;
+        let text_ptr: usize = RawAddr::from_ptr(text.as_ptr()).as_usize();
         let idx: usize = node_id.as_usize();
         let node_gen: u32 = node_id.get_generation();
         let Self { text_hashes, .. } = self;
