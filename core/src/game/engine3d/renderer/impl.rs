@@ -75,7 +75,8 @@ impl Engine3dWorkerPool {
                             park_timeout(Duration::from_micros(ENGINE3D_WORKER_PARK_TIMEOUT_US));
                         };
                         // SAFETY: The winning compare-exchange exclusively claims this pointer, and the caller keeps `job` alive until this worker publishes completion.
-                        let job: &Engine3dJob = unsafe { ref_from_addr::<Engine3dJob>(job_ptr) };
+                        let job: &Engine3dJob =
+                            unsafe { RawAddr::ref_from_addr::<Engine3dJob>(job_ptr) };
                         let job_result: Result<(), Box<dyn Any + Send>> =
                             catch_unwind(AssertUnwindSafe(|| run_engine3d_job_loop(job)));
                         if job_result.is_err() {

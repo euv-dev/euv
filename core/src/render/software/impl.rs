@@ -282,7 +282,7 @@ impl BandWorkerPool {
             }
             use_csr_bins = true;
         }
-        let scrim_luts_ptr: usize = restore.scrim_luts.map_or(0, addr_from_ref);
+        let scrim_luts_ptr: usize = restore.scrim_luts.map_or(0, RawAddr::addr_from_ref);
         let job: BandJob = BandJob {
             kind: BandJobKind::RasterBands,
             tasks_ptr: RawAddr::from_ptr(tasks.as_ptr()).as_usize(),
@@ -305,7 +305,7 @@ impl BandWorkerPool {
             rounded_clips_len: rounded_clips.len(),
             corner_masks_ptr: RawAddr::from_ptr(corner_masks.as_ptr()).as_usize(),
             corner_masks_len: corner_masks.len(),
-            atlas_ptr: addr_from_ref(atlas),
+            atlas_ptr: RawAddr::addr_from_ref(atlas),
             scrim_luts_ptr,
             scale,
             aa,
@@ -402,7 +402,7 @@ impl BandWorkerPool {
         let worker_budget: usize = worker_count.min(5).min(total_chunks.saturating_sub(1));
         let job: BandJob = BandJob {
             kind: BandJobKind::HashTiles,
-            tasks_ptr: addr_from_ref(target_framebuffer),
+            tasks_ptr: RawAddr::addr_from_ref(target_framebuffer),
             tasks_len: total_chunks,
             commands_ptr: RawAddr::from_mut_ptr(hash_tiles.as_mut_ptr()).as_usize(),
             commands_len: total_tiles,
@@ -455,7 +455,11 @@ impl BandWorkerPool {
             return job.total_shaded.load(Ordering::Acquire);
         }
         if let Some(pool) = try_get_ready_engine_worker_pool() {
-            pool.dispatch_raw(addr_from_ref(job), band_job_trampoline, dispatch_workers);
+            pool.dispatch_raw(
+                RawAddr::addr_from_ref(job),
+                band_job_trampoline,
+                dispatch_workers,
+            );
         } else {
             run_band_job_loop(job);
         }

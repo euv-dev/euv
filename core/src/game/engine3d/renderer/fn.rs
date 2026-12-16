@@ -69,7 +69,7 @@ fn invoke_engine3d_chunk<CallbackFn>(ctx_ptr: usize, start: usize, end: usize)
 where
     CallbackFn: Fn(usize, usize) + Sync,
 {
-    let work: &CallbackFn = unsafe { ref_from_addr::<CallbackFn>(ctx_ptr) };
+    let work: &CallbackFn = unsafe { RawAddr::ref_from_addr::<CallbackFn>(ctx_ptr) };
     work(start, end);
 }
 
@@ -117,7 +117,7 @@ pub(crate) fn parallel_for_ranges_on_pool<CallbackFn>(
     }
     let job: Engine3dJob = Engine3dJob {
         trampoline: invoke_engine3d_chunk::<CallbackFn>,
-        ctx_ptr: addr_from_ref(&work),
+        ctx_ptr: RawAddr::addr_from_ref(&work),
         total_items,
         chunk_size: grain,
         total_chunks,
@@ -130,7 +130,7 @@ pub(crate) fn parallel_for_ranges_on_pool<CallbackFn>(
         },
     };
     let shared: &Engine3dPoolShared = &pool.shared;
-    let job_ptr: usize = addr_from_ref(&job);
+    let job_ptr: usize = RawAddr::addr_from_ref(&job);
     for &slot_idx in &live_slice[..dispatch_workers] {
         let slot: &Engine3dWorkerSlot = &shared.slots[slot_idx];
         slot.pending.store(job_ptr, Ordering::Release);
