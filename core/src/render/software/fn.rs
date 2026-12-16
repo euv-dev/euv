@@ -2420,7 +2420,7 @@ pub fn warm_band_worker_pool_async() {
 /// - `usize` - Executing worker lane index (unused by `BandJob`).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) unsafe fn band_job_trampoline(payload_ptr: usize, _worker_lane: usize) {
-    let job: &BandJob = unsafe { ref_from_addr::<BandJob>(payload_ptr) };
+    let job: &BandJob = unsafe { RawAddr::ref_from_addr::<BandJob>(payload_ptr) };
     run_band_job_loop(job);
 }
 
@@ -2478,7 +2478,8 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
             return;
         }
         BandJobKind::HashTiles => {
-            let framebuffer: &Framebuffer = unsafe { ref_from_addr::<Framebuffer>(job.tasks_ptr) };
+            let framebuffer: &Framebuffer =
+                unsafe { RawAddr::ref_from_addr::<Framebuffer>(job.tasks_ptr) };
             let total_chunks: usize = job.tasks_len;
             let hash_tiles_ptr: *mut u64 = RawAddr::new(job.commands_ptr).as_mut_ptr::<u64>();
             let total_tiles: usize = job.commands_len;
@@ -2571,9 +2572,9 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
             job.corner_masks_len,
         )
     };
-    let atlas: &GlyphAtlas = unsafe { ref_from_addr::<GlyphAtlas>(job.atlas_ptr) };
+    let atlas: &GlyphAtlas = unsafe { RawAddr::ref_from_addr::<GlyphAtlas>(job.atlas_ptr) };
     let scrim_luts: Option<&[[u8; 256]; 4]> = if job.scrim_luts_ptr != 0 {
-        Some(unsafe { ref_from_addr::<[[u8; 256]; 4]>(job.scrim_luts_ptr) })
+        Some(unsafe { RawAddr::ref_from_addr::<[[u8; 256]; 4]>(job.scrim_luts_ptr) })
     } else {
         None
     };

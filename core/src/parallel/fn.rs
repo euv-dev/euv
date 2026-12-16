@@ -47,7 +47,8 @@ pub(crate) fn engine_worker_thread_loop(
             }
             slot.parked.store(0, Ordering::Relaxed);
         };
-        let job: &EngineDispatchJob = unsafe { ref_from_addr::<EngineDispatchJob>(job_ptr) };
+        let job: &EngineDispatchJob =
+            unsafe { RawAddr::ref_from_addr::<EngineDispatchJob>(job_ptr) };
         let invoke_result: Result<(), Box<dyn Any + Send>> =
             catch_unwind(AssertUnwindSafe(|| unsafe {
                 (job.invoke)(job.payload_ptr, worker_lane_id);
@@ -80,7 +81,7 @@ where
     WorkFn: Fn(usize, usize, usize) + Sync,
 {
     let state: &ParallelChunksState<'_, WorkFn> =
-        unsafe { ref_from_addr::<ParallelChunksState<'_, WorkFn>>(payload_ptr) };
+        unsafe { RawAddr::ref_from_addr::<ParallelChunksState<'_, WorkFn>>(payload_ptr) };
     loop {
         let chunk_index: usize = state.next_chunk.fetch_add(1, Ordering::AcqRel);
         if chunk_index >= state.chunk_count {
@@ -111,7 +112,7 @@ pub(crate) unsafe fn parallel_steal_trampoline<ItemType, WorkFn>(
     WorkFn: Fn(usize, &ItemType, usize) + Sync,
 {
     let state: &ParallelStealState<'_, ItemType, WorkFn> =
-        unsafe { ref_from_addr::<ParallelStealState<'_, ItemType, WorkFn>>(payload_ptr) };
+        unsafe { RawAddr::ref_from_addr::<ParallelStealState<'_, ItemType, WorkFn>>(payload_ptr) };
     let total_items: usize = state.items.len();
     loop {
         let item_index: usize = state.next_index.fetch_add(1, Ordering::AcqRel);

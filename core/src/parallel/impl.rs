@@ -235,7 +235,7 @@ impl EngineWorkerPool {
         };
         shared
             .active_job
-            .store(addr_from_ref(&job), Ordering::Release);
+            .store(RawAddr::addr_from_ref(&job), Ordering::Release);
         for &slot_idx in &live_slots.as_slice()[..dispatch_workers] {
             let slot: &EngineWorkerSlot = &shared.slots[slot_idx];
             let next_epoch: usize = slot.epoch.load(Ordering::Relaxed).wrapping_add(1);
@@ -319,7 +319,7 @@ impl EngineWorkerPool {
                 work_fn: &work_fn,
             };
             let max_workers: usize = chunk_count.saturating_sub(1);
-            let payload_ptr: usize = addr_from_ref(&state);
+            let payload_ptr: usize = RawAddr::addr_from_ref(&state);
             self.dispatch_raw(
                 payload_ptr,
                 parallel_chunks_trampoline::<WorkFn>,
@@ -360,7 +360,7 @@ impl EngineWorkerPool {
                 work_fn: &work_fn,
             };
             let max_workers: usize = items.len().saturating_sub(1);
-            let payload_ptr: usize = addr_from_ref(&state);
+            let payload_ptr: usize = RawAddr::addr_from_ref(&state);
             self.dispatch_raw(
                 payload_ptr,
                 parallel_steal_trampoline::<ItemType, WorkFn>,

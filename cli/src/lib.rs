@@ -68,7 +68,7 @@ use std::{
 
 use {
     clap::{ArgAction, Args, Parser, Subcommand, ValueEnum},
-    crate_cli::{UnifiedFmtReport, execute_unified_fmt, format_workspace_text_files},
+    crate_cli::{UnifiedFmtReport, WorkspaceFormatter},
     euv_automation::{
         InteractionLogicSuiteReport, MeasuredValue, PerfNonRegressionSuiteReport,
         UI_ANOMALY_RULE_COUNT, UiConsistencySuiteReport, VerifyBaselineV1, VerifyExecutionMode,

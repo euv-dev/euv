@@ -153,10 +153,10 @@ pub fn run_unified_base_fmt(target_root: &Path, check: bool) -> io::Result<Unifi
     let is_non_manifest_file: bool = target_root.is_file()
         && target_root.file_name().and_then(OsStr::to_str) != Some(CARGO_TOML_NAME);
     if is_non_manifest_file {
-        return format_workspace_text_files(target_root, check);
+        return WorkspaceFormatter::format_workspace_text_files(target_root, check);
     }
     let runtime: Runtime = Builder::new_current_thread().enable_all().build()?;
-    runtime.block_on(execute_unified_fmt(target_root, check))
+    runtime.block_on(WorkspaceFormatter::execute_unified_fmt(target_root, check))
 }
 
 /// Resolves the explicit `Cargo.toml` manifest path for `cargo fmt` when `target_root` is a project directory or manifest file.
