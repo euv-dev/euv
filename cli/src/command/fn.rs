@@ -36,6 +36,11 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
             out_dir,
             out_file,
             archive,
+            installer,
+            no_installer,
+            rust_target,
+            app_name,
+            bundle_id,
             base,
             skip_unavailable,
             parallel,
@@ -100,6 +105,11 @@ pub fn execute_cli(cli: &Cli) -> io::Result<String> {
                 .set_out_dir(out_dir.clone())
                 .set_out_file(out_file.clone())
                 .set_archive(archive.clone())
+                .set_installer(installer.clone())
+                .set_no_installer(*no_installer)
+                .set_rust_target(rust_target.clone())
+                .set_app_name(app_name.clone())
+                .set_bundle_id(bundle_id.clone())
                 .set_base(base.clone())
                 .set_skip_unavailable(*skip_unavailable)
                 .set_parallel(*parallel)

@@ -154,6 +154,25 @@ impl DesktopTargetKind {
         )
     }
 
+    /// Returns the native platform installer file extension (`dmg`, `exe`, `deb`) or `None` for terminal targets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Desktop target kind.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&'static str>` - Installer extension without leading dot.
+    #[must_use]
+    pub fn default_installer_ext(&self) -> Option<&'static str> {
+        match self {
+            Self::Macos => Some(DESKTOP_INSTALLER_EXT_MACOS),
+            Self::Windows => Some(DESKTOP_INSTALLER_EXT_WINDOWS),
+            Self::Linux => Some(DESKTOP_INSTALLER_EXT_LINUX),
+            Self::Tui | Self::Cli => None,
+        }
+    }
+
     /// Returns the native platform icon filename when this target expects a staged icon.
     ///
     /// # Arguments
@@ -190,6 +209,13 @@ impl Default for DesktopBuildConfig {
             target_triple: None,
             out_dir: host_target.default_out_dir(),
             archive_path: None,
+            installer: matches!(
+                host_target,
+                DesktopTargetKind::Macos | DesktopTargetKind::Windows | DesktopTargetKind::Linux
+            ),
+            installer_path: None,
+            app_name: None,
+            bundle_id: None,
             icon_path: None,
             version: None,
             features: Vec::new(),

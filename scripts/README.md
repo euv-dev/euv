@@ -1,4 +1,21 @@
+<div align="center">
+
+<img src="https://devhub.vip/pages/docs/img/euv.png" alt="euv scripts logo" height="120">
+
 # Euv Scripts
+
+**Environment provisioning, cross-platform builds, benchmarks and verification runners**
+
+[![CI Status](https://img.shields.io/github/actions/workflow/status/euv-dev/euv/rust.yml?style=flat-square&label=CI)](https://github.com/euv-dev/euv/actions)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](../LICENSE)
+
+[Workspace Overview](../README.md) · [UI Verification Guide](./test/UI-AUTOMATION.md)
+
+</div>
+
+---
+
+## Overview
 
 Unified environment provisioning, cross-platform build, theme packaging, benchmarking, UI verification, and end-to-end checks organized by responsibility.
 
@@ -91,3 +108,11 @@ By default, the runner builds `euv-performance` in release mode, aggregates warm
 ```
 
 This runs formatting, clippy, workspace tests, CI parity checks, cross-target checks, native/WASM marker checks, observability validation, and release performance/stress gates.
+
+## License
+
+This project is licensed under the MIT License. See the [LICENSE](../LICENSE) file for details.
+
+## Contact
+
+For inquiries, please contact the author at [root@devhub.vip](mailto:root@devhub.vip).

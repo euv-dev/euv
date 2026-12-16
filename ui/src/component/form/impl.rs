@@ -97,6 +97,38 @@ impl EuvInput {
         self.set_trailing(Some(node));
         self
     }
+
+    /// Appends one inline trailing action node to the input's right-side action slot.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source input.
+    /// - `NodeId` - Mounted trailing action node placed to the right of the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated input.
+    #[must_use]
+    pub fn trailing_action(mut self, node: NodeId) -> Self {
+        self.get_mut_trailing_actions().push(node);
+        self
+    }
+
+    /// Replaces the input's right-side inline action slot with an ordered list of mounted action nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source input.
+    /// - `Vec<NodeId>` - Ordered trailing action nodes rendered on the same row as the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated input.
+    #[must_use]
+    pub fn trailing_actions(mut self, nodes: Vec<NodeId>) -> Self {
+        self.set_trailing_actions(nodes);
+        self
+    }
 }
 
 /// Component rendering implementation for [`EuvInput`].
@@ -137,7 +169,12 @@ impl EuvInput {
         let disabled: bool = self.get_disabled();
         let borderless: bool = self.get_borderless();
         let input_size: EuvInputSize = self.get_size();
-        let trailing: Option<NodeId> = self.get_trailing();
+        let mut trailing_nodes: Vec<NodeId> = Vec::new();
+        if let Some(primary_trailing) = self.get_trailing() {
+            trailing_nodes.push(primary_trailing);
+        }
+        trailing_nodes.extend(self.get_trailing_actions().iter().copied());
+        let has_trailing: bool = !trailing_nodes.is_empty();
         let a11y_label: String = placeholder_owned.clone();
         let surface_role: SurfaceRole = if disabled {
             SurfaceRole::Muted
@@ -203,7 +240,7 @@ impl EuvInput {
                 let _: bool = sig.set_if_changed(val.clone());
             }
         };
-        if !password && trailing.is_none() {
+        if !password && !has_trailing {
             let node: NodeId = view! {
                 input {
                     style: style
@@ -298,16 +335,13 @@ impl EuvInput {
             .set_padding(Edges::all(0.0))
             .set_overflow(Overflow::Hidden);
         wrapper_style.get_mut_paint().set_focus_ring(None);
-        let right_text_gap: f32 = if trailing.is_some() {
-            SPACE_SM
-        } else {
-            SPACE_XS
-        };
+        let right_text_gap: f32 = if has_trailing { SPACE_SM } else { SPACE_XS };
         let mut inner_style: Style = Style::default();
         inner_style
             .get_mut_layout()
             .set_flex_grow(1.0)
             .set_flex_shrink(1.0)
+            .set_flex_basis(Length::Number(0.0))
             .set_min_width(Length::Number(0.0))
             .set_height(Length::Percent(100.0))
             .set_padding(Edges::new(0.0, right_text_gap, 0.0, pad_x))
@@ -390,23 +424,62 @@ impl EuvInput {
         } else {
             None
         };
-        let trailing_slot: Option<NodeId> = trailing.map(|trailing_node: NodeId| {
+        let trailing_slot: Option<NodeId> = if has_trailing {
+            let inner_btn_h: f32 = (ctrl_h - 2.0 * CONTROL_INSET).max(24.0);
+            let slot_radius: f32 =
+                concentric_radius(theme_geometry.get_radius_md().max(0.0), CONTROL_INSET);
             let slot_style: Style = style! {
                 Height::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Row)
                 Flex::AlignItems(AlignItems::Center)
                 Flex::Shrink(FlexFactor::None)
-                Space::Gap(Length::Number(SPACE_XS))
-                Space::Padding(Edges::new(0.0, SPACE_XS, 0.0, 0.0))
+                Space::Gap(Length::Number(CONTROL_INSET))
+                Space::Padding(Edges::new(0.0, CONTROL_INSET, 0.0, 0.0))
                 Interact::StopEvent(Toggle::On)
             };
-            view! {
+            let slot_node: NodeId = view! {
                 row {
                     style: slot_style
-                    { trailing_node }
                 }
-            }
-        });
+            };
+            let nodes_to_mount: Vec<NodeId> = trailing_nodes.clone();
+            ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+                for action_id in nodes_to_mount {
+                    if let Some(action_node) = tree.get_node_mut(action_id) {
+                        let lay: &mut LayoutStyle = action_node.get_mut_style().get_mut_layout();
+                        let _: &mut LayoutStyle = lay
+                            .set_flex_shrink(0.0)
+                            .set_max_height(Length::Number(inner_btn_h));
+                        if let Length::Number(explicit_h) = lay.get_height() {
+                            let _: &mut LayoutStyle =
+                                lay.set_height(Length::Number(explicit_h.min(inner_btn_h)));
+                        }
+                        if let Length::Number(explicit_min_h) = lay.get_min_height() {
+                            let _: &mut LayoutStyle =
+                                lay.set_min_height(Length::Number(explicit_min_h.min(inner_btn_h)));
+                        }
+                        let paint: &mut PaintStyle = action_node.get_mut_style().get_mut_paint();
+                        let cur_r: f32 = paint.get_radius().get_top_left();
+                        if (0.01..RADIUS_PILL * 0.5).contains(&cur_r) {
+                            let _: &mut PaintStyle =
+                                paint.set_radius(CornerRadius::all(slot_radius));
+                        }
+                        if let Some(hov) = action_node.get_mut_hover_style().as_mut() {
+                            let hov_r: f32 = hov.get_radius().get_top_left();
+                            if (0.01..RADIUS_PILL * 0.5).contains(&hov_r) {
+                                let _: &mut PaintStyle =
+                                    hov.set_radius(CornerRadius::all(slot_radius));
+                            }
+                        }
+                        tree.mark_dirty(action_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    tree.append_child(slot_node, action_id);
+                }
+            });
+            Some(slot_node)
+        } else {
+            None
+        };
         let root_node: NodeId = view! {
             row {
                 style: wrapper_style

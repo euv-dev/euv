@@ -39,6 +39,10 @@ pub struct EuvInput {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) trailing: Option<NodeId>,
+    /// Optional list of trailing inline action nodes placed inside the input row with concentric spacing.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) trailing_actions: Vec<NodeId>,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,

@@ -38,9 +38,10 @@ use {euv::*, euv_ui::*};
 fn main() -> Result<(), PlatformError> {
     let mut app: App = App::headless(AppConfig::default())?;
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
-    let _: NodeId = app.mount(|| {
-        provide_theme(theme.clone());
-        let tokens: ThemeTokens = theme.current_tokens();
+    let theme_mount: UiThemeState = theme.clone();
+    let build_root = move || -> NodeId {
+        provide_theme(theme_mount.clone());
+        let tokens: ThemeTokens = theme_mount.current_tokens();
         view! {
             EuvButton {
                 label: "Continue"
@@ -48,7 +49,8 @@ fn main() -> Result<(), PlatformError> {
                 variant: EuvButtonVariant::Primary
             }
         }
-    });
+    };
+    let _: NodeId = app.mount(build_root);
     let _: FrameStats = app.step_frame()?;
     theme.toggle_mode();
     let _: FrameStats = app.step_frame()?;

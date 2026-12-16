@@ -20,8 +20,9 @@ use euv_automation::AI_SCHEMA_PROTOCOL_VERSION;
 use euv_automation::install_wasm_ai_protocol_bridge;
 #[cfg(test)]
 use euv_automation::{
-    AiAction, AiAnomalyKind, AiLayoutAnomaly, AiRuntimeSnapshot, AiSchemaRequest, AiSchemaResponse,
-    UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyFinding, UiAnomalyReport, UiAnomalySeverity,
+    AiAction, AiAnomalyKind, AiLayoutAnomaly, AiLayoutNode, AiRuntimeSnapshot, AiSchemaRequest,
+    AiSchemaResponse, UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyFinding, UiAnomalyReport,
+    UiAnomalySeverity, UiAutomator, UiSelector, UiTestReport, UiTestScript, UiTestStep,
 };
 use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};
 use std::{

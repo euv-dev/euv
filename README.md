@@ -112,56 +112,56 @@ python3 -B scripts/test/ui_verify.py example --suite quick
 
 All nine crates inherit their version and Rust edition from the [workspace manifest](./Cargo.toml).
 
-| Crate                                        | Path           | Responsibility                                                                           |
-| -------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------- |
-| [`euv`](https://docs.rs/euv/latest/)         | `src/`         | Runtime and macro facade for application code                                            |
-| [`euv-core`](./core/README.md)               | `core/`        | Signals, layout, rendering, platform services, media, game audio and 3D engines          |
-| [`euv-macros`](./macros/README.md)           | `macros/`      | Procedural macros for views, styles, components and reactive state                       |
-| [`euv-ui`](./ui/README.md)                   | `ui/`          | Controls, themes, responsive layouts, routing and streaming Markdown                     |
-| [`euv-cli`](./cli/README.md)                 | `cli/`         | Project templates, target checks, builds, formatting and verification                    |
-| [`euv-docs`](./docs/README.md)               | `docs/`        | Static HTML generation, WebAssembly sites and a native documentation viewer              |
-| [`euv-automation`](./automation/README.md)   | `automation/`  | Headless interaction checks, layout auditing, trace replay and optional live inspection  |
-| [`euv-performance`](./performance/README.md) | `performance/` | Release benchmarks, allocation counts, frame-time distributions and startup measurements |
-| [`euv-example`](./example/README.md)         | `example/`     | Interactive showcase for UI, games, media and platform behavior                          |
+| Crate                                        | Path           | Responsibility                                                                                                       |
+| -------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------- |
+| [`euv`](https://docs.rs/euv/latest/)         | `src/`         | Runtime and macro facade for application code                                                                        |
+| [`euv-core`](./core/README.md)               | `core/`        | Signals, layout, rendering, platform services, media, game audio and 3D engines                                      |
+| [`euv-macros`](./macros/README.md)           | `macros/`      | Procedural macros for views, styles, components and reactive state                                                   |
+| [`euv-ui`](./ui/README.md)                   | `ui/`          | Controls, themes, responsive layouts, routing and streaming Markdown                                                 |
+| [`euv-cli`](./cli/README.md)                 | `cli/`         | Project templates, target checks, native PC installers, builds, formatting and verification                          |
+| [`euv-docs`](./docs/README.md)               | `docs/`        | Static HTML generation, WebAssembly sites and a native documentation viewer                                          |
+| [`euv-automation`](./automation/README.md)   | `automation/`  | Full headless UI driver (events, focus, IME, animations, pixel snapshots, layout audit) and optional live inspection |
+| [`euv-performance`](./performance/README.md) | `performance/` | Release benchmarks, allocation counts, frame-time distributions and startup measurements                             |
+| [`euv-example`](./example/README.md)         | `example/`     | Interactive showcase for UI, games, media and platform behavior                                                      |
 
 ---
 
 ## Benchmarks
 
-Local release-profile measurements for the 0.73.0 workspace on **Apple M5 Max, 64 GiB, macOS 27.2.1, Rust 1.100.1** (2026-12-12 UTC). These are headless workload timings, not display frame rates or Android device measurements. See the [full report](./performance/BENCHMARK_REPORT.md) for all 29 benchmarks and 14 stress scenarios.
+Local release-profile measurements for the 0.73.16 workspace on **Darwin arm64** (2026-12-16 UTC). These are headless workload timings (`submission_proxy`), not display scanout frame rates or mobile device measurements. See the [full report](./performance/BENCHMARK_REPORT.md) for all 31 benchmarks and 19 stress scenarios. All 31 benchmark budgets, 19 stress-matrix invariants, the observability v1 schema check, and all 68 release automation tests passed.
 
-**3D stress missed its budget.** In the 240 Hz scene, 2 of 120 samples exceeded both 4.17 ms and 6.94 ms. One also exceeded 16.67 ms. The p99 was 14.78 ms and the slowest sample took 42.05 ms. The observability check and all 67 release automation tests passed.
-
-**Standard suite.** Each time is the median of five warmed runs, using the mean time per operation from each run. The median wall time for the standard suite was 0.826 s.
+**Standard suite.** Each time is the median of five warmed runs, using the mean time per operation from each run. The median wall time for the standard suite was 0.666 s.
 
 | Operation                     | Iterations per run | Time per operation |
 | ----------------------------- | -----------------: | -----------------: |
-| Diamond signal propagation    |              10000 |            88.4 ns |
-| Switch the selected row       |              10000 |            32.4 ns |
-| Reuse a clean layout subtree  |               1000 |            12.2 ns |
-| Mount a Markdown code block   |                 40 |           87.97 µs |
-| Switch a cached route         |                100 |           63.38 µs |
-| Filter and select a table row |                100 |           85.06 µs |
-| Dense city, 960 × 540         |                 60 |           2.707 ms |
-| Cinematic ray tracing at 125% |                 60 |           4.140 ms |
+| Diamond signal propagation    |              10000 |            86.7 ns |
+| Switch the selected row       |              10000 |            33.9 ns |
+| Reuse a clean layout subtree  |               1000 |            13.1 ns |
+| Mount a Markdown code block   |                 40 |           83.13 µs |
+| Switch a cached route         |                100 |           57.22 µs |
+| Filter and select a table row |                100 |           82.92 µs |
+| Clipped EChart render         |                120 |            6.90 µs |
+| Dense city, 960 × 540         |                 60 |            2.50 ms |
+| Cinematic ray tracing at 125% |                 60 |            3.78 ms |
 
 **Stress matrix.** These percentiles come from individual samples within one separate stress run. The scrolling test measures steady-state frames, not initial list construction.
 
-| Scenario                          | Samples |        p50 |         p99 |
-| --------------------------------- | ------: | ---------: | ----------: |
-| Single-row partial redraw         |      60 |    14.8 µs |     40.1 µs |
-| Scroll a 100,000-row virtual list |     120 |    53.0 µs |    109.2 µs |
-| Resize and reflow a window        |      60 |   205.2 µs |    392.0 µs |
-| Scroll 80 cards at 1280 × 720     |     240 |    92.4 µs |    228.1 µs |
-| 2D game, 40 entities              |     240 |   311.8 µs |    747.1 µs |
-| 3D stability at 240 Hz            |     120 | 3,132.8 µs | 14,781.3 µs |
-| 3D city with HUD                  |     120 | 2,584.3 µs |  3,386.4 µs |
-| Cold start to first frame         |       8 |   946.7 µs |  1,505.1 µs |
+| Scenario                             | Samples |      p50 |      p99 |
+| ------------------------------------ | ------: | -------: | -------: |
+| Single-row partial redraw            |      60 |  14.2 µs |  32.8 µs |
+| Scroll a 100,000-row virtual list    |     120 |  52.7 µs |  61.6 µs |
+| Resize and reflow a window           |      60 | 166.8 µs | 406.5 µs |
+| Scroll 80 cards at 1280 × 720        |     240 |  96.7 µs | 129.8 µs |
+| 2D game, 40 entities                 |     240 | 136.0 µs | 165.1 µs |
+| 3D stability at 240 Hz               |     120 |  2.50 ms |  2.83 ms |
+| 3D city with HUD                     |     120 |  2.44 ms |  2.71 ms |
+| Cold start to first frame            |       8 | 872.6 µs |  1.27 ms |
+| Resource pool UI isolation at 240 Hz |     120 |   0.2 µs |  18.3 µs |
 
-For a single-row update at 1280 × 720, partial redraw reduced the median from 166.5 µs to 14.8 µs with identical output pixels. The 3D city with HUD exceeded the 2.08 ms frame budget in 120 of 120 samples.
+For a single-row update at 1280 × 720, partial redraw reduced the median from 178.5 µs to 14.2 µs (-92.0%, -99.3% dirty ratio) with bit-exact output pixel parity. Both 3D CPU ray-tracing scenes met the 240 Hz (`<= 4.17 ms`) budget across all 120 samples with `0.0` allocations per frame.
 
 ```sh
-bash scripts/bench/stress-bench.sh --runs 5 --json-out target/benchmarks.json
+python3 -B scripts/bench/run-stress-report.py --runs 5 --write-report
 ```
 
 ---

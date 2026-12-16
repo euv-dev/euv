@@ -216,55 +216,10 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
     run_gate("ci check", ["cargo", "fmt", "--all", "--", "--check"], snapshot, env)
     python_gate("package versions", "scripts/package_version.py", snapshot, env)
 
-    print("pre-commit (euv): [ci tests] verifying hook fixtures ...", flush=True)
-    test_env = dict(env)
-    test_env["EUV_GITHOOKS_SELF_TEST_ACTIVE"] = "1"
-    run_gate("hook fixtures", [sys.executable, "-B", "scripts/test/test-githooks.py"], snapshot, test_env)
-    for fixture in ("test-cache-cargo.py", "test-staged-snapshot.py", "test-workspace-tests.py", "test-coverage-runner.py"):
-        python_gate(fixture, f"scripts/test/{fixture}", snapshot, test_env)
-    python_gate("UI verification fixtures", "scripts/test/test-ui-verify.py", snapshot, test_env)
-    run_gate(
-        "UI interactions",
-        [sys.executable, "-B", "scripts/test/ui_verify.py", "example", "--suite", "quick", "--json-out", str(artifacts / "quick.json"), "--timeout", "900"],
-        snapshot, env,
-    )
-
-    parity_guard = snapshot / "scripts" / "test" / "ci-parity-guard.py"
-    if parity_guard.is_file():
-        for check in ("headless-linux-tests", "simd-parity"):
-            run_gate(
-                "ci parity",
-                [sys.executable, "-B", str(parity_guard), "--repo", str(snapshot), "--base-ref", base, "--staged", "--check", check],
-                snapshot,
-                env,
-            )
-
     print("pre-commit (euv): [ci clippy] running clippy (-D warnings) ...", flush=True)
     run_gate("ci clippy", ["cargo", "clippy", "-p", "euv-ui", "--no-default-features", "--all-targets", "--", "-D", "warnings"], snapshot, env)
     run_gate("ci clippy", ["cargo", "clippy", "--all-features", "--workspace", "--all-targets", "--", "-D", "warnings"], snapshot, env)
     run_gate("ci clippy", ["cargo", "clippy", "--manifest-path", "performance/Cargo.toml", "--all-targets", "--no-default-features", "--", "-D", "warnings"], snapshot, env)
-
-    print("pre-commit (euv): [ci tests] running workspace tests ...", flush=True)
-    run_gate("ci tests", [sys.executable, "-B", "scripts/test/workspace_tests.py", "cli-fast"], snapshot, env)
-
-    print(f"pre-commit (euv): [ci coverage] running crate coverage (base: {base}) ...", flush=True)
-    coverage_env = dict(env)
-    coverage_env["RUSTUP_TOOLCHAIN"] = "nightly"
-    coverage_json = artifacts / "coverage.json"
-    coverage_argv = [
-        sys.executable, "-B", "scripts/test/coverage_runner.py",
-        "crate", "coverage", "--profile", "coverage",
-        *[argument for threshold in COVERAGE_THRESHOLDS for argument in shlex.split(threshold)],
-        "--base-ref", base, "--json-out", str(coverage_json), "--show-missed",
-    ]
-    run_gate("ci coverage", coverage_argv, snapshot, coverage_env)
-    if parity_guard.is_file():
-        run_gate(
-            "ci coverage parity",
-            [sys.executable, "-B", str(parity_guard), "--repo", str(snapshot), "--base-ref", base, "--cov-json", str(coverage_json), "--inc-line-threshold", "90", "--check", "cross-os-coverage"],
-            snapshot,
-            env,
-        )
 
     print("pre-commit (euv): [ci build] checking platform targets ...", flush=True)
     run_gate("ci build", ["cargo", "build", "--profile", "cli-fast", "-p", "euv-cli"], snapshot, env)
@@ -292,6 +247,51 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
         raise GateFailure("gate failed: stress benchmark", result.returncode)
     if not json.loads(stress_json.read_text(encoding="utf-8")):
         raise GateFailure("stress-report.json payload is empty")
+
+    print("pre-commit (euv): [ci tests] verifying hook fixtures ...", flush=True)
+    test_env = dict(env)
+    test_env["EUV_GITHOOKS_SELF_TEST_ACTIVE"] = "1"
+    run_gate("hook fixtures", [sys.executable, "-B", "scripts/test/test-githooks.py"], snapshot, test_env)
+    for fixture in ("test-cache-cargo.py", "test-staged-snapshot.py", "test-workspace-tests.py", "test-coverage-runner.py"):
+        python_gate(fixture, f"scripts/test/{fixture}", snapshot, test_env)
+    python_gate("UI verification fixtures", "scripts/test/test-ui-verify.py", snapshot, test_env)
+    run_gate(
+        "UI interactions",
+        [sys.executable, "-B", "scripts/test/ui_verify.py", "example", "--suite", "quick", "--json-out", str(artifacts / "quick.json"), "--timeout", "900"],
+        snapshot, env,
+    )
+
+    parity_guard = snapshot / "scripts" / "test" / "ci-parity-guard.py"
+    if parity_guard.is_file():
+        for check in ("headless-linux-tests", "simd-parity"):
+            run_gate(
+                "ci parity",
+                [sys.executable, "-B", str(parity_guard), "--repo", str(snapshot), "--base-ref", base, "--staged", "--check", check],
+                snapshot,
+                env,
+            )
+
+    print("pre-commit (euv): [ci tests] running workspace tests ...", flush=True)
+    run_gate("ci tests", [sys.executable, "-B", "scripts/test/workspace_tests.py", "cli-fast"], snapshot, env)
+
+    print(f"pre-commit (euv): [ci coverage] running crate coverage (base: {base}) ...", flush=True)
+    coverage_env = dict(env)
+    coverage_env["RUSTUP_TOOLCHAIN"] = "nightly"
+    coverage_json = artifacts / "coverage.json"
+    coverage_argv = [
+        sys.executable, "-B", "scripts/test/coverage_runner.py",
+        "crate", "coverage", "--profile", "coverage",
+        *[argument for threshold in COVERAGE_THRESHOLDS for argument in shlex.split(threshold)],
+        "--base-ref", base, "--json-out", str(coverage_json), "--show-missed",
+    ]
+    run_gate("ci coverage", coverage_argv, snapshot, coverage_env)
+    if parity_guard.is_file():
+        run_gate(
+            "ci coverage parity",
+            [sys.executable, "-B", str(parity_guard), "--repo", str(snapshot), "--base-ref", base, "--cov-json", str(coverage_json), "--inc-line-threshold", "90", "--check", "cross-os-coverage"],
+            snapshot,
+            env,
+        )
 
 
 def main() -> int:

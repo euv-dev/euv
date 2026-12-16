@@ -20,9 +20,10 @@ impl EuvChart {
         let Self { title, data, .. } = self.clone();
         let plot_data: Vec<EuvChartPoint> = data;
         let paint_chart = move |bounds: Rect, display_list: &mut DisplayList| {
-            if plot_data.is_empty() {
+            if plot_data.is_empty() || bounds.get_width().min(bounds.get_height()) < 4.0 {
                 return;
             }
+            display_list.push(DrawCommand::PushClip(bounds));
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
@@ -34,11 +35,11 @@ impl EuvChart {
                 .iter()
                 .map(EuvChartPoint::get_value)
                 .fold(1.0_f32, f32::max);
-            let pad_x: f32 = 12.0;
+            let pad_x: f32 = 12.0_f32.min(bounds.get_width() * 0.15);
             let pad_top: f32 = 10.0;
             let pad_bottom: f32 = 24.0;
-            let plot_w: f32 = (bounds.get_width() - pad_x * 2.0).max(40.0);
-            let plot_h: f32 = (bounds.get_height() - pad_top - pad_bottom).max(30.0);
+            let plot_w: f32 = (bounds.get_width() - pad_x * 2.0).max(1.0);
+            let plot_h: f32 = (bounds.get_height() - pad_top - pad_bottom).max(1.0);
             for step in 0..=3 {
                 let gy: f32 = bounds.get_y() + pad_top + plot_h * (step as f32) / 3.0;
                 display_list.push(DrawCommand::Line {
@@ -50,6 +51,7 @@ impl EuvChart {
             }
             let count: usize = plot_data.len();
             let slot_w: f32 = plot_w / (count as f32);
+            let label_stride: usize = ((36.0 / slot_w.max(1.0)).ceil() as usize).max(1);
             let mut prev_pt: Option<Point> = None;
             for (item_index, sample_point) in plot_data.iter().enumerate() {
                 let frac: f32 = (sample_point.get_value() / max_val).clamp(0.0, 1.0);
@@ -58,10 +60,10 @@ impl EuvChart {
                 let base_y: f32 = bounds.get_y() + pad_top + plot_h;
                 match kind {
                     EuvChartKind::Bar => {
-                        let border_width: f32 = (slot_w * 0.56).clamp(6.0, 36.0);
+                        let bar_w: f32 = (slot_w * 0.56).clamp(2.0, 36.0).min(slot_w.max(2.0));
                         let bh: f32 = (base_y - cy).max(3.0);
                         display_list.push(DrawCommand::FillRoundedRect {
-                            rect: Rect::new(cx - border_width * 0.5, cy, border_width, bh),
+                            rect: Rect::new(cx - bar_w * 0.5, cy, bar_w, bh),
                             color: bar_color,
                             radius: CornerRadius::new(radius_sm, radius_sm, 0.0, 0.0),
                             border: Border::default(),
@@ -100,17 +102,27 @@ impl EuvChart {
                         prev_pt = Some(cur);
                     }
                 }
-                let mut lbl_st: TextStyle = TextStyle::default();
-                lbl_st.set_font_size(10.0).set_color(label_color);
-                display_list.push(DrawCommand::TextRun {
-                    rect: Rect::new(cx - slot_w * 0.45, base_y + 6.0, slot_w * 0.9, 14.0),
-                    text: sample_point.get_label().clone(),
-                    style: lbl_st,
-                });
+                if item_index % label_stride == 0 {
+                    let mut lbl_st: TextStyle = TextStyle::default();
+                    lbl_st.set_font_size(10.0).set_color(label_color);
+                    let lbl_w: f32 = (slot_w * (label_stride as f32) * 0.92).clamp(16.0, plot_w);
+                    let lbl_x: f32 = (cx - lbl_w * 0.5)
+                        .max(bounds.get_x())
+                        .min((bounds.right() - lbl_w).max(bounds.get_x()));
+                    display_list.push(DrawCommand::TextRun {
+                        rect: Rect::new(lbl_x, base_y + 6.0, lbl_w, 14.0),
+                        text: sample_point.get_label().clone(),
+                        style: lbl_st,
+                    });
+                }
             }
+            display_list.push(DrawCommand::PopClip);
         };
         let column_group_beta_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Width::Max(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::One)
             Space::Padding(Edges::all(SPACE_LG))
             Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(palette.get_card())
@@ -123,10 +135,15 @@ impl EuvChart {
             Text::Size(Length::Number(14.0))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(palette.get_card_foreground())
+            Layout::Overflow(Overflow::Hidden)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         let canvas_quaternary_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Width::Max(Length::Percent(100.0))
             Height::Size(Length::Number(150.0))
+            Layout::Overflow(Overflow::Hidden)
         };
         view! {
             column {

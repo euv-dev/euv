@@ -77,7 +77,7 @@ class StressParityTests(unittest.TestCase):
         for ci in (None, "true", "false"):
             with self.subTest(ci=ci):
                 self.assertEqual(self.verdict(4, ci), set())
-                self.assertEqual(self.verdict(4, ci, benchmark_ms=90.1, p99_us=50_001),
+                self.assertEqual(self.verdict(4, ci, benchmark_ms=90.1, p99_us=75_001),
                                  {self.benchmark, *self.scenarios})
                 self.assertEqual(self.verdict(4, ci, allocations=1.0), set(self.scenarios))
 
@@ -521,6 +521,12 @@ class EuvGitHooksTests(unittest.TestCase):
             "EuvShowcase-1.2.3-ios-sim.tar.gz",
             "EuvShowcase-1.2.3-ios-arm64.tar.gz",
             "EuvShowcase-1.2.3-ios-sim-x86_64.tar.gz",
+            "EuvShowcase-1.2.3-macos-arm64.dmg",
+            "EuvShowcase-1.2.3-macos-x86_64.dmg",
+            "EuvShowcase-1.2.3-windows-x86_64-setup.exe",
+            "EuvShowcase-1.2.3-windows-aarch64-setup.exe",
+            "euv-showcase-1.2.3-linux-amd64.deb",
+            "euv-showcase-1.2.3-linux-arm64.deb",
             f"{repo}-1.2.3-macos-arm64.tar.gz",
             f"{repo}-1.2.3-macos-x86_64.tar.gz",
             f"{repo}-1.2.3-windows-x86_64.zip",
@@ -834,7 +840,12 @@ class EuvGitHooksTests(unittest.TestCase):
             return re.split(r"^  [a-z0-9-]+:$", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
         for name in ("platform-checks", "smoke", "stress"):
             self.assertIn(f"\n  {name}:\n", workflow)
-            self.assertNotIn("    needs:", job(name))
+            self.assertIn("needs: [check, clippy]", job(name))
+        self.assertIn("needs: [check, clippy, build]", job("tests"))
+        self.assertIn("needs: [check, clippy, tests, build]", job("coverage"))
+        for wf in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+            wf_text = wf.read_text(encoding="utf-8")
+            self.assertNotIn("fail-fast: false", wf_text, f"{wf.name} must enable fail-fast: true")
         self.assertIn("--target macos,ios,ios-sim,android,web,windows,linux", job("platform-checks"))
         self.assertIn("--all-features --lib --tests", job("platform-checks"))
         self.assertIn("cargo run --profile cli-fast -p euv-cli -- fmt --check", job("check"))

@@ -18,6 +18,17 @@ pub struct BuildPipelineConfig {
     pub(crate) out_file: Option<PathBuf>,
     /// Optional destination archive file path (`--archive`, `.tar.gz` or `.zip`).
     pub(crate) archive: Option<PathBuf>,
+    /// Optional explicit native desktop installer output path (`--installer`).
+    pub(crate) installer: Option<PathBuf>,
+    /// When `true`, skips native desktop installer creation (`.dmg`, `-setup.exe`, `.deb`).
+    #[get(type(copy))]
+    pub(crate) no_installer: bool,
+    /// Optional explicit Rust target triple override (`--rust-target`).
+    pub(crate) rust_target: Option<String>,
+    /// Optional desktop application display name (`--app-name`).
+    pub(crate) app_name: Option<String>,
+    /// Optional desktop reverse-DNS bundle identifier (`--bundle-id`).
+    pub(crate) bundle_id: Option<String>,
     /// Optional URL base prefix for Web bundles (`--base`).
     pub(crate) base: Option<String>,
     /// When `true`, skips targets whose host OS or SDK prerequisites are missing instead of failing.

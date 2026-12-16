@@ -37,7 +37,7 @@ use euv::*;
 
 fn main() -> Result<(), PlatformError> {
     let mut app: App = App::headless(AppConfig::default())?;
-    let _: NodeId = app.mount(|| {
+    let build_root = || -> NodeId {
         let card: Style = style! {
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(16.0))
@@ -48,7 +48,8 @@ fn main() -> Result<(), PlatformError> {
                 text { "Hello from Euv" }
             }
         }
-    });
+    };
+    let _: NodeId = app.mount(build_root);
     let _: FrameStats = app.step_frame()?;
     Ok(())
 }

@@ -692,22 +692,16 @@ pub fn archive_directory_to_zip(
     write_zip_entries(output_zip, &entries)
 }
 
-/// Writes a deterministic pure-Rust gzipped POSIX ustar `.tar.gz` archive from explicit entries.
+/// Builds a deterministic pure-Rust gzipped POSIX ustar `.tar.gz` byte payload from explicit entries.
 ///
 /// # Arguments
 ///
-/// - `&Path` - Destination `.tar.gz` file path.
 /// - `&[TarEntryInput]` - Ordered slice of file and directory entries.
 ///
 /// # Returns
 ///
-/// - `io::Result<u64>` - Written `.tar.gz` file byte size.
-pub fn write_tar_gz_entries(output_path: &Path, entries: &[TarEntryInput]) -> io::Result<u64> {
-    if let Some(parent) = output_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
-    }
+/// - `io::Result<Vec<u8>>` - Gzip-compressed USTAR archive payload bytes.
+pub fn build_tar_gz_bytes(entries: &[TarEntryInput]) -> io::Result<Vec<u8>> {
     let mut tar_bytes: Vec<u8> = Vec::new();
     for entry in entries.iter() {
         let mut norm_path: String = normalize_archive_entry_name(entry.get_archive_path());
@@ -735,7 +729,26 @@ pub fn write_tar_gz_entries(output_path: &Path, entries: &[TarEntryInput]) -> io
         }
     }
     tar_bytes.resize(tar_bytes.len() + TAR_BLOCK_SIZE * 2, 0u8);
-    let gz_bytes: Vec<u8> = gzip_compress(&tar_bytes);
+    Ok(gzip_compress(&tar_bytes))
+}
+
+/// Writes a deterministic pure-Rust gzipped POSIX ustar `.tar.gz` archive from explicit entries.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination `.tar.gz` file path.
+/// - `&[TarEntryInput]` - Ordered slice of file and directory entries.
+///
+/// # Returns
+///
+/// - `io::Result<u64>` - Written `.tar.gz` file byte size.
+pub fn write_tar_gz_entries(output_path: &Path, entries: &[TarEntryInput]) -> io::Result<u64> {
+    if let Some(parent) = output_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let gz_bytes: Vec<u8> = build_tar_gz_bytes(entries)?;
     fs::write(output_path, &gz_bytes)?;
     Ok(gz_bytes.len() as u64)
 }

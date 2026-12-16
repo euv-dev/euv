@@ -1215,3 +1215,323 @@ fn round10_cross_viewport_light_dark_trailing_input_chart_and_chat_e2e() {
         }
     }
 }
+
+#[test]
+fn responsive_grid_equalizes_same_row_card_heights_and_widths() {
+    reset_reactive_runtime();
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let mounted_theme: UiThemeState = theme.clone();
+    let tokens: ThemeTokens = theme.current_tokens();
+    let card_a_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let card_b_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let card_a_cap: Rc<Cell<NodeId>> = Rc::clone(&card_a_ref);
+    let card_b_cap: Rc<Cell<NodeId>> = Rc::clone(&card_b_ref);
+    let mut app: App = headless_app(840, 600);
+    let _: NodeId = app.mount(move || {
+        provide_theme(mounted_theme);
+        let pal: ThemePalette = tokens.get_palette();
+        let card_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(Length::Number(SPACE_XS))
+            Paint::Background(pal.get_card())
+            Paint::Border(Border::new(1.0, pal.get_border()))
+        };
+        let txt_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(13.0))
+            Text::Overflow(TextOverflow::Wrap)
+        };
+        let short_card: NodeId = view! {
+            column {
+                style: card_st
+                text {
+                    style: txt_st
+                    "Short"
+                }
+            }
+        };
+        let tall_card: NodeId = view! {
+            column {
+                style: card_st
+                text {
+                    style: txt_st
+                    "Line 1"
+                }
+                text {
+                    style: txt_st
+                    "Line 2"
+                }
+                text {
+                    style: txt_st
+                    "Line 3"
+                }
+                text {
+                    style: txt_st
+                    "Line 4"
+                }
+                text {
+                    style: txt_st
+                    "Line 5"
+                }
+            }
+        };
+        card_a_cap.set(short_card);
+        card_b_cap.set(tall_card);
+        let fixed_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(48.0))
+            Paint::Background(pal.get_card())
+        };
+        let fixed_card: NodeId = view! {
+            column {
+                style: fixed_st
+            }
+        };
+        EuvResponsiveGrid::new(tokens)
+            .cols_compact(2)
+            .cols_medium(2)
+            .cols_expanded(2)
+            .gap(SPACE_SM)
+            .children(vec![short_card, tall_card, fixed_card])
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let rect_a: Rect = node_bounds(&app, card_a_ref.get());
+    let rect_b: Rect = node_bounds(&app, card_b_ref.get());
+    assert!((rect_a.get_width() - rect_b.get_width()).abs() <= 1.0);
+    assert!(
+        (rect_a.get_height() - rect_b.get_height()).abs() <= 1.0,
+        "same-row cards must share height: a={} b={}",
+        rect_a.get_height(),
+        rect_b.get_height()
+    );
+    clear_provided_theme();
+}
+
+#[test]
+fn euv_chart_and_mermaid_never_overflow_narrow_card() {
+    reset_reactive_runtime();
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let mounted_theme: UiThemeState = theme.clone();
+    let tokens: ThemeTokens = theme.current_tokens();
+    let card_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let chart_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let mermaid_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let card_cap: Rc<Cell<NodeId>> = Rc::clone(&card_ref);
+    let chart_cap: Rc<Cell<NodeId>> = Rc::clone(&chart_ref);
+    let mermaid_cap: Rc<Cell<NodeId>> = Rc::clone(&mermaid_ref);
+    let mut app: App = headless_app(320, 720);
+    let _: NodeId = app.mount(move || {
+        provide_theme(mounted_theme);
+        let pal: ThemePalette = tokens.get_palette();
+        let mut pts: Vec<EuvChartPoint> = Vec::with_capacity(20);
+        for idx in 0..20usize {
+            pts.push(EuvChartPoint::new(
+                format!("Label-{idx:02}"),
+                ((idx + 1) * 7) as f32,
+            ));
+        }
+        let chart_node: NodeId = view! {
+            EuvChart {
+                title: "Dense Series".to_string()
+                kind: EuvChartKind::Bar
+                data: pts
+                tokens: tokens
+            }
+        };
+        let empty_chart: NodeId = view! {
+            EuvChart {
+                title: "Empty".to_string()
+                kind: EuvChartKind::Line
+                data: Vec::new()
+                tokens: tokens
+            }
+        };
+        let tiny_box_st: Style = style! {
+            Width::Size(Length::Number(2.0))
+            Height::Size(Length::Number(2.0))
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let tiny_chart: NodeId = view! {
+            EuvChart {
+                title: "Tiny".to_string()
+                kind: EuvChartKind::Area
+                data: vec![EuvChartPoint::new("A".to_string(), 10.0)]
+                tokens: tokens
+            }
+        };
+        let tiny_wrap: NodeId = view! {
+            column {
+                style: tiny_box_st
+                { tiny_chart }
+            }
+        };
+        let mermaid_node: NodeId = EuvMermaid::new(
+            "graph LR\n  A[VeryLongNodeAlpha] --> B[VeryLongNodeBeta] --> C[VeryLongNodeGamma] --> D[VeryLongNodeDelta]".to_string(),
+            tokens,
+        )
+        .mount();
+        chart_cap.set(chart_node);
+        mermaid_cap.set(mermaid_node);
+        let card_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_SM))
+            Space::Padding(Edges::all(SPACE_SM))
+            Paint::Background(pal.get_card())
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let mut card_id: NodeId = NodeId::default();
+        let root: NodeId = view! {
+            column {
+                node_ref: card_id
+                style: card_st
+                { chart_node }
+                { empty_chart }
+                { tiny_wrap }
+                { mermaid_node }
+            }
+        };
+        card_cap.set(card_id);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let card_rect: Rect = node_bounds(&app, card_ref.get());
+    let chart_rect: Rect = node_bounds(&app, chart_ref.get());
+    let mermaid_rect: Rect = node_bounds(&app, mermaid_ref.get());
+    let card_right: f32 = card_rect.get_x() + card_rect.get_width();
+    assert!(chart_rect.get_x() + chart_rect.get_width() <= card_right + 1.0);
+    assert!(mermaid_rect.get_x() + mermaid_rect.get_width() <= card_right + 1.0);
+    let has_clip: bool = app
+        .get_renderer()
+        .get_display_list()
+        .get_commands()
+        .iter()
+        .any(|cmd: &DrawCommand| matches!(cmd, DrawCommand::PushClip(_)));
+    assert!(has_clip, "EuvChart painter must push clip to bounds");
+    clear_provided_theme();
+}
+
+#[test]
+fn euv_input_trailing_actions_concentric_fit_and_zero_text_overlap() {
+    reset_reactive_runtime();
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let mounted_theme: UiThemeState = theme.clone();
+    let tokens: ThemeTokens = theme.current_tokens();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let value: Signal<String> = Signal::new(
+        "https://api.example.com/v1/very/long/endpoint/path/for/overlap/check".to_string(),
+    );
+    let root_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let btn_a_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let btn_b_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let root_cap: Rc<Cell<NodeId>> = Rc::clone(&root_ref);
+    let btn_a_cap: Rc<Cell<NodeId>> = Rc::clone(&btn_a_ref);
+    let btn_b_cap: Rc<Cell<NodeId>> = Rc::clone(&btn_b_ref);
+    let mut app: App = headless_app(400, 200);
+    let _: NodeId = app.mount(move || {
+        provide_theme(mounted_theme);
+        let btn_a: NodeId = EuvButton::new("Run".to_string(), tokens)
+            .variant(EuvButtonVariant::Primary)
+            .mount();
+        let btn_b: NodeId = EuvButton::new("Git".to_string(), tokens)
+            .outline()
+            .small()
+            .mount();
+        let btn_c: NodeId = EuvButton::new("X".to_string(), tokens)
+            .size(EuvButtonSize::Icon)
+            .mount();
+        let tall_square_st: Style = style! {
+            Width::Size(Length::Number(20.0))
+            Height::Size(Length::Number(48.0))
+            Paint::Radius(Length::Number(0.0))
+        };
+        let tall_square: NodeId = view! {
+            view {
+                style: tall_square_st
+            }
+        };
+        let single_btn: NodeId = EuvButton::new("Go".to_string(), tokens).small().mount();
+        btn_a_cap.set(btn_a);
+        btn_b_cap.set(btn_b);
+        let inp: NodeId = EuvInput::new(value, "Command".to_string(), tokens)
+            .trailing(single_btn)
+            .trailing_actions(vec![btn_a, btn_b])
+            .trailing_action(btn_c)
+            .trailing_action(tall_square)
+            .mount();
+        root_cap.set(inp);
+        inp
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let root_rect: Rect = node_bounds(&app, root_ref.get());
+    let btn_a_rect: Rect = node_bounds(&app, btn_a_ref.get());
+    let btn_b_rect: Rect = node_bounds(&app, btn_b_ref.get());
+    let expected_rad: f32 = concentric_radius(geo.get_radius_md().max(0.0), CONTROL_INSET);
+    let (in_rect, btn_a_rad, btn_b_rad): (Rect, f32, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let children: Vec<NodeId> = tree.children_vec(root_ref.get());
+            let in_b: Rect = tree
+                .get_node(children[0])
+                .unwrap()
+                .get_layout_box()
+                .get_bounds();
+            let rad_a: f32 = tree
+                .get_node(btn_a_ref.get())
+                .unwrap()
+                .style_ref()
+                .get_paint()
+                .get_radius()
+                .get_top_left();
+            let rad_b: f32 = tree
+                .get_node(btn_b_ref.get())
+                .unwrap()
+                .style_ref()
+                .get_paint()
+                .get_radius()
+                .get_top_left();
+            (in_b, rad_a, rad_b)
+        },
+        (Rect::default(), 0.0, 0.0),
+    );
+    assert!(in_rect.right() <= btn_a_rect.get_x() + 0.5);
+    assert!(btn_a_rect.right() <= btn_b_rect.get_x() + 0.5);
+    assert!(btn_b_rect.right() <= root_rect.right() + 0.5);
+    assert!(btn_a_rect.get_height() <= root_rect.get_height() - 2.0 * CONTROL_INSET + 0.5);
+    assert!((btn_a_rad - expected_rad).abs() <= 0.5);
+    assert!((btn_b_rad - expected_rad).abs() <= 0.5);
+    clear_provided_theme();
+}
+
+#[test]
+fn euv_button_unifies_rectangular_corner_radius_across_sizes() {
+    let tokens: ThemeTokens = ThemeTokens::default();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let expected: CornerRadius = CornerRadius::all(geo.get_radius_md().max(0.0));
+    let small_r: CornerRadius = EuvButton::new("Sm".to_string(), tokens)
+        .small()
+        .resolved_style()
+        .get_paint()
+        .get_radius();
+    let default_r: CornerRadius = EuvButton::new("Md".to_string(), tokens)
+        .resolved_style()
+        .get_paint()
+        .get_radius();
+    let large_r: CornerRadius = EuvButton::new("Lg".to_string(), tokens)
+        .large()
+        .resolved_style()
+        .get_paint()
+        .get_radius();
+    let icon_r: CornerRadius = EuvButton::new("Ic".to_string(), tokens)
+        .size(EuvButtonSize::Icon)
+        .resolved_style()
+        .get_paint()
+        .get_radius();
+    assert_eq!(small_r, expected);
+    assert_eq!(default_r, expected);
+    assert_eq!(large_r, expected);
+    assert_eq!(icon_r, CornerRadius::all(RADIUS_PILL));
+}
