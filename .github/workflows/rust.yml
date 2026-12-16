@@ -96,6 +96,7 @@ jobs:
           python3 -B scripts/package_version.py
 
   tests:
+    needs: [check, clippy, build]
     runs-on: ubuntu-latest
     steps:
       - name: checkout
@@ -137,6 +138,7 @@ jobs:
         run: python3 -B scripts/test/workspace_tests.py cli-fast
 
   coverage:
+    needs: [check, clippy, tests, build]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -223,6 +225,7 @@ jobs:
           cargo clippy --manifest-path performance/Cargo.toml --all-targets --no-default-features -- -D warnings
 
   platform-checks:
+    needs: [check, clippy]
     runs-on: ubuntu-latest
     steps:
       - name: checkout
@@ -259,6 +262,7 @@ jobs:
           done
 
   smoke:
+    needs: [check, clippy]
     runs-on: ubuntu-latest
     steps:
       - name: checkout
@@ -283,6 +287,7 @@ jobs:
           ./target/cli-fast/euv build --target all --plan
 
   stress:
+    needs: [check, clippy]
     runs-on: ubuntu-latest
     steps:
       - name: checkout
@@ -325,7 +330,7 @@ jobs:
 
   package-android:
     name: package-android-${{ matrix.abi }}
-    needs: setup
+    needs: [setup, check, clippy, tests, coverage, build]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -333,7 +338,7 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - abi: arm64-v8a
@@ -449,7 +454,7 @@ jobs:
 
   package-native:
     name: package-${{ matrix.platform }}-${{ matrix.arch }}
-    needs: setup
+    needs: [setup, check, clippy, tests, coverage, build]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -457,7 +462,7 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - platform: linux
@@ -575,7 +580,7 @@ jobs:
           if-no-files-found: error
 
   package-web-wasm:
-    needs: setup
+    needs: [setup, check, clippy, tests, coverage, build]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -621,7 +626,7 @@ jobs:
           if-no-files-found: error
 
   package-ios-sim:
-    needs: setup
+    needs: [setup, check, clippy, tests, coverage, build]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: macos-latest
     timeout-minutes: 45
@@ -665,7 +670,7 @@ jobs:
 
   package-ios-targets:
     name: package-${{ matrix.label }}
-    needs: setup
+    needs: [setup, check, clippy, tests, coverage, build]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: macos-latest
     timeout-minutes: 45
@@ -673,7 +678,7 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - label: ios-arm64

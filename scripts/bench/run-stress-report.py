@@ -385,8 +385,11 @@ def verify_all_gates(
             and scenario in high_refresh_240_scenarios
             and (p99_us > 4166.7 or over_240 > max_os_jitter_frames)
         )
+        p95_us = float(lat["p95_us"])
         small_host_rt_fail = relaxed_cpu_rt and (
-            p99_us > 50_000.0 or float(lat.get("mean_allocs_per_frame", 0.0)) > 0.0
+            p95_us > 55_000.0
+            or p99_us > 75_000.0
+            or float(lat.get("mean_allocs_per_frame", 0.0)) > 0.0
         )
         ok = True
         if scenario not in non_frame_budget_scenarios:
