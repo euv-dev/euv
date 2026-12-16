@@ -564,12 +564,14 @@ pub fn render_windows_inno_script(
     for bin_path in binaries.iter() {
         files_section.push_str(&format!(
             "Source: \"{}\"; DestDir: \"{{app}}\"; Flags: ignoreversion\n",
-            bin_path.display()
+            strip_windows_verbatim_prefix(bin_path)
         ));
     }
+    let clean_icon: String = strip_windows_verbatim_prefix(icon_ico);
+    let clean_out_dir: String = strip_windows_verbatim_prefix(out_dir);
     files_section.push_str(&format!(
         "Source: \"{}\"; DestDir: \"{{app}}\"; Flags: ignoreversion\n",
-        icon_ico.display()
+        clean_icon
     ));
     format!(
         concat!(
@@ -607,9 +609,9 @@ pub fn render_windows_inno_script(
         ver = spec.get_version(),
         pub_name = WINDOWS_INSTALLER_PUBLISHER,
         arch = arch_allowed,
-        out_dir = out_dir.display(),
+        out_dir = clean_out_dir,
         out_base = out_base_name,
-        icon = icon_ico.display(),
+        icon = clean_icon,
         bin = spec.get_bin_name(),
         files = files_section,
         icon_name = DESKTOP_ICON_WINDOWS
@@ -637,9 +639,14 @@ pub fn render_windows_nsis_script(
 ) -> String {
     let mut file_lines: String = String::new();
     for bin_path in binaries.iter() {
-        file_lines.push_str(&format!("  File \"{}\"\n", bin_path.display()));
+        file_lines.push_str(&format!(
+            "  File \"{}\"\n",
+            strip_windows_verbatim_prefix(bin_path)
+        ));
     }
-    file_lines.push_str(&format!("  File \"{}\"\n", icon_ico.display()));
+    let clean_icon: String = strip_windows_verbatim_prefix(icon_ico);
+    let clean_dest: String = strip_windows_verbatim_prefix(dest_exe);
+    file_lines.push_str(&format!("  File \"{}\"\n", clean_icon));
     format!(
         concat!(
             "Name \"{app} {ver}\"\n",
@@ -668,8 +675,8 @@ pub fn render_windows_nsis_script(
         ),
         app = spec.get_app_name(),
         ver = spec.get_version(),
-        out = dest_exe.display(),
-        icon = icon_ico.display(),
+        out = clean_dest,
+        icon = clean_icon,
         files = file_lines,
         bin = spec.get_bin_name(),
         icon_name = DESKTOP_ICON_WINDOWS
@@ -1227,12 +1234,18 @@ fn build_windows_setup_installer(
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
         fs::create_dir_all(&out_parent)?;
-        let abs_out_parent: PathBuf = fs::canonicalize(&out_parent).unwrap_or(out_parent);
-        let abs_icon: PathBuf =
-            fs::canonicalize(icon_ico).unwrap_or_else(|_| icon_ico.to_path_buf());
+        let abs_out_parent: PathBuf = PathBuf::from(strip_windows_verbatim_prefix(
+            &fs::canonicalize(&out_parent).unwrap_or(out_parent),
+        ));
+        let abs_icon: PathBuf = PathBuf::from(strip_windows_verbatim_prefix(
+            &fs::canonicalize(icon_ico).unwrap_or_else(|_| icon_ico.to_path_buf()),
+        ));
         let abs_bins: Vec<PathBuf> = binaries
             .iter()
-            .map(|p: &PathBuf| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
+            .map(|p: &PathBuf| {
+                let resolved: PathBuf = fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+                PathBuf::from(strip_windows_verbatim_prefix(&resolved))
+            })
             .collect();
         let out_stem: String = dest_exe
             .file_stem()
@@ -1278,6 +1291,27 @@ fn build_windows_setup_installer(
             "Windows setup .exe installer generation requires a Windows host with Inno Setup or NSIS",
         ))
     }
+}
+
+/// Strips Windows extended-length verbatim path prefixes (`\\?\` and `\\?\UNC\`) rejected by Inno Setup and NSIS.
+///
+/// # Arguments
+///
+/// - `&Path` - Raw or canonicalized filesystem path.
+///
+/// # Returns
+///
+/// - `String` - Normalized path string safe for Windows installer scripts and CLI arguments.
+#[must_use]
+fn strip_windows_verbatim_prefix(path: &Path) -> String {
+    let raw: String = path.display().to_string();
+    if let Some(unc_rest) = raw.strip_prefix(WINDOWS_VERBATIM_UNC_PREFIX) {
+        return format!("{WINDOWS_UNC_PREFIX}{unc_rest}");
+    }
+    if let Some(rest) = raw.strip_prefix(WINDOWS_VERBATIM_PREFIX) {
+        return rest.to_string();
+    }
+    raw
 }
 
 /// Locates the first invocable Windows installer compiler from `candidates`.

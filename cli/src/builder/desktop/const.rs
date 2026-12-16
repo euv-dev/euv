@@ -191,6 +191,15 @@ pub(crate) const WINDOWS_INNO_ARCH_X64: &str = "x64compatible";
 /// Windows installer publisher string embedded in Inno Setup and NSIS scripts.
 pub(crate) const WINDOWS_INSTALLER_PUBLISHER: &str = "EUV";
 
+/// Extended-length Windows verbatim path prefix rejected by Inno Setup and NSIS compilers.
+pub(crate) const WINDOWS_VERBATIM_PREFIX: &str = r"\\?\";
+
+/// Extended-length Windows verbatim UNC prefix normalized to standard `\\` UNC paths.
+pub(crate) const WINDOWS_VERBATIM_UNC_PREFIX: &str = r"\\?\UNC\";
+
+/// Standard Windows UNC path prefix restored when stripping verbatim UNC paths.
+pub(crate) const WINDOWS_UNC_PREFIX: &str = r"\\";
+
 /// Default Inno Setup compiler executable candidates checked on Windows hosts.
 #[cfg(target_os = "windows")]
 pub(crate) const WINDOWS_INNO_CANDIDATES: &[&str] = &[

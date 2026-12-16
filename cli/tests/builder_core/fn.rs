@@ -1107,5 +1107,22 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     assert!(pipe_with_inst.all_succeeded());
     assert!(explicit_inst.is_file());
 
+    let verbatim_bin: [PathBuf; 1] = [PathBuf::from(r"\\?\D:\a\euv\euv\dist\euv-example.exe")];
+    let verbatim_ico: PathBuf = PathBuf::from(r"\\?\UNC\buildhost\share\euv.ico");
+    let verbatim_out: PathBuf = PathBuf::from(r"\\?\D:\a\euv\euv\dist\out");
+    let clean_iss: String =
+        render_windows_inno_script(&spec, &verbatim_bin, &verbatim_ico, &verbatim_out, "setup");
+    assert!(!clean_iss.contains(r"\\?\"));
+    assert!(clean_iss.contains(r"OutputDir=D:\a\euv\euv\dist\out"));
+    assert!(clean_iss.contains(r"SetupIconFile=\\buildhost\share\euv.ico"));
+    let clean_nsi: String = render_windows_nsis_script(
+        &spec,
+        &verbatim_bin,
+        &verbatim_ico,
+        Path::new(r"\\?\D:\a\euv\euv\dist\setup.exe"),
+    );
+    assert!(!clean_nsi.contains(r"\\?\"));
+    assert!(clean_nsi.contains(r#"OutFile "D:\a\euv\euv\dist\setup.exe""#));
+
     let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
 }
