@@ -955,6 +955,21 @@ pub enum Commands {
         /// Optional archive file path (`.tar.gz` or `.zip`) packing the staged output directory.
         #[arg(long)]
         archive: Option<PathBuf>,
+        /// Optional native PC installer output path (`.dmg` on macOS, `-setup.exe` on Windows, `.deb` on Linux).
+        #[arg(long)]
+        installer: Option<PathBuf>,
+        /// Skip native desktop installer generation (`.dmg`, `-setup.exe`, `.deb`) and emit raw staged binaries only.
+        #[arg(long, default_value_t = false)]
+        no_installer: bool,
+        /// Optional explicit Rust target triple override for desktop cross-builds (e.g. `x86_64-apple-darwin`, `aarch64-pc-windows-msvc`).
+        #[arg(long)]
+        rust_target: Option<String>,
+        /// Optional human-readable desktop application display name used in installers (e.g. `Euv Showcase`, `Euv Agent`).
+        #[arg(long)]
+        app_name: Option<String>,
+        /// Optional reverse-DNS bundle/application identifier used in desktop installers (e.g. `dev.euv.showcase`).
+        #[arg(long)]
+        bundle_id: Option<String>,
         /// Optional asset URL base prefix for Web bundles (e.g. `./` or `/euv/`).
         #[arg(long)]
         base: Option<String>,

@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-automation` queries the scene tree, drives input and records or replays `euv.ui-e2e.v1` flows. Headless checks work without the live inspection bridge. Debug builds enable the bridge; optimized builds without debug assertions require the `devtools` feature.
+`euv-automation` provides a complete headless UI testing and verification driver over `App::headless`, covering pointer/secondary-click/touch/scroll/keyboard/modifier/IME input, window focus/resize/safe-area/theme/lifecycle/deep-link/system events, animation settling, RGBA framebuffer hashing and snapshots, declarative `UiTestScript` execution, `UiAnomalyAuditor` layout/contrast/z-order checks, and `euv.ui-e2e.v1` replay. Debug builds enable the live inspection bridge; optimized builds without debug assertions require the `devtools` feature.
 
 ## Installation
 
@@ -30,22 +30,37 @@ cargo add euv euv-automation
 
 ## Usage
 
-Run this smoke test without a display. `step` performs layout before the driver searches the rendered scene for the label.
+Run full headless UI interaction, event, and anomaly checks without a display or windowing server:
 
 ```rust
 use euv::*;
-use euv_automation::{UiAutomator, UiSelector};
+use euv_automation::{UiAnomalyAuditConfig, UiAutomator, UiSelector};
 
 fn main() -> Result<(), String> {
-    let mut app: App = App::headless(AppConfig::default()).map_err(|err| err.to_string())?;
-    let _: NodeId = app.mount(|| view! { text { "Ready" } });
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(1280, 800).set_render(RenderConfig::software());
+    let mut config: AppConfig = AppConfig::default();
+    config.set_window(win);
+    let mut app: App = App::headless(config).map_err(|err| err.to_string())?;
+    let build_root = || -> NodeId { view! { text { "Ready" } } };
+    let _: NodeId = app.mount(build_root);
     let mut driver: UiAutomator<'_> = UiAutomator::new(&mut app);
     let _: FrameStats = driver.step().map_err(|err| format!("{err:?}"))?;
+    let _: FrameStats = driver
+        .set_theme(ThemeMode::Dark)
+        .map_err(|err| format!("{err:?}"))?;
+    let _: usize = driver
+        .settle_animations(30)
+        .map_err(|err| format!("{err:?}"))?;
     driver
         .assert_visible(&UiSelector::text("Ready"))
         .map_err(|err| format!("{err:?}"))?;
     driver
-        .assert_no_horizontal_overflow()
+        .assert_within_viewport(&UiSelector::text("Ready"))
+        .map_err(|err| format!("{err:?}"))?;
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    driver
+        .assert_no_ui_anomalies(&audit_cfg)
         .map_err(|err| format!("{err:?}"))
 }
 ```

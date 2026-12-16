@@ -53,6 +53,70 @@ impl<'a> UiAutomator<'a> {
         app
     }
 
+    /// Returns a mutable reference to the wrapped `App`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut App` - Wrapped mutable application reference.
+    pub fn app_mut(&mut self) -> &mut App {
+        let Self { app } = self;
+        app
+    }
+
+    /// Returns the currently focused `NodeId` in the live `SceneTree`, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Currently focused scene node handle.
+    #[must_use]
+    pub fn focused_node(&self) -> Option<NodeId> {
+        self.app_ref()
+            .get_scene()
+            .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None)
+    }
+
+    /// Captures the deterministic FNV-1a 64-bit digest of the current rendered RGBA8 framebuffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Framebuffer pixel hash when a software/readback buffer is active.
+    #[must_use]
+    pub fn capture_frame_hash(&self) -> Option<u64> {
+        self.app_ref()
+            .get_renderer()
+            .framebuffer()
+            .map(Framebuffer::fnv1a_hash)
+    }
+
+    /// Captures a full `(physical_width, physical_height, rgba8_bytes)` snapshot of the active framebuffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(u32, u32, Vec<u8>)>` - Physical dimensions and cloned RGBA8 pixel buffer.
+    #[must_use]
+    pub fn capture_rgba_snapshot(&self) -> Option<(u32, u32, Vec<u8>)> {
+        self.app_ref()
+            .get_renderer()
+            .framebuffer()
+            .map(|fb: &Framebuffer| (fb.get_width(), fb.get_height(), fb.get_pixels().clone()))
+    }
+
     /// Steps one frame and converts any `PlatformError` into `AutomationError::RuntimeError`.
     ///
     /// # Arguments
@@ -163,6 +227,33 @@ impl<'a> UiAutomator<'a> {
         Err(AutomationError::Timeout(format!("{selector:?}")))
     }
 
+    /// Waits up to `max_frames` ticks until no visible node matches `selector`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `&UiSelector` - Selector expected to disappear.
+    /// - `usize` - Maximum frames to step before timing out.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - `Ok(())` once absent, or `Timeout`.
+    pub fn wait_until_not_visible(
+        &mut self,
+        selector: &UiSelector,
+        max_frames: usize,
+    ) -> Result<(), AutomationError> {
+        for _ in 0..=max_frames {
+            if !self.exists(selector) {
+                return Ok(());
+            }
+            let _: FrameStats = self.step()?;
+        }
+        Err(AutomationError::Timeout(format!(
+            "Timed out waiting for node to disappear: {selector:?}"
+        )))
+    }
+
     /// Moves the pointer over the center of `selector` and steps a frame.
     ///
     /// # Arguments
@@ -220,6 +311,83 @@ impl<'a> UiAutomator<'a> {
         let target: AiLayoutNode = self.query(selector)?;
         let center: Point = target.get_screen_bounds().center();
         self.click_at(center.get_x(), center.get_y())
+    }
+
+    /// Secondary (right-button) clicks exact logical coordinates `(x, y)` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `f32` - Logical X coordinate.
+    /// - `f32` - Logical Y coordinate.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn right_click_at(
+        &mut self,
+        pos_x: f32,
+        pos_y: f32,
+    ) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        let wid: WindowId = app.get_window_state().get_id();
+        let secondary_ev: PointerEvent = Self::make_secondary_mouse_event(pos_x, pos_y);
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(pos_x, pos_y),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, secondary_ev));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, secondary_ev));
+        self.step()
+    }
+
+    /// Secondary (right-button) clicks the center of `selector` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `&UiSelector` - Target selector.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn right_click(&mut self, selector: &UiSelector) -> Result<FrameStats, AutomationError> {
+        let target: AiLayoutNode = self.query(selector)?;
+        let center: Point = target.get_screen_bounds().center();
+        self.right_click_at(center.get_x(), center.get_y())
+    }
+
+    /// Dispatches `WindowEvent::PointerLeave` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn pointer_leave(&mut self) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::PointerLeave(wid));
+        self.step()
+    }
+
+    /// Dispatches `WindowEvent::PointerCancel` for `pointer_id` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `u64` - Cancelled pointer contact identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn pointer_cancel(&mut self, pointer_id: u64) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::PointerCancel(wid, pointer_id));
+        self.step()
     }
 
     /// Moves focus onto the first visible node matching `selector` and steps a frame.
@@ -382,29 +550,6 @@ impl<'a> UiAutomator<'a> {
         )
     }
 
-    /// Builds a touch `PointerEvent` for gesture synthesis.
-    ///
-    /// # Arguments
-    ///
-    /// - `u64` - Stable touch pointer identifier.
-    /// - `f32` - Logical X coordinate.
-    /// - `f32` - Logical Y coordinate.
-    ///
-    /// # Returns
-    ///
-    /// - `PointerEvent` - Constructed touch pointer event.
-    #[must_use]
-    fn make_touch_event(pid: u64, px: f32, py: f32) -> PointerEvent {
-        PointerEvent::new(
-            pid,
-            PointerDevice::Touch,
-            Point::new(px, py),
-            PointerButton::Primary,
-            1.0,
-            Modifiers::default(),
-        )
-    }
-
     /// Synthesizes a cross-platform touch or multi-touch gesture at `(x, y)` and steps a frame.
     ///
     /// # Arguments
@@ -557,6 +702,26 @@ impl<'a> UiAutomator<'a> {
         Ok(last)
     }
 
+    /// Advances fixed-timestep frames (`0.016s`) until all scene transitions and scroll inertia settle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `usize` - Maximum number of frames to step (`1..=240`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<usize, AutomationError>` - Total frames stepped before settling (or `max_frames` if still active).
+    pub fn settle_animations(&mut self, max_frames: usize) -> Result<usize, AutomationError> {
+        let budget: usize = max_frames.clamp(1, HEADLESS_SETTLE_MAX_FRAMES);
+        let mut stepped: usize = 0;
+        while stepped < budget && self.has_active_motion() {
+            let _: FrameStats = self.step_game(HEADLESS_SETTLE_DT_SECS, 1)?;
+            stepped += 1;
+        }
+        Ok(stepped)
+    }
+
     /// Configures the active runtime FPS cap (`None` = unlimited) and steps a frame.
     ///
     /// # Arguments
@@ -573,7 +738,7 @@ impl<'a> UiAutomator<'a> {
         self.step()
     }
 
-    /// Dispatches a keyboard press by key name (`"Enter"`, `"Backspace"`, `"Space"`, `"ArrowRight"`, or single char).
+    /// Dispatches a keyboard press by key name (`"Enter"`, `"Backspace"`, `"Space"`, `"ArrowRight"`, `"Home"`, `"End"`, `"PageUp"`, `"PageDown"`, `"Back"`, or single char).
     ///
     /// # Arguments
     ///
@@ -584,24 +749,27 @@ impl<'a> UiAutomator<'a> {
     ///
     /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
     pub fn press_key_name(&mut self, key: &str) -> Result<FrameStats, AutomationError> {
-        let code: KeyCode = match key {
-            KEY_NAME_ENTER => KeyCode::Enter,
-            KEY_NAME_BACKSPACE => KeyCode::Backspace,
-            KEY_NAME_DELETE => KeyCode::Delete,
-            KEY_NAME_ESCAPE => KeyCode::Escape,
-            KEY_NAME_TAB => KeyCode::Tab,
-            KEY_NAME_SPACE | " " => KeyCode::Space,
-            KEY_NAME_ARROW_LEFT => KeyCode::ArrowLeft,
-            KEY_NAME_ARROW_RIGHT => KeyCode::ArrowRight,
-            KEY_NAME_ARROW_UP => KeyCode::ArrowUp,
-            KEY_NAME_ARROW_DOWN => KeyCode::ArrowDown,
-            other => other
-                .chars()
-                .next()
-                .map(KeyCode::Character)
-                .unwrap_or(KeyCode::Unknown),
-        };
-        self.press_key(code)
+        self.press_key_name_with_modifiers(key, Modifiers::default())
+    }
+
+    /// Dispatches a keyboard press by key name with explicit `modifiers` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `&str` - Key name string.
+    /// - `Modifiers` - Active modifier keys (`shift`, `ctrl`, `alt`, `meta`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn press_key_name_with_modifiers(
+        &mut self,
+        key: &str,
+        modifiers: Modifiers,
+    ) -> Result<FrameStats, AutomationError> {
+        let code: KeyCode = Self::resolve_key_code(key);
+        self.press_key_with_modifiers(code, modifiers)
     }
 
     /// Dispatches a `KeyDown` and `KeyUp` pair for `code` and steps a frame.
@@ -615,16 +783,69 @@ impl<'a> UiAutomator<'a> {
     ///
     /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
     pub fn press_key(&mut self, code: KeyCode) -> Result<FrameStats, AutomationError> {
+        self.press_key_with_modifiers(code, Modifiers::default())
+    }
+
+    /// Dispatches a `KeyDown` and `KeyUp` pair for `code` with explicit `modifiers` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `KeyCode` - Normalized key code.
+    /// - `Modifiers` - Active modifier keys.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn press_key_with_modifiers(
+        &mut self,
+        code: KeyCode,
+        modifiers: Modifiers,
+    ) -> Result<FrameStats, AutomationError> {
         let Self { app } = self;
         let wid: WindowId = app.get_window_state().get_id();
         app.dispatch_window_event(WindowEvent::KeyDown(
             wid,
-            KeyEvent::new(code, Modifiers::default(), false),
+            KeyEvent::new(code, modifiers, false),
         ));
         app.dispatch_window_event(WindowEvent::KeyUp(
             wid,
-            KeyEvent::new(code, Modifiers::default(), false),
+            KeyEvent::new(code, modifiers, false),
         ));
+        self.step()
+    }
+
+    /// Dispatches direct UTF-8 `TextInput` to the currently focused node without altering focus and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `&str` - UTF-8 text payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn send_text_input(&mut self, text: &str) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::TextInput(wid, text.to_string()));
+        self.step()
+    }
+
+    /// Dispatches an `ImeEvent` composition event to the active window and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `ImeEvent` - IME lifecycle, pre-edit, or commit payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn dispatch_ime(&mut self, ime: ImeEvent) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::Ime(wid, ime));
         self.step()
     }
 
@@ -679,6 +900,146 @@ impl<'a> UiAutomator<'a> {
         let wid: WindowId = app.get_window_state().get_id();
         app.queue_window_command(WindowCommand::SetSize(wid, width, height));
         app.dispatch_window_event(WindowEvent::Resized(wid, width, height, scale));
+        self.step()
+    }
+
+    /// Updates safe-area insets via `WindowEvent::SafeAreaChanged` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `SafeAreaInsets` - Target logical safe-area insets.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn set_safe_area(&mut self, insets: SafeAreaInsets) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, insets));
+        self.step()
+    }
+
+    /// Switches OS/system theme via `WindowEvent::ThemeChanged` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `ThemeMode` - Target light or dark system appearance.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn set_theme(&mut self, mode: ThemeMode) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::ThemeChanged(wid, mode));
+        self.step()
+    }
+
+    /// Updates window OS focus state via `WindowEvent::Focused` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `bool` - Whether the window has OS input focus.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn set_window_focused(&mut self, focused: bool) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::Focused(wid, focused));
+        self.step()
+    }
+
+    /// Dispatches `WindowEvent::CloseRequested` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn request_close(&mut self) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::CloseRequested(wid));
+        self.step()
+    }
+
+    /// Dispatches `WindowEvent::Lifecycle` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `LifecycleEvent` - Application lifecycle state transition.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn dispatch_lifecycle(
+        &mut self,
+        lifecycle: LifecycleEvent,
+    ) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        app.dispatch_window_event(WindowEvent::Lifecycle(lifecycle));
+        self.step()
+    }
+
+    /// Dispatches `WindowEvent::DeepLink` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `DeepLinkEvent` - Incoming deep-link URI payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn dispatch_deep_link(
+        &mut self,
+        deep_link: DeepLinkEvent,
+    ) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        app.dispatch_window_event(WindowEvent::DeepLink(deep_link));
+        self.step()
+    }
+
+    /// Dispatches `WindowEvent::System` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `SystemEvent` - Normalized cross-platform system event.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn dispatch_system_event(
+        &mut self,
+        event: SystemEvent,
+    ) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        app.dispatch_window_event(WindowEvent::System(event));
+        self.step()
+    }
+
+    /// Dispatches any raw `WindowEvent` directly to the wrapped `App` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `WindowEvent` - Platform window event to dispatch.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn dispatch_event(&mut self, event: WindowEvent) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        app.dispatch_window_event(event);
         self.step()
     }
 
@@ -796,6 +1157,140 @@ impl<'a> UiAutomator<'a> {
             Err(AutomationError::AssertionFailed(format!(
                 "Expected text {:?}, got {:?}",
                 expected, actual
+            )))
+        }
+    }
+
+    /// Asserts that the first visible node matching `selector` has text or input value containing `expected_substring`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    /// - `&UiSelector` - Target node selector.
+    /// - `&str` - Expected substring.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - Ok when substring is present, `AssertionFailed` otherwise.
+    pub fn assert_text_contains(
+        &self,
+        selector: &UiSelector,
+        expected_substring: &str,
+    ) -> Result<(), AutomationError> {
+        let node: AiLayoutNode = self.query(selector)?;
+        let actual: Option<&str> = node.text_value().or_else(|| node.input_value());
+        if actual.is_some_and(|val: &str| val.contains(expected_substring)) {
+            Ok(())
+        } else {
+            Err(AutomationError::AssertionFailed(format!(
+                "Expected text containing {:?}, got {:?}",
+                expected_substring, actual
+            )))
+        }
+    }
+
+    /// Asserts that the first visible node matching `selector` currently holds keyboard focus.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    /// - `&UiSelector` - Expected focused node selector.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - Ok when focused, `AssertionFailed` otherwise.
+    pub fn assert_focused(&self, selector: &UiSelector) -> Result<(), AutomationError> {
+        let node: AiLayoutNode = self.query(selector)?;
+        let expected_id: NodeId = NodeId::new(node.get_node_index(), node.get_generation());
+        let actual_id: Option<NodeId> = self.focused_node();
+        if actual_id == Some(expected_id) {
+            Ok(())
+        } else {
+            Err(AutomationError::AssertionFailed(format!(
+                "Expected focused node {expected_id:?}, got {actual_id:?}"
+            )))
+        }
+    }
+
+    /// Asserts that exactly `expected_count` visible nodes match `selector`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    /// - `&UiSelector` - Target selector.
+    /// - `usize` - Expected count of visible matching nodes.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - Ok when count matches, `AssertionFailed` otherwise.
+    pub fn assert_node_count(
+        &self,
+        selector: &UiSelector,
+        expected_count: usize,
+    ) -> Result<(), AutomationError> {
+        let actual_count: usize = self.query_all(selector).len();
+        if actual_count == expected_count {
+            Ok(())
+        } else {
+            Err(AutomationError::AssertionFailed(format!(
+                "Expected {expected_count} nodes matching {selector:?}, got {actual_count}"
+            )))
+        }
+    }
+
+    /// Asserts that zero active scene transitions or scroll inertia animations are running.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - Ok when settled, `AssertionFailed` otherwise.
+    pub fn assert_no_active_animations(&self) -> Result<(), AutomationError> {
+        if !self.has_active_motion() {
+            Ok(())
+        } else {
+            Err(AutomationError::AssertionFailed(format!(
+                "Active animations still running (transitions={}, scroll={})",
+                self.app_ref().get_scene().has_active_transitions(),
+                self.app_ref().has_active_scroll_motion()
+            )))
+        }
+    }
+
+    /// Asserts that the first matching node has non-zero bounds completely inside the current logical viewport.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    /// - `&UiSelector` - Target selector.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - Ok when fully within viewport, `AssertionFailed` otherwise.
+    pub fn assert_within_viewport(&self, selector: &UiSelector) -> Result<(), AutomationError> {
+        let node: AiLayoutNode = self.query(selector)?;
+        let bounds: AiRect = node.get_screen_bounds();
+        let win: WindowState = self.app_ref().get_window_state();
+        let vw: f32 = win.get_logical_width();
+        let vh: f32 = win.get_logical_height();
+        let tol: f32 = HEADLESS_VIEWPORT_TOLERANCE_PX;
+        let inside: bool = bounds.get_width() > 0.0
+            && bounds.get_height() > 0.0
+            && bounds.get_x() >= -tol
+            && bounds.get_y() >= -tol
+            && bounds.right() <= vw + tol
+            && bounds.bottom() <= vh + tol;
+        if inside {
+            Ok(())
+        } else {
+            Err(AutomationError::AssertionFailed(format!(
+                "Node {selector:?} bounds ({}, {}, {}x{}) outside viewport ({vw}x{vh})",
+                bounds.get_x(),
+                bounds.get_y(),
+                bounds.get_width(),
+                bounds.get_height()
             )))
         }
     }
@@ -944,6 +1439,13 @@ impl<'a> UiAutomator<'a> {
                 UiTestStep::ClickAt { x: pos_x, y: pos_y } => {
                     self.click_at(*pos_x, *pos_y).map(|_: FrameStats| ())
                 }
+                UiTestStep::RightClick { selector } => {
+                    self.right_click(selector).map(|_: FrameStats| ())
+                }
+                UiTestStep::RightClickAt { x: pos_x, y: pos_y } => {
+                    self.right_click_at(*pos_x, *pos_y).map(|_: FrameStats| ())
+                }
+                UiTestStep::PointerLeave => self.pointer_leave().map(|_: FrameStats| ()),
                 UiTestStep::DoubleClick { selector } => {
                     self.double_click(selector).map(|_: FrameStats| ())
                 }
@@ -967,6 +1469,18 @@ impl<'a> UiAutomator<'a> {
                     .gesture(*gesture, *coord_x, *coord_y, *dx, *dy, *scale)
                     .map(|_: FrameStats| ()),
                 UiTestStep::PressKey { key } => self.press_key_name(key).map(|_: FrameStats| ()),
+                UiTestStep::PressKeyWithModifiers {
+                    key,
+                    shift,
+                    ctrl,
+                    alt,
+                    meta,
+                } => self
+                    .press_key_name_with_modifiers(key, Modifiers::new(*shift, *ctrl, *alt, *meta))
+                    .map(|_: FrameStats| ()),
+                UiTestStep::SendTextInput { text } => {
+                    self.send_text_input(text).map(|_: FrameStats| ())
+                }
                 UiTestStep::Scroll { selector, dx, dy } => {
                     self.scroll(selector, *dx, *dy).map(|_: FrameStats| ())
                 }
@@ -975,8 +1489,30 @@ impl<'a> UiAutomator<'a> {
                     height,
                     scale,
                 } => self.resize(*width, *height, *scale).map(|_: FrameStats| ()),
+                UiTestStep::SetSafeArea {
+                    top,
+                    right,
+                    bottom,
+                    left,
+                } => self
+                    .set_safe_area(SafeAreaInsets::new(*top, *right, *bottom, *left))
+                    .map(|_: FrameStats| ()),
+                UiTestStep::SetTheme { dark } => {
+                    let mode: ThemeMode = if *dark {
+                        ThemeMode::Dark
+                    } else {
+                        ThemeMode::Light
+                    };
+                    self.set_theme(mode).map(|_: FrameStats| ())
+                }
+                UiTestStep::SetWindowFocused { focused } => {
+                    self.set_window_focused(*focused).map(|_: FrameStats| ())
+                }
                 UiTestStep::StepFrames { count } => {
                     self.step_frames(*count).map(|_: FrameStats| ())
+                }
+                UiTestStep::SettleAnimations { max_frames } => {
+                    self.settle_animations(*max_frames).map(|_: usize| ())
                 }
                 UiTestStep::StepGame { dt_secs, frames } => {
                     self.step_game(*dt_secs, *frames).map(|_: FrameStats| ())
@@ -987,8 +1523,23 @@ impl<'a> UiAutomator<'a> {
                 UiTestStep::AssertTextEquals { selector, expected } => {
                     self.assert_text_equals(selector, expected)
                 }
+                UiTestStep::AssertTextContains { selector, expected } => {
+                    self.assert_text_contains(selector, expected)
+                }
+                UiTestStep::AssertFocused { selector } => self.assert_focused(selector),
+                UiTestStep::AssertNodeCount { selector, expected } => {
+                    self.assert_node_count(selector, *expected)
+                }
+                UiTestStep::AssertNoActiveAnimations => self.assert_no_active_animations(),
+                UiTestStep::AssertWithinViewport { selector } => {
+                    self.assert_within_viewport(selector)
+                }
                 UiTestStep::AssertNoHorizontalOverflow => self.assert_no_horizontal_overflow(),
                 UiTestStep::AssertNoTextOverlap => self.assert_no_text_overlap(),
+                UiTestStep::AssertNoUiAnomalies => {
+                    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+                    self.assert_no_ui_anomalies(&cfg)
+                }
             };
             #[cfg(not(target_arch = "wasm32"))]
             let elapsed_us: u64 = started.elapsed().as_micros() as u64;
@@ -1020,6 +1571,101 @@ impl<'a> UiAutomator<'a> {
             failed_steps,
             results,
             final_snap.get_anomalies().clone(),
+        )
+    }
+
+    /// Returns whether active transitions or scroll inertia are currently running.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True while transitions or scroll motion remain active.
+    #[must_use]
+    fn has_active_motion(&self) -> bool {
+        self.app_ref().get_scene().has_active_transitions()
+            || self.app_ref().has_active_scroll_motion()
+    }
+
+    /// Resolves a symbolic key name into a normalized `KeyCode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Symbolic key name or single character.
+    ///
+    /// # Returns
+    ///
+    /// - `KeyCode` - Resolved key code.
+    #[must_use]
+    fn resolve_key_code(key: &str) -> KeyCode {
+        match key {
+            KEY_NAME_ENTER => KeyCode::Enter,
+            KEY_NAME_BACKSPACE => KeyCode::Backspace,
+            KEY_NAME_DELETE => KeyCode::Delete,
+            KEY_NAME_ESCAPE => KeyCode::Escape,
+            KEY_NAME_BACK => KeyCode::Back,
+            KEY_NAME_TAB => KeyCode::Tab,
+            KEY_NAME_SPACE | " " => KeyCode::Space,
+            KEY_NAME_ARROW_LEFT => KeyCode::ArrowLeft,
+            KEY_NAME_ARROW_RIGHT => KeyCode::ArrowRight,
+            KEY_NAME_ARROW_UP => KeyCode::ArrowUp,
+            KEY_NAME_ARROW_DOWN => KeyCode::ArrowDown,
+            KEY_NAME_HOME => KeyCode::Home,
+            KEY_NAME_END => KeyCode::End,
+            KEY_NAME_PAGE_UP => KeyCode::PageUp,
+            KEY_NAME_PAGE_DOWN => KeyCode::PageDown,
+            other => other
+                .chars()
+                .next()
+                .map(KeyCode::Character)
+                .unwrap_or(KeyCode::Unknown),
+        }
+    }
+
+    /// Builds a touch `PointerEvent` for gesture synthesis.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Stable touch pointer identifier.
+    /// - `f32` - Logical X coordinate.
+    /// - `f32` - Logical Y coordinate.
+    ///
+    /// # Returns
+    ///
+    /// - `PointerEvent` - Constructed touch pointer event.
+    #[must_use]
+    fn make_touch_event(pid: u64, px: f32, py: f32) -> PointerEvent {
+        PointerEvent::new(
+            pid,
+            PointerDevice::Touch,
+            Point::new(px, py),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        )
+    }
+
+    /// Builds a secondary (right-button) mouse `PointerEvent`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Logical X coordinate.
+    /// - `f32` - Logical Y coordinate.
+    ///
+    /// # Returns
+    ///
+    /// - `PointerEvent` - Constructed secondary mouse pointer event.
+    #[must_use]
+    fn make_secondary_mouse_event(px: f32, py: f32) -> PointerEvent {
+        PointerEvent::new(
+            0,
+            PointerDevice::Mouse,
+            Point::new(px, py),
+            PointerButton::Secondary,
+            1.0,
+            Modifiers::default(),
         )
     }
 }

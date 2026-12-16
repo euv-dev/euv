@@ -5548,3 +5548,164 @@ fn game3d_keyboard_car_city_cameras_time_weather_pause_zero_extra_buttons() {
     assert_eq!(map_web_dom_key("y", "KeyY"), KeyCode::Character('y'));
     reset_reactive_runtime();
 }
+
+#[test]
+fn showcase_all_26_pages_headless_ui_full_events_and_audit() {
+    reset_reactive_runtime();
+    set_reduced_motion(true);
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
+    let _: FrameStats = app.step_frame().unwrap();
+    let mut auto: UiAutomator<'_> = UiAutomator::new(&mut app);
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    assert_eq!(SHOWCASE_ROUTES.len(), 26);
+
+    let matrix: [(&str, u32, u32, SafeAreaInsets, ThemeMode); 2] = [
+        (
+            "desktop-light",
+            1280,
+            820,
+            SafeAreaInsets::default(),
+            ThemeMode::Light,
+        ),
+        (
+            "mobile-dark",
+            390,
+            844,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+            ThemeMode::Dark,
+        ),
+    ];
+    let mut failures: Vec<String> = Vec::new();
+    let mut visited_count: usize = 0;
+
+    for (label, vw, vh, safe_area, theme_mode) in matrix {
+        let _: FrameStats = auto.resize(vw, vh, 1.0).unwrap();
+        let _: FrameStats = auto.set_safe_area(safe_area).unwrap();
+        let _: FrameStats = auto.set_theme(theme_mode).unwrap();
+        let _: usize = auto.settle_animations(30).unwrap();
+        let center_x: f32 = (vw as f32) * 0.55;
+        let center_y: f32 = (vh as f32) * 0.45;
+
+        for spec in SHOWCASE_ROUTES.iter() {
+            let _: bool = state
+                .get_route()
+                .set_if_changed(spec.get_path().to_string());
+            let _: FrameStats = auto.step().unwrap();
+            let _: usize = auto.settle_animations(48).unwrap();
+
+            let hash_before: Option<u64> = auto.capture_frame_hash();
+            if hash_before.is_none() {
+                failures.push(format!(
+                    "[{label}] {} missing framebuffer hash",
+                    spec.get_path()
+                ));
+            }
+            if let Some((fb_w, fb_h, fb_px)) = auto.capture_rgba_snapshot() {
+                if fb_w != vw || fb_h != vh || fb_px.len() != (vw * vh * 4) as usize {
+                    failures.push(format!(
+                        "[{label}] {} unexpected framebuffer {}x{} ({} bytes)",
+                        spec.get_path(),
+                        fb_w,
+                        fb_h,
+                        fb_px.len()
+                    ));
+                }
+            } else {
+                failures.push(format!(
+                    "[{label}] {} missing RGBA snapshot",
+                    spec.get_path()
+                ));
+            }
+
+            if let Err(err) = auto.assert_no_ui_anomalies(&audit_cfg) {
+                failures.push(format!(
+                    "[{label}] {} initial audit: {err}",
+                    spec.get_path()
+                ));
+            }
+
+            let _: FrameStats = auto.right_click_at(center_x, center_y).unwrap();
+            let _: FrameStats = auto.press_key(KeyCode::Escape).unwrap();
+            let _: FrameStats = auto
+                .press_key_with_modifiers(KeyCode::Tab, Modifiers::new(false, false, false, false))
+                .unwrap();
+            let wid: WindowId = auto.app_ref().get_window_state().get_id();
+            let _: FrameStats = auto
+                .dispatch_event(WindowEvent::PointerMove(
+                    wid,
+                    PointerEvent::mouse(center_x, center_y),
+                ))
+                .unwrap();
+            let _: FrameStats = auto
+                .dispatch_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)))
+                .unwrap();
+            let _: FrameStats = auto
+                .dispatch_event(WindowEvent::Scroll(wid, Point::new(0.0, -120.0)))
+                .unwrap();
+            let _: FrameStats = auto.pointer_leave().unwrap();
+            let _: usize = auto.settle_animations(30).unwrap();
+
+            if spec.get_path() == ROUTE_FORMS && label == "desktop-light" {
+                let inputs: Vec<AiLayoutNode> = auto.query_all(&UiSelector::kind("Input"));
+                if let Some(first_input) = inputs.first() {
+                    let center: Point = first_input.get_screen_bounds().center();
+                    let _: FrameStats = auto.click_at(center.get_x(), center.get_y()).unwrap();
+                    let _: FrameStats = auto.send_text_input("euv").unwrap();
+                    let _: FrameStats = auto.dispatch_ime(ImeEvent::Enabled).unwrap();
+                    let _: FrameStats = auto
+                        .dispatch_ime(ImeEvent::Commit("-ok".to_string()))
+                        .unwrap();
+                    let _: FrameStats = auto.dispatch_ime(ImeEvent::Disabled).unwrap();
+                    if auto.focused_node().is_none() {
+                        failures.push(
+                            "[desktop-light] /forms input failed to retain focus".to_string(),
+                        );
+                    }
+                }
+            }
+
+            if let Err(err) = auto.assert_no_ui_anomalies(&audit_cfg) {
+                failures.push(format!(
+                    "[{label}] {} post-interaction audit: {err}",
+                    spec.get_path()
+                ));
+            }
+            visited_count += 1;
+        }
+    }
+
+    let _: bool = state.get_route().set_if_changed(ROUTE_OVERVIEW.to_string());
+    let _: FrameStats = auto.resize(1280, 820, 1.0).unwrap();
+    let _: FrameStats = auto.set_safe_area(SafeAreaInsets::default()).unwrap();
+    let _: FrameStats = auto.set_window_focused(false).unwrap();
+    let _: FrameStats = auto.set_window_focused(true).unwrap();
+    let _: FrameStats = auto.dispatch_lifecycle(LifecycleEvent::Paused).unwrap();
+    let _: FrameStats = auto.dispatch_lifecycle(LifecycleEvent::Resumed).unwrap();
+    let script: UiTestScript = UiTestScript::new(
+        "showcase_headless_script".to_string(),
+        vec![
+            UiTestStep::SetTheme { dark: true },
+            UiTestStep::SettleAnimations { max_frames: 24 },
+            UiTestStep::SetTheme { dark: false },
+            UiTestStep::SettleAnimations { max_frames: 24 },
+            UiTestStep::AssertNoUiAnomalies,
+        ],
+    );
+    let report: UiTestReport = auto.run_script(&script);
+    if !report.get_passed() {
+        failures.push(format!(
+            "Declarative showcase script failed: {:?}",
+            report.get_results()
+        ));
+    }
+
+    assert_eq!(visited_count, 52);
+    assert!(
+        failures.is_empty(),
+        "All-26-page headless UI test failures ({}):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    reset_reactive_runtime();
+}

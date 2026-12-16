@@ -284,13 +284,18 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
         let geometry: ThemeGeometry = live_tok.get_geometry();
         let card_surface: SurfaceColors = palette.surface(SurfaceRole::Card);
         let vp: Size = ctx_open.get_viewport_size().get_untracked();
+        let safe: SafeAreaInsets = ctx_open.get_safe_area().get_untracked();
         let vp_w: f32 = vp.get_width().max(320.0);
         let vp_h: f32 = vp.get_height().max(240.0);
-        let max_x: f32 = (vp_w - INPUT_CTX_MENU_WIDTH - INPUT_CTX_MENU_MARGIN).max(INPUT_CTX_MENU_MARGIN);
+        let min_x: f32 = safe.get_left() + INPUT_CTX_MENU_MARGIN;
+        let min_y: f32 = safe.get_top() + INPUT_CTX_MENU_MARGIN;
+        let max_x: f32 = (vp_w - safe.get_right() - INPUT_CTX_MENU_WIDTH - INPUT_CTX_MENU_MARGIN)
+            .max(min_x);
         let max_y: f32 =
-            (vp_h - INPUT_CTX_MENU_EST_HEIGHT - INPUT_CTX_MENU_MARGIN).max(INPUT_CTX_MENU_MARGIN);
-        let menu_x: f32 = click_pt.get_x().clamp(INPUT_CTX_MENU_MARGIN, max_x);
-        let menu_y: f32 = click_pt.get_y().clamp(INPUT_CTX_MENU_MARGIN, max_y);
+            (vp_h - safe.get_bottom() - INPUT_CTX_MENU_EST_HEIGHT - INPUT_CTX_MENU_MARGIN)
+                .max(min_y);
+        let menu_x: f32 = click_pt.get_x().clamp(min_x, max_x);
+        let menu_y: f32 = click_pt.get_y().clamp(min_y, max_y);
         let can_cut: bool = !disabled && !password && has_sel;
         let can_copy: bool = !password && has_sel;
         let can_paste: bool = !disabled;
@@ -510,9 +515,21 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
         });
         let mut ctx_attach: Context = ctx_open.clone();
         ctx_attach.on_context_menu(menu_content, on_backdrop_ctx);
+        let close_key: Rc<dyn Fn()> = Rc::clone(&close_menu);
+        let on_menu_key = move |ui_event: &Event| {
+            if matches!(
+                ui_event.get_kind(),
+                EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+            ) {
+                close_key();
+            }
+        };
+        ctx_attach.set_focusable(menu_content, true);
+        ctx_attach.on_key(menu_content, on_menu_key);
         scene_open.with_write(
             |tree: &mut SceneTree| {
                 tree.append_child(portal_id, menu_content);
+                let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(menu_content));
                 let dirty_mask: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
                 tree.mark_dirty(root_id, dirty_mask);
                 tree.mark_dirty(portal_id, dirty_mask);

@@ -869,3 +869,243 @@ fn app_icons_use_luminous_studio_canvas_and_safe_zone_centering() {
     assert!(uri_badge[0] >= 235 && uri_badge[1] >= 235 && uri_badge[2] >= 235);
     let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
+    assert_eq!(
+        DesktopTargetKind::Macos.default_installer_ext(),
+        Some("dmg")
+    );
+    assert_eq!(
+        DesktopTargetKind::Windows.default_installer_ext(),
+        Some("exe")
+    );
+    assert_eq!(
+        DesktopTargetKind::Linux.default_installer_ext(),
+        Some("deb")
+    );
+    assert_eq!(DesktopTargetKind::Tui.default_installer_ext(), None);
+    assert_eq!(DesktopTargetKind::Cli.default_installer_ext(), None);
+    assert_eq!(
+        resolve_desktop_arch_label(DesktopTargetKind::Macos, Some("aarch64-apple-darwin")),
+        "arm64"
+    );
+    assert_eq!(
+        resolve_desktop_arch_label(DesktopTargetKind::Windows, Some("aarch64-pc-windows-msvc")),
+        "aarch64"
+    );
+    assert_eq!(
+        resolve_desktop_arch_label(DesktopTargetKind::Linux, Some("x86_64-unknown-linux-gnu")),
+        "x86_64"
+    );
+    assert!(!resolve_desktop_arch_label(DesktopTargetKind::Macos, None).is_empty());
+    assert_eq!(resolve_deb_arch(Some("aarch64-unknown-linux-gnu")), "arm64");
+    assert_eq!(resolve_deb_arch(Some("x86_64-unknown-linux-gnu")), "amd64");
+    assert!(!resolve_deb_arch(None).is_empty());
+
+    let mut spec: DesktopInstallerSpec = DesktopInstallerSpec::default();
+    let _: &mut DesktopInstallerSpec = spec
+        .set_app_name("Euv Showcase".to_string())
+        .set_bundle_id("dev.euv.showcase".to_string())
+        .set_bin_name("euv-example".to_string())
+        .set_version("0.73.16".to_string())
+        .set_arch_label("arm64".to_string())
+        .set_deb_arch("amd64".to_string())
+        .set_include_cli(true);
+    assert_eq!(
+        resolve_desktop_installer_filename(DesktopTargetKind::Macos, &spec).as_deref(),
+        Some("EuvShowcase-0.73.16-macos-arm64.dmg")
+    );
+    assert_eq!(
+        resolve_desktop_installer_filename(DesktopTargetKind::Linux, &spec).as_deref(),
+        Some("euv-showcase-0.73.16-linux-amd64.deb")
+    );
+    assert_eq!(
+        resolve_desktop_installer_filename(DesktopTargetKind::Tui, &spec),
+        None
+    );
+
+    let mut win_arm_spec: DesktopInstallerSpec = spec.clone();
+    let _: &mut DesktopInstallerSpec = win_arm_spec
+        .set_app_name("!!!".to_string())
+        .set_arch_label("aarch64".to_string());
+    assert_eq!(
+        resolve_desktop_installer_filename(DesktopTargetKind::Windows, &win_arm_spec).as_deref(),
+        Some("EuvApp-0.73.16-windows-aarch64-setup.exe")
+    );
+    assert_eq!(
+        resolve_desktop_installer_filename(DesktopTargetKind::Linux, &win_arm_spec).as_deref(),
+        Some("euv-app-0.73.16-linux-amd64.deb")
+    );
+
+    let mut esc_spec: DesktopInstallerSpec = spec.clone();
+    let _: &mut DesktopInstallerSpec = esc_spec.set_app_name("Euv & \"Demo\" <1>".to_string());
+    let plist_xml: String = render_macos_info_plist(&esc_spec);
+    assert!(plist_xml.contains("Euv &amp; &quot;Demo&quot; &lt;1&gt;"));
+    assert!(plist_xml.contains("<string>dev.euv.showcase</string>"));
+    assert!(plist_xml.contains("<string>euv-example</string>"));
+
+    let temp_dir: PathBuf = make_temp_test_dir("desktop-installers");
+    let fake_bin: PathBuf = temp_dir.join("euv-example");
+    let fake_cli: PathBuf = temp_dir.join("euv");
+    fs::write(&fake_bin, b"#!/bin/sh\necho ok\n").unwrap();
+    fs::write(&fake_cli, b"#!/bin/sh\necho cli\n").unwrap();
+    let single_bin: [PathBuf; 1] = [fake_bin.clone()];
+    let dual_bins: [PathBuf; 2] = [fake_bin.clone(), fake_cli.clone()];
+    let icns_path: PathBuf = temp_dir.join("euv.icns");
+    let ico_path: PathBuf = temp_dir.join("euv.ico");
+    let png_path: PathBuf = temp_dir.join("euv.png");
+    write_icon_icns(&icns_path, None).unwrap();
+    write_icon_ico(&ico_path, None).unwrap();
+    let _: Vec<PathBuf> = write_linux_desktop_icons(&temp_dir, None).unwrap();
+
+    let app_bundle: PathBuf =
+        stage_macos_app_bundle(&spec, &dual_bins, &icns_path, &temp_dir).unwrap();
+    assert!(app_bundle.join("Contents/Info.plist").is_file());
+    assert!(app_bundle.join("Contents/MacOS/euv-example").is_file());
+    assert!(app_bundle.join("Contents/MacOS/euv").is_file());
+    assert!(app_bundle.join("Contents/Resources/euv.icns").is_file());
+    let app_bundle_overwrite: PathBuf =
+        stage_macos_app_bundle(&spec, &single_bin, &icns_path, &temp_dir).unwrap();
+    assert_eq!(app_bundle_overwrite, app_bundle);
+
+    let deb_out_dir: PathBuf = temp_dir.join("linux-out");
+    fs::create_dir_all(&deb_out_dir).unwrap();
+    let deb_default: PathBuf = build_desktop_installer(
+        DesktopTargetKind::Linux,
+        &spec,
+        &dual_bins,
+        Some(&png_path),
+        &deb_out_dir,
+        None,
+    )
+    .unwrap()
+    .unwrap();
+    let deb_bytes: Vec<u8> = fs::read(&deb_default).unwrap();
+    assert!(deb_bytes.starts_with(b"!<arch>\n"));
+    let deb_text: String = String::from_utf8_lossy(&deb_bytes).into_owned();
+    assert!(deb_text.contains("debian-binary"));
+    assert!(deb_text.contains("control.tar.gz"));
+    assert!(deb_text.contains("data.tar.gz"));
+    let desktop_entry: String = render_linux_desktop_entry(&spec);
+    assert!(desktop_entry.contains("Exec=/usr/bin/euv-example"));
+    assert!(desktop_entry.contains("Icon=euv-showcase"));
+    let deb_control: String = render_linux_deb_control(&spec, 128);
+    assert!(deb_control.contains("Package: euv-showcase"));
+    assert!(deb_control.contains("Architecture: amd64"));
+
+    let iss_x64: String = render_windows_inno_script(
+        &spec,
+        &dual_bins,
+        &ico_path,
+        &temp_dir,
+        "EuvShowcase-0.73.16-windows-x86_64-setup",
+    );
+    assert!(iss_x64.contains("ArchitecturesAllowed=x64compatible"));
+    assert!(iss_x64.contains("AppId={{dev.euv.showcase}}"));
+    let iss_arm: String = render_windows_inno_script(
+        &win_arm_spec,
+        &single_bin,
+        &ico_path,
+        &temp_dir,
+        "EuvApp-0.73.16-windows-aarch64-setup",
+    );
+    assert!(iss_arm.contains("ArchitecturesAllowed=arm64"));
+    let nsi_body: String =
+        render_windows_nsis_script(&spec, &single_bin, &ico_path, &temp_dir.join("setup.exe"));
+    assert!(nsi_body.contains("WriteUninstaller"));
+
+    assert_eq!(
+        build_desktop_installer(
+            DesktopTargetKind::Tui,
+            &spec,
+            &single_bin,
+            None,
+            &temp_dir,
+            None,
+        )
+        .unwrap(),
+        None
+    );
+
+    #[cfg(target_os = "macos")]
+    {
+        let dmg_path: PathBuf = temp_dir.join("out/EuvShowcase-0.73.16-macos-arm64.dmg");
+        let built_dmg: PathBuf = build_desktop_installer(
+            DesktopTargetKind::Macos,
+            &spec,
+            &single_bin,
+            Some(&icns_path),
+            &temp_dir,
+            Some(&dmg_path),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(built_dmg, dmg_path);
+        assert!(fs::metadata(&built_dmg).unwrap().len() > 1024);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let win_err: io::Error = build_desktop_installer(
+            DesktopTargetKind::Windows,
+            &spec,
+            &single_bin,
+            Some(&ico_path),
+            &temp_dir,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(win_err.kind(), ErrorKind::Unsupported);
+    }
+
+    let mini_root: PathBuf = temp_dir.join("mini-crate");
+    fs::create_dir_all(mini_root.join("src")).unwrap();
+    fs::write(
+        mini_root.join("Cargo.toml"),
+        "[package]\nname = 'mini-desktop'\nversion = '1.2.3'\nedition = '2024'\n",
+    )
+    .unwrap();
+    fs::write(mini_root.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let mini_out: PathBuf = mini_root.join("dist-out");
+    let mut mini_cfg: DesktopBuildConfig = DesktopBuildConfig::default();
+    let _: &mut DesktopBuildConfig = mini_cfg
+        .set_repo_root(mini_root.clone())
+        .set_target(DesktopTargetKind::current_host())
+        .set_release(false)
+        .set_out_dir(mini_out.clone())
+        .set_installer(true);
+    let mini_report: DesktopBuildReport = build_desktop_client(&mini_cfg).unwrap();
+    assert!(mini_report.try_get_installer_path().is_some());
+    assert!(
+        mini_report
+            .try_get_installer_path()
+            .as_ref()
+            .unwrap()
+            .is_file()
+    );
+
+    let host_ext: &str = DesktopTargetKind::current_host()
+        .default_installer_ext()
+        .unwrap_or("bin");
+    let explicit_inst: PathBuf = mini_root.join(format!("explicit/custom.{host_ext}"));
+    let mut pipe_cfg: BuildPipelineConfig = BuildPipelineConfig::default();
+    let _: &mut BuildPipelineConfig = pipe_cfg
+        .set_workspace_root(mini_root.clone())
+        .set_targets(vec![TargetArg::Native])
+        .set_out_dir(Some(mini_root.join("pipe-out")))
+        .set_no_installer(true)
+        .set_app_name(Some("Mini Custom".to_string()))
+        .set_bundle_id(Some("dev.euv.minicustom".to_string()));
+    let pipe_no_inst: BuildPipelineReport = execute_build_pipeline(&pipe_cfg).unwrap();
+    assert!(pipe_no_inst.all_succeeded());
+    let mut pipe_inst_cfg: BuildPipelineConfig = pipe_cfg.clone();
+    let _: &mut BuildPipelineConfig = pipe_inst_cfg
+        .set_no_installer(false)
+        .set_installer(Some(explicit_inst.clone()));
+    let pipe_with_inst: BuildPipelineReport = execute_build_pipeline(&pipe_inst_cfg).unwrap();
+    assert!(pipe_with_inst.all_succeeded());
+    assert!(explicit_inst.is_file());
+
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+}

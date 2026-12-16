@@ -28,31 +28,43 @@ jobs:
       matrix:
         include:
           - platform: linux-x86_64
+            cli_target: linux
+            installer_name: euv-showcase-${VERSION}-linux-amd64.deb
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             ext: ''
             smoke: 'true'
           - platform: linux-aarch64
+            cli_target: linux
+            installer_name: euv-showcase-${VERSION}-linux-arm64.deb
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             ext: ''
             smoke: 'true'
           - platform: macos-aarch64
+            cli_target: macos
+            installer_name: EuvShowcase-${VERSION}-macos-arm64.dmg
             os: macos-latest
             target: aarch64-apple-darwin
             ext: ''
             smoke: 'true'
           - platform: macos-x86_64
+            cli_target: macos
+            installer_name: EuvShowcase-${VERSION}-macos-x86_64.dmg
             os: macos-latest
             target: x86_64-apple-darwin
             ext: ''
             smoke: 'false'
           - platform: windows-x86_64
+            cli_target: windows
+            installer_name: EuvShowcase-${VERSION}-windows-x86_64-setup.exe
             os: windows-latest
             target: x86_64-pc-windows-msvc
             ext: '.exe'
             smoke: 'true'
           - platform: windows-aarch64
+            cli_target: windows
+            installer_name: EuvShowcase-${VERSION}-windows-aarch64-setup.exe
             os: windows-latest
             target: aarch64-pc-windows-msvc
             ext: '.exe'
@@ -85,10 +97,21 @@ jobs:
           VERSION="$(python -B scripts/package_version.py)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example -p euv-cli --bin euv
+          cargo build --profile cli-fast -p euv-cli --bin euv
           OUT_DIR="dist/client-${{ matrix.platform }}"
-          mkdir -p "${OUT_DIR}"
-          cp "target/${{ matrix.target }}/release/euv-example${{ matrix.ext }}" "${OUT_DIR}/euv-example${{ matrix.ext }}"
-          cp "target/${{ matrix.target }}/release/euv${{ matrix.ext }}" "${OUT_DIR}/euv${{ matrix.ext }}"
+          INSTALLER_NAME="$(eval "echo \"${{ matrix.installer_name }}\"")"
+          ./target/cli-fast/euv${{ matrix.ext }} build \
+            --target "${{ matrix.cli_target }}" \
+            --rust-target "${{ matrix.target }}" \
+            --package euv-example \
+            --include-cli \
+            --app-name "Euv Showcase" \
+            --bundle-id "dev.euv.showcase" \
+            --release \
+            --version "$VERSION" \
+            --out-dir "${OUT_DIR}" \
+            --installer "${OUT_DIR}/${INSTALLER_NAME}"
+          test -s "${OUT_DIR}/${INSTALLER_NAME}"
           if [ "${{ matrix.smoke }}" = "true" ]; then
             "${OUT_DIR}/euv-example${{ matrix.ext }}" --headless --software
           fi

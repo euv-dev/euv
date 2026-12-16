@@ -34,6 +34,8 @@ use std::fs::Permissions;
 use std::net::AddrParseError;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(target_os = "macos")]
+use std::os::unix::fs::symlink;
 #[cfg(feature = "update-server")]
 use std::sync::OnceLock;
 use std::{

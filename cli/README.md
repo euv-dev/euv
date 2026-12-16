@@ -57,7 +57,7 @@ locales:
 
 ## Overview
 
-The `euv` command scaffolds projects, checks SDK availability, builds applications and documentation, formats Rust UI macros, and runs verification. The 36 targets include build variants such as simulators, not 36 independent operating systems.
+The `euv` command scaffolds projects, checks SDK availability, builds desktop applications with native installers (`.dmg` on macOS, graphical `-setup.exe` on Windows, `.deb` on Linux), packages mobile and web bundles, generates documentation, formats Rust UI macros, and runs verification. The 36 targets include build variants such as simulators, not 36 independent operating systems.
 
 ## Installation
 
@@ -75,16 +75,19 @@ euv targets --target all
 euv doctor
 ```
 
-Create a project in a new directory. Building for the web requires the WebAssembly toolchain.
+Create a project and build a WebAssembly bundle or a native desktop installer directly from `euv build`:
 
 ```sh
 euv new my-app
 cd my-app
 euv fmt --check
 euv build --target web --release
+euv build --target macos --release --installer --app-name "My App" --bundle-id dev.example.myapp
+euv build --target linux --release --installer --app-name "My App" --bundle-id dev.example.myapp
+euv build --target windows --release --installer --app-name "My App" --bundle-id dev.example.myapp
 ```
 
-To run the CLI from the workspace without installing it, use `cargo run -p euv-cli -- targets --target all`.
+Pass `--no-installer` to produce only the standalone binary, or `--rust-target <triple>` when cross-compiling desktop binaries. To run the CLI from the workspace without installing it, use `cargo run -p euv-cli -- targets --target all`.
 
 ## Verification
 

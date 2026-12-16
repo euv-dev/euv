@@ -883,13 +883,25 @@ fn dispatch_desktop_target(
             .as_ref()
             .map(|dest: &PathBuf| resolve_against_root(&ctx.workspace_root, dest))
     };
+    let installer_path: Option<PathBuf> = if ctx.multi_target {
+        None
+    } else {
+        config
+            .try_get_installer()
+            .as_ref()
+            .map(|dest: &PathBuf| resolve_against_root(&ctx.workspace_root, dest))
+    };
     let is_terminal_target: bool = kind == DesktopTargetKind::Tui || kind == DesktopTargetKind::Cli;
     let is_host_native: bool = kind == DesktopTargetKind::current_host() || is_terminal_target;
-    let target_triple: Option<String> = if is_host_native {
+    let target_triple: Option<String> = if let Some(explicit_triple) = config.try_get_rust_target()
+    {
+        Some(explicit_triple.clone())
+    } else if is_host_native {
         None
     } else {
         Some(spec_for_platform(target).get_rust_triple().clone())
     };
+    let want_installer: bool = !config.get_no_installer() && !is_terminal_target;
     let mut desktop_cfg: DesktopBuildConfig = DesktopBuildConfig::default();
     let _: &mut DesktopBuildConfig = desktop_cfg
         .set_repo_root(ctx.workspace_root.clone())
@@ -898,6 +910,10 @@ fn dispatch_desktop_target(
         .set_target_triple(target_triple)
         .set_out_dir(out_dir)
         .set_archive_path(archive_path)
+        .set_installer(want_installer)
+        .set_installer_path(installer_path)
+        .set_app_name(config.try_get_app_name().clone())
+        .set_bundle_id(config.try_get_bundle_id().clone())
         .set_icon_path(ctx.icon_path.clone())
         .set_version(Some(ctx.version.clone()))
         .set_features(config.get_features().clone())
@@ -916,11 +932,20 @@ fn dispatch_desktop_target(
         .try_get_archive_path()
         .as_ref()
         .map(|path: &PathBuf| path.display().to_string());
-    let detail: String = format!(
-        "{} ({} staged file(s))",
-        report.get_out_dir().display(),
-        report.get_staged_files().len()
-    );
+    let detail: String = if let Some(inst) = report.try_get_installer_path() {
+        format!(
+            "{} ({} staged file(s), installer: {})",
+            report.get_out_dir().display(),
+            report.get_staged_files().len(),
+            inst.display()
+        )
+    } else {
+        format!(
+            "{} ({} staged file(s))",
+            report.get_out_dir().display(),
+            report.get_staged_files().len()
+        )
+    };
     Ok(make_passed_outcome(
         report.get_platform().clone(),
         report.get_elapsed_ms(),

@@ -29,6 +29,20 @@ pub enum UiTestStep {
         /// Logical Y coordinate.
         y: f32,
     },
+    /// Secondary (right-button) clicks the node matching `selector`.
+    RightClick {
+        /// Target locator.
+        selector: UiSelector,
+    },
+    /// Secondary (right-button) clicks exact logical coordinates `(x, y)`.
+    RightClickAt {
+        /// Logical X coordinate.
+        x: f32,
+        /// Logical Y coordinate.
+        y: f32,
+    },
+    /// Signals that the pointer left the window viewport bounds.
+    PointerLeave,
     /// Double-clicks the node matching `selector`.
     DoubleClick {
         /// Target locator.
@@ -86,6 +100,28 @@ pub enum UiTestStep {
         /// Key name string.
         key: String,
     },
+    /// Dispatches a keyboard key press with explicit modifier keys.
+    PressKeyWithModifiers {
+        /// Key name string.
+        key: String,
+        /// Shift modifier state.
+        #[serde(default)]
+        shift: bool,
+        /// Control modifier state.
+        #[serde(default)]
+        ctrl: bool,
+        /// Alt / Option modifier state.
+        #[serde(default)]
+        alt: bool,
+        /// Command / Meta / Super modifier state.
+        #[serde(default)]
+        meta: bool,
+    },
+    /// Dispatches direct UTF-8 text input to the currently focused node without changing focus.
+    SendTextInput {
+        /// UTF-8 text payload.
+        text: String,
+    },
     /// Scrolls the matching container by `(dx, dy)`.
     Scroll {
         /// Target scroll container locator.
@@ -104,10 +140,36 @@ pub enum UiTestStep {
         /// Display scale factor.
         scale: f32,
     },
+    /// Updates active window safe-area insets in logical pixels.
+    SetSafeArea {
+        /// Top inset.
+        top: f32,
+        /// Right inset.
+        right: f32,
+        /// Bottom inset.
+        bottom: f32,
+        /// Left inset.
+        left: f32,
+    },
+    /// Switches OS/system theme appearance between dark and light mode.
+    SetTheme {
+        /// True for `ThemeMode::Dark`, false for `ThemeMode::Light`.
+        dark: bool,
+    },
+    /// Updates OS window focus state.
+    SetWindowFocused {
+        /// Whether the window is focused.
+        focused: bool,
+    },
     /// Advances `count` rendered frames.
     StepFrames {
         /// Number of frames to render.
         count: usize,
+    },
+    /// Advances fixed-timestep frames until active transitions and scroll inertia settle.
+    SettleAnimations {
+        /// Maximum frames to step before returning.
+        max_frames: usize,
     },
     /// Steps game simulation for `frames` ticks of `dt_secs`.
     StepGame {
@@ -138,8 +200,36 @@ pub enum UiTestStep {
         /// Expected exact string value.
         expected: String,
     },
+    /// Asserts the first matching node's text or input value contains `expected`.
+    AssertTextContains {
+        /// Target node locator.
+        selector: UiSelector,
+        /// Expected substring.
+        expected: String,
+    },
+    /// Asserts the first matching node currently holds keyboard focus.
+    AssertFocused {
+        /// Expected focused node locator.
+        selector: UiSelector,
+    },
+    /// Asserts exactly `expected` visible nodes match `selector`.
+    AssertNodeCount {
+        /// Target node locator.
+        selector: UiSelector,
+        /// Expected visible match count.
+        expected: usize,
+    },
+    /// Asserts zero active transitions or scroll inertia animations remain.
+    AssertNoActiveAnimations,
+    /// Asserts the first matching node lies completely within viewport bounds.
+    AssertWithinViewport {
+        /// Target node locator.
+        selector: UiSelector,
+    },
     /// Asserts no visible node overflows the viewport right edge.
     AssertNoHorizontalOverflow,
     /// Asserts no visible sibling text nodes overlap.
     AssertNoTextOverlap,
+    /// Asserts the unified `UiAnomalyAuditor` finds zero errors under default rules.
+    AssertNoUiAnomalies,
 }

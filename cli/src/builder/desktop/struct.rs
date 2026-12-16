@@ -16,6 +16,15 @@ pub struct DesktopBuildConfig {
     pub(crate) out_dir: PathBuf,
     /// Optional archive destination path (`.tar.gz` or `.zip`).
     pub(crate) archive_path: Option<PathBuf>,
+    /// Whether to emit a native PC installer (`.dmg` on macOS, `-setup.exe` on Windows, `.deb` on Linux).
+    #[get(type(copy))]
+    pub(crate) installer: bool,
+    /// Optional explicit output file path for the generated native PC installer.
+    pub(crate) installer_path: Option<PathBuf>,
+    /// Optional human-readable desktop application display name (e.g. `Euv Showcase`, `Euv Agent`).
+    pub(crate) app_name: Option<String>,
+    /// Optional reverse-DNS bundle/application identifier (e.g. `dev.euv.showcase`).
+    pub(crate) bundle_id: Option<String>,
     /// Optional custom source PNG icon path override.
     pub(crate) icon_path: Option<PathBuf>,
     /// Optional explicit release version string override.
@@ -53,6 +62,8 @@ pub struct DesktopBuildReport {
     pub(crate) icon_path: Option<PathBuf>,
     /// Path to written archive file, if requested.
     pub(crate) archive_path: Option<PathBuf>,
+    /// Path to generated native PC installer (`.dmg`, `-setup.exe`, or `.deb`), if created.
+    pub(crate) installer_path: Option<PathBuf>,
     /// Whether post-build smoke tests executed and succeeded.
     #[get(type(copy))]
     pub(crate) smoke_passed: bool,
@@ -62,6 +73,26 @@ pub struct DesktopBuildReport {
     /// End-to-end wall-clock build and packaging duration in milliseconds.
     #[get(type(copy))]
     pub(crate) elapsed_ms: u64,
+}
+
+/// Resolved application metadata used to generate native macOS, Windows, and Linux desktop installers.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DesktopInstallerSpec {
+    /// Human-readable desktop application display name (e.g. `Euv Showcase`, `Euv Agent`).
+    pub(crate) app_name: String,
+    /// Reverse-DNS bundle/application identifier (e.g. `dev.euv.showcase`).
+    pub(crate) bundle_id: String,
+    /// Primary compiled executable stem without platform suffix (e.g. `euv-example`, `euv-agent`).
+    pub(crate) bin_name: String,
+    /// Semantic version string (e.g. `0.73.16`).
+    pub(crate) version: String,
+    /// Release architecture label (`arm64`, `aarch64`, or `x86_64`).
+    pub(crate) arch_label: String,
+    /// Debian package architecture label (`amd64` or `arm64`).
+    pub(crate) deb_arch: String,
+    /// Whether the `euv` CLI binary is bundled alongside the primary app executable.
+    #[get(type(copy))]
+    pub(crate) include_cli: bool,
 }
 
 /// Internal package resolution metadata derived from `cargo metadata --no-deps`.

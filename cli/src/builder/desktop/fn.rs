@@ -187,6 +187,25 @@ pub fn build_desktop_client(config: &DesktopBuildConfig) -> io::Result<DesktopBu
     if let Some(dest) = archive_dest.as_deref() {
         let _: u64 = archive_directory_auto(&out_dir, dest, None)?;
     }
+    let installer_written: Option<PathBuf> =
+        if config.get_installer() && target.default_installer_ext().is_some() {
+            let inst_spec: DesktopInstallerSpec =
+                resolve_desktop_installer_spec(config, &meta, &version, bundle_cli);
+            let explicit_inst: Option<PathBuf> = config
+                .try_get_installer_path()
+                .as_ref()
+                .map(|rel: &PathBuf| resolve_desktop_path(repo_root, rel));
+            build_desktop_installer(
+                target,
+                &inst_spec,
+                &binaries,
+                icon_path.as_deref(),
+                &out_dir,
+                explicit_inst.as_deref(),
+            )?
+        } else {
+            None
+        };
     let elapsed_ms: u64 = started
         .elapsed()
         .map(|dur: Duration| dur.as_millis() as u64)
@@ -199,10 +218,519 @@ pub fn build_desktop_client(config: &DesktopBuildConfig) -> io::Result<DesktopBu
         staged_files,
         icon_path,
         archive_path: archive_dest,
+        installer_path: installer_written,
         smoke_passed,
         ai_schema_clean,
         elapsed_ms,
     })
+}
+
+/// Resolves the canonical desktop release architecture label (`arm64`, `aarch64`, or `x86_64`) from a target kind and optional Rust triple.
+///
+/// # Arguments
+///
+/// - `DesktopTargetKind` - Target desktop platform kind.
+/// - `Option<&str>` - Optional explicit Rust target triple.
+///
+/// # Returns
+///
+/// - `&'static str` - Canonical architecture label string.
+#[must_use]
+pub fn resolve_desktop_arch_label(
+    target: DesktopTargetKind,
+    target_triple: Option<&str>,
+) -> &'static str {
+    let is_arm64: bool = match target_triple {
+        Some(triple) => {
+            triple.contains(DESKTOP_ARCH_AARCH64) || triple.contains(DESKTOP_ARCH_ARM64)
+        }
+        None => cfg!(target_arch = "aarch64"),
+    };
+    if is_arm64 {
+        match target {
+            DesktopTargetKind::Macos => DESKTOP_ARCH_ARM64,
+            _ => DESKTOP_ARCH_AARCH64,
+        }
+    } else {
+        DESKTOP_ARCH_X86_64
+    }
+}
+
+/// Resolves the Debian package architecture identifier (`amd64` or `arm64`) from an optional Rust triple.
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Optional explicit Rust target triple.
+///
+/// # Returns
+///
+/// - `&'static str` - Debian architecture label (`amd64` or `arm64`).
+#[must_use]
+pub fn resolve_deb_arch(target_triple: Option<&str>) -> &'static str {
+    let is_arm64: bool = match target_triple {
+        Some(triple) => {
+            triple.contains(DESKTOP_ARCH_AARCH64) || triple.contains(DESKTOP_ARCH_ARM64)
+        }
+        None => cfg!(target_arch = "aarch64"),
+    };
+    if is_arm64 {
+        DESKTOP_DEB_ARCH_ARM64
+    } else {
+        DESKTOP_DEB_ARCH_AMD64
+    }
+}
+
+/// Computes the canonical native PC installer filename for `target` and `spec`.
+///
+/// # Arguments
+///
+/// - `DesktopTargetKind` - Desktop target platform kind.
+/// - `&DesktopInstallerSpec` - Resolved desktop installer specification.
+///
+/// # Returns
+///
+/// - `Option<String>` - Installer filename (`.dmg`, `-setup.exe`, `.deb`) or `None` for terminal targets.
+#[must_use]
+pub fn resolve_desktop_installer_filename(
+    target: DesktopTargetKind,
+    spec: &DesktopInstallerSpec,
+) -> Option<String> {
+    let compact_name: String = compact_app_stem(spec.get_app_name());
+    let deb_name: String = sanitize_deb_package_name(spec.get_app_name());
+    match target {
+        DesktopTargetKind::Macos => Some(format!(
+            "{compact_name}-{}-macos-{}.{DESKTOP_INSTALLER_EXT_MACOS}",
+            spec.get_version(),
+            spec.get_arch_label()
+        )),
+        DesktopTargetKind::Windows => Some(format!(
+            "{compact_name}-{}-windows-{}-setup.{DESKTOP_INSTALLER_EXT_WINDOWS}",
+            spec.get_version(),
+            spec.get_arch_label()
+        )),
+        DesktopTargetKind::Linux => Some(format!(
+            "{deb_name}-{}-linux-{}.{DESKTOP_INSTALLER_EXT_LINUX}",
+            spec.get_version(),
+            spec.get_deb_arch()
+        )),
+        DesktopTargetKind::Tui | DesktopTargetKind::Cli => None,
+    }
+}
+
+/// Renders a valid macOS `Contents/Info.plist` XML document for a desktop `.app` bundle.
+///
+/// # Arguments
+///
+/// - `&DesktopInstallerSpec` - Resolved desktop installer metadata.
+///
+/// # Returns
+///
+/// - `String` - Complete Apple XML property list string.
+#[must_use]
+pub fn render_macos_info_plist(spec: &DesktopInstallerSpec) -> String {
+    MACOS_INFO_PLIST_TEMPLATE
+        .replace("{{APP_NAME}}", &xml_escape_attr(spec.get_app_name()))
+        .replace("{{BIN_NAME}}", &xml_escape_attr(spec.get_bin_name()))
+        .replace("{{ICON_FILE}}", DESKTOP_ICON_MACOS)
+        .replace("{{BUNDLE_ID}}", &xml_escape_attr(spec.get_bundle_id()))
+        .replace("{{VERSION}}", &xml_escape_attr(spec.get_version()))
+        .replace("{{MIN_OS}}", MACOS_MIN_SYSTEM_VERSION)
+}
+
+/// Stages a complete macOS `<AppName>.app` bundle directory containing `Info.plist`, executables, and `euv.icns`.
+///
+/// # Arguments
+///
+/// - `&DesktopInstallerSpec` - Resolved desktop installer metadata.
+/// - `&[PathBuf]` - Compiled Mach-O executables (`[app_bin, optional cli_bin]`).
+/// - `&Path` - Staged `euv.icns` application icon path.
+/// - `&Path` - Parent directory in which `<AppName>.app` is created.
+///
+/// # Returns
+///
+/// - `io::Result<PathBuf>` - Path to the created `.app` bundle directory.
+pub fn stage_macos_app_bundle(
+    spec: &DesktopInstallerSpec,
+    binaries: &[PathBuf],
+    icon_icns: &Path,
+    parent_dir: &Path,
+) -> io::Result<PathBuf> {
+    let app_bundle: PathBuf = parent_dir.join(format!("{}.app", spec.get_app_name()));
+    if app_bundle.exists() {
+        fs::remove_dir_all(&app_bundle)?;
+    }
+    let contents_dir: PathBuf = app_bundle.join("Contents");
+    let macos_dir: PathBuf = contents_dir.join("MacOS");
+    let resources_dir: PathBuf = contents_dir.join("Resources");
+    fs::create_dir_all(&macos_dir)?;
+    fs::create_dir_all(&resources_dir)?;
+    for bin_path in binaries.iter() {
+        let name: &OsStr = bin_path.file_name().ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                format!("{ERR_DESKTOP_BINARY_MISSING}: {}", bin_path.display()),
+            )
+        })?;
+        let dest: PathBuf = macos_dir.join(name);
+        let _: u64 = fs::copy(bin_path, &dest)?;
+        preserve_executable_permissions(bin_path, &dest)?;
+    }
+    let _: u64 = fs::copy(icon_icns, resources_dir.join(DESKTOP_ICON_MACOS))?;
+    fs::write(
+        contents_dir.join("Info.plist"),
+        render_macos_info_plist(spec),
+    )?;
+    Ok(app_bundle)
+}
+
+/// Renders a Linux FreeDesktop `.desktop` launcher entry for a packaged desktop application.
+///
+/// # Arguments
+///
+/// - `&DesktopInstallerSpec` - Resolved desktop installer metadata.
+///
+/// # Returns
+///
+/// - `String` - `.desktop` file contents referencing `/usr/bin/<bin_name>` and hicolor icon name.
+#[must_use]
+pub fn render_linux_desktop_entry(spec: &DesktopInstallerSpec) -> String {
+    let icon_name: String = sanitize_deb_package_name(spec.get_app_name());
+    format!(
+        concat!(
+            "[Desktop Entry]\n",
+            "Type=Application\n",
+            "Name={app}\n",
+            "Comment={app} native Rust desktop application\n",
+            "Exec=/usr/bin/{bin}\n",
+            "Icon={icon}\n",
+            "Terminal=false\n",
+            "Categories=Development;Utility;\n"
+        ),
+        app = spec.get_app_name(),
+        bin = spec.get_bin_name(),
+        icon = icon_name
+    )
+}
+
+/// Renders a Debian `DEBIAN/control` metadata manifest for a `.deb` package.
+///
+/// # Arguments
+///
+/// - `&DesktopInstallerSpec` - Resolved desktop installer metadata.
+/// - `u64` - Total installed payload size in KiB.
+///
+/// # Returns
+///
+/// - `String` - RFC-compliant Debian control file text.
+#[must_use]
+pub fn render_linux_deb_control(spec: &DesktopInstallerSpec, installed_kb: u64) -> String {
+    let deb_pkg: String = sanitize_deb_package_name(spec.get_app_name());
+    format!(
+        concat!(
+            "Package: {pkg}\n",
+            "Version: {ver}\n",
+            "Section: utils\n",
+            "Priority: optional\n",
+            "Architecture: {arch}\n",
+            "Installed-Size: {kb}\n",
+            "Maintainer: {maint}\n",
+            "Description: {app} native desktop application\n",
+            " Packaged directly by euv-cli with desktop launcher and hicolor icons.\n"
+        ),
+        pkg = deb_pkg,
+        ver = spec.get_version(),
+        arch = spec.get_deb_arch(),
+        kb = installed_kb.max(1),
+        maint = DEB_DEFAULT_MAINTAINER,
+        app = spec.get_app_name()
+    )
+}
+
+/// Builds a pure-Rust RFC-compliant Debian `.deb` installer package without requiring external `dpkg-deb`.
+///
+/// # Arguments
+///
+/// - `&DesktopInstallerSpec` - Resolved desktop installer metadata.
+/// - `&[PathBuf]` - Compiled ELF executables installed into `/usr/bin/`.
+/// - `&Path` - Staged 512px PNG icon installed into `/usr/share/icons/hicolor/512x512/apps/`.
+/// - `&Path` - Destination `.deb` file path.
+///
+/// # Returns
+///
+/// - `io::Result<PathBuf>` - Written `.deb` file path.
+pub fn build_linux_deb_package(
+    spec: &DesktopInstallerSpec,
+    binaries: &[PathBuf],
+    icon_png: &Path,
+    dest_deb: &Path,
+) -> io::Result<PathBuf> {
+    let deb_pkg: String = sanitize_deb_package_name(spec.get_app_name());
+    let mut data_entries: Vec<TarEntryInput> = Vec::with_capacity(binaries.len() + 2);
+    let mut total_bytes: u64 = 0;
+    for bin_path in binaries.iter() {
+        let file_name: String = bin_path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::InvalidInput,
+                    format!("{ERR_DESKTOP_BINARY_MISSING}: {}", bin_path.display()),
+                )
+            })?
+            .to_string();
+        let bytes: Vec<u8> = fs::read(bin_path)?;
+        total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+        data_entries.push(TarEntryInput::new(
+            format!("./usr/bin/{file_name}"),
+            bytes,
+            0o755,
+            false,
+        ));
+    }
+    let desktop_bytes: Vec<u8> = render_linux_desktop_entry(spec).into_bytes();
+    total_bytes = total_bytes.saturating_add(desktop_bytes.len() as u64);
+    data_entries.push(TarEntryInput::new(
+        format!("./usr/share/applications/{deb_pkg}.desktop"),
+        desktop_bytes,
+        0o644,
+        false,
+    ));
+    let icon_bytes: Vec<u8> = fs::read(icon_png)?;
+    total_bytes = total_bytes.saturating_add(icon_bytes.len() as u64);
+    data_entries.push(TarEntryInput::new(
+        format!("./usr/share/icons/hicolor/512x512/apps/{deb_pkg}.png"),
+        icon_bytes,
+        0o644,
+        false,
+    ));
+    let installed_kb: u64 = total_bytes.div_ceil(1024).max(1);
+    let control_entries: Vec<TarEntryInput> = vec![
+        TarEntryInput::new(
+            "./control".to_string(),
+            render_linux_deb_control(spec, installed_kb).into_bytes(),
+            0o644,
+            false,
+        ),
+        TarEntryInput::new(
+            "./postinst".to_string(),
+            DEB_POSTINST_SCRIPT.as_bytes().to_vec(),
+            0o755,
+            false,
+        ),
+    ];
+    let control_gz: Vec<u8> = build_tar_gz_bytes(&control_entries)?;
+    let data_gz: Vec<u8> = build_tar_gz_bytes(&data_entries)?;
+    let mut deb_bytes: Vec<u8> = Vec::with_capacity(control_gz.len() + data_gz.len() + 256);
+    deb_bytes.extend_from_slice(DEB_AR_MAGIC);
+    append_ar_member(&mut deb_bytes, DEB_MEMBER_BINARY, DEB_FORMAT_VERSION);
+    append_ar_member(&mut deb_bytes, DEB_MEMBER_CONTROL, &control_gz);
+    append_ar_member(&mut deb_bytes, DEB_MEMBER_DATA, &data_gz);
+    if let Some(parent) = dest_deb.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(dest_deb, &deb_bytes)?;
+    Ok(dest_deb.to_path_buf())
+}
+
+/// Renders an Inno Setup 6 `.iss` script that builds a graphical Windows setup wizard supporting in-place upgrades, Start Menu/Desktop shortcuts, and system Add/Remove Programs uninstallation.
+///
+/// # Arguments
+///
+/// - `&DesktopInstallerSpec` - Resolved desktop installer metadata.
+/// - `&[PathBuf]` - Compiled Windows `.exe` files to bundle.
+/// - `&Path` - Staged Windows `.ico` file path.
+/// - `&Path` - Output directory where `ISCC.exe` writes `<out_base_name>.exe`.
+/// - `&str` - Output installer filename stem without `.exe`.
+///
+/// # Returns
+///
+/// - `String` - Complete Inno Setup script text.
+#[must_use]
+pub fn render_windows_inno_script(
+    spec: &DesktopInstallerSpec,
+    binaries: &[PathBuf],
+    icon_ico: &Path,
+    out_dir: &Path,
+    out_base_name: &str,
+) -> String {
+    let arch_allowed: &str = if spec.get_arch_label() == DESKTOP_ARCH_AARCH64 {
+        DESKTOP_ARCH_ARM64
+    } else {
+        WINDOWS_INNO_ARCH_X64
+    };
+    let mut files_section: String = String::new();
+    for bin_path in binaries.iter() {
+        files_section.push_str(&format!(
+            "Source: \"{}\"; DestDir: \"{{app}}\"; Flags: ignoreversion\n",
+            bin_path.display()
+        ));
+    }
+    files_section.push_str(&format!(
+        "Source: \"{}\"; DestDir: \"{{app}}\"; Flags: ignoreversion\n",
+        icon_ico.display()
+    ));
+    format!(
+        concat!(
+            "[Setup]\n",
+            "AppId={{{{{bid}}}}}\n",
+            "AppName={app}\n",
+            "AppVersion={ver}\n",
+            "AppPublisher={pub_name}\n",
+            "DefaultDirName={{autopf}}\\{app}\n",
+            "DefaultGroupName={app}\n",
+            "DisableProgramGroupPage=yes\n",
+            "PrivilegesRequired=lowest\n",
+            "PrivilegesRequiredOverridesAllowed=dialog\n",
+            "ArchitecturesAllowed={arch}\n",
+            "ArchitecturesInstallIn64BitMode={arch}\n",
+            "OutputDir={out_dir}\n",
+            "OutputBaseFilename={out_base}\n",
+            "SetupIconFile={icon}\n",
+            "UninstallDisplayIcon={{app}}\\{bin}.exe\n",
+            "Compression=lzma2\n",
+            "SolidCompression=yes\n",
+            "WizardStyle=modern\n\n",
+            "[Tasks]\n",
+            "Name: \"desktopicon\"; Description: \"Create a &desktop shortcut\"; GroupDescription: \"Additional shortcuts:\"\n\n",
+            "[Files]\n",
+            "{files}\n",
+            "[Icons]\n",
+            "Name: \"{{autoprograms}}\\{app}\"; Filename: \"{{app}}\\{bin}.exe\"; IconFilename: \"{{app}}\\{icon_name}\"\n",
+            "Name: \"{{autodesktop}}\\{app}\"; Filename: \"{{app}}\\{bin}.exe\"; IconFilename: \"{{app}}\\{icon_name}\"; Tasks: desktopicon\n\n",
+            "[Run]\n",
+            "Filename: \"{{app}}\\{bin}.exe\"; Description: \"Launch {app}\"; Flags: nowait postinstall skipifsilent\n"
+        ),
+        bid = spec.get_bundle_id(),
+        app = spec.get_app_name(),
+        ver = spec.get_version(),
+        pub_name = WINDOWS_INSTALLER_PUBLISHER,
+        arch = arch_allowed,
+        out_dir = out_dir.display(),
+        out_base = out_base_name,
+        icon = icon_ico.display(),
+        bin = spec.get_bin_name(),
+        files = files_section,
+        icon_name = DESKTOP_ICON_WINDOWS
+    )
+}
+
+/// Renders an NSIS `.nsi` fallback script producing a standalone Windows installer with uninstaller and shortcuts.
+///
+/// # Arguments
+///
+/// - `&DesktopInstallerSpec` - Resolved desktop installer metadata.
+/// - `&[PathBuf]` - Compiled Windows `.exe` files to bundle.
+/// - `&Path` - Staged Windows `.ico` file path.
+/// - `&Path` - Destination setup `.exe` file path.
+///
+/// # Returns
+///
+/// - `String` - Complete NSIS script text.
+#[must_use]
+pub fn render_windows_nsis_script(
+    spec: &DesktopInstallerSpec,
+    binaries: &[PathBuf],
+    icon_ico: &Path,
+    dest_exe: &Path,
+) -> String {
+    let mut file_lines: String = String::new();
+    for bin_path in binaries.iter() {
+        file_lines.push_str(&format!("  File \"{}\"\n", bin_path.display()));
+    }
+    file_lines.push_str(&format!("  File \"{}\"\n", icon_ico.display()));
+    format!(
+        concat!(
+            "Name \"{app} {ver}\"\n",
+            "OutFile \"{out}\"\n",
+            "InstallDir \"$LOCALAPPDATA\\Programs\\{app}\"\n",
+            "RequestExecutionLevel user\n",
+            "Icon \"{icon}\"\n",
+            "UninstallIcon \"{icon}\"\n\n",
+            "Page directory\n",
+            "Page instfiles\n",
+            "UninstPage confirm\n",
+            "UninstPage instfiles\n\n",
+            "Section \"Install\"\n",
+            "  SetOutPath \"$INSTDIR\"\n",
+            "{files}",
+            "  WriteUninstaller \"$INSTDIR\\Uninstall.exe\"\n",
+            "  CreateDirectory \"$SMPROGRAMS\\{app}\"\n",
+            "  CreateShortcut \"$SMPROGRAMS\\{app}\\{app}.lnk\" \"$INSTDIR\\{bin}.exe\" \"\" \"$INSTDIR\\{icon_name}\"\n",
+            "  CreateShortcut \"$DESKTOP\\{app}.lnk\" \"$INSTDIR\\{bin}.exe\" \"\" \"$INSTDIR\\{icon_name}\"\n",
+            "SectionEnd\n\n",
+            "Section \"Uninstall\"\n",
+            "  Delete \"$DESKTOP\\{app}.lnk\"\n",
+            "  RMDir /r \"$SMPROGRAMS\\{app}\"\n",
+            "  RMDir /r \"$INSTDIR\"\n",
+            "SectionEnd\n"
+        ),
+        app = spec.get_app_name(),
+        ver = spec.get_version(),
+        out = dest_exe.display(),
+        icon = icon_ico.display(),
+        files = file_lines,
+        bin = spec.get_bin_name(),
+        icon_name = DESKTOP_ICON_WINDOWS
+    )
+}
+
+/// Builds a native PC installer (`.dmg` on macOS, `-setup.exe` on Windows, `.deb` on Linux) for a staged desktop application.
+///
+/// # Arguments
+///
+/// - `DesktopTargetKind` - Target desktop platform kind.
+/// - `&DesktopInstallerSpec` - Resolved desktop installer metadata.
+/// - `&[PathBuf]` - Compiled application executables (`[app_bin, optional cli_bin]`).
+/// - `Option<&Path>` - Staged native icon path (`euv.icns`, `euv.ico`, or `euv.png`).
+/// - `&Path` - Staged output directory where the default installer is written.
+/// - `Option<&Path>` - Optional explicit installer output path overriding the default filename in `out_dir`.
+///
+/// # Returns
+///
+/// - `io::Result<Option<PathBuf>>` - Written native installer path or `None` for terminal targets.
+pub fn build_desktop_installer(
+    target: DesktopTargetKind,
+    spec: &DesktopInstallerSpec,
+    binaries: &[PathBuf],
+    icon_path: Option<&Path>,
+    out_dir: &Path,
+    explicit_dest: Option<&Path>,
+) -> io::Result<Option<PathBuf>> {
+    let Some(default_name) = resolve_desktop_installer_filename(target, spec) else {
+        return Ok(None);
+    };
+    let dest_path: PathBuf = match explicit_dest {
+        Some(path) => path.to_path_buf(),
+        None => out_dir.join(default_name),
+    };
+    match target {
+        DesktopTargetKind::Linux => {
+            let icon_png: PathBuf = icon_path
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| out_dir.join(DESKTOP_ICON_LINUX));
+            let written: PathBuf = build_linux_deb_package(spec, binaries, &icon_png, &dest_path)?;
+            Ok(Some(written))
+        }
+        DesktopTargetKind::Macos => {
+            let icon_icns: PathBuf = icon_path
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| out_dir.join(DESKTOP_ICON_MACOS));
+            let written: PathBuf =
+                build_macos_dmg_installer(spec, binaries, &icon_icns, &dest_path)?;
+            Ok(Some(written))
+        }
+        DesktopTargetKind::Windows => {
+            let icon_ico: PathBuf = icon_path
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| out_dir.join(DESKTOP_ICON_WINDOWS));
+            let written: PathBuf =
+                build_windows_setup_installer(spec, binaries, &icon_ico, &dest_path)?;
+            Ok(Some(written))
+        }
+        DesktopTargetKind::Tui | DesktopTargetKind::Cli => Ok(None),
+    }
 }
 
 /// Resolves workspace package name, binary stem, dynamic version, and target directory via `cargo metadata`.
@@ -446,4 +974,337 @@ fn run_desktop_command(cmd: &mut Command) -> io::Result<()> {
     } else {
         Err(Error::other(format!("{ERR_DESKTOP_CMD_FAILED}: {status}")))
     }
+}
+
+/// Resolves complete installer metadata from `DesktopBuildConfig` and `DesktopPackageMeta`.
+///
+/// # Arguments
+///
+/// - `&DesktopBuildConfig` - Desktop build configuration.
+/// - `&DesktopPackageMeta` - Cargo workspace package metadata.
+/// - `&str` - Resolved semantic version string.
+/// - `bool` - Whether `euv` CLI is bundled alongside the primary app executable.
+///
+/// # Returns
+///
+/// - `DesktopInstallerSpec` - Resolved desktop installer specification.
+fn resolve_desktop_installer_spec(
+    config: &DesktopBuildConfig,
+    meta: &DesktopPackageMeta,
+    version: &str,
+    include_cli: bool,
+) -> DesktopInstallerSpec {
+    let app_name: String = match config.try_get_app_name() {
+        Some(explicit) if !explicit.trim().is_empty() => explicit.trim().to_string(),
+        _ => default_display_app_name(&meta.bin_name),
+    };
+    let bundle_id: String = match config.try_get_bundle_id() {
+        Some(explicit) if !explicit.trim().is_empty() => explicit.trim().to_string(),
+        _ => format!(
+            "{DESKTOP_DEFAULT_BUNDLE_PREFIX}{}",
+            sanitize_deb_package_name(&meta.bin_name)
+        ),
+    };
+    let triple_opt: Option<&str> = config.try_get_target_triple().as_deref();
+    DesktopInstallerSpec {
+        app_name,
+        bundle_id,
+        bin_name: meta.bin_name.clone(),
+        version: version.to_string(),
+        arch_label: resolve_desktop_arch_label(config.get_target(), triple_opt).to_string(),
+        deb_arch: resolve_deb_arch(triple_opt).to_string(),
+        include_cli,
+    }
+}
+
+/// Converts a kebab-case or snake_case binary stem into a human-friendly title-cased application name.
+///
+/// # Arguments
+///
+/// - `&str` - Raw binary stem (e.g. `euv-example` or `euv-agent`).
+///
+/// # Returns
+///
+/// - `String` - Title-cased display name (e.g. `Euv Example` or `Euv Agent`).
+fn default_display_app_name(bin_name: &str) -> String {
+    let words: Vec<String> = bin_name
+        .split(['-', '_'])
+        .filter(|part: &&str| !part.is_empty())
+        .map(|part: &str| {
+            let mut chars: Chars<'_> = part.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        "Euv App".to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// Strips spaces and non-alphanumeric separators to produce a compact PascalCase release filename stem.
+///
+/// # Arguments
+///
+/// - `&str` - Display application name.
+///
+/// # Returns
+///
+/// - `String` - Compact filename stem (e.g. `Euv Showcase` -> `EuvShowcase`).
+fn compact_app_stem(app_name: &str) -> String {
+    let out: String = app_name
+        .chars()
+        .filter(|ch: &char| ch.is_ascii_alphanumeric())
+        .collect();
+    if out.is_empty() {
+        "EuvApp".to_string()
+    } else {
+        out
+    }
+}
+
+/// Normalizes an application or package name into a valid Debian lowercase package identifier (`[a-z0-9-]`).
+///
+/// # Arguments
+///
+/// - `&str` - Source name.
+///
+/// # Returns
+///
+/// - `String` - Sanitized lowercase Debian package identifier.
+fn sanitize_deb_package_name(raw: &str) -> String {
+    let mut out: String = String::with_capacity(raw.len());
+    let mut prev_dash: bool = true;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed: &str = out.trim_matches('-');
+    if trimmed.is_empty() {
+        "euv-app".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Escapes XML special characters for safe embedding inside macOS `Info.plist` string elements.
+///
+/// # Arguments
+///
+/// - `&str` - Raw string value.
+///
+/// # Returns
+///
+/// - `String` - XML-escaped text.
+fn xml_escape_attr(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Appends one GNU `ar` member header (60 ASCII bytes) and payload with 2-byte alignment padding to `out`.
+///
+/// # Arguments
+///
+/// - `&mut Vec<u8>` - Destination `.deb` archive byte buffer.
+/// - `&str` - Member identifier (at most 16 ASCII bytes).
+/// - `&[u8]` - Raw member payload bytes.
+fn append_ar_member(out: &mut Vec<u8>, name: &str, data: &[u8]) {
+    let header: String = format!(
+        "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+        name,
+        0,
+        0,
+        0,
+        "100644",
+        data.len()
+    );
+    out.extend_from_slice(header.as_bytes());
+    out.extend_from_slice(data);
+    if !data.len().is_multiple_of(2) {
+        out.push(b'\n');
+    }
+}
+
+/// Stages `<AppName>.app`, applies ad-hoc code signing, and packs a drag-and-drop macOS `.dmg` installer.
+///
+/// # Arguments
+///
+/// - `&DesktopInstallerSpec` - Resolved desktop installer metadata.
+/// - `&[PathBuf]` - Compiled Mach-O executables.
+/// - `&Path` - Staged `euv.icns` file path.
+/// - `&Path` - Destination `.dmg` output path.
+///
+/// # Returns
+///
+/// - `io::Result<PathBuf>` - Written `.dmg` file path.
+fn build_macos_dmg_installer(
+    spec: &DesktopInstallerSpec,
+    binaries: &[PathBuf],
+    icon_icns: &Path,
+    dest_dmg: &Path,
+) -> io::Result<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(parent) = dest_dmg.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+        let stage_dir: PathBuf = dest_dmg.with_extension("dmg-stage");
+        if stage_dir.exists() {
+            fs::remove_dir_all(&stage_dir)?;
+        }
+        fs::create_dir_all(&stage_dir)?;
+        let app_bundle: PathBuf = stage_macos_app_bundle(spec, binaries, icon_icns, &stage_dir)?;
+        let _: io::Result<ExitStatus> = Command::new("codesign")
+            .args(["--force", "--deep", "--sign", "-"])
+            .arg(&app_bundle)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        symlink(Path::new("/Applications"), stage_dir.join("Applications"))?;
+        if dest_dmg.exists() {
+            fs::remove_file(dest_dmg)?;
+        }
+        let vol_name: String = format!("{} {}", spec.get_app_name(), spec.get_version());
+        let mut hdiutil_cmd: Command = Command::new("hdiutil");
+        let _: &mut Command = hdiutil_cmd
+            .args(["create", "-volname"])
+            .arg(&vol_name)
+            .arg("-srcfolder")
+            .arg(&stage_dir)
+            .args(["-ov", "-format", "UDZO"])
+            .arg(dest_dmg);
+        let run_res: io::Result<()> = run_desktop_command(&mut hdiutil_cmd);
+        let _: io::Result<()> = fs::remove_dir_all(&stage_dir);
+        run_res?;
+        Ok(dest_dmg.to_path_buf())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _: (&DesktopInstallerSpec, &[PathBuf], &Path, &Path) =
+            (spec, binaries, icon_icns, dest_dmg);
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "macOS .dmg installer generation requires a macOS host with hdiutil",
+        ))
+    }
+}
+
+/// Builds a graphical Windows Setup `.exe` installer using Inno Setup (`ISCC.exe`) or NSIS (`makensis.exe`).
+///
+/// # Arguments
+///
+/// - `&DesktopInstallerSpec` - Resolved desktop installer metadata.
+/// - `&[PathBuf]` - Compiled Windows `.exe` files.
+/// - `&Path` - Staged Windows `.ico` file path.
+/// - `&Path` - Destination setup `.exe` file path.
+///
+/// # Returns
+///
+/// - `io::Result<PathBuf>` - Written Windows setup `.exe` file path.
+fn build_windows_setup_installer(
+    spec: &DesktopInstallerSpec,
+    binaries: &[PathBuf],
+    icon_ico: &Path,
+    dest_exe: &Path,
+) -> io::Result<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let out_parent: PathBuf = dest_exe
+            .parent()
+            .filter(|p: &&Path| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        fs::create_dir_all(&out_parent)?;
+        let abs_out_parent: PathBuf = fs::canonicalize(&out_parent).unwrap_or(out_parent);
+        let abs_icon: PathBuf =
+            fs::canonicalize(icon_ico).unwrap_or_else(|_| icon_ico.to_path_buf());
+        let abs_bins: Vec<PathBuf> = binaries
+            .iter()
+            .map(|p: &PathBuf| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
+            .collect();
+        let out_stem: String = dest_exe
+            .file_stem()
+            .and_then(OsStr::to_str)
+            .unwrap_or("setup")
+            .to_string();
+        if let Some(iscc) = find_windows_tool(WINDOWS_INNO_CANDIDATES) {
+            let iss_path: PathBuf = abs_out_parent.join(format!("{out_stem}.iss"));
+            let iss_body: String =
+                render_windows_inno_script(spec, &abs_bins, &abs_icon, &abs_out_parent, &out_stem);
+            fs::write(&iss_path, iss_body)?;
+            let mut cmd: Command = Command::new(&iscc);
+            let _: &mut Command = cmd.arg(&iss_path);
+            let res: io::Result<()> = run_desktop_command(&mut cmd);
+            let _: io::Result<()> = fs::remove_file(&iss_path);
+            res?;
+            return Ok(dest_exe.to_path_buf());
+        }
+        if let Some(makensis) = find_windows_tool(WINDOWS_NSIS_CANDIDATES) {
+            let nsi_path: PathBuf = abs_out_parent.join(format!("{out_stem}.nsi"));
+            let abs_dest: PathBuf = abs_out_parent.join(format!("{out_stem}.exe"));
+            let nsi_body: String =
+                render_windows_nsis_script(spec, &abs_bins, &abs_icon, &abs_dest);
+            fs::write(&nsi_path, nsi_body)?;
+            let mut cmd: Command = Command::new(&makensis);
+            let _: &mut Command = cmd.arg(&nsi_path);
+            let res: io::Result<()> = run_desktop_command(&mut cmd);
+            let _: io::Result<()> = fs::remove_file(&nsi_path);
+            res?;
+            return Ok(dest_exe.to_path_buf());
+        }
+        Err(Error::new(
+            ErrorKind::NotFound,
+            ERR_WINDOWS_INSTALLER_TOOL_MISSING,
+        ))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _: (&DesktopInstallerSpec, &[PathBuf], &Path, &Path) =
+            (spec, binaries, icon_ico, dest_exe);
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "Windows setup .exe installer generation requires a Windows host with Inno Setup or NSIS",
+        ))
+    }
+}
+
+/// Locates the first invocable Windows installer compiler from `candidates`.
+///
+/// # Arguments
+///
+/// - `&[&str]` - Candidate executable names or absolute paths.
+///
+/// # Returns
+///
+/// - `Option<String>` - First executable path that exists or responds to `--version`/`/?`.
+#[cfg(target_os = "windows")]
+fn find_windows_tool(candidates: &[&str]) -> Option<String> {
+    for candidate in candidates.iter() {
+        let p: &Path = Path::new(candidate);
+        if p.is_file() {
+            return Some((*candidate).to_string());
+        }
+        let ok: bool = Command::new(candidate)
+            .arg("/?")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok();
+        if ok {
+            return Some((*candidate).to_string());
+        }
+    }
+    None
 }

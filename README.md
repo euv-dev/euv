@@ -112,17 +112,17 @@ python3 -B scripts/test/ui_verify.py example --suite quick
 
 All nine crates inherit their version and Rust edition from the [workspace manifest](./Cargo.toml).
 
-| Crate                                        | Path           | Responsibility                                                                           |
-| -------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------- |
-| [`euv`](https://docs.rs/euv/latest/)         | `src/`         | Runtime and macro facade for application code                                            |
-| [`euv-core`](./core/README.md)               | `core/`        | Signals, layout, rendering, platform services, media, game audio and 3D engines          |
-| [`euv-macros`](./macros/README.md)           | `macros/`      | Procedural macros for views, styles, components and reactive state                       |
-| [`euv-ui`](./ui/README.md)                   | `ui/`          | Controls, themes, responsive layouts, routing and streaming Markdown                     |
-| [`euv-cli`](./cli/README.md)                 | `cli/`         | Project templates, target checks, builds, formatting and verification                    |
-| [`euv-docs`](./docs/README.md)               | `docs/`        | Static HTML generation, WebAssembly sites and a native documentation viewer              |
-| [`euv-automation`](./automation/README.md)   | `automation/`  | Headless interaction checks, layout auditing, trace replay and optional live inspection  |
-| [`euv-performance`](./performance/README.md) | `performance/` | Release benchmarks, allocation counts, frame-time distributions and startup measurements |
-| [`euv-example`](./example/README.md)         | `example/`     | Interactive showcase for UI, games, media and platform behavior                          |
+| Crate                                        | Path           | Responsibility                                                                                                       |
+| -------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------- |
+| [`euv`](https://docs.rs/euv/latest/)         | `src/`         | Runtime and macro facade for application code                                                                        |
+| [`euv-core`](./core/README.md)               | `core/`        | Signals, layout, rendering, platform services, media, game audio and 3D engines                                      |
+| [`euv-macros`](./macros/README.md)           | `macros/`      | Procedural macros for views, styles, components and reactive state                                                   |
+| [`euv-ui`](./ui/README.md)                   | `ui/`          | Controls, themes, responsive layouts, routing and streaming Markdown                                                 |
+| [`euv-cli`](./cli/README.md)                 | `cli/`         | Project templates, target checks, native PC installers, builds, formatting and verification                          |
+| [`euv-docs`](./docs/README.md)               | `docs/`        | Static HTML generation, WebAssembly sites and a native documentation viewer                                          |
+| [`euv-automation`](./automation/README.md)   | `automation/`  | Full headless UI driver (events, focus, IME, animations, pixel snapshots, layout audit) and optional live inspection |
+| [`euv-performance`](./performance/README.md) | `performance/` | Release benchmarks, allocation counts, frame-time distributions and startup measurements                             |
+| [`euv-example`](./example/README.md)         | `example/`     | Interactive showcase for UI, games, media and platform behavior                                                      |
 
 ---
 

@@ -993,3 +993,248 @@ fn test_dev_bridge_config_and_batch_http_endpoints() {
         assert_eq!(app.fps_limit(), Some(75));
     }
 }
+
+#[test]
+fn headless_ui_automator_full_events_assertions_and_script_coverage() {
+    reset_reactive_runtime();
+    let right_clicks: Signal<i32> = Signal::new(0);
+    let typed: Signal<String> = Signal::new(String::new());
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(640, 480).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
+    let rc_sig: Signal<i32> = right_clicks;
+    let t_sig: Signal<String> = typed;
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.scroll_view(style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(20.0))
+            Space::Gap(Length::Number(12.0))
+            Paint::Background(COLOR_WHITE)
+        });
+        let ctx_btn: NodeId = ctx.view(style! {
+            Flex::Direction(FlexDirection::Row)
+            Space::Padding(Edges::symmetric(8.0, 14.0))
+            Paint::Background(Color::hex(0x18181B))
+            Paint::Radius(Length::Number(6.0))
+            Interact::Cursor(CursorIcon::Pointer)
+        });
+        let btn_lbl: NodeId = ctx.text(
+            "Context Target".to_string(),
+            style! {
+                Text::Size(Length::Number(14.0))
+                Text::Color(COLOR_WHITE)
+            },
+        );
+        ctx.append(ctx_btn, btn_lbl);
+        let rc_handler = move |ev: &Event| {
+            if matches!(ev.get_kind(), EventKind::ContextMenu(_)) {
+                let _: bool = rc_sig.set(rc_sig.get_untracked() + 1);
+            }
+        };
+        ctx.on_context_menu(ctx_btn, rc_handler);
+        let input_node: NodeId = ctx.input(
+            InputNodeState::new(
+                String::new(),
+                "Headless input".to_string(),
+                0,
+                false,
+                false,
+                false,
+            ),
+            style! {
+                Width::Size(Length::Number(260.0))
+                Height::Size(Length::Number(36.0))
+                Space::Padding(Edges::symmetric(6.0, 10.0))
+                Paint::Border(Border::new(1.0, Color::hex(0xD4D4D8)))
+            },
+        );
+        let input_change_handler = move |ui_event: &Event| {
+            if let EventKind::Change(val) = ui_event.get_kind() {
+                let _: bool = t_sig.set_if_changed(val.clone());
+            }
+        };
+        ctx.on_change(input_node, input_change_handler);
+        ctx.append(root, ctx_btn);
+        ctx.append(root, input_node);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+
+    let mut auto: UiAutomator<'_> = UiAutomator::new(&mut app);
+    assert!(auto.app_mut().get_running());
+    let initial_hash: u64 = auto
+        .capture_frame_hash()
+        .expect("software framebuffer hash");
+    let (fb_w, fb_h, fb_bytes): (u32, u32, Vec<u8>) = auto
+        .capture_rgba_snapshot()
+        .expect("software RGBA snapshot");
+    assert_eq!(fb_w, 640);
+    assert_eq!(fb_h, 480);
+    assert_eq!(fb_bytes.len(), (640 * 480 * 4) as usize);
+
+    let _: FrameStats = auto
+        .right_click(&UiSelector::text("Context Target"))
+        .unwrap();
+    assert_eq!(right_clicks.get_untracked(), 1);
+    let _: FrameStats = auto.pointer_leave().unwrap();
+    let _: FrameStats = auto.pointer_cancel(1).unwrap();
+
+    let input_sel: UiSelector = UiSelector::placeholder("Headless input");
+    let _: FrameStats = auto.focus(&input_sel).unwrap();
+    assert!(auto.focused_node().is_some());
+    auto.assert_focused(&input_sel).unwrap();
+    assert!(
+        auto.assert_focused(&UiSelector::text("Context Target"))
+            .is_err()
+    );
+
+    let _: FrameStats = auto.send_text_input("hello").unwrap();
+    auto.assert_text_contains(&input_sel, "ell").unwrap();
+    assert!(auto.assert_text_contains(&input_sel, "missing").is_err());
+    auto.assert_node_count(&input_sel, 1).unwrap();
+    assert!(auto.assert_node_count(&input_sel, 2).is_err());
+
+    let _: FrameStats = auto.dispatch_ime(ImeEvent::Enabled).unwrap();
+    let _: FrameStats = auto
+        .dispatch_ime(ImeEvent::Preedit("wo".to_string(), Some((0, 2))))
+        .unwrap();
+    let _: FrameStats = auto
+        .dispatch_ime(ImeEvent::Commit(" world".to_string()))
+        .unwrap();
+    let _: FrameStats = auto.dispatch_ime(ImeEvent::Disabled).unwrap();
+    assert!(typed.get_untracked().contains("hello"));
+
+    for key_name in [
+        "Home",
+        "End",
+        "PageUp",
+        "PageDown",
+        "Back",
+        "Delete",
+        "Escape",
+        "Tab",
+        "ArrowLeft",
+        "ArrowRight",
+        "ArrowUp",
+        "ArrowDown",
+        "Space",
+        "a",
+        "",
+    ] {
+        let _: FrameStats = auto
+            .press_key_name_with_modifiers(key_name, Modifiers::new(true, false, false, false))
+            .unwrap();
+    }
+
+    let insets: SafeAreaInsets = SafeAreaInsets::new(44.0, 0.0, 34.0, 0.0);
+    let _: FrameStats = auto.set_safe_area(insets).unwrap();
+    assert_eq!(auto.app_ref().get_window_state().get_safe_area(), insets);
+    let _: FrameStats = auto.set_theme(ThemeMode::Dark).unwrap();
+    assert_eq!(
+        auto.app_ref().get_window_state().get_system_theme(),
+        ThemeMode::Dark
+    );
+    let _: FrameStats = auto.set_window_focused(false).unwrap();
+    assert!(!auto.app_ref().get_window_state().get_focused());
+    let _: FrameStats = auto.set_window_focused(true).unwrap();
+    assert!(auto.app_ref().get_window_state().get_focused());
+    let _: FrameStats = auto.dispatch_lifecycle(LifecycleEvent::Paused).unwrap();
+    let _: FrameStats = auto.dispatch_lifecycle(LifecycleEvent::Resumed).unwrap();
+    let dl: DeepLinkEvent = DeepLinkEvent::new(
+        "euv://demo/open".to_string(),
+        "euv".to_string(),
+        "demo".to_string(),
+        "/open".to_string(),
+        HashMap::new(),
+    );
+    let _: FrameStats = auto.dispatch_deep_link(dl.clone()).unwrap();
+    assert_eq!(auto.app_ref().get_deep_link().get_untracked(), Some(dl));
+    let _: FrameStats = auto
+        .dispatch_system_event(SystemEvent::LocaleChanged("en-US".to_string()))
+        .unwrap();
+    let wid: WindowId = auto.app_ref().get_window_state().get_id();
+    let _: FrameStats = auto
+        .dispatch_event(WindowEvent::RedrawRequested(wid))
+        .unwrap();
+
+    auto.assert_within_viewport(&UiSelector::text("Context Target"))
+        .unwrap();
+    auto.wait_until_not_visible(&UiSelector::text("Does Not Exist"), 2)
+        .unwrap();
+    assert!(
+        auto.wait_until_not_visible(&UiSelector::text("Context Target"), 1)
+            .is_err()
+    );
+    let _: usize = auto.settle_animations(16).unwrap();
+    auto.assert_no_active_animations().unwrap();
+    let after_hash: u64 = auto.capture_frame_hash().expect("updated framebuffer hash");
+    assert_ne!(initial_hash, after_hash);
+
+    let script: UiTestScript = UiTestScript::new(
+        "headless_full_script".to_string(),
+        vec![
+            UiTestStep::RightClick {
+                selector: UiSelector::text("Context Target"),
+            },
+            UiTestStep::RightClickAt { x: 12.0, y: 12.0 },
+            UiTestStep::PointerLeave,
+            UiTestStep::Focus {
+                selector: input_sel.clone(),
+            },
+            UiTestStep::AssertFocused {
+                selector: input_sel.clone(),
+            },
+            UiTestStep::SendTextInput {
+                text: "!".to_string(),
+            },
+            UiTestStep::PressKeyWithModifiers {
+                key: "ArrowLeft".to_string(),
+                shift: true,
+                ctrl: false,
+                alt: false,
+                meta: false,
+            },
+            UiTestStep::SetSafeArea {
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            },
+            UiTestStep::SetTheme { dark: false },
+            UiTestStep::SetWindowFocused { focused: true },
+            UiTestStep::SettleAnimations { max_frames: 8 },
+            UiTestStep::AssertTextContains {
+                selector: input_sel.clone(),
+                expected: "!".to_string(),
+            },
+            UiTestStep::AssertNodeCount {
+                selector: input_sel.clone(),
+                expected: 1,
+            },
+            UiTestStep::AssertNoActiveAnimations,
+            UiTestStep::AssertWithinViewport {
+                selector: UiSelector::text("Context Target"),
+            },
+            UiTestStep::AssertNoUiAnomalies,
+        ],
+    );
+    let script_json: String = to_string(&script).unwrap();
+    let decoded: UiTestScript = from_str(&script_json).unwrap();
+    let report: UiTestReport = auto.run_script(&decoded);
+    assert!(
+        report.get_passed(),
+        "expected full headless script to pass, results={:?}",
+        report.get_results()
+    );
+    assert_eq!(report.get_passed_steps(), 16);
+    assert_eq!(report.get_failed_steps(), 0);
+    assert_eq!(right_clicks.get_untracked(), 2);
+
+    let _: FrameStats = auto.request_close().unwrap();
+    assert!(!auto.app_ref().get_running());
+}

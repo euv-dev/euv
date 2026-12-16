@@ -42,9 +42,10 @@ The default desktop window stays open until closed. `--single-frame` opens the n
 
 The three game routes share the Sound toggle. A browser needs a user gesture to start playback. To check a mobile build, trigger an effect, mute it, unmute it, then leave the game. See [game audio](../docs/docs/en/guide/architecture.md#game-audio) for the playback backends.
 
-Build a browser bundle or an Android APK with the corresponding SDK installed:
+Build a native desktop installer, browser bundle, or Android APK with the corresponding SDK installed:
 
 ```sh
+cargo run -p euv-cli -- build --target macos --release --installer --app-name "Euv Showcase" --bundle-id dev.euv.showcase
 bash scripts/build/build-web.sh
 bash scripts/build/build-android-apk.sh --release --abi arm64-v8a
 ```
