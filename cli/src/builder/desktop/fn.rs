@@ -326,6 +326,7 @@ pub(crate) fn resolve_desktop_installer_filename(
 /// # Returns
 ///
 /// - `String` - Complete Apple XML property list string.
+#[cfg(any(test, target_os = "macos"))]
 #[must_use]
 pub(crate) fn render_macos_info_plist(spec: &DesktopInstallerSpec) -> String {
     MACOS_INFO_PLIST_TEMPLATE
@@ -349,6 +350,7 @@ pub(crate) fn render_macos_info_plist(spec: &DesktopInstallerSpec) -> String {
 /// # Returns
 ///
 /// - `io::Result<PathBuf>` - Path to the created `.app` bundle directory.
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) fn stage_macos_app_bundle(
     spec: &DesktopInstallerSpec,
     binaries: &[PathBuf],
@@ -1111,6 +1113,7 @@ fn sanitize_deb_package_name(raw: &str) -> String {
 /// # Returns
 ///
 /// - `String` - XML-escaped text.
+#[cfg(any(test, target_os = "macos"))]
 fn xml_escape_attr(raw: &str) -> String {
     raw.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -1313,6 +1316,7 @@ fn build_windows_setup_installer(
 /// # Returns
 ///
 /// - `io::Result<()>` - First `Ok(())` result or the final attempt's error.
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) fn run_with_retry<F>(
     max_attempts: u32,
     backoff_base: Duration,
