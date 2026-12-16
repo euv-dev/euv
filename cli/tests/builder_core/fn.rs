@@ -1124,5 +1124,30 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     assert!(!clean_nsi.contains(r"\\?\"));
     assert!(clean_nsi.contains(r#"OutFile "D:\a\euv\euv\dist\setup.exe""#));
 
+    let mut transient_calls: u32 = 0;
+    run_with_retry(
+        3,
+        Duration::from_millis(1),
+        |attempt: u32| -> io::Result<()> {
+            transient_calls += 1;
+            if attempt < 2 {
+                Err(Error::other("Resource busy"))
+            } else {
+                Ok(())
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(transient_calls, 2);
+    let mut fail_calls: u32 = 0;
+    let fail_res: io::Error =
+        run_with_retry(2, Duration::ZERO, |_attempt: u32| -> io::Result<()> {
+            fail_calls += 1;
+            Err(Error::other("permanent failure"))
+        })
+        .unwrap_err();
+    assert_eq!(fail_calls, 2);
+    assert!(fail_res.to_string().contains("permanent failure"));
+
     let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
 }

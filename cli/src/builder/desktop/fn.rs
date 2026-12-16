@@ -1184,15 +1184,24 @@ fn build_macos_dmg_installer(
             fs::remove_file(dest_dmg)?;
         }
         let vol_name: String = format!("{} {}", spec.get_app_name(), spec.get_version());
-        let mut hdiutil_cmd: Command = Command::new("hdiutil");
-        let _: &mut Command = hdiutil_cmd
-            .args(["create", "-volname"])
-            .arg(&vol_name)
-            .arg("-srcfolder")
-            .arg(&stage_dir)
-            .args(["-ov", "-format", "UDZO"])
-            .arg(dest_dmg);
-        let run_res: io::Result<()> = run_desktop_command(&mut hdiutil_cmd);
+        let run_res: io::Result<()> = run_with_retry(
+            MACOS_HDIUTIL_MAX_ATTEMPTS,
+            Duration::from_secs(MACOS_HDIUTIL_BACKOFF_SECS),
+            |_attempt: u32| -> io::Result<()> {
+                if dest_dmg.exists() {
+                    let _: io::Result<()> = fs::remove_file(dest_dmg);
+                }
+                let mut hdiutil_cmd: Command = Command::new("hdiutil");
+                let _: &mut Command = hdiutil_cmd
+                    .args(["create", "-volname"])
+                    .arg(&vol_name)
+                    .arg("-srcfolder")
+                    .arg(&stage_dir)
+                    .args(["-ov", "-format", "UDZO"])
+                    .arg(dest_dmg);
+                run_desktop_command(&mut hdiutil_cmd)
+            },
+        );
         let _: io::Result<()> = fs::remove_dir_all(&stage_dir);
         run_res?;
         Ok(dest_dmg.to_path_buf())
@@ -1291,6 +1300,37 @@ fn build_windows_setup_installer(
             "Windows setup .exe installer generation requires a Windows host with Inno Setup or NSIS",
         ))
     }
+}
+
+/// Runs a fallible desktop packaging operation with bounded retries and linear backoff.
+///
+/// # Arguments
+///
+/// - `u32` - Maximum number of attempts (clamped to at least 1).
+/// - `Duration` - Linear backoff base multiplied by the failed 1-based attempt index.
+/// - `F` - Fallible closure invoked with the 1-based attempt index.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - First `Ok(())` result or the final attempt's error.
+pub fn run_with_retry<F>(max_attempts: u32, backoff_base: Duration, mut op: F) -> io::Result<()>
+where
+    F: FnMut(u32) -> io::Result<()>,
+{
+    let attempts: u32 = max_attempts.max(1);
+    let mut last_err: Option<io::Error> = None;
+    for attempt in 1..=attempts {
+        match op(attempt) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                last_err = Some(err);
+                if attempt < attempts && !backoff_base.is_zero() {
+                    thread::sleep(backoff_base.saturating_mul(attempt));
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| Error::other(ERR_DESKTOP_CMD_FAILED)))
 }
 
 /// Strips Windows extended-length verbatim path prefixes (`\\?\` and `\\?\UNC\`) rejected by Inno Setup and NSIS.

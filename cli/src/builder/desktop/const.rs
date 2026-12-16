@@ -182,6 +182,14 @@ pub(crate) const DEB_POSTINST_SCRIPT: &str = "#!/bin/sh\nset -e\nif command -v u
 /// Minimum macOS version declared inside generated `.app/Contents/Info.plist`.
 pub(crate) const MACOS_MIN_SYSTEM_VERSION: &str = "12.0";
 
+/// Maximum `hdiutil create` attempts used to ride out transient macOS `Resource busy` lockouts.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_HDIUTIL_MAX_ATTEMPTS: u32 = 5;
+
+/// Linear per-attempt backoff base duration in seconds between `hdiutil create` retries.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_HDIUTIL_BACKOFF_SECS: u64 = 1;
+
 /// XML property list template used to generate macOS `.app/Contents/Info.plist`.
 pub(crate) const MACOS_INFO_PLIST_TEMPLATE: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleDevelopmentRegion</key>\n  <string>en</string>\n  <key>CFBundleDisplayName</key>\n  <string>{{APP_NAME}}</string>\n  <key>CFBundleExecutable</key>\n  <string>{{BIN_NAME}}</string>\n  <key>CFBundleIconFile</key>\n  <string>{{ICON_FILE}}</string>\n  <key>CFBundleIdentifier</key>\n  <string>{{BUNDLE_ID}}</string>\n  <key>CFBundleInfoDictionaryVersion</key>\n  <string>6.0</string>\n  <key>CFBundleName</key>\n  <string>{{APP_NAME}}</string>\n  <key>CFBundlePackageType</key>\n  <string>APPL</string>\n  <key>CFBundleShortVersionString</key>\n  <string>{{VERSION}}</string>\n  <key>CFBundleVersion</key>\n  <string>{{VERSION}}</string>\n  <key>LSMinimumSystemVersion</key>\n  <string>{{MIN_OS}}</string>\n  <key>NSHighResolutionCapable</key>\n  <true/>\n</dict>\n</plist>\n";
 
