@@ -367,6 +367,23 @@ impl EuvResponsiveGrid {
             Width::Min(Length::Number(0.0))
             Flex::AlignItems(AlignItems::Stretch)
         };
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                for &child_id in children.iter() {
+                    if let Some(child_node) = tree.get_node_mut(child_id) {
+                        let lay: &mut LayoutStyle = child_node.get_mut_style().get_mut_layout();
+                        let _: &mut LayoutStyle = lay
+                            .set_min_width(Length::Number(0.0))
+                            .set_align_self(AlignSelf::Stretch);
+                        if matches!(lay.get_height(), Length::Auto) {
+                            let _: &mut LayoutStyle = lay.set_flex_grow(1.0);
+                        }
+                        tree.mark_dirty(child_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                }
+            },
+            (),
+        );
         let cell_nodes: Vec<NodeId> = children
             .iter()
             .copied()

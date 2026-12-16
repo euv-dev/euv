@@ -562,6 +562,9 @@ impl EuvMermaid {
         }
         let column_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Width::Max(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::One)
             Paint::Background(eva.get_background())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_lg()))
@@ -614,7 +617,11 @@ impl EuvMermaid {
         let scroll_style: Style = style! {
             inline_scroll_st
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Width::Max(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::One)
             Flex::AlignItems(AlignItems::Start)
+            Layout::Overflow(Overflow::Scroll)
         };
         let canvas_secondary_style: Style = style! {
             Width::Size(Length::Number(nat_sz.get_width()))

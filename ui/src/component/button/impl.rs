@@ -392,7 +392,7 @@ impl EuvButton {
                 geometry.get_control_sm(),
                 SPACE_SM,
                 12.0,
-                geometry.get_radius_sm(),
+                geometry.get_radius_md(),
             ),
             EuvButtonSize::Default => (
                 geometry.get_control_md(),
