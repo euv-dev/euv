@@ -1530,3 +1530,112 @@ fn code_block_fullscreen_long_content_scrolls_vertically_with_gutter_in_sync() {
     );
     clear_provided_theme();
 }
+
+#[test]
+fn mermaid_fullscreen_fills_viewport_width_and_preserves_aspect_ratio_without_toolbar_overlap() {
+    ReactiveRuntime::reset();
+    reset_fullscreen_state();
+    EuvOverlayStack::dismiss_all();
+    clear_provided_theme();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(1200, 800)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("mermaid fullscreen app");
+    let root_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let root_set: Rc<Cell<NodeId>> = Rc::clone(&root_slot);
+    let _: NodeId = app.mount(move || {
+        let diag: NodeId = EuvMermaid::new(
+            "graph LR\n  A[Agent] --> B[Tool]\n  B --> C[Result]".to_string(),
+            tokens,
+        )
+        .mount();
+        root_set.set(diag);
+        let host_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+        };
+        view! {
+            column {
+                style: host_st
+                { diag }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("mermaid init frame");
+    let fs_btn: NodeId = find_visible_button_by_label(&app, FULLSCREEN_BTN_ENTER_LABEL, 0)
+        .expect("mermaid fullscreen button");
+    click_node_center(&mut app, fs_btn);
+    assert!(is_fullscreen_active());
+    let (canvas_rect, button_rects): (Rect, Vec<Rect>) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut portal_opt: Option<NodeId> = None;
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if node.get_alive()
+                    && matches!(node.get_kind(), NodeKind::Portal)
+                    && node.style_ref().get_layout().get_display() == Display::Flex
+                {
+                    portal_opt = Some(NodeId::new(idx as u32, node.get_generation()));
+                    break;
+                }
+            }
+            let portal_id: NodeId = portal_opt.expect("active mermaid fullscreen portal");
+            let mut cv_rect: Rect = Rect::default();
+            let mut btns: Vec<Rect> = Vec::new();
+            let mut stack: Vec<NodeId> = vec![portal_id];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if matches!(node.get_kind(), NodeKind::Canvas(_))
+                        && let Some(r) = tree.node_screen_bounds(nid)
+                        && r.get_width() > 200.0
+                    {
+                        cv_rect = r;
+                    }
+                    if node
+                        .a11y_props_ref()
+                        .is_some_and(|p: &A11yProps| p.get_role() == A11yRole::Button)
+                        && let Some(r) = tree.node_screen_bounds(nid)
+                        && r.get_width() > 0.5
+                    {
+                        btns.push(r);
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            btns.sort_by(|a: &Rect, b: &Rect| {
+                a.get_x().partial_cmp(&b.get_x()).unwrap_or(Ordering::Equal)
+            });
+            (cv_rect, btns)
+        },
+        (Rect::default(), Vec::new()),
+    );
+    assert!(
+        canvas_rect.get_width() >= 1100.0,
+        "fullscreen mermaid diagram must fill available width (~1168px on 1200px viewport), got {:?}",
+        canvas_rect
+    );
+    assert!(
+        canvas_rect.get_height() >= 160.0,
+        "fullscreen mermaid diagram must preserve proportional height, got {:?}",
+        canvas_rect
+    );
+    assert!(
+        button_rects.len() >= 4,
+        "expected fullscreen toolbar buttons"
+    );
+    for pair in button_rects.windows(2) {
+        let gap: f32 = pair[1].get_x() - pair[0].right();
+        assert!(
+            gap >= SPACE_SM - 1.0,
+            "fullscreen toolbar buttons must not overlap and keep >= SPACE_SM gap (got {gap}, left={:?}, right={:?})",
+            pair[0],
+            pair[1]
+        );
+    }
+    reset_fullscreen_state();
+    EuvOverlayStack::dismiss_all();
+    clear_provided_theme();
+}

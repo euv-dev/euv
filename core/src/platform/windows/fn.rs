@@ -384,6 +384,16 @@ unsafe extern "system" {
     ///
     /// - `i32` - Previous visibility state.
     fn ShowWindow(hwnd: isize, cmd_show: i32) -> i32;
+    /// Returns non-zero when a Win32 window is currently maximized.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Window `HWND`.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero if maximized.
+    fn IsZoomed(hwnd: isize) -> i32;
     /// Updates a Win32 window title.
     ///
     /// # Arguments
@@ -5584,6 +5594,26 @@ pub(crate) fn win32_set_visible(hwnd: usize, visible: bool) {
     // SAFETY: Valid Win32 `ShowWindow` call.
     unsafe {
         let _: i32 = ShowWindow(hwnd as isize, if visible { SW_SHOW } else { SW_HIDE });
+    }
+}
+
+/// Toggles Win32 window maximization (`SW_MAXIMIZE` / `SW_RESTORE`) without entering borderless fullscreen.
+///
+/// # Arguments
+///
+/// - `usize` - `HWND`.
+pub(crate) fn win32_toggle_maximize(hwnd: usize) {
+    if hwnd == 0 {
+        return;
+    }
+    // SAFETY: Valid Win32 `IsZoomed` and `ShowWindow` calls.
+    unsafe {
+        let cmd: i32 = if IsZoomed(hwnd as isize) != 0 {
+            SW_RESTORE
+        } else {
+            SW_MAXIMIZE
+        };
+        let _: i32 = ShowWindow(hwnd as isize, cmd);
     }
 }
 

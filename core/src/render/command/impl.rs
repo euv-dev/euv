@@ -3665,12 +3665,28 @@ impl PaintPass {
                     } else {
                         0.0
                     };
+                    let input_scroll: Point = node.layout_box.get_scroll_offset();
+                    let input_scroll_x: f32 = if input_scroll.get_x().is_finite() {
+                        input_scroll.get_x().max(0.0)
+                    } else {
+                        0.0
+                    };
+                    let input_scroll_y: f32 = if input_scroll.get_y().is_finite() {
+                        input_scroll.get_y().max(0.0)
+                    } else {
+                        0.0
+                    };
                     let run_rect: Rect = if input_state.get_multiline() {
+                        let content_h: f32 = node
+                            .layout_box
+                            .get_content_size()
+                            .get_height()
+                            .max(shifted_content.get_height());
                         Rect::new(
-                            text_origin_x,
-                            shifted_content.get_y(),
+                            text_origin_x - input_scroll_x,
+                            shifted_content.get_y() - input_scroll_y,
                             text_avail_w,
-                            shifted_content.get_height(),
+                            content_h,
                         )
                     } else {
                         text_style.set_overflow(TextOverflow::Clip);
@@ -3687,16 +3703,12 @@ impl PaintPass {
                                 .ceil()
                                 + 4.0
                         };
-                        let run_w: f32 = (text_avail_w + single_line_pan_offset).max(full_text_w);
+                        let eff_pan_x: f32 = single_line_pan_offset.max(input_scroll_x);
+                        let run_w: f32 = (text_avail_w + eff_pan_x).max(full_text_w);
                         let v_off_phys: f32 =
                             (((shifted_content.get_height() - line_h) * 0.5) * scale).round();
                         let text_y: f32 = (cy0 + total_off_y + v_off_phys) * inv_scale;
-                        Rect::new(
-                            text_origin_x - single_line_pan_offset,
-                            text_y,
-                            run_w,
-                            line_h,
-                        )
+                        Rect::new(text_origin_x - eff_pan_x, text_y, run_w, line_h)
                     };
                     let caret_at_line_start: bool = caret_text.is_empty()
                         || (input_state.get_multiline() && caret_text.ends_with('\n'));

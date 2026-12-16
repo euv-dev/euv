@@ -536,6 +536,7 @@ impl WindowController for AndroidPlatform {
             }
             WindowCommand::SetSize(id, _, _)
             | WindowCommand::SetPosition(id, _, _)
+            | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetResizable(id, _)
             | WindowCommand::SetDecorations(id, _)
             | WindowCommand::SetAlwaysOnTop(id, _)

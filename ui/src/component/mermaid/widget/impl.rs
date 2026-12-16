@@ -301,9 +301,17 @@ impl EuvMermaid {
             let modal_title_str: &str = fs_title_rc.as_deref().unwrap_or(badge);
             let safe_sig: Signal<SafeAreaInsets> = ctx_fs_copy.get_safe_area();
             let vp_sig: Signal<Size> = ctx_fs_copy.get_viewport_size();
+            let init_vp: Size = vp_sig.get_untracked();
             let init_fs: FullscreenSafeLayout =
-                resolve_fullscreen_safe_layout(vp_sig.get_untracked(), safe_sig.get_untracked());
+                resolve_fullscreen_safe_layout(init_vp, safe_sig.get_untracked());
             let init_body: Edges = init_fs.get_body_padding();
+            let modal_aspect_ratio: f32 = (modal_base_h / modal_base_w.max(1.0)).max(0.1);
+            let init_avail_w: f32 = (init_vp.get_width()
+                - (SPACE_MD + init_body.get_left())
+                - (SPACE_MD + init_body.get_right()))
+            .max(240.0);
+            let init_fit_w: f32 = init_avail_w.max(modal_base_w);
+            let init_fit_h: f32 = (init_fit_w * modal_aspect_ratio).max(160.0);
             let mut modal_scroll_st: Style = Style::default();
             modal_scroll_st
                 .get_mut_layout()
@@ -380,6 +388,7 @@ impl EuvMermaid {
                 Text::Overflow(TextOverflow::Clip)
             };
             let text_quaternary_style: Style = style! {
+                Flex::Grow(FlexFactor::One)
                 Flex::Shrink(FlexFactor::One)
                 Width::Min(Length::Number(0.0))
                 Layout::Overflow(Overflow::Hidden)
@@ -391,7 +400,7 @@ impl EuvMermaid {
             let row_ninth_style: Style = style! {
                 Flex::Shrink(FlexFactor::None)
                 Flex::AlignItems(AlignItems::Center)
-                Space::Gap(Length::Number(SPACE_XS))
+                Space::Gap(Length::Number(SPACE_SM))
             };
             let view_secondary_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -414,8 +423,8 @@ impl EuvMermaid {
                 Interact::StopScroll(Toggle::On)
             };
             let canvas_quaternary_style: Style = style! {
-                Width::Size(Length::Number(modal_base_w))
-                Height::Size(Length::Number(modal_base_h))
+                Width::Size(Length::Number(init_fit_w))
+                Height::Size(Length::Number(init_fit_h))
                 Flex::Shrink(FlexFactor::None)
                 Interact::Cursor(CursorIcon::Grab)
             };
@@ -487,8 +496,19 @@ impl EuvMermaid {
                 });
                 let _: Effect = Effect::new(move || {
                     let depth_z: f32 = zoom_sig.get();
-                    let next_w: f32 = (modal_base_w * depth_z).max(240.0);
-                    let next_h: f32 = (modal_base_h * depth_z).max(160.0);
+                    let cur_vp: Size = vp_sig.get();
+                    let cur_safe: SafeAreaInsets = safe_sig.get();
+                    let cur_fs: FullscreenSafeLayout =
+                        resolve_fullscreen_safe_layout(cur_vp, cur_safe);
+                    let cur_body: Edges = cur_fs.get_body_padding();
+                    let avail_w: f32 = (cur_vp.get_width()
+                        - (SPACE_MD + cur_body.get_left())
+                        - (SPACE_MD + cur_body.get_right()))
+                    .max(240.0);
+                    let fit_w: f32 = avail_w.max(modal_base_w);
+                    let fit_h: f32 = (fit_w * modal_aspect_ratio).max(160.0);
+                    let next_w: f32 = (fit_w * depth_z).max(240.0);
+                    let next_h: f32 = (fit_h * depth_z).max(160.0);
                     if !fs_open.get_untracked() {
                         return;
                     }

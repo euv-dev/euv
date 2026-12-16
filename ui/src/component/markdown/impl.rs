@@ -461,12 +461,12 @@ impl CodeThemePalette {
         match kind {
             CodeTokenKind::Plain => (self.get_foreground(), FontWeight::Normal),
             CodeTokenKind::Keyword => (self.get_keyword(), FontWeight::Bold),
-            CodeTokenKind::Control | CodeTokenKind::Constant => {
-                (self.get_control(), FontWeight::Bold)
-            }
+            CodeTokenKind::Control => (self.get_control(), FontWeight::Bold),
+            CodeTokenKind::Constant => (self.get_number(), FontWeight::Normal),
             CodeTokenKind::SelfKeyword => (self.get_self_keyword(), FontWeight::Bold),
-            CodeTokenKind::Operator => (self.get_operator(), FontWeight::Normal),
-            CodeTokenKind::AssignOperator => (self.get_punct_dot(), FontWeight::Normal),
+            CodeTokenKind::Operator | CodeTokenKind::AssignOperator => {
+                (self.get_operator(), FontWeight::Normal)
+            }
             CodeTokenKind::Type => (self.get_ty(), FontWeight::Normal),
             CodeTokenKind::PrimitiveType => (self.get_primitive(), FontWeight::Normal),
             CodeTokenKind::Function | CodeTokenKind::Macro => {
@@ -1103,10 +1103,13 @@ impl EuvCodeBlock {
             Text::SelectMode(TextSelectMode::None)
         };
         let row_tenth_style: Style = style! {
-            Flex::Shrink(FlexFactor::None)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
             Flex::Wrap(FlexWrap::NoWrap)
             Space::Gap(Length::Number(SPACE_XS))
             Flex::AlignItems(AlignItems::Center)
+            Layout::Overflow(Overflow::Hidden)
         };
         let view_quaternary_style: Style = style! {
             Width::Size(Length::Number(9.0))
@@ -1127,12 +1130,10 @@ impl EuvCodeBlock {
             Paint::Background(live_palette.get_success())
         };
         let row_eleventh_style: Style = style! {
-            Flex::Shrink(FlexFactor::One)
+            Flex::Shrink(FlexFactor::None)
             Flex::Wrap(FlexWrap::NoWrap)
-            Width::Min(Length::Number(0.0))
             Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(SPACE_XS))
-            Layout::Overflow(Overflow::Hidden)
+            Space::Gap(Length::Number(SPACE_SM))
         };
         let view_seventh_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -2987,6 +2988,7 @@ impl EuvMarkdownInlineCode {
             .set_width(Length::FitContent)
             .set_max_width(Length::Percent(100.0))
             .set_padding(Edges::symmetric(1.0, SPACE_XS))
+            .set_margin(Edges::symmetric(0.0, 3.0))
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
             .set_overflow(Overflow::Hidden);
@@ -3797,6 +3799,7 @@ impl EuvMarkdownParagraph {
                     .set_align_items(AlignItems::Center)
                     .set_max_width(Length::Percent(100.0))
                     .set_padding(Edges::symmetric(1.0, SPACE_XS))
+                    .set_margin(Edges::symmetric(0.0, 3.0))
                     .set_overflow(Overflow::Hidden);
                 row_st
                     .get_mut_paint()
@@ -5717,6 +5720,7 @@ impl EuvMarkdownTable {
         };
         let row_quaternary_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::None)
             Space::Padding(init_fs.get_header_padding())
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Flex::AlignItems(AlignItems::Center)
@@ -5729,6 +5733,7 @@ impl EuvMarkdownTable {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
             Width::Min(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
             Text::Size(Length::Number(13.0))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(header_surface.get_fg())

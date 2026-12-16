@@ -209,6 +209,7 @@ impl WindowController for HeadlessPlatform {
             | WindowCommand::SetDecorations(id, _)
             | WindowCommand::SetAlwaysOnTop(id, _)
             | WindowCommand::SetFullscreen(id, _)
+            | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetVisible(id, _)
             | WindowCommand::SetCursor(id, _)
             | WindowCommand::SetIme(id, _, _)

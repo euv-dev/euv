@@ -70,6 +70,37 @@ impl WindowConfig {
         self.set_width(width.max(1)).set_height(height.max(1))
     }
 
+    /// Sets the minimum logical `(width, height)` enforced on desktop platforms.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable window config.
+    /// - `u32` - Minimum logical width clamped to at least `1`.
+    /// - `u32` - Minimum logical height clamped to at least `1`.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Mutable reference for fluent setter chaining.
+    pub fn set_min_window_size(&mut self, width: u32, height: u32) -> &mut Self {
+        self.min_size = Some((width.max(1), height.max(1)));
+        self
+    }
+
+    /// Returns the optional minimum logical `(width, height)` constraint.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Window configuration.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(u32, u32)>` - Minimum logical window dimensions if set.
+    #[must_use]
+    pub fn min_size_value(&self) -> Option<(u32, u32)> {
+        let Self { min_size, .. } = self;
+        *min_size
+    }
+
     /// Returns the optional initial window position.
     ///
     /// # Arguments

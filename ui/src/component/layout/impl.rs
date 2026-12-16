@@ -1729,6 +1729,7 @@ impl EuvAppShell {
         let mut content_column: NodeId = NodeId::default();
         let mut desktop_top_chrome: NodeId = NodeId::default();
         let mut desktop_top_bar: NodeId = NodeId::default();
+        let mut desktop_top_left_group: NodeId = NodeId::default();
         let mut desktop_top_divider: NodeId = NodeId::default();
         let mut desktop_brand_row: NodeId = NodeId::default();
         let mut desktop_brand_txt: NodeId = NodeId::default();
@@ -2318,6 +2319,7 @@ impl EuvAppShell {
                             node_ref: desktop_top_bar
                             style: row_sixth_style
                             row {
+                                node_ref: desktop_top_left_group
                                 style: row_seventh_style
                                 row {
                                     node_ref: desktop_brand_row
@@ -2427,6 +2429,43 @@ impl EuvAppShell {
         };
         Self::bind_brand_row_interaction(&mut ctx, top_brand_row, tokens);
         Self::bind_brand_row_interaction(&mut ctx, drawer_brand_row, tokens);
+        let last_header_click: Rc<Cell<Option<(u64, Point)>>> = Rc::new(Cell::new(None));
+        let header_dbl_ctx: Context = ctx.clone();
+        let header_bar_node: NodeId = desktop_top_bar;
+        let header_left_node: NodeId = desktop_top_left_group;
+        let header_crumb_node: NodeId = crumb_txt;
+        let header_sep_node: NodeId = desktop_crumb_sep;
+        ctx.on_click(desktop_top_bar, move |click_event: &Event| {
+            let target_node: NodeId = click_event.get_target();
+            let is_header_surface: bool = target_node == header_bar_node
+                || target_node == header_left_node
+                || target_node == header_crumb_node
+                || target_node == header_sep_node;
+            if !is_header_surface {
+                last_header_click.set(None);
+                return;
+            }
+            let click_pt: Point = match click_event.get_kind() {
+                EventKind::Click(point_val) => *point_val,
+                _ => Point::default(),
+            };
+            let now_ms: u64 = header_dbl_ctx.elapsed_ms();
+            let is_dbl: bool =
+                last_header_click
+                    .get()
+                    .is_some_and(|(prev_ms, prev_pt): (u64, Point)| {
+                        now_ms.saturating_sub(prev_ms) <= SHELL_HEADER_DBLCLICK_MS
+                            && (click_pt.get_x() - prev_pt.get_x())
+                                .hypot(click_pt.get_y() - prev_pt.get_y())
+                                <= SHELL_HEADER_DBLCLICK_DIST_PX
+                    });
+            if is_dbl {
+                last_header_click.set(None);
+                Context::request_toggle_window_maximize();
+            } else {
+                last_header_click.set(Some((now_ms, click_pt)));
+            }
+        });
         if has_custom_brand_action {
             Self::bind_brand_row_interaction(&mut ctx, desktop_brand_row, tokens);
             let brand_a11y: String = brand.clone();

@@ -279,6 +279,12 @@ pub(crate) const OBJC_SEL_SET_LEVEL: &str = "setLevel:\0";
 /// Objective-C selector for `setContentSize:`.
 pub(crate) const OBJC_SEL_SET_CONTENT_SIZE: &str = "setContentSize:\0";
 
+/// Objective-C selector for `setContentMinSize:`.
+pub(crate) const OBJC_SEL_SET_CONTENT_MIN_SIZE: &str = "setContentMinSize:\0";
+
+/// Objective-C selector for `zoom:`.
+pub(crate) const OBJC_SEL_ZOOM: &str = "zoom:\0";
+
 /// Objective-C selector for `setStyleMask:`.
 pub(crate) const OBJC_SEL_SET_STYLE_MASK: &str = "setStyleMask:\0";
 

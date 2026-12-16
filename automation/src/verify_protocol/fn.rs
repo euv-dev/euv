@@ -2751,6 +2751,7 @@ fn sample_steady_state_allocs(frame_id: u64) -> u64 {
 /// # Returns
 ///
 /// - `VerifyRunConfig` - Normalized suite, commit, viewport, and fail-fast configuration.
+#[cfg(any(test, debug_assertions, feature = "devtools"))]
 #[must_use]
 pub(crate) fn verify_run_config_from_request(request: &Value) -> VerifyRunConfig {
     let mut config: VerifyRunConfig = VerifyRunConfig::default();
@@ -3526,6 +3527,7 @@ pub(crate) fn capture_panic_forensics_report() -> VerifyPanicForensicsReportV1 {
 /// # Returns
 ///
 /// - `String` - Normalized JSON response payload.
+#[cfg(any(test, debug_assertions, feature = "devtools"))]
 #[must_use]
 pub(crate) fn dispatch_ai_protocol_json(
     app: Option<&mut App>,
@@ -3643,6 +3645,7 @@ pub(crate) fn dispatch_ai_protocol_json(
 /// # Returns
 ///
 /// - `String` - Normalized JSON response string.
+#[cfg(any(test, debug_assertions, feature = "devtools"))]
 #[must_use]
 pub(crate) fn dispatch_headless_ai_protocol_json(request_json: &str) -> String {
     dispatch_ai_protocol_json(None, None, request_json)

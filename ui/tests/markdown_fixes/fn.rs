@@ -3479,7 +3479,7 @@ fn eva_light_dark_bold_normal_and_diff_align_strictly_with_vscode_extension() {
     assert_eq!(dark_eva.get_background(), Color::hex(0x282C34));
     assert_eq!(dark_eva.get_header_bg(), Color::hex(0x21252B));
     assert_eq!(dark_eva.get_border(), Color::hex(0x181A1F));
-    assert_eq!(dark_eva.get_foreground(), Color::hex(0xB0B7C3));
+    assert_eq!(dark_eva.get_foreground(), Color::hex(0x9DA5B3));
     assert_eq!(dark_eva.get_line_number(), Color::hex(0x535773));
     assert_eq!(dark_eva.get_line_number_active(), Color::hex(0x9DA5B3));
     assert_eq!(dark_eva.get_comment(), Color::hex(0x676E95));
@@ -5267,5 +5267,73 @@ fn markdown_image_apply_loaded_result_covers_loaded_failed_and_detached_paths() 
     };
     scene.with_write(apply_all, ());
     EuvOverlayStack::dismiss_all();
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn markdown_inline_code_symmetric_margins_and_eva_bold_tokens_align() {
+    ReactiveRuntime::reset();
+    let light_eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Light);
+    let dark_eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Dark);
+    for eva in [light_eva, dark_eva] {
+        assert_eq!(
+            eva.token_style(CodeTokenKind::Constant),
+            (eva.get_number(), FontWeight::Normal)
+        );
+        assert_eq!(
+            eva.token_style(CodeTokenKind::AssignOperator),
+            (eva.get_operator(), FontWeight::Normal)
+        );
+    }
+    let attr_spans: Vec<CodeSpan> = tokenize_code_line("#[derive(Debug)]", "rust");
+    assert!(
+        attr_spans.iter().any(|sp: &CodeSpan| {
+            sp.get_text() == "derive" && sp.get_kind() == CodeTokenKind::Macro
+        }),
+        "Rust attribute macro identifier must resolve to Macro bold token: {attr_spans:?}"
+    );
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(640, 240)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("inline code spacing app");
+    let root_id: NodeId = app.mount(move || {
+        EuvMarkdown::new(
+            "已加载 `rust-standards`、`euv` 与 `unit-testing-standards` 规范。".to_string(),
+            tokens,
+        )
+        .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("inline code frame");
+    let pill_margins: Vec<(f32, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<(f32, f32)> = Vec::new();
+            let mut stack: Vec<NodeId> = vec![root_id];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if matches!(node.get_kind(), NodeKind::View)
+                        && node.style_ref().get_paint().get_border().get_width() > 0.0
+                        && node.style_ref().get_layout().get_margin().get_left() > 0.0
+                    {
+                        let m: Edges = node.style_ref().get_layout().get_margin();
+                        out.push((m.get_left(), m.get_right()));
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            out
+        },
+        Vec::new(),
+    );
+    assert_eq!(
+        pill_margins.len(),
+        3,
+        "expected 3 inline code pills, got {pill_margins:?}"
+    );
+    for (left, right) in pill_margins {
+        assert!((left - 3.0).abs() < 0.01 && (right - 3.0).abs() < 0.01);
+    }
     ReactiveRuntime::reset();
 }

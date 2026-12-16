@@ -534,7 +534,7 @@ where
             Text::Size(Length::Number(if monospace { 11.0 } else { 14.0 }))
             Text::Weight(if monospace { FontWeight::SemiBold } else { FontWeight::Bold })
             Text::Color(surf.get_fg())
-            Text::Overflow(TextOverflow::Clip)
+            Text::Overflow(TextOverflow::Ellipsis)
         };
         if monospace {
             let _: &mut TextStyle = label_style.get_mut_text().set_family(FontFamily::Monospace);

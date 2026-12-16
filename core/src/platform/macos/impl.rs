@@ -539,6 +539,18 @@ impl WindowController for MacOsPlatform {
                 record.get_mut_config().set_visible(visible);
                 Ok(())
             }
+            WindowCommand::ToggleMaximize(id) => {
+                let record: &mut MacOsWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                let win_ptr: *mut c_void = record.get_ns_window() as *mut c_void;
+                if !win_ptr.is_null() {
+                    let _: *mut c_void =
+                        objc_send_ptr1(win_ptr, objc_sel(OBJC_SEL_ZOOM), null_mut());
+                }
+                Ok(())
+            }
             WindowCommand::SetFullscreen(id, mode) => {
                 let mut pending_resize: Option<(u32, u32, f32)> = None;
                 let mut pending_safe: Option<SafeAreaInsets> = None;

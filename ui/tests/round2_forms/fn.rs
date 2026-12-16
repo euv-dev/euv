@@ -604,3 +604,117 @@ fn input_trailing_slot_renders_inline_without_text_overlap_or_wrap() {
     let _: FrameStats = app.step_frame().unwrap();
     assert!(clicked.get());
 }
+
+#[test]
+fn euv_textarea_vertical_scroll_advances_offset_and_repaints() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut lines: Vec<String> = Vec::with_capacity(30);
+    for idx in 1..=30 {
+        lines.push(format!(
+            "Line {idx:02}: scrollable multiline textarea content"
+        ));
+    }
+    let text_sig: Signal<String> = Signal::new(lines.join("\n"));
+    let area_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let area_capture: Rc<Cell<NodeId>> = Rc::clone(&area_ref);
+    let mut config: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = config
+        .get_mut_window()
+        .set_size(480, 320)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(config).expect("textarea app");
+    let _: NodeId = app.mount(move || {
+        let area: NodeId = EuvTextarea::new(text_sig, "Notes".to_string(), tokens).mount();
+        area_capture.set(area);
+        let root_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Flex::Direction(FlexDirection::Column)
+        };
+        view! {
+            column {
+                style: root_st
+                { area }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("init textarea frame");
+    let area_id: NodeId = area_ref.get();
+    let bounds: Rect = app
+        .get_scene()
+        .node_screen_bounds(area_id)
+        .expect("textarea bounds");
+    let mut dl_before: DisplayList = DisplayList::default();
+    let vp: Size = app.get_window_state().logical_size();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl_before);
+        },
+        (),
+    );
+    let first_y_before: f32 = dl_before
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::TextRun { rect, text, .. } if text.contains("Line 01") => {
+                Some(rect.get_y())
+            }
+            _ => None,
+        })
+        .expect("Line 01 painted before scroll");
+    let wid: WindowId = app.get_window_state().get_id();
+    let center: Point = Point::new(
+        bounds.get_x() + bounds.get_width() * 0.5,
+        bounds.get_y() + bounds.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(center.get_x(), center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    let _: FrameStats = app.step_frame().expect("scrolled textarea frame");
+    let scroll_y: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(area_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(
+        scroll_y > 40.0,
+        "EuvTextarea vertical wheel scroll must advance scroll_y, got {scroll_y}"
+    );
+    let mut dl_after: DisplayList = DisplayList::default();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl_after);
+        },
+        (),
+    );
+    let first_y_after: f32 = dl_after
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::TextRun { rect, text, .. } if text.contains("Line 01") => {
+                Some(rect.get_y())
+            }
+            _ => None,
+        })
+        .expect("Line 01 painted after scroll");
+    assert!(
+        first_y_after < first_y_before - 30.0,
+        "scrolled textarea paint y must shift upward (before={first_y_before}, after={first_y_after}, scroll_y={scroll_y})"
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(center.get_x(), center.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(center.get_x(), center.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("scrolled textarea click frame");
+}

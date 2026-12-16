@@ -94,7 +94,7 @@ pub const EVA_DARK_HEADER_BG: u32 = 0x21252B;
 /// Exact VS Code `Eva Dark Bold` `editorGroup.border` color (`#181A1F`).
 pub const EVA_DARK_BORDER: u32 = 0x181A1F;
 /// Exact VS Code `Eva Dark Bold` foreground text (`#B0B7C3`).
-pub const EVA_DARK_FG: u32 = 0xB0B7C3;
+pub const EVA_DARK_FG: u32 = 0x9DA5B3;
 /// Exact VS Code `Eva Dark Bold` line number foreground (`#535773`).
 pub const EVA_DARK_LINE_NUM: u32 = 0x535773;
 /// Exact VS Code `Eva Dark Bold` active line number foreground (`#9DA5B3`).

@@ -214,17 +214,10 @@ fn extract_hook_message(info: &PanicHookInfo<'_>) -> String {
 ///
 /// - `&str` - Normalized event kind (`"ui_event"`, `"route"`, `"overlay"`, `"idle"`, etc.).
 /// - `&str` - Concise event detail summary.
+#[cfg(any(debug_assertions, feature = "devtools"))]
 pub(crate) fn record_runtime_breadcrumb(kind: &str, detail: &str) {
-    #[cfg(any(debug_assertions, feature = "devtools"))]
-    {
-        let mut guard: RwLockWriteGuard<'static, InlineRuntimeContextState> =
-            write_runtime_context();
-        guard.push_breadcrumb(kind, detail);
-    }
-    #[cfg(not(any(debug_assertions, feature = "devtools")))]
-    {
-        let _: (&str, &str) = (kind, detail);
-    }
+    let mut guard: RwLockWriteGuard<'static, InlineRuntimeContextState> = write_runtime_context();
+    guard.push_breadcrumb(kind, detail);
 }
 
 /// Updates viewport, scale factor, active route, theme, overlays, and frame sequence when `devtools` is enabled (zero-cost no-op in default production builds).

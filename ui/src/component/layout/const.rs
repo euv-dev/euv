@@ -108,3 +108,9 @@ pub(crate) const SHELL_AUTO_HIDE_TOP_REVEAL_Y: f32 = 16.0;
 
 /// Number of downward scroll ticks suppressed after a route-switch chrome pre-reveal so restored scroll offsets or layout updates never immediately re-hide the bars.
 pub(crate) const SHELL_ROUTE_REVEAL_SUPPRESS_TICKS: u8 = 2;
+
+/// Maximum interval in milliseconds between two clicks on the desktop header bar to toggle window maximization.
+pub(crate) const SHELL_HEADER_DBLCLICK_MS: u64 = 420;
+
+/// Maximum pointer travel distance in logical pixels between two clicks on the desktop header bar to toggle window maximization.
+pub(crate) const SHELL_HEADER_DBLCLICK_DIST_PX: f32 = 16.0;

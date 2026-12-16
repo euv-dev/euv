@@ -1015,12 +1015,16 @@ impl EuvEChart {
             let init_head: Edges = init_fs.get_header_padding();
             let modal_base_min_w: f32 = ECHART_MODAL_MIN_WIDTH.max(modal_min_sz.get_width());
             let modal_base_min_h: f32 = ECHART_MODAL_MIN_HEIGHT.max(modal_min_sz.get_height());
-            let init_canvas_w: f32 =
+            let aspect_ratio: f32 = if modal_base_min_w > 1.0 && modal_base_min_h > 1.0 {
+                (modal_base_min_h / modal_base_min_w).clamp(0.5625, 0.85)
+            } else {
+                0.5625
+            };
+            let init_avail_w: f32 =
                 (init_vp.get_width() - init_body.get_left() - init_body.get_right())
                     .max(modal_base_min_w);
-            let init_canvas_h: f32 =
-                (init_vp.get_height() - 56.0 - init_head.get_top() - init_body.get_bottom())
-                    .max(modal_base_min_h);
+            let init_canvas_w: f32 = init_avail_w;
+            let init_canvas_h: f32 = (init_canvas_w * aspect_ratio).max(modal_base_min_h);
             let mut modal_scroll_st: Style = Style::default();
             modal_scroll_st
                 .get_mut_layout()
@@ -1076,6 +1080,7 @@ impl EuvEChart {
                 Paint::Background(modal_header_surface.get_bg())
             };
             let text_tertiary_style: Style = style! {
+                Flex::Grow(FlexFactor::One)
                 Flex::Shrink(FlexFactor::One)
                 Width::Min(Length::Number(0.0))
                 Layout::Overflow(Overflow::Hidden)
@@ -1087,7 +1092,7 @@ impl EuvEChart {
             let row_quaternary_style: Style = style! {
                 Flex::Shrink(FlexFactor::None)
                 Flex::AlignItems(AlignItems::Center)
-                Space::Gap(Length::Number(SPACE_XS))
+                Space::Gap(Length::Number(SPACE_SM))
             };
             let view_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
@@ -1218,14 +1223,12 @@ impl EuvEChart {
                         resolve_fullscreen_safe_layout(box_size, safe);
                     let fs_head: Edges = fs_lay.get_header_padding();
                     let fs_body: Edges = fs_lay.get_body_padding();
-                    let next_w: f32 =
+                    let avail_w: f32 =
                         (box_size.get_width() - fs_body.get_left() - fs_body.get_right())
-                            .max(modal_base_min_w)
-                            * depth_z;
-                    let next_h: f32 =
-                        (box_size.get_height() - 56.0 - fs_head.get_top() - fs_body.get_bottom())
-                            .max(modal_base_min_h)
-                            * depth_z;
+                            .max(modal_base_min_w);
+                    let base_h: f32 = (avail_w * aspect_ratio).max(modal_base_min_h);
+                    let next_w: f32 = avail_w * depth_z;
+                    let next_h: f32 = base_h * depth_z;
                     let pct_label: String = format!("{}%", (depth_z * 100.0).round() as u32);
                     handle_safe.with_write(
                         |tree: &mut SceneTree| {

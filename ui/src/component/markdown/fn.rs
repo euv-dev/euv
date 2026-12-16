@@ -278,6 +278,8 @@ fn scan_code_line_ranges_stateful<CallbackFn>(
     let mut saw_fn_decl: bool = false;
     let mut in_param_list: bool = false;
     let mut param_paren_depth: usize = 0;
+    let mut in_rust_attr: bool = false;
+    let mut rust_attr_bracket_depth: usize = 0;
     while item_index < len {
         let ch: u8 = bytes[item_index];
         if ch == CODE_BYTE_SLASH && item_index + 1 < len && bytes[item_index + 1] == CODE_BYTE_SLASH
@@ -307,6 +309,8 @@ fn scan_code_line_ranges_stateful<CallbackFn>(
             } else {
                 item_index + 1
             };
+            in_rust_attr = true;
+            rust_attr_bracket_depth = 0;
             emit(item_index, attr_prefix_end, CodeTokenKind::Macro);
             item_index = attr_prefix_end;
             continue;
@@ -435,8 +439,11 @@ fn scan_code_line_ranges_stateful<CallbackFn>(
             if word == KW_FN || word == KW_FUNCTION || word == KW_DEF {
                 saw_fn_decl = true;
             }
-            let kind: CodeTokenKind =
-                classify_code_ident(word, bytes, start, item_index, lang, in_param_list);
+            let kind: CodeTokenKind = if in_rust_attr && rust_attr_bracket_depth > 0 {
+                CodeTokenKind::Macro
+            } else {
+                classify_code_ident(word, bytes, start, item_index, lang, in_param_list)
+            };
             emit(start, item_index, kind);
             continue;
         }
@@ -482,6 +489,9 @@ fn scan_code_line_ranges_stateful<CallbackFn>(
             let slot: u8 = state.get_bracket_depth() % 6;
             let _: &mut CodeTokenizerState =
                 state.set_bracket_depth(state.get_bracket_depth().wrapping_add(1));
+            if in_rust_attr {
+                rust_attr_bracket_depth = rust_attr_bracket_depth.saturating_add(1);
+            }
             item_index += 1;
             emit(start, item_index, CodeTokenKind::Bracket(slot));
             continue;
@@ -489,6 +499,12 @@ fn scan_code_line_ranges_stateful<CallbackFn>(
         if ch == MD_BYTE_RBRACKET {
             let next_depth: u8 = state.get_bracket_depth().saturating_sub(1);
             let _: &mut CodeTokenizerState = state.set_bracket_depth(next_depth);
+            if in_rust_attr {
+                rust_attr_bracket_depth = rust_attr_bracket_depth.saturating_sub(1);
+                if rust_attr_bracket_depth == 0 {
+                    in_rust_attr = false;
+                }
+            }
             item_index += 1;
             emit(start, item_index, CodeTokenKind::Bracket(next_depth % 6));
             continue;
@@ -2731,10 +2747,30 @@ pub(crate) fn expand_inline_words_for_wrap(
     inlines: &[EuvMarkdownInline],
 ) -> Vec<EuvMarkdownInline> {
     let mut out: Vec<EuvMarkdownInline> = Vec::with_capacity(inlines.len() * 2);
-    for seg in inlines.iter() {
+    let total: usize = inlines.len();
+    for (idx, seg) in inlines.iter().enumerate() {
+        let prev_is_chip: bool = idx > 0
+            && matches!(
+                inlines[idx - 1],
+                EuvMarkdownInline::Code(_) | EuvMarkdownInline::Math(_)
+            );
+        let next_is_chip: bool = idx + 1 < total
+            && matches!(
+                inlines[idx + 1],
+                EuvMarkdownInline::Code(_) | EuvMarkdownInline::Math(_)
+            );
         match seg {
             EuvMarkdownInline::Text(source_val) => {
-                push_word_split_inline(source_val.as_str(), 0, &mut out)
+                let mut slice: &str = source_val.as_str();
+                if prev_is_chip {
+                    slice = slice.strip_prefix(' ').unwrap_or(slice);
+                }
+                if next_is_chip {
+                    slice = slice.strip_suffix(' ').unwrap_or(slice);
+                }
+                if !slice.is_empty() {
+                    push_word_split_inline(slice, 0, &mut out);
+                }
             }
             EuvMarkdownInline::Bold(scale_val) => {
                 push_word_split_inline(scale_val.as_str(), 1, &mut out)

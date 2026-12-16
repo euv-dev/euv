@@ -554,6 +554,14 @@ impl WindowController for WindowsPlatform {
                 rec.get_mut_state().set_fullscreen(mode);
                 Ok(())
             }
+            WindowCommand::ToggleMaximize(id) => {
+                let rec: &mut WindowsWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                win32_toggle_maximize(rec.get_hwnd());
+                Ok(())
+            }
             WindowCommand::SetPosition(id, _, _)
             | WindowCommand::SetResizable(id, _)
             | WindowCommand::SetDecorations(id, _)

@@ -845,6 +845,7 @@ pub(crate) fn host_apply_common_window_state(
         }
         WindowCommand::Close(_)
         | WindowCommand::RequestRedraw(_)
+        | WindowCommand::ToggleMaximize(_)
         | WindowCommand::SetCursor(_, _)
         | WindowCommand::SetIme(_, _, _)
         | WindowCommand::SetStatusBarStyle(_, _) => false,

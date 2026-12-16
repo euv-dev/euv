@@ -22,6 +22,12 @@ pub(crate) const SW_SHOW: i32 = 5;
 /// Win32 `SW_HIDE` command constant.
 pub(crate) const SW_HIDE: i32 = 0;
 
+/// Win32 `SW_MAXIMIZE` command constant.
+pub(crate) const SW_MAXIMIZE: i32 = 3;
+
+/// Win32 `SW_RESTORE` command constant.
+pub(crate) const SW_RESTORE: i32 = 9;
+
 /// Win32 `HWND_TOPMOST` sentinel.
 pub(crate) const HWND_TOPMOST: isize = -1;
 
