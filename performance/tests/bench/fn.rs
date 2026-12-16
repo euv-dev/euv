@@ -40,7 +40,7 @@ fn benchmark_suite_produces_valid_metrics_and_json() {
         assert!(matrix_elems.get_ns_per_op() > 0.0);
         assert!(matrix_elems.get_ops_per_sec() > 0.0);
     }
-    let json: String = report_to_json(&report);
+    let json: String = BenchReport::to_json(&report);
     let expected_names: [&str; 29] = [
         "reactive_signal_memo_diamond",
         "reactive_selector_o1_switch",
@@ -75,22 +75,22 @@ fn benchmark_suite_produces_valid_metrics_and_json() {
     for expected in expected_names.iter() {
         assert!(json.contains(expected));
     }
-    let filtered: BenchReport = run_filtered_benchmark_suite(Some("reactive_signal_memo_diamond"));
+    let filtered: BenchReport = BenchReport::run_filtered(Some("reactive_signal_memo_diamond"));
     assert_eq!(filtered.get_metrics().len(), 1);
     assert_eq!(
         filtered.get_metrics()[0].get_name().as_str(),
         "reactive_signal_memo_diamond"
     );
-    let chart_filt: BenchReport = run_filtered_benchmark_suite(Some("ui_echart_clipped_render"));
+    let chart_filt: BenchReport = BenchReport::run_filtered(Some("ui_echart_clipped_render"));
     assert_eq!(chart_filt.get_metrics().len(), 1);
     let chat_filt: BenchReport =
-        run_filtered_benchmark_suite(Some("ui_input_trailing_and_chat_mount"));
+        BenchReport::run_filtered(Some("ui_input_trailing_and_chat_mount"));
     assert_eq!(chat_filt.get_metrics().len(), 1);
 }
 
 #[test]
 fn round_zero_contracts_behave_as_specified() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
     let style: TextStyle = TextStyle::default();
     let sample: &str = "Deterministic text measurement 跨端排版";
@@ -169,7 +169,7 @@ fn stress_matrix_reports_tail_percentiles_ab_parity_and_json() {
         vec![ab_entry, vlist_entry, resize_entry, term_entry],
         Some(ab_summary),
     );
-    let json: String = stress_matrix_to_json(&report);
+    let json: String = StressMatrixReport::to_json(&report);
     for expected in [
         "stress_partial_single_row_update_ab",
         "stress_virtual_list_scroll_tail",
@@ -184,9 +184,10 @@ fn stress_matrix_reports_tail_percentiles_ab_parity_and_json() {
     ] {
         assert!(json.contains(expected), "missing JSON key {expected}");
     }
-    let text: String = format_stress_matrix_report(&report);
+    let text: String = StressMatrixReport::format_text(&report);
     assert!(text.contains("A/B Partial-Layout Damage Parity"));
-    let filtered: StressMatrixReport = run_filtered_stress_matrix(Some("stress_terminal_tui_diff"));
+    let filtered: StressMatrixReport =
+        StressMatrixReport::run_filtered(Some("stress_terminal_tui_diff"));
     assert_eq!(filtered.get_entries().len(), 1);
     assert!(filtered.partial_damage_ab().is_none());
     let portal_entry: StressMatrixEntry = stress_floating_portal_overlay_240hz(24);
@@ -202,7 +203,7 @@ fn stress_matrix_reports_tail_percentiles_ab_parity_and_json() {
         portal_entry.get_detail()
     );
     let chart_report: StressMatrixReport =
-        run_filtered_stress_matrix(Some("stress_echart_clipped_card_240hz"));
+        StressMatrixReport::run_filtered(Some("stress_echart_clipped_card_240hz"));
     assert_eq!(chart_report.get_entries().len(), 1);
     let chart_entry: &StressMatrixEntry = &chart_report.get_entries()[0];
     assert!(
@@ -216,15 +217,15 @@ fn stress_matrix_reports_tail_percentiles_ab_parity_and_json() {
         chart_entry.get_detail()
     );
     let input_report: StressMatrixReport =
-        run_filtered_stress_matrix(Some("stress_input_trailing_and_theme_switch_240hz"));
+        StressMatrixReport::run_filtered(Some("stress_input_trailing_and_theme_switch_240hz"));
     assert_eq!(input_report.get_entries().len(), 1);
     assert!(input_report.get_entries()[0].get_latency().get_iterations() >= 12);
     let chat_report: StressMatrixReport =
-        run_filtered_stress_matrix(Some("stress_chat_stream_markdown_240hz"));
+        StressMatrixReport::run_filtered(Some("stress_chat_stream_markdown_240hz"));
     assert_eq!(chat_report.get_entries().len(), 1);
     assert!(chat_report.get_entries()[0].get_latency().get_iterations() >= 12);
     let pool_report: StressMatrixReport =
-        run_filtered_stress_matrix(Some("stress_resource_pool_ui_isolation_240hz"));
+        StressMatrixReport::run_filtered(Some("stress_resource_pool_ui_isolation_240hz"));
     assert_eq!(pool_report.get_entries().len(), 1);
     assert!(pool_report.get_entries()[0].get_latency().get_iterations() >= 16);
 }
@@ -286,7 +287,7 @@ fn stress_high_refresh_240hz_360hz_stability_reports_metrics_and_parity() {
         vec![scroll_entry, game2d_entry, game3d_cpu, game3d_gpu],
         None,
     );
-    let json: String = stress_matrix_to_json(&report);
+    let json: String = StressMatrixReport::to_json(&report);
     for expected in [
         "stress_scroll_240hz_stability",
         "stress_game2d_240hz_stability",
@@ -309,14 +310,14 @@ fn observability_report_v1_emits_validates_in_process_and_passes_python_schema_v
         stress_partial_single_row_update_ab(4);
     let stress: StressMatrixReport = StressMatrixReport::new(vec![ab_entry], Some(ab_summary));
     let obs: ObservabilityReportV1 =
-        emit_stress_observability_report(&stress, "test-commit-sha", "release");
+        ObservabilityReportV1::from_stress_matrix(&stress, "test-commit-sha", "release");
     assert_eq!(
         obs.get_schema_version().as_str(),
         OBSERVABILITY_SCHEMA_VERSION_V1
     );
     assert_eq!(obs.get_status(), ObservabilityStatus::Pass);
-    assert!(validate_observability_report(&obs).is_ok());
-    let json_text: String = observability_report_to_json(&obs);
+    assert!(ObservabilityReportV1::validate(&obs).is_ok());
+    let json_text: String = ObservabilityReportV1::to_json(&obs);
     assert!(json_text.contains("layout.invalidations"));
     assert!(json_text.contains("layout.passes"));
     assert!(json_text.contains("layout.changed_passes"));
@@ -334,7 +335,7 @@ fn observability_report_v1_emits_validates_in_process_and_passes_python_schema_v
         )
         .with_evidence_refs(vec!["missing-ev-id".to_string()]),
     );
-    let errs: Vec<String> = validate_observability_report(&bad_obs).unwrap_err();
+    let errs: Vec<String> = ObservabilityReportV1::validate(&bad_obs).unwrap_err();
     assert!(errs.len() >= 2);
     let validator_script: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("observability")
@@ -380,7 +381,7 @@ fn adaptive_observability_report_validates_unobservable_null_144hz_ref_and_pytho
     metrics.set_present_outcome(SurfacePresentOutcome::Submitted);
     metrics.set_upload_strategy(UploadStrategy::DirectGpu);
     metrics.set_texture_upload_bytes(0);
-    let report: ObservabilityReportV1 = emit_adaptive_observability_report(
+    let report: ObservabilityReportV1 = ObservabilityReportV1::from_adaptive_metrics(
         &metrics,
         ObservabilityPlatform::Android,
         (
@@ -393,8 +394,8 @@ fn adaptive_observability_report_validates_unobservable_null_144hz_ref_and_pytho
     );
     assert_eq!(report.get_status(), ObservabilityStatus::Inconclusive);
     assert!(report.adaptive_router_snapshot().is_some());
-    assert!(validate_observability_report(&report).is_ok());
-    let json_text: String = observability_report_to_json(&report);
+    assert!(ObservabilityReportV1::validate(&report).is_ok());
+    let json_text: String = ObservabilityReportV1::to_json(&report);
     assert!(json_text.contains("\"status\": \"unobservable\""));
     assert!(json_text.contains("\"value\": null"));
     assert!(json_text.contains("\"timing_source\": \"submission_proxy\""));
@@ -422,7 +423,7 @@ fn adaptive_observability_report_validates_unobservable_null_144hz_ref_and_pytho
         evidence_refs: Vec::new(),
         threshold: None,
     });
-    assert!(validate_observability_report(&fake_zero_report).is_err());
+    assert!(ObservabilityReportV1::validate(&fake_zero_report).is_err());
     let mut bad_proxy_report: ObservabilityReportV1 = report.clone();
     bad_proxy_report.metrics.push(
         ObservabilityMetric::proxy_common(
@@ -435,7 +436,7 @@ fn adaptive_observability_report_validates_unobservable_null_144hz_ref_and_pytho
         )
         .with_timing_source("compositor_measured"),
     );
-    assert!(validate_observability_report(&bad_proxy_report).is_err());
+    assert!(ObservabilityReportV1::validate(&bad_proxy_report).is_err());
     let validator_script: PathBuf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("observability")
         .join("scripts")
@@ -459,7 +460,7 @@ fn adaptive_observability_report_validates_unobservable_null_144hz_ref_and_pytho
 #[test]
 fn parallel_ab_suite_verifies_real_gpu_parity_and_json() {
     let mut engine: GpuComputeLayoutEngine = GpuComputeLayoutEngine::probe();
-    let workers: usize = global_engine_worker_pool().total_threads();
+    let workers: usize = EngineWorkerPool::global().total_threads();
     let ab1: ParallelAbCaseResult = run_parallel_ab1_sparse_reactive(&mut engine, workers, 16);
     let ab3: ParallelAbCaseResult = run_parallel_ab3_massive_grid_20k(&mut engine, workers, 2);
     let ab6: ParallelAbCaseResult = run_parallel_ab6_pipelined_dirty_span(&mut engine, 16);
@@ -496,8 +497,8 @@ fn parallel_ab_suite_verifies_real_gpu_parity_and_json() {
         vec![ab1, ab3, ab6],
         true,
     );
-    let formatted: String = format_parallel_ab_report(&report);
-    let json: String = parallel_ab_report_to_json(&report);
+    let formatted: String = ParallelAbReport::format_text(&report);
+    let json: String = ParallelAbReport::to_json(&report);
     assert!(formatted.contains(PARALLEL_AB1_NAME));
     assert!(json.contains(PARALLEL_AB3_NAME));
     assert!(json.contains(PARALLEL_AB6_NAME));
@@ -599,8 +600,8 @@ fn hotspot_stress_suite_covers_all_five_subsystems_and_visual_quality() {
         assert!(entry.get_bytes_per_op() >= 0.0);
         let _: u64 = entry.get_peak_live_bytes();
     }
-    let text_out: String = format_hotspot_stress_report(&report);
-    let json_out: String = hotspot_stress_to_json(&report);
+    let text_out: String = HotspotStressReport::format_text(&report);
+    let json_out: String = HotspotStressReport::to_json(&report);
     assert!(text_out.contains(HOTSPOT_LAYOUT_DIRTY_10K));
     assert!(text_out.contains(HOTSPOT_LAYOUT_PARALLEL_SOA_10K));
     assert!(text_out.contains(HOTSPOT_SCENE_POINTER_ROUTE_5K));
@@ -608,16 +609,16 @@ fn hotspot_stress_suite_covers_all_five_subsystems_and_visual_quality() {
     assert!(json_out.contains(HOTSPOT_VISUAL_HIDPI_QUALITY));
     assert!(json_out.contains(HOTSPOT_VISUAL_WATER3D_HORIZON));
     let empty_filtered: HotspotStressReport =
-        run_filtered_hotspot_stress_suite(Some("no_matching_hotspot_scenario"));
+        HotspotStressReport::run_filtered(Some("no_matching_hotspot_scenario"));
     assert!(empty_filtered.is_empty());
     assert_eq!(empty_filtered.len(), 0);
-    let empty_text: String = format_hotspot_stress_report(&empty_filtered);
+    let empty_text: String = HotspotStressReport::format_text(&empty_filtered);
     assert!(!empty_text.is_empty());
     let single_filtered: HotspotStressReport =
-        run_filtered_hotspot_stress_suite(Some(HOTSPOT_REACTIVE_DIAMOND_32));
+        HotspotStressReport::run_filtered(Some(HOTSPOT_REACTIVE_DIAMOND_32));
     assert_eq!(single_filtered.len(), 1);
-    let all_none: HotspotStressReport = run_filtered_hotspot_stress_suite(None);
+    let all_none: HotspotStressReport = HotspotStressReport::run_filtered(None);
     assert_eq!(all_none.len(), 17);
-    let all_empty_str: HotspotStressReport = run_filtered_hotspot_stress_suite(Some(""));
+    let all_empty_str: HotspotStressReport = HotspotStressReport::run_filtered(Some(""));
     assert_eq!(all_empty_str.len(), 17);
 }

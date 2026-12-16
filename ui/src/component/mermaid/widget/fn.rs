@@ -43,7 +43,7 @@ fn build_mermaid_local_commands(
 ///
 /// - `Size` - Intrinsic logical canvas dimensions in pixels guaranteed to prevent clipping.
 #[must_use]
-pub fn measure_mermaid_diagram(diagram: &MermaidDiagram) -> Size {
+pub(crate) fn measure_mermaid_diagram(diagram: &MermaidDiagram) -> Size {
     let tokens: ThemeTokens = ThemeTokens::default();
     let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
     let local_cmds: Vec<DrawCommand> = build_mermaid_local_commands(diagram, tokens, eva);
@@ -68,7 +68,7 @@ pub fn measure_mermaid_diagram(diagram: &MermaidDiagram) -> Size {
 /// - `Rect` - Target logical canvas bounds.
 /// - `&mut DisplayList` - Active draw command buffer.
 /// - `ThemeTokens` - Active theme tokens.
-pub fn draw_mermaid_diagram(
+pub(crate) fn draw_mermaid_diagram(
     diagram: &MermaidDiagram,
     bounds: Rect,
     display_list: &mut DisplayList,

@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `u32` - Computed CRC-32 checksum.
 #[must_use]
-pub fn crc32_bytes(data: &[u8]) -> u32 {
+pub(crate) fn crc32_bytes(data: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;
     for &byte_val in data.iter() {
         crc ^= u32::from(byte_val);
@@ -37,7 +37,7 @@ pub fn crc32_bytes(data: &[u8]) -> u32 {
 ///
 /// - `u32` - Computed Adler-32 checksum.
 #[must_use]
-pub fn adler32_bytes(data: &[u8]) -> u32 {
+pub(crate) fn adler32_bytes(data: &[u8]) -> u32 {
     let mut sum_low: u32 = 1;
     let mut sum_high: u32 = 0;
     for &byte_val in data.iter() {
@@ -57,7 +57,7 @@ pub fn adler32_bytes(data: &[u8]) -> u32 {
 ///
 /// - `Vec<u8>` - Compressed RFC 1951 DEFLATE stream.
 #[must_use]
-pub fn deflate_compress(input: &[u8]) -> Vec<u8> {
+pub(crate) fn deflate_compress(input: &[u8]) -> Vec<u8> {
     if input.is_empty() {
         return deflate_store_blocks(input);
     }
@@ -79,7 +79,7 @@ pub fn deflate_compress(input: &[u8]) -> Vec<u8> {
 /// # Returns
 ///
 /// - `io::Result<Vec<u8>>` - Decompressed bytes or error if malformed.
-pub fn deflate_decompress(input: &[u8]) -> io::Result<Vec<u8>> {
+pub(crate) fn deflate_decompress(input: &[u8]) -> io::Result<Vec<u8>> {
     let mut reader: DeflateBitReader<'_> = DeflateBitReader::new(input);
     let mut out: Vec<u8> = Vec::new();
     loop {
@@ -123,7 +123,7 @@ pub fn deflate_decompress(input: &[u8]) -> io::Result<Vec<u8>> {
 ///
 /// - `Vec<u8>` - Complete RFC 1950 zlib byte stream.
 #[must_use]
-pub fn zlib_compress(input: &[u8]) -> Vec<u8> {
+pub(crate) fn zlib_compress(input: &[u8]) -> Vec<u8> {
     let body: Vec<u8> = deflate_compress(input);
     let checksum: u32 = adler32_bytes(input);
     let mut out: Vec<u8> = Vec::with_capacity(body.len() + 6);
@@ -143,7 +143,7 @@ pub fn zlib_compress(input: &[u8]) -> Vec<u8> {
 /// # Returns
 ///
 /// - `io::Result<Vec<u8>>` - Verified decompressed bytes.
-pub fn zlib_decompress(input: &[u8]) -> io::Result<Vec<u8>> {
+pub(crate) fn zlib_decompress(input: &[u8]) -> io::Result<Vec<u8>> {
     if input.len() < 6 {
         return Err(Error::new(ErrorKind::InvalidData, ERR_ZLIB_INVALID));
     }
@@ -178,7 +178,7 @@ pub fn zlib_decompress(input: &[u8]) -> io::Result<Vec<u8>> {
 ///
 /// - `Vec<u8>` - Complete RFC 1952 GZIP byte stream.
 #[must_use]
-pub fn gzip_compress(input: &[u8]) -> Vec<u8> {
+pub(crate) fn gzip_compress(input: &[u8]) -> Vec<u8> {
     let body: Vec<u8> = deflate_compress(input);
     let checksum: u32 = crc32_bytes(input);
     let isize_val: u32 = input.len() as u32;
@@ -199,7 +199,7 @@ pub fn gzip_compress(input: &[u8]) -> Vec<u8> {
 /// # Returns
 ///
 /// - `io::Result<Vec<u8>>` - Verified decompressed bytes.
-pub fn gzip_decompress(input: &[u8]) -> io::Result<Vec<u8>> {
+pub(crate) fn gzip_decompress(input: &[u8]) -> io::Result<Vec<u8>> {
     if input.len() < 18 || input[0] != 0x1F || input[1] != 0x8B || input[2] != 0x08 {
         return Err(Error::new(ErrorKind::InvalidData, ERR_GZIP_INVALID));
     }
@@ -260,7 +260,7 @@ pub fn gzip_decompress(input: &[u8]) -> io::Result<Vec<u8>> {
 ///
 /// - `bool` - `true` when strictly numeric `MAJOR.MINOR.PATCH` without leading zeroes.
 #[must_use]
-pub fn is_valid_numeric_semver(version: &str) -> bool {
+pub(crate) fn is_valid_numeric_semver(version: &str) -> bool {
     let parts: Vec<&str> = version.split('.').collect();
     if parts.len() != 3 {
         return false;
@@ -283,7 +283,7 @@ pub fn is_valid_numeric_semver(version: &str) -> bool {
 ///
 /// - `bool` - `true` when safe to emit into `euv-release.json`.
 #[must_use]
-pub fn is_safe_release_relative_path(relative: &str) -> bool {
+pub(crate) fn is_safe_release_relative_path(relative: &str) -> bool {
     if relative.is_empty() {
         return false;
     }
@@ -315,7 +315,10 @@ pub fn is_safe_release_relative_path(relative: &str) -> bool {
 /// # Returns
 ///
 /// - `io::Result<ReleaseAssetManifest>` - Written manifest inventory or validation error.
-pub fn write_release_manifest(dist_dir: &Path, version: &str) -> io::Result<ReleaseAssetManifest> {
+pub(crate) fn write_release_manifest(
+    dist_dir: &Path,
+    version: &str,
+) -> io::Result<ReleaseAssetManifest> {
     if !is_valid_numeric_semver(version) {
         return Err(Error::new(ErrorKind::InvalidInput, ERR_INVALID_SEMVER));
     }
@@ -331,7 +334,7 @@ pub fn write_release_manifest(dist_dir: &Path, version: &str) -> io::Result<Rele
     let mut has_nonempty_index: bool = false;
     for (relative, full_path) in collected_paths.into_iter() {
         let data: Vec<u8> = fs::read(&full_path)?;
-        let digest: String = sha256_hex(&data);
+        let digest: String = DynamicCrypto::sha256_hex(&data);
         let size: u64 = data.len() as u64;
         if relative == RELEASE_MANIFEST_INDEX_HTML && size > 0 {
             has_nonempty_index = true;
@@ -361,7 +364,7 @@ pub fn write_release_manifest(dist_dir: &Path, version: &str) -> io::Result<Rele
 /// # Returns
 ///
 /// - `io::Result<ReleaseAssetManifest>` - Verified release manifest or integrity error.
-pub fn verify_release_manifest(
+pub(crate) fn verify_release_manifest(
     dist_dir: &Path,
     expected_version: Option<&str>,
     required_files: &[&str],
@@ -417,7 +420,7 @@ pub fn verify_release_manifest(
                 format!("{ERR_MANIFEST_SIZE_MISMATCH}: {rel_path}"),
             ));
         }
-        let actual_sha: String = sha256_hex(&raw_bytes);
+        let actual_sha: String = DynamicCrypto::sha256_hex(&raw_bytes);
         if actual_sha != *entry.get_sha256() {
             return Err(Error::new(
                 ErrorKind::InvalidData,
@@ -448,7 +451,7 @@ pub fn verify_release_manifest(
 ///
 /// - `(usize, usize)` - Tuple of `(v1_matches, v2_matches)`.
 #[must_use]
-pub fn scan_bytes_for_ai_schema(bytes: &[u8]) -> (usize, usize) {
+pub(crate) fn scan_bytes_for_ai_schema(bytes: &[u8]) -> (usize, usize) {
     let v1_hits: usize = count_subslice_occurrences(bytes, AI_SCHEMA_V1_MARKER);
     let v2_hits: usize = count_subslice_occurrences(bytes, AI_SCHEMA_V2_MARKER);
     (v1_hits, v2_hits)
@@ -463,7 +466,7 @@ pub fn scan_bytes_for_ai_schema(bytes: &[u8]) -> (usize, usize) {
 /// # Returns
 ///
 /// - `io::Result<AiSchemaScanReport>` - Match counts across v1, v2, and total `devtools` markers.
-pub fn scan_file_for_ai_schema(path: &Path) -> io::Result<AiSchemaScanReport> {
+pub(crate) fn scan_file_for_ai_schema(path: &Path) -> io::Result<AiSchemaScanReport> {
     let raw: Vec<u8> = fs::read(path)?;
     let (v1_hits, v2_hits): (usize, usize) = scan_bytes_for_ai_schema(&raw);
     let mut extra_hits: usize = 0;
@@ -487,7 +490,7 @@ pub fn scan_file_for_ai_schema(path: &Path) -> io::Result<AiSchemaScanReport> {
 /// # Returns
 ///
 /// - `io::Result<AiSchemaScanReport>` - Clean report on zero matches, or an error on any leak.
-pub fn verify_no_ai_schema_leak(path: &Path) -> io::Result<AiSchemaScanReport> {
+pub(crate) fn verify_no_ai_schema_leak(path: &Path) -> io::Result<AiSchemaScanReport> {
     let report: AiSchemaScanReport = scan_file_for_ai_schema(path)?;
     if report.get_total_matches() > 0 {
         return Err(Error::new(
@@ -514,7 +517,7 @@ pub fn verify_no_ai_schema_leak(path: &Path) -> io::Result<AiSchemaScanReport> {
 /// # Returns
 ///
 /// - `io::Result<u64>` - Total byte length of the written `.zip` file.
-pub fn write_zip_entries(output_path: &Path, entries: &[ZipEntryInput]) -> io::Result<u64> {
+pub(crate) fn write_zip_entries(output_path: &Path, entries: &[ZipEntryInput]) -> io::Result<u64> {
     if let Some(parent) = output_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -577,7 +580,7 @@ pub fn write_zip_entries(output_path: &Path, entries: &[ZipEntryInput]) -> io::R
 /// # Returns
 ///
 /// - `io::Result<u64>` - Final archive byte size after rewrite.
-pub fn append_entries_to_zip(
+pub(crate) fn append_entries_to_zip(
     existing_zip: &Path,
     extra_entries: &[ZipEntryInput],
 ) -> io::Result<u64> {
@@ -674,7 +677,7 @@ pub fn append_entries_to_zip(
 /// # Returns
 ///
 /// - `io::Result<u64>` - Written `.zip` file byte size.
-pub fn archive_directory_to_zip(
+pub(crate) fn archive_directory_to_zip(
     source_dir: &Path,
     output_zip: &Path,
     store_only: bool,
@@ -701,7 +704,7 @@ pub fn archive_directory_to_zip(
 /// # Returns
 ///
 /// - `io::Result<Vec<u8>>` - Gzip-compressed USTAR archive payload bytes.
-pub fn build_tar_gz_bytes(entries: &[TarEntryInput]) -> io::Result<Vec<u8>> {
+pub(crate) fn build_tar_gz_bytes(entries: &[TarEntryInput]) -> io::Result<Vec<u8>> {
     let mut tar_bytes: Vec<u8> = Vec::new();
     for entry in entries.iter() {
         let mut norm_path: String = normalize_archive_entry_name(entry.get_archive_path());
@@ -742,7 +745,10 @@ pub fn build_tar_gz_bytes(entries: &[TarEntryInput]) -> io::Result<Vec<u8>> {
 /// # Returns
 ///
 /// - `io::Result<u64>` - Written `.tar.gz` file byte size.
-pub fn write_tar_gz_entries(output_path: &Path, entries: &[TarEntryInput]) -> io::Result<u64> {
+pub(crate) fn write_tar_gz_entries(
+    output_path: &Path,
+    entries: &[TarEntryInput],
+) -> io::Result<u64> {
     if let Some(parent) = output_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -764,7 +770,7 @@ pub fn write_tar_gz_entries(output_path: &Path, entries: &[TarEntryInput]) -> io
 /// # Returns
 ///
 /// - `io::Result<u64>` - Written `.tar.gz` file byte size.
-pub fn archive_directory_to_tar_gz(
+pub(crate) fn archive_directory_to_tar_gz(
     source_dir: &Path,
     output_tar_gz: &Path,
     root_prefix: Option<&str>,
@@ -793,7 +799,7 @@ pub fn archive_directory_to_tar_gz(
 /// # Returns
 ///
 /// - `io::Result<u64>` - Written archive byte size.
-pub fn archive_directory_auto(
+pub(crate) fn archive_directory_auto(
     source_dir: &Path,
     output_archive: &Path,
     root_prefix: Option<&str>,

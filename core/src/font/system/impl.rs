@@ -678,3 +678,208 @@ impl Drop for NativeTextMetricsGuard {
         });
     }
 }
+
+/// Static associated API wrappers on `SystemFontInfo`.
+impl SystemFontInfo {
+    /// Returns `true` when `ch` belongs to wide CJK, Kana, Hangul, or fullwidth Unicode blocks.
+    ///
+    /// # Arguments
+    ///
+    /// - `char` - Unicode scalar value to classify.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True when the character occupies a full em advance width.
+    #[inline(always)]
+    #[must_use]
+    pub fn is_wide_unicode(ch: char) -> bool {
+        is_wide_unicode(ch)
+    }
+
+    /// Executes `body` with an unwind-safe thread-local native text metrics override without mutating process-wide state.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether native OS glyph advance metrics are enabled inside `body`.
+    /// - `f32` - Active DPI scale factor inside `body`.
+    /// - `BodyFn` - Closure executed under the thread-local text metrics override.
+    ///
+    /// # Returns
+    ///
+    /// - `Ret` - Return value produced by `body`.
+    pub fn with_native_text_metrics<Ret, BodyFn>(enabled: bool, scale: f32, body: BodyFn) -> Ret
+    where
+        BodyFn: FnOnce() -> Ret,
+    {
+        with_native_text_metrics(enabled, scale, body)
+    }
+
+    /// Computes the exact physical-pixel horizontal advance of `ch` under `(style, scale)` for renderer cursor stepping (e.g. spaces and tabs), matching layout metrics 1:1.
+    ///
+    /// # Arguments
+    ///
+    /// - `char` - Unicode scalar value (typically `' '` or `'\t'`).
+    /// - `TextStyle` - Active typography style.
+    /// - `f32` - Active display DPI scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Exact horizontal advance in physical pixels including `letter_spacing * scale`.
+    #[must_use]
+    pub fn measure_effective_glyph_advance_phys(ch: char, style: TextStyle, scale: f32) -> f32 {
+        measure_effective_glyph_advance_phys(ch, style, scale)
+    }
+}
+
+/// Extended static associated API wrappers on `SystemFontInfo`.
+impl SystemFontInfo {
+    /// Shelf-packs measured glyph cells into a tight batched strip layout for single-readback or direct-GPU Web upload.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[(GlyphKey, u32, u32, u32)]` - Slice of `(key, width, height, advance)` entries to pack.
+    /// - `u32` - Maximum strip row width in pixels before wrapping to a new shelf row.
+    /// - `u32` - Recorded readback count (`0` for direct WebGL2/WebGPU canvas upload, `<= 1` for software fallback).
+    ///
+    /// # Returns
+    ///
+    /// - `WebGlyphStripBatch` - Tight strip dimensions and non-overlapping per-glyph placements.
+    #[must_use]
+    pub fn pack_glyph_strip_placements(
+        items: &[(GlyphKey, u32, u32, u32)],
+        max_strip_width: u32,
+        readbacks_performed: u32,
+    ) -> WebGlyphStripBatch {
+        pack_glyph_strip_placements(items, max_strip_width, readbacks_performed)
+    }
+
+    /// Registers an external platform-host native glyph rasterizer callback (for example legacy mobile host bridges).
+    ///
+    /// # Arguments
+    ///
+    /// - `fn(GlyphKey) -> Option<RasterizedGlyph>` - Anti-aliased native glyph rasterizer function pointer.
+    pub fn register_external_glyph_rasterizer(rasterizer: fn(GlyphKey) -> Option<RasterizedGlyph>) {
+        register_external_glyph_rasterizer(rasterizer)
+    }
+
+    /// Registers or clears an external platform-host native grapheme cluster rasterizer callback (for example Android JNI `Canvas.drawText`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<ExternalClusterRasterizerFn>` - Optional native cluster rasterizer function pointer (`None` clears the hook).
+    pub fn register_external_cluster_rasterizer(rasterizer: Option<ExternalClusterRasterizerFn>) {
+        register_external_cluster_rasterizer(rasterizer)
+    }
+
+    /// Decodes a FreeType glyph bitmap into `dst` (RGBA8 for `FT_PIXEL_MODE_BGRA`, alpha8 otherwise) with strict `abs_pitch` row-length clamping across all pixel modes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Source FreeType bitmap bytes (`rows * abs_pitch`).
+    /// - `(u32, u32, i32, u8)` - Source bitmap tuple `(bmp_w, bmp_h, pitch, pixel_mode)`.
+    /// - `(u32, u32, i32, i32)` - Destination layout tuple `(out_w, out_h, dst_x0, dst_y0)`.
+    /// - `&mut Vec<u8>` - Reusable destination coverage or RGBA8 buffer.
+    pub fn decode_freetype_bitmap_into(
+        src: &[u8],
+        src_spec: (u32, u32, i32, u8),
+        dst_spec: (u32, u32, i32, i32),
+        dst: &mut Vec<u8>,
+    ) {
+        decode_freetype_bitmap_into(src, src_spec, dst_spec, dst)
+    }
+
+    /// Resamples a straight RGBA8 bitmap to `dst_dims` using premultiplied bilinear interpolation to preserve clean alpha edges on fixed-strike color emoji bitmaps.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Source straight RGBA8 pixel bytes (`src_w * src_h * 4`).
+    /// - `(u32, u32)` - Source bitmap `(width, height)` in pixels.
+    /// - `(u32, u32)` - Destination bitmap `(width, height)` in pixels.
+    /// - `&mut Vec<u8>` - Reusable destination straight RGBA8 buffer overwritten with resampled pixels.
+    pub fn scale_rgba_bitmap_bilinear(
+        src: &[u8],
+        src_dims: (u32, u32),
+        dst_dims: (u32, u32),
+        dst: &mut Vec<u8>,
+    ) {
+        scale_rgba_bitmap_bilinear(src, src_dims, dst_dims, dst)
+    }
+
+    /// Decodes an oversized FreeType `FT_PIXEL_MODE_BGRA` fixed bitmap strike and bilinearly scales it to `size_px`, writing centered straight RGBA8 pixels into `dst`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw FreeType BGRA bitmap bytes (`bmp_h * abs_pitch`).
+    /// - `(u32, u32, i32)` - Source bitmap tuple `(bmp_w, bmp_h, pitch)`.
+    /// - `f32` - Desired logical-to-physical pixel height.
+    /// - `&mut Vec<u8>` - Reusable straight RGBA8 output buffer overwritten with padded glyph pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `(u32, u32, u32, u32, i16)` - Scaled glyph metrics `(out_w, out_h, advance, advance_q4, bearing_x)`.
+    pub fn decode_and_scale_freetype_color_strike(
+        src_slice: &[u8],
+        src_spec: (u32, u32, i32),
+        size_px: f32,
+        dst: &mut Vec<u8>,
+    ) -> (u32, u32, u32, u32, i16) {
+        decode_and_scale_freetype_color_strike(src_slice, src_spec, size_px, dst)
+    }
+
+    /// Enables or disables process-wide native OS glyph advance metrics across layout, wrapping, and rendering.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` when real OS native fonts are active; `false` for deterministic headless layout.
+    pub fn set_native_text_metrics_enabled(enabled: bool) {
+        set_native_text_metrics_enabled(enabled)
+    }
+
+    /// Updates the process-wide active DPI scale factor used when querying native OS glyph advances during layout.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Active display DPI scale factor (clamped to `[0.5, 4.0]`).
+    pub fn set_native_text_metrics_scale(scale: f32) {
+        set_native_text_metrics_scale(scale)
+    }
+
+    /// Rasterizes missing glyphs on Web onto one GPU-uploadable strip canvas without `getImageData` readbacks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[GlyphKey]` - Missing glyph keys to pack and draw onto the strip surface.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(HtmlCanvasElement, WebGlyphStripBatch)>` - Ready GPU-uploadable strip canvas and placement batch.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn rasterize_web_glyph_strip_surface(
+        keys: &[GlyphKey],
+    ) -> Option<(HtmlCanvasElement, WebGlyphStripBatch)> {
+        rasterize_web_glyph_strip_surface(keys)
+    }
+
+    /// Returns cumulative `getImageData` readbacks executed by the Web software fallback glyph rasterizer.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Total batched readbacks performed on this thread.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn web_font_readback_count() -> u64 {
+        web_font_readback_count()
+    }
+
+    /// Returns cumulative zero-readback GPU glyph strip batches prepared for WebGL2/WebGPU upload.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Total GPU strip batches rendered on this thread.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn web_font_gpu_strip_batch_count() -> u64 {
+        web_font_gpu_strip_batch_count()
+    }
+}

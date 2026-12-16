@@ -941,7 +941,7 @@ where
     });
     let build_toggle_bar = move || -> Vec<NodeId> {
         let cur: usize = active_idx.get();
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let on_first = move |_: &Event| {
             let _: bool = active_idx.set_if_changed(0);
             let _: bool = opt_sig.set(build_a());
@@ -1312,17 +1312,17 @@ fn build_filtered_chart_cards(
 /// # Returns
 ///
 /// - `NodeId` - Mounted ECharts Studio page node.
-pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     state.ensure_charts_loaded();
     let cat_sig: Signal<usize> = state.get_charts_category_idx();
     let event_log: Signal<String> = state.get_charts_event_log();
     let build_filter_bar = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         vec![build_category_filter_row(cat_sig, live_tok)]
     };
     let status_text = move || -> String { event_log.get() };
     let status_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.5))
@@ -1332,7 +1332,7 @@ pub fn mount_charts_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     };
     let build_gallery = move || -> Vec<NodeId> {
         let cat_idx: usize = cat_sig.get();
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let cards: Vec<NodeId> = build_filtered_chart_cards(cat_idx, live_tok, event_log);
         vec![mount_responsive_grid(cards, CHARTS_GRID_MAX_COLS)]
     };

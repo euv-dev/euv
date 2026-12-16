@@ -426,7 +426,7 @@ pub(crate) fn mount_display_placeholder_card(tokens: ThemeTokens) -> NodeId {
 /// # Returns
 ///
 /// - `NodeId` - Mounted display page node.
-pub fn mount_display_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_display_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let cards: Vec<NodeId> = vec![
         mount_display_identity_card(state, tokens),
         mount_display_alerts_card(tokens),

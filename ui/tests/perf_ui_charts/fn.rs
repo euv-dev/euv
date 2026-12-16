@@ -34,7 +34,7 @@ fn new_headless_app(width: u32, height: u32) -> App {
 
 #[test]
 fn echart_hover_skips_data_view_and_layout_while_updating_tooltip_and_retained_static() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut app: App = new_headless_app(800, 600);
     let wid: WindowId = app.get_window_state().get_id();
@@ -91,8 +91,8 @@ fn echart_hover_skips_data_view_and_layout_while_updating_tooltip_and_retained_s
     );
     assert!(hits_second > hits_first);
     let base_hash: u64 = initial_stats.get_frame_hash();
-    let dv_builds_before: u64 = euv_chart_data_view_build_count();
-    let paint_builds_before: u64 = euv_chart_paint_build_count();
+    let dv_builds_before: u64 = EuvEChart::data_view_build_count();
+    let paint_builds_before: u64 = EuvEChart::paint_build_count();
     let mut saw_hover_visual_change: bool = false;
     let mut saw_tooltip_text: bool = false;
     let sample_fracs: [f32; 6] = [0.22, 0.35, 0.50, 0.65, 0.78, 0.42];
@@ -101,9 +101,9 @@ fn echart_hover_skips_data_view_and_layout_while_updating_tooltip_and_retained_s
         let py: f32 = canvas_rect.get_y() + canvas_rect.get_height() * 0.45;
         app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(px, py)));
         let hover_stats: FrameStats = app.step_frame().unwrap();
-        assert_eq!(euv_chart_data_view_build_count(), dv_builds_before);
+        assert_eq!(EuvEChart::data_view_build_count(), dv_builds_before);
         assert_eq!(hover_stats.get_layout_nodes(), 0);
-        assert_eq!(euv_chart_paint_build_count(), paint_builds_before);
+        assert_eq!(EuvEChart::paint_build_count(), paint_builds_before);
         if hover_stats.get_frame_hash() != base_hash {
             saw_hover_visual_change = true;
         }
@@ -128,14 +128,14 @@ fn echart_hover_skips_data_view_and_layout_while_updating_tooltip_and_retained_s
         PointerEvent::mouse(795.0, 595.0),
     ));
     let leave_stats: FrameStats = app.step_frame().unwrap();
-    assert_eq!(euv_chart_data_view_build_count(), dv_builds_before);
+    assert_eq!(EuvEChart::data_view_build_count(), dv_builds_before);
     assert_eq!(leave_stats.get_layout_nodes(), 0);
-    assert_eq!(euv_chart_paint_build_count(), paint_builds_before);
+    assert_eq!(EuvEChart::paint_build_count(), paint_builds_before);
 }
 
 #[test]
 fn echart_lazy_option_loader_defers_offscreen_cards_until_visible() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut app: App = new_headless_app(800, 420);
     let loaded_count: Rc<Cell<usize>> = Rc::new(Cell::new(0));
@@ -158,7 +158,7 @@ fn echart_lazy_option_loader_defers_offscreen_cards_until_visible() {
             }
         };
         scroll_mount.set(scroll_id);
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         for card_idx in 0..6usize {
             let counter: Rc<Cell<usize>> = Rc::clone(&loaded_mount);
             let shell: EuvChartOption = EuvChartOption::default()
@@ -238,7 +238,7 @@ fn app_shell_fps_hud_skips_sub_integer_deltas_and_idle_updates_and_hides_closed_
     assert_eq!(resolve_shell_hz_bucket(60, 60.4), 60);
     assert_eq!(resolve_shell_hz_bucket(60, 120.0), 120);
 
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut app: App = new_headless_app(1280, 800);
     let _: NodeId = app.mount(move || {

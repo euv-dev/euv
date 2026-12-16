@@ -812,7 +812,7 @@ pub(crate) fn run_effect(id: EffectId) {
 }
 
 /// Flushes all pending reactive effects in topological depth order when not inside a batch.
-pub fn flush_effects() {
+pub(crate) fn flush_effects() {
     if is_scene_borrowed() {
         defer_effect_flush_while_borrowed();
         return;
@@ -888,7 +888,7 @@ pub fn flush_effects() {
 /// # Returns
 ///
 /// - `ReturnValue` - Value returned by `operation`.
-pub fn batch<CallbackFn, ReturnValue>(operation: CallbackFn) -> ReturnValue
+pub(crate) fn batch<CallbackFn, ReturnValue>(operation: CallbackFn) -> ReturnValue
 where
     CallbackFn: FnOnce() -> ReturnValue,
 {
@@ -910,7 +910,7 @@ where
 /// # Returns
 ///
 /// - `ReturnValue` - Value returned by `operation`.
-pub fn untracked<CallbackFn, ReturnValue>(operation: CallbackFn) -> ReturnValue
+pub(crate) fn untracked<CallbackFn, ReturnValue>(operation: CallbackFn) -> ReturnValue
 where
     CallbackFn: FnOnce() -> ReturnValue,
 {
@@ -923,7 +923,7 @@ where
 /// # Arguments
 ///
 /// - `CallbackFn` - Cleanup callback executed once when the active scope disposes.
-pub fn on_cleanup<CallbackFn>(cleanup: CallbackFn)
+pub(crate) fn on_cleanup<CallbackFn>(cleanup: CallbackFn)
 where
     CallbackFn: FnOnce() + 'static,
 {
@@ -941,7 +941,7 @@ where
 ///
 /// - `ReactiveStats` - Snapshot of live signals, memos, effects, scopes, and clock.
 #[must_use]
-pub fn reactive_stats() -> ReactiveStats {
+pub(crate) fn reactive_stats() -> ReactiveStats {
     with_runtime_ref(
         |runtime_ref: &ReactiveRuntime| runtime_ref.stats(),
         ReactiveStats::default(),
@@ -954,7 +954,7 @@ pub fn reactive_stats() -> ReactiveStats {
 ///
 /// - `ReactiveGraphMetrics` - Snapshot of live edge count, total edge allocations, and arena capacities.
 #[must_use]
-pub fn reactive_graph_metrics() -> ReactiveGraphMetrics {
+pub(crate) fn reactive_graph_metrics() -> ReactiveGraphMetrics {
     with_runtime_ref(
         |runtime_ref: &ReactiveRuntime| runtime_ref.graph_metrics(),
         ReactiveGraphMetrics::default(),
@@ -973,7 +973,7 @@ pub(crate) fn current_runtime_epoch() -> u64 {
 }
 
 /// Resets the current thread's reactive runtime to an empty slim cold-start state.
-pub fn reset_reactive_runtime() {
+pub(crate) fn reset_reactive_runtime() {
     let _: Result<(), _> = RUNTIME_EPOCH.try_with(|epoch: &Cell<u64>| {
         let next: u64 = epoch.get().wrapping_add(1).max(1);
         epoch.set(next);

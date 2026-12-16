@@ -10,7 +10,7 @@ use super::*;
 /// # Returns
 ///
 /// - `NodeId` - Mounted game engine showcase page node.
-pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let host: GameEngineHost = state.get_game_host().clone();
     let fs_2d_open: Signal<bool> = state.get_game_fullscreen_open();
     let viewport: NodeId = host.mount_viewport(style! {
@@ -25,11 +25,11 @@ pub fn mount_game_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             .set(Game2dPointerState::default());
     }
     let fs_enter_btn: NodeId = mount_game_fullscreen_enter_button(fs_2d_open, tokens);
-    let vp_sig: Signal<Size> = use_viewport_size();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let vp_frame_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let height_val: f32 = adaptive_viewport_height(vp_sig.get().get_height());
-        game_viewport_frame_style(live, height_val)
+        EuvFullscreenButton::game_viewport_frame_style(live, height_val)
     };
     let viewport_frame: NodeId = view! {
         column {
@@ -118,8 +118,8 @@ pub(crate) fn mount_game_fullscreen_portal(
     state: &ShowcaseState,
     route: &'static str,
 ) -> NodeId {
-    let mut ctx: Context = current_context();
-    bind_fullscreen_context(&ctx);
+    let mut ctx: Context = Context::current();
+    EuvFullscreenContext::bind(&ctx);
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let fs_viewport: NodeId = host.mount_viewport(style! {
@@ -135,8 +135,10 @@ pub(crate) fn mount_game_fullscreen_portal(
     if route == ROUTE_GAME {
         mount_game_pointer_aim(state, fs_viewport);
     }
-    let init_dark: ThemeTokens =
-        ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark);
+    let init_dark: ThemeTokens = ThemeTokens::resolve(
+        UiThemeState::live_tokens_untracked(tokens).get_scheme(),
+        ThemeMode::Dark,
+    );
     let init_dark_p: ThemePalette = init_dark.get_palette();
     let audio_btn: NodeId = mount_game_audio_toggle_button(state, tokens, false);
     let exit_btn: NodeId = EuvFullscreenButton::exit(tokens)
@@ -144,7 +146,7 @@ pub(crate) fn mount_game_fullscreen_portal(
         .mount();
     let corner_cluster_style = move || -> Style {
         let (top_inset, right_inset): (f32, f32) =
-            resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
+            EuvFullscreenButton::resolve_corner_insets(vp_sig.get(), safe_sig.get());
         style! {
             Layout::Position(Position::Absolute)
             Space::Inset(Inset::new(Some(top_inset), Some(right_inset), None, None))
@@ -212,9 +214,9 @@ pub(crate) fn mount_game_fullscreen_portal(
     let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
     let focus_state: ShowcaseState = state.clone();
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        on_cleanup(move || {
+        ReactiveRuntime::on_cleanup(move || {
             if fs_cleanup.replace(false) {
-                exit_fullscreen();
+                EuvFullscreenContext::exit();
             }
         });
         let _: Effect = EuvOverlayStack::bind_signal(open, FS_OVERLAY_NAME, Z_INDEX_FULLSCREEN);
@@ -225,7 +227,7 @@ pub(crate) fn mount_game_fullscreen_portal(
             }
             if is_open {
                 if !fs_acquired.replace(true) {
-                    enter_fullscreen();
+                    EuvFullscreenContext::enter();
                 }
                 handle.with_write(
                     |tree: &mut SceneTree| {
@@ -244,10 +246,10 @@ pub(crate) fn mount_game_fullscreen_portal(
                                 .set_pointer_events(PointerEvents::Auto);
                             node_entry.set_style(element_style);
                         }
-                        animate_fullscreen_portal_enter(tree, portal);
+                        EuvFullscreenButton::animate_portal_enter(tree, portal);
                         let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         tree.mark_dirty(portal, dirty_layout | DIRTY_PAINT);
-                        notify_frame_needed();
+                        Context::notify_frame_needed();
                     },
                     (),
                 );
@@ -256,7 +258,7 @@ pub(crate) fn mount_game_fullscreen_portal(
                     focus_state.focus_primary_game_viewport_with_context(route, &focus_ctx);
             } else {
                 if fs_acquired.replace(false) {
-                    exit_fullscreen();
+                    EuvFullscreenContext::exit();
                 }
                 handle.with_write(
                     |tree: &mut SceneTree| {
@@ -269,7 +271,7 @@ pub(crate) fn mount_game_fullscreen_portal(
                     },
                     (),
                 );
-                animate_fullscreen_portal_exit(&ctx_portal, portal, false);
+                EuvFullscreenButton::animate_portal_exit(&ctx_portal, portal, false);
                 focus_state.record_primary_game_viewport(route, inline_viewport);
                 let _: bool =
                     focus_state.focus_primary_game_viewport_with_context(route, &focus_ctx);
@@ -313,7 +315,7 @@ pub(crate) fn mount_game_audio_toggle_button(
         }
     };
     let mute_btn_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let pal: ThemePalette = live.get_palette();
         let geo: ThemeGeometry = live.get_geometry();
         let surf: SurfaceColors = pal.interaction_colors(
@@ -342,7 +344,7 @@ pub(crate) fn mount_game_audio_toggle_button(
         }
     };
     let mute_text_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let pal: ThemePalette = live.get_palette();
         let surf: SurfaceColors = pal.interaction_colors(
             InteractionRole::OutlineSurface,
@@ -417,7 +419,7 @@ pub(crate) fn mount_game_audio_controls_row(
     controls_hint: &'static str,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let audio_session: GameAudioSession = state.get_game_audio().clone();
     let muted_sig: Signal<bool> = state.get_game_audio_muted();
     let route_sig: Signal<String> = state.get_route();
@@ -470,7 +472,7 @@ pub(crate) fn mount_game_audio_controls_row(
         .children(toolbar_buttons)
         .mount();
     let hint_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -512,7 +514,7 @@ pub(crate) fn mount_game_audio_controls_row(
     let was_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let cleanup_active: Rc<Cell<bool>> = Rc::clone(&was_active);
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        on_cleanup(move || {
+        ReactiveRuntime::on_cleanup(move || {
             if cleanup_active.replace(false) {
                 audio_cleanup.silence_and_pause();
             }
@@ -629,7 +631,7 @@ pub(crate) fn bind_node_input_focus_handler(state: &ShowcaseState, node_id: Node
     if already_bound {
         return;
     }
-    let scene: SceneHandle = current_context().get_scene().clone();
+    let scene: SceneHandle = Context::current().get_scene().clone();
     let focus_state: ShowcaseState = state.clone();
     let handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
         focus_state.get_input_focus_opt_out().set(opt_out);
@@ -753,7 +755,7 @@ fn apply_game_quick_action(
                 };
             if let Some(stats) = next_stats {
                 let _: bool = state.get_water_stats().set_if_changed(stats);
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         }
         _ => {}
@@ -786,7 +788,7 @@ fn mount_game_quick_action_buttons(
             let pressed_sig: Signal<bool> = Signal::new(false);
             let label: &'static str = game_quick_action_label(action);
             let button_style = move || -> Style {
-                let live: ThemeTokens = use_live_tokens(tokens);
+                let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 let palette: ThemePalette = live.get_palette();
                 let geometry: ThemeGeometry = live.get_geometry();
                 let hovered: bool = hovered_sig.get();
@@ -812,7 +814,7 @@ fn mount_game_quick_action_buttons(
                 }
             };
             let text_style = move || -> Style {
-                let live: ThemeTokens = use_live_tokens(tokens);
+                let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 let palette: ThemePalette = live.get_palette();
                 let hovered: bool = hovered_sig.get();
                 let pressed: bool = pressed_sig.get();
@@ -882,7 +884,7 @@ fn mount_game_quick_action_buttons(
                 }
             };
             let cancel_state: ShowcaseState = state.clone();
-            current_context().on_pointer_cancel(button_node, move |_: &Event| {
+            Context::current().on_pointer_cancel(button_node, move |_: &Event| {
                 let _: bool = pressed_sig.set_if_changed(false);
                 if matches!(action, GameQuickAction::Fire | GameQuickAction::Boost) {
                     apply_game_quick_action(&cancel_state, route, action, false);
@@ -958,7 +960,7 @@ fn deactivate_game_pointer_aim(state: &ShowcaseState) {
 /// - `&ShowcaseState` - Shared showcase state owning pointer aim state.
 /// - `NodeId` - Interactive arena canvas receiving pointer events.
 fn mount_game_pointer_aim(state: &ShowcaseState, viewport: NodeId) {
-    let scene: SceneHandle = current_context().get_scene().clone();
+    let scene: SceneHandle = Context::current().get_scene().clone();
     let down_scene: SceneHandle = scene.clone();
     let down_state: ShowcaseState = state.clone();
     let down_handler: EventHandler = Rc::new(RefCell::new(move |event: &Event| {

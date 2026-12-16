@@ -112,8 +112,8 @@ fn parse_svg_hex_color(raw: &str, fallback: Color) -> Color {
 ///
 /// - `(u32, u32)` - Exact physical `(width, height)` in device pixels.
 #[must_use]
-pub fn resolve_svg_physical_dimensions(bounds: Rect, scale_factor: f32) -> (u32, u32) {
-    let safe_scale: f64 = f64::from(clamp_viewport_scale(scale_factor));
+pub(crate) fn resolve_svg_physical_dimensions(bounds: Rect, scale_factor: f32) -> (u32, u32) {
+    let safe_scale: f64 = f64::from(ViewportMetrics::clamp_scale(scale_factor));
     let phys_w: u32 = (f64::from(bounds.get_width().max(1.0)) * safe_scale)
         .ceil()
         .max(1.0) as u32;
@@ -134,7 +134,7 @@ pub fn resolve_svg_physical_dimensions(bounds: Rect, scale_factor: f32) -> (u32,
 /// # Returns
 ///
 /// - `usize` - Number of analytic vector primitives emitted (`0` indicates raster fallback was used).
-pub fn paint_svg_document_lossless(
+pub(crate) fn paint_svg_document_lossless(
     document: &SvgDocument,
     bounds: Rect,
     display_list: &mut DisplayList,

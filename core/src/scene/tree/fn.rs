@@ -33,7 +33,10 @@ pub(crate) fn context_monotonic_wall_ms() -> u64 {
 /// # Returns
 ///
 /// - `ReturnValue` - Value returned by `operation`.
-pub fn with_context<CallbackFn, ReturnValue>(ctx: Context, operation: CallbackFn) -> ReturnValue
+pub(crate) fn with_context<CallbackFn, ReturnValue>(
+    ctx: Context,
+    operation: CallbackFn,
+) -> ReturnValue
 where
     CallbackFn: FnOnce() -> ReturnValue,
 {
@@ -55,7 +58,7 @@ where
 /// # Returns
 ///
 /// - `ReturnValue` - Value returned by `operation`.
-pub fn with_current_context<CallbackFn, ReturnValue>(operation: CallbackFn) -> ReturnValue
+pub(crate) fn with_current_context<CallbackFn, ReturnValue>(operation: CallbackFn) -> ReturnValue
 where
     CallbackFn: FnOnce(&Context) -> ReturnValue,
 {
@@ -78,7 +81,7 @@ where
 ///
 /// - `Context` - Currently bound ambient framework context.
 #[must_use]
-pub fn current_context() -> Context {
+pub(crate) fn current_context() -> Context {
     ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| {
         slot.try_borrow()
             .ok()
@@ -93,7 +96,7 @@ pub fn current_context() -> Context {
 ///
 /// - `bool` - Whether `with_context` or `App::mount` is active.
 #[must_use]
-pub fn has_context() -> bool {
+pub(crate) fn has_context() -> bool {
     ACTIVE_CONTEXT.with(|slot: &RefCell<Option<Context>>| {
         slot.try_borrow()
             .map(|borrowed: Ref<'_, Option<Context>>| borrowed.is_some())
@@ -107,7 +110,7 @@ pub fn has_context() -> bool {
 ///
 /// - `PlatformKind` - Execution platform kind.
 #[must_use]
-pub fn current_platform() -> PlatformKind {
+pub(crate) fn current_platform() -> PlatformKind {
     with_current_context(|ctx: &Context| ctx.get_platform())
 }
 
@@ -121,7 +124,7 @@ pub fn current_platform() -> PlatformKind {
 /// # Returns
 ///
 /// - `NodeId` - Created reactive text node handle.
-pub fn mount_reactive_text<CallbackFn>(style: Style, producer: CallbackFn) -> NodeId
+pub(crate) fn mount_reactive_text<CallbackFn>(style: Style, producer: CallbackFn) -> NodeId
 where
     CallbackFn: FnMut() -> String + 'static,
 {
@@ -143,7 +146,7 @@ where
 ///
 /// - `NodeId` - Target scene node handle.
 /// - `CallbackFn` - Reactive `Style` producer closure.
-pub fn bind_style_current<CallbackFn>(node_id: NodeId, producer: CallbackFn)
+pub(crate) fn bind_style_current<CallbackFn>(node_id: NodeId, producer: CallbackFn)
 where
     CallbackFn: FnMut() -> Style + 'static,
 {
@@ -160,7 +163,7 @@ where
 ///
 /// - `NodeId` - Host container node handle.
 /// - `CallbackFn` - Reactive child builder returning ordered `NodeId` values.
-pub fn bind_children_current<CallbackFn>(host: NodeId, builder: CallbackFn)
+pub(crate) fn bind_children_current<CallbackFn>(host: NodeId, builder: CallbackFn)
 where
     CallbackFn: FnMut() -> Vec<NodeId> + 'static,
 {
@@ -178,7 +181,7 @@ where
 ///
 /// - `String` - Owned UTF-8 text string.
 #[must_use]
-pub fn into_text<ValueType>(value: ValueType) -> String
+pub(crate) fn into_text<ValueType>(value: ValueType) -> String
 where
     ValueType: Into<String>,
 {
@@ -190,7 +193,7 @@ where
 /// # Arguments
 ///
 /// - `fn()` - Wakeup callback requesting the next host VSync or `requestAnimationFrame` presentation.
-pub fn register_frame_wakeup(hook: fn()) {
+pub(crate) fn register_frame_wakeup(hook: fn()) {
     FRAME_WAKEUP_HOOK.store(hook as *mut (), Ordering::Release);
     if FRAME_NEEDED.load(Ordering::Acquire) {
         hook();
@@ -198,13 +201,13 @@ pub fn register_frame_wakeup(hook: fn()) {
 }
 
 /// Unregisters any active platform frame-wakeup callback.
-pub fn clear_frame_wakeup() {
+pub(crate) fn clear_frame_wakeup() {
     FRAME_WAKEUP_HOOK.store(null_mut(), Ordering::Release);
 }
 
 /// Marks that pending reactive or scene updates require presentation and invokes the registered wakeup hook on idle-to-dirty edges.
 #[inline(always)]
-pub fn notify_frame_needed() {
+pub(crate) fn notify_frame_needed() {
     if !FRAME_NEEDED.load(Ordering::Relaxed) && !FRAME_NEEDED.swap(true, Ordering::AcqRel) {
         let raw: *mut () = FRAME_WAKEUP_HOOK.load(Ordering::Acquire);
         if !raw.is_null() {
@@ -222,7 +225,7 @@ pub fn notify_frame_needed() {
 /// - `bool` - `true` when at least one reactive or scene invalidation occurred since the previous take.
 #[must_use]
 #[inline(always)]
-pub fn take_frame_needed() -> bool {
+pub(crate) fn take_frame_needed() -> bool {
     FRAME_NEEDED.swap(false, Ordering::AcqRel)
 }
 
@@ -233,12 +236,12 @@ pub fn take_frame_needed() -> bool {
 /// - `bool` - `true` when a new frame presentation has been requested.
 #[must_use]
 #[inline(always)]
-pub fn is_frame_needed() -> bool {
+pub(crate) fn is_frame_needed() -> bool {
     FRAME_NEEDED.load(Ordering::Acquire)
 }
 
 /// Requests that the active application immediately cancel ongoing touch-fling inertia and smooth-scroll momentum.
-pub fn request_cancel_scroll_inertia() {
+pub(crate) fn request_cancel_scroll_inertia() {
     let _: bool = SCROLL_INERTIA_CANCEL_REQUESTED
         .try_with(|flag: &Cell<bool>| {
             flag.set(true);
@@ -253,7 +256,7 @@ pub fn request_cancel_scroll_inertia() {
 ///
 /// - `bool` - `true` when active scroll inertia and smooth-scroll momentum should be halted immediately.
 #[must_use]
-pub fn take_cancel_scroll_inertia_request() -> bool {
+pub(crate) fn take_cancel_scroll_inertia_request() -> bool {
     SCROLL_INERTIA_CANCEL_REQUESTED
         .try_with(|flag: &Cell<bool>| flag.replace(false))
         .unwrap_or(false)
@@ -322,7 +325,7 @@ pub(crate) fn reset_scene_borrow_state() {
 ///
 /// - `&str` - Canonical resolved image URL or asset path.
 /// - `ImageBuffer` - Decoded RGBA8 image buffer.
-pub fn cache_network_image(url: &str, buffer: ImageBuffer) {
+pub(crate) fn cache_network_image(url: &str, buffer: ImageBuffer) {
     let _: Result<(), _> =
         NETWORK_IMAGE_CACHE.try_with(|slot: &RefCell<HashMap<String, ImageBuffer>>| {
             if let Ok(mut map) = slot.try_borrow_mut() {
@@ -361,7 +364,7 @@ fn decode_inline_data_uri_image(url: &str) -> Option<ImageBuffer> {
 ///
 /// - `Option<ImageBuffer>` - Cached RGBA8 image buffer when available.
 #[must_use]
-pub fn cached_network_image(url: &str) -> Option<ImageBuffer> {
+pub(crate) fn cached_network_image(url: &str) -> Option<ImageBuffer> {
     let trimmed: &str = url.trim();
     let hit: Option<ImageBuffer> = NETWORK_IMAGE_CACHE
         .try_with(|slot: &RefCell<HashMap<String, ImageBuffer>>| {
@@ -382,7 +385,7 @@ pub fn cached_network_image(url: &str) -> Option<ImageBuffer> {
 }
 
 /// Clears all entries from the thread-local decoded network image cache and pending waiter registry.
-pub fn clear_network_image_cache() {
+pub(crate) fn clear_network_image_cache() {
     let _: Result<(), _> =
         NETWORK_IMAGE_CACHE.try_with(|slot: &RefCell<HashMap<String, ImageBuffer>>| {
             if let Ok(mut map) = slot.try_borrow_mut() {
@@ -404,7 +407,7 @@ pub fn clear_network_image_cache() {
 ///
 /// - `&str` - Resolved image URL key.
 /// - `Option<ImageBuffer>` - Decoded RGBA8 buffer on success, or `None` on load failure.
-pub fn complete_network_image_load(url: &str, result: Option<ImageBuffer>) {
+pub(crate) fn complete_network_image_load(url: &str, result: Option<ImageBuffer>) {
     if let Some(buf) = result.as_ref() {
         cache_network_image(url, buf.clone());
     }
@@ -434,7 +437,7 @@ pub fn complete_network_image_load(url: &str, result: Option<ImageBuffer>) {
 ///
 /// - `&str` - Resolved asset URL or path to load.
 /// - `NetworkImageCallback` - Callback receiving `Some(ImageBuffer)` on success or `None` on failure.
-pub fn request_network_image(url: &str, on_ready: NetworkImageCallback) {
+pub(crate) fn request_network_image(url: &str, on_ready: NetworkImageCallback) {
     let trimmed: &str = url.trim();
     if trimmed.is_empty() {
         on_ready(None);

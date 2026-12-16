@@ -12,7 +12,7 @@ use super::*;
 ///
 /// - `DocPage` - Parsed structured documentation page.
 #[must_use]
-pub fn parse_markdown_page(route: &str, default_section: &str, raw: &str) -> DocPage {
+pub(crate) fn parse_markdown_page(route: &str, default_section: &str, raw: &str) -> DocPage {
     let (frontmatter, body): (DocFrontmatter, &str) = split_frontmatter(raw);
     parse_markdown_page_with_frontmatter(route, default_section, frontmatter, body)
 }
@@ -362,7 +362,7 @@ fn parse_markdown_page_with_frontmatter(
 ///
 /// - `Vec<DocLocaleConfig>` - Unique locale entries ordered by first occurrence of `dir`.
 #[must_use]
-pub fn unique_locales(locales: &[DocLocaleConfig]) -> Vec<DocLocaleConfig> {
+pub(crate) fn unique_locales(locales: &[DocLocaleConfig]) -> Vec<DocLocaleConfig> {
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut out: Vec<DocLocaleConfig> = Vec::with_capacity(locales.len());
     for loc in locales.iter() {
@@ -387,7 +387,7 @@ pub fn unique_locales(locales: &[DocLocaleConfig]) -> Vec<DocLocaleConfig> {
 ///
 /// - `Option<DocSiteConfig>` - Parsed site and locale configuration when `site:` or `locales:` is declared.
 #[must_use]
-pub fn load_site_config(src_dir: &Path) -> Option<DocSiteConfig> {
+pub(crate) fn load_site_config(src_dir: &Path) -> Option<DocSiteConfig> {
     let mut candidates: Vec<PathBuf> = vec![src_dir.join(README_FILENAME)];
     if let Some(parent) = src_dir.parent() {
         candidates.push(parent.join(README_FILENAME));
@@ -431,7 +431,7 @@ pub fn load_site_config(src_dir: &Path) -> Option<DocSiteConfig> {
 /// # Returns
 ///
 /// - `io::Result<DocSite>` - Loaded, ordered, and metadata-annotated documentation site for this locale.
-pub fn load_locale_site(
+pub(crate) fn load_locale_site(
     src_dir: &Path,
     config_spec: &DocSiteConfig,
     locale: &DocLocaleConfig,
@@ -474,8 +474,8 @@ pub fn load_locale_site(
 /// # Returns
 ///
 /// - `io::Result<DocSite>` - Loaded documentation site or I/O error.
-pub fn load_doc_site(root_dir: &Path) -> io::Result<DocSite> {
-    load_doc_site_with_options(root_dir, None)
+pub(crate) fn load_doc_site(root_dir: &Path) -> io::Result<DocSite> {
+    DocSite::load_with_options(root_dir, None)
 }
 
 /// Recursively loads all `.md` files under `root_dir` with optional site title override and smart directory filtering.
@@ -488,7 +488,7 @@ pub fn load_doc_site(root_dir: &Path) -> io::Result<DocSite> {
 /// # Returns
 ///
 /// - `io::Result<DocSite>` - Loaded documentation site or I/O error.
-pub fn load_doc_site_with_options(
+pub(crate) fn load_doc_site_with_options(
     root_dir: &Path,
     title_override: Option<&str>,
 ) -> io::Result<DocSite> {
@@ -778,7 +778,7 @@ fn split_frontmatter(raw: &str) -> (DocFrontmatter, &str) {
     for line in rest.split_inclusive('\n') {
         let clean: &str = line.trim_end_matches(['\r', '\n']);
         if clean.trim() == FRONTMATTER_DELIMITER {
-            let yaml_slice: &str = safe_utf8_prefix(rest, offset);
+            let yaml_slice: &str = SafeSync::utf8_prefix(rest, offset);
             let body_slice: &str = rest.get(offset + line.len()..).unwrap_or_default();
             let parsed: DocFrontmatter = from_str::<DocFrontmatter>(yaml_slice)
                 .unwrap_or_else(|_| parse_frontmatter_fallback(yaml_slice));

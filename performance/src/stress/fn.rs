@@ -205,7 +205,7 @@ fn build_partial_row_ab_app(partial_enabled: bool) -> Option<(App, Vec<(NodeId, 
     app.set_telemetry_enabled(true);
     let mut row_handles: Vec<(NodeId, NodeId)> = Vec::with_capacity(24);
     let _: NodeId = app.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Number(1280.0))
@@ -376,10 +376,10 @@ fn step_single_row_mutation(
 ///
 /// - `(StressMatrixEntry, PartialDamageAbSummary)` - Matrix entry (candidate partial-damage latency) and structured A/B summary.
 #[must_use]
-pub fn stress_partial_single_row_update_ab(
+pub(crate) fn stress_partial_single_row_update_ab(
     iterations: usize,
 ) -> (StressMatrixEntry, PartialDamageAbSummary) {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let Some((mut app_full, rows_full)) = build_partial_row_ab_app(false) else {
         let empty: LatencyDistribution = LatencyDistribution::default();
@@ -523,8 +523,8 @@ pub fn stress_partial_single_row_update_ab(
 ///
 /// - `StressMatrixEntry` - Per-frame tail latencies, over-budget counts, allocations, and damage ratio.
 #[must_use]
-pub fn stress_virtual_list_scroll_tail(iterations: usize) -> StressMatrixEntry {
-    reset_reactive_runtime();
+pub(crate) fn stress_virtual_list_scroll_tail(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
@@ -639,8 +639,8 @@ pub fn stress_virtual_list_scroll_tail(iterations: usize) -> StressMatrixEntry {
 ///
 /// - `StressMatrixEntry` - Per-frame reflow latencies, stale-bounds count, allocations, and layout telemetry.
 #[must_use]
-pub fn stress_window_resize_reflow(iterations: usize) -> StressMatrixEntry {
-    reset_reactive_runtime();
+pub(crate) fn stress_window_resize_reflow(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
@@ -786,7 +786,7 @@ pub fn stress_window_resize_reflow(iterations: usize) -> StressMatrixEntry {
 ///
 /// - `StressMatrixEntry` - Incremental diff latency distribution plus full-sync and idle-flush telemetry.
 #[must_use]
-pub fn stress_terminal_tui_diff(iterations: usize) -> StressMatrixEntry {
+pub(crate) fn stress_terminal_tui_diff(iterations: usize) -> StressMatrixEntry {
     let count: usize = iterations.max(1);
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
@@ -888,8 +888,8 @@ pub fn stress_terminal_tui_diff(iterations: usize) -> StressMatrixEntry {
 ///
 /// - `StressMatrixEntry` - Tail latencies (`p99.9`), jitter, 240/360/480Hz miss percentages, allocations, and composite-only telemetry.
 #[must_use]
-pub fn stress_scroll_240hz_stability(iterations: usize) -> StressMatrixEntry {
-    reset_reactive_runtime();
+pub(crate) fn stress_scroll_240hz_stability(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
@@ -912,7 +912,7 @@ pub fn stress_scroll_240hz_stability(iterations: usize) -> StressMatrixEntry {
     app.set_telemetry_enabled(true);
     let mut scroll_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Number(1280.0))
@@ -1079,8 +1079,8 @@ pub fn stress_scroll_240hz_stability(iterations: usize) -> StressMatrixEntry {
 ///
 /// - `StressMatrixEntry` - Tail latencies (`p99.9`), 240/360/480Hz miss rates, and steady-state allocation counts.
 #[must_use]
-pub fn stress_idle_anim_480hz_stability(iterations: usize) -> StressMatrixEntry {
-    reset_reactive_runtime();
+pub(crate) fn stress_idle_anim_480hz_stability(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
@@ -1222,8 +1222,8 @@ pub fn stress_idle_anim_480hz_stability(iterations: usize) -> StressMatrixEntry 
 ///
 /// - `StressMatrixEntry` - Tail latencies (`p99.9`), hit counts, 240/360/480Hz miss rates, and steady-state allocations.
 #[must_use]
-pub fn stress_pointer_move_480hz_stability(iterations: usize) -> StressMatrixEntry {
-    reset_reactive_runtime();
+pub(crate) fn stress_pointer_move_480hz_stability(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
@@ -1300,7 +1300,7 @@ pub fn stress_pointer_move_480hz_stability(iterations: usize) -> StressMatrixEnt
         let started: Instant = Instant::now();
         app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(px, py)));
         let found: bool = app.get_scene().with_read(
-            |tree: &SceneTree| hit_test(tree, Point::new(px, py)).is_some(),
+            |tree: &SceneTree| LayoutEngine::hit_test_tree(tree, Point::new(px, py)).is_some(),
             false,
         );
         let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 480.0);
@@ -1343,8 +1343,8 @@ pub fn stress_pointer_move_480hz_stability(iterations: usize) -> StressMatrixEnt
 ///
 /// - `StressMatrixEntry` - Tail latencies (`p99.9`), jitter, 240/360/480Hz miss percentages, allocations, and effective FPS.
 #[must_use]
-pub fn stress_game2d_240hz_stability(iterations: usize) -> StressMatrixEntry {
-    reset_reactive_runtime();
+pub(crate) fn stress_game2d_240hz_stability(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 520).set_render(RenderConfig::hardware());
@@ -1417,8 +1417,8 @@ pub fn stress_game2d_240hz_stability(iterations: usize) -> StressMatrixEntry {
 ///
 /// - `StressMatrixEntry` - Tail latencies (`p99.9`), 240/360/480Hz miss rates, pacing stats, and allocations.
 #[must_use]
-pub fn stress_game2d_480hz_pacing(iterations: usize) -> StressMatrixEntry {
-    reset_reactive_runtime();
+pub(crate) fn stress_game2d_480hz_pacing(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 520).set_render(RenderConfig::hardware());
@@ -1506,7 +1506,7 @@ pub fn stress_game2d_480hz_pacing(iterations: usize) -> StressMatrixEntry {
 ///
 /// - `StressMatrixEntry` - Tail latencies (`p99.9`), jitter, 240/360/480Hz miss percentages, ray count, allocations, and parity flag.
 #[must_use]
-pub fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEntry {
+pub(crate) fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEntry {
     let count: usize = iterations.max(1);
     let mut world: World3D = World3D::create_open_world_city();
     world.ensure_bvh();
@@ -1652,7 +1652,7 @@ pub fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEntry {
 ///
 /// - `StressMatrixEntry` - Tail latency (`p50`/`p99.9`), jitter, Hi-Z culling gain, reprojection hits, and determinism parity.
 #[must_use]
-pub fn stress_game3d_ue5_dense_city_240hz(iterations: usize) -> StressMatrixEntry {
+pub(crate) fn stress_game3d_ue5_dense_city_240hz(iterations: usize) -> StressMatrixEntry {
     let count: usize = iterations.max(1);
     let mut world: World3D = World3D::create_dense_open_world_city(3);
     world.ensure_bvh();
@@ -1759,8 +1759,8 @@ pub fn stress_game3d_ue5_dense_city_240hz(iterations: usize) -> StressMatrixEntr
 ///
 /// - `StressMatrixEntry` - Tail latencies (`p99.9`), jitter, 240/360/480Hz miss percentages, allocations, and zero-readback GPU telemetry.
 #[must_use]
-pub fn stress_game3d_240hz_stability_gpu(iterations: usize) -> StressMatrixEntry {
-    reset_reactive_runtime();
+pub(crate) fn stress_game3d_240hz_stability_gpu(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 450)
@@ -1846,7 +1846,7 @@ pub fn stress_game3d_240hz_stability_gpu(iterations: usize) -> StressMatrixEntry
 ///
 /// - `StressMatrixEntry` - Tail latencies (`p99.9`), 240/360/480Hz miss rates, HUD/ray/pacing telemetry, and steady-state allocations.
 #[must_use]
-pub fn stress_game3d_480hz_city_hud_pacing(iterations: usize) -> StressMatrixEntry {
+pub(crate) fn stress_game3d_480hz_city_hud_pacing(iterations: usize) -> StressMatrixEntry {
     let count: usize = iterations.max(1);
     let mut world: World3D = World3D::create_open_world_city();
     world.ensure_bvh();
@@ -2049,7 +2049,9 @@ pub fn stress_game3d_480hz_city_hud_pacing(iterations: usize) -> StressMatrixEnt
 ///
 /// - `(StressMatrixEntry, ColdStartTtffReport)` - Matrix entry and complete per-stage TTFF report.
 #[must_use]
-pub fn stress_cold_start_ttff(iterations: usize) -> (StressMatrixEntry, ColdStartTtffReport) {
+pub(crate) fn stress_cold_start_ttff(
+    iterations: usize,
+) -> (StressMatrixEntry, ColdStartTtffReport) {
     let report: ColdStartTtffReport = run_cold_start_ttff_report(iterations);
     let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(report.get_iterations());
     for run in report.get_runs().iter() {
@@ -2099,8 +2101,8 @@ pub fn stress_cold_start_ttff(iterations: usize) -> (StressMatrixEntry, ColdStar
 ///
 /// - `StressMatrixEntry` - Tail latencies (`p99.9`), 240Hz budget stats, and sibling reflow displacement counter.
 #[must_use]
-pub fn stress_floating_portal_overlay_240hz(iterations: usize) -> StressMatrixEntry {
-    reset_reactive_runtime();
+pub(crate) fn stress_floating_portal_overlay_240hz(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
     let _: usize = EuvOverlayStack::dismiss_all();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -2283,8 +2285,8 @@ pub fn stress_floating_portal_overlay_240hz(iterations: usize) -> StressMatrixEn
 ///
 /// - `StressMatrixEntry` - Tail latencies (`p99.9`), overflow count, and clip-stack balance telemetry.
 #[must_use]
-pub fn stress_echart_clipped_card_240hz(iterations: usize) -> StressMatrixEntry {
-    reset_reactive_runtime();
+pub(crate) fn stress_echart_clipped_card_240hz(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
@@ -2375,7 +2377,7 @@ pub fn stress_echart_clipped_card_240hz(iterations: usize) -> StressMatrixEntry 
         let started: Instant = Instant::now();
         let vis_w: f32 = 220.0 + ((step % 5) as f32) * 10.0;
         let mut dl: DisplayList = DisplayList::default();
-        let _: EuvChartRenderResult = render_echart_in_viewport(
+        let _: EuvChartRenderResult = EuvChartState::render_in_viewport(
             &opt,
             &chart_state,
             Rect::new(0.0, 0.0, 480.0, 192.0),
@@ -2447,8 +2449,8 @@ pub fn stress_echart_clipped_card_240hz(iterations: usize) -> StressMatrixEntry 
 ///
 /// - `StressMatrixEntry` - Tail latencies (`p99.9`), theme switch count, and inline-slot containment telemetry.
 #[must_use]
-pub fn stress_input_trailing_and_theme_switch_240hz(iterations: usize) -> StressMatrixEntry {
-    reset_reactive_runtime();
+pub(crate) fn stress_input_trailing_and_theme_switch_240hz(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let dark_mode: Signal<bool> = Signal::new(false);
     let input_val: Signal<String> = Signal::new(String::from(STRESS_INPUT_SEED_URL));
@@ -2573,8 +2575,8 @@ pub fn stress_input_trailing_and_theme_switch_240hz(iterations: usize) -> Stress
 ///
 /// - `StressMatrixEntry` - Tail latencies (`p99.9`), streamed chunk count, and allocation telemetry.
 #[must_use]
-pub fn stress_chat_stream_markdown_240hz(iterations: usize) -> StressMatrixEntry {
-    reset_reactive_runtime();
+pub(crate) fn stress_chat_stream_markdown_240hz(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let palette: ThemePalette = tokens.get_palette();
@@ -2673,8 +2675,8 @@ pub fn stress_chat_stream_markdown_240hz(iterations: usize) -> StressMatrixEntry
 ///
 /// - `StressMatrixEntry` - Tail latencies (`p99.9`), completed background jobs, and drained event count.
 #[must_use]
-pub fn stress_resource_pool_ui_isolation_240hz(iterations: usize) -> StressMatrixEntry {
-    reset_reactive_runtime();
+pub(crate) fn stress_resource_pool_ui_isolation_240hz(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
@@ -2780,7 +2782,7 @@ pub fn stress_resource_pool_ui_isolation_240hz(iterations: usize) -> StressMatri
 ///
 /// - `StressMatrixReport` - Complete tail-latency, 240/360/480Hz, allocation, TTFF, and A/B parity verification report.
 #[must_use]
-pub fn run_stress_matrix() -> StressMatrixReport {
+pub(crate) fn run_stress_matrix() -> StressMatrixReport {
     run_filtered_stress_matrix(None)
 }
 
@@ -2811,7 +2813,7 @@ fn matches_stress_filter(name: &str, filter: Option<&str>) -> bool {
 ///
 /// - `StressMatrixReport` - Filtered tail-latency, allocation, TTFF, and A/B parity verification report.
 #[must_use]
-pub fn run_filtered_stress_matrix(filter: Option<&str>) -> StressMatrixReport {
+pub(crate) fn run_filtered_stress_matrix(filter: Option<&str>) -> StressMatrixReport {
     let mut entries: Vec<StressMatrixEntry> = Vec::with_capacity(13);
     let mut partial_damage_ab: Option<PartialDamageAbSummary> = None;
     let mut cold_start_ttff: Option<ColdStartTtffReport> = None;
@@ -2925,7 +2927,7 @@ pub fn run_filtered_stress_matrix(filter: Option<&str>) -> StressMatrixReport {
 ///
 /// - `String` - Aligned human-readable summary table.
 #[must_use]
-pub fn format_stress_matrix_report(report: &StressMatrixReport) -> String {
+pub(crate) fn format_stress_matrix_report(report: &StressMatrixReport) -> String {
     let mut out: String = String::from(STRESS_REPORT_HEADER);
     for entry in report.get_entries().iter() {
         let lat: LatencyDistribution = entry.get_latency();
@@ -2993,6 +2995,6 @@ pub fn format_stress_matrix_report(report: &StressMatrixReport) -> String {
 ///
 /// - `String` - Pretty-printed JSON payload.
 #[must_use]
-pub fn stress_matrix_to_json(report: &StressMatrixReport) -> String {
+pub(crate) fn stress_matrix_to_json(report: &StressMatrixReport) -> String {
     to_string_pretty(report).unwrap_or_default()
 }

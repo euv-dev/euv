@@ -456,7 +456,7 @@ impl EuvBackToTop {
     ///
     /// - `NodeId` - Mounted floating button node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let scroll_sig: Signal<f32> = self.get_scroll_offset();
@@ -905,7 +905,7 @@ impl EuvAffix {
     ///
     /// - `NodeId` - Mounted affix container root node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let offset_top: f32 = self.get_offset_top().max(0.0);

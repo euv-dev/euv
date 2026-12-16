@@ -88,7 +88,7 @@ pub(crate) fn resolve_chart_header_meta(
 /// - `Rect` - Target logical canvas bounding box.
 /// - `&mut DisplayList` - Destination draw command list.
 /// - `Color` - Foreground stroke and bar fill color.
-pub fn draw_chart_toolbox_icon(
+pub(crate) fn draw_chart_toolbox_icon(
     icon: ChartToolboxIcon,
     bounds: Rect,
     display_list: &mut DisplayList,
@@ -264,7 +264,7 @@ where
     };
     let mut icon_canvas: NodeId = NodeId::default();
     let row_style: Style =
-        fullscreen_button_base_style(init_tok, EuvFullscreenButtonMode::Enter, false, false);
+        EuvFullscreenButton::base_style(init_tok, EuvFullscreenButtonMode::Enter, false, false);
     let canvas_style: Style = style! {
         Width::Size(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
         Height::Size(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
@@ -288,7 +288,7 @@ where
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let scene: SceneHandle = ctx.get_scene().clone();
     let first_run: Cell<bool> = Cell::new(true);
     let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
@@ -482,7 +482,7 @@ pub(crate) fn compute_data_view_col_widths(table: &EuvChartDataViewTable) -> (Ve
 ///
 /// - `u64` - Total DataView build count observed since thread start.
 #[must_use]
-pub fn euv_chart_data_view_build_count() -> u64 {
+pub(crate) fn euv_chart_data_view_build_count() -> u64 {
     ECHART_DATA_VIEW_BUILD_COUNT.with(Cell::get)
 }
 
@@ -499,7 +499,7 @@ pub(crate) fn record_chart_data_view_build() {
 ///
 /// - `u64` - Total lazy option materializations observed since thread start.
 #[must_use]
-pub fn euv_chart_lazy_materialize_count() -> u64 {
+pub(crate) fn euv_chart_lazy_materialize_count() -> u64 {
     ECHART_LAZY_MATERIALIZE_COUNT.with(Cell::get)
 }
 
@@ -516,7 +516,7 @@ pub(crate) fn record_chart_lazy_materialize() {
 ///
 /// - `u64` - Total chart base paint builds observed since thread start.
 #[must_use]
-pub fn euv_chart_paint_build_count() -> u64 {
+pub(crate) fn euv_chart_paint_build_count() -> u64 {
     ECHART_PAINT_BUILD_COUNT.with(Cell::get)
 }
 

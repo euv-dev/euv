@@ -157,7 +157,7 @@ fn pipeline_cli_wires_update_init_keygen_push_verify_diff_and_gc() {
     let store: PathBuf = base.join(".euv-updates");
     let store_str: String = store.display().to_string();
     let keygen_cli: Cli = Cli::try_parse_from(["euv", "update", "keygen", "--json"]).unwrap();
-    let keygen_json: String = execute_cli(&keygen_cli).unwrap();
+    let keygen_json: String = Cli::execute(&keygen_cli).unwrap();
     let keygen_val: Value = from_str::<Value>(&keygen_json).unwrap();
     let secret: String = keygen_val
         .get("signing_key")
@@ -180,7 +180,7 @@ fn pipeline_cli_wires_update_init_keygen_push_verify_diff_and_gc() {
         "--json",
     ])
     .unwrap();
-    let init_json: String = execute_cli(&init_cli).unwrap();
+    let init_json: String = Cli::execute(&init_cli).unwrap();
     assert!(init_json.contains("\"project\": \"pipeline-app\""));
     let push_1: Cli = Cli::try_parse_from([
         "euv",
@@ -198,7 +198,7 @@ fn pipeline_cli_wires_update_init_keygen_push_verify_diff_and_gc() {
         &secret,
     ])
     .unwrap();
-    let push_1_out: String = execute_cli(&push_1).unwrap();
+    let push_1_out: String = Cli::execute(&push_1).unwrap();
     assert!(push_1_out.contains("\"to_release\": 1"));
     let push_2: Cli = Cli::try_parse_from([
         "euv",
@@ -216,7 +216,7 @@ fn pipeline_cli_wires_update_init_keygen_push_verify_diff_and_gc() {
         &secret,
     ])
     .unwrap();
-    let push_2_out: String = execute_cli(&push_2).unwrap();
+    let push_2_out: String = Cli::execute(&push_2).unwrap();
     assert!(push_2_out.contains("\"to_release\": 2"));
     let verify_cli: Cli = Cli::try_parse_from([
         "euv",
@@ -233,7 +233,7 @@ fn pipeline_cli_wires_update_init_keygen_push_verify_diff_and_gc() {
         "--json",
     ])
     .unwrap();
-    let verify_json: String = execute_cli(&verify_cli).unwrap();
+    let verify_json: String = Cli::execute(&verify_cli).unwrap();
     let verify_report: OtaVerifyReport = from_str::<OtaVerifyReport>(&verify_json).unwrap();
     assert!(verify_report.get_valid());
     assert!(verify_report.get_signatures_verified() >= 2);
@@ -254,7 +254,7 @@ fn pipeline_cli_wires_update_init_keygen_push_verify_diff_and_gc() {
         "--json",
     ])
     .unwrap();
-    let verify_one_json: String = execute_cli(&verify_one_cli).unwrap();
+    let verify_one_json: String = Cli::execute(&verify_one_cli).unwrap();
     let verify_one_report: OtaVerifyReport = from_str::<OtaVerifyReport>(&verify_one_json).unwrap();
     assert!(verify_one_report.get_valid());
     assert_eq!(verify_one_report.get_releases_checked(), 1);
@@ -275,7 +275,7 @@ fn pipeline_cli_wires_update_init_keygen_push_verify_diff_and_gc() {
         "--json",
     ])
     .unwrap();
-    let verify_missing_json: String = execute_cli(&verify_missing_cli).unwrap();
+    let verify_missing_json: String = Cli::execute(&verify_missing_cli).unwrap();
     let verify_missing_report: OtaVerifyReport =
         from_str::<OtaVerifyReport>(&verify_missing_json).unwrap();
     assert!(!verify_missing_report.get_valid());
@@ -298,7 +298,7 @@ fn pipeline_cli_wires_update_init_keygen_push_verify_diff_and_gc() {
         "--json",
     ])
     .unwrap();
-    let diff_json: String = execute_cli(&diff_cli).unwrap();
+    let diff_json: String = Cli::execute(&diff_cli).unwrap();
     let diff_report: OtaReleaseDiff = from_str::<OtaReleaseDiff>(&diff_json).unwrap();
     assert_eq!(diff_report.get_from_seq(), 1);
     assert_eq!(diff_report.get_to_seq(), 2);
@@ -315,7 +315,7 @@ fn pipeline_cli_wires_update_init_keygen_push_verify_diff_and_gc() {
         "--json",
     ])
     .unwrap();
-    let gc_json: String = execute_cli(&gc_cli).unwrap();
+    let gc_json: String = Cli::execute(&gc_cli).unwrap();
     let gc_report: OtaGcReport = from_str::<OtaGcReport>(&gc_json).unwrap();
     assert!(gc_report.get_dry_run());
     assert!(gc_report.get_releases_kept() >= 1);
@@ -342,7 +342,7 @@ fn pipeline_cli_wires_dev_flags_hook_docs_static_override_and_check_deny_warning
         "--plan",
     ])
     .unwrap();
-    let dev_json: String = execute_cli(&dev_cli).unwrap();
+    let dev_json: String = Cli::execute(&dev_cli).unwrap();
     let dev_cfg: DevServerConfig = from_str::<DevServerConfig>(&dev_json).unwrap();
     assert!(dev_cfg.get_hot_ota());
     assert!(dev_cfg.get_coop_coep());
@@ -402,7 +402,7 @@ fn pipeline_cli_wires_dev_flags_hook_docs_static_override_and_check_deny_warning
         "--static-html",
     ])
     .unwrap();
-    let docs_json: String = execute_cli(&docs_cli).unwrap();
+    let docs_json: String = Cli::execute(&docs_cli).unwrap();
     assert!(docs_json.contains("\"page_count\": 1"));
     assert!(docs_out.join("index.html").is_file());
     let check_cli: Cli = Cli::try_parse_from([
@@ -418,7 +418,7 @@ fn pipeline_cli_wires_dev_flags_hook_docs_static_override_and_check_deny_warning
         "--plan",
     ])
     .unwrap();
-    let check_json: String = execute_cli(&check_cli).unwrap();
+    let check_json: String = Cli::execute(&check_cli).unwrap();
     assert!(check_json.contains("[-D warnings]"));
     assert!(check_json.contains("euv-core"));
     assert!(check_json.contains("euv-ui"));

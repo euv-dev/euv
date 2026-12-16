@@ -1649,3 +1649,26 @@ impl GameEngineHost {
         node
     }
 }
+
+/// Static associated API wrappers on `GameRenderContext`.
+impl GameRenderContext<'_> {
+    /// Pops a recycled `Box<GpuWorld3dScenePass>` (preserving its `instances` and `draw_batches` capacities) or allocates a fresh default pass on first frame.
+    ///
+    /// # Returns
+    ///
+    /// - `Box<GpuWorld3dScenePass>` - Ready 3D scene pass container for zero-allocation population.
+    #[must_use]
+    pub fn take_recycled_world3d_scene_pass() -> Box<GpuWorld3dScenePass> {
+        take_recycled_world3d_scene_pass()
+    }
+
+    /// Pops a recycled `Box<GpuPbrScenePass>` (preserving its vector capacities) or allocates a fresh default pass on first frame.
+    ///
+    /// # Returns
+    ///
+    /// - `Box<GpuPbrScenePass>` - Ready PBR 3D scene pass container for zero-allocation population.
+    #[must_use]
+    pub fn take_recycled_pbr_scene_pass() -> Box<GpuPbrScenePass> {
+        take_recycled_pbr_scene_pass()
+    }
+}

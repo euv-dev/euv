@@ -24,7 +24,7 @@ fn measured_value_serializes_truthful_tagged_json_without_fake_zeros() {
 fn headless_verify_protocol_all_suites_pass_truthfully_under_ten_seconds() {
     let mut cfg: VerifyRunConfig = VerifyRunConfig::default();
     let _: &mut VerifyRunConfig = cfg.set_commit_sha("2c3980ce".to_string());
-    let report: VerifyProtocolReportV1 = run_headless_verify_protocol(&cfg);
+    let report: VerifyProtocolReportV1 = VerifyProtocolReportV1::run_headless(&cfg);
     assert_eq!(report.get_schema_version(), VERIFY_PROTOCOL_SCHEMA_V1);
     assert_eq!(
         report.get_execution_mode(),
@@ -143,7 +143,7 @@ fn headless_verify_protocol_all_suites_pass_truthfully_under_ten_seconds() {
     );
     assert!(!vis.get_gpu_validation_errors().is_measured());
     assert!(!vis.get_console_errors().is_measured());
-    let validation_errs: Vec<String> = validate_verify_report_structure(&report, None);
+    let validation_errs: Vec<String> = VerifyProtocolReportV1::validate_structure(&report, None);
     assert!(validation_errs.is_empty(), "{validation_errs:?}");
 }
 
@@ -151,7 +151,7 @@ fn headless_verify_protocol_all_suites_pass_truthfully_under_ten_seconds() {
 fn evaluate_against_baseline_catches_latency_alloc_visual_and_ui_regressions() {
     let mut cfg: VerifyRunConfig = VerifyRunConfig::default();
     let _: &mut VerifyRunConfig = cfg.set_commit_sha("2c3980ce".to_string());
-    let mut report: VerifyProtocolReportV1 = run_headless_verify_protocol(&cfg);
+    let mut report: VerifyProtocolReportV1 = VerifyProtocolReportV1::run_headless(&cfg);
     let mut base_metrics: VerifyBaselineMetrics = VerifyBaselineMetrics::default();
     let _: &mut VerifyBaselineMetrics = base_metrics
         .set_frame_latency_p50_ms(1.0)
@@ -212,7 +212,8 @@ fn evaluate_against_baseline_catches_latency_alloc_visual_and_ui_regressions() {
             .iter()
             .any(|item: &VerifyFailure| item.get_rule_id() == "ui.overlap_count")
     );
-    apply_baseline_evaluation(&mut report, &baseline);
+    VerifyProtocolReportV1::apply_baseline_evaluation(&mut report, &baseline);
+    VerifyProtocolReportV1::install_wasm_ai_protocol_bridge();
     assert_eq!(report.get_verdict(), VerifyVerdict::Fail);
     assert_eq!(
         report.get_suites().get_perf_non_regression().get_status(),
@@ -247,7 +248,8 @@ fn fill_framebuffer_rect(
 
 #[test]
 fn independent_visual_reference_matches_live_probe_and_reports_metrics() {
-    let (ssim, psnr_db, passed): (f64, f64, bool) = evaluate_hidpi_visual_reference_probe();
+    let (ssim, psnr_db, passed): (f64, f64, bool) =
+        VerifyProtocolReportV1::evaluate_hidpi_visual_reference_probe();
     println!("clean_reference ssim={ssim:.8} psnr_db={psnr_db:.4}");
     assert!(passed);
     assert!(ssim >= 0.99);
@@ -301,7 +303,7 @@ fn visual_reference_gate_rejects_contrast_degradation_mutation() {
 
 #[test]
 fn display_snapshot_serializes_all_current_a11y_roles_distinctly() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(320, 480).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
@@ -334,7 +336,7 @@ fn display_snapshot_serializes_all_current_a11y_roles_distinctly() {
         A11yRole::Canvas,
     ];
     let _: NodeId = app.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -370,7 +372,7 @@ fn display_snapshot_serializes_all_current_a11y_roles_distinctly() {
 
 #[test]
 fn display_snapshot_dark_theme_contrast_matches_anomaly_auditor() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(320, 240).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
@@ -379,7 +381,7 @@ fn display_snapshot_dark_theme_contrast_matches_anomaly_auditor() {
         .set_clear_color(Color::hex(0x111827));
     let mut app: App = App::headless(app_cfg).unwrap();
     let _: NodeId = app.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Percent(100.0))
@@ -434,14 +436,14 @@ fn display_snapshot_dark_theme_contrast_matches_anomaly_auditor() {
 
 #[test]
 fn display_snapshot_intersects_nested_scroll_and_hidden_clip_bounds() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(240, 240).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win);
     let mut app: App = App::headless(app_cfg).unwrap();
     let _: NodeId = app.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Percent(100.0))
@@ -503,10 +505,10 @@ fn live_ui_anomaly_counts_replace_headless_counts_without_double_counting() {
 
 #[test]
 fn live_verify_keeps_unobservable_gpu_and_console_metrics_unobservable() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut app: App = App::headless(AppConfig::default()).unwrap();
     let report: VerifyProtocolReportV1 =
-        run_live_verify_protocol(&mut app, VerifySuiteFilter::Visual, None);
+        VerifyProtocolReportV1::run_live(&mut app, VerifySuiteFilter::Visual, None);
     let visual: &VisualQualitySuiteReport = report.get_suites().get_visual_quality();
     assert!(!visual.get_gpu_validation_errors().is_measured());
     assert!(!visual.get_console_errors().is_measured());
@@ -515,7 +517,7 @@ fn live_verify_keeps_unobservable_gpu_and_console_metrics_unobservable() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn live_verify_protocol_preserves_caller_signals_effects_and_scopes() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut app: App = App::headless(AppConfig::default()).unwrap();
     let fires: Rc<Cell<usize>> = Rc::new(Cell::new(0));
     let effect_fires: Rc<Cell<usize>> = Rc::clone(&fires);
@@ -528,17 +530,20 @@ fn live_verify_protocol_preserves_caller_signals_effects_and_scopes() {
         });
         signal
     });
-    let before: ReactiveStats = reactive_stats();
+    let before: ReactiveStats = ReactiveRuntime::global_stats();
     let report: VerifyProtocolReportV1 =
-        run_live_verify_protocol(&mut app, VerifySuiteFilter::Ui, None);
+        VerifyProtocolReportV1::run_live(&mut app, VerifySuiteFilter::Ui, None);
     assert_eq!(report.get_execution_mode(), VerifyExecutionMode::LiveBridge);
     assert_eq!(signal.get(), 7);
     assert_eq!(fires.get(), 1);
-    assert_eq!(reactive_stats(), before);
+    assert_eq!(ReactiveRuntime::global_stats(), before);
     let _: bool = signal.set(8);
     assert_eq!(signal.get(), 8);
     assert_eq!(fires.get(), 2);
-    assert!(scope.id().slot().as_usize() < reactive_graph_metrics().get_scopes_capacity());
+    assert!(
+        scope.id().slot().as_usize()
+            < ReactiveRuntime::global_graph_metrics().get_scopes_capacity()
+    );
     scope.dispose();
 }
 
@@ -581,7 +586,7 @@ fn live_verify_request_config_honors_viewports_and_fail_fast() {
 
 #[test]
 fn universal_ai_protocol_dispatcher_serves_all_six_operations() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(480, 320).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
@@ -589,7 +594,7 @@ fn universal_ai_protocol_dispatcher_serves_all_six_operations() {
     let mut app: App = App::headless(app_cfg).unwrap();
     app.set_telemetry_enabled(true);
     let _: NodeId = app.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -659,14 +664,14 @@ fn universal_ai_protocol_dispatcher_serves_all_six_operations() {
 ))]
 #[test]
 fn dev_automation_bridge_exposes_all_five_verify_protocol_http_endpoints() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(400, 300).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win);
     let mut app: App = App::headless(app_cfg).unwrap();
     let _: NodeId = app.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))

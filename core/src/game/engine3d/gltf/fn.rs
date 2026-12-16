@@ -206,7 +206,7 @@ fn meshopt_read_varint(data: &[u8], cursor: &mut usize) -> Result<u32, String> {
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Decompressed vertex buffer of exact length `count * stride`.
-pub fn decode_meshopt_vertex_buffer(
+pub(crate) fn decode_meshopt_vertex_buffer(
     data: &[u8],
     count: usize,
     stride: usize,
@@ -307,7 +307,7 @@ pub fn decode_meshopt_vertex_buffer(
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Decompressed little-endian index buffer bytes.
-pub fn decode_meshopt_index_buffer(
+pub(crate) fn decode_meshopt_index_buffer(
     data: &[u8],
     index_count: usize,
     index_size: usize,
@@ -481,7 +481,7 @@ pub fn decode_meshopt_index_buffer(
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Decompressed little-endian index buffer bytes.
-pub fn decode_meshopt_index_sequence(
+pub(crate) fn decode_meshopt_index_sequence(
     data: &[u8],
     index_count: usize,
     index_size: usize,
@@ -1349,7 +1349,7 @@ fn parse_material_extension_record(mat_val: &Value, mat_idx: usize) -> GltfMater
 /// # Returns
 ///
 /// - `Result<Vec<GltfMaterialExtensionData>, String>` - Per-material extension parameter table aligned with `materials`.
-pub fn parse_gltf_material_extensions(
+pub(crate) fn parse_gltf_material_extensions(
     json_source: &str,
 ) -> Result<Vec<GltfMaterialExtensionData>, String> {
     let root: Value = from_str::<Value>(json_source)
@@ -1427,7 +1427,7 @@ fn assemble_primitive_triangles(raw_indices: &[u32], mode: u32) -> Vec<[u32; 3]>
 /// # Returns
 ///
 /// - `Result<ImportedScene3D, String>` - Fully parsed scene bundle or diagnostic error.
-pub fn parse_gltf_document(
+pub(crate) fn parse_gltf_document(
     json_source: &str,
     glb_bin_chunk: Option<&[u8]>,
     resolver: Option<&dyn GltfBufferResolver>,
@@ -2451,7 +2451,7 @@ pub fn parse_gltf_document(
 /// # Returns
 ///
 /// - `Result<ImportedScene3D, String>` - Fully imported scene bundle or validation error.
-pub fn parse_glb_bytes(bytes: &[u8]) -> Result<ImportedScene3D, String> {
+pub(crate) fn parse_glb_bytes(bytes: &[u8]) -> Result<ImportedScene3D, String> {
     if bytes.len() < 20 {
         return Err(ERR_GLB_INVALID.to_string());
     }
@@ -2506,7 +2506,7 @@ pub fn parse_glb_bytes(bytes: &[u8]) -> Result<ImportedScene3D, String> {
 /// # Returns
 ///
 /// - `Result<ImportedScene3D, String>` - Imported scene bundle or parse error.
-pub fn parse_gltf_or_glb_bytes(
+pub(crate) fn parse_gltf_or_glb_bytes(
     bytes: &[u8],
     resolver: Option<&dyn GltfBufferResolver>,
 ) -> Result<ImportedScene3D, String> {

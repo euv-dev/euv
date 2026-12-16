@@ -18,7 +18,7 @@ pub(crate) fn mount_data_vlist_card(state: &ShowcaseState, tokens: ThemeTokens) 
             .viewport_height(DATA_VLIST_VIEWPORT_H);
     let vlist_down: EuvVirtualList = vlist.clone();
     let list_node: NodeId = vlist.mount_with(move |idx: usize| {
-        let live: ThemeTokens = live_tokens_untracked(tokens);
+        let live: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         let row_label: String = format!("{DATA_ROW_PREFIX}{idx}");
@@ -454,7 +454,7 @@ pub(crate) fn mount_data_file_explorer_card(tokens: ThemeTokens) -> NodeId {
         Space::Gap(Length::Number(SPACE_MD))
     };
     let footer_bar_style = move || -> Style {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_pal: ThemePalette = live_tok.get_palette();
         let live_geom: ThemeGeometry = live_tok.get_geometry();
         style! {
@@ -472,7 +472,7 @@ pub(crate) fn mount_data_file_explorer_card(tokens: ThemeTokens) -> NodeId {
         }
     };
     let status_text_style = move || -> Style {
-        let live_pal: ThemePalette = use_live_tokens(tokens).get_palette();
+        let live_pal: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         style! {
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::Medium)
@@ -540,7 +540,7 @@ pub(crate) fn mount_data_file_explorer_card(tokens: ThemeTokens) -> NodeId {
 /// # Returns
 ///
 /// - `NodeId` - Mounted data display page node.
-pub fn mount_data_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_data_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let explorer_card: NodeId = mount_data_file_explorer_card(tokens);
     let top_cards: Vec<NodeId> = vec![
         mount_data_vlist_card(state, tokens),

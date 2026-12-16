@@ -83,7 +83,7 @@ fn layout_data_kit_all_thirty_four_themes_pass_wcag_and_hover_invariance() {
 
 #[test]
 fn layout_kit_all_components_mount_and_render_cleanly() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     let _: usize = EuvOverlayStack::dismiss_all();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -317,7 +317,7 @@ fn layout_kit_all_components_mount_and_render_cleanly() {
 
 #[test]
 fn stat_grid_constrains_card_content_and_reflows_on_resize() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 820).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -396,7 +396,7 @@ fn responsive_grid_keeps_order_and_avoids_orphans_when_three_columns_fit() {
 
 #[test]
 fn responsive_grid_only_mounts_rows_reachable_by_its_breakpoints() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 820).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -479,7 +479,7 @@ fn split_pane_and_grid_and_masonry_math_invariants_hold() {
 
 #[test]
 fn data_grid_multi_sort_filter_selection_and_pagination_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let columns: Vec<EuvDataGridColumn> = vec![
         EuvDataGridColumn::new("dept".to_string(), "Department".to_string()),
         EuvDataGridColumn::new("name".to_string(), "Name".to_string()),
@@ -547,7 +547,7 @@ fn data_grid_multi_sort_filter_selection_and_pagination_work() {
 
 #[test]
 fn kanban_feedback_tour_notifications_and_inspector_exercise_state() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: usize = EuvOverlayStack::dismiss_all();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Cupertino, ThemeMode::Light);
     let cols_init: Vec<EuvKanbanColumn> = vec![
@@ -860,7 +860,7 @@ fn dispatch_click_at(app: &mut App, pt: Point) {
 
 #[test]
 fn split_pane_drag_clamping_double_click_reset_and_vertical_mode() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let h_ratio: Signal<f32> = Signal::new(0.4);
     let mut win: WindowConfig = WindowConfig::default();
@@ -965,7 +965,7 @@ fn split_pane_drag_clamping_double_click_reset_and_vertical_mode() {
 
 #[test]
 fn interactive_clicks_drive_section_anchor_copy_back_to_top_and_tour() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: usize = EuvOverlayStack::dismiss_all();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let sec_open: Signal<bool> = Signal::new(true);
@@ -1100,7 +1100,7 @@ fn interactive_clicks_drive_section_anchor_copy_back_to_top_and_tour() {
 
 #[test]
 fn interactive_clicks_drive_datagrid_kanban_notifications_and_inspector() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Material, ThemeMode::Light);
     let sorts_sig: Signal<Vec<EuvDataGridSort>> = Signal::new(Vec::new());
     let sel_sig: Signal<Vec<usize>> = Signal::new(Vec::new());
@@ -1213,7 +1213,7 @@ fn interactive_clicks_drive_datagrid_kanban_notifications_and_inspector() {
 
 #[test]
 fn datagrid_clear_outline_vector_check_badge_centering_and_split_pane_auto_height() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
     let outline_surf: SurfaceColors =
@@ -1391,7 +1391,7 @@ fn adaptive_split_pane_and_masonry_tightly_hug_content_height_across_breakpoints
     for (viewport_w, viewport_h) in
         [(390_u32, 844_u32), (820_u32, 900_u32), (1280_u32, 900_u32)].into_iter()
     {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let ratio_sig: Signal<f32> = Signal::new(0.5);
         let split_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
         let left_card_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));

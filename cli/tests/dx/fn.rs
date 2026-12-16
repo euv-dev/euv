@@ -47,7 +47,7 @@ fn dx_args_parse_repeatable_comma_targets_groups_and_all_new_flags() {
         "--json",
     ])
     .unwrap();
-    let plan_json: String = execute_cli(&build_cli).unwrap();
+    let plan_json: String = Cli::execute(&build_cli).unwrap();
     assert!(plan_json.contains("\"web\""));
     assert!(plan_json.contains("\"android\""));
     assert!(plan_json.contains("\"macos\""));
@@ -66,7 +66,7 @@ fn dx_args_parse_repeatable_comma_targets_groups_and_all_new_flags() {
         "--json",
     ])
     .unwrap();
-    let check_json: String = execute_cli(&check_cli).unwrap();
+    let check_json: String = Cli::execute(&check_cli).unwrap();
     assert!(check_json.contains("-D warnings"));
     assert!(check_json.contains("euv-core"));
     assert!(check_json.contains("euv-ui"));
@@ -89,7 +89,7 @@ fn dx_args_parse_repeatable_comma_targets_groups_and_all_new_flags() {
         "--json",
     ])
     .unwrap();
-    let dev_json: String = execute_cli(&dev_cli).unwrap();
+    let dev_json: String = Cli::execute(&dev_cli).unwrap();
     assert!(dev_json.contains("\"enable_ota\": true"));
     let docs_wasm_cli: Cli = Cli::try_parse_from([
         "euv",
@@ -110,12 +110,12 @@ fn dx_args_parse_repeatable_comma_targets_groups_and_all_new_flags() {
     ));
     let targets_cli: Cli =
         Cli::try_parse_from(["euv", "targets", "--target", "apple", "--json"]).unwrap();
-    let targets_json: String = execute_cli(&targets_cli).unwrap();
+    let targets_json: String = Cli::execute(&targets_cli).unwrap();
     assert!(targets_json.contains("ios-sim"));
     assert!(targets_json.contains("ipad-sim"));
     let keygen_cli: Cli =
         Cli::try_parse_from(["euv", "update", "keygen", "--bytes", "24", "--json"]).unwrap();
-    let keygen_json: String = execute_cli(&keygen_cli).unwrap();
+    let keygen_json: String = Cli::execute(&keygen_cli).unwrap();
     assert!(keygen_json.contains("\"bytes\": 24"));
     for update_args in [
         vec![
@@ -577,9 +577,9 @@ fn dx_inspect_queries_live_bridge_and_audits_dist_release_manifest() {
     fs::write(tmp_dist.join("app.wasm"), wasm_bytes).unwrap();
     let manifest_json: String = format!(
         "{{\n  \"format\": 1,\n  \"version\": \"1.0.0\",\n  \"files\": [\n    {{\"path\": \"app.wasm\", \"sha256\": \"{}\", \"size\": {}}},\n    {{\"path\": \"index.html\", \"sha256\": \"{}\", \"size\": {}}}\n  ]\n}}\n",
-        sha256_hex(wasm_bytes),
+        DynamicCrypto::sha256_hex(wasm_bytes),
         wasm_bytes.len(),
-        sha256_hex(html_bytes),
+        DynamicCrypto::sha256_hex(html_bytes),
         html_bytes.len()
     );
     fs::write(tmp_dist.join("euv-release.json"), manifest_json).unwrap();
@@ -659,7 +659,7 @@ fn dx_output_and_fmt_manifest_path_helpers_work() {
         "--json",
     ])
     .unwrap();
-    let init_out: String = execute_cli(&init_cli).unwrap();
+    let init_out: String = Cli::execute(&init_cli).unwrap();
     assert!(init_out.contains("\"project\": \"demo\""));
     assert!(store_dir.join("blobs/sha256").is_dir());
     drop(fs::remove_dir_all(&tmp_fmt));

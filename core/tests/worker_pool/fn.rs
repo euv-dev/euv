@@ -468,6 +468,8 @@ fn engine3d_worker_pool_repeated_dispatch_visits_every_item_exactly_once() {
                 }
                 if thread::current().id() != caller_id {
                     round_worker_visits.fetch_add(end - start, Ordering::AcqRel);
+                } else if round_worker_visits.load(Ordering::Acquire) == 0 {
+                    yield_now();
                 }
             });
             for counter in visits.iter() {

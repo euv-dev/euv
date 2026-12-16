@@ -277,8 +277,13 @@ fn verify_chart_layout_matrix(name: &str, option: &EuvChartOption) {
         for (theme_name, tokens) in themes.into_iter() {
             let mut display_list: DisplayList = DisplayList::default();
             display_list.reset(Size::new(bounds.get_width(), bounds.get_height()), 2.0);
-            let render_result: EuvChartRenderResult =
-                render_echart_to_display_list(option, &state, bounds, tokens, &mut display_list);
+            let render_result: EuvChartRenderResult = EuvChartState::render_to_display_list(
+                option,
+                &state,
+                bounds,
+                tokens,
+                &mut display_list,
+            );
             let tag: String = format!("{name}/{vp_name}/{theme_name}");
             assert_display_list_layout_invariants(
                 tag.as_str(),
@@ -1239,7 +1244,7 @@ fn graph_directed_bidirectional_parallel_edges_have_zero_arrow_node_or_label_col
                 let mut dl: DisplayList = DisplayList::default();
                 dl.reset(Size::new(bounds.get_width(), bounds.get_height()), 2.0);
                 let res: EuvChartRenderResult =
-                    render_echart_to_display_list(&opt, &state, bounds, tokens, &mut dl);
+                    EuvChartState::render_to_display_list(&opt, &state, bounds, tokens, &mut dl);
                 let tag: String = format!("{layout_name}/{vp_name}/{theme_name}");
                 assert_display_list_layout_invariants(tag.as_str(), &opt, bounds, &dl, &res);
                 assert_graph_arrow_and_node_geometry(tag.as_str(), bounds, &dl, nodes.len());
@@ -1281,7 +1286,7 @@ fn hover_tooltips_strictly_clamp_within_canvas_bounds_at_all_corners_and_datums(
         let mut base_dl: DisplayList = DisplayList::default();
         base_dl.reset(Size::new(bounds.get_width(), bounds.get_height()), 2.0);
         let base_res: EuvChartRenderResult =
-            render_echart_to_display_list(&opt, &base_state, bounds, tokens, &mut base_dl);
+            EuvChartState::render_to_display_list(&opt, &base_state, bounds, tokens, &mut base_dl);
         let base_cmd_count: usize = base_dl.get_commands().len();
         let mut probes: Vec<Point> = vec![
             Point::new(bounds.get_x() + 10.0, bounds.get_y() + 10.0),
@@ -1304,8 +1309,13 @@ fn hover_tooltips_strictly_clamp_within_canvas_bounds_at_all_corners_and_datums(
             let _: &mut EuvChartState = hover_state.set_hover_pos(Some(probe_pt));
             let mut hover_dl: DisplayList = DisplayList::default();
             hover_dl.reset(Size::new(bounds.get_width(), bounds.get_height()), 2.0);
-            let _: EuvChartRenderResult =
-                render_echart_to_display_list(&opt, &hover_state, bounds, tokens, &mut hover_dl);
+            let _: EuvChartRenderResult = EuvChartState::render_to_display_list(
+                &opt,
+                &hover_state,
+                bounds,
+                tokens,
+                &mut hover_dl,
+            );
             let overlay_cmds: &[DrawCommand] =
                 hover_dl.get_commands().get(base_cmd_count..).unwrap_or(&[]);
             let mut tip_texts: Vec<(Rect, String)> = Vec::new();
@@ -1515,8 +1525,13 @@ fn rc2_four_echarts_visual_polish_fixes_zero_overlap_and_unclipped_axis_marker()
     let force_state: EuvChartState = EuvChartState::from_option(&force_opt);
     let mut force_dl: DisplayList = DisplayList::default();
     force_dl.reset(Size::new(bounds.get_width(), bounds.get_height()), 2.0);
-    let _: EuvChartRenderResult =
-        render_echart_to_display_list(&force_opt, &force_state, bounds, tokens, &mut force_dl);
+    let _: EuvChartRenderResult = EuvChartState::render_to_display_list(
+        &force_opt,
+        &force_state,
+        bounds,
+        tokens,
+        &mut force_dl,
+    );
     let mut force_edges: Vec<(Point, Point)> = Vec::new();
     let mut force_labels: Vec<(Rect, String)> = Vec::new();
     for cmd in force_dl.get_commands().iter() {
@@ -1601,7 +1616,7 @@ fn rc2_four_echarts_visual_polish_fixes_zero_overlap_and_unclipped_axis_marker()
     let mut line_dl: DisplayList = DisplayList::default();
     line_dl.reset(Size::new(bounds.get_width(), bounds.get_height()), 2.0);
     let _: EuvChartRenderResult =
-        render_echart_to_display_list(&line_opt, &line_state, bounds, tokens, &mut line_dl);
+        EuvChartState::render_to_display_list(&line_opt, &line_state, bounds, tokens, &mut line_dl);
     let mut mark_pills: Vec<(Rect, String)> = Vec::new();
     let mut series_segs: Vec<(Point, Point)> = Vec::new();
     for cmd in line_dl.get_commands().iter() {
@@ -1669,8 +1684,13 @@ fn rc2_four_echarts_visual_polish_fixes_zero_overlap_and_unclipped_axis_marker()
     let combo_state: EuvChartState = EuvChartState::from_option(&combo_opt);
     let mut combo_dl: DisplayList = DisplayList::default();
     combo_dl.reset(Size::new(bounds.get_width(), bounds.get_height()), 2.0);
-    let combo_res: EuvChartRenderResult =
-        render_echart_to_display_list(&combo_opt, &combo_state, bounds, tokens, &mut combo_dl);
+    let combo_res: EuvChartRenderResult = EuvChartState::render_to_display_list(
+        &combo_opt,
+        &combo_state,
+        bounds,
+        tokens,
+        &mut combo_dl,
+    );
     let combo_plot: Rect = combo_res.get_plot_rect();
     let mut active_clips: Vec<Rect> = vec![bounds];
     let mut saw_unclipped_bottom_dot: bool = false;
@@ -1758,7 +1778,7 @@ fn rc2_four_echarts_visual_polish_fixes_zero_overlap_and_unclipped_axis_marker()
     let mut geo_dl: DisplayList = DisplayList::default();
     geo_dl.reset(Size::new(bounds.get_width(), bounds.get_height()), 2.0);
     let _: EuvChartRenderResult =
-        render_echart_to_display_list(&geo_opt, &geo_state, bounds, tokens, &mut geo_dl);
+        EuvChartState::render_to_display_list(&geo_opt, &geo_state, bounds, tokens, &mut geo_dl);
     let mut arc_segs: Vec<(Point, Point)> = Vec::new();
     let mut region_code_labels: Vec<(Rect, String)> = Vec::new();
     for cmd in geo_dl.get_commands().iter() {
@@ -1913,7 +1933,7 @@ fn rc3_echarts_marks_axis_headroom_and_geomap_wcag_contrast_across_viewports() {
         let line_state: EuvChartState = EuvChartState::from_option(&line_opt);
         let mut line_dl: DisplayList = DisplayList::default();
         line_dl.reset(Size::new(vp_w, vp_h), 2.0);
-        let _: EuvChartRenderResult = render_echart_to_display_list(
+        let _: EuvChartRenderResult = EuvChartState::render_to_display_list(
             &line_opt,
             &line_state,
             bounds,
@@ -2030,7 +2050,7 @@ fn rc3_echarts_marks_axis_headroom_and_geomap_wcag_contrast_across_viewports() {
         let auto_state: EuvChartState = EuvChartState::from_option(&auto_combo_opt);
         let mut auto_dl: DisplayList = DisplayList::default();
         auto_dl.reset(Size::new(vp_w, vp_h), 2.0);
-        let auto_res: EuvChartRenderResult = render_echart_to_display_list(
+        let auto_res: EuvChartRenderResult = EuvChartState::render_to_display_list(
             &auto_combo_opt,
             &auto_state,
             bounds,
@@ -2081,7 +2101,7 @@ fn rc3_echarts_marks_axis_headroom_and_geomap_wcag_contrast_across_viewports() {
         let pin_state: EuvChartState = EuvChartState::from_option(&pinned_combo_opt);
         let mut pin_dl: DisplayList = DisplayList::default();
         pin_dl.reset(Size::new(vp_w, vp_h), 2.0);
-        let pin_res: EuvChartRenderResult = render_echart_to_display_list(
+        let pin_res: EuvChartRenderResult = EuvChartState::render_to_display_list(
             &pinned_combo_opt,
             &pin_state,
             bounds,
@@ -2177,8 +2197,13 @@ fn rc3_echarts_marks_axis_headroom_and_geomap_wcag_contrast_across_viewports() {
             let geo_state: EuvChartState = EuvChartState::from_option(&geo_opt);
             let mut geo_dl: DisplayList = DisplayList::default();
             geo_dl.reset(Size::new(vp_w, vp_h), 2.0);
-            let _: EuvChartRenderResult =
-                render_echart_to_display_list(&geo_opt, &geo_state, bounds, theme_tok, &mut geo_dl);
+            let _: EuvChartRenderResult = EuvChartState::render_to_display_list(
+                &geo_opt,
+                &geo_state,
+                bounds,
+                theme_tok,
+                &mut geo_dl,
+            );
             let cmds: &[DrawCommand] = geo_dl.get_commands().as_slice();
             let mut arc_segs: Vec<(Point, Point)> = Vec::new();
             let mut checked_codes: Vec<String> = Vec::new();
@@ -2347,7 +2372,7 @@ fn chart_one_peak_avoids_mark_area_and_launch_avoids_curves() {
         let mut dl: DisplayList = DisplayList::default();
         dl.reset(Size::new(vp_w, vp_h), 2.0);
         let _: EuvChartRenderResult =
-            render_echart_to_display_list(&line_opt, &state, bounds, light_tokens, &mut dl);
+            EuvChartState::render_to_display_list(&line_opt, &state, bounds, light_tokens, &mut dl);
         let cmds: &[DrawCommand] = dl.get_commands().as_slice();
         let mut mark_area_rect: Option<Rect> = None;
         let mut peak_pill: Option<Rect> = None;

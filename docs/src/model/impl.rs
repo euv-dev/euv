@@ -1658,4 +1658,118 @@ impl DocSite {
         let catalog: Vec<DocCatalogNode> = self.catalog_tree();
         self.section_ordered_routes_from_tree(&catalog, route)
     }
+
+    /// Recursively loads all `.md` files under `root_dir` into a sorted `DocSite`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Root Markdown or project directory.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<Self>` - Loaded documentation site or I/O error.
+    pub fn load(root_dir: &Path) -> io::Result<Self> {
+        load_doc_site(root_dir)
+    }
+
+    /// Recursively loads all `.md` files under `root_dir` with optional site title override.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Root Markdown or project directory.
+    /// - `Option<&str>` - Optional explicit site title override.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<Self>` - Loaded documentation site or I/O error.
+    pub fn load_with_options(root_dir: &Path, title_override: Option<&str>) -> io::Result<Self> {
+        load_doc_site_with_options(root_dir, title_override)
+    }
+
+    /// Loads a single locale content directory using shared site and locale configuration.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Root Markdown source directory.
+    /// - `&DocSiteConfig` - Shared site configuration.
+    /// - `&DocLocaleConfig` - Active locale descriptor.
+    /// - `Option<&Path>` - Optional excluded output directory.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<Self>` - Loaded documentation site for the locale.
+    pub fn load_locale(
+        src_dir: &Path,
+        config_spec: &DocSiteConfig,
+        locale: &DocLocaleConfig,
+        exclude_dir: Option<&Path>,
+    ) -> io::Result<Self> {
+        load_locale_site(src_dir, config_spec, locale, exclude_dir)
+    }
+
+    /// Packs this site into a split plaintext shell JSON and `EUVZ`-compressed body payload.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Documentation site reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<PackedSiteBundle, DocsCodecError>` - Packed plaintext shell and compressed bodies.
+    pub fn pack_bundle(&self) -> Result<PackedSiteBundle, DocsCodecError> {
+        pack_site_bundle(self)
+    }
+
+    /// Unpacks a split plaintext shell JSON and `EUVZ`-compressed body payload into a `DocSite`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Compact plaintext shell JSON.
+    /// - `&[u8]` - `EUVZ`-compressed page body payload bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, DocsCodecError>` - Hydrated documentation site.
+    pub fn unpack_bundle(
+        shell_json: &str,
+        compressed_bodies: &[u8],
+    ) -> Result<Self, DocsCodecError> {
+        unpack_site_bundle(shell_json, compressed_bodies)
+    }
+}
+
+/// Markdown page parsing helpers for `DocPage`.
+impl DocPage {
+    /// Parses a raw Markdown document with optional YAML frontmatter into a `DocPage`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Canonical page route.
+    /// - `&str` - Default sidebar section title.
+    /// - `&str` - Raw Markdown source text.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Parsed documentation page.
+    #[must_use]
+    pub fn parse_markdown(route: &str, default_section: &str, raw: &str) -> Self {
+        parse_markdown_page(route, default_section, raw)
+    }
+}
+
+/// Site configuration loader helpers for `DocSiteConfig`.
+impl DocSiteConfig {
+    /// Loads optional `site:` and `locales:` configuration from root `README.md` frontmatter.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Root Markdown or project directory.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Parsed site and locale configuration when declared.
+    #[must_use]
+    pub fn load(src_dir: &Path) -> Option<Self> {
+        load_site_config(src_dir)
+    }
 }

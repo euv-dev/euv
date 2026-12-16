@@ -26,11 +26,11 @@ fn codec_achieves_strong_ratio_on_realistic_multipage_markdown_json() {
             "---\ntitle: Guide Module {idx}\norder: {idx}\n---\n\n# Guide Module {idx}\n\n## Overview\n\nEuv delivers zero-WebView native Rust UI across 13 targets with deterministic layout, reactive signals, and 480Hz frame pacing.\n\n## 日本語セクション {idx}\n\n製品とツールの一覧、設定ガイド、パフォーマンス計測、およびマルチプラットフォーム構成を説明します。\n\n## API Reference\n\n```rust\nlet counter: Signal<i32> = Signal::new({idx});\nlet label: String = format!(\"count={{}}\", counter.get());\n```\n\n| Feature | Native | WebAssembly | Mobile |\n| :--- | :--- | :--- | :--- |\n| Retained Scene | Supported | Supported | Supported |\n| Zero-Copy Upload | Supported | Supported | Supported |\n"
         );
         let route: String = format!("/guide/module-{idx}");
-        let page: DocPage = parse_markdown_page(&route, "guide", &md);
+        let page: DocPage = DocPage::parse_markdown(&route, "guide", &md);
         pages.push(page);
     }
     let home_md: String = "---\nhome: true\ntitle: Docs Home\n---\n\n# Docs Home\n\n## 製品とツール\n\nWelcome to the documentation portal.\n".to_string();
-    let mut home_page: DocPage = parse_markdown_page("/", "root", &home_md);
+    let mut home_page: DocPage = DocPage::parse_markdown("/", "root", &home_md);
     home_page.set_home_meta(
         true,
         Some("Docs Home".to_string()),
@@ -43,13 +43,13 @@ fn codec_achieves_strong_ratio_on_realistic_multipage_markdown_json() {
         DocSite::new("Euv Docs".to_string(), "Native Rust UI".to_string(), pages);
     site.set_release_marker(EUV_DOCS_RELEASE_MARKER.to_string());
     let raw_json: String = to_string(&site).unwrap();
-    let packed: PackedSiteBundle = pack_site_bundle(&site).unwrap();
+    let packed: PackedSiteBundle = DocSite::pack_bundle(&site).unwrap();
     let total_packed: usize = packed.get_shell_json().len() + packed.get_compressed_bodies().len();
     assert!(raw_json.len() * 10 >= total_packed * 25);
     assert!(packed.get_shell_json().contains("製品とツール"));
     assert!(packed.get_shell_json().contains(EUV_DOCS_RELEASE_MARKER));
     let unpacked: DocSite =
-        unpack_site_bundle(packed.get_shell_json(), packed.get_compressed_bodies()).unwrap();
+        DocSite::unpack_bundle(packed.get_shell_json(), packed.get_compressed_bodies()).unwrap();
     assert_eq!(unpacked.get_pages().len(), site.get_pages().len());
     assert_eq!(
         unpacked.get_pages()[0].get_markdown_body(),
@@ -100,9 +100,9 @@ fn codec_preserves_fallback_blocks_and_rejects_corrupt_streams() {
         "Tagline".to_string(),
         vec![fallback_page],
     );
-    let packed: PackedSiteBundle = pack_site_bundle(&site).unwrap();
+    let packed: PackedSiteBundle = DocSite::pack_bundle(&site).unwrap();
     let unpacked: DocSite =
-        unpack_site_bundle(packed.get_shell_json(), packed.get_compressed_bodies()).unwrap();
+        DocSite::unpack_bundle(packed.get_shell_json(), packed.get_compressed_bodies()).unwrap();
     assert_eq!(unpacked.get_pages()[0].get_blocks().len(), 1);
     assert!(unpacked.get_pages()[0].matches_query("only blocks body"));
     assert_eq!(

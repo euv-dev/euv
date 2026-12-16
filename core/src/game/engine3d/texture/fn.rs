@@ -11,7 +11,7 @@ use super::*;
 /// - `f32` - Linear-light scalar in `[0.0, 1.0]`.
 #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 #[must_use]
-pub fn srgb_u8_to_linear(channel: u8) -> f32 {
+pub(crate) fn srgb_u8_to_linear(channel: u8) -> f32 {
     SRGB_U8_TO_LINEAR_LUT[channel as usize]
 }
 
@@ -26,7 +26,7 @@ pub fn srgb_u8_to_linear(channel: u8) -> f32 {
 /// - `u8` - sRGB-encoded byte value.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[must_use]
-pub fn linear_to_srgb_u8(linear: f32) -> u8 {
+pub(crate) fn linear_to_srgb_u8(linear: f32) -> u8 {
     let clamped: f32 = linear.clamp(0.0, 1.0);
     let encoded: f32 = if clamped <= 0.003_130_8 {
         clamped * 12.92
@@ -48,7 +48,7 @@ pub fn linear_to_srgb_u8(linear: f32) -> u8 {
 /// - `f32` - Wrapped coordinate in `[0.0, 1.0]`.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[must_use]
-pub fn wrap_texture_coord(coord: f32, wrap_mode: TextureWrapMode) -> f32 {
+pub(crate) fn wrap_texture_coord(coord: f32, wrap_mode: TextureWrapMode) -> f32 {
     match wrap_mode {
         TextureWrapMode::ClampToEdge => coord.clamp(0.0, 1.0),
         TextureWrapMode::Repeat => coord - coord.floor(),
@@ -72,7 +72,7 @@ pub fn wrap_texture_coord(coord: f32, wrap_mode: TextureWrapMode) -> f32 {
 ///
 /// - `TextureMipLevel3D` - Half-resolution filtered child mip level.
 #[must_use]
-pub fn downsample_mip_level(
+pub(crate) fn downsample_mip_level(
     src: &TextureMipLevel3D,
     color_space: TextureColorSpace,
 ) -> TextureMipLevel3D {

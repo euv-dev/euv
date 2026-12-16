@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `bool` - `true` if `COUNTING_ALLOCATOR` is active as the process `#[global_allocator]`.
 #[must_use]
-pub const fn allocation_tracking_active() -> bool {
+pub(crate) const fn allocation_tracking_active() -> bool {
     cfg!(feature = "allocation-tracking")
 }
 
@@ -16,7 +16,7 @@ pub const fn allocation_tracking_active() -> bool {
 ///
 /// - `RawAllocCounters` - Current monotonic counter values.
 #[must_use]
-pub fn snapshot_raw_alloc_counters() -> RawAllocCounters {
+pub(crate) fn snapshot_raw_alloc_counters() -> RawAllocCounters {
     RawAllocCounters::new(
         ALLOC_COUNT.load(Ordering::Relaxed),
         FREE_COUNT.load(Ordering::Relaxed),
@@ -38,7 +38,7 @@ pub fn snapshot_raw_alloc_counters() -> RawAllocCounters {
 ///
 /// - `(ValueType, AllocationSnapshot)` - Closure output paired with exact allocation counts and bytes.
 #[must_use]
-pub fn measure_allocations<ValueType, CallbackFn>(
+pub(crate) fn measure_allocations<ValueType, CallbackFn>(
     operation: CallbackFn,
 ) -> (ValueType, AllocationSnapshot)
 where
@@ -66,7 +66,7 @@ fn run_native_heap_probe_cycle(
     let palette: ThemePalette = tokens.get_palette();
     let geometry: ThemeGeometry = tokens.get_geometry();
     let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
-    let (scope, root_node): (Scope, NodeId) = with_context(ctx, || {
+    let (scope, root_node): (Scope, NodeId) = Context::with(ctx, || {
         Scope::run(|_: Scope| {
             let tick: Signal<u32> = Signal::new(1);
             let derived: Memo<u32> = Memo::new(move || tick.get().wrapping_mul(3));
@@ -130,10 +130,10 @@ fn run_native_heap_probe_cycle(
 ///
 /// - `NativeHeapLifecycleProbe` - Measured baseline, post-drain live bytes, per-cycle slope, and peak heap usage.
 #[must_use]
-pub fn probe_native_heap_lifecycle(cycles: u64) -> NativeHeapLifecycleProbe {
+pub(crate) fn probe_native_heap_lifecycle(cycles: u64) -> NativeHeapLifecycleProbe {
     let cycle_count: u64 = cycles.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let scene: SceneHandle = SceneHandle::new_tree();
     let mut engine: LayoutEngine = LayoutEngine::default();
     for _ in 0..2u64 {

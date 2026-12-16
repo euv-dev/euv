@@ -881,3 +881,35 @@ impl PlatformStorage for AndroidPlatform {
         self.get_storage().clear()
     }
 }
+
+/// Static associated API wrappers on `AndroidPlatform`.
+impl AndroidPlatform {
+    /// Applies the requested refresh rate to the given Android `ANativeWindow` pointer when supported.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Raw `ANativeWindow*` pointer address.
+    /// - `f32` - Desired frame rate in Hertz.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when Android accepted the frame-rate hint.
+    #[must_use]
+    pub fn set_native_window_frame_rate(native_window: usize, refresh_hz: f32) -> bool {
+        android_set_native_window_frame_rate(native_window, refresh_hz)
+    }
+
+    /// Decodes a packed Android JNI touch batch byte slice into structured pointer entries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Packed binary touch-batch payload from Java/Kotlin.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<AndroidTouchBatchEntry>` - Decoded pointer entries.
+    #[must_use]
+    pub fn decode_touch_batch(bytes: &[u8]) -> Vec<AndroidTouchBatchEntry> {
+        android_decode_touch_batch(bytes)
+    }
+}

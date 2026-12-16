@@ -879,7 +879,7 @@ pub(crate) fn measure_chart_text_width(text: &str, font_size: f32, weight: FontW
     let _: &mut TextStyle = style.set_font_size(font_size).set_weight(weight);
     let mut total: f32 = 0.0;
     for ch in text.chars() {
-        total += measure_char_advance(ch, style);
+        total += GlyphKey::measure_char_advance(ch, style);
     }
     total.ceil()
 }
@@ -958,7 +958,7 @@ pub(crate) fn fit_chart_text_to_width(
     let mut kept_bytes: usize = 0;
     let mut kept_chars: usize = 0;
     for (byte_idx, ch) in text.char_indices() {
-        let adv: f32 = measure_char_advance(ch, style);
+        let adv: f32 = GlyphKey::measure_char_advance(ch, style);
         if (acc_w + adv).ceil() + ell_w > budget {
             break;
         }

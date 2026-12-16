@@ -606,7 +606,7 @@ fn scan_code_line_ranges_stateful<CallbackFn>(
 ///
 /// - `Vec<CodeSpan>` - Contiguous coalesced syntax-classified spans covering the full line.
 #[must_use]
-pub fn tokenize_code_line_stateful(
+pub(crate) fn tokenize_code_line_stateful(
     line: &str,
     lang: CodeLang,
     state: &mut CodeTokenizerState,
@@ -641,7 +641,7 @@ pub fn tokenize_code_line_stateful(
 ///
 /// - `Vec<CodeSpan>` - Contiguous coalesced syntax-classified spans covering the full line.
 #[must_use]
-pub fn tokenize_code_line_with_lang(line: &str, lang: CodeLang) -> Vec<CodeSpan> {
+pub(crate) fn tokenize_code_line_with_lang(line: &str, lang: CodeLang) -> Vec<CodeSpan> {
     let mut state: CodeTokenizerState = CodeTokenizerState::default();
     tokenize_code_line_stateful(line, lang, &mut state)
 }
@@ -657,7 +657,7 @@ pub fn tokenize_code_line_with_lang(line: &str, lang: CodeLang) -> Vec<CodeSpan>
 ///
 /// - `Vec<CodeSpan>` - Contiguous syntax-classified spans covering the full line.
 #[must_use]
-pub fn tokenize_code_line(line: &str, language: &str) -> Vec<CodeSpan> {
+pub(crate) fn tokenize_code_line(line: &str, language: &str) -> Vec<CodeSpan> {
     tokenize_code_line_with_lang(line, CodeLang::from_name(language))
 }
 
@@ -1032,7 +1032,7 @@ pub(crate) fn mount_code_split_body(
     opts: (bool, f32, TextSelectMode),
 ) -> (NodeId, NodeId) {
     let (show_nums, _code_font_size, text_select): (bool, f32, TextSelectMode) = opts;
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             let (_, gutter_w, _, gutter_nodes, code_nodes): (
@@ -1090,7 +1090,7 @@ fn cmp_lower_with_ascii_ignore_case(lower_key: &str, candidate: &str) -> Orderin
 ///
 /// - `Option<&'static str>` - Matching emoji glyph when recognized.
 #[must_use]
-pub fn resolve_emoji_shortcode(code: &str) -> Option<&'static str> {
+pub(crate) fn resolve_emoji_shortcode(code: &str) -> Option<&'static str> {
     if code.is_empty() || code.len() > MD_EMOJI_MAX_LEN {
         return None;
     }
@@ -1253,7 +1253,7 @@ fn read_latex_arg(rest: &str) -> (&str, &str) {
 ///
 /// - `String` - Formatted Unicode mathematical string.
 #[must_use]
-pub fn format_latex_math(raw: &str) -> String {
+pub(crate) fn format_latex_math(raw: &str) -> String {
     let mut out: String = String::with_capacity(raw.len());
     let mut rest: &str = raw.trim();
     while !rest.is_empty() {
@@ -1899,7 +1899,7 @@ fn push_wrapped_inlines(
 ///
 /// - `String` - Resolved fetchable asset URL working under both root (`/`) and subpath (`/pages/docs/`) deployments.
 #[must_use]
-pub fn resolve_markdown_asset_url(raw_url: &str, asset_base: &str) -> String {
+pub(crate) fn resolve_markdown_asset_url(raw_url: &str, asset_base: &str) -> String {
     let trimmed: &str = raw_url.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -2541,7 +2541,7 @@ fn parse_markdown_inlines_depth(
 ///
 /// - `Vec<EuvMarkdownInline>` - Ordered inline spans.
 #[must_use]
-pub fn parse_markdown_inlines(text: &str) -> Vec<EuvMarkdownInline> {
+pub(crate) fn parse_markdown_inlines(text: &str) -> Vec<EuvMarkdownInline> {
     parse_markdown_inlines_with_refs(text, None)
 }
 
@@ -2579,14 +2579,14 @@ fn make_inline_text_variant(tag: u8, text_value: String) -> EuvMarkdownInline {
 /// - `bool` - `true` when the cluster is a CJK/fullwidth/emoji/wide typographic symbol break unit.
 #[must_use]
 fn is_breakable_wide_cluster(cluster: &str) -> bool {
-    if is_emoji_presentation_cluster(cluster) {
+    if GlyphKey::is_emoji_presentation_cluster(cluster) {
         return true;
     }
     let Some(first_ch) = cluster.chars().next() else {
         return false;
     };
     let cp: u32 = first_ch as u32;
-    is_wide_unicode(first_ch)
+    SystemFontInfo::is_wide_unicode(first_ch)
         || cp >= 0x2E80
         || matches!(
             first_ch,
@@ -2657,14 +2657,14 @@ fn push_word_split_inline(text_value: &str, tag: u8, out: &mut Vec<EuvMarkdownIn
     }
     while pos < len {
         let start: usize = pos;
-        let first_end: usize = next_grapheme_boundary(text_value, pos)
+        let first_end: usize = GlyphKey::next_grapheme_boundary(text_value, pos)
             .max(pos + 1)
             .min(len);
         let first_cluster: &str = &text_value[pos..first_end];
         pos = first_end;
         if is_breakable_wide_cluster(first_cluster) {
             while pos < len {
-                let next_end: usize = next_grapheme_boundary(text_value, pos)
+                let next_end: usize = GlyphKey::next_grapheme_boundary(text_value, pos)
                     .max(pos + 1)
                     .min(len);
                 let next_cluster: &str = &text_value[pos..next_end];
@@ -2676,7 +2676,7 @@ fn push_word_split_inline(text_value: &str, tag: u8, out: &mut Vec<EuvMarkdownIn
             }
         } else {
             while pos < len {
-                let next_end: usize = next_grapheme_boundary(text_value, pos)
+                let next_end: usize = GlyphKey::next_grapheme_boundary(text_value, pos)
                     .max(pos + 1)
                     .min(len);
                 let next_cluster: &str = &text_value[pos..next_end];
@@ -2902,7 +2902,7 @@ fn parse_code_fence_open(trimmed: &str) -> Option<(u8, usize, &str)> {
 ///
 /// - `(String, Option<String>, Vec<usize>)` - Resolved language tag, optional title/filename, and sorted highlight lines.
 #[must_use]
-pub fn parse_code_fence_info(info: &str) -> (String, Option<String>, Vec<usize>) {
+pub(crate) fn parse_code_fence_info(info: &str) -> (String, Option<String>, Vec<usize>) {
     let trimmed: &str = info.trim();
     if trimmed.is_empty() {
         return (CODE_DEFAULT_LANG.to_string(), None, Vec::new());
@@ -2982,7 +2982,7 @@ pub fn parse_code_fence_info(info: &str) -> (String, Option<String>, Vec<usize>)
 ///
 /// - `String` - Hyphenated URL anchor slug.
 #[must_use]
-pub fn markdown_heading_slug(text: &str) -> String {
+pub(crate) fn markdown_heading_slug(text: &str) -> String {
     let mut out: String = String::with_capacity(text.len());
     let mut prev_dash: bool = false;
     for ch in text.chars() {
@@ -3107,7 +3107,7 @@ fn extract_json_number_array(src: &str, key: &str) -> Vec<f32> {
 ///
 /// - `EuvChartOption` - Ready-to-render native vector chart option.
 #[must_use]
-pub fn parse_markdown_echart_option(source: &str) -> EuvChartOption {
+pub(crate) fn parse_markdown_echart_option(source: &str) -> EuvChartOption {
     let trimmed: &str = source.trim();
     let mut chart_type: String = String::new();
     let mut title_text: String = String::new();
@@ -3657,7 +3657,7 @@ fn parse_nested_markdown_blocks(lines: &[String], depth: usize) -> Vec<EuvMarkdo
 ///
 /// - `Vec<EuvMarkdownBlock>` - Ordered block-level Markdown AST.
 #[must_use]
-pub fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
+pub(crate) fn parse_markdown_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
     parse_markdown_blocks_depth(source, 0)
 }
 
@@ -5551,7 +5551,7 @@ pub(crate) fn attach_image_lightbox_trigger(
                         },
                         (),
                     );
-                    notify_frame_needed();
+                    Context::notify_frame_needed();
                 }
             })
         });

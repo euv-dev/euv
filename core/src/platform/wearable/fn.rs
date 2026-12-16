@@ -16,7 +16,7 @@ use super::*;
 ///
 /// - `SafeAreaInsets` - Sanitized inscribed safe-area insets in logical dp.
 #[must_use]
-pub fn compute_wearable_safe_area(
+pub(crate) fn compute_wearable_safe_area(
     shape: WearableShape,
     logical_width: f32,
     logical_height: f32,
@@ -77,7 +77,7 @@ pub fn compute_wearable_safe_area(
 ///
 /// - `f32` - Clamped compact viewport scaling multiplier in `[0.72, 1.20]`.
 #[must_use]
-pub fn compute_wearable_compact_scale(logical_width: f32, logical_height: f32) -> f32 {
+pub(crate) fn compute_wearable_compact_scale(logical_width: f32, logical_height: f32) -> f32 {
     let short_edge: f32 = if logical_width.is_finite() && logical_height.is_finite() {
         logical_width.min(logical_height).max(80.0)
     } else {

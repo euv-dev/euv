@@ -31,9 +31,13 @@ fn docs_wasm_generated_manifest_disables_incremental_for_debug_and_release() {
             "---\nhome: true\ntitle: Manifest Test\n---\n\n# Manifest Test\n",
         )
         .unwrap();
-        let error: io::Error =
-            build_multilocale_wasm_site(&docs_dir, &root.join("out"), false, Some("zh"))
-                .unwrap_err();
+        let error: io::Error = DocsBuildOptions::build_multilocale_wasm_site(
+            &docs_dir,
+            &root.join("out"),
+            false,
+            Some("zh"),
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("wasm-pack build failed"));
         let cargo_toml: String =
             fs::read_to_string(root.join("euv-docs-wasm-builder/Cargo.toml")).unwrap();

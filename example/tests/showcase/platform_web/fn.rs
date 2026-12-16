@@ -2,23 +2,47 @@ use super::*;
 
 #[test]
 fn normalize_web_hash_route_handles_edge_cases_and_dynamic_routes() {
-    reset_reactive_runtime();
-    assert_eq!(normalize_web_hash_route(""), ROUTE_OVERVIEW);
-    assert_eq!(normalize_web_hash_route("#"), ROUTE_OVERVIEW);
-    assert_eq!(normalize_web_hash_route("#/"), ROUTE_OVERVIEW);
-    assert_eq!(normalize_web_hash_route("   ###///  "), ROUTE_OVERVIEW);
-    assert_eq!(normalize_web_hash_route("#/charts"), ROUTE_CHARTS);
-    assert_eq!(normalize_web_hash_route("#/charts?x=1&y=2"), ROUTE_CHARTS);
-    assert_eq!(normalize_web_hash_route("#/charts#legend"), ROUTE_CHARTS);
-    assert_eq!(normalize_web_hash_route("#///charts///"), ROUTE_CHARTS);
-    assert_eq!(normalize_web_hash_route("charts"), ROUTE_CHARTS);
+    ReactiveRuntime::reset();
+    assert_eq!(ShowcaseState::normalize_web_hash_route(""), ROUTE_OVERVIEW);
+    assert_eq!(ShowcaseState::normalize_web_hash_route("#"), ROUTE_OVERVIEW);
     assert_eq!(
-        normalize_web_hash_route("#/settings?tab=perf"),
+        ShowcaseState::normalize_web_hash_route("#/"),
+        ROUTE_OVERVIEW
+    );
+    assert_eq!(
+        ShowcaseState::normalize_web_hash_route("   ###///  "),
+        ROUTE_OVERVIEW
+    );
+    assert_eq!(
+        ShowcaseState::normalize_web_hash_route("#/charts"),
+        ROUTE_CHARTS
+    );
+    assert_eq!(
+        ShowcaseState::normalize_web_hash_route("#/charts?x=1&y=2"),
+        ROUTE_CHARTS
+    );
+    assert_eq!(
+        ShowcaseState::normalize_web_hash_route("#/charts#legend"),
+        ROUTE_CHARTS
+    );
+    assert_eq!(
+        ShowcaseState::normalize_web_hash_route("#///charts///"),
+        ROUTE_CHARTS
+    );
+    assert_eq!(
+        ShowcaseState::normalize_web_hash_route("charts"),
+        ROUTE_CHARTS
+    );
+    assert_eq!(
+        ShowcaseState::normalize_web_hash_route("#/settings?tab=perf"),
         ROUTE_SETTINGS
     );
-    assert_eq!(normalize_web_hash_route("#/unknown"), ROUTE_OVERVIEW);
     assert_eq!(
-        normalize_web_hash_route("#/unknown/nested?q=1"),
+        ShowcaseState::normalize_web_hash_route("#/unknown"),
+        ROUTE_OVERVIEW
+    );
+    assert_eq!(
+        ShowcaseState::normalize_web_hash_route("#/unknown/nested?q=1"),
         ROUTE_OVERVIEW
     );
     let hub: DynamicUpdateHub = DynamicUpdateHub::default();
@@ -31,14 +55,14 @@ fn normalize_web_hash_route_handles_edge_cases_and_dynamic_routes() {
     let _: &mut DynamicPageUpdate = update.sign();
     let _: u64 = hub.apply_page(update).unwrap();
     assert_eq!(
-        resolve_web_hash_route("#/promo-live?utm=nav", Some(&hub)),
+        ShowcaseState::resolve_web_hash_route("#/promo-live?utm=nav", Some(&hub)),
         ROUTE_PROMO_LIVE
     );
     assert_eq!(
-        resolve_web_hash_route("#/still-unknown", Some(&hub)),
+        ShowcaseState::resolve_web_hash_route("#/still-unknown", Some(&hub)),
         ROUTE_OVERVIEW
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 fn push_showcase_route_entry(
@@ -57,7 +81,7 @@ fn push_showcase_route_entry(
 
 #[test]
 fn showcase_history_back_forward_updates_ui_and_clears_overlays_and_fullscreen() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let frame_home: FrameStats = app.step_frame().unwrap();
@@ -91,17 +115,17 @@ fn showcase_history_back_forward_updates_ui_and_clears_overlays_and_fullscreen()
     assert_eq!(history_stack.len(), 4);
     let _: bool = state.get_cmd_palette_open().set_if_changed(true);
     let _: bool = state.get_modal_open().set_if_changed(true);
-    enter_fullscreen();
+    EuvFullscreenContext::enter();
     app.set_immersive_fullscreen(true);
-    assert!(is_fullscreen_active());
+    assert!(EuvFullscreenContext::is_active());
     assert!(app.is_immersive_fullscreen());
     history_idx -= 1;
     let back_1: String =
-        apply_showcase_history_route(&mut app, &state, &history_stack[history_idx]);
+        ShowcaseState::apply_history_route(&mut app, &state, &history_stack[history_idx]);
     assert_eq!(back_1, ROUTE_THEMES);
     assert_eq!(state.get_route().get_untracked(), ROUTE_THEMES);
     assert!(!state.get_cmd_palette_open().get_untracked());
-    assert!(!is_fullscreen_active());
+    assert!(!EuvFullscreenContext::is_active());
     assert!(!app.is_immersive_fullscreen());
     assert_eq!(history_stack.len(), 4);
     let frame_back_themes: FrameStats = app.step_frame().unwrap();
@@ -109,7 +133,7 @@ fn showcase_history_back_forward_updates_ui_and_clears_overlays_and_fullscreen()
     assert_ne!(frame_back_themes.get_frame_hash(), hash_overlays);
     history_idx -= 1;
     let back_2: String =
-        apply_showcase_history_route(&mut app, &state, &history_stack[history_idx]);
+        ShowcaseState::apply_history_route(&mut app, &state, &history_stack[history_idx]);
     assert_eq!(back_2, ROUTE_CHARTS);
     assert_eq!(state.get_route().get_untracked(), ROUTE_CHARTS);
     let frame_back_charts: FrameStats = app.step_frame().unwrap();
@@ -119,7 +143,7 @@ fn showcase_history_back_forward_updates_ui_and_clears_overlays_and_fullscreen()
     );
     history_idx -= 1;
     let back_3: String =
-        apply_showcase_history_route(&mut app, &state, &history_stack[history_idx]);
+        ShowcaseState::apply_history_route(&mut app, &state, &history_stack[history_idx]);
     assert_eq!(back_3, ROUTE_OVERVIEW);
     assert_eq!(state.get_route().get_untracked(), ROUTE_OVERVIEW);
     let frame_back_home: FrameStats = app.step_frame().unwrap();
@@ -128,7 +152,8 @@ fn showcase_history_back_forward_updates_ui_and_clears_overlays_and_fullscreen()
         frame_back_charts.get_frame_hash()
     );
     history_idx += 1;
-    let fwd_1: String = apply_showcase_history_route(&mut app, &state, &history_stack[history_idx]);
+    let fwd_1: String =
+        ShowcaseState::apply_history_route(&mut app, &state, &history_stack[history_idx]);
     assert_eq!(fwd_1, ROUTE_CHARTS);
     let frame_fwd_charts: FrameStats = app.step_frame().unwrap();
     assert_ne!(
@@ -136,14 +161,15 @@ fn showcase_history_back_forward_updates_ui_and_clears_overlays_and_fullscreen()
         frame_back_home.get_frame_hash()
     );
     history_idx += 1;
-    let fwd_2: String = apply_showcase_history_route(&mut app, &state, &history_stack[history_idx]);
+    let fwd_2: String =
+        ShowcaseState::apply_history_route(&mut app, &state, &history_stack[history_idx]);
     assert_eq!(fwd_2, ROUTE_THEMES);
     let frame_fwd_themes: FrameStats = app.step_frame().unwrap();
     assert_ne!(
         frame_fwd_themes.get_frame_hash(),
         frame_fwd_charts.get_frame_hash()
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
@@ -152,26 +178,48 @@ fn web_keyboard_modifier_text_input_gating_respects_ctrl_meta_and_ime() {
     let shift: Modifiers = Modifiers::new(true, false, false, false);
     let ctrl: Modifiers = Modifiers::new(false, true, false, false);
     let meta: Modifiers = Modifiers::new(false, false, false, true);
-    assert!(web_should_dispatch_text_input(false, none, "a"));
-    assert!(web_should_dispatch_text_input(false, shift, "A"));
-    assert!(!web_should_dispatch_text_input(false, ctrl, "c"));
-    assert!(!web_should_dispatch_text_input(false, meta, "k"));
-    assert!(!web_should_dispatch_text_input(false, ctrl, "a"));
-    assert!(!web_should_dispatch_text_input(false, meta, "v"));
-    assert!(!web_should_dispatch_text_input(true, none, "a"));
-    assert!(!web_should_dispatch_text_input(false, none, "Enter"));
-    assert!(web_is_ime_composition_key(true, "n", 78));
-    assert!(web_is_ime_composition_key(false, "Process", 229));
-    assert!(web_is_ime_composition_key(false, "a", 229));
-    assert!(!web_is_ime_composition_key(false, "a", 65));
-    assert!(!web_is_ime_composition_key(false, "ArrowLeft", 37));
+    assert!(ShowcaseState::web_should_dispatch_text_input(
+        false, none, "a"
+    ));
+    assert!(ShowcaseState::web_should_dispatch_text_input(
+        false, shift, "A"
+    ));
+    assert!(!ShowcaseState::web_should_dispatch_text_input(
+        false, ctrl, "c"
+    ));
+    assert!(!ShowcaseState::web_should_dispatch_text_input(
+        false, meta, "k"
+    ));
+    assert!(!ShowcaseState::web_should_dispatch_text_input(
+        false, ctrl, "a"
+    ));
+    assert!(!ShowcaseState::web_should_dispatch_text_input(
+        false, meta, "v"
+    ));
+    assert!(!ShowcaseState::web_should_dispatch_text_input(
+        true, none, "a"
+    ));
+    assert!(!ShowcaseState::web_should_dispatch_text_input(
+        false, none, "Enter"
+    ));
+    assert!(ShowcaseState::web_is_ime_composition_key(true, "n", 78));
+    assert!(ShowcaseState::web_is_ime_composition_key(
+        false, "Process", 229
+    ));
+    assert!(ShowcaseState::web_is_ime_composition_key(false, "a", 229));
+    assert!(!ShowcaseState::web_is_ime_composition_key(false, "a", 65));
+    assert!(!ShowcaseState::web_is_ime_composition_key(
+        false,
+        "ArrowLeft",
+        37
+    ));
 }
 
 #[test]
 fn external_fullscreen_exit_dismisses_component_portal_and_restores_inline_layout() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
+    EuvFullscreenContext::reset();
     let mut config_spec: AppConfig = AppConfig::default();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 800).set_render(RenderConfig::software());
@@ -182,8 +230,8 @@ fn external_fullscreen_exit_dismisses_component_portal_and_restores_inline_layou
     let mut inline_node: NodeId = NodeId::default();
     let mut portal_node: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
-        let ctx: Context = current_context();
-        bind_fullscreen_context(&ctx);
+        let ctx: Context = Context::current();
+        EuvFullscreenContext::bind(&ctx);
         let column_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Percent(100.0))
@@ -227,10 +275,10 @@ fn external_fullscreen_exit_dismisses_component_portal_and_restores_inline_layou
                 if open_now != prev.replace(open_now) {
                     if open_now {
                         if !acquired.replace(true) {
-                            enter_fullscreen();
+                            EuvFullscreenContext::enter();
                         }
                     } else if acquired.replace(false) {
-                        exit_fullscreen();
+                        EuvFullscreenContext::exit();
                     }
                 }
                 handle.with_write(
@@ -278,18 +326,18 @@ fn external_fullscreen_exit_dismisses_component_portal_and_restores_inline_layou
     let _: FrameStats = app.step_frame().unwrap();
     assert!(!fs_open.get_untracked());
     assert!(!EuvOverlayStack::has_fullscreen());
-    assert!(!is_fullscreen_active());
+    assert!(!EuvFullscreenContext::is_active());
     let _: bool = fs_open.set_if_changed(true);
     let _: FrameStats = app.step_frame().unwrap();
     assert!(fs_open.get_untracked());
     assert!(EuvOverlayStack::has_fullscreen());
-    assert!(is_fullscreen_active());
+    assert!(EuvFullscreenContext::is_active());
     assert!(app.is_immersive_fullscreen());
     app.set_immersive_fullscreen(false);
     let _: FrameStats = app.step_frame().unwrap();
     assert!(!fs_open.get_untracked());
     assert!(!EuvOverlayStack::has_fullscreen());
-    assert!(!is_fullscreen_active());
+    assert!(!EuvFullscreenContext::is_active());
     assert!(!app.is_immersive_fullscreen());
     let (inline_disp, portal_disp, portal_pe): (Display, Display, PointerEvents) =
         app.get_scene().with_read(
@@ -318,8 +366,8 @@ fn external_fullscreen_exit_dismisses_component_portal_and_restores_inline_layou
     assert_eq!(portal_disp, Display::None);
     assert_eq!(portal_pe, PointerEvents::None);
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    reset_reactive_runtime();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
 }
 
 #[test]
@@ -345,9 +393,9 @@ fn web_shell_and_core_css_suppress_tap_highlight_blue_overlay() {
 
 #[test]
 fn command_palette_modal_stays_within_viewport_bounds_without_overflow() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
+    EuvFullscreenContext::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app_with_viewport(true, RenderMode::Software, 390, 844, 2.0).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -377,8 +425,8 @@ fn command_palette_modal_stays_within_viewport_bounds_without_overflow() {
     assert!(dialog_bottom > 100.0);
     assert!(dialog_bottom <= 844.0);
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    reset_reactive_runtime();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
 }
 
 fn search_edge_colors(frame: &Framebuffer, scale: f32, rect: Rect, offset: f32) -> [Color; 4] {
@@ -479,9 +527,9 @@ fn assert_command_search_paint(app: &App, tokens: ThemeTokens, focused: bool) {
 #[test]
 fn command_palette_search_surround_matches_modal_in_light_and_dark() {
     for (width, height, scale) in [(1280, 800, 1.0), (390, 844, 2.0)] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         EuvOverlayStack::clear();
-        reset_fullscreen_state();
+        EuvFullscreenContext::reset();
         let (mut app, state): (App, ShowcaseState) =
             create_showcase_app_with_viewport(true, RenderMode::Software, width, height, scale)
                 .unwrap();
@@ -517,31 +565,31 @@ fn command_palette_search_surround_matches_modal_in_light_and_dark() {
         let _: FrameStats = click_at(&mut app, center);
         assert_command_search_paint(&app, state.get_theme().current_tokens(), true);
         EuvOverlayStack::clear();
-        reset_fullscreen_state();
+        EuvFullscreenContext::reset();
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn viewport_resize_flushes_effects_and_signals_redraw_immediately_without_input() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
+    EuvFullscreenContext::reset();
     let (mut app, _state): (App, ShowcaseState) =
         create_showcase_app_with_viewport(true, RenderMode::Software, 1440, 900, 2.0).unwrap();
     let f_desk: FrameStats = app.step_frame().unwrap();
-    let _: bool = take_frame_needed();
+    let _: bool = Context::take_frame_needed();
     app.set_exact_physical_viewport(780, 1688, 2.0);
-    assert!(is_frame_needed());
+    assert!(Context::is_frame_needed());
     assert_eq!(
         app.get_context().get_breakpoint().get_untracked(),
         Breakpoint::Compact
     );
     let f_mob: FrameStats = app.step_frame().unwrap();
     assert_ne!(f_desk.get_frame_hash(), f_mob.get_frame_hash());
-    let _: bool = take_frame_needed();
+    let _: bool = Context::take_frame_needed();
     app.set_exact_physical_viewport(2880, 1800, 2.0);
-    assert!(is_frame_needed());
+    assert!(Context::is_frame_needed());
     assert_eq!(
         app.get_context().get_breakpoint().get_untracked(),
         Breakpoint::Expanded
@@ -549,15 +597,15 @@ fn viewport_resize_flushes_effects_and_signals_redraw_immediately_without_input(
     let f_desk_back: FrameStats = app.step_frame().unwrap();
     assert_ne!(f_mob.get_frame_hash(), f_desk_back.get_frame_hash());
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    reset_reactive_runtime();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn showcase_navbar_transitions_to_idle_when_static_and_stays_idle_after_benign_events() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
+    EuvFullscreenContext::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 800, 2.0).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -577,12 +625,12 @@ fn showcase_navbar_transitions_to_idle_when_static_and_stays_idle_after_benign_e
         let _: bool = state.get_route().set_if_changed(route.to_string());
         for _ in 0..24usize {
             let _: FrameStats = app.step_game_frame(0.05).unwrap();
-            flush_effects();
+            ReactiveRuntime::flush_effects();
             if !app.has_dirty_scene() && !app.has_active_animations() {
                 break;
             }
         }
-        let _: bool = take_frame_needed();
+        let _: bool = Context::take_frame_needed();
         let active_theme: ThemeMode = app.get_window_state().get_system_theme();
         let active_scale: f32 = app.get_window_state().get_scale_factor();
         app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, mobile_safe_area));
@@ -606,7 +654,7 @@ fn showcase_navbar_transitions_to_idle_when_static_and_stays_idle_after_benign_e
         assert!(!app.is_idle());
         let mut entered_idle: bool = false;
         for _ in 0..8usize {
-            let _: bool = take_frame_needed();
+            let _: bool = Context::take_frame_needed();
             if app.transition_to_idle_if_settled() {
                 entered_idle = true;
                 break;
@@ -621,7 +669,7 @@ fn showcase_navbar_transitions_to_idle_when_static_and_stays_idle_after_benign_e
         app.dispatch_window_event(WindowEvent::ThemeChanged(wid, active_theme));
         app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, active_scale));
         let _: FrameStats = app.step_frame().unwrap();
-        let _: bool = take_frame_needed();
+        let _: bool = Context::take_frame_needed();
         assert!(app.is_idle());
         assert!(app.get_context().get_is_idle().get_untracked());
         assert_eq!(app.get_context().get_live_fps().get_untracked(), 0.0);
@@ -686,30 +734,78 @@ fn showcase_navbar_transitions_to_idle_when_static_and_stays_idle_after_benign_e
         );
     }
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    reset_reactive_runtime();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn web_dom_key_mapping_never_aliases_modifiers_or_named_keys_to_printable_chars() {
-    assert_eq!(map_web_dom_key("Shift", "ShiftLeft"), KeyCode::Unknown);
-    assert_eq!(map_web_dom_key("Shift", "ShiftRight"), KeyCode::Unknown);
-    assert_eq!(map_web_dom_key("Control", "ControlLeft"), KeyCode::Unknown);
-    assert_eq!(map_web_dom_key("Control", "ControlRight"), KeyCode::Unknown);
-    assert_eq!(map_web_dom_key("Alt", "AltLeft"), KeyCode::Unknown);
-    assert_eq!(map_web_dom_key("Alt", "AltRight"), KeyCode::Unknown);
-    assert_eq!(map_web_dom_key("Meta", "MetaLeft"), KeyCode::Unknown);
-    assert_eq!(map_web_dom_key("Meta", "MetaRight"), KeyCode::Unknown);
-    assert_eq!(map_web_dom_key("CapsLock", "CapsLock"), KeyCode::Unknown);
-    assert_eq!(map_web_dom_key("F12", "F12"), KeyCode::Unknown);
-    assert_eq!(map_web_dom_key("Unidentified", ""), KeyCode::Unknown);
-    assert_eq!(map_web_dom_key("Dead", ""), KeyCode::Unknown);
-    assert_eq!(map_web_dom_key("s", "KeyS"), KeyCode::Character('s'));
-    assert_eq!(map_web_dom_key("S", "KeyS"), KeyCode::Character('s'));
-    assert_eq!(map_web_dom_key("w", "KeyW"), KeyCode::Character('w'));
-    assert_eq!(map_web_dom_key(" ", "Space"), KeyCode::Space);
-    assert_eq!(map_web_dom_key("Escape", "Escape"), KeyCode::Escape);
-    assert_eq!(map_web_dom_key("1", "Digit1"), KeyCode::Character('1'));
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("Shift", "ShiftLeft"),
+        KeyCode::Unknown
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("Shift", "ShiftRight"),
+        KeyCode::Unknown
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("Control", "ControlLeft"),
+        KeyCode::Unknown
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("Control", "ControlRight"),
+        KeyCode::Unknown
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("Alt", "AltLeft"),
+        KeyCode::Unknown
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("Alt", "AltRight"),
+        KeyCode::Unknown
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("Meta", "MetaLeft"),
+        KeyCode::Unknown
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("Meta", "MetaRight"),
+        KeyCode::Unknown
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("CapsLock", "CapsLock"),
+        KeyCode::Unknown
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("F12", "F12"),
+        KeyCode::Unknown
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("Unidentified", ""),
+        KeyCode::Unknown
+    );
+    assert_eq!(ShowcaseState::map_web_dom_key("Dead", ""), KeyCode::Unknown);
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("s", "KeyS"),
+        KeyCode::Character('s')
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("S", "KeyS"),
+        KeyCode::Character('s')
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("w", "KeyW"),
+        KeyCode::Character('w')
+    );
+    assert_eq!(ShowcaseState::map_web_dom_key(" ", "Space"), KeyCode::Space);
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("Escape", "Escape"),
+        KeyCode::Escape
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("1", "Digit1"),
+        KeyCode::Character('1')
+    );
 }
 
 #[test]
@@ -784,12 +880,12 @@ fn web_platform_and_app_contain_zero_eval_function_constructors() {
 
 #[test]
 fn mobile_web_showcase_top_bar_sits_flush_across_landscape_and_preserves_cutouts() {
-    reset_reactive_runtime();
-    set_reduced_motion(true);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
+    EuvFullscreenContext::reset();
     let land_safe: SafeAreaInsets = SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0);
-    let (mut app, _): (App, ShowcaseState) = create_showcase_app_for_platform_with_viewport(
+    let (mut app, _): (App, ShowcaseState) = ShowcaseState::create_app_for_platform_with_viewport(
         PlatformKind::Web,
         RenderMode::Software,
         844,
@@ -859,8 +955,8 @@ fn mobile_web_showcase_top_bar_sits_flush_across_landscape_and_preserves_cutouts
         "showcase real top safe area must still keep controls below obstruction, got {notch_pad:?}"
     );
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    reset_reactive_runtime();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
 }
 
 #[test]
@@ -869,12 +965,12 @@ fn web_showcase_routes_have_zero_vertical_layout_oscillation_across_scroll_and_h
         (390u32, 844u32, "mobile_web"),
         (1280u32, 800u32, "desktop_web"),
     ] {
-        reset_reactive_runtime();
-        set_reduced_motion(false);
+        ReactiveRuntime::reset();
+        ThemeTokens::set_reduced_motion(false);
         EuvOverlayStack::clear();
-        reset_fullscreen_state();
+        EuvFullscreenContext::reset();
         let (mut app, state): (App, ShowcaseState) =
-            create_showcase_app_for_platform_with_viewport(
+            ShowcaseState::create_app_for_platform_with_viewport(
                 PlatformKind::Web,
                 RenderMode::Software,
                 vp_w,
@@ -1007,47 +1103,48 @@ fn web_showcase_routes_have_zero_vertical_layout_oscillation_across_scroll_and_h
             }
         }
         EuvOverlayStack::clear();
-        reset_fullscreen_state();
-        reset_reactive_runtime();
+        EuvFullscreenContext::reset();
+        ReactiveRuntime::reset();
     }
 }
 
 #[test]
 fn web_settings_adaptive_card_does_not_oscillate_across_skipped_frames() {
-    reset_reactive_runtime();
-    set_reduced_motion(true);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
+    EuvFullscreenContext::reset();
     let mut direct_stats: FrameStats = FrameStats::default();
     let _: &mut FrameStats = direct_stats
         .set_active_mode(RenderMode::Hardware)
         .set_gpu_direct_draw(true);
     direct_stats.record_present_outcome(PresentOutcome::Presented);
     assert_eq!(
-        resolve_web_live_presentation_path(&direct_stats, false),
+        ShowcaseState::resolve_web_live_presentation_path(&direct_stats, false),
         Some(ShowcaseWebPresentationPath::GpuDirect)
     );
     let mut skipped_stats: FrameStats = direct_stats;
     let _: &mut FrameStats = skipped_stats.set_gpu_direct_draw(false);
     skipped_stats.record_present_outcome(PresentOutcome::SkippedNoDamage);
     assert_eq!(
-        resolve_web_live_presentation_path(&skipped_stats, true),
+        ShowcaseState::resolve_web_live_presentation_path(&skipped_stats, true),
         None
     );
     assert_eq!(
-        resolve_web_live_presentation_path(&skipped_stats, false),
+        ShowcaseState::resolve_web_live_presentation_path(&skipped_stats, false),
         None
     );
 
-    let (mut app, state): (App, ShowcaseState) = create_showcase_app_for_platform_with_viewport(
-        PlatformKind::Web,
-        RenderMode::Software,
-        390,
-        844,
-        2.0,
-        SafeAreaInsets::default(),
-    )
-    .expect("settings web stability app");
+    let (mut app, state): (App, ShowcaseState) =
+        ShowcaseState::create_app_for_platform_with_viewport(
+            PlatformKind::Web,
+            RenderMode::Software,
+            390,
+            844,
+            2.0,
+            SafeAreaInsets::default(),
+        )
+        .expect("settings web stability app");
     let _: bool = state.get_route().set_if_changed(ROUTE_SETTINGS.to_string());
     for _ in 0..40 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
@@ -1076,7 +1173,9 @@ fn web_settings_adaptive_card_does_not_oscillate_across_skipped_frames() {
     assert_eq!(initial_upload, ADAPTIVE_UPLOAD_DIRECT_GPU);
     for _ in 0..10 {
         let stats: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-        if let Some(next_path) = resolve_web_live_presentation_path(&stats, app.is_idle()) {
+        if let Some(next_path) =
+            ShowcaseState::resolve_web_live_presentation_path(&stats, app.is_idle())
+        {
             coord.get_mut_active().set_path(next_path);
             coord.set_cpu_mirror_active(next_path.uses_cpu_mirror());
         }
@@ -1091,6 +1190,6 @@ fn web_settings_adaptive_card_does_not_oscillate_across_skipped_frames() {
         initial_upload
     );
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    reset_reactive_runtime();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
 }

@@ -12,7 +12,7 @@ impl EuvDrawer {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -350,7 +350,7 @@ impl EuvDrawer {
         let dm_state: Rc<Cell<bool>> = drag_moved;
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(init_open));
         let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
-        let has_live_theme: bool = active_theme_state().is_some();
+        let has_live_theme: bool = UiThemeState::active().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = EuvOverlayStack::bind_signal(open, DRAWER_OVERLAY_NAME, Z_INDEX_DRAWER);
             let _: Effect = Effect::new(move || {
@@ -673,7 +673,7 @@ impl EuvSheet {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -1018,7 +1018,7 @@ impl EuvSheet {
         let dm_state: Rc<Cell<bool>> = drag_moved;
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(init_open));
         let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
-        let has_live_theme: bool = active_theme_state().is_some();
+        let has_live_theme: bool = UiThemeState::active().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = EuvOverlayStack::bind_signal(open, SHEET_OVERLAY_NAME, Z_INDEX_DRAWER);
             let _: Effect = Effect::new(move || {
@@ -1343,7 +1343,7 @@ impl EuvPopover {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -1394,7 +1394,7 @@ impl EuvPopover {
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = handle.clone();
         let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
-        let has_live_theme: bool = active_theme_state().is_some();
+        let has_live_theme: bool = UiThemeState::active().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open, POPOVER_OVERLAY_NAME, Z_INDEX_DRAWER - 10);
@@ -1507,7 +1507,7 @@ impl EuvTooltip {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -1571,7 +1571,7 @@ impl EuvTooltip {
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
-        let has_live_theme: bool = active_theme_state().is_some();
+        let has_live_theme: bool = UiThemeState::active().is_some();
         let tip_ctx: Context = ctx.clone();
         let run_tip_scope = move |_: Scope| -> Effect {
             let theme_eff_fn = move || {
@@ -1697,7 +1697,7 @@ impl EuvDropdown {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -1943,7 +1943,7 @@ impl EuvDropdown {
             .collect();
         let prev_item_state: Cell<(Option<usize>, Option<usize>, ThemeKey)> =
             Cell::new((init_sel, None, init_tok.key()));
-        let has_live_theme: bool = active_theme_state().is_some();
+        let has_live_theme: bool = UiThemeState::active().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open, DROPDOWN_OVERLAY_NAME, Z_INDEX_DRAWER - 10);
@@ -2145,7 +2145,7 @@ impl EuvNotification {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -2213,7 +2213,7 @@ impl EuvNotification {
         let handle_theme: SceneHandle = handle.clone();
         let prev_vis: Rc<Cell<bool>> = Rc::new(Cell::new(init_vis));
         let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
-        let has_live_theme: bool = active_theme_state().is_some();
+        let has_live_theme: bool = UiThemeState::active().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = Effect::new(move || {
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
@@ -2415,7 +2415,7 @@ impl EuvLoading {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -2494,7 +2494,7 @@ impl EuvLoading {
         let handle_theme: SceneHandle = handle.clone();
         let prev_active: Rc<Cell<bool>> = Rc::new(Cell::new(init_active));
         let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
-        let has_live_theme: bool = active_theme_state().is_some();
+        let has_live_theme: bool = UiThemeState::active().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(active, LOADING_OVERLAY_NAME, Z_INDEX_MODAL);
@@ -2750,7 +2750,7 @@ impl EuvWebViewSheet {
     ///
     /// - `NodeId` - Mounted portal root node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_palette: ThemePalette = init_tokens.get_palette();
@@ -2941,16 +2941,17 @@ impl EuvWebViewSheet {
         let on_reload_click = move |_: &Event| {
             let next_count: u32 = reload_count_sig.get_untracked().saturating_add(1);
             let _: bool = reload_count_sig.set(next_count);
-            if !reload_webview_sheet_bridge() {
+            if !SystemCapabilities::reload_webview_sheet_bridge() {
                 let current_url: String = url_sig.get_untracked();
                 if !current_url.trim().is_empty() {
-                    let _: bool = open_webview_sheet_bridge(&current_url, &title_reload);
+                    let _: bool =
+                        SystemCapabilities::open_webview_sheet_bridge(&current_url, &title_reload);
                 }
             }
         };
         let on_open_browser_click = move |_: &Event| {
             let current_url: String = url_sig.get_untracked();
-            let _: bool = open_external_url(&current_url);
+            let _: bool = SystemCapabilities::open_external_url(&current_url);
         };
         let on_close_click = move |_: &Event| {
             let _: bool = open_sig.set_if_changed(false);
@@ -3347,7 +3348,7 @@ impl EuvWebViewSheet {
         let drag_close_moved: Rc<Cell<bool>> = Rc::clone(&drag_moved_cell);
         let active_state_cell: Rc<Cell<bool>> = drag_active_cell;
         let moved_state_cell: Rc<Cell<bool>> = drag_moved_cell;
-        let has_live_theme: bool = active_theme_state().is_some();
+        let has_live_theme: bool = UiThemeState::active().is_some();
         let (sheet_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open_sig, WEBVIEW_SHEET_OVERLAY_NAME, Z_INDEX_DRAWER);
@@ -3605,16 +3606,20 @@ impl EuvWebViewSheet {
                             false
                         };
                     if (needs_mount || url_changed) && !current_url.trim().is_empty() {
-                        if !needs_mount && is_webview_sheet_native_attached() {
-                            let _: bool =
-                                open_webview_sheet_bridge(&current_url, &title_for_bridge);
+                        if !needs_mount && SystemCapabilities::is_webview_sheet_native_attached() {
+                            let _: bool = SystemCapabilities::open_webview_sheet_bridge(
+                                &current_url,
+                                &title_for_bridge,
+                            );
                         } else {
-                            let _: bool =
-                                open_webview_sheet_bridge_deferred(&current_url, &title_for_bridge);
+                            let _: bool = SystemCapabilities::open_webview_sheet_bridge_deferred(
+                                &current_url,
+                                &title_for_bridge,
+                            );
                         }
                     }
                 } else if was_open {
-                    cancel_pending_webview_sheet_open();
+                    SystemCapabilities::cancel_pending_webview_sheet_open();
                     if let Ok(mut prev_guard) = prev_url_cell.try_borrow_mut() {
                         prev_guard.clear();
                     }
@@ -3716,7 +3721,7 @@ impl EuvWebViewSheet {
                         true,
                     );
                     if close_now {
-                        let _: bool = close_webview_sheet_bridge();
+                        let _: bool = SystemCapabilities::close_webview_sheet_bridge();
                     }
                 }
             })
@@ -3768,7 +3773,7 @@ impl EuvExternalLink {
     ///
     /// - `NodeId` - Mounted external link node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let label_owned: String = self.get_label().clone();
         let url_owned: String = self.get_url().clone();
@@ -3839,7 +3844,7 @@ impl EuvExternalLink {
         };
         let click_url: String = url_owned;
         let on_link_click = move |_: &Event| {
-            let launched_ok: bool = open_external_url(&click_url);
+            let launched_ok: bool = SystemCapabilities::open_external_url(&click_url);
             if let Some(callback_ref) = on_open_opt.as_ref() {
                 callback_ref(&click_url, launched_ok);
             }

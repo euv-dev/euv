@@ -11,7 +11,7 @@ use super::*;
 /// - `bool` - True when the character occupies a full em advance width.
 #[inline(always)]
 #[must_use]
-pub fn is_wide_unicode(ch: char) -> bool {
+pub(crate) fn is_wide_unicode(ch: char) -> bool {
     let cp: u32 = ch as u32;
     if cp == 0x00A9 {
         return true;
@@ -58,7 +58,7 @@ pub fn is_wide_unicode(ch: char) -> bool {
 /// - `bool` - True when the character occupies a wide emoji advance width.
 #[inline(always)]
 #[must_use]
-pub fn is_emoji_unicode(ch: char) -> bool {
+pub(crate) fn is_emoji_unicode(ch: char) -> bool {
     let cp: u32 = ch as u32;
     cp == 0x203C
         || cp == 0x2049
@@ -86,7 +86,7 @@ pub fn is_emoji_unicode(ch: char) -> bool {
 ///
 /// - `String` - CSS `font` shorthand ready for Canvas 2D caching.
 #[must_use]
-pub fn format_web_css_font(key: GlyphKey) -> String {
+pub(crate) fn format_web_css_font(key: GlyphKey) -> String {
     let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).max(8.0);
     let style_prefix: &str = if key.get_italic() {
         WEB_FONT_STYLE_ITALIC
@@ -118,7 +118,7 @@ pub fn format_web_css_font(key: GlyphKey) -> String {
 ///
 /// - `WebGlyphStripBatch` - Tight strip dimensions and non-overlapping per-glyph placements.
 #[must_use]
-pub fn pack_glyph_strip_placements(
+pub(crate) fn pack_glyph_strip_placements(
     items: &[(GlyphKey, u32, u32, u32)],
     max_strip_width: u32,
     readbacks_performed: u32,
@@ -167,7 +167,7 @@ pub fn pack_glyph_strip_placements(
 ///
 /// - `RasterizedGlyph` - Straight RGBA8 color bitmap (`width * height * 4` bytes) with proportional emoji advance.
 #[must_use]
-pub fn rasterize_emoji_deterministic(cluster: &str, physical_size: f32) -> RasterizedGlyph {
+pub(crate) fn rasterize_emoji_deterministic(cluster: &str, physical_size: f32) -> RasterizedGlyph {
     let finite_px: f32 = if physical_size.is_finite() {
         physical_size
     } else {
@@ -301,7 +301,7 @@ pub fn rasterize_emoji_deterministic(cluster: &str, physical_size: f32) -> Raste
 ///
 /// - `RasterizedGlyph` - Straight RGBA8 bitmap for emoji clusters or alpha8 bitmap for text clusters.
 #[must_use]
-pub fn rasterize_cluster_deterministic(
+pub(crate) fn rasterize_cluster_deterministic(
     cluster: &str,
     physical_size: f32,
     style: TextStyle,
@@ -331,7 +331,7 @@ pub fn rasterize_cluster_deterministic(
 ///
 /// - `RasterizedGlyph` - Bit-identical cross-platform coverage bitmap for `key`.
 #[must_use]
-pub fn rasterize_unicode_deterministic(key: GlyphKey) -> RasterizedGlyph {
+pub(crate) fn rasterize_unicode_deterministic(key: GlyphKey) -> RasterizedGlyph {
     if is_zero_width_or_combining(key.get_codepoint()) {
         return RasterizedGlyph::new(0, 0, 0, Vec::new());
     }
@@ -412,7 +412,7 @@ pub fn rasterize_unicode_deterministic(key: GlyphKey) -> RasterizedGlyph {
 ///
 /// - `SystemFontInfo` - Resolved native font backend descriptor; actual OS handles bind lazily on first glyph miss.
 #[must_use]
-pub fn probe_system_font() -> SystemFontInfo {
+pub(crate) fn probe_system_font() -> SystemFontInfo {
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
     {
         SystemFontInfo::new(
@@ -495,8 +495,8 @@ pub fn probe_system_font() -> SystemFontInfo {
 /// # Arguments
 ///
 /// - `fn(GlyphKey) -> Option<RasterizedGlyph>` - Anti-aliased native glyph rasterizer function pointer.
-pub fn register_external_glyph_rasterizer(rasterizer: fn(GlyphKey) -> Option<RasterizedGlyph>) {
-    let raw: *mut () = rasterizer as *mut ();
+pub(crate) fn register_external_glyph_rasterizer(f: fn(GlyphKey) -> Option<RasterizedGlyph>) {
+    let raw: *mut () = f as *mut ();
     EXTERNAL_GLYPH_RASTERIZER.store(raw, Ordering::Release);
 }
 
@@ -505,7 +505,9 @@ pub fn register_external_glyph_rasterizer(rasterizer: fn(GlyphKey) -> Option<Ras
 /// # Arguments
 ///
 /// - `Option<ExternalClusterRasterizerFn>` - Optional native cluster rasterizer function pointer (`None` clears the hook).
-pub fn register_external_cluster_rasterizer(rasterizer: Option<ExternalClusterRasterizerFn>) {
+pub(crate) fn register_external_cluster_rasterizer(
+    rasterizer: Option<ExternalClusterRasterizerFn>,
+) {
     let raw: *mut () = match rasterizer {
         Some(func) => func as *mut (),
         None => null_mut(),
@@ -586,7 +588,7 @@ pub(crate) fn record_fallback_font_load() {
 ///
 /// - `Option<RasterizedGlyph>` - Native alpha8 or straight RGBA8 bitmap when supported by the host OS.
 #[must_use]
-pub fn rasterize_native_cluster(
+pub(crate) fn rasterize_native_cluster(
     cluster: &str,
     physical_size: f32,
     style: TextStyle,
@@ -666,7 +668,7 @@ pub(crate) fn is_default_color_emoji_scalar(ch: char) -> bool {
 /// - `bool` - `false` when `key` is a default color emoji pictograph that the OS rasterized as a monochrome outline.
 #[inline(always)]
 #[must_use]
-pub fn should_accept_native_glyph_bitmap(
+pub(crate) fn should_accept_native_glyph_bitmap(
     key: GlyphKey,
     width: u32,
     height: u32,
@@ -689,7 +691,7 @@ pub fn should_accept_native_glyph_bitmap(
 ///
 /// - `Option<RasterizedGlyph>` - Anti-aliased native OS glyph bitmap when available.
 #[must_use]
-pub fn rasterize_native_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
+pub(crate) fn rasterize_native_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     if is_zero_width_or_combining(key.codepoint) {
         return Some(RasterizedGlyph::new(0, 0, 0, Vec::new()));
     }
@@ -752,7 +754,10 @@ pub fn rasterize_native_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
 ///
 /// - `Option<(u32, u32, u32)>` - Tuple `(width, height, advance)` when native rasterization succeeded.
 #[must_use]
-pub fn rasterize_native_glyph_into(key: GlyphKey, dst: &mut Vec<u8>) -> Option<(u32, u32, u32)> {
+pub(crate) fn rasterize_native_glyph_into(
+    key: GlyphKey,
+    dst: &mut Vec<u8>,
+) -> Option<(u32, u32, u32)> {
     if is_zero_width_or_combining(key.codepoint) {
         dst.clear();
         return Some((0, 0, 0));
@@ -830,7 +835,7 @@ pub fn rasterize_native_glyph_into(key: GlyphKey, dst: &mut Vec<u8>) -> Option<(
 ///
 /// - `Vec<Option<RasterizedGlyph>>` - Native rasterized bitmaps aligned 1:1 with `keys`.
 #[must_use]
-pub fn rasterize_native_glyph_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> {
+pub(crate) fn rasterize_native_glyph_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> {
     if keys.is_empty() {
         return Vec::new();
     }
@@ -3954,7 +3959,7 @@ fn rasterize_freetype_entry_into(
 /// - `(u32, u32, i32, u8)` - Source bitmap tuple `(bmp_w, bmp_h, pitch, pixel_mode)`.
 /// - `(u32, u32, i32, i32)` - Destination layout tuple `(out_w, out_h, dst_x0, dst_y0)`.
 /// - `&mut Vec<u8>` - Reusable destination coverage or RGBA8 buffer.
-pub fn decode_freetype_bitmap_into(
+pub(crate) fn decode_freetype_bitmap_into(
     src: &[u8],
     src_spec: (u32, u32, i32, u8),
     dst_spec: (u32, u32, i32, i32),
@@ -4075,7 +4080,7 @@ pub fn decode_freetype_bitmap_into(
 /// - `(u32, u32)` - Source bitmap `(width, height)` in pixels.
 /// - `(u32, u32)` - Destination bitmap `(width, height)` in pixels.
 /// - `&mut Vec<u8>` - Reusable destination straight RGBA8 buffer overwritten with resampled pixels.
-pub fn scale_rgba_bitmap_bilinear(
+pub(crate) fn scale_rgba_bitmap_bilinear(
     src: &[u8],
     src_dims: (u32, u32),
     dst_dims: (u32, u32),
@@ -4152,7 +4157,7 @@ pub fn scale_rgba_bitmap_bilinear(
 /// # Returns
 ///
 /// - `(u32, u32, u32, u32, i16)` - Scaled glyph metrics `(out_w, out_h, advance, advance_q4, bearing_x)`.
-pub fn decode_and_scale_freetype_color_strike(
+pub(crate) fn decode_and_scale_freetype_color_strike(
     src_slice: &[u8],
     src_spec: (u32, u32, i32),
     size_px: f32,
@@ -4495,7 +4500,7 @@ fn measure_web_glyph_cell(
 /// - `Option<(HtmlCanvasElement, WebGlyphStripBatch)>` - Ready GPU-uploadable strip canvas and non-overlapping UV placement batch.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn rasterize_web_glyph_strip_surface(
+pub(crate) fn rasterize_web_glyph_strip_surface(
     keys: &[GlyphKey],
 ) -> Option<(HtmlCanvasElement, WebGlyphStripBatch)> {
     if keys.is_empty() {
@@ -4564,7 +4569,7 @@ pub fn rasterize_web_glyph_strip_surface(
 /// - `u64` - Total batched readbacks performed on this thread.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn web_font_readback_count() -> u64 {
+pub(crate) fn web_font_readback_count() -> u64 {
     WEB_FONT_SCRATCH.with(|cell: &RefCell<WebFontScratch>| {
         cell.try_borrow()
             .map(|source_val: Ref<'_, WebFontScratch>| source_val.total_readbacks)
@@ -4579,7 +4584,7 @@ pub fn web_font_readback_count() -> u64 {
 /// - `u64` - Total GPU strip batches rendered on this thread.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn web_font_gpu_strip_batch_count() -> u64 {
+pub(crate) fn web_font_gpu_strip_batch_count() -> u64 {
     WEB_FONT_SCRATCH.with(|cell: &RefCell<WebFontScratch>| {
         cell.try_borrow()
             .map(|source_val: Ref<'_, WebFontScratch>| source_val.total_gpu_strip_batches)
@@ -4879,7 +4884,7 @@ fn sanitize_text_metrics_scale(scale: f32) -> f32 {
 /// # Arguments
 ///
 /// - `bool` - `true` when real OS native fonts are active; `false` for deterministic headless layout.
-pub fn set_native_text_metrics_enabled(enabled: bool) {
+pub(crate) fn set_native_text_metrics_enabled(enabled: bool) {
     NATIVE_TEXT_METRICS_ENABLED.store(enabled, Ordering::Release);
 }
 
@@ -4888,7 +4893,7 @@ pub fn set_native_text_metrics_enabled(enabled: bool) {
 /// # Arguments
 ///
 /// - `f32` - Active display DPI scale factor (clamped to `[0.5, 4.0]`).
-pub fn set_native_text_metrics_scale(scale: f32) {
+pub(crate) fn set_native_text_metrics_scale(scale: f32) {
     let clamped: f32 = sanitize_text_metrics_scale(scale);
     NATIVE_TEXT_METRICS_SCALE_BITS.store(clamped.to_bits(), Ordering::Release);
 }
@@ -4900,7 +4905,7 @@ pub fn set_native_text_metrics_scale(scale: f32) {
 /// - `bool` - `true` when layout, wrapping, and rendering use native OS glyph advances.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[must_use]
-pub fn native_text_metrics_enabled() -> bool {
+pub(crate) fn native_text_metrics_enabled() -> bool {
     let local_mode: u8 = THREAD_TEXT_METRICS_MODE
         .try_with(Cell::get)
         .unwrap_or(TEXT_METRICS_MODE_INHERIT);
@@ -4918,7 +4923,7 @@ pub fn native_text_metrics_enabled() -> bool {
 /// - `f32` - Active display scale factor in `[0.5, 4.0]`.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[must_use]
-pub fn native_text_metrics_scale() -> f32 {
+pub(crate) fn native_text_metrics_scale() -> f32 {
     let local_bits: u32 = THREAD_TEXT_METRICS_SCALE_BITS
         .try_with(Cell::get)
         .unwrap_or(0);
@@ -4942,7 +4947,7 @@ pub fn native_text_metrics_scale() -> f32 {
 /// # Returns
 ///
 /// - `Ret` - Return value produced by `body`.
-pub fn with_native_text_metrics<Ret, BodyFn>(enabled: bool, scale: f32, body: BodyFn) -> Ret
+pub(crate) fn with_native_text_metrics<Ret, BodyFn>(enabled: bool, scale: f32, body: BodyFn) -> Ret
 where
     BodyFn: FnOnce() -> Ret,
 {
@@ -5167,7 +5172,7 @@ pub(crate) fn copy_effective_ascii_advances(style: TextStyle) -> Option<[f32; 12
 ///
 /// - `f32` - Exact logical horizontal advance width matching layout, wrapping, and rendering.
 #[must_use]
-pub fn measure_effective_char_advance(ch: char, style: TextStyle) -> f32 {
+pub(crate) fn measure_effective_char_advance(ch: char, style: TextStyle) -> f32 {
     if !native_text_metrics_enabled() {
         return measure_char_advance(ch, style);
     }
@@ -5240,7 +5245,7 @@ pub fn measure_effective_char_advance(ch: char, style: TextStyle) -> f32 {
 ///
 /// - `f32` - Exact logical horizontal advance width matching layout, wrapping, and rendering.
 #[must_use]
-pub fn measure_effective_grapheme_advance(cluster: &str, style: TextStyle) -> f32 {
+pub(crate) fn measure_effective_grapheme_advance(cluster: &str, style: TextStyle) -> f32 {
     if cluster.is_empty() {
         return 0.0;
     }
@@ -5327,7 +5332,7 @@ pub fn measure_effective_grapheme_advance(cluster: &str, style: TextStyle) -> f3
 ///
 /// - `f32` - Exact horizontal advance in physical pixels including `letter_spacing * scale`.
 #[must_use]
-pub fn measure_effective_glyph_advance_phys(ch: char, style: TextStyle, scale: f32) -> f32 {
+pub(crate) fn measure_effective_glyph_advance_phys(ch: char, style: TextStyle, scale: f32) -> f32 {
     let safe_scale: f32 = sanitize_text_metrics_scale(scale);
     if !native_text_metrics_enabled() {
         return measure_char_advance(ch, style) * safe_scale;

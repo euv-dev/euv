@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn raytrace_viewport_presets_modes_orbit_and_single_fullscreen_button_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let preset_sig: Signal<EuvRaytracePreset> = Signal::new(EuvRaytracePreset::CornellBox);
     let mode_sig: Signal<RtIntegratorMode> = Signal::new(RtIntegratorMode::PathTrace);
@@ -75,7 +75,7 @@ fn raytrace_viewport_presets_modes_orbit_and_single_fullscreen_button_work() {
 
 #[test]
 fn fluid_viewport_switches_solvers_pulses_and_stays_idle_at_rest() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Material, ThemeMode::Light);
     let solver_sig: Signal<EuvFluidSolverKind> = Signal::new(EuvFluidSolverKind::OceanBuoyancy);
     let ocean_sig: Signal<OceanPreset> = Signal::new(OceanPreset::CoastalSwell);
@@ -115,7 +115,7 @@ fn fluid_viewport_switches_solvers_pulses_and_stays_idle_at_rest() {
 
 #[test]
 fn scene_studio_composes_scaffold_toolbar_inspector_and_descriptions() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark);
     let toggle_sig: Signal<bool> = Signal::new(true);
     let exposure_sig: Signal<f32> = Signal::new(1.25);
@@ -353,7 +353,7 @@ fn assert_crisp_non_mosaic_image(img: &ImageBuffer, label: &str) {
 
 #[test]
 fn raytrace_viewport_hidpi_anti_mosaic_and_crisp_frame_zero_across_presets() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let preset_sig: Signal<EuvRaytracePreset> = Signal::new(EuvRaytracePreset::CornellBox);
     let stats_sig: Signal<RaytraceStats> = Signal::new(RaytraceStats::default());
@@ -400,7 +400,7 @@ fn raytrace_viewport_hidpi_anti_mosaic_and_crisp_frame_zero_across_presets() {
 
 #[test]
 fn fluid_viewport_hidpi_anti_mosaic_across_ocean_sph_and_mac_solvers() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let solver_sig: Signal<EuvFluidSolverKind> = Signal::new(EuvFluidSolverKind::OceanBuoyancy);
     let fs_sig: Signal<bool> = Signal::new(false);

@@ -105,7 +105,7 @@ impl EuvDescriptions {
     ///
     /// - `NodeId` - Mounted descriptions root node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let bp_sig: Signal<Breakpoint> = use_breakpoint();
@@ -209,12 +209,13 @@ impl EuvDescriptions {
                     };
                     draw_euv_icon(icon, bounds, display_list, fg);
                 };
-                let (copy_node, copy_icon_node): (NodeId, NodeId) = mount_toolbar_icon_button(
-                    base_tokens,
-                    DESC_COPY_A11Y_LABEL,
-                    on_copy_click,
-                    paint_copy,
-                );
+                let (copy_node, copy_icon_node): (NodeId, NodeId) =
+                    EuvFullscreenButton::mount_toolbar_icon_button(
+                        base_tokens,
+                        DESC_COPY_A11Y_LABEL,
+                        on_copy_click,
+                        paint_copy,
+                    );
                 copy_icon_nodes.push(copy_icon_node);
                 Some(copy_node)
             } else {
@@ -324,7 +325,7 @@ impl EuvDescriptions {
             let ctx_cleanup: Context = ctx.clone();
             let timer_cleanup: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
             let (copy_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                on_cleanup(move || {
+                ReactiveRuntime::on_cleanup(move || {
                     let pending_id: u64 = timer_cleanup.replace(0);
                     if pending_id != 0 {
                         ctx_cleanup.cancel_timeout(pending_id);
@@ -737,7 +738,7 @@ impl EuvTour {
     ///
     /// - `NodeId` - Mounted tour overlay portal node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let open_sig: Signal<bool> = self.get_open();

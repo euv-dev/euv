@@ -192,7 +192,7 @@ fn all_34_themes_enforce_wcag_contrast_and_hover_invariance_across_forms_kit() {
 
 #[test]
 fn validation_rules_and_multi_field_validator_registry_work_end_to_end() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     assert!(EuvValidationRule::Required.validate("   ").is_err());
     assert!(EuvValidationRule::Required.validate("ok").is_ok());
     assert!(EuvValidationRule::MinLen(4).validate("abc").is_err());
@@ -328,7 +328,7 @@ fn range_slider_clamping_snapping_and_min_separation_are_strict() {
 
 #[test]
 fn file_upload_validation_progress_retry_and_remove_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     assert_eq!(EuvUploadFileItem::format_size(512), "512 B");
     assert_eq!(EuvUploadFileItem::format_size(2048), "2.0 KB");
     assert_eq!(EuvUploadFileItem::format_size(2 * 1024 * 1024), "2.0 MB");
@@ -366,7 +366,7 @@ fn file_upload_validation_progress_retry_and_remove_work() {
 
 #[test]
 fn selectors_state_helpers_multi_select_cascader_and_transfer_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let sel_sig: Signal<Vec<usize>> = Signal::new(Vec::new());
     EuvMultiSelect::toggle_index(sel_sig, 2);
     EuvMultiSelect::toggle_index(sel_sig, 0);
@@ -460,7 +460,7 @@ fn autocomplete_filtering_and_mention_trigger_insertion_are_exact() {
 
 #[test]
 fn all_forms_kit_components_mount_interact_and_switch_light_dark_themes_cleanly() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: usize = EuvOverlayStack::dismiss_all();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let init_tok: ThemeTokens = theme.current_tokens();
@@ -816,7 +816,7 @@ fn scroll_content_height(app: &App, node_id: NodeId) -> f32 {
 
 #[test]
 fn rich_select_cascader_and_date_range_picker_interactive_handlers_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: usize = EuvOverlayStack::dismiss_all();
     let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let rich_sel: Signal<String> = Signal::new("shadcn".to_string());
@@ -923,7 +923,7 @@ fn rich_select_cascader_and_date_range_picker_interactive_handlers_work() {
 
 #[test]
 fn search_bar_autocomplete_and_mention_input_interactive_handlers_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: usize = EuvOverlayStack::dismiss_all();
     let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Cupertino, ThemeMode::Dark);
     let search_sig: Signal<String> = Signal::new("metal".to_string());
@@ -1006,7 +1006,7 @@ fn search_bar_autocomplete_and_mention_input_interactive_handlers_work() {
 
 #[test]
 fn select_and_dropdown_arrow_navigation_keeps_scrollable_parent_stationary() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: usize = EuvOverlayStack::dismiss_all();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let select_selected: Signal<usize> = Signal::new(0);
@@ -1110,7 +1110,7 @@ fn select_and_dropdown_arrow_navigation_keeps_scrollable_parent_stationary() {
 
 #[test]
 fn disabled_autocomplete_and_mention_are_skipped_by_tab_focus() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: usize = EuvOverlayStack::dismiss_all();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let autocomplete_value: Signal<String> = Signal::new("auto".to_string());
@@ -1166,7 +1166,7 @@ fn disabled_autocomplete_and_mention_are_skipped_by_tab_focus() {
 
 #[test]
 fn disabled_suggestion_panels_are_hidden_and_not_focusable_with_initial_matches() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: usize = EuvOverlayStack::dismiss_all();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut app: App = headless_test_app();
@@ -1216,7 +1216,7 @@ fn disabled_suggestion_panels_are_hidden_and_not_focusable_with_initial_matches(
 
 #[test]
 fn range_slider_keyboard_step_and_file_upload_actions_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Material, ThemeMode::Light);
     let range_sig: Signal<(f32, f32)> = Signal::new((20.0, 50.0));
     let files_sig: Signal<Vec<EuvUploadFileItem>> = Signal::new(vec![
@@ -1491,7 +1491,7 @@ fn range_slider_overlap_pointer_and_keyboard_disambiguation_at_min_mid_max() {
         EuvRangeSlider::resolve_pending_split(100.0, 99.0),
         Some(false)
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let range_sig: Signal<(f32, f32)> = Signal::new((0.0, 0.0));
     let root_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1632,7 +1632,7 @@ fn range_slider_overlap_pointer_and_keyboard_disambiguation_at_min_mid_max() {
 
 #[test]
 fn floating_portal_dropdowns_never_displace_siblings_or_leave_collapse_blanks() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: usize = EuvOverlayStack::dismiss_all();
     let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let range_sig: Signal<EuvDateRange> = Signal::new(EuvDateRange::default());
@@ -1766,5 +1766,5 @@ fn floating_portal_dropdowns_never_displace_siblings_or_leave_collapse_blanks() 
     }
     assert!((read_y(&app, sib_after_nav.get()) - y0[3]).abs() <= 0.5);
     let _: usize = EuvOverlayStack::dismiss_all();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

@@ -56,7 +56,7 @@ pub(crate) fn automation_bridge_label() -> &'static str {
 ///
 /// - `String` - Pretty-formatted JSON tree preview.
 pub(crate) fn build_automation_schema_json(ctx: &Context, state: &ShowcaseState) -> String {
-    let rs: ReactiveStats = reactive_stats();
+    let rs: ReactiveStats = ReactiveRuntime::global_stats();
     let box_size: Size = ctx.get_viewport_size().get_untracked();
     let breakpoint_tier: Breakpoint = ctx.get_breakpoint().get_untracked();
     let route: String = state.get_route().get_untracked();
@@ -282,14 +282,14 @@ pub(crate) fn mount_automation_schema_card(
 ) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
     let geometry: ThemeGeometry = tokens.get_geometry();
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let ai_fps_sig: Signal<f32> = ctx.get_live_fps();
     let ai_hz_sig: Signal<f32> = ctx.get_display_refresh_rate();
     let ai_route_sig: Signal<String> = state.get_route();
     let ai_scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let telemetry_line = move || -> String {
         let _: u32 = ai_tick.get();
-        let rs: ReactiveStats = reactive_stats();
+        let rs: ReactiveStats = ReactiveRuntime::global_stats();
         let ai_fps: f32 = ai_fps_sig.get();
         let ai_hz: f32 = ai_hz_sig.get().clamp(30.0, 480.0);
         let fps_display: String = if !ai_fps.is_finite() || ai_fps <= 0.05 {
@@ -398,7 +398,7 @@ pub(crate) fn mount_automation_schema_card(
 pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
     let geometry: ThemeGeometry = tokens.get_geometry();
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let anomaly_summary: Signal<String> = Signal::new(AUTOMATION_ANOMALY_READY.to_string());
     let anomaly_findings: Signal<Vec<String>> = Signal::new(Vec::new());
     let anomaly_runs: Signal<u32> = Signal::new(0);
@@ -427,7 +427,7 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
         let _: bool = anomaly_findings.set(findings);
     };
     let build_findings_rows = move || -> Vec<NodeId> {
-        let live: ThemeTokens = live_tokens_untracked(tokens);
+        let live: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let live_p: ThemePalette = live.get_palette();
         let items: Vec<String> = anomaly_findings.get();
         if items.is_empty() {
@@ -605,7 +605,7 @@ pub(crate) fn mount_automation_runner_card(
 ) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
     let geometry: ThemeGeometry = tokens.get_geometry();
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let query_sig: Signal<String> = Signal::new(AUTOMATION_QUERY_DEFAULT.to_string());
     let query_result: Signal<String> = Signal::new(AUTOMATION_QUERY_IDLE.to_string());
     let sandbox_clicks: Signal<u32> = Signal::new(0);
@@ -678,7 +678,7 @@ pub(crate) fn mount_automation_runner_card(
         let _: bool = action_log.set_if_changed(Vec::new());
     };
     let build_trace_rows = move || -> Vec<NodeId> {
-        let live: ThemeTokens = live_tokens_untracked(tokens);
+        let live: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let live_p: ThemePalette = live.get_palette();
         let items: Vec<String> = action_log.get();
         if items.is_empty() {
@@ -808,7 +808,7 @@ pub(crate) fn mount_automation_runner_card(
 /// # Returns
 ///
 /// - `NodeId` - Mounted automation inspection page node.
-pub fn mount_automation_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_automation_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let ai_tick: Signal<u32> = Signal::new(0);
     let schema_card: NodeId = mount_automation_schema_card(state, ai_tick, tokens);
     let anomaly_card: NodeId = mount_automation_anomaly_card(tokens);

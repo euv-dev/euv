@@ -1953,3 +1953,26 @@ impl VehicleMeshBuilder {
         mesh
     }
 }
+
+/// Extended static associated API wrappers on `VehicleWheelLayout3D`.
+impl VehicleWheelLayout3D {
+    /// Dispatches to the complete sculpted curved vehicle mesh builder matching `kind`.
+    ///
+    /// # Arguments
+    ///
+    /// - `SculptedVehicleKind` - Target hero supercar or modern NPC vehicle silhouette.
+    /// - `&str` - Asset name assigned to the generated mesh (falls back to default archetype name when empty).
+    /// - `PbrMaterial` - Primary exterior metallic clearcoat paint PBR material (`slot 0`).
+    ///
+    /// # Returns
+    ///
+    /// - `Mesh3D` - Closed, smooth-shaded, multi-material 3D vehicle mesh oriented along `-Z` forward and resting on `y = 0`.
+    #[must_use]
+    pub fn build_sculpted_vehicle(
+        kind: SculptedVehicleKind,
+        name: &str,
+        material: PbrMaterial,
+    ) -> Mesh3D {
+        build_sculpted_vehicle(kind, name, material)
+    }
+}

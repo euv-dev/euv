@@ -3253,7 +3253,7 @@ impl AiSchemaProtocol {
             live_node_count: live_count,
             scene_revision: rev,
         };
-        let rstats: ReactiveStats = reactive_stats();
+        let rstats: ReactiveStats = ReactiveRuntime::global_stats();
         let reactive_info: AiReactiveInfo = AiReactiveInfo::new(
             rstats.get_live_signals(),
             rstats.get_live_memos(),
@@ -4307,7 +4307,8 @@ impl AiSchemaProtocol {
     pub fn hit_test_at(app: &App, pos_x: f32, pos_y: f32) -> AiHitTestResult {
         app.get_scene().with_write(
             |tree: &mut SceneTree| {
-                let hit: Option<NodeId> = hit_test(tree, Point::new(pos_x, pos_y));
+                let hit: Option<NodeId> =
+                    LayoutEngine::hit_test_tree(tree, Point::new(pos_x, pos_y));
                 let mut ancestors: Vec<u32> = Vec::new();
                 let mut cursor: Option<NodeId> = hit;
                 while let Some(nid) = cursor {

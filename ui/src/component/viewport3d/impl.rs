@@ -855,7 +855,7 @@ impl EuvViewport3D {
     ///
     /// - `NodeId` - Mounted root 3D viewport node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         bind_fullscreen_context(&ctx);
         let base_tokens: ThemeTokens = self.get_tokens();
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1139,7 +1139,7 @@ impl EuvViewport3D {
         let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            on_cleanup(move || {
+            ReactiveRuntime::on_cleanup(move || {
                 if fs_cleanup.replace(false) {
                     exit_fullscreen();
                 }
@@ -1165,7 +1165,7 @@ impl EuvViewport3D {
                                 .set_height(Length::Number(vh));
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             scene_tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                            notify_frame_needed();
+                            Context::notify_frame_needed();
                         }
                     },
                     (),
@@ -1181,7 +1181,7 @@ impl EuvViewport3D {
                     let vw: f32 = vp_now.get_width().max(1.0);
                     let vh: f32 = vp_now.get_height().max(1.0);
                     let live_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
-                    let fs_panel: NodeId = with_context(ctx_build.clone(), &build_fs_panel);
+                    let fs_panel: NodeId = Context::with(ctx_build.clone(), &build_fs_panel);
                     let portal_shown: bool = fs_panel != NodeId::default()
                         && handle.with_write(
                             |tree: &mut SceneTree| {
@@ -1214,7 +1214,7 @@ impl EuvViewport3D {
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree.mark_dirty(inline_canvas, DIRTY_LAYOUT | DIRTY_PAINT);
                                 tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                notify_frame_needed();
+                                Context::notify_frame_needed();
                                 true
                             },
                             false,
@@ -1244,7 +1244,7 @@ impl EuvViewport3D {
                         prev_open.set(false);
                         let _: bool = fs_sig.set_if_changed(false);
                     }
-                    notify_frame_needed();
+                    Context::notify_frame_needed();
                 } else {
                     if fs_acquired.replace(false) {
                         exit_fullscreen();
@@ -1272,5 +1272,114 @@ impl EuvViewport3D {
             (),
         );
         root
+    }
+}
+
+/// Static associated API wrappers on `EuvViewport3DCameraState`.
+impl EuvViewport3DCameraState {
+    /// Projects a 3D world-space position through `view_proj` into logical viewport screen coordinates.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - World-space point `(x, y, z)`.
+    /// - `&Mat4` - Column-major view-projection matrix (`Camera3D::view_projection`).
+    /// - `Rect` - Target viewport bounds in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Point>` - Projected 2D viewport point when in front of the near clip plane.
+    #[must_use]
+    pub fn project_world_point(world_pos: Vec3, view_proj: &Mat4, bounds: Rect) -> Option<Point> {
+        project_world_point_to_viewport(world_pos, view_proj, bounds)
+    }
+
+    /// Paints a live perspective 3D studio reference grid, RGB world axes, and orbit target marker using `ThemeTokens`.
+    ///
+    /// # Arguments
+    ///
+    /// - `EuvViewport3DCameraState` - Active interactive 3D viewport camera state.
+    /// - `Rect` - Logical canvas bounds.
+    /// - `&mut DisplayList` - Destination vector draw list.
+    /// - `ThemeTokens` - Active design tokens providing theme-consistent surfaces and accents.
+    pub fn draw_studio_grid(
+        camera_state: EuvViewport3DCameraState,
+        bounds: Rect,
+        display_list: &mut DisplayList,
+        tokens: ThemeTokens,
+    ) {
+        draw_viewport3d_studio_grid(camera_state, bounds, display_list, tokens)
+    }
+
+    /// Renders one `World3D` frame into `display_list`, preferring hardware GPU `DirectGpuScenePass::PbrScene` with automatic CPU `Renderer3D` fallback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Rc<RefCell<World3D>>` - Shared mutable 3D scene graph.
+    /// - `&Rc<RefCell<Option<Box<Renderer3D>>>>` - Shared lazily allocated CPU fallback renderer.
+    /// - `&Rc<RefCell<GpuUploadBelt>>` - Shared frame-budgeted GPU staging upload belt.
+    /// - `EuvViewport3DCameraState` - Active interactive orbit/pan/zoom camera state.
+    /// - `EuvViewport3DFrameOptions` - Active scene camera index, debug shading mode, selected object index, and render quality config.
+    /// - `(Rect, ThemeTokens, Option<&Rc<Cell<GpuPbrCullStats>>>)` - Logical target bounds, live theme tokens, and optional stats output cell.
+    /// - `&mut DisplayList` - Destination display list receiving either `DirectGpuScenePass::PbrScene` + `ExternalSurface` or CPU fallback `Image`.
+    pub fn render_world_frame(
+        world_rc: &Rc<RefCell<World3D>>,
+        renderer_rc: &Rc<RefCell<Option<Box<Renderer3D>>>>,
+        belt_rc: &Rc<RefCell<GpuUploadBelt>>,
+        camera_state: EuvViewport3DCameraState,
+        options: EuvViewport3DFrameOptions,
+        target: (Rect, ThemeTokens, Option<&Rc<Cell<GpuPbrCullStats>>>),
+        display_list: &mut DisplayList,
+    ) {
+        render_viewport3d_world_frame(
+            world_rc,
+            renderer_rc,
+            belt_rc,
+            camera_state,
+            options,
+            target,
+            display_list,
+        )
+    }
+
+    /// Returns the human-readable status label for a Live-Link connection state.
+    ///
+    /// # Arguments
+    ///
+    /// - `EuvViewport3DLiveLinkStatus` - Live-Link status enum value.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Display label.
+    #[must_use]
+    pub const fn status_label(status: EuvViewport3DLiveLinkStatus) -> &'static str {
+        viewport3d_status_label(status)
+    }
+
+    /// Maps a Live-Link connection status to a semantic `EuvTone` badge color.
+    ///
+    /// # Arguments
+    ///
+    /// - `EuvViewport3DLiveLinkStatus` - Live-Link status enum value.
+    ///
+    /// # Returns
+    ///
+    /// - `EuvTone` - Corresponding semantic UI tone.
+    #[must_use]
+    pub const fn status_tone(status: EuvViewport3DLiveLinkStatus) -> EuvTone {
+        viewport3d_status_tone(status)
+    }
+
+    /// Formats live camera orbit, target, and FOV metrics for the Studio Camera inspector pane.
+    ///
+    /// # Arguments
+    ///
+    /// - `EuvViewport3DCameraState` - Active camera state snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted multi-line telemetry summary.
+    #[must_use]
+    pub fn format_camera_readout(camera_state: EuvViewport3DCameraState) -> String {
+        format_viewport3d_camera_readout(camera_state)
     }
 }

@@ -104,7 +104,7 @@ fn has_visible_text_containing(app: &App, needle: &str) -> bool {
 fn content_routes_mount_without_horizontal_overflow_at_mobile_and_wide_viewports() {
     let routes: [&str; 4] = [ROUTE_MARKDOWN, ROUTE_MERMAID, ROUTE_CHARTS, ROUTE_MEDIA];
     for route in routes.into_iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let (mut app, state): (App, ShowcaseState) =
             create_showcase_app(true, RenderMode::Software).unwrap();
         let wid: WindowId = app.get_window_state().get_id();
@@ -130,50 +130,50 @@ fn content_routes_mount_without_horizontal_overflow_at_mobile_and_wide_viewports
 fn mermaid_studio_switches_all_eleven_supported_families_and_categories() {
     assert_eq!(MERMAID_FAMILY_SOURCES.len(), 11);
     assert!(matches!(
-        parse_mermaid_diagram(MERMAID_FAMILY_SOURCES[0]),
+        EuvMermaid::parse(MERMAID_FAMILY_SOURCES[0]),
         MermaidDiagram::Flowchart(_)
     ));
     assert!(matches!(
-        parse_mermaid_diagram(MERMAID_FAMILY_SOURCES[1]),
+        EuvMermaid::parse(MERMAID_FAMILY_SOURCES[1]),
         MermaidDiagram::Sequence(_)
     ));
     assert!(matches!(
-        parse_mermaid_diagram(MERMAID_FAMILY_SOURCES[2]),
+        EuvMermaid::parse(MERMAID_FAMILY_SOURCES[2]),
         MermaidDiagram::State(_)
     ));
     assert!(matches!(
-        parse_mermaid_diagram(MERMAID_FAMILY_SOURCES[3]),
+        EuvMermaid::parse(MERMAID_FAMILY_SOURCES[3]),
         MermaidDiagram::Class(_)
     ));
     assert!(matches!(
-        parse_mermaid_diagram(MERMAID_FAMILY_SOURCES[4]),
+        EuvMermaid::parse(MERMAID_FAMILY_SOURCES[4]),
         MermaidDiagram::Er(_)
     ));
     assert!(matches!(
-        parse_mermaid_diagram(MERMAID_FAMILY_SOURCES[5]),
+        EuvMermaid::parse(MERMAID_FAMILY_SOURCES[5]),
         MermaidDiagram::Gantt(_)
     ));
     assert!(matches!(
-        parse_mermaid_diagram(MERMAID_FAMILY_SOURCES[6]),
+        EuvMermaid::parse(MERMAID_FAMILY_SOURCES[6]),
         MermaidDiagram::Pie(_)
     ));
     assert!(matches!(
-        parse_mermaid_diagram(MERMAID_FAMILY_SOURCES[7]),
+        EuvMermaid::parse(MERMAID_FAMILY_SOURCES[7]),
         MermaidDiagram::Timeline(_)
     ));
     assert!(matches!(
-        parse_mermaid_diagram(MERMAID_FAMILY_SOURCES[8]),
+        EuvMermaid::parse(MERMAID_FAMILY_SOURCES[8]),
         MermaidDiagram::Mindmap(_)
     ));
     assert!(matches!(
-        parse_mermaid_diagram(MERMAID_FAMILY_SOURCES[9]),
+        EuvMermaid::parse(MERMAID_FAMILY_SOURCES[9]),
         MermaidDiagram::XyChart(_)
     ));
     assert!(matches!(
-        parse_mermaid_diagram(MERMAID_FAMILY_SOURCES[10]),
+        EuvMermaid::parse(MERMAID_FAMILY_SOURCES[10]),
         MermaidDiagram::GitGraph(_)
     ));
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: bool = state.get_route().set_if_changed(ROUTE_MERMAID.to_string());
@@ -202,7 +202,7 @@ fn mermaid_studio_switches_all_eleven_supported_families_and_categories() {
 
 #[test]
 fn markdown_studio_size_mode_selector_and_in_place_selectable_toggle_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -254,7 +254,7 @@ fn showcase_code_blocks_have_no_excessive_trailing_blank_space() {
         ROUTE_MERMAID,
     ];
     for route in routes.into_iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let (mut app, state): (App, ShowcaseState) =
             create_showcase_app(true, RenderMode::Software).unwrap();
         let wid: WindowId = app.get_window_state().get_id();
@@ -351,10 +351,10 @@ fn showcase_code_blocks_have_no_excessive_trailing_blank_space() {
 
 #[test]
 fn showcase_defaults_to_system_theme_and_updates_dynamically_without_restart() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let dark_storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
     let (mut dark_app, dark_state): (App, ShowcaseState) =
-        create_showcase_app_with_storage(dark_storage, true, RenderMode::Software).unwrap();
+        ShowcaseState::create_app_with_storage(dark_storage, true, RenderMode::Software).unwrap();
     let _: FrameStats = dark_app.step_frame().unwrap();
     assert_eq!(
         dark_state.get_theme().get_mode_preference().get_untracked(),
@@ -418,10 +418,10 @@ fn showcase_defaults_to_system_theme_and_updates_dynamically_without_restart() {
         dark_state.get_theme().get_mode().get_untracked(),
         ThemeMode::Dark
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let light_storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
     let (mut light_app, light_state): (App, ShowcaseState) =
-        create_showcase_app_with_storage(light_storage, false, RenderMode::Software).unwrap();
+        ShowcaseState::create_app_with_storage(light_storage, false, RenderMode::Software).unwrap();
     let _: FrameStats = light_app.step_frame().unwrap();
     assert_eq!(
         light_state

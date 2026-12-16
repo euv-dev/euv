@@ -50,7 +50,7 @@ fn count_scene_images(tree: &SceneTree, id: NodeId) -> usize {
 #[test]
 fn utf8_char_boundary_autolink_and_code_highlight_never_panic() {
     let exact_repro: &str = "示例说明：http://example.com，继续说明";
-    let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(exact_repro);
+    let inlines: Vec<EuvMarkdownInline> = EuvMarkdown::parse_inlines(exact_repro);
     assert!(inlines.iter().any(|seg: &EuvMarkdownInline| {
         matches!(seg, EuvMarkdownInline::Link { url, .. } if url == "http://example.com")
     }));
@@ -65,7 +65,7 @@ fn utf8_char_boundary_autolink_and_code_highlight_never_panic() {
         "한국어：https://example.kr/문서。",
     ];
     for sample in cases.iter() {
-        let parsed: Vec<EuvMarkdownInline> = parse_markdown_inlines(sample);
+        let parsed: Vec<EuvMarkdownInline> = EuvMarkdown::parse_inlines(sample);
         assert!(!parsed.is_empty());
     }
     let tricky_code: &str = "let s = \"\\中文\\🚀\";\nlet t = '：';";
@@ -93,7 +93,8 @@ fn inline_code_backticks_parse_cleanly_inside_bold_links_headings_tables_and_lis
     let EuvMarkdownBlock::List { items, .. } = &blocks[0] else {
         panic!("expected list block");
     };
-    let item_inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(items[0].get_text().as_str());
+    let item_inlines: Vec<EuvMarkdownInline> =
+        EuvMarkdown::parse_inlines(items[0].get_text().as_str());
     assert!(item_inlines.iter().any(|seg: &EuvMarkdownInline| {
         matches!(seg, EuvMarkdownInline::Code(char_item_secondary) if char_item_secondary == "php webman build:bin")
     }));
@@ -116,11 +117,12 @@ fn inline_code_backticks_parse_cleanly_inside_bold_links_headings_tables_and_lis
             _ => {}
         }
     }
-    let multi_tick: Vec<EuvMarkdownInline> = parse_markdown_inlines("Use ``foo ` bar`` cleanly");
+    let multi_tick: Vec<EuvMarkdownInline> =
+        EuvMarkdown::parse_inlines("Use ``foo ` bar`` cleanly");
     assert!(multi_tick.iter().any(|seg: &EuvMarkdownInline| {
         matches!(seg, EuvMarkdownInline::Code(char_item_alt) if char_item_alt == "foo ` bar")
     }));
-    let linked_badge: Vec<EuvMarkdownInline> = parse_markdown_inlines(
+    let linked_badge: Vec<EuvMarkdownInline> = EuvMarkdown::parse_inlines(
         "[![crates.io](https://flat.badgen.net/crates/v/euv)](https://crates.io/crates/euv)",
     );
     assert!(linked_badge.iter().any(|seg: &EuvMarkdownInline| {
@@ -202,7 +204,7 @@ fn full_docs_corpus_zero_panic_and_fast_linear_parse_sweep() {
         for blk in blocks.iter() {
             match blk {
                 EuvMarkdownBlock::Heading { text, .. } => {
-                    total_inlines += parse_markdown_inlines(text).len();
+                    total_inlines += EuvMarkdown::parse_inlines(text).len();
                 }
                 EuvMarkdownBlock::Paragraph(segs) => {
                     total_inlines += segs.len();
@@ -210,7 +212,7 @@ fn full_docs_corpus_zero_panic_and_fast_linear_parse_sweep() {
                 EuvMarkdownBlock::List { items, .. } => {
                     for it in items.iter() {
                         let parsed: Vec<EuvMarkdownInline> =
-                            parse_markdown_inlines(it.get_text().as_str());
+                            EuvMarkdown::parse_inlines(it.get_text().as_str());
                         total_inlines += parsed.len();
                         if it.get_text().contains("php webman build:bin") {
                             assert!(parsed.iter().any(|seg: &EuvMarkdownInline| {
@@ -221,16 +223,16 @@ fn full_docs_corpus_zero_panic_and_fast_linear_parse_sweep() {
                 }
                 EuvMarkdownBlock::Quote { lines, .. } => {
                     for line in lines.iter() {
-                        total_inlines += parse_markdown_inlines(line).len();
+                        total_inlines += EuvMarkdown::parse_inlines(line).len();
                     }
                 }
                 EuvMarkdownBlock::Table { headers, rows, .. } => {
                     for height_val in headers.iter() {
-                        total_inlines += parse_markdown_inlines(height_val).len();
+                        total_inlines += EuvMarkdown::parse_inlines(height_val).len();
                     }
                     for row in rows.iter() {
                         for cell in row.iter() {
-                            total_inlines += parse_markdown_inlines(cell).len();
+                            total_inlines += EuvMarkdown::parse_inlines(cell).len();
                         }
                     }
                 }
@@ -251,28 +253,28 @@ fn full_docs_corpus_zero_panic_and_fast_linear_parse_sweep() {
 #[test]
 fn markdown_asset_url_resolution_and_native_image_node_rendering() {
     assert_eq!(
-        resolve_markdown_asset_url("/img/wechatpay.webp", "./"),
+        EuvMarkdown::resolve_asset_url("/img/wechatpay.webp", "./"),
         "./img/wechatpay.webp"
     );
     assert_eq!(
-        resolve_markdown_asset_url("markdown-images/image.png", "./"),
+        EuvMarkdown::resolve_asset_url("markdown-images/image.png", "./"),
         "./markdown-images/image.png"
     );
     assert_eq!(
-        resolve_markdown_asset_url("/img/wechatpay.webp", "../"),
+        EuvMarkdown::resolve_asset_url("/img/wechatpay.webp", "../"),
         "../img/wechatpay.webp"
     );
     assert_eq!(
-        resolve_markdown_asset_url("markdown-images/image.png", "../"),
+        EuvMarkdown::resolve_asset_url("markdown-images/image.png", "../"),
         "../markdown-images/image.png"
     );
     assert_eq!(
-        resolve_markdown_asset_url("https://devhub.vip/pages/docs/img/euv.png", "../"),
+        EuvMarkdown::resolve_asset_url("https://devhub.vip/pages/docs/img/euv.png", "../"),
         "https://devhub.vip/pages/docs/img/euv.png"
     );
-    clear_network_image_cache();
+    Context::clear_network_image_cache();
     let sample_buf: ImageBuffer = ImageBuffer::new(64, 32, vec![200u8; 64 * 32 * 4]);
-    cache_network_image("./img/demo.png", sample_buf);
+    Context::cache_network_image("./img/demo.png", sample_buf);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(800, 600).clone());
@@ -304,7 +306,7 @@ fn markdown_asset_url_resolution_and_native_image_node_rendering() {
             .any(|content_text: &String| content_text == "Demo Caption"),
         "markdown image must omit visible caption text below image"
     );
-    clear_network_image_cache();
+    Context::clear_network_image_cache();
 }
 
 fn click_in_app(app: &mut App, point_coords: Point) {
@@ -421,12 +423,12 @@ fn markdown_image_lightbox_math_clamps_zoom_fit_and_pan_cleanly() {
 
 #[test]
 fn markdown_image_click_opens_centered_lightbox_with_zoom_pan_double_click_and_dismiss() {
-    clear_network_image_cache();
+    Context::clear_network_image_cache();
     EuvOverlayStack::dismiss_all();
     let arch_buf: ImageBuffer = ImageBuffer::new(1600, 800, vec![180u8; 1600 * 800 * 4]);
     let icon_buf: ImageBuffer = ImageBuffer::new(120, 120, vec![120u8; 120 * 120 * 4]);
-    cache_network_image("./img/arch.png", arch_buf);
-    cache_network_image("./img/icon.png", icon_buf);
+    Context::cache_network_image("./img/arch.png", arch_buf);
+    Context::cache_network_image("./img/icon.png", icon_buf);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1000, 700).clone());
@@ -625,7 +627,7 @@ fn markdown_image_click_opens_centered_lightbox_with_zoom_pan_double_click_and_d
     assert_eq!(EuvOverlayStack::active_count(), 1);
     assert!(find_active_lightbox_portal(&app).is_some());
     EuvOverlayStack::dismiss_all();
-    clear_network_image_cache();
+    Context::clear_network_image_cache();
 }
 
 #[test]
@@ -637,7 +639,7 @@ fn markdown_html_entities_and_placeholder_urls_decode_cleanly() {
     for blk in blocks.iter() {
         if let EuvMarkdownBlock::List { items, .. } = blk {
             for it in items.iter() {
-                let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(it.get_text());
+                let inlines: Vec<EuvMarkdownInline> = EuvMarkdown::parse_inlines(it.get_text());
                 let joined: String = inlines
                     .iter()
                     .map(|seg: &EuvMarkdownInline| match seg {
@@ -667,7 +669,7 @@ fn markdown_html_entities_and_placeholder_urls_decode_cleanly() {
     assert!(found_main);
     assert!(found_judge);
     let prose_inlines: Vec<EuvMarkdownInline> =
-        parse_markdown_inlines("A &lt; B &amp; &quot;C&quot; &#39;D&#x27; &nbsp;end");
+        EuvMarkdown::parse_inlines("A &lt; B &amp; &quot;C&quot; &#39;D&#x27; &nbsp;end");
     let prose_txt: String = prose_inlines
         .into_iter()
         .map(|scale_val: EuvMarkdownInline| match scale_val {
@@ -677,7 +679,7 @@ fn markdown_html_entities_and_placeholder_urls_decode_cleanly() {
         .collect();
     assert_eq!(prose_txt, "A < B & \"C\" 'D'  end");
     let code_inlines: Vec<EuvMarkdownInline> =
-        parse_markdown_inlines("Keep `http://&lt;host&gt;:47272` raw");
+        EuvMarkdown::parse_inlines("Keep `http://&lt;host&gt;:47272` raw");
     assert!(code_inlines.iter().any(|series_item: &EuvMarkdownInline| {
         matches!(series_item, EuvMarkdownInline::Code(char_item_secondary) if char_item_secondary == "http://&lt;host&gt;:47272")
     }));
@@ -1209,17 +1211,17 @@ fn code_block_sticky_left_gutter_stays_fixed_during_horizontal_scroll_with_tight
 
 #[test]
 fn markdown_inline_badges_render_at_uniform_20px_height() {
-    reset_reactive_runtime();
-    clear_network_image_cache();
+    ReactiveRuntime::reset();
+    Context::clear_network_image_cache();
     let badgen_url: &str = "https://flat.badgen.net/github/license/euv-dev/euv";
     let shields_url: &str = "https://img.shields.io/crates/v/euv.svg?style=for-the-badge";
     let fallback_url: &str = "https://example.com/custom-ci-badge.png";
-    cache_network_image(badgen_url, ImageBuffer::new(80, 20, vec![255; 80 * 20 * 4]));
-    cache_network_image(
+    Context::cache_network_image(badgen_url, ImageBuffer::new(80, 20, vec![255; 80 * 20 * 4]));
+    Context::cache_network_image(
         shields_url,
         ImageBuffer::new(180, 28, vec![255; 180 * 28 * 4]),
     );
-    cache_network_image(
+    Context::cache_network_image(
         fallback_url,
         ImageBuffer::new(120, 24, vec![255; 120 * 24 * 4]),
     );
@@ -1257,7 +1259,7 @@ fn markdown_inline_badges_render_at_uniform_20px_height() {
         },
         Vec::new(),
     );
-    clear_network_image_cache();
+    Context::clear_network_image_cache();
     assert_eq!(
         badge_sizes.len(),
         3,
@@ -1419,7 +1421,7 @@ fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
     let mut app: App = App::headless(config_spec).expect("app");
     let mut portal_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let root: NodeId = tree.create_view(Style::default());
@@ -1435,7 +1437,7 @@ fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
     });
     let ctx: Context = app.get_context().clone();
     assert!(
-        !enter_fullscreen_for_portal(&ctx, portal_id),
+        !EuvFullscreenContext::enter_for_portal(&ctx, portal_id),
         "hidden empty portal must not trigger system fullscreen"
     );
     assert!(!is_fullscreen_active());
@@ -1456,7 +1458,7 @@ fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
         (),
     );
     assert!(
-        !enter_fullscreen_for_portal(&ctx, portal_id),
+        !EuvFullscreenContext::enter_for_portal(&ctx, portal_id),
         "zero-opacity portal must not trigger system fullscreen"
     );
     assert!(!is_fullscreen_active());
@@ -1470,7 +1472,7 @@ fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
         (),
     );
     assert!(
-        enter_fullscreen_for_portal(&ctx, portal_id),
+        EuvFullscreenContext::enter_for_portal(&ctx, portal_id),
         "visible non-empty portal must enter system fullscreen"
     );
     assert!(is_fullscreen_active());
@@ -1486,27 +1488,27 @@ fn markdown_inline_emoji_and_bold_spans_measure_cleanly() {
     let mut bold: TextStyle = regular;
     bold.set_weight(FontWeight::Bold);
     assert!(
-        measure_char_advance('🚀', regular) >= 14.0,
+        GlyphKey::measure_char_advance('🚀', regular) >= 14.0,
         "emoji must measure as wide unicode"
     );
     assert!(
-        measure_char_advance('✨', regular) >= 14.0,
+        GlyphKey::measure_char_advance('✨', regular) >= 14.0,
         "dingbat emoji must measure as wide unicode"
     );
     assert_eq!(
-        measure_char_advance('\u{FE0F}', regular),
+        GlyphKey::measure_char_advance('\u{FE0F}', regular),
         0.0,
         "variation selector must have zero advance"
     );
     assert!(
-        measure_char_advance('a', bold) > measure_char_advance('a', regular),
+        GlyphKey::measure_char_advance('a', bold) > GlyphKey::measure_char_advance('a', regular),
         "bold proportional glyphs must reserve wider advance than regular"
     );
 }
 
 #[test]
 fn button_and_toggle_hover_press_click_keep_constant_width_border_and_scale() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let clicked: Signal<usize> = Signal::new(0);
     let toggled: Signal<bool> = Signal::new(false);
@@ -1643,7 +1645,7 @@ fn button_and_toggle_hover_press_click_keep_constant_width_border_and_scale() {
 
 #[test]
 fn wheel_scroll_burst_keeps_mouse_hover_and_click_responsive() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let clicks: Signal<usize> = Signal::new(0);
     let btn_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1748,7 +1750,7 @@ fn wheel_scroll_burst_keeps_mouse_hover_and_click_responsive() {
 
 #[test]
 fn desktop_app_shell_sidebar_nav_rail_scrolls_overflowing_items() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/item-0".to_string());
     let mut win: WindowConfig = WindowConfig::default();
@@ -1801,7 +1803,7 @@ fn desktop_app_shell_sidebar_nav_rail_scrolls_overflowing_items() {
 
 #[test]
 fn markdown_inline_code_paragraph_has_no_double_gap_and_consistent_badge_padding() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(900, 400).set_render(RenderConfig::software());
@@ -1813,7 +1815,7 @@ fn markdown_inline_code_paragraph_has_no_double_gap_and_consistent_badge_padding
     let para_c: Rc<Cell<NodeId>> = Rc::clone(&para_ref);
     let badge_c: Rc<Cell<NodeId>> = Rc::clone(&badge_ref);
     let _: NodeId = app.mount(move || {
-        let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(
+        let inlines: Vec<EuvMarkdownInline> = EuvMarkdown::parse_inlines(
             ":info: Every Markdown block below compiles directly to native `euv` scene nodes.",
         );
         let p_node: NodeId = EuvMarkdownParagraph::new(inlines, tokens).mount();
@@ -1854,7 +1856,7 @@ fn markdown_inline_code_paragraph_has_no_double_gap_and_consistent_badge_padding
 
 #[test]
 fn input_and_textarea_keep_semantic_focus_ring_and_stable_border_on_focus_click_hover() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let val_input: Signal<String> = Signal::new(String::new());
     let val_area: Signal<String> = Signal::new(String::new());
@@ -1962,7 +1964,7 @@ fn code_block_single_border_radius_md_zero_corner_bleed_and_hover_padding_spec()
         (ThemeMode::Light, Color::rgb(255, 255, 255)),
         (ThemeMode::Dark, Color::rgb(9, 9, 11)),
     ] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
         let expected_radius: f32 = tokens.get_geometry().get_radius_md();
         for scale in [1.0_f32, 2.0_f32] {
@@ -2056,7 +2058,7 @@ fn code_block_single_border_radius_md_zero_corner_bleed_and_hover_padding_spec()
             }
         }
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut hover_win: WindowConfig = WindowConfig::default();
     hover_win
@@ -2160,7 +2162,7 @@ fn inline_links_highlights_pills_and_standalone_components_hug_text_across_theme
         for (vw, scale) in
             [(390_u32, 3.0_f32), (1280_u32, 2.0_f32), (1920_u32, 1.0_f32)].into_iter()
         {
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
             let mut win: WindowConfig = WindowConfig::default();
             let _: &mut WindowConfig = win.set_size(vw, 900).set_render(RenderConfig::software());
@@ -2187,7 +2189,7 @@ fn inline_links_highlights_pills_and_standalone_components_hug_text_across_theme
                     .variant(EuvButtonVariant::Link)
                     .mount();
                 let code_n: NodeId = EuvMarkdownInlineCode::new("style!".to_string(), tokens).mount();
-                let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(
+                let inlines: Vec<EuvMarkdownInline> = EuvMarkdown::parse_inlines(
                     "See ==highlighted callouts==, ==中文高亮==, <https://euv-dev.github.io/euv/>, and [查看文档](https://euv-dev.github.io/euv/).",
                 );
                 let para_n: NodeId = EuvMarkdownParagraph::new(inlines, tokens).mount();
@@ -2259,7 +2261,7 @@ fn inline_links_highlights_pills_and_standalone_components_hug_text_across_theme
 
 #[test]
 fn multi_word_and_cjk_hyperlink_hover_highlights_entire_link_uniformly_with_seamless_joins() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(1200, 600).set_render(RenderConfig::software());
@@ -2270,7 +2272,7 @@ fn multi_word_and_cjk_hyperlink_hover_highlights_entire_link_uniformly_with_seam
     let para_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let para_write: Rc<Cell<NodeId>> = Rc::clone(&para_slot);
     let _: NodeId = app.mount(move || {
-        let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(
+        let inlines: Vec<EuvMarkdownInline> = EuvMarkdown::parse_inlines(
             "Visit [Documentation Links](https://euv-dev.github.io/euv/) or [查看完整文档](https://euv-dev.github.io/euv/) now.",
         );
         let p_node: NodeId = EuvMarkdownParagraph::new(inlines, tokens).mount();
@@ -2420,7 +2422,7 @@ fn multi_word_and_cjk_hyperlink_hover_highlights_entire_link_uniformly_with_seam
 
 #[test]
 fn adjacent_footnote_citations_have_token_separation_and_markdown_blocks_share_4px_grid_rhythm() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(960, 1200).set_render(RenderConfig::software());
@@ -2503,8 +2505,8 @@ fn adjacent_footnote_citations_have_token_separation_and_markdown_blocks_share_4
 
 #[test]
 fn markdown_image_lightbox_mouse_sweep_has_zero_scrim_color_shift() {
-    reset_reactive_runtime();
-    clear_network_image_cache();
+    ReactiveRuntime::reset();
+    Context::clear_network_image_cache();
     let svg_url: &str = "https://euv.local/flowchart-pipeline.svg";
     let mut svg_pixels: Vec<u8> = vec![0u8; 640 * 124 * 4];
     for py in 8..116usize {
@@ -2516,7 +2518,7 @@ fn markdown_image_lightbox_mouse_sweep_has_zero_scrim_color_shift() {
             svg_pixels[off + 3] = 255;
         }
     }
-    cache_network_image(svg_url, ImageBuffer::new(640, 124, svg_pixels));
+    Context::cache_network_image(svg_url, ImageBuffer::new(640, 124, svg_pixels));
     let mut win: WindowConfig = WindowConfig::default();
     let mut rcfg: RenderConfig = RenderConfig::software();
     let _: &mut RenderConfig = rcfg.set_dirty_rect_optimization(true);
@@ -2794,7 +2796,7 @@ fn markdown_image_lightbox_mouse_sweep_has_zero_scrim_color_shift() {
         .get_scene()
         .with_read(|tree: &SceneTree| !tree.is_node_visible(lb_portal), false);
     assert!(dismissed);
-    clear_network_image_cache();
+    Context::clear_network_image_cache();
     assert_eq!(
         max_drift,
         0,
@@ -2805,12 +2807,12 @@ fn markdown_image_lightbox_mouse_sweep_has_zero_scrim_color_shift() {
 
 #[test]
 fn code_block_collapsed_by_default_toggles_cleanly_and_preserves_copy_and_fullscreen() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     EuvOverlayStack::dismiss_all();
     let sample_code: &str = "fn greet(name: &str) -> String {\n    let msg: String = format!(\"hello {name}\");\n    println!(\"{msg}\");\n    msg\n}";
     for (mode, vp_w) in [(ThemeMode::Light, 360u32), (ThemeMode::Dark, 800u32)] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         reset_fullscreen_state();
         EuvOverlayStack::dismiss_all();
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
@@ -2968,7 +2970,7 @@ fn code_block_collapsed_by_default_toggles_cleanly_and_preserves_copy_and_fullsc
 
 #[test]
 fn markdown_and_chat_message_forward_code_blocks_collapsed_by_default() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let md_src: String = "Intro paragraph.\n\n```rust\nfn alpha() -> i32 {\n    1 + 2\n}\n```\n\n> Nested quote:\n>\n> ```json\n> {\"ok\": true}\n> ```".to_string();
     let mut win: WindowConfig = WindowConfig::default();
@@ -2998,7 +3000,7 @@ fn markdown_and_chat_message_forward_code_blocks_collapsed_by_default() {
         0,
     );
     assert_eq!(md_expand_count, 2);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut chat_win: WindowConfig = WindowConfig::default();
     chat_win
         .set_size(800, 720)
@@ -3049,8 +3051,8 @@ fn markdown_and_chat_message_forward_code_blocks_collapsed_by_default() {
 
 #[test]
 fn markdown_image_loading_state_renders_zero_buttons_or_button_chrome() {
-    reset_reactive_runtime();
-    clear_network_image_cache();
+    ReactiveRuntime::reset();
+    Context::clear_network_image_cache();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(900, 700).clone());
@@ -3113,7 +3115,7 @@ fn markdown_image_loading_state_renders_zero_buttons_or_button_chrome() {
         (),
     );
     let loaded_buf: ImageBuffer = ImageBuffer::new(800, 600, vec![160u8; 800 * 600 * 4]);
-    cache_network_image("./unloaded/photo-2.jpg", loaded_buf);
+    Context::cache_network_image("./unloaded/photo-2.jpg", loaded_buf);
     let mut loaded_cfg: AppConfig = AppConfig::default();
     loaded_cfg.set_window(WindowConfig::default().set_size(900, 700).clone());
     let mut loaded_app: App = App::headless(loaded_cfg).expect("loaded headless app");
@@ -3132,15 +3134,15 @@ fn markdown_image_loading_state_renders_zero_buttons_or_button_chrome() {
         "loaded image must still open interactive lightbox on click"
     );
     EuvOverlayStack::dismiss_all();
-    clear_network_image_cache();
+    Context::clear_network_image_cache();
 }
 
 #[test]
 fn markdown_image_lightbox_mouse_wheel_zoom_is_snappy_symmetric_and_clamped() {
-    reset_reactive_runtime();
-    clear_network_image_cache();
+    ReactiveRuntime::reset();
+    Context::clear_network_image_cache();
     let photo: ImageBuffer = ImageBuffer::new(1600, 1000, vec![140u8; 1600 * 1000 * 4]);
-    cache_network_image("./img/wheel-zoom.png", photo);
+    Context::cache_network_image("./img/wheel-zoom.png", photo);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1000, 700).clone());
@@ -3202,13 +3204,13 @@ fn markdown_image_lightbox_mouse_wheel_zoom_is_snappy_symmetric_and_clamped() {
     }
     assert_eq!(read_zoom_pct(&app), 50);
     EuvOverlayStack::dismiss_all();
-    clear_network_image_cache();
+    Context::clear_network_image_cache();
 }
 
 #[test]
 fn markdown_code_block_fill_height_collapse_expand_and_inline_badge_placeholder_coverage() {
-    reset_reactive_runtime();
-    clear_network_image_cache();
+    ReactiveRuntime::reset();
+    Context::clear_network_image_cache();
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let tokens: ThemeTokens = theme_state.current_tokens();
     let mut win: WindowConfig = WindowConfig::default();
@@ -3299,12 +3301,12 @@ fn markdown_code_block_fill_height_collapse_expand_and_inline_badge_placeholder_
         .expect("expand button remains active until right toggle clicked");
     click_in_app(&mut app, expand_final);
     assert!(find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_COLLAPSE).is_some());
-    clear_network_image_cache();
+    Context::clear_network_image_cache();
 }
 
 #[test]
 fn code_block_only_right_toggle_button_controls_collapse_not_left_header() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut cfg: AppConfig = AppConfig::default();
@@ -3411,7 +3413,7 @@ fn code_block_only_right_toggle_button_controls_collapse_not_left_header() {
 
 #[test]
 fn eva_light_dark_bold_normal_and_diff_align_strictly_with_vscode_extension() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let light_eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Light);
     let dark_eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Dark);
     assert_eq!(light_eva.get_background(), Color::hex(0xEBEEF5));
@@ -3690,9 +3692,11 @@ fn eva_light_dark_bold_normal_and_diff_align_strictly_with_vscode_extension() {
             .iter()
             .any(|s: &CodeSpan| s.get_text() == "=>" && s.get_kind() == CodeTokenKind::Function)
     );
-    let diff_hdr: Vec<CodeSpan> = tokenize_code_line_with_lang("@@ -1,3 +1,4 @@", CodeLang::Diff);
+    let diff_hdr: Vec<CodeSpan> =
+        EuvMarkdown::tokenize_code_line_with_lang("@@ -1,3 +1,4 @@", CodeLang::Diff);
     assert_eq!(diff_hdr[0].get_kind(), CodeTokenKind::DiffHeader);
-    let js_assign: Vec<CodeSpan> = tokenize_code_line_with_lang("const x = 1;", CodeLang::Generic);
+    let js_assign: Vec<CodeSpan> =
+        EuvMarkdown::tokenize_code_line_with_lang("const x = 1;", CodeLang::Generic);
     assert!(
         js_assign.iter().any(
             |s: &CodeSpan| s.get_text() == "=" && s.get_kind() == CodeTokenKind::AssignOperator
@@ -3702,7 +3706,7 @@ fn eva_light_dark_bold_normal_and_diff_align_strictly_with_vscode_extension() {
     let new_code: &str =
         "fn calc(val: u32) -> bool {\n    self.score == MAX_LIMIT && val > 0\n    // ok\n}";
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let eva: CodeThemePalette = CodeThemePalette::resolve(mode);
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
         let mut wcfg: WindowConfig = WindowConfig::default();
@@ -3917,7 +3921,7 @@ fn euv_code_language_enum_aliases_and_custom_passthrough_work_across_code_and_di
         EuvCodeLanguage::Custom("shader-ir-v2".to_string())
     );
 
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut wcfg: WindowConfig = WindowConfig::default();
     wcfg.set_size(960, 640).set_render(RenderConfig::software());
@@ -4043,23 +4047,23 @@ fn euv_code_language_enum_aliases_and_custom_passthrough_work_across_code_and_di
 #[test]
 fn diff_viewer_responsive_columns_and_single_scrollbar_per_pane() {
     assert_eq!(
-        resolve_effective_diff_mode(DiffViewMode::Auto, 960.0),
+        EuvDiffViewer::resolve_effective_diff_mode(DiffViewMode::Auto, 960.0),
         DiffViewMode::SideBySide
     );
     assert_eq!(
-        resolve_effective_diff_mode(DiffViewMode::Auto, 760.0),
+        EuvDiffViewer::resolve_effective_diff_mode(DiffViewMode::Auto, 760.0),
         DiffViewMode::SideBySide
     );
     assert_eq!(
-        resolve_effective_diff_mode(DiffViewMode::Auto, 520.0),
+        EuvDiffViewer::resolve_effective_diff_mode(DiffViewMode::Auto, 520.0),
         DiffViewMode::Unified
     );
     assert_eq!(
-        resolve_effective_diff_mode(DiffViewMode::Unified, 1280.0),
+        EuvDiffViewer::resolve_effective_diff_mode(DiffViewMode::Unified, 1280.0),
         DiffViewMode::Unified
     );
     assert_eq!(
-        resolve_effective_diff_mode(DiffViewMode::SideBySide, 390.0),
+        EuvDiffViewer::resolve_effective_diff_mode(DiffViewMode::SideBySide, 390.0),
         DiffViewMode::SideBySide
     );
     let old_lines: String = (0..10)
@@ -4108,7 +4112,7 @@ fn diff_viewer_responsive_columns_and_single_scrollbar_per_pane() {
             0,
         )
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut wcfg: WindowConfig = WindowConfig::default();
     wcfg.set_size(1024, 640)
@@ -4201,7 +4205,7 @@ fn diff_viewer_responsive_columns_and_single_scrollbar_per_pane() {
 
 #[test]
 fn markdown_code_tokenizer_covers_comments_inner_attrs_nested_params_diff_header_and_auto_lang() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     assert_eq!(EuvCodeLanguage::Auto.as_str(), "");
     assert_eq!(EuvCodeLanguage::Auto.display_name(), "Auto");
     assert_eq!(
@@ -4278,12 +4282,12 @@ fn markdown_code_tokenizer_covers_comments_inner_attrs_nested_params_diff_header
     assert!(joined.contains("extern"));
     assert!(joined.contains("dyn"));
     assert!(joined.contains("@@ -1,2 +1,2 @@"));
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn markdown_and_streaming_md_mixed_cjk_english_symbols_and_emoji_never_overlap() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let probe: &str = "中英文(Mix)与符号：—…【测试】→ 🚀👨‍💻⚠️ 100%完成！";
     let pieces: Vec<String> = split_inline_wrap_pieces(probe);
     assert_eq!(pieces.concat(), probe);
@@ -4378,7 +4382,7 @@ fn markdown_and_streaming_md_mixed_cjk_english_symbols_and_emoji_never_overlap()
             overlaps.len()
         );
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
@@ -4426,7 +4430,7 @@ fn code_block_preview_toggle_supports_markdown_html_recursion_guard_and_hides_fo
             0,
         )
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut cfg_rust: AppConfig = AppConfig::default();
     cfg_rust.set_window(WindowConfig::default().set_size(840, 640).clone());
@@ -4511,12 +4515,12 @@ fn code_block_preview_toggle_supports_markdown_html_recursion_guard_and_hides_fo
     let _: FrameStats = app_disabled.step_frame().expect("disabled frame");
     assert_eq!(count_a11y_buttons(&app_disabled, "Preview"), 0);
     assert_eq!(count_a11y_buttons(&app_disabled, "Code"), 0);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn markdown_hyperlink_click_dispatches_url_and_code_selection_can_be_disabled_independently() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let clicked: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let clicked_mount: Rc<RefCell<Vec<String>>> = Rc::clone(&clicked);
@@ -4596,12 +4600,12 @@ fn markdown_hyperlink_click_dispatches_url_and_code_selection_can_be_disabled_in
             .all(|mode: &TextSelectMode| *mode == TextSelectMode::None)
     );
     assert_eq!(prose_mode, TextSelectMode::SelectAndCopy);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn markdown_code_block_live_theme_switch_updates_inline_preview_and_fullscreen_chrome() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     EuvOverlayStack::dismiss_all();
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
@@ -4638,7 +4642,8 @@ fn markdown_code_block_live_theme_switch_updates_inline_preview_and_fullscreen_c
     let _: bool = theme_state.get_mode().set_if_changed(ThemeMode::Dark);
     let _: FrameStats = app.step_frame().expect("dark markdown code frame");
     let dark: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
-    let dark_header: SurfaceColors = resolve_toolbar_header_surface(dark.get_palette());
+    let dark_header: SurfaceColors =
+        EuvFullscreenButton::resolve_toolbar_header_surface(dark.get_palette());
     let dark_action: SurfaceColors =
         resolve_toolbar_action_surface(dark.get_palette(), false, false);
     let dark_eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Dark);
@@ -4762,12 +4767,12 @@ fn markdown_code_block_live_theme_switch_updates_inline_preview_and_fullscreen_c
     assert!(!is_fullscreen_active());
     clear_provided_theme();
     reset_fullscreen_state();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn code_block_hides_collapse_button_by_default_and_uses_icon_when_enabled() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     EuvOverlayStack::dismiss_all();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -4818,7 +4823,7 @@ fn code_block_hides_collapse_button_by_default_and_uses_icon_when_enabled() {
             .any(|t: &String| t == CODE_BUTTON_EXPAND)
     );
 
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut app_opt_in: App = App::headless(cfg).expect("opt-in collapse code block app");
     let opt_in_root: NodeId = app_opt_in.mount(move || {
         let block: NodeId = EuvCodeBlock::new(
@@ -4869,12 +4874,12 @@ fn code_block_hides_collapse_button_by_default_and_uses_icon_when_enabled() {
             .expect("icon expand button after collapse");
     click_in_app(&mut app_opt_in, expand_pt);
     assert!(find_a11y_center_in_app(&app_opt_in, A11yRole::Button, CODE_BUTTON_COLLAPSE).is_some());
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn code_block_renders_custom_header_actions_list_and_fires_callbacks() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     EuvOverlayStack::dismiss_all();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
@@ -4939,15 +4944,15 @@ fn code_block_renders_custom_header_actions_list_and_fires_callbacks() {
     assert_eq!(diff_hits.get(), 1);
     assert_eq!(refresh_hits.get(), 1);
     assert_eq!(close_hits.get(), 1);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn euv_input_right_click_context_menu_supports_select_all_copy_cut_and_paste() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     EuvOverlayStack::dismiss_all();
-    clear_clipboard_cache();
+    SystemCapabilities::clear_clipboard_cache();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut WindowConfig = cfg
@@ -5024,17 +5029,17 @@ fn euv_input_right_click_context_menu_supports_select_all_copy_cut_and_paste() {
         find_a11y_center_in_app(&app, A11yRole::MenuItem, "Paste").expect("Paste menu item");
     click_in_app(&mut app, paste_pt);
     assert_eq!(value_sig.get().as_str(), "Hello Native Input");
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn markdown_image_preserves_aspect_ratio_on_narrow_viewport_and_omits_caption_text() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::dismiss_all();
     let img_url: &str = "https://example.test/aspect-logo-no-caption.png";
     let buf: ImageBuffer = ImageBuffer::new(800, 400, vec![120u8; 800 * 400 * 4]);
-    clear_network_image_cache();
-    cache_network_image(img_url, buf);
+    Context::clear_network_image_cache();
+    Context::cache_network_image(img_url, buf);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut WindowConfig = cfg
@@ -5117,12 +5122,12 @@ fn markdown_image_preserves_aspect_ratio_on_narrow_viewport_and_omits_caption_te
         let _: FrameStats = app_empty.step_frame().expect("empty alt lightbox scrim");
     }
     EuvOverlayStack::dismiss_all();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn code_block_custom_header_actions_retheme_and_invoke_callbacks() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     EuvOverlayStack::dismiss_all();
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
@@ -5184,12 +5189,12 @@ fn code_block_custom_header_actions_retheme_and_invoke_callbacks() {
     assert_eq!(hits.get(), 112);
     reset_fullscreen_state();
     EuvOverlayStack::dismiss_all();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn markdown_image_apply_loaded_result_covers_loaded_failed_and_detached_paths() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::dismiss_all();
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let tokens: ThemeTokens = theme_state.current_tokens();
@@ -5262,5 +5267,5 @@ fn markdown_image_apply_loaded_result_covers_loaded_failed_and_detached_paths() 
     };
     scene.with_write(apply_all, ());
     EuvOverlayStack::dismiss_all();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

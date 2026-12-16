@@ -689,3 +689,70 @@ impl GpuFramePacket3D {
         packet
     }
 }
+
+/// Extended static associated API wrappers on `RenderGraph3D`.
+impl RenderGraph3D {
+    /// Decodes a 16-bit IEEE-754 binary16 bit pattern back into a 32-bit floating-point scalar.
+    ///
+    /// # Arguments
+    ///
+    /// - `u16` - Packed IEEE-754 half-precision bit pattern.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Decoded 32-bit float value.
+    #[must_use]
+    pub fn decode_f16_to_f32(bits: u16) -> f32 {
+        decode_f16_to_f32(bits)
+    }
+
+    /// Decodes a signed 16-bit octahedral normal pair back into a unit 3D vector.
+    ///
+    /// # Arguments
+    ///
+    /// - `[i16; 2]` - Octahedral-encoded `SNORM16` coordinates.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec3` - Decoded unit 3D vector.
+    #[must_use]
+    pub fn decode_oct_normal_i16(oct: [i16; 2]) -> Vec3 {
+        decode_oct_normal_i16(oct)
+    }
+
+    /// Dequantizes a 24-byte `QuantizedVertex3D` back into a 64-byte `Vertex3D` using `(bounds_min, bounds_extent)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&QuantizedVertex3D` - Source 24-byte quantized GPU vertex.
+    /// - `Vec3` - Local mesh bounding-box minimum corner.
+    /// - `Vec3` - Local mesh bounding-box extent (`max - min`).
+    ///
+    /// # Returns
+    ///
+    /// - `Vertex3D` - Reconstructed vertex with position, normal, tangent, primary UV, and color.
+    #[must_use]
+    pub fn dequantize_vertex_3d(
+        quantized: &QuantizedVertex3D,
+        bounds_min: Vec3,
+        bounds_extent: Vec3,
+    ) -> Vertex3D {
+        dequantize_vertex_3d(quantized, bounds_min, bounds_extent)
+    }
+
+    /// Returns the unified `(vertex_or_combined, fragment_or_combined)` `DirectGpuScenePass::PbrScene` shader source pair for `lang`.
+    ///
+    /// # Arguments
+    ///
+    /// - `GpuShaderLanguage3D` - Target GPU shading language dialect.
+    ///
+    /// # Returns
+    ///
+    /// - `(&'static str, &'static str)` - Validated `(vertex_or_unified, fragment_or_unified)` shader sources for `PbrScene`.
+    #[must_use]
+    pub const fn pbr_scene_shader_source_pair(
+        lang: GpuShaderLanguage3D,
+    ) -> (&'static str, &'static str) {
+        pbr_scene_shader_source_pair(lang)
+    }
+}

@@ -59,7 +59,7 @@ fn cli_parses_verify_subcommand_flags_and_executes_ui_suite() {
 fn ui_report_fixture() -> (VerifyProtocolReportV1, String) {
     let mut config: VerifyRunConfig = VerifyRunConfig::default();
     let _: &mut VerifyRunConfig = config.set_suite_filter(VerifySuiteFilter::Ui);
-    let report: VerifyProtocolReportV1 = run_headless_verify_protocol(&config);
+    let report: VerifyProtocolReportV1 = VerifyProtocolReportV1::run_headless(&config);
     let report_json: String = to_string_pretty(&report).unwrap();
     (report, report_json)
 }
@@ -166,7 +166,7 @@ fn live_fetch_wrapper_defaults_viewports_and_fail_fast_to_false() {
     let (report, report_json): (VerifyProtocolReportV1, String) = ui_report_fixture();
     let (url, server): (String, JoinHandle<String>) = serve_report_once(&report_json, "");
     let fetched: VerifyProtocolReportV1 =
-        fetch_live_verify_report(&url, VerifySuiteFilter::Ui).unwrap();
+        Cli::fetch_live_verify_report(&url, VerifySuiteFilter::Ui).unwrap();
     let request_line: String = server.join().unwrap();
     assert_eq!(
         request_line,

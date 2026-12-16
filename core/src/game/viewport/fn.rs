@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `Box<GpuOceanScenePass>` - Ready ocean scene pass container for zero-allocation population.
 #[must_use]
-pub fn take_recycled_ocean_scene_pass() -> Box<GpuOceanScenePass> {
+pub(crate) fn take_recycled_ocean_scene_pass() -> Box<GpuOceanScenePass> {
     RECYCLED_OCEAN_SCENE_PASS
         .try_with(|slot: &RefCell<Option<Box<GpuOceanScenePass>>>| {
             slot.try_borrow_mut()
@@ -24,7 +24,7 @@ pub fn take_recycled_ocean_scene_pass() -> Box<GpuOceanScenePass> {
 ///
 /// - `Box<GpuWorld3dScenePass>` - Ready 3D scene pass container for zero-allocation population.
 #[must_use]
-pub fn take_recycled_world3d_scene_pass() -> Box<GpuWorld3dScenePass> {
+pub(crate) fn take_recycled_world3d_scene_pass() -> Box<GpuWorld3dScenePass> {
     RECYCLED_WORLD3D_SCENE_PASS
         .try_with(|slot: &RefCell<Option<Box<GpuWorld3dScenePass>>>| {
             slot.try_borrow_mut()
@@ -42,7 +42,7 @@ pub fn take_recycled_world3d_scene_pass() -> Box<GpuWorld3dScenePass> {
 ///
 /// - `Box<GpuPbrScenePass>` - Ready PBR 3D scene pass container for zero-allocation population.
 #[must_use]
-pub fn take_recycled_pbr_scene_pass() -> Box<GpuPbrScenePass> {
+pub(crate) fn take_recycled_pbr_scene_pass() -> Box<GpuPbrScenePass> {
     RECYCLED_PBR_SCENE_PASS
         .try_with(|slot: &RefCell<Option<Box<GpuPbrScenePass>>>| {
             slot.try_borrow_mut()

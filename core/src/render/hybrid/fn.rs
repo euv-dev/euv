@@ -16,7 +16,7 @@ use super::*;
 ///
 /// - `HybridNetGainEstimate` - Net gain and candidate recommendation (negative/zero when coverage is `0` or too broad).
 #[must_use]
-pub fn estimate_hybrid_net_gain(
+pub(crate) fn estimate_hybrid_net_gain(
     viewport_w: u32,
     viewport_h: u32,
     cpu_effect_regions: &[Rect],

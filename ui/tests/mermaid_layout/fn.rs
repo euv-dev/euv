@@ -106,7 +106,7 @@ fn render_diagram_commands(source: &str, bounds: Rect, mode: ThemeMode) -> Vec<D
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
     let mut display_list: DisplayList = DisplayList::default();
     display_list.reset(Size::new(bounds.get_width(), bounds.get_height()), 2.0);
-    draw_mermaid_diagram(&diagram, bounds, &mut display_list, tokens);
+    EuvMermaid::draw(&diagram, bounds, &mut display_list, tokens);
     display_list.get_commands().to_vec()
 }
 
@@ -336,7 +336,7 @@ fn assert_graph_geometric_invariants(
 }
 
 fn standard_viewports(diagram: &MermaidDiagram) -> [(Rect, &'static str); 4] {
-    let nat: Size = measure_mermaid_diagram(diagram);
+    let nat: Size = EuvMermaid::measure(diagram);
     [
         (
             Rect::new(0.0, 0.0, nat.get_width(), nat.get_height()),
@@ -368,7 +368,7 @@ fn flowchart_td_dense_subgraphs_bidir_skip_back_self_loop_all_shapes_zero_overla
 fn flowchart_shape_inscribed_geometry_never_slices_diamond_circle_cylinder_or_subroutine_text() {
     let source: &str = "flowchart LR\n    D{Long Decision Condition Label} --> C((Circular Metric Node))\n    C --> DC(((Double Ring Target)))\n    DC --> DB[(Persistent Sharded Storage)]\n    DB --> SUB[[Subroutine Worker Pool]]\n";
     let diag: MermaidDiagram = parse_mermaid_diagram(source);
-    let nat: Size = measure_mermaid_diagram(&diag);
+    let nat: Size = EuvMermaid::measure(&diag);
     let bounds: Rect = Rect::new(0.0, 0.0, nat.get_width(), nat.get_height());
     let mode: ThemeMode = ThemeMode::Light;
     let cmds: Vec<DrawCommand> = render_diagram_commands(source, bounds, mode);
@@ -659,11 +659,11 @@ fn gitgraph_long_branches_adjacent_tags_merges_and_highlights_zero_overlap() {
 
 #[test]
 fn euv_mermaid_mounted_canvas_dimensions_match_intrinsic_bounds_with_zero_clipping() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let src: &str = "flowchart LR\n    A[Client Request] --> B{Verify Signature}\n    B -->|Pass| C[(Ledger DB)]\n    B -->|Fail| D((Audit Sink))\n    C --> E([Done])\n    D --> E\n";
     let parsed: MermaidDiagram = parse_mermaid_diagram(src);
-    let intrinsic: Size = measure_mermaid_diagram(&parsed);
+    let intrinsic: Size = EuvMermaid::measure(&parsed);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(340, 560).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -747,7 +747,7 @@ fn flowchart_parallel_multi_edges_and_nested_subgraphs_zero_overlap() {
 fn pie_chart_leader_lines_never_cross_and_callouts_clear_pie_circle() {
     let source: &str = "pie title Dense Twelve-Slice Distribution\n    \"Alpha\" : 22\n    \"Beta\" : 18\n    \"Gamma\" : 12\n    \"Delta\" : 10\n    \"Epsilon\" : 8\n    \"Zeta\" : 7\n    \"Eta\" : 6\n    \"Theta\" : 5\n    \"Iota\" : 4\n    \"Kappa\" : 3\n    \"Lambda\" : 3\n    \"Mu\" : 2\n";
     let diag: MermaidDiagram = parse_mermaid_diagram(source);
-    let nat: Size = measure_mermaid_diagram(&diag);
+    let nat: Size = EuvMermaid::measure(&diag);
     let bounds: Rect = Rect::new(0.0, 0.0, nat.get_width(), nat.get_height());
     let cmds: Vec<DrawCommand> = render_diagram_commands(source, bounds, ThemeMode::Light);
     assert_zero_out_of_bounds(&cmds, bounds, "pie_twelve");
@@ -1024,7 +1024,7 @@ fn point_to_segment_dist(pt: Point, a: Point, b: Point) -> f32 {
 fn flowchart_aligned_branch_and_same_layer_siblings_use_straight_zero_bend_edges() {
     let source: &str = "flowchart TD\n    A[Root Hub] --> B[Left Worker]\n    A --> C[Right Worker]\n    B <--> C\n    B --> D[Left Leaf]\n";
     let diag: MermaidDiagram = parse_mermaid_diagram(source);
-    let nat: Size = measure_mermaid_diagram(&diag);
+    let nat: Size = EuvMermaid::measure(&diag);
     let bounds: Rect = Rect::new(0.0, 0.0, nat.get_width(), nat.get_height());
     let mode: ThemeMode = ThemeMode::Light;
     let cmds: Vec<DrawCommand> = render_diagram_commands(source, bounds, mode);
@@ -1084,7 +1084,7 @@ fn flowchart_aligned_branch_and_same_layer_siblings_use_straight_zero_bend_edges
 fn flowchart_edge_labels_stay_anchored_on_own_edge_and_arrows_stay_attached_to_shafts() {
     let source: &str = "flowchart TD\n    A[Submit Request] -->|Validate| B{Check Policy}\n    B -->|Approved| C[Deploy Service]\n    B -->|Rejected| D[Notify Author]\n";
     let diag: MermaidDiagram = parse_mermaid_diagram(source);
-    let nat: Size = measure_mermaid_diagram(&diag);
+    let nat: Size = EuvMermaid::measure(&diag);
     let bounds: Rect = Rect::new(0.0, 0.0, nat.get_width(), nat.get_height());
     for mode in [ThemeMode::Light, ThemeMode::Dark].into_iter() {
         let ctx: String = format!("anchored_labels/{mode:?}");
@@ -1146,7 +1146,7 @@ fn flowchart_edge_labels_stay_anchored_on_own_edge_and_arrows_stay_attached_to_s
 fn class_diagram_minimizes_crossings_and_aligns_single_child_columns() {
     let source: &str = "classDiagram\n    class Alpha {\n        +id: u32\n    }\n    class Beta {\n        +id: u32\n    }\n    class Gamma {\n        +tag: String\n    }\n    class Delta {\n        +tag: String\n    }\n    Alpha --> Delta\n    Beta --> Gamma\n";
     let diag: MermaidDiagram = parse_mermaid_diagram(source);
-    let nat: Size = measure_mermaid_diagram(&diag);
+    let nat: Size = EuvMermaid::measure(&diag);
     let bounds: Rect = Rect::new(0.0, 0.0, nat.get_width(), nat.get_height());
     let mode: ThemeMode = ThemeMode::Light;
     let cmds: Vec<DrawCommand> = render_diagram_commands(source, bounds, mode);
@@ -1205,7 +1205,7 @@ fn class_diagram_minimizes_crossings_and_aligns_single_child_columns() {
 fn gantt_dark_contrast_timeline_section_wrap_gitgraph_elbows_and_sequence_notes() {
     let gantt_src: &str = "gantt\n    title Release Plan\n    section Core\n    Build Pipeline :done, t1, 2025-01-01, 6d\n    Live Resize :active, t2, after t1, 5d\n    Ship v1 :milestone, m1, after t2, 0d\n";
     let gantt_diag: MermaidDiagram = parse_mermaid_diagram(gantt_src);
-    let gantt_nat: Size = measure_mermaid_diagram(&gantt_diag);
+    let gantt_nat: Size = EuvMermaid::measure(&gantt_diag);
     let gantt_bounds: Rect = Rect::new(0.0, 0.0, gantt_nat.get_width(), gantt_nat.get_height());
     let gantt_cmds: Vec<DrawCommand> =
         render_diagram_commands(gantt_src, gantt_bounds, ThemeMode::Dark);
@@ -1250,7 +1250,7 @@ fn gantt_dark_contrast_timeline_section_wrap_gitgraph_elbows_and_sequence_notes(
     assert!(checked_gantt_contrast >= 2);
     let tl_src: &str = "timeline\n    title Roadmap\n    section Very Long Multi-Line Infrastructure Phase Header Name\n        Q1 : Design\n";
     let tl_diag: MermaidDiagram = parse_mermaid_diagram(tl_src);
-    let tl_nat: Size = measure_mermaid_diagram(&tl_diag);
+    let tl_nat: Size = EuvMermaid::measure(&tl_diag);
     let tl_bounds: Rect = Rect::new(0.0, 0.0, tl_nat.get_width(), tl_nat.get_height());
     let tl_cmds: Vec<DrawCommand> = render_diagram_commands(tl_src, tl_bounds, ThemeMode::Light);
     assert_zero_out_of_bounds(&tl_cmds, tl_bounds, "timeline_wrap");
@@ -1283,7 +1283,7 @@ fn gantt_dark_contrast_timeline_section_wrap_gitgraph_elbows_and_sequence_notes(
     );
     let git_src: &str = "gitGraph\n    commit id: \"init-core\" tag: \"v0.1.0\"\n    branch feat-live-resize\n    checkout feat-live-resize\n    commit id: \"delegate-sync\"\n    checkout main\n    merge feat-live-resize tag: \"v0.2.0\"\n";
     let git_diag: MermaidDiagram = parse_mermaid_diagram(git_src);
-    let git_nat: Size = measure_mermaid_diagram(&git_diag);
+    let git_nat: Size = EuvMermaid::measure(&git_diag);
     let git_bounds: Rect = Rect::new(0.0, 0.0, git_nat.get_width(), git_nat.get_height());
     let git_cmds: Vec<DrawCommand> = render_diagram_commands(git_src, git_bounds, ThemeMode::Dark);
     assert_zero_out_of_bounds(&git_cmds, git_bounds, "gitgraph_elbows");
@@ -1320,7 +1320,7 @@ fn gantt_dark_contrast_timeline_section_wrap_gitgraph_elbows_and_sequence_notes(
 fn mermaid_extended_layout_branches_cover_lr_subgraphs_short_gantt_mindmap_and_seq_note_over() {
     let lr_src: &str = "flowchart LR\n    subgraph Ing[Ingestion Tier]\n        A[Edge Gate] --> B[Parser One]\n        A --> C[Parser Two]\n        C <--> B\n    end\n    subgraph Store[Storage Tier]\n        D[Write Ahead Log]\n    end\n    B --> D\n    A --> D\n";
     let lr_diag: MermaidDiagram = parse_mermaid_diagram(lr_src);
-    let lr_nat: Size = measure_mermaid_diagram(&lr_diag);
+    let lr_nat: Size = EuvMermaid::measure(&lr_diag);
     let lr_bounds: Rect = Rect::new(0.0, 0.0, lr_nat.get_width(), lr_nat.get_height());
     let lr_cmds: Vec<DrawCommand> = render_diagram_commands(lr_src, lr_bounds, ThemeMode::Light);
     assert_zero_out_of_bounds(&lr_cmds, lr_bounds, "lr_subgraphs");
@@ -1329,7 +1329,7 @@ fn mermaid_extended_layout_branches_cover_lr_subgraphs_short_gantt_mindmap_and_s
 
     let gantt_short_src: &str = "gantt\n    title Short Bar Sprint\n    section Ops\n    Long Horizon :done, t1, 2025-01-01, 45d\n    Hotfix :crit, t2, after t1, 1d\n";
     let gs_diag: MermaidDiagram = parse_mermaid_diagram(gantt_short_src);
-    let gs_nat: Size = measure_mermaid_diagram(&gs_diag);
+    let gs_nat: Size = EuvMermaid::measure(&gs_diag);
     let gs_bounds: Rect = Rect::new(0.0, 0.0, gs_nat.get_width(), gs_nat.get_height());
     let gs_cmds: Vec<DrawCommand> =
         render_diagram_commands(gantt_short_src, gs_bounds, ThemeMode::Dark);
@@ -1338,7 +1338,7 @@ fn mermaid_extended_layout_branches_cover_lr_subgraphs_short_gantt_mindmap_and_s
 
     let mm_src: &str = "mindmap\n  root(((Core Architecture Engine)))\n    Rendering\n      Metal\n      Vulkan\n    Layout\n      Flexbox\n";
     let mm_diag: MermaidDiagram = parse_mermaid_diagram(mm_src);
-    let mm_nat: Size = measure_mermaid_diagram(&mm_diag);
+    let mm_nat: Size = EuvMermaid::measure(&mm_diag);
     let mm_bounds: Rect = Rect::new(0.0, 0.0, mm_nat.get_width(), mm_nat.get_height());
     let mm_cmds: Vec<DrawCommand> = render_diagram_commands(mm_src, mm_bounds, ThemeMode::Light);
     assert_zero_out_of_bounds(&mm_cmds, mm_bounds, "mindmap_double_circle");
@@ -1346,7 +1346,7 @@ fn mermaid_extended_layout_branches_cover_lr_subgraphs_short_gantt_mindmap_and_s
 
     let seq_src: &str = "sequenceDiagram\n    participant Left as Left Node\n    participant Mid as Middle Service\n    participant Right as Right Store\n    Left->>+Mid: Dispatch\n    Note over Mid: Wide Single Participant Annotation Box\n    alt Fast Path\n        Mid->>Right: Write\n    else Fallback Recovery Replicated Consensus Path Label\n        Mid-->>Left: Retry\n    end\n    Mid-->>-Left: Done\n";
     let sq_diag: MermaidDiagram = parse_mermaid_diagram(seq_src);
-    let sq_nat: Size = measure_mermaid_diagram(&sq_diag);
+    let sq_nat: Size = EuvMermaid::measure(&sq_diag);
     let sq_bounds: Rect = Rect::new(0.0, 0.0, sq_nat.get_width(), sq_nat.get_height());
     let sq_cmds: Vec<DrawCommand> = render_diagram_commands(seq_src, sq_bounds, ThemeMode::Dark);
     assert_zero_out_of_bounds(&sq_cmds, sq_bounds, "seq_note_over_single");
@@ -1354,7 +1354,7 @@ fn mermaid_extended_layout_branches_cover_lr_subgraphs_short_gantt_mindmap_and_s
 
     let er_src: &str = "erDiagram\n    ROOT ||--o{ LEFT_NODE : owns\n    ROOT ||--o{ RIGHT_NODE : owns\n    LEFT_NODE }o--o{ RIGHT_NODE : links\n";
     let er_diag: MermaidDiagram = parse_mermaid_diagram(er_src);
-    let er_nat: Size = measure_mermaid_diagram(&er_diag);
+    let er_nat: Size = EuvMermaid::measure(&er_diag);
     let er_bounds: Rect = Rect::new(0.0, 0.0, er_nat.get_width(), er_nat.get_height());
     let er_cmds: Vec<DrawCommand> = render_diagram_commands(er_src, er_bounds, ThemeMode::Light);
     assert_zero_out_of_bounds(&er_cmds, er_bounds, "er_siblings");
@@ -1362,7 +1362,7 @@ fn mermaid_extended_layout_branches_cover_lr_subgraphs_short_gantt_mindmap_and_s
 
     let xy_src: &str = "xychart-beta\n    title Throughput\n    x-axis [Q1, Q2, Q3, Q4]\n    y-axis \"Very Long Wrapped Frames Per Second Telemetry Axis Description Label\" 0 --> 300\n    bar [120, 180, 240, 290]\n";
     let xy_diag: MermaidDiagram = parse_mermaid_diagram(xy_src);
-    let xy_nat: Size = measure_mermaid_diagram(&xy_diag);
+    let xy_nat: Size = EuvMermaid::measure(&xy_diag);
     let xy_bounds: Rect = Rect::new(0.0, 0.0, xy_nat.get_width(), xy_nat.get_height());
     let xy_cmds: Vec<DrawCommand> = render_diagram_commands(xy_src, xy_bounds, ThemeMode::Light);
     assert_zero_out_of_bounds(&xy_cmds, xy_bounds, "xy_wrapped_y");
@@ -1370,7 +1370,7 @@ fn mermaid_extended_layout_branches_cover_lr_subgraphs_short_gantt_mindmap_and_s
 
     let cls_peer_src: &str = "classDiagram\n    class Root\n    class PeerA\n    class PeerB\n    class PeerC\n    Root --> PeerA\n    Root --> PeerB\n    Root --> PeerC\n    PeerA -- PeerB : sync\n    PeerC -- PeerB\n    PeerA -- PeerC : jump\n";
     let cp_diag: MermaidDiagram = parse_mermaid_diagram(cls_peer_src);
-    let cp_nat: Size = measure_mermaid_diagram(&cp_diag);
+    let cp_nat: Size = EuvMermaid::measure(&cp_diag);
     let cp_bounds: Rect = Rect::new(0.0, 0.0, cp_nat.get_width(), cp_nat.get_height());
     let cp_cmds: Vec<DrawCommand> =
         render_diagram_commands(cls_peer_src, cp_bounds, ThemeMode::Light);
@@ -1380,7 +1380,7 @@ fn mermaid_extended_layout_branches_cover_lr_subgraphs_short_gantt_mindmap_and_s
 
     let git_multi_src: &str = "gitGraph\n    commit id: \"c0\"\n    branch b1\n    checkout b1\n    commit id: \"b1c1\"\n    checkout main\n    branch b2\n    checkout b2\n    commit id: \"b2c1\"\n    checkout main\n    merge b1\n    merge b2\n";
     let gm_diag: MermaidDiagram = parse_mermaid_diagram(git_multi_src);
-    let gm_nat: Size = measure_mermaid_diagram(&gm_diag);
+    let gm_nat: Size = EuvMermaid::measure(&gm_diag);
     let gm_bounds: Rect = Rect::new(0.0, 0.0, gm_nat.get_width(), gm_nat.get_height());
     let gm_cmds: Vec<DrawCommand> =
         render_diagram_commands(git_multi_src, gm_bounds, ThemeMode::Dark);
@@ -1432,7 +1432,7 @@ fn mermaid_extended_layout_branches_cover_lr_subgraphs_short_gantt_mindmap_and_s
 
     let td_rev_src: &str = "flowchart TD\n    subgraph EmptyBox[Empty Cluster]\n    end\n    A[Root] --> B[Left]\n    A --> C[Right]\n    C <-->|reverse peer| B\n";
     let tdr_diag: MermaidDiagram = parse_mermaid_diagram(td_rev_src);
-    let tdr_nat: Size = measure_mermaid_diagram(&tdr_diag);
+    let tdr_nat: Size = EuvMermaid::measure(&tdr_diag);
     let tdr_bounds: Rect = Rect::new(0.0, 0.0, tdr_nat.get_width(), tdr_nat.get_height());
     let tdr_cmds: Vec<DrawCommand> =
         render_diagram_commands(td_rev_src, tdr_bounds, ThemeMode::Light);
@@ -1441,7 +1441,7 @@ fn mermaid_extended_layout_branches_cover_lr_subgraphs_short_gantt_mindmap_and_s
 
     let cls_cycle_src: &str = "classDiagram\n    class Parent\n    class Child\n    class Peer\n    Parent --> Child : owns\n    Child --> Parent : back\n    Child --> Child : self_ref\n    Parent -- Peer : plain\n";
     let cc_diag: MermaidDiagram = parse_mermaid_diagram(cls_cycle_src);
-    let cc_nat: Size = measure_mermaid_diagram(&cc_diag);
+    let cc_nat: Size = EuvMermaid::measure(&cc_diag);
     let cc_bounds: Rect = Rect::new(0.0, 0.0, cc_nat.get_width(), cc_nat.get_height());
     let cc_cmds: Vec<DrawCommand> =
         render_diagram_commands(cls_cycle_src, cc_bounds, ThemeMode::Dark);
@@ -1450,7 +1450,7 @@ fn mermaid_extended_layout_branches_cover_lr_subgraphs_short_gantt_mindmap_and_s
 
     let mm_rect_src: &str = "mindmap\n  root[Rectangular Root]\n    BranchOne\n    BranchTwo\n";
     let mmr_diag: MermaidDiagram = parse_mermaid_diagram(mm_rect_src);
-    let mmr_nat: Size = measure_mermaid_diagram(&mmr_diag);
+    let mmr_nat: Size = EuvMermaid::measure(&mmr_diag);
     let mmr_bounds: Rect = Rect::new(0.0, 0.0, mmr_nat.get_width(), mmr_nat.get_height());
     let mmr_cmds: Vec<DrawCommand> =
         render_diagram_commands(mm_rect_src, mmr_bounds, ThemeMode::Light);
@@ -1459,7 +1459,7 @@ fn mermaid_extended_layout_branches_cover_lr_subgraphs_short_gantt_mindmap_and_s
 
     let git_late_src: &str = "gitGraph\n    commit id: \"m0\"\n    commit id: \"m1\"\n    commit id: \"m2\"\n    branch late\n    checkout late\n    commit id: \"l1\"\n    checkout main\n    merge late\n";
     let gl_diag: MermaidDiagram = parse_mermaid_diagram(git_late_src);
-    let gl_nat: Size = measure_mermaid_diagram(&gl_diag);
+    let gl_nat: Size = EuvMermaid::measure(&gl_diag);
     let gl_bounds: Rect = Rect::new(0.0, 0.0, gl_nat.get_width(), gl_nat.get_height());
     let gl_cmds: Vec<DrawCommand> =
         render_diagram_commands(git_late_src, gl_bounds, ThemeMode::Light);
@@ -1588,20 +1588,20 @@ fn acm_ui_algorithms_mermaid_diff_fenwick_streaming_json_and_charts() {
     }
     let old_doc: String = old_big.join("\n");
     let new_doc: String = new_big.join("\n");
-    let diff_lines: Vec<DiffLine> = compute_line_diff(&old_doc, &new_doc);
-    let summary: DiffSummary = summarize_diff(&diff_lines);
+    let diff_lines: Vec<DiffLine> = EuvDiffViewer::compute_line_diff(&old_doc, &new_doc);
+    let summary: DiffSummary = EuvDiffViewer::summarize_diff(&diff_lines);
     assert_eq!(summary.get_added(), 2);
     assert_eq!(summary.get_removed(), 2);
     assert_eq!(summary.get_unchanged(), 648);
-    let hunks: Vec<DiffHunk> = group_diff_hunks(&diff_lines, 2);
+    let hunks: Vec<DiffHunk> = EuvDiffViewer::group_diff_hunks(&diff_lines, 2);
     assert!(hunks.len() >= 5);
     let rep_old: &str = "dup\ndup\nalpha\ndup\nbeta\ndup\n";
     let rep_new: &str = "dup\ngamma\ndup\nbeta\ndup\ndelta\n";
-    let rep_diff: Vec<DiffLine> = compute_line_diff(rep_old, rep_new);
-    let rep_sum: DiffSummary = summarize_diff(&rep_diff);
+    let rep_diff: Vec<DiffLine> = EuvDiffViewer::compute_line_diff(rep_old, rep_new);
+    let rep_sum: DiffSummary = EuvDiffViewer::summarize_diff(&rep_diff);
     assert!(rep_sum.get_unchanged() >= 4);
     let (w_old, w_new): (Vec<DiffWordSpan>, Vec<DiffWordSpan>) =
-        compute_word_diff("let alpha: usize = 10;", "let alpha: usize = 42;");
+        EuvDiffViewer::compute_word_diff("let alpha: usize = 10;", "let alpha: usize = 42;");
     assert!(
         w_old
             .iter()
@@ -1671,9 +1671,10 @@ fn acm_ui_algorithms_mermaid_diff_fenwick_streaming_json_and_charts() {
 
     let json_raw: &str =
         r#"{"alpha":{"nested":[1,2,{"target":"needle_hit"}]},"beta":{"dead":[false,null,"miss"]}}"#;
-    let parsed_json: JsonNodeValue = parse_json_value(json_raw).expect("valid json");
+    let parsed_json: JsonNodeValue = EuvJsonTree::parse_json_value(json_raw).expect("valid json");
     let collapsed: HashMap<String, bool> = HashMap::new();
-    let filtered_rows: Vec<JsonFlatRow> = flatten_json_tree(&parsed_json, &collapsed, "needle", 2);
+    let filtered_rows: Vec<JsonFlatRow> =
+        EuvJsonTree::flatten_json_tree(&parsed_json, &collapsed, "needle", 2);
     assert!(
         filtered_rows
             .iter()
@@ -1684,7 +1685,8 @@ fn acm_ui_algorithms_mermaid_diff_fenwick_streaming_json_and_charts() {
             .iter()
             .any(|r: &JsonFlatRow| r.get_key_label() == "beta")
     );
-    let all_rows: Vec<JsonFlatRow> = flatten_json_tree(&parsed_json, &collapsed, "", 4);
+    let all_rows: Vec<JsonFlatRow> =
+        EuvJsonTree::flatten_json_tree(&parsed_json, &collapsed, "", 4);
     assert!(
         all_rows
             .iter()
@@ -1718,11 +1720,11 @@ fn acm_ui_algorithms_mermaid_diff_fenwick_streaming_json_and_charts() {
     let chart_bounds: Rect = Rect::new(0.0, 0.0, 400.0, 260.0);
     let mut dl_tm: DisplayList = DisplayList::default();
     let _: EuvChartRenderResult =
-        render_echart_to_display_list(&tm_opt, &tm_state, chart_bounds, tokens, &mut dl_tm);
+        EuvChartState::render_to_display_list(&tm_opt, &tm_state, chart_bounds, tokens, &mut dl_tm);
     assert!(!dl_tm.get_commands().is_empty());
     let mut dl_sk: DisplayList = DisplayList::default();
     let _: EuvChartRenderResult =
-        render_echart_to_display_list(&sk_opt, &sk_state, chart_bounds, tokens, &mut dl_sk);
+        EuvChartState::render_to_display_list(&sk_opt, &sk_state, chart_bounds, tokens, &mut dl_sk);
     assert!(!dl_sk.get_commands().is_empty());
 
     let dt_rows: Vec<Vec<String>> = vec![

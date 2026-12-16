@@ -49,7 +49,7 @@ pub(crate) fn responsive_grid_columns(viewport_w: f32, max_cols: u16) -> u16 {
 ///
 /// - `NodeId` - Mounted responsive grid container.
 pub(crate) fn mount_responsive_grid(children: Vec<NodeId>, max_cols: u16) -> NodeId {
-    let live_tokens: ThemeTokens = live_tokens_untracked(ThemeTokens::default());
+    let live_tokens: ThemeTokens = UiThemeState::live_tokens_untracked(ThemeTokens::default());
     let safe_max: u16 = max_cols.max(1);
     EuvResponsiveGrid::new(live_tokens)
         .cols_compact(1)
@@ -84,8 +84,8 @@ pub(crate) fn adaptive_viewport_height(viewport_h: f32) -> f32 {
 ///
 /// - `NodeId` - Mounted adaptive studio container.
 pub(crate) fn mount_studio_layout(main: NodeId, rail: NodeId) -> NodeId {
-    let vp_sig: Signal<Size> = use_viewport_size();
-    let live_tokens: ThemeTokens = live_tokens_untracked(ThemeTokens::default());
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
+    let live_tokens: ThemeTokens = UiThemeState::live_tokens_untracked(ThemeTokens::default());
     let main_stack: NodeId = EuvStack::vertical(live_tokens)
         .gap(SPACE_MD)
         .child(main)

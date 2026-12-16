@@ -95,7 +95,7 @@ fn all_34_themes_enforce_wcag_contrast_and_pill_radii_on_slice_components() {
 
 #[test]
 fn slider_end_caps_live_tokens_and_monochrome_thumb_ring_are_crisp() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let init_tok: ThemeTokens = theme.current_tokens();
     let val_sig: Signal<f32> = Signal::new(0.0);
@@ -235,7 +235,7 @@ fn slider_end_caps_live_tokens_and_monochrome_thumb_ring_are_crisp() {
 
 #[test]
 fn select_equal_inset_concentric_radius_1to1_width_and_animated_close() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let init_tok: ThemeTokens = theme.current_tokens();
     let sel_idx: Signal<usize> = Signal::new(0);
@@ -428,7 +428,7 @@ fn select_equal_inset_concentric_radius_1to1_width_and_animated_close() {
 
 #[test]
 fn live_theme_switch_and_interactions_never_emit_stale_colors_across_slice() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let init_tok: ThemeTokens = theme.current_tokens();
     let radio_sel: Signal<usize> = Signal::new(0);

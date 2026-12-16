@@ -14,7 +14,8 @@ pub(crate) fn ensure_showcase_routes_registered(state: &ShowcaseState) {
         let path: &'static str = spec.get_path();
         let node_style: ShowcaseState = state.clone();
         router = router.route_component(path, spec.get_label(), move |_: &EuvRouteMatch| {
-            let tok: ThemeTokens = untracked(|| node_style.get_theme().get_tokens().get());
+            let tok: ThemeTokens =
+                ReactiveRuntime::untracked(|| node_style.get_theme().get_tokens().get());
             ShowcasePage::new(path, node_style.clone(), tok)
         });
     }
@@ -60,7 +61,7 @@ pub(crate) fn mount_lazy_cmd_palette_modal(state: &ShowcaseState, tokens: ThemeT
                 match SHOWCASE_ROUTES.get(idx) {
                     Some(spec) => {
                         let _: bool = cmd_route.set_if_changed(spec.get_path().to_string());
-                        request_shell_chrome_reveal();
+                        EuvFullscreenContext::request_shell_chrome_reveal();
                     }
                     None => {
                         cmd_state.toggle_theme_mode();
@@ -79,7 +80,7 @@ pub(crate) fn mount_lazy_cmd_palette_modal(state: &ShowcaseState, tokens: ThemeT
             tokens: tokens
         }
     };
-    let rctx: Context = current_context();
+    let rctx: Context = Context::current();
     let cmd_theme_sig: Memo<ThemeTokens> = state.get_theme().get_tokens();
     let prev_cmd_tok: Rc<Cell<ThemeTokens>> = Rc::new(Cell::new(tokens));
     let cmd_theme_ctx: Context = rctx.clone();
@@ -92,7 +93,7 @@ pub(crate) fn mount_lazy_cmd_palette_modal(state: &ShowcaseState, tokens: ThemeT
             }
             cmd_theme_ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
-                    remap_subtree_theme_in_place(tree, cmd_modal, old_tok, next_tok);
+                    UiThemeState::remap_subtree_in_place(tree, cmd_modal, old_tok, next_tok);
                 },
                 (),
             );
@@ -117,8 +118,8 @@ pub(crate) fn mount_lazy_cmd_palette_modal(state: &ShowcaseState, tokens: ThemeT
 /// # Returns
 ///
 /// - `NodeId` - Mounted reactive root container handle.
-pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
-    provide_theme(state.get_theme().clone());
+pub(crate) fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
+    UiThemeState::provide(state.get_theme().clone());
     ensure_showcase_routes_registered(state);
     let global_banner: Signal<ShowcaseGlobalBanner> =
         state!(global ShowcaseGlobalBanner = ShowcaseGlobalBanner::default());
@@ -129,79 +130,81 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
     let sys_log_sig: Signal<Vec<String>> = state.get_system_event_log();
     let sys_count_sig: Signal<u32> = state.get_system_event_count();
     let (ev_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        let persist_ctx: Context = current_context();
-        let fg_ctx: Context = current_context();
-        let sys_ctx: Context = current_context();
+        let persist_ctx: Context = Context::current();
+        let fg_ctx: Context = Context::current();
+        let sys_ctx: Context = Context::current();
         state.bind_persistence(&persist_ctx);
-        let _: SystemEventSubscription = on_background(move || {
+        let _: SystemEventSubscription = SystemEventSubscription::on_background(move || {
             bg_state.freeze_for_background();
         });
-        let _: SystemEventSubscription = on_foreground(move || {
+        let _: SystemEventSubscription = SystemEventSubscription::on_foreground(move || {
             fg_state.restore_from_foreground();
             let route: String = fg_state.get_route().get_untracked();
             let _: bool = fg_state.focus_primary_game_viewport_with_context(&route, &fg_ctx);
         });
-        let _: SystemEventSubscription = on_system_event(move |system_event: &SystemEvent| {
-            if matches!(system_event, SystemEvent::Terminate) {
-                sys_state.freeze_for_background();
-                let _: usize = EuvOverlayStack::dismiss_all();
-                reset_fullscreen_state();
-            } else if matches!(system_event, SystemEvent::Foreground) {
-                sys_state.restore_from_foreground();
-                let route: String = sys_state.get_route().get_untracked();
-                let _: bool = sys_state.focus_primary_game_viewport_with_context(&route, &sys_ctx);
-            } else if let SystemEvent::DeepLink(raw_uri) = system_event {
-                let stripped: &str = raw_uri
-                    .trim()
-                    .strip_prefix(DEEP_LINK_SCHEME_PREFIX)
-                    .unwrap_or(raw_uri.trim());
-                let (path_part, query_part): (&str, &str) = stripped
-                    .split('#')
-                    .next()
-                    .unwrap_or("")
-                    .split_once('?')
-                    .unwrap_or((stripped.split('#').next().unwrap_or(""), ""));
-                let trimmed: &str = path_part.trim_matches('/');
-                if trimmed.eq_ignore_ascii_case(DEEP_LINK_HOT_UPDATE_HOST) {
-                    if apply_hot_update_deep_link(sys_state.get_dynamic_hub(), query_part) {
-                        let _: bool = sys_state
-                            .get_route()
-                            .set_if_changed(ROUTE_DYNAMIC.to_string());
-                        request_shell_chrome_reveal();
-                    }
-                } else {
-                    let candidate: String = if trimmed.is_empty() {
-                        ROUTE_OVERVIEW.to_string()
+        let _: SystemEventSubscription =
+            SystemEventSubscription::on_system_event(move |system_event: &SystemEvent| {
+                if matches!(system_event, SystemEvent::Terminate) {
+                    sys_state.freeze_for_background();
+                    let _: usize = EuvOverlayStack::dismiss_all();
+                    EuvFullscreenContext::reset();
+                } else if matches!(system_event, SystemEvent::Foreground) {
+                    sys_state.restore_from_foreground();
+                    let route: String = sys_state.get_route().get_untracked();
+                    let _: bool =
+                        sys_state.focus_primary_game_viewport_with_context(&route, &sys_ctx);
+                } else if let SystemEvent::DeepLink(raw_uri) = system_event {
+                    let stripped: &str = raw_uri
+                        .trim()
+                        .strip_prefix(DEEP_LINK_SCHEME_PREFIX)
+                        .unwrap_or(raw_uri.trim());
+                    let (path_part, query_part): (&str, &str) = stripped
+                        .split('#')
+                        .next()
+                        .unwrap_or("")
+                        .split_once('?')
+                        .unwrap_or((stripped.split('#').next().unwrap_or(""), ""));
+                    let trimmed: &str = path_part.trim_matches('/');
+                    if trimmed.eq_ignore_ascii_case(DEEP_LINK_HOT_UPDATE_HOST) {
+                        if apply_hot_update_deep_link(sys_state.get_dynamic_hub(), query_part) {
+                            let _: bool = sys_state
+                                .get_route()
+                                .set_if_changed(ROUTE_DYNAMIC.to_string());
+                            EuvFullscreenContext::request_shell_chrome_reveal();
+                        }
                     } else {
-                        format!("/{trimmed}")
-                    };
-                    if SHOWCASE_ROUTES
-                        .iter()
-                        .any(|spec: &ShowcaseRouteSpec| spec.get_path() == candidate.as_str())
-                    {
-                        let _: bool = sys_state.get_route().set_if_changed(candidate);
-                        request_shell_chrome_reveal();
-                    }
-                }
-            }
-            let next_seq: u32 = sys_count_sig.get_untracked().saturating_add(1);
-            let _: bool = sys_count_sig.set(next_seq);
-            let entry: String = format!("#{next_seq}: {system_event:?}");
-            let _: bool = {
-                if let Some(mut updated_value) = sys_log_sig.try_get_untracked() {
-                    {
-                        let items: &mut Vec<String> = &mut updated_value;
-                        items.insert(0, entry);
-                        if items.len() > SYS_EVENTS_LOG_LIMIT {
-                            items.truncate(SYS_EVENTS_LOG_LIMIT);
+                        let candidate: String = if trimmed.is_empty() {
+                            ROUTE_OVERVIEW.to_string()
+                        } else {
+                            format!("/{trimmed}")
+                        };
+                        if SHOWCASE_ROUTES
+                            .iter()
+                            .any(|spec: &ShowcaseRouteSpec| spec.get_path() == candidate.as_str())
+                        {
+                            let _: bool = sys_state.get_route().set_if_changed(candidate);
+                            EuvFullscreenContext::request_shell_chrome_reveal();
                         }
                     }
-                    sys_log_sig.set(updated_value)
-                } else {
-                    false
                 }
-            };
-        });
+                let next_seq: u32 = sys_count_sig.get_untracked().saturating_add(1);
+                let _: bool = sys_count_sig.set(next_seq);
+                let entry: String = format!("#{next_seq}: {system_event:?}");
+                let _: bool = {
+                    if let Some(mut updated_value) = sys_log_sig.try_get_untracked() {
+                        {
+                            let items: &mut Vec<String> = &mut updated_value;
+                            items.insert(0, entry);
+                            if items.len() > SYS_EVENTS_LOG_LIMIT {
+                                items.truncate(SYS_EVENTS_LOG_LIMIT);
+                            }
+                        }
+                        sys_log_sig.set(updated_value)
+                    } else {
+                        false
+                    }
+                };
+            });
         on!(ShowcasePulseEvent => move |ev: &ShowcasePulseEvent| {
                             let src: String = ev.get_source().clone();
                             let _: bool = {
@@ -220,7 +223,8 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                         })
     });
     let build_root_children = move || -> Vec<NodeId> {
-        let tokens: ThemeTokens = untracked(|| state_c.get_theme().get_tokens().get());
+        let tokens: ThemeTokens =
+            ReactiveRuntime::untracked(|| state_c.get_theme().get_tokens().get());
         let hub: DynamicUpdateHub = state_c.get_dynamic_hub().clone();
         let cmd_open: Signal<bool> = state_c.get_cmd_palette_open();
         let column_quaternary_style: Style = style! {
@@ -235,7 +239,7 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
         };
         let cmd_mounted: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let cmd_state_lazy: ShowcaseState = state_c.clone();
-        let rctx: Context = current_context();
+        let rctx: Context = Context::current();
         let cmd_ctx: Context = rctx.clone();
         let (cmd_lazy_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
@@ -244,8 +248,8 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
                 }
                 cmd_mounted.set(true);
                 let live_tok: ThemeTokens =
-                    untracked(|| cmd_state_lazy.get_theme().get_tokens().get());
-                let modal_node: NodeId = with_context(cmd_ctx.clone(), || {
+                    ReactiveRuntime::untracked(|| cmd_state_lazy.get_theme().get_tokens().get());
+                let modal_node: NodeId = Context::with(cmd_ctx.clone(), || {
                     mount_lazy_cmd_palette_modal(&cmd_state_lazy, live_tok)
                 });
                 cmd_ctx.get_scene().with_write(
@@ -290,7 +294,7 @@ pub fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
             bind_children: build_root_children
         }
     };
-    let root_ctx: Context = current_context();
+    let root_ctx: Context = Context::current();
     root_ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(root_node, ev_scope);
@@ -343,7 +347,7 @@ pub(crate) fn mount_native_app_shell(
                 nav_items.push(EuvNavItem::new(dyn_route, label).section(NAV_SEC_RUNTIME));
             }
         }
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let sidebar_node: NodeId = view! {
             EuvSidebarNav {
                 items: nav_items
@@ -397,9 +401,9 @@ pub(crate) fn mount_native_app_shell(
     let router_sync_in: EuvRouter = router.clone();
     let router_path_sig: Signal<String> = router.get_current_path();
     let reduced_motion_sig: Signal<bool> = state_shell.get_reduced_motion();
-    let ui_context: Context = current_context();
+    let ui_context: Context = Context::current();
     let route_focus_state: ShowcaseState = state_shell.clone();
-    let route_focus_ctx: Context = current_context();
+    let route_focus_ctx: Context = Context::current();
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let _: Effect = Effect::new(move || {
             let target: String = route_sig.get();
@@ -430,7 +434,7 @@ pub(crate) fn mount_native_app_shell(
                 breadcrumb_sig.set_if_changed(ShowcaseState::breadcrumb_for_route(&target));
         });
         let _: Effect = Effect::new(move || {
-            set_reduced_motion(reduced_motion_sig.get());
+            ThemeTokens::set_reduced_motion(reduced_motion_sig.get());
         });
         Effect::new(move || {
             let rp: String = router_path_sig.get();
@@ -441,7 +445,8 @@ pub(crate) fn mount_native_app_shell(
     });
     let page_node: NodeId = router
         .outlet(move |matched: &EuvRouteMatch| {
-            let tok: ThemeTokens = untracked(|| state_for_outlet.get_theme().get_tokens().get());
+            let tok: ThemeTokens =
+                ReactiveRuntime::untracked(|| state_for_outlet.get_theme().get_tokens().get());
             mount_route_by_name(matched.get_path(), &state_for_outlet, tok)
         })
         .with_theme(state_shell.get_theme().clone())
@@ -463,7 +468,7 @@ pub(crate) fn mount_native_app_shell(
     let brand_route_sig: Signal<String> = state_shell.get_route();
     let on_brand_home = move |_: &Event| {
         let _: bool = brand_route_sig.set_if_changed(ROUTE_OVERVIEW.to_string());
-        request_shell_chrome_reveal();
+        EuvFullscreenContext::request_shell_chrome_reveal();
     };
     let vp_sig_shell: Signal<Size> = ui_context.get_viewport_size();
     let host: PlatformKind = ui_context.get_platform();
@@ -578,7 +583,7 @@ pub(crate) fn mount_native_app_shell(
 /// - `&ShowcaseState` - Shared showcase state owning focus opt-out state.
 /// - `NodeId` - Mounted route root whose Input descendants should be bound.
 fn bind_route_input_focus_handlers(state: &ShowcaseState, root: NodeId) {
-    let scene: SceneHandle = current_context().get_scene().clone();
+    let scene: SceneHandle = Context::current().get_scene().clone();
     let inputs: Vec<NodeId> = scene.with_read(
         |tree: &SceneTree| {
             let mut collected: Vec<NodeId> = Vec::new();
@@ -610,7 +615,7 @@ fn bind_route_input_focus_handlers(state: &ShowcaseState, root: NodeId) {
 /// # Returns
 ///
 /// - `NodeId` - Mounted page container handle.
-pub fn mount_active_route(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_active_route(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let route: String = state.get_route().get_untracked();
     mount_route_by_name(&route, state, tokens)
 }
@@ -1003,17 +1008,17 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
     tokens: ThemeTokens,
     triggers: Vec<NodeId>,
 ) -> NodeId {
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let palette: ThemePalette = init_tok.get_palette();
     let geometry: ThemeGeometry = init_tok.get_geometry();
     let card_s: SurfaceColors = palette.surface(SurfaceRole::Card);
     let menu_r: f32 = geometry.get_radius_lg();
-    let item_r: f32 = concentric_radius(menu_r, CONTROL_INSET);
+    let item_r: f32 = ThemeTokens::concentric_radius(menu_r, CONTROL_INSET);
     let all_schemes: [DesignScheme; 17] = DesignScheme::all();
     let init_scheme: DesignScheme = scheme_sig.get_untracked();
     let init_mode: ThemeMode = mode_sig.get_untracked();
@@ -1038,9 +1043,9 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
         };
         let paint_check = move |bounds: Rect, display_list: &mut DisplayList| {
             if scheme_sig.get_untracked() == scheme {
-                let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+                let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
                 let fg: Color = lp.surface(SurfaceRole::Primary).get_fg();
-                draw_euv_icon(EuvIconName::Check, bounds, display_list, fg);
+                EuvIcon::draw(EuvIconName::Check, bounds, display_list, fg);
             }
         };
         let mut dot_id: NodeId = NodeId::default();
@@ -1275,7 +1280,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
                 if !is_open {
                     tree.clear_subtree_hover(portal);
                     if was_open {
-                        cancel_theme_transition(tree, card);
+                        ThemeTokens::cancel_transition(tree, card);
                     }
                 }
                 if let Some(normal_vec) = tree.get_node_mut(portal) {
@@ -1295,7 +1300,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
                     tree.mark_dirty(portal, dirty_all);
                 }
                 if is_open && !was_open {
-                    start_theme_dropdown_enter_transition(tree, card);
+                    ThemeTokens::start_dropdown_enter_transition(tree, card);
                 }
             });
         });
@@ -1303,7 +1308,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
             let cur_scheme: DesignScheme = scheme_sig.get();
             let cur_mode: ThemeMode = mode_sig.get();
             let hov: Option<usize> = hovered_idx.get();
-            let tok: ThemeTokens = use_live_tokens(tokens);
+            let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let lp: ThemePalette = tok.get_palette();
             let lg: ThemeGeometry = tok.get_geometry();
             let cs: SurfaceColors = lp.surface(SurfaceRole::Card);
@@ -1371,7 +1376,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(tree, owned_nodes.as_slice());
+            UiThemeState::mark_owned(tree, owned_nodes.as_slice());
             tree.attach_scope(portal, scope);
         },
         (),
@@ -1395,7 +1400,7 @@ fn resolve_topbar_icon_btn_style(
     hov_sig: Signal<bool>,
     press_sig: Signal<bool>,
 ) -> Style {
-    let live_tok: ThemeTokens = use_live_tokens(tokens);
+    let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
     let live_p: ThemePalette = live_tok.get_palette();
     let live_g: ThemeGeometry = live_tok.get_geometry();
     let is_hov: bool = hov_sig.get();
@@ -1519,11 +1524,11 @@ pub(crate) fn mount_topbar_actions(
         let _: bool = settings_press.set_if_changed(false);
     };
     let paint_search = move |bounds: Rect, display_list: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         draw_topbar_search_icon(bounds, display_list, live_p.get_foreground());
     };
     let paint_palette = move |bounds: Rect, draw_commands: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         draw_topbar_palette_icon(
             bounds,
             draw_commands,
@@ -1532,7 +1537,7 @@ pub(crate) fn mount_topbar_actions(
         );
     };
     let paint_mode = move |bounds: Rect, command_list: &mut DisplayList| {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let fg: Color = live_tok.get_palette().get_foreground();
         match live_tok.get_mode() {
             ThemeMode::Dark => draw_theme_sun_icon(bounds, command_list, fg),
@@ -1540,7 +1545,7 @@ pub(crate) fn mount_topbar_actions(
         }
     };
     let paint_settings = move |bounds: Rect, display_list_primary: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         draw_gear_icon(bounds, display_list_primary, live_p.get_foreground());
     };
     let on_open_cmd = move |_: &Event| {
@@ -1556,7 +1561,7 @@ pub(crate) fn mount_topbar_actions(
     let on_open_settings = move |_: &Event| {
         let _: bool = scheme_menu_open.set_if_changed(false);
         let _: bool = route_sig.set_if_changed(ROUTE_SETTINGS.to_string());
-        request_shell_chrome_reveal();
+        EuvFullscreenContext::request_shell_chrome_reveal();
     };
     let mut search_btn: NodeId = NodeId::default();
     let mut search_icon_canvas: NodeId = NodeId::default();
@@ -1669,14 +1674,14 @@ pub(crate) fn mount_topbar_actions(
         owned_nodes.push(settings_icon_canvas);
         icon_canvases.push(settings_icon_canvas);
     }
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let prev_tok: Cell<ThemeTokens> = Cell::new(init_tok);
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let sc_icons: SceneHandle = ctx.get_scene().clone();
     let shared_canvases: Rc<[NodeId]> = Rc::from(icon_canvases);
     let (icon_theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let old_tok: ThemeTokens = prev_tok.replace(live_tok);
             if old_tok.key() == live_tok.key() {
                 return;
@@ -1689,17 +1694,17 @@ pub(crate) fn mount_topbar_actions(
                     tree.mark_dirty(cid, DIRTY_PAINT);
                 }
                 if mode_changed {
-                    start_theme_icon_transition(tree, mode_icon_canvas);
+                    ThemeTokens::start_icon_transition(tree, mode_icon_canvas);
                 }
                 if scheme_changed {
-                    start_theme_icon_transition(tree, palette_icon_canvas);
+                    ThemeTokens::start_icon_transition(tree, palette_icon_canvas);
                 }
             });
         })
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(tree, owned_nodes.as_slice());
+            UiThemeState::mark_owned(tree, owned_nodes.as_slice());
             tree.attach_scope(cluster, icon_theme_scope);
         },
         (),

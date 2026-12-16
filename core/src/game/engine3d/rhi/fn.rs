@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `u16` - Packed IEEE-754 half-precision bit pattern.
 #[must_use]
-pub fn encode_f32_to_f16(val: f32) -> u16 {
+pub(crate) fn encode_f32_to_f16(val: f32) -> u16 {
     let bits: u32 = val.to_bits();
     let sign: u16 = ((bits >> 16) & 0x8000) as u16;
     let exp: i32 = ((bits >> 23) & 0xFF) as i32;
@@ -49,7 +49,7 @@ pub fn encode_f32_to_f16(val: f32) -> u16 {
 ///
 /// - `f32` - Decoded 32-bit float value.
 #[must_use]
-pub fn decode_f16_to_f32(bits: u16) -> f32 {
+pub(crate) fn decode_f16_to_f32(bits: u16) -> f32 {
     let sign: u32 = ((bits & 0x8000) as u32) << 16;
     let exp: u32 = ((bits >> 10) & 0x1F) as u32;
     let mant: u32 = (bits & 0x03FF) as u32;
@@ -88,7 +88,7 @@ pub fn decode_f16_to_f32(bits: u16) -> f32 {
 ///
 /// - `[i16; 2]` - Octahedral-encoded `SNORM16` pair in `[-32767, 32767]`.
 #[must_use]
-pub fn encode_oct_normal_i16(vec: Vec3) -> [i16; 2] {
+pub(crate) fn encode_oct_normal_i16(vec: Vec3) -> [i16; 2] {
     let n: Vec3 = vec.normalize();
     let nx: f32 = n.get_x();
     let ny: f32 = n.get_y();
@@ -119,7 +119,7 @@ pub fn encode_oct_normal_i16(vec: Vec3) -> [i16; 2] {
 ///
 /// - `Vec3` - Decoded unit 3D vector.
 #[must_use]
-pub fn decode_oct_normal_i16(oct: [i16; 2]) -> Vec3 {
+pub(crate) fn decode_oct_normal_i16(oct: [i16; 2]) -> Vec3 {
     let ox: f32 = (f32::from(oct[0]) / 32_767.0).clamp(-1.0, 1.0);
     let oy: f32 = (f32::from(oct[1]) / 32_767.0).clamp(-1.0, 1.0);
     let nz: f32 = 1.0 - ox.abs() - oy.abs();
@@ -146,7 +146,7 @@ pub fn decode_oct_normal_i16(oct: [i16; 2]) -> Vec3 {
 ///
 /// - `QuantizedVertex3D` - Compact 24-byte quantized GPU vertex.
 #[must_use]
-pub fn quantize_vertex_3d(
+pub(crate) fn quantize_vertex_3d(
     vertex: &Vertex3D,
     bounds_min: Vec3,
     bounds_extent: Vec3,
@@ -198,7 +198,7 @@ pub fn quantize_vertex_3d(
 ///
 /// - `Vertex3D` - Reconstructed vertex with position, normal, tangent, primary UV, and color.
 #[must_use]
-pub fn dequantize_vertex_3d(
+pub(crate) fn dequantize_vertex_3d(
     quantized: &QuantizedVertex3D,
     bounds_min: Vec3,
     bounds_extent: Vec3,
@@ -209,12 +209,15 @@ pub fn dequantize_vertex_3d(
         bounds_min.get_y() + (f32::from(pq[1]) / 65_535.0) * bounds_extent.get_y(),
         bounds_min.get_z() + (f32::from(pq[2]) / 65_535.0) * bounds_extent.get_z(),
     );
-    let normal: Vec3 = decode_oct_normal_i16(quantized.get_normal_oct());
-    let tan_dir: Vec3 = decode_oct_normal_i16(quantized.get_tangent_oct_sign());
+    let normal: Vec3 = RenderGraph3D::decode_oct_normal_i16(quantized.get_normal_oct());
+    let tan_dir: Vec3 = RenderGraph3D::decode_oct_normal_i16(quantized.get_tangent_oct_sign());
     let flags_raw: u16 = quantized.get_pad_flags();
     let handedness: f32 = if (flags_raw & 16) != 0 { -1.0 } else { 1.0 };
     let uv_raw: [u16; 2] = quantized.get_uv0_f16();
-    let uv0: [f32; 2] = [decode_f16_to_f32(uv_raw[0]), decode_f16_to_f32(uv_raw[1])];
+    let uv0: [f32; 2] = [
+        RenderGraph3D::decode_f16_to_f32(uv_raw[0]),
+        RenderGraph3D::decode_f16_to_f32(uv_raw[1]),
+    ];
     Vertex3D {
         position: pos,
         normal,
@@ -241,7 +244,7 @@ pub fn dequantize_vertex_3d(
 ///
 /// - `QuantizedSkinVertex3D` - Compact 16-byte GPU skinning sidecar.
 #[must_use]
-pub fn quantize_skin_vertex_3d(influence: &MeshSkinInfluence3D) -> QuantizedSkinVertex3D {
+pub(crate) fn quantize_skin_vertex_3d(influence: &MeshSkinInfluence3D) -> QuantizedSkinVertex3D {
     let raw_w: [f32; 4] = influence.get_weights_0();
     let mut clamped: [f32; 4] = [
         raw_w[0].max(0.0),
@@ -287,7 +290,7 @@ pub fn quantize_skin_vertex_3d(influence: &MeshSkinInfluence3D) -> QuantizedSkin
 ///
 /// - `u8` - 4-bit visibility bitmask (`bit i == 1` when AABB `i` intersects or lies inside the frustum).
 #[must_use]
-pub fn cull_aabb_batch4_simd(planes: &[[f32; 4]; 6], batch: &SimdAabbBatch4) -> u8 {
+pub(crate) fn cull_aabb_batch4_simd(planes: &[[f32; 4]; 6], batch: &SimdAabbBatch4) -> u8 {
     let min_x: [f32; 4] = batch.get_min_x();
     let min_y: [f32; 4] = batch.get_min_y();
     let min_z: [f32; 4] = batch.get_min_z();
@@ -405,7 +408,10 @@ pub fn cull_aabb_batch4_simd(planes: &[[f32; 4]; 6], batch: &SimdAabbBatch4) -> 
 ///
 /// - `u8` - 4-bit visibility bitmask (`bit i == 1` when meshlet `i` is potentially front-facing and must be kept; `0` when strictly backfacing).
 #[must_use]
-pub fn cull_meshlet_cones_batch4_simd(camera_local: [f32; 3], cones: &SimdMeshletConeBatch4) -> u8 {
+pub(crate) fn cull_meshlet_cones_batch4_simd(
+    camera_local: [f32; 3],
+    cones: &SimdMeshletConeBatch4,
+) -> u8 {
     let cx: [f32; 4] = cones.get_center_x();
     let cy: [f32; 4] = cones.get_center_y();
     let cz: [f32; 4] = cones.get_center_z();
@@ -547,7 +553,7 @@ pub fn cull_meshlet_cones_batch4_simd(camera_local: [f32; 3], cones: &SimdMeshle
 ///
 /// - `(u32, u32)` - Pair `(meshlets_tested, meshlets_culled)`.
 #[must_use]
-pub fn cull_meshlets_simd(
+pub(crate) fn cull_meshlets_simd(
     meshlets: &[Meshlet3D],
     model: &Mat4,
     frustum: &Frustum3D,
@@ -678,7 +684,7 @@ pub fn cull_meshlets_simd(
 ///
 /// - `u64` - Packed 64-bit render sort key keeping identical `(alpha, pso, material, mesh, lod)` instances contiguous for automatic hardware instancing.
 #[must_use]
-pub fn pack_pbr_sort_key(
+pub(crate) fn pack_pbr_sort_key(
     alpha_pass: u8,
     pso_variant: u8,
     material_id: u32,
@@ -826,7 +832,7 @@ where
 /// # Returns
 ///
 /// - `u32` - Number of coalesced GPU instanced draw batches emitted.
-pub fn coalesce_pbr_batches_into(
+pub(crate) fn coalesce_pbr_batches_into(
     scratch: &mut GpuPbrBatcherScratch3D,
     instances_out: &mut Vec<GpuPbrInstance3D>,
     batches_out: &mut Vec<GpuPbrDrawBatch>,
@@ -894,8 +900,9 @@ pub fn coalesce_pbr_batches_into(
 /// # Returns
 ///
 /// - `PbrSceneUniformBlock` - Packed 320-byte constant buffer payload.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 #[must_use]
-pub fn build_pbr_scene_uniform_block(
+pub(crate) fn build_pbr_scene_uniform_block(
     pass: &GpuPbrScenePass,
     lod_mip_texmask: u32,
     material_index: u32,
@@ -930,7 +937,7 @@ pub fn build_pbr_scene_uniform_block(
 ///
 /// - `(&'static str, &'static str)` - Validated `(vertex_or_unified, fragment_or_unified)` shader sources for `PbrScene`.
 #[must_use]
-pub const fn pbr_scene_shader_source_pair(
+pub(crate) const fn pbr_scene_shader_source_pair(
     lang: GpuShaderLanguage3D,
 ) -> (&'static str, &'static str) {
     match lang {

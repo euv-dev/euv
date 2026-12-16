@@ -40,7 +40,7 @@ pub(crate) fn mount_overview_route_tile(
         let _: bool = route_sig.set_if_changed(target.clone());
     };
     let tile_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         let is_hov: bool = hovered_sig.get();
@@ -67,7 +67,7 @@ pub(crate) fn mount_overview_route_tile(
         }
     };
     let badge_box_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
             Flex::Direction(FlexDirection::Row)
@@ -81,7 +81,7 @@ pub(crate) fn mount_overview_route_tile(
         }
     };
     let badge_text_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
             Text::Size(Length::Number(11.5))
@@ -93,7 +93,7 @@ pub(crate) fn mount_overview_route_tile(
         }
     };
     let title_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
             Width::Size(Length::Percent(100.0))
@@ -105,7 +105,7 @@ pub(crate) fn mount_overview_route_tile(
         }
     };
     let desc_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
             Width::Size(Length::Percent(100.0))
@@ -116,7 +116,7 @@ pub(crate) fn mount_overview_route_tile(
         }
     };
     let arrow_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
             Flex::Shrink(FlexFactor::None)
@@ -178,7 +178,7 @@ pub(crate) fn mount_overview_route_tile(
             }
         }
     };
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     ctx.on_pointer_cancel(tile_node, move |_: &Event| {
         let _: bool = hovered_sig.set_if_changed(false);
         let _: bool = pressed_sig.set_if_changed(false);
@@ -215,7 +215,7 @@ pub(crate) fn mount_overview_section_block(
     let count_badge: String = format!("{}", tiles.len());
     let grid_node: NodeId = mount_responsive_grid(tiles, 5);
     let header_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Text::Size(Length::Number(11.5))
             Text::Weight(FontWeight::Bold)
@@ -273,7 +273,7 @@ pub(crate) fn mount_overview_kpi_card(
 ) -> NodeId {
     let label_txt: String = label.to_string();
     let card_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         style! {
@@ -288,7 +288,7 @@ pub(crate) fn mount_overview_kpi_card(
         }
     };
     let label_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -297,7 +297,7 @@ pub(crate) fn mount_overview_kpi_card(
         }
     };
     let cap_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -330,11 +330,11 @@ pub(crate) fn mount_overview_kpi_card(
 /// # Returns
 ///
 /// - `NodeId` - Mounted overview page node.
-pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let route_sig: Signal<String> = state.get_route();
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
-    let vp_sig: Signal<Size> = use_viewport_size();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let hero_header_style = move || -> Style {
         let box_size: Size = vp_sig.get();
         let is_compact: bool = box_size.get_width() < 640.0;
@@ -359,7 +359,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let hero_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         style! {
@@ -375,7 +375,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let headline_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(20.0))
@@ -384,7 +384,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let hero_desc_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(13.5))
@@ -392,7 +392,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let kpi_val_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(17.0))
@@ -475,7 +475,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             let title_str: String = (*title).to_string();
             let body_str: String = (*body).to_string();
             let body_style = move || -> Style {
-                let live: ThemeTokens = use_live_tokens(tokens);
+                let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 style! {
                     Width::Size(Length::Percent(100.0))
                     Text::Size(Length::Number(13.0))
@@ -514,10 +514,10 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let _: bool = route_sig.set_if_changed(ROUTE_THEMES.to_string());
     };
     let on_open_github = move |_: &Event| {
-        let _: bool = open_external_url(PROJECT_GITHUB_URL);
+        let _: bool = SystemCapabilities::open_external_url(PROJECT_GITHUB_URL);
     };
     let on_open_github_link = move |_: &Event| {
-        let _: bool = open_external_url(PROJECT_GITHUB_URL);
+        let _: bool = SystemCapabilities::open_external_url(PROJECT_GITHUB_URL);
     };
     let github_hovered: Signal<bool> = Signal::new(false);
     let on_github_enter = move |_: &Event| {
@@ -527,7 +527,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let _: bool = github_hovered.set_if_changed(false);
     };
     let github_bar_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_palette: ThemePalette = live.get_palette();
         let live_geometry: ThemeGeometry = live.get_geometry();
         let is_hov: bool = github_hovered.get();
@@ -548,7 +548,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let github_url_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_palette: ThemePalette = live.get_palette();
         let link_fg: Color = live_palette
             .readable_foreground_with(live_palette.get_primary(), live_palette.get_card());
@@ -566,7 +566,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let github_arrow_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Flex::Shrink(FlexFactor::None)
             Flex::AlignSelf(AlignSelf::Center)
@@ -585,7 +585,7 @@ pub fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         Space::Gap(Length::Number(SPACE_SM))
         Layout::Overflow(Overflow::Hidden)
     };
-    let hero_brand_logo: ImageBuffer = euv_brand_logo_image();
+    let hero_brand_logo: ImageBuffer = EuvBrandLogo::image();
     let column_style: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)

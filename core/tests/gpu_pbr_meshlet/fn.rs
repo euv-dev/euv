@@ -185,7 +185,7 @@ fn gpu_pbr_quantized_vertex_and_skin_abi_roundtrip_accuracy() {
         let tag: u8 = ((sample_idx % 250) + 1) as u8;
         let qv: QuantizedVertex3D = quantize_vertex_3d(&src, bmin, bext, tag);
         assert_eq!((qv.get_pad_flags() >> 8) as u8, tag);
-        let decoded: Vertex3D = dequantize_vertex_3d(&qv, bmin, bext);
+        let decoded: Vertex3D = RenderGraph3D::dequantize_vertex_3d(&qv, bmin, bext);
         let pos_err: f32 = decoded.get_position().sub(pos).length();
         if pos_err > max_pos_err {
             max_pos_err = pos_err;
@@ -614,7 +614,7 @@ fn pbr_shaders_all_four_dialects_and_metal_hardware_pso_compilation() {
         GpuShaderLanguage3D::Wgsl,
     ];
     for &lang in dialects.iter() {
-        let (vert_src, frag_src): (&str, &str) = pbr_scene_shader_source_pair(lang);
+        let (vert_src, frag_src): (&str, &str) = RenderGraph3D::pbr_scene_shader_source_pair(lang);
         assert!(!vert_src.is_empty());
         assert!(!frag_src.is_empty());
         assert!(vert_src.contains("65535.0"));

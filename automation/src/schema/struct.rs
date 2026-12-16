@@ -437,7 +437,7 @@ pub struct AiPerfInfo {
     pub(crate) scene_revision: u64,
 }
 
-/// Serializable reactive graph telemetry exported from `euv::reactive_stats()`.
+/// Serializable reactive graph telemetry exported from `euv::ReactiveRuntime::global_stats()`.
 #[derive(Clone, Copy, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct AiReactiveInfo {
     /// Active signal count in the current thread runtime.

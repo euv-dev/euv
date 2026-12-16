@@ -360,7 +360,7 @@ impl EuvDateRangePicker {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_palette: ThemePalette = init_tok.get_palette();
@@ -719,7 +719,7 @@ impl EuvDateRangePicker {
                             }
                         }
                     };
-                    let mut inner_ctx: Context = current_context();
+                    let mut inner_ctx: Context = Context::current();
                     inner_ctx.on_hover(cell_node, move |ev: &Event| match ev.get_kind() {
                         EventKind::PointerEnter => {
                             let _: bool = hovered_day.set_if_changed(Some(cell_date));
@@ -742,7 +742,7 @@ impl EuvDateRangePicker {
                         style: week_style
                     }
                 };
-                current_context().get_scene().with_write(
+                Context::current().get_scene().with_write(
                     |tree: &mut SceneTree| {
                         tree.append_children(week_node, &cells);
                     },
@@ -1408,7 +1408,7 @@ impl EuvRangeSlider {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_palette: ThemePalette = init_tok.get_palette();
@@ -2074,7 +2074,7 @@ impl EuvFileUpload {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_palette: ThemePalette = init_tok.get_palette();

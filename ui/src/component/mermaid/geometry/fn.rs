@@ -39,7 +39,7 @@ pub(crate) fn mermaid_measure_line_width(text: &str, font_size: f32, weight: Fon
     style.set_font_size(font_size).set_weight(weight);
     let mut raw_width: f32 = 0.0;
     for ch in text.chars() {
-        raw_width += measure_char_advance(ch, style);
+        raw_width += GlyphKey::measure_char_advance(ch, style);
     }
     (raw_width * MERMAID_TEXT_SAFETY_SCALE + MERMAID_TEXT_SAFETY_PAD).ceil()
 }

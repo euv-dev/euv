@@ -626,3 +626,26 @@ impl SdfNode {
         safe_unit_normal(Vec3::new(gx, gy, gz))
     }
 }
+
+/// Extended static associated API wrappers on `SdfNode`.
+impl SdfNode {
+    /// Extracts a watertight, edge-welded `Mesh3D` from `sdf` over `bounds` using 256-case Marching Cubes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SdfNode` - Composable signed distance field expression tree.
+    /// - `AxisAlignedBox3D` - Sampling bounding volume enclosing the desired surface.
+    /// - `[u32; 3]` - Voxel cell resolution `[nx, ny, nz]` (each clamped to `2..=128`).
+    ///
+    /// # Returns
+    ///
+    /// - `Mesh3D` - Welded outward-wound triangle mesh with central-difference smooth normals, box UVs, and tangents.
+    #[must_use]
+    pub fn marching_cubes_to_mesh(
+        sdf: &SdfNode,
+        bounds: AxisAlignedBox3D,
+        resolution: [u32; 3],
+    ) -> Mesh3D {
+        marching_cubes_to_mesh(sdf, bounds, resolution)
+    }
+}

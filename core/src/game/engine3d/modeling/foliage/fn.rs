@@ -217,7 +217,7 @@ fn append_foliage_cluster(
 ///
 /// - `ProceduralTreeResult` - Generated branch mesh, foliage mesh, combined multi-material mesh, and counts.
 #[must_use]
-pub fn generate_tree_from_grammar(
+pub(crate) fn generate_tree_from_grammar(
     grammar: &LSystemGrammar,
     config: &ProceduralTreeConfig,
     seed: u64,
@@ -375,7 +375,10 @@ pub fn generate_tree_from_grammar(
 ///
 /// - `ProceduralTreeResult` - Generated multi-material tree asset bundle.
 #[must_use]
-pub fn generate_procedural_tree(config: &ProceduralTreeConfig, seed: u64) -> ProceduralTreeResult {
+pub(crate) fn generate_procedural_tree(
+    config: &ProceduralTreeConfig,
+    seed: u64,
+) -> ProceduralTreeResult {
     let grammar: LSystemGrammar = LSystemGrammar::for_species(config.get_species());
-    generate_tree_from_grammar(&grammar, config, seed)
+    ProceduralTreeConfig::generate_tree_from_grammar(&grammar, config, seed)
 }

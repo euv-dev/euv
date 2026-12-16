@@ -5,13 +5,8 @@ mod r#impl;
 mod r#static;
 mod r#struct;
 
-pub use {r#const::*, r#enum::*, r#fn::*, r#struct::*};
+pub use {r#const::*, r#enum::*, r#struct::*};
 
-#[cfg(test)]
-pub(crate) use r#fn::{
-    apply_live_ui_anomaly_counts, steady_state_alloc_delta, steady_state_alloc_frame_delta,
-    verify_run_config_from_request,
-};
-pub(crate) use r#static::*;
+pub(crate) use {r#fn::*, r#static::*};
 
 use super::*;

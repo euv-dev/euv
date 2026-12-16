@@ -1,5 +1,9 @@
 use super::*;
 
+/// Zero-sized namespace exposing native action bridge, clipboard, external URL, and WebView sheet capabilities.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SystemCapabilities;
+
 /// Declarative content payload for iOS Dynamic Island, Live Activities, and cross-platform live status pills.
 #[derive(Clone, Data, Debug, Eq, New, PartialEq)]
 pub struct LiveActivityContent {

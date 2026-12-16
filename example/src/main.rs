@@ -28,29 +28,26 @@ use std::{
 #[cfg(test)]
 use euv::{
     AppConfig, Framebuffer, HeadlessPlatform, NodeId, PlatformBackend, PlatformCapabilities,
-    PlatformKind, RawWindowHandle, RenderConfig, SystemEvent, ThemeMode, WindowCommand,
-    WindowConfig, WindowController, WindowEvent, WindowId, WindowState, reset_reactive_runtime,
+    PlatformKind, RawWindowHandle, ReactiveRuntime, RenderConfig, SystemEvent, ThemeMode,
+    WindowCommand, WindowConfig, WindowController, WindowEvent, WindowId, WindowState,
 };
 #[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
 use euv_automation::{AiAppHooks, AiSchemaProtocol};
-#[cfg(test)]
-use euv_example::mount_showcase_root;
+#[cfg(not(target_arch = "wasm32"))]
+use euv_example::FLAG_CAPTURE_DIR;
 #[cfg(any(debug_assertions, feature = "devtools"))]
 #[cfg(not(target_arch = "wasm32"))]
-use euv_example::{FLAG_AI_QUERY, FLAG_AI_SCHEMA, FLAG_AI_URI, dispatch_automation_uri};
-#[cfg(not(target_arch = "wasm32"))]
-use euv_example::{FLAG_CAPTURE_DIR, capture_showcase_screenshots};
+use euv_example::{FLAG_AI_QUERY, FLAG_AI_SCHEMA, FLAG_AI_URI};
 use {
     euv::{
-        AdaptiveFrameMetrics, AdaptiveRouterSnapshot, App, FrameStats, FrameSubmitOutcome,
-        PlatformError, Rect, RenderMode, install_panic_forensics_hook, notify_frame_needed,
+        AdaptiveFrameMetrics, AdaptiveRouterSnapshot, App, Context, FrameStats, FrameSubmitOutcome,
+        PanicForensicsRecord, PlatformError, Rect, RenderMode,
     },
     euv_automation::{DEV_AI_INSPECTOR_ADDR, DevAutomationBridge},
     euv_example::{
         ENV_AI_INSPECTOR_ADDR, FLAG_HARDWARE, FLAG_HEADLESS, FLAG_HYBRID, FLAG_INTERACTIVE,
-        FLAG_SOFTWARE, ShowcaseAdaptiveSyncKey, ShowcaseState, create_showcase_app,
-        run_headless_smoke, showcase_has_active_game_viewport, sync_showcase_adaptive_if_changed,
+        FLAG_SOFTWARE, ShowcaseAdaptiveSyncKey, ShowcaseState,
     },
 };
 
@@ -95,10 +92,10 @@ fn create_launch_app(mode: RenderMode) -> Result<(App, ShowcaseState), PlatformE
         {
             return factory(mode);
         }
-        create_showcase_app(true, mode)
+        ShowcaseState::create_app(true, mode)
     }
     #[cfg(not(test))]
-    create_showcase_app(false, mode)
+    ShowcaseState::create_app(false, mode)
 }
 
 /// Keeps a lost presentation surface from ending the application during resize or foreground restoration.
@@ -129,7 +126,7 @@ fn recover_showcase_surface(
         if !app.should_pump_frames() {
             return Ok(());
         }
-        notify_frame_needed();
+        Context::notify_frame_needed();
         match app.wait_idle_events_timeout(MAIN_SURFACE_WAIT_MS) {
             Ok(_) => return Ok(()),
             Err(wait_error) => current_error = wait_error,
@@ -165,7 +162,8 @@ fn run_interactive_showcase(
     while app.get_running() {
         let async_loaded: bool = state.poll_async_loads();
         let async_busy: bool = state.has_pending_async_work();
-        let has_game: bool = showcase_has_active_game_viewport(app, state, &mut active_game_bounds);
+        let has_game: bool =
+            ShowcaseState::has_active_game_viewport(app, state, &mut active_game_bounds);
         if !app.should_pump_frames() {
             let wait_result: Result<FrameStats, PlatformError> = app.wait_background_events();
             match wait_result {
@@ -173,7 +171,8 @@ fn run_interactive_showcase(
                     if stats.get_submit_outcome() == FrameSubmitOutcome::Submitted {
                         failures = 0;
                     }
-                    let _: bool = sync_showcase_adaptive_if_changed(state, app, &mut last_sync_key);
+                    let _: bool =
+                        ShowcaseState::sync_adaptive_if_changed(state, app, &mut last_sync_key);
                     last_stats = stats;
                 }
                 Err(err) => recover_showcase_surface(app, &mut failures, err)?,
@@ -218,7 +217,8 @@ fn run_interactive_showcase(
                     {
                         let _: bool = app.transition_to_idle_if_settled();
                     }
-                    let _: bool = sync_showcase_adaptive_if_changed(state, app, &mut last_sync_key);
+                    let _: bool =
+                        ShowcaseState::sync_adaptive_if_changed(state, app, &mut last_sync_key);
                 }
                 Err(err) => recover_showcase_surface(app, &mut failures, err)?,
             }
@@ -240,7 +240,8 @@ fn run_interactive_showcase(
                     failures = 0;
                 }
                 rendered_initial_frame = true;
-                let _: bool = sync_showcase_adaptive_if_changed(state, app, &mut last_sync_key);
+                let _: bool =
+                    ShowcaseState::sync_adaptive_if_changed(state, app, &mut last_sync_key);
                 last_stats = stats;
             }
             Err(err) => {
@@ -377,7 +378,7 @@ fn validate_launch_arguments(args: &[String]) -> io::Result<()> {
 ///
 /// - `Result<(), Box<dyn Error>>` - Launch status, including argument and platform errors.
 fn main() -> Result<(), Box<dyn Error>> {
-    install_panic_forensics_hook();
+    PanicForensicsRecord::install_hook();
     #[cfg(test)]
     let injected_args: Option<Vec<String>> =
         LAUNCH_ARGUMENTS.with(|slot: &RefCell<Option<Vec<String>>>| slot.borrow_mut().take());
@@ -416,7 +417,7 @@ fn run_client(args: &[String], output: &mut dyn Write) -> Result<(), Box<dyn Err
     if let Some(pos) = args.iter().position(|arg: &String| arg == FLAG_CAPTURE_DIR)
         && let Some(dir) = args.get(pos + 1)
     {
-        let item_count: usize = capture_showcase_screenshots(Path::new(dir))?;
+        let item_count: usize = ShowcaseState::capture_screenshots(Path::new(dir))?;
         writeln!(output, "captured={item_count} dir={dir}")?;
         return Ok(());
     }
@@ -424,7 +425,7 @@ fn run_client(args: &[String], output: &mut dyn Write) -> Result<(), Box<dyn Err
     #[cfg(not(target_arch = "wasm32"))]
     if args.iter().any(|arg: &String| arg == FLAG_AI_SCHEMA) {
         let (mut app, state): (App, ShowcaseState) =
-            create_showcase_app(true, RenderMode::Software)?;
+            ShowcaseState::create_app(true, RenderMode::Software)?;
         let _: FrameStats = app.step_frame()?;
         let hooks: AiAppHooks = state.build_ai_hooks();
         writeln!(
@@ -440,7 +441,7 @@ fn run_client(args: &[String], output: &mut dyn Write) -> Result<(), Box<dyn Err
         && let Some(query_json) = args.get(pos + 1)
     {
         let (mut app, state): (App, ShowcaseState) =
-            create_showcase_app(true, RenderMode::Software)?;
+            ShowcaseState::create_app(true, RenderMode::Software)?;
         let _: FrameStats = app.step_frame()?;
         let hooks: AiAppHooks = state.build_ai_hooks();
         writeln!(
@@ -456,9 +457,9 @@ fn run_client(args: &[String], output: &mut dyn Write) -> Result<(), Box<dyn Err
         && let Some(uri) = args.get(pos + 1)
     {
         let (mut app, state): (App, ShowcaseState) =
-            create_showcase_app(true, RenderMode::Software)?;
+            ShowcaseState::create_app(true, RenderMode::Software)?;
         let _: FrameStats = app.step_frame()?;
-        if let Some(out) = dispatch_automation_uri(&mut app, &state, uri) {
+        if let Some(out) = ShowcaseState::dispatch_automation_uri(&mut app, &state, uri) {
             writeln!(output, "{out}")?;
         }
         return Ok(());
@@ -475,7 +476,7 @@ fn run_client(args: &[String], output: &mut dyn Write) -> Result<(), Box<dyn Err
         RenderMode::Auto
     };
     if headless {
-        print_stats(&run_headless_smoke(mode)?, output)?;
+        print_stats(&ShowcaseState::run_headless_smoke(mode)?, output)?;
         return Ok(());
     }
     let (mut app, state): (App, ShowcaseState) = create_launch_app(mode)?;

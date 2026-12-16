@@ -740,3 +740,16 @@ impl Drop for BackgroundReadyGuard {
         ready.store(true, Ordering::Release);
     }
 }
+
+/// Static associated API wrappers on `RoutePrewarmer`.
+impl RoutePrewarmer {
+    /// Returns process-cached system font and GPU adapter probe metadata without re-probing OS drivers on subsequent calls.
+    ///
+    /// # Returns
+    ///
+    /// - `(SystemFontInfo, GpuAdapterInfo)` - Cached native font and Metal/host GPU adapter information.
+    #[must_use]
+    pub fn cached_window_hardware_probe() -> (SystemFontInfo, GpuAdapterInfo) {
+        cached_window_hardware_probe()
+    }
+}

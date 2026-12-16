@@ -80,7 +80,7 @@ pub(crate) fn is_fence_close(line: &str, marker: u8, min_len: usize) -> bool {
 ///
 /// - `bool` - `true` for rich visual languages held as live code while streaming.
 #[must_use]
-pub fn is_diagram_fence_lang(lang: &str) -> bool {
+pub(crate) fn is_diagram_fence_lang(lang: &str) -> bool {
     lang == HEAL_LANG_MERMAID
         || lang == HEAL_LANG_ECHART
         || lang == HEAL_LANG_ECHARTS
@@ -652,7 +652,7 @@ fn scan_block_open_states(text: &str) -> (Option<(u8, usize, String)>, bool, boo
 ///
 /// - `HealedMarkdownTail` - Syntactically balanced Markdown tail and structured open-construct flags.
 #[must_use]
-pub fn heal_streaming_markdown(tail: &str) -> HealedMarkdownTail {
+pub(crate) fn heal_streaming_markdown(tail: &str) -> HealedMarkdownTail {
     if tail.is_empty() {
         return HealedMarkdownTail::default();
     }

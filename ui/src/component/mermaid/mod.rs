@@ -8,8 +8,10 @@ mod structured;
 mod timeline;
 mod widget;
 
-pub use {model::*, parser::*, widget::*};
+pub use model::*;
 
-pub(crate) use {flowchart::*, geometry::*, radial::*, sequence::*, structured::*, timeline::*};
+pub(crate) use {
+    flowchart::*, geometry::*, parser::*, radial::*, sequence::*, structured::*, timeline::*,
+};
 
 use super::*;

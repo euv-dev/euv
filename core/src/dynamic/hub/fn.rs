@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `DynamicUpdateHub` - Shared dynamic update hub handle.
 #[must_use]
-pub fn current_dynamic_hub() -> DynamicUpdateHub {
+pub(crate) fn current_dynamic_hub() -> DynamicUpdateHub {
     current_context().get_dynamic_hub().clone()
 }
 
@@ -20,7 +20,7 @@ pub fn current_dynamic_hub() -> DynamicUpdateHub {
 ///
 /// - `String` - Normalized route path, or an empty string if input was blank.
 #[must_use]
-pub fn normalize_dynamic_route(route: &str) -> String {
+pub(crate) fn normalize_dynamic_route(route: &str) -> String {
     let trimmed: &str = route.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -42,7 +42,7 @@ pub fn normalize_dynamic_route(route: &str) -> String {
 ///
 /// - `u64` - Deterministic non-zero checksum digest.
 #[must_use]
-pub fn compute_spec_checksum(spec: &DynamicNodeSpec) -> u64 {
+pub(crate) fn compute_spec_checksum(spec: &DynamicNodeSpec) -> u64 {
     let mut hash: u64 = FNV1A_OFFSET_BASIS;
     hash_node_spec(spec, &mut hash);
     if hash == 0 { 1 } else { hash }
@@ -416,7 +416,7 @@ fn mount_dynamic_spec_in_tree(
 /// # Returns
 ///
 /// - `NodeId` - Mounted native scene node handle.
-pub fn mount_dynamic_spec(
+pub(crate) fn mount_dynamic_spec(
     spec: &DynamicNodeSpec,
     source_id: &str,
     hub: &DynamicUpdateHub,

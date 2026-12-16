@@ -617,7 +617,7 @@ fn parse_math_sequence(
 ///
 /// - `MathNode` - Structured mathematical AST ready for recursive measurement and vector rendering.
 #[must_use]
-pub fn parse_latex_math(input: &str) -> MathNode {
+pub(crate) fn parse_latex_math(input: &str) -> MathNode {
     let trimmed: &str = input.trim();
     if trimmed.is_empty() {
         return MathNode::Group(Vec::new());
@@ -694,7 +694,7 @@ fn measure_text_advance(text: &str, font_size: f32) -> f32 {
 ///
 /// - `MathBoxMetrics` - Strictly finite baseline-relative bounding metrics.
 #[must_use]
-pub fn measure_math_node(node: &MathNode, font_size: f32) -> MathBoxMetrics {
+pub(crate) fn measure_math_node(node: &MathNode, font_size: f32) -> MathBoxMetrics {
     let safe_font: f32 = font_size.max(MATH_MIN_FONT_SIZE);
     let base_ascent: f32 = safe_font * MATH_ASCENT_RATIO;
     let base_descent: f32 = safe_font * MATH_DESCENT_RATIO;
@@ -1525,7 +1525,11 @@ fn emit_math_node(
 ///
 /// - `Vec<MathPaintBox>` - Ordered bounding rectangles of text runs and vector rules.
 #[must_use]
-pub fn layout_math_boxes(node: &MathNode, origin: Point, font_size: f32) -> Vec<MathPaintBox> {
+pub(crate) fn layout_math_boxes(
+    node: &MathNode,
+    origin: Point,
+    font_size: f32,
+) -> Vec<MathPaintBox> {
     let mut boxes: Vec<MathPaintBox> = Vec::new();
     let mut dl_none: Option<&mut DisplayList> = None;
     let mut box_slot: Option<&mut Vec<MathPaintBox>> = Some(&mut boxes);
@@ -1553,7 +1557,7 @@ pub fn layout_math_boxes(node: &MathNode, origin: Point, font_size: f32) -> Vec<
 /// # Returns
 ///
 /// - `MathBoxMetrics` - Measured bounding metrics of the painted expression.
-pub fn paint_math_node(
+pub(crate) fn paint_math_node(
     node: &MathNode,
     origin: Point,
     font_size: f32,

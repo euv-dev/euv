@@ -50,7 +50,7 @@ pub(crate) fn quat_between_unit_vectors(from: Vec3, to: Vec3) -> Quat {
 ///
 /// - `Option<usize>` - Parent bone index or `None` for root.
 #[must_use]
-pub fn jianlai_bone_parent(bone_idx: usize) -> Option<usize> {
+pub(crate) fn jianlai_bone_parent(bone_idx: usize) -> Option<usize> {
     JIANLAI_BONE_PARENTS.get(bone_idx).copied().flatten()
 }
 
@@ -60,7 +60,7 @@ pub fn jianlai_bone_parent(bone_idx: usize) -> Option<usize> {
 ///
 /// - `[Vec3; JIANLAI_BONE_COUNT]` - Bind-pose world-space joint positions in meters.
 #[must_use]
-pub fn compute_jianlai_rest_world_positions() -> [Vec3; JIANLAI_BONE_COUNT] {
+pub(crate) fn compute_jianlai_rest_world_positions() -> [Vec3; JIANLAI_BONE_COUNT] {
     let mut world_pos: [Vec3; JIANLAI_BONE_COUNT] = [Vec3::zero(); JIANLAI_BONE_COUNT];
     for idx in 0..JIANLAI_BONE_COUNT {
         let local: [f32; 3] = JIANLAI_BONE_LOCAL_REST[idx];
@@ -86,7 +86,7 @@ pub fn compute_jianlai_rest_world_positions() -> [Vec3; JIANLAI_BONE_COUNT] {
 ///
 /// - `Mesh3D` - Clean, non-degenerate mesh with smooth normals, tangents, bounds, and meshlets.
 #[must_use]
-pub fn finalize_jianlai_mesh(
+pub(crate) fn finalize_jianlai_mesh(
     mesh: Mesh3D,
     name: &str,
     material: PbrMaterial,
@@ -275,7 +275,7 @@ pub(crate) fn ink_tex_noise(x: f32, y: f32, seed: u32) -> f32 {
 ///
 /// - `Texture2D3D` - Mipmapped 128x128 sRGB robe ink-wash texture.
 #[must_use]
-pub fn build_jianlai_robe_ink_texture() -> Texture2D3D {
+pub(crate) fn build_jianlai_robe_ink_texture() -> Texture2D3D {
     let sz: u32 = JIANLAI_TEX_SIZE;
     let mut pixels: Vec<u8> = Vec::with_capacity((sz as usize) * (sz as usize) * 4);
     for py in 0..sz {
@@ -318,7 +318,7 @@ pub fn build_jianlai_robe_ink_texture() -> Texture2D3D {
 ///
 /// - `Texture2D3D` - Mipmapped 128x128 sRGB karst cliff ink texture.
 #[must_use]
-pub fn build_jianlai_cliff_ink_texture() -> Texture2D3D {
+pub(crate) fn build_jianlai_cliff_ink_texture() -> Texture2D3D {
     let sz: u32 = JIANLAI_TEX_SIZE;
     let mut pixels: Vec<u8> = Vec::with_capacity((sz as usize) * (sz as usize) * 4);
     for py in 0..sz {
@@ -355,7 +355,7 @@ pub fn build_jianlai_cliff_ink_texture() -> Texture2D3D {
 ///
 /// - `Texture2D3D` - Mipmapped 128x128 sRGB Bagua terrace texture.
 #[must_use]
-pub fn build_jianlai_bagua_terrace_texture() -> Texture2D3D {
+pub(crate) fn build_jianlai_bagua_terrace_texture() -> Texture2D3D {
     let sz: u32 = JIANLAI_TEX_SIZE;
     let mut pixels: Vec<u8> = Vec::with_capacity((sz as usize) * (sz as usize) * 4);
     for py in 0..sz {
@@ -398,7 +398,7 @@ pub fn build_jianlai_bagua_terrace_texture() -> Texture2D3D {
 ///
 /// - `Texture2D3D` - Mipmapped 128x128 sRGB blade texture.
 #[must_use]
-pub fn build_jianlai_blade_rune_texture() -> Texture2D3D {
+pub(crate) fn build_jianlai_blade_rune_texture() -> Texture2D3D {
     let sz: u32 = JIANLAI_TEX_SIZE;
     let mut pixels: Vec<u8> = Vec::with_capacity((sz as usize) * (sz as usize) * 4);
     for py in 0..sz {
@@ -525,7 +525,7 @@ pub(crate) fn append_blended_y_part(
 ///
 /// - `Mesh3D` - High-detail organic sculpted humanoid swordsman mesh (zero cubes) with `skin_influences` and `morph_targets`.
 #[must_use]
-pub fn build_jianlai_hero_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_hero_mesh() -> Mesh3D {
     let mut verts: Vec<Vertex3D> = Vec::with_capacity(4096);
     let mut tris: Vec<[u32; 3]> = Vec::with_capacity(6144);
     let mut skins: Vec<MeshSkinInfluence3D> = Vec::with_capacity(4096);
@@ -957,7 +957,7 @@ pub fn build_jianlai_hero_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - High-detail sculpted spirit sword oriented along `+Y` (`y = -0.26..+1.18`).
 #[must_use]
-pub fn build_jianlai_spirit_sword_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_spirit_sword_mesh() -> Mesh3D {
     let mut parts: Vec<Mesh3D> = Vec::with_capacity(5);
     // Double-edged diamond cross-section tapered leaf blade with central ridge.
     let blade_stations: [(f32, f32, f32); 7] = [
@@ -1052,7 +1052,7 @@ pub fn build_jianlai_spirit_sword_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Sculpted tapered hexagonal-curved sword scabbard mesh.
 #[must_use]
-pub fn build_jianlai_scabbard_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_scabbard_mesh() -> Mesh3D {
     let rings: Vec<Vec<Vec3>> = vec![
         build_elliptic_ring(Vec3::new(0.0, -0.58, 0.0), 0.042, 0.026, 10, 0.06, 2.0),
         build_elliptic_ring(Vec3::new(0.0, -0.20, 0.0), 0.056, 0.032, 10, 0.04, 2.0),
@@ -1081,7 +1081,7 @@ pub fn build_jianlai_scabbard_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Sculpted circular stone terrace with stepped lotus rim and planar top UVs.
 #[must_use]
-pub fn build_jianlai_bagua_terrace_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_bagua_terrace_mesh() -> Mesh3D {
     let profile: Vec<Vec2> = vec![
         Vec2::new(0.0, -0.78),
         Vec2::new(5.35, -0.78),
@@ -1120,7 +1120,7 @@ pub fn build_jianlai_bagua_terrace_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Sweeping octagonal concave upturned flying-eave roof mesh.
 #[must_use]
-pub fn build_jianlai_pavilion_roof_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_pavilion_roof_mesh() -> Mesh3D {
     let build_tier: fn(f32, f32, f32, f32) -> Mesh3D =
         |base_y: f32, outer_r: f32, top_r: f32, height: f32| -> Mesh3D {
             let stations: [(f32, f32, f32); 5] = [
@@ -1191,7 +1191,7 @@ pub fn build_jianlai_pavilion_roof_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Sculpted pavilion colonnade and carved stone balustrade assembly.
 #[must_use]
-pub fn build_jianlai_pavilion_pillars_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_pavilion_pillars_mesh() -> Mesh3D {
     let mut parts: Vec<Mesh3D> = Vec::with_capacity(20);
     let plinth_prof: Vec<Vec2> = vec![
         Vec2::new(0.0, -0.50),
@@ -1261,7 +1261,7 @@ pub fn build_jianlai_pavilion_pillars_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Sculpted glowing palace lantern mesh.
 #[must_use]
-pub fn build_jianlai_lantern_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_lantern_mesh() -> Mesh3D {
     let profile: Vec<Vec2> = vec![
         Vec2::new(0.0, -0.34),
         Vec2::new(0.04, -0.26),
@@ -1295,7 +1295,7 @@ pub fn build_jianlai_lantern_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Eroded cliff promontory terrain surrounding the sword terrace.
 #[must_use]
-pub fn build_jianlai_cliff_terrain_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_cliff_terrain_mesh() -> Mesh3D {
     let mut cfg: TerrainConfig = TerrainConfig::alpine(77_009);
     let _: &mut TerrainConfig = cfg
         .set_grid_x(37)
@@ -1352,7 +1352,7 @@ pub fn build_jianlai_cliff_terrain_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Sculpted jagged karst mountain spire mesh.
 #[must_use]
-pub fn build_jianlai_karst_spire_mesh(base_radius: f32, height: f32, phase: f32) -> Mesh3D {
+pub(crate) fn build_jianlai_karst_spire_mesh(base_radius: f32, height: f32, phase: f32) -> Mesh3D {
     let levels: [(f32, f32, f32); 6] = [
         (0.0, 1.0, 0.16),
         (0.22, 0.82, 0.20),
@@ -1402,7 +1402,7 @@ pub fn build_jianlai_karst_spire_mesh(base_radius: f32, height: f32, phase: f32)
 ///
 /// - `(Mesh3D, Mesh3D)` - `(trunk_and_limbs_mesh, layered_needle_canopy_mesh)`.
 #[must_use]
-pub fn build_jianlai_cliff_pine_meshes() -> (Mesh3D, Mesh3D) {
+pub(crate) fn build_jianlai_cliff_pine_meshes() -> (Mesh3D, Mesh3D) {
     let trunk_spline: Spline3D = Spline3D::catmull_rom(
         vec![
             Vec3::new(0.0, -0.45, 0.0),
@@ -1504,7 +1504,7 @@ pub fn build_jianlai_cliff_pine_meshes() -> (Mesh3D, Mesh3D) {
 ///
 /// - `Mesh3D` - Sculpted organic horizontal mist ribbon mesh.
 #[must_use]
-pub fn build_jianlai_cloud_ribbon_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_cloud_ribbon_mesh() -> Mesh3D {
     let spline: Spline3D = Spline3D::catmull_rom(
         vec![
             Vec3::new(-4.5, 0.0, -0.6),
@@ -1534,7 +1534,7 @@ pub fn build_jianlai_cloud_ribbon_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Sculpted razor-edged sweeping 7m crescent energy wave mesh.
 #[must_use]
-pub fn build_jianlai_crescent_qi_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_crescent_qi_mesh() -> Mesh3D {
     let mut rings: Vec<Vec<Vec3>> = Vec::with_capacity(15);
     for i in 0..=14usize {
         let t: f32 = (i as f32) / 14.0;
@@ -1576,7 +1576,7 @@ pub fn build_jianlai_crescent_qi_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Sculpted undulating lotus-ink shockwave ring mesh.
 #[must_use]
-pub fn build_jianlai_shockwave_ring_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_shockwave_ring_mesh() -> Mesh3D {
     let mut ring_mesh: Mesh3D = torus(1.45, 0.12, 32, 8);
     for vert in ring_mesh.get_mut_vertices().iter_mut() {
         let p: Vec3 = vert.get_position();
@@ -1604,7 +1604,7 @@ pub fn build_jianlai_shockwave_ring_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Sculpted curved motion-blur slash arc ribbon mesh.
 #[must_use]
-pub fn build_jianlai_sword_trail_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_sword_trail_mesh() -> Mesh3D {
     let mut rings: Vec<Vec<Vec3>> = Vec::with_capacity(13);
     for i in 0..=12usize {
         let t: f32 = (i as f32) / 12.0;
@@ -1647,7 +1647,7 @@ pub fn build_jianlai_sword_trail_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Unit-length sculpted octahedral Blender armature bone mesh.
 #[must_use]
-pub fn build_octahedral_bone_mesh() -> Mesh3D {
+pub(crate) fn build_octahedral_bone_mesh() -> Mesh3D {
     let rings: Vec<Vec<Vec3>> = vec![
         vec![
             Vec3::new(0.014, 0.0, 0.0),
@@ -1691,7 +1691,7 @@ pub fn build_octahedral_bone_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Reversed-winding dark sumi-ink silhouette hull mesh.
 #[must_use]
-pub fn build_freestyle_outline_mesh(source: &Mesh3D, thickness: f32, name: &str) -> Mesh3D {
+pub(crate) fn build_freestyle_outline_mesh(source: &Mesh3D, thickness: f32, name: &str) -> Mesh3D {
     let thick: f32 = thickness.abs().clamp(0.002, 0.15);
     let mut out_verts: Vec<Vertex3D> = Vec::with_capacity(source.get_vertices().len());
     for vert in source.get_vertices().iter() {
@@ -1740,7 +1740,11 @@ pub fn build_freestyle_outline_mesh(source: &Mesh3D, thickness: f32, name: &str)
 ///
 /// - `Mesh3D` - Sculpted wireframe topology inspection mesh.
 #[must_use]
-pub fn build_wireframe_cage_mesh(source: &Mesh3D, edge_radius: f32, max_edges: usize) -> Mesh3D {
+pub(crate) fn build_wireframe_cage_mesh(
+    source: &Mesh3D,
+    edge_radius: f32,
+    max_edges: usize,
+) -> Mesh3D {
     let src_verts: &[Vertex3D] = source.get_vertices().as_slice();
     let src_tris: &[[u32; 3]] = source.get_indices().as_slice();
     let stride: usize = (src_tris.len().saturating_mul(3) / max_edges.max(1)).max(1);
@@ -1827,7 +1831,7 @@ pub fn build_wireframe_cage_mesh(source: &Mesh3D, edge_radius: f32, max_edges: u
 ///
 /// - `Mesh3D` - Beveled curved jade talisman tablet mesh (zero simple cubes).
 #[must_use]
-pub fn build_jianlai_jade_talisman_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_jade_talisman_mesh() -> Mesh3D {
     let profile: Vec<Vec2> = vec![
         Vec2::new(0.0, 0.58),
         Vec2::new(0.20, 0.44),
@@ -1863,7 +1867,7 @@ pub fn build_jianlai_jade_talisman_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Tapered octagonal fluted stone monolith spire mesh (zero simple cubes).
 #[must_use]
-pub fn build_jianlai_monolith_spire_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_monolith_spire_mesh() -> Mesh3D {
     let rings: Vec<Vec<Vec3>> = vec![
         build_elliptic_ring(Vec3::new(0.0, 0.0, 0.0), 0.44, 0.36, 10, 0.10, 5.0),
         build_elliptic_ring(Vec3::new(0.0, 0.55, 0.0), 0.36, 0.28, 10, 0.08, 5.0),
@@ -1893,7 +1897,7 @@ pub fn build_jianlai_monolith_spire_mesh() -> Mesh3D {
 ///
 /// - `Mesh3D` - Sculpted lathe-revolved lotus stone pedestal mesh.
 #[must_use]
-pub fn build_jianlai_lotus_pedestal_mesh() -> Mesh3D {
+pub(crate) fn build_jianlai_lotus_pedestal_mesh() -> Mesh3D {
     let profile: Vec<Vec2> = vec![
         Vec2::new(0.0, 0.0),
         Vec2::new(0.62, 0.0),
@@ -1998,7 +2002,7 @@ pub(crate) fn push_clip_trans_track(
 ///
 /// - `Vec<ImportedAnimationClip3D>` - Five rich NLA clips (`InkStance`, `FlowingSwordDance`, `MyriadSwordsReturn`, `SkyCleavingSwordQi`, `CloudStepGlide`).
 #[must_use]
-pub fn build_jianlai_nla_clips(
+pub(crate) fn build_jianlai_nla_clips(
     bone_nodes: &[u32; JIANLAI_BONE_COUNT],
     rest_trans: &[Vec3; JIANLAI_BONE_COUNT],
 ) -> Vec<ImportedAnimationClip3D> {
@@ -2720,7 +2724,7 @@ pub(crate) fn make_jianlai_camera(
 ///
 /// - `(World3D, JianlaiSceneController)` - Ready interactive world and rigging/VFX/render-mode controller.
 #[must_use]
-pub fn build_jianlai_hero_scene() -> (World3D, JianlaiSceneController) {
+pub(crate) fn build_jianlai_hero_scene() -> (World3D, JianlaiSceneController) {
     let mut world: World3D = World3D::default();
     world.set_use_agx_tonemap(true);
     let materials: JianlaiStyleMaterialIds = register_jianlai_materials(&mut world);
@@ -3281,7 +3285,7 @@ pub fn build_jianlai_hero_scene() -> (World3D, JianlaiSceneController) {
 ///
 /// - `World3D` - Populated spirit-sword PBR material gallery world.
 #[must_use]
-pub fn build_jianlai_sword_gallery_world() -> World3D {
+pub(crate) fn build_jianlai_sword_gallery_world() -> World3D {
     let mut world: World3D = World3D::default();
     world.set_use_agx_tonemap(true);
     let materials: JianlaiStyleMaterialIds = register_jianlai_materials(&mut world);
@@ -3405,7 +3409,7 @@ pub fn build_jianlai_sword_gallery_world() -> World3D {
 ///
 /// - `World3D` - Populated 256-entity sculpted celestial sword-vortex stress world with 4-level QEM LOD chains.
 #[must_use]
-pub fn build_jianlai_stress_vortex_world() -> World3D {
+pub(crate) fn build_jianlai_stress_vortex_world() -> World3D {
     let mut world: World3D = World3D::default();
     world.set_use_agx_tonemap(true);
     let materials: JianlaiStyleMaterialIds = register_jianlai_materials(&mut world);

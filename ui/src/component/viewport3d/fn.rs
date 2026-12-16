@@ -37,7 +37,7 @@ where
 ///
 /// - `Option<Point>` - Projected 2D viewport point when in front of the near clip plane.
 #[must_use]
-pub fn project_world_point_to_viewport(
+pub(crate) fn project_world_point_to_viewport(
     world_pos: Vec3,
     view_proj: &Mat4,
     bounds: Rect,
@@ -71,7 +71,7 @@ pub fn project_world_point_to_viewport(
 /// - `Rect` - Logical canvas bounds.
 /// - `&mut DisplayList` - Destination vector draw list.
 /// - `ThemeTokens` - Active design tokens providing theme-consistent surfaces and accents.
-pub fn draw_viewport3d_studio_grid(
+pub(crate) fn draw_viewport3d_studio_grid(
     camera_state: EuvViewport3DCameraState,
     bounds: Rect,
     display_list: &mut DisplayList,
@@ -197,10 +197,12 @@ pub(crate) fn draw_viewport3d_selection_overlay(
     if !projected_any {
         return;
     }
-    let left: f32 = safe_clamp_f32(min_x, bounds.get_x(), bounds.get_x() + bounds.get_width());
-    let top: f32 = safe_clamp_f32(min_y, bounds.get_y(), bounds.get_y() + bounds.get_height());
-    let right: f32 = safe_clamp_f32(max_x, bounds.get_x(), bounds.get_x() + bounds.get_width());
-    let bottom: f32 = safe_clamp_f32(max_y, bounds.get_y(), bounds.get_y() + bounds.get_height());
+    let left: f32 = SafeSync::clamp_f32(min_x, bounds.get_x(), bounds.get_x() + bounds.get_width());
+    let top: f32 = SafeSync::clamp_f32(min_y, bounds.get_y(), bounds.get_y() + bounds.get_height());
+    let right: f32 =
+        SafeSync::clamp_f32(max_x, bounds.get_x(), bounds.get_x() + bounds.get_width());
+    let bottom: f32 =
+        SafeSync::clamp_f32(max_y, bounds.get_y(), bounds.get_y() + bounds.get_height());
     let sel_w: f32 = (right - left).max(12.0);
     let sel_h: f32 = (bottom - top).max(12.0);
     let accent: Color = tokens.get_palette().get_primary();
@@ -256,7 +258,7 @@ fn clamp_viewport3d_aspect_preserving(
 /// - `EuvViewport3DFrameOptions` - Active scene camera index, debug shading mode, selected object index, and render quality config.
 /// - `(Rect, ThemeTokens, Option<&Rc<Cell<GpuPbrCullStats>>>)` - Logical target bounds, live theme tokens, and optional stats output cell.
 /// - `&mut DisplayList` - Destination display list receiving either `DirectGpuScenePass::PbrScene` + `ExternalSurface` or CPU fallback `Image`.
-pub fn render_viewport3d_world_frame(
+pub(crate) fn render_viewport3d_world_frame(
     world_rc: &Rc<RefCell<World3D>>,
     renderer_rc: &Rc<RefCell<Option<Box<Renderer3D>>>>,
     belt_rc: &Rc<RefCell<GpuUploadBelt>>,
@@ -290,7 +292,8 @@ pub fn render_viewport3d_world_frame(
                 if active_camera_idx.is_none() {
                     world_guard.set_camera(camera_state.to_camera3d());
                 }
-                let mut pbr_pass: Box<GpuPbrScenePass> = take_recycled_pbr_scene_pass();
+                let mut pbr_pass: Box<GpuPbrScenePass> =
+                    GameRenderContext::take_recycled_pbr_scene_pass();
                 world_guard.build_gpu_pbr_scene_pass_into(
                     (phys_w, phys_h),
                     &quality,
@@ -378,7 +381,7 @@ pub fn render_viewport3d_world_frame(
 ///
 /// - `&'static str` - Display label.
 #[must_use]
-pub const fn viewport3d_status_label(status: EuvViewport3DLiveLinkStatus) -> &'static str {
+pub(crate) const fn viewport3d_status_label(status: EuvViewport3DLiveLinkStatus) -> &'static str {
     match status {
         EuvViewport3DLiveLinkStatus::Disconnected => VIEWPORT3D_STATUS_DISCONNECTED,
         EuvViewport3DLiveLinkStatus::Connecting => VIEWPORT3D_STATUS_CONNECTING,
@@ -398,7 +401,7 @@ pub const fn viewport3d_status_label(status: EuvViewport3DLiveLinkStatus) -> &'s
 ///
 /// - `EuvTone` - Corresponding semantic UI tone.
 #[must_use]
-pub const fn viewport3d_status_tone(status: EuvViewport3DLiveLinkStatus) -> EuvTone {
+pub(crate) const fn viewport3d_status_tone(status: EuvViewport3DLiveLinkStatus) -> EuvTone {
     match status {
         EuvViewport3DLiveLinkStatus::Disconnected => EuvTone::Neutral,
         EuvViewport3DLiveLinkStatus::Connecting => EuvTone::Warning,
@@ -419,7 +422,7 @@ pub const fn viewport3d_status_tone(status: EuvViewport3DLiveLinkStatus) -> EuvT
 ///
 /// - `String` - Formatted multi-line telemetry summary.
 #[must_use]
-pub fn format_viewport3d_camera_readout(camera_state: EuvViewport3DCameraState) -> String {
+pub(crate) fn format_viewport3d_camera_readout(camera_state: EuvViewport3DCameraState) -> String {
     let eye: Vec3 = camera_state.eye_position();
     let target: Vec3 = camera_state.get_target();
     let yaw_deg: f32 = camera_state.get_yaw_rad().to_degrees();
@@ -594,7 +597,7 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
         title: title_label,
         tokens: base_tokens,
     } = spec;
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let active_touches_sig: Signal<Vec<(u64, Point)>> = ctx.get_active_touches();
     let last_bounds_cell: Rc<Cell<Rect>> = Rc::new(Cell::new(Rect::new(0.0, 0.0, 640.0, 380.0)));
     let drag_cell: Rc<RefCell<EuvViewport3DDragState>> =
@@ -648,7 +651,7 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
             {
                 cam.apply_zoom_delta(zoom_delta);
                 let _: bool = camera_sig.set(cam);
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
             return;
         }
@@ -679,7 +682,7 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
                 }
             }
             let _: bool = camera_sig.set(cam);
-            notify_frame_needed();
+            Context::notify_frame_needed();
         }
     };
     let drag_up: Rc<RefCell<EuvViewport3DDragState>> = Rc::clone(&drag_cell);
@@ -734,7 +737,7 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
         if let Some(pick_cb) = on_pick_opt.as_ref() {
             pick_cb(hit_opt);
         }
-        notify_frame_needed();
+        Context::notify_frame_needed();
     };
     let drag_leave: Rc<RefCell<EuvViewport3DDragState>> = Rc::clone(&drag_cell);
     let on_pointer_leave = move |_: &Event| {
@@ -760,7 +763,7 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
         {
             cam.apply_zoom_delta(delta.get_y());
             let _: bool = camera_sig.set(cam);
-            notify_frame_needed();
+            Context::notify_frame_needed();
         }
     };
     let on_key_down = move |event: &Event| {
@@ -776,7 +779,7 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
             && cam.apply_key_navigation(*code, *mods)
         {
             let _: bool = camera_sig.set(cam);
-            notify_frame_needed();
+            Context::notify_frame_needed();
         }
         if let Some(callback) = on_key_opt.as_ref() {
             callback(*code, *mods);
@@ -817,9 +820,14 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
                         opacity: 1.0,
                     });
                 } else {
-                    draw_viewport3d_studio_grid(cam, bounds, display_list, live_tokens);
+                    EuvViewport3DCameraState::draw_studio_grid(
+                        cam,
+                        bounds,
+                        display_list,
+                        live_tokens,
+                    );
                 }
-                notify_frame_needed();
+                Context::notify_frame_needed();
                 return;
             }
             let quality: RenderQualityConfig = quality_opt
@@ -855,7 +863,7 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
             }
             return;
         }
-        draw_viewport3d_studio_grid(cam, bounds, display_list, live_tokens);
+        EuvViewport3DCameraState::draw_studio_grid(cam, bounds, display_list, live_tokens);
     };
     let canvas_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -1297,7 +1305,7 @@ fn mount_viewport3d_scene_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
             if let Some(cb) = cb_col.as_ref() {
                 cb(name_click.clone(), next_vis);
             }
-            notify_frame_needed();
+            Context::notify_frame_needed();
         };
         let col_hovered: Signal<bool> = Signal::new(false);
         let on_col_enter = move |_: &Event| {
@@ -1570,7 +1578,7 @@ fn mount_viewport3d_animation_pane(
             if let Some(cb) = cb_back.as_ref() {
                 cb(state);
             }
-            notify_frame_needed();
+            Context::notify_frame_needed();
         }
     };
     let cb_fwd: Option<Viewport3DAnimCallback> = on_animation_change.clone();
@@ -1585,7 +1593,7 @@ fn mount_viewport3d_animation_pane(
             if let Some(cb) = cb_fwd.as_ref() {
                 cb(state);
             }
-            notify_frame_needed();
+            Context::notify_frame_needed();
         }
     };
     let cb_lbs: Option<Viewport3DAnimCallback> = on_animation_change.clone();
@@ -1598,7 +1606,7 @@ fn mount_viewport3d_animation_pane(
             if let Some(cb) = cb_lbs.as_ref() {
                 cb(state);
             }
-            notify_frame_needed();
+            Context::notify_frame_needed();
         }
     };
     let cb_dqs: Option<Viewport3DAnimCallback> = on_animation_change.clone();
@@ -1612,7 +1620,7 @@ fn mount_viewport3d_animation_pane(
             if let Some(cb) = cb_dqs.as_ref() {
                 cb(state);
             }
-            notify_frame_needed();
+            Context::notify_frame_needed();
         }
     };
     let initial_morph: f32 = anim_sig.get_untracked().get_morph_weight();
@@ -1631,7 +1639,7 @@ fn mount_viewport3d_animation_pane(
                 if let Some(cb) = cb_clip.as_ref() {
                     cb(state);
                 }
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         };
         let btn: NodeId = view! {
@@ -1645,7 +1653,7 @@ fn mount_viewport3d_animation_pane(
         };
         clip_buttons.push(btn);
     }
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let (morph_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let next_w: f32 = morph_slider_sig.get().clamp(0.0, 1.0);
@@ -1658,7 +1666,7 @@ fn mount_viewport3d_animation_pane(
                 if let Some(cb) = cb_morph.as_ref() {
                     cb(state);
                 }
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         })
     });
@@ -1827,7 +1835,7 @@ fn mount_viewport3d_materials_pane(
                 if let Some(cb) = cb_r_dec.as_ref() {
                     cb(mat_idx, cur);
                 }
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         };
         let cb_r_inc: Option<Viewport3DMaterialCallback> = on_material_change.clone();
@@ -1842,7 +1850,7 @@ fn mount_viewport3d_materials_pane(
                 if let Some(cb) = cb_r_inc.as_ref() {
                     cb(mat_idx, cur);
                 }
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         };
         let cb_m_dec: Option<Viewport3DMaterialCallback> = on_material_change.clone();
@@ -1857,7 +1865,7 @@ fn mount_viewport3d_materials_pane(
                 if let Some(cb) = cb_m_dec.as_ref() {
                     cb(mat_idx, cur);
                 }
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         };
         let cb_m_inc: Option<Viewport3DMaterialCallback> = on_material_change.clone();
@@ -1872,7 +1880,7 @@ fn mount_viewport3d_materials_pane(
                 if let Some(cb) = cb_m_inc.as_ref() {
                     cb(mat_idx, cur);
                 }
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         };
         let cb_tint: Option<Viewport3DMaterialCallback> = on_material_change.clone();
@@ -1889,7 +1897,7 @@ fn mount_viewport3d_materials_pane(
                 if let Some(cb) = cb_tint.as_ref() {
                     cb(mat_idx, cur);
                 }
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         };
         let cb_coat: Option<Viewport3DMaterialCallback> = on_material_change.clone();
@@ -1908,7 +1916,7 @@ fn mount_viewport3d_materials_pane(
                 if let Some(cb) = cb_coat.as_ref() {
                     cb(mat_idx, cur);
                 }
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         };
         let cb_glow: Option<Viewport3DMaterialCallback> = on_material_change.clone();
@@ -1927,7 +1935,7 @@ fn mount_viewport3d_materials_pane(
                 if let Some(cb) = cb_glow.as_ref() {
                     cb(mat_idx, cur);
                 }
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         };
         let card_style: Style = style! {
@@ -2131,7 +2139,7 @@ fn mount_viewport3d_camera_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
         if let Some(cb) = cb_orb.as_ref() {
             cb(None);
         }
-        notify_frame_needed();
+        Context::notify_frame_needed();
     };
     let cam_names: Vec<String> = scene_summary
         .and_then(|sig: Signal<EuvViewport3DSceneSummary>| sig.try_get_untracked())
@@ -2160,7 +2168,7 @@ fn mount_viewport3d_camera_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
             if let Some(cb) = cb_c.as_ref() {
                 cb(Some(cam_idx));
             }
-            notify_frame_needed();
+            Context::notify_frame_needed();
         };
         cam_buttons.push(view! {
             EuvButton {
@@ -2186,7 +2194,7 @@ fn mount_viewport3d_camera_pane(spec: &Viewport3DInspectorSpec) -> NodeId {
             if let Some(cb) = cb_dbg.as_ref() {
                 cb(mode_item);
             }
-            notify_frame_needed();
+            Context::notify_frame_needed();
         };
         debug_buttons.push(view! {
             EuvButton {
@@ -2360,7 +2368,7 @@ fn mount_viewport3d_live_link_pane(
         if let Some(cb) = on_live_link_reload.as_ref() {
             cb();
         }
-        notify_frame_needed();
+        Context::notify_frame_needed();
     };
     let initial_connected: bool = matches!(
         link_sig.get_untracked().get_status(),

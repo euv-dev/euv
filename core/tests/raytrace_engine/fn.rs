@@ -466,10 +466,10 @@ fn temporal_accumulator_and_svgf_denoiser_reduce_variance_and_preserve_sharp_edg
             den_right.push(denoised[idx]);
         }
     }
-    let raw_var_l: f32 = compute_image_luminance_variance(raw_left.as_slice());
-    let den_var_l: f32 = compute_image_luminance_variance(den_left.as_slice());
-    let raw_var_r: f32 = compute_image_luminance_variance(raw_right.as_slice());
-    let den_var_r: f32 = compute_image_luminance_variance(den_right.as_slice());
+    let raw_var_l: f32 = SvgfDenoiser::compute_image_luminance_variance(raw_left.as_slice());
+    let den_var_l: f32 = SvgfDenoiser::compute_image_luminance_variance(den_left.as_slice());
+    let raw_var_r: f32 = SvgfDenoiser::compute_image_luminance_variance(raw_right.as_slice());
+    let den_var_r: f32 = SvgfDenoiser::compute_image_luminance_variance(den_right.as_slice());
     assert!(den_var_l < raw_var_l * 0.30);
     assert!(den_var_r < raw_var_r * 0.30);
     let mut edge_left_sum: f32 = 0.0;

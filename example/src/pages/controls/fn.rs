@@ -185,7 +185,7 @@ pub(crate) fn mount_controls_groups_card(state: &ShowcaseState, tokens: ThemeTok
     ];
     let build_align_group = move || -> Vec<NodeId> {
         let active_align: usize = align_idx.get();
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let group_buttons: Vec<NodeId> = align_labels
             .iter()
             .enumerate()
@@ -610,7 +610,7 @@ pub(crate) fn mount_controls_steps_card(state: &ShowcaseState, tokens: ThemeToke
 /// # Returns
 ///
 /// - `NodeId` - Mounted controls page node.
-pub fn mount_controls_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_controls_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let cards: Vec<NodeId> = vec![
         mount_controls_buttons_card(tokens),
         mount_controls_groups_card(state, tokens),

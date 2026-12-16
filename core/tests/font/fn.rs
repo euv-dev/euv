@@ -420,13 +420,13 @@ fn web_glyph_strip_packer_produces_non_overlapping_shelves_within_budget() {
         let adv: u32 = width_val - 2;
         items.push((key, width_val, height_val, adv));
     }
-    let gpu_batch: WebGlyphStripBatch = pack_glyph_strip_placements(&items, 256, 0);
+    let gpu_batch: WebGlyphStripBatch = SystemFontInfo::pack_glyph_strip_placements(&items, 256, 0);
     assert_eq!(gpu_batch.get_readbacks_performed(), 0);
     assert_eq!(gpu_batch.get_placements().len(), 96);
     assert!(gpu_batch.get_strip_width() <= 256);
     assert!(gpu_batch.get_strip_height() > 18);
     let sw_batch: WebGlyphStripBatch =
-        pack_glyph_strip_placements(&items, WEB_GLYPH_STRIP_MAX_WIDTH, 1);
+        SystemFontInfo::pack_glyph_strip_placements(&items, WEB_GLYPH_STRIP_MAX_WIDTH, 1);
     assert_eq!(sw_batch.get_readbacks_performed(), 1);
     assert_eq!(sw_batch.get_placements().len(), 96);
     let placements: &[GlyphStripPlacement] = gpu_batch.get_placements().as_slice();
@@ -441,7 +441,7 @@ fn web_glyph_strip_packer_produces_non_overlapping_shelves_within_budget() {
             assert!(sep_x || sep_y);
         }
     }
-    let empty_batch: WebGlyphStripBatch = pack_glyph_strip_placements(&[], 256, 0);
+    let empty_batch: WebGlyphStripBatch = SystemFontInfo::pack_glyph_strip_placements(&[], 256, 0);
     assert_eq!(empty_batch.get_strip_width(), 0);
     assert_eq!(empty_batch.get_strip_height(), 0);
     assert!(empty_batch.get_placements().is_empty());
@@ -772,11 +772,11 @@ fn emoji_grapheme_combining_atlas_and_measurer_coverage_matrix() {
     assert_eq!(snap_grapheme_boundary("😀a", 2), 0);
     assert_eq!(snap_grapheme_boundary("e\u{0301}x", 1), 0);
     let style: TextStyle = *TextStyle::default().set_font_size(16.0);
-    assert_eq!(measure_grapheme_advance("", style), 0.0);
-    assert!(measure_grapheme_advance("A", style) > 0.0);
-    assert!(measure_grapheme_advance("👨‍👩‍👧‍👦", style) > 0.0);
-    assert!(measure_grapheme_advance("e\u{0301}", style) > 0.0);
-    assert_eq!(measure_grapheme_advance("\u{0301}", style), 0.0);
+    assert_eq!(GlyphKey::measure_grapheme_advance("", style), 0.0);
+    assert!(GlyphKey::measure_grapheme_advance("A", style) > 0.0);
+    assert!(GlyphKey::measure_grapheme_advance("👨‍👩‍👧‍👦", style) > 0.0);
+    assert!(GlyphKey::measure_grapheme_advance("e\u{0301}", style) > 0.0);
+    assert_eq!(GlyphKey::measure_grapheme_advance("\u{0301}", style), 0.0);
     for skin_cluster in ["👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿", "💖", "💗", "💙", "💚", "⭐"]
     {
         let g: RasterizedGlyph = rasterize_emoji_deterministic(skin_cluster, 24.0);
@@ -917,7 +917,7 @@ fn font_nan_inf_and_malformed_buffer_defensive_boundaries_never_panic() {
 fn decode_freetype_bitmap_into_enforces_abs_pitch_bounds_across_all_pixel_modes() {
     let mut dst: Vec<u8> = Vec::new();
     let gray_src: [u8; 4] = [10, 20, 30, 40];
-    decode_freetype_bitmap_into(
+    SystemFontInfo::decode_freetype_bitmap_into(
         &gray_src,
         (6, 2, 2, FT_PIXEL_MODE_GRAY),
         (8, 4, 1, 1),
@@ -929,7 +929,7 @@ fn decode_freetype_bitmap_into_enforces_abs_pitch_bounds_across_all_pixel_modes(
     assert_eq!(dst[8 + 3], 0);
     assert_eq!(dst[16 + 1], 30);
     assert_eq!(dst[16 + 2], 40);
-    decode_freetype_bitmap_into(
+    SystemFontInfo::decode_freetype_bitmap_into(
         &gray_src,
         (2, 2, -2, FT_PIXEL_MODE_GRAY),
         (4, 2, 0, 0),
@@ -940,7 +940,7 @@ fn decode_freetype_bitmap_into_enforces_abs_pitch_bounds_across_all_pixel_modes(
     assert_eq!(dst[4], 10);
     assert_eq!(dst[5], 20);
     let mono_src: [u8; 1] = [0b1010_0000];
-    decode_freetype_bitmap_into(
+    SystemFontInfo::decode_freetype_bitmap_into(
         &mono_src,
         (16, 1, 1, FT_PIXEL_MODE_MONO),
         (16, 1, 0, 0),
@@ -951,7 +951,7 @@ fn decode_freetype_bitmap_into_enforces_abs_pitch_bounds_across_all_pixel_modes(
     assert_eq!(dst[2], 255);
     assert_eq!(dst[8], 0);
     let gray2_src: [u8; 1] = [0b11_10_01_00];
-    decode_freetype_bitmap_into(
+    SystemFontInfo::decode_freetype_bitmap_into(
         &gray2_src,
         (8, 1, 1, FT_PIXEL_MODE_GRAY2),
         (8, 1, 0, 0),
@@ -963,7 +963,7 @@ fn decode_freetype_bitmap_into_enforces_abs_pitch_bounds_across_all_pixel_modes(
     assert_eq!(dst[3], 0);
     assert_eq!(dst[4], 0);
     let gray4_src: [u8; 1] = [0xF8];
-    decode_freetype_bitmap_into(
+    SystemFontInfo::decode_freetype_bitmap_into(
         &gray4_src,
         (6, 1, 1, FT_PIXEL_MODE_GRAY4),
         (6, 1, 0, 0),
@@ -973,7 +973,7 @@ fn decode_freetype_bitmap_into_enforces_abs_pitch_bounds_across_all_pixel_modes(
     assert_eq!(dst[1], 136);
     assert_eq!(dst[2], 0);
     let bgra_src: [u8; 8] = [10, 20, 30, 255, 64, 32, 16, 128];
-    decode_freetype_bitmap_into(
+    SystemFontInfo::decode_freetype_bitmap_into(
         &bgra_src,
         (4, 1, 8, FT_PIXEL_MODE_BGRA),
         (4, 1, 0, 0),
@@ -984,19 +984,29 @@ fn decode_freetype_bitmap_into_enforces_abs_pitch_bounds_across_all_pixel_modes(
     assert_eq!(dst[7], 128);
     assert_eq!(&dst[8..12], &[0, 0, 0, 0]);
     let unknown_src: [u8; 2] = [77, 88];
-    decode_freetype_bitmap_into(&unknown_src, (8, 1, 2, 99), (8, 1, -1, 0), &mut dst);
+    SystemFontInfo::decode_freetype_bitmap_into(
+        &unknown_src,
+        (8, 1, 2, 99),
+        (8, 1, -1, 0),
+        &mut dst,
+    );
     assert_eq!(dst[0], 88);
     assert_eq!(dst[1], 0);
-    decode_freetype_bitmap_into(&[], (4, 1, 4, FT_PIXEL_MODE_GRAY), (4, 1, 0, 0), &mut dst);
+    SystemFontInfo::decode_freetype_bitmap_into(
+        &[],
+        (4, 1, 4, FT_PIXEL_MODE_GRAY),
+        (4, 1, 0, 0),
+        &mut dst,
+    );
     assert_eq!(dst, vec![0, 0, 0, 0]);
-    decode_freetype_bitmap_into(
+    SystemFontInfo::decode_freetype_bitmap_into(
         &gray_src,
         (2, 2, 2, FT_PIXEL_MODE_GRAY),
         (4, 2, 4, 0),
         &mut dst,
     );
     assert_eq!(dst, vec![0; 8]);
-    decode_freetype_bitmap_into(
+    SystemFontInfo::decode_freetype_bitmap_into(
         &gray_src,
         (2, 3, 2, FT_PIXEL_MODE_GRAY),
         (4, 2, 0, -1),
@@ -1005,7 +1015,7 @@ fn decode_freetype_bitmap_into_enforces_abs_pitch_bounds_across_all_pixel_modes(
     assert_eq!(dst[0], 30);
     assert_eq!(dst[1], 40);
     let bgra_zero_alpha: [u8; 4] = [10, 20, 30, 0];
-    decode_freetype_bitmap_into(
+    SystemFontInfo::decode_freetype_bitmap_into(
         &bgra_zero_alpha,
         (1, 1, 4, FT_PIXEL_MODE_BGRA),
         (1, 1, 0, 0),
@@ -1252,16 +1262,16 @@ fn scale_rgba_bitmap_bilinear_resamples_emoji_strikes_and_handles_empty_bounds()
             }
         }
     }
-    scale_rgba_bitmap_bilinear(&src, (4, 4), (2, 2), &mut dst);
+    SystemFontInfo::scale_rgba_bitmap_bilinear(&src, (4, 4), (2, 2), &mut dst);
     assert_eq!(dst.len(), 2 * 2 * 4);
     assert!(dst[0] >= 230 && dst[1] >= 70 && dst[2] <= 30 && dst[3] >= 240);
     assert_eq!(dst[7], 0);
-    scale_rgba_bitmap_bilinear(&src, (4, 4), (6, 6), &mut dst);
+    SystemFontInfo::scale_rgba_bitmap_bilinear(&src, (4, 4), (6, 6), &mut dst);
     assert_eq!(dst.len(), 6 * 6 * 4);
     assert!(dst[3] > 200);
-    scale_rgba_bitmap_bilinear(&src[..4], (4, 4), (2, 2), &mut dst);
+    SystemFontInfo::scale_rgba_bitmap_bilinear(&src[..4], (4, 4), (2, 2), &mut dst);
     assert_eq!(dst, vec![0u8; 16]);
-    scale_rgba_bitmap_bilinear(&src, (0, 4), (2, 2), &mut dst);
+    SystemFontInfo::scale_rgba_bitmap_bilinear(&src, (0, 4), (2, 2), &mut dst);
     assert_eq!(dst, vec![0u8; 16]);
     let mut bgra_strike: Vec<u8> = vec![0u8; 32 * 32 * 4];
     for px in bgra_strike.as_chunks_mut::<4>().0 {
@@ -1271,7 +1281,12 @@ fn scale_rgba_bitmap_bilinear_resamples_emoji_strikes_and_handles_empty_bounds()
         px[3] = 255;
     }
     let (sw, sh, sadv, sadv_q4, sbx): (u32, u32, u32, u32, i16) =
-        decode_and_scale_freetype_color_strike(&bgra_strike, (32, 32, 32 * 4), 16.0, &mut dst);
+        SystemFontInfo::decode_and_scale_freetype_color_strike(
+            &bgra_strike,
+            (32, 32, 32 * 4),
+            16.0,
+            &mut dst,
+        );
     assert_eq!(sw, 20);
     assert_eq!(sh, 19);
     assert_eq!(sadv, 18);
@@ -1281,7 +1296,12 @@ fn scale_rgba_bitmap_bilinear_resamples_emoji_strikes_and_handles_empty_bounds()
     let mid_off: usize = ((sh as usize / 2) * (sw as usize) + (sw as usize / 2)) * 4;
     assert!(dst[mid_off] >= 240 && dst[mid_off + 1] >= 170 && dst[mid_off + 2] <= 40);
     let (nw, nh, _, _, _): (u32, u32, u32, u32, i16) =
-        decode_and_scale_freetype_color_strike(&bgra_strike, (32, 32, 32 * 4), f32::NAN, &mut dst);
+        SystemFontInfo::decode_and_scale_freetype_color_strike(
+            &bgra_strike,
+            (32, 32, 32 * 4),
+            f32::NAN,
+            &mut dst,
+        );
     assert!(nw >= 4 && nh >= 8);
 }
 
@@ -1301,13 +1321,13 @@ fn external_cluster_rasterizer_hook_and_input_state_preserve_verbatim_emoji() {
         None
     }
     let style: TextStyle = *TextStyle::default().set_font_size(20.0);
-    register_external_cluster_rasterizer(Some(mock_color_cluster));
+    SystemFontInfo::register_external_cluster_rasterizer(Some(mock_color_cluster));
     let hooked: RasterizedGlyph =
         rasterize_native_cluster("👨‍👩‍👧‍👦", 20.0, style).expect("hooked cluster");
     assert!(hooked.is_color_rgba());
     assert_eq!(hooked.get_width(), 2);
     assert_eq!(hooked.get_advance(), 20);
-    register_external_cluster_rasterizer(None);
+    SystemFontInfo::register_external_cluster_rasterizer(None);
     let mut input: InputNodeState = InputNodeState::default();
     input.insert_str("Hi 😀👨‍👩‍👧‍👦👍🏽🇨🇳");
     assert_eq!(input.get_value(), "Hi 😀👨‍👩‍👧‍👦👍🏽🇨🇳");

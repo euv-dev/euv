@@ -304,7 +304,7 @@ fn parse_json_recursive(
 /// # Returns
 ///
 /// - `Result<JsonNodeValue, String>` - Parsed root JSON value or human-readable syntax error.
-pub fn parse_json_value(input: &str) -> Result<JsonNodeValue, String> {
+pub(crate) fn parse_json_value(input: &str) -> Result<JsonNodeValue, String> {
     let mut pos: usize = 0;
     let val: JsonNodeValue = parse_json_recursive(input, &mut pos, 0)?;
     skip_json_ws(input.as_bytes(), &mut pos);
@@ -326,7 +326,7 @@ pub fn parse_json_value(input: &str) -> Result<JsonNodeValue, String> {
 ///
 /// - `String` - Formatted JSONPath string (e.g. `"$.items[0]"` or `"$.user.name"`).
 #[must_use]
-pub fn format_json_path(parent: &str, key: &str, is_index: bool) -> String {
+pub(crate) fn format_json_path(parent: &str, key: &str, is_index: bool) -> String {
     if is_index {
         return format!("{parent}[{key}]");
     }
@@ -351,7 +351,7 @@ pub fn format_json_path(parent: &str, key: &str, is_index: bool) -> String {
 ///
 /// - `String` - Compact RFC 8259 JSON representation.
 #[must_use]
-pub fn serialize_json_compact(value: &JsonNodeValue) -> String {
+pub(crate) fn serialize_json_compact(value: &JsonNodeValue) -> String {
     match value {
         JsonNodeValue::Null => JSON_LIT_NULL.to_string(),
         JsonNodeValue::Bool(flag) => {
@@ -388,8 +388,8 @@ pub fn serialize_json_compact(value: &JsonNodeValue) -> String {
                 .map(|(k, v): &(String, JsonNodeValue)| {
                     format!(
                         "{}:{}",
-                        serialize_json_compact(&JsonNodeValue::String(k.clone())),
-                        serialize_json_compact(v)
+                        EuvJsonTree::serialize_json_compact(&JsonNodeValue::String(k.clone())),
+                        EuvJsonTree::serialize_json_compact(v)
                     )
                 })
                 .collect();
@@ -552,7 +552,7 @@ fn collect_flat_rows(
         return false;
     }
     if is_container {
-        out[mark].set_copy_value(serialize_json_compact(value));
+        out[mark].set_copy_value(EuvJsonTree::serialize_json_compact(value));
     }
     true
 }
@@ -570,7 +570,7 @@ fn collect_flat_rows(
 ///
 /// - `Vec<JsonFlatRow>` - Ordered visible rows ready for rendering.
 #[must_use]
-pub fn flatten_json_tree(
+pub(crate) fn flatten_json_tree(
     root: &JsonNodeValue,
     collapsed: &HashMap<String, bool>,
     filter: &str,

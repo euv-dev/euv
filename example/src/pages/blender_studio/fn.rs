@@ -106,7 +106,8 @@ pub(crate) fn estimate_stress_world_cull_stats(
 ///
 /// - `(Option<Arc<EuvPakArchive>>, Vec<u64>, Vec<u64>, usize)` - Mounted archive (if valid), 1,024 texture hashes, 256 mesh hashes, and archive byte size.
 #[must_use]
-pub fn build_massive_stress_euvpak() -> (Option<Arc<EuvPakArchive>>, Vec<u64>, Vec<u64>, usize) {
+pub(crate) fn build_massive_stress_euvpak()
+-> (Option<Arc<EuvPakArchive>>, Vec<u64>, Vec<u64>, usize) {
     let mut writer: EuvPakWriter = EuvPakWriter::default();
     let mut tex_hashes: Vec<u64> = Vec::with_capacity(BLENDER_STRESS_TEXTURE_COUNT);
     let mut mesh_hashes: Vec<u64> = Vec::with_capacity(BLENDER_STRESS_MESH_COUNT);
@@ -673,7 +674,7 @@ pub(crate) fn compute_studio_object_metrics(
 ///
 /// - `World3D` - Populated 256-object sculpted ceramic mug, fluted vase, and desk lamp studio gallery world.
 #[must_use]
-pub fn build_stress_lab_world() -> World3D {
+pub(crate) fn build_stress_lab_world() -> World3D {
     let mut world: World3D = World3D::default();
     world.set_use_agx_tonemap(true);
     let mut sun: DirectionalLight3D = DirectionalLight3D::from_time_of_day(14.8);
@@ -698,10 +699,16 @@ pub fn build_stress_lab_world() -> World3D {
             .set_clearcoat_factor(0.75);
         world.get_mut_principled_materials().push(mat);
     }
-    let mug_id: usize = world.register_mesh(build_qem_lod_chain(&build_ceramic_mug_mesh(), 4));
-    let vase_id: usize = world.register_mesh(build_qem_lod_chain(&build_ceramic_vase_mesh(), 4));
+    let mug_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(
+        &build_ceramic_mug_mesh(),
+        4,
+    ));
+    let vase_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(
+        &build_ceramic_vase_mesh(),
+        4,
+    ));
     let (lamp_shade, _, _): (Mesh3D, Mesh3D, Mesh3D) = build_studio_lamp_meshes();
-    let lamp_id: usize = world.register_mesh(build_qem_lod_chain(&lamp_shade, 4));
+    let lamp_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(&lamp_shade, 4));
     let full_turn: f32 = PI * 2.0;
     for idx in 0..BLENDER_STRESS_MESH_COUNT {
         let ring_index: usize = idx / 16;
@@ -756,14 +763,16 @@ pub(crate) fn build_studio_preset_world_detailed(
         .as_ref()
         .map(BlendInspectionReport::capability_summary)
         .unwrap_or_else(|_: &String| format!("Blender v{blend_ver} offline SDNA ready"));
-    let _: Result<ImportedScene3D, String> = parse_blend_bytes(BLENDER_FIXTURE_BLEND_BYTES);
-    let baked_package_len: usize = if let Ok(scene) = parse_glb_bytes(BLENDER_FIXTURE_GLB_BYTES) {
-        Euv3dPackage::bake_v2_from_scene(&scene, &Euv3dBakeConfig::default())
-            .map(|baked: Vec<u8>| baked.len())
-            .unwrap_or(0)
-    } else {
-        0
-    };
+    let _: Result<ImportedScene3D, String> =
+        BlendInspector::parse_scene_bytes(BLENDER_FIXTURE_BLEND_BYTES);
+    let baked_package_len: usize =
+        if let Ok(scene) = MemoryGltfResolver::parse_glb_bytes(BLENDER_FIXTURE_GLB_BYTES) {
+            Euv3dPackage::bake_v2_from_scene(&scene, &Euv3dBakeConfig::default())
+                .map(|baked: Vec<u8>| baked.len())
+                .unwrap_or(0)
+        } else {
+            0
+        };
     let mut world: World3D = World3D::default();
     world.set_use_agx_tonemap(true);
     let mut sun: DirectionalLight3D = DirectionalLight3D::from_time_of_day(14.5);
@@ -814,10 +823,14 @@ pub(crate) fn build_studio_preset_world_detailed(
                 .set_clearcoat_factor(0.92);
             let coffee_mat_id: u32 = world.get_principled_materials().len() as u32;
             world.get_mut_principled_materials().push(coffee_mat);
-            let mug_id: usize =
-                world.register_mesh(build_qem_lod_chain(&build_ceramic_mug_mesh(), 3));
-            let coffee_id: usize =
-                world.register_mesh(build_qem_lod_chain(&build_mug_espresso_mesh(), 2));
+            let mug_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(
+                &build_ceramic_mug_mesh(),
+                3,
+            ));
+            let coffee_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(
+                &build_mug_espresso_mesh(),
+                2,
+            ));
             hero_indices.push(spawn_studio_object(
                 &mut world,
                 STUDIO_OBJ_MUG_BODY,
@@ -855,9 +868,12 @@ pub(crate) fn build_studio_preset_world_detailed(
             world.get_mut_principled_materials().push(bulb_mat);
             let (shade_mesh, stem_mesh, bulb_mesh): (Mesh3D, Mesh3D, Mesh3D) =
                 build_studio_lamp_meshes();
-            let shade_id: usize = world.register_mesh(build_qem_lod_chain(&shade_mesh, 3));
-            let stem_id: usize = world.register_mesh(build_qem_lod_chain(&stem_mesh, 3));
-            let bulb_id: usize = world.register_mesh(build_qem_lod_chain(&bulb_mesh, 2));
+            let shade_id: usize =
+                world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(&shade_mesh, 3));
+            let stem_id: usize =
+                world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(&stem_mesh, 3));
+            let bulb_id: usize =
+                world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(&bulb_mesh, 2));
             hero_indices.push(spawn_studio_object(
                 &mut world,
                 STUDIO_OBJ_LAMP_SHADE,
@@ -881,8 +897,10 @@ pub(crate) fn build_studio_preset_world_detailed(
             ));
         }
         BlenderStudioPreset::CeramicVase => {
-            let vase_id: usize =
-                world.register_mesh(build_qem_lod_chain(&build_ceramic_vase_mesh(), 3));
+            let vase_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(
+                &build_ceramic_vase_mesh(),
+                3,
+            ));
             hero_indices.push(spawn_studio_object(
                 &mut world,
                 STUDIO_OBJ_VASE_BODY,
@@ -892,8 +910,10 @@ pub(crate) fn build_studio_preset_world_detailed(
             ));
         }
     }
-    let plinth_id: usize =
-        world.register_mesh(build_qem_lod_chain(&build_turntable_plinth_mesh(), 2));
+    let plinth_id: usize = world.register_mesh(Euv3dBakeConfig::build_qem_lod_chain(
+        &build_turntable_plinth_mesh(),
+        2,
+    ));
     let _: usize = spawn_studio_object(
         &mut world,
         STUDIO_OBJ_PLINTH,
@@ -923,7 +943,7 @@ pub(crate) fn build_studio_preset_world_detailed(
 ///
 /// - `(World3D, String)` - Loaded `World3D` scene and human-readable format provenance summary.
 #[must_use]
-pub fn build_studio_preset_world(preset: BlenderStudioPreset) -> (World3D, String) {
+pub(crate) fn build_studio_preset_world(preset: BlenderStudioPreset) -> (World3D, String) {
     let (world, _, provenance, _): (World3D, Vec<usize>, String, String) =
         build_studio_preset_world_detailed(preset);
     (world, provenance)
@@ -998,7 +1018,7 @@ pub(crate) fn apply_studio_camera_preset(
     if let Ok(mut guard) = world_rc.try_borrow_mut() {
         let _: bool = guard.set_active_scene_camera(None);
     }
-    notify_frame_needed();
+    Context::notify_frame_needed();
 }
 
 /// Mounts a theme-reactive KPI telemetry card reading live metric strings without rebuilding scene nodes.
@@ -1024,7 +1044,7 @@ where
     CaptionFn: Fn() -> String + 'static,
 {
     let card_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let palette: ThemePalette = live.get_palette();
         let geometry: ThemeGeometry = live.get_geometry();
         style! {
@@ -1040,7 +1060,7 @@ where
         }
     };
     let label_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(11.5))
@@ -1050,7 +1070,7 @@ where
         }
     };
     let value_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(17.0))
@@ -1061,7 +1081,7 @@ where
         }
     };
     let caption_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(11.0))
@@ -1124,7 +1144,7 @@ where
         Space::Gap(Length::Number(SPACE_SM))
     };
     let lbl_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::Medium)
@@ -1135,7 +1155,7 @@ where
         }
     };
     let val_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Text::Size(Length::Number(11.5))
             Text::Family(FontFamily::Monospace)
@@ -1144,7 +1164,7 @@ where
         }
     };
     let track_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Flex::Direction(FlexDirection::Row)
             Width::Size(Length::Percent(100.0))
@@ -1155,7 +1175,7 @@ where
         }
     };
     let fill_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let pct: f32 = fraction_fn().clamp(0.0, 1.0) * 100.0;
         let fill_color: Color = if pct >= 95.0 {
             live.get_palette().get_warning()
@@ -1236,7 +1256,7 @@ fn mount_blender_studio_tab(
             Space::Gap(Length::Number(SPACE_MD))
         }
     };
-    let vp_sig: Signal<Size> = use_viewport_size();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let vp_height_style = move || -> Style {
         let viewport_height: f32 =
             adaptive_viewport_height(vp_sig.get().get_height()).clamp(320.0, 520.0);
@@ -1284,7 +1304,7 @@ fn mount_blender_studio_tab(
     };
     let status_text = move || -> String { status_sig.get() };
     let mono_muted_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -1293,7 +1313,7 @@ fn mount_blender_studio_tab(
         }
     };
     let pick_text_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_palette: ThemePalette = live.get_palette();
         let safe_fg: Color = live_palette
             .readable_foreground_with(live_palette.get_primary(), live_palette.get_card());
@@ -1306,7 +1326,7 @@ fn mount_blender_studio_tab(
         }
     };
     let sec_lbl_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -1315,7 +1335,7 @@ fn mount_blender_studio_tab(
         }
     };
     let slider_lbl_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(11.5))
@@ -1519,7 +1539,7 @@ fn mount_blender_studio_tab(
         {
             runtime.rotate_turntable(-BLENDER_TURNTABLE_STEP_RAD);
         }
-        notify_frame_needed();
+        Context::notify_frame_needed();
     };
     let runtime_rot_right: Rc<RefCell<Option<BlenderStudioRuntime>>> = Rc::clone(&runtime_cell);
     let on_rot_right = move |_: &Event| {
@@ -1528,7 +1548,7 @@ fn mount_blender_studio_tab(
         {
             runtime.rotate_turntable(BLENDER_TURNTABLE_STEP_RAD);
         }
-        notify_frame_needed();
+        Context::notify_frame_needed();
     };
     let on_cycle_tint = move |_: &Event| {
         let next_idx: usize =
@@ -1772,7 +1792,7 @@ fn mount_blender_stress_tab(
             Space::Gap(Length::Number(SPACE_MD))
         }
     };
-    let vp_sig: Signal<Size> = use_viewport_size();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let vp_height_style = move || -> Style {
         let viewport_height: f32 =
             adaptive_viewport_height(vp_sig.get().get_height()).clamp(280.0, 460.0);
@@ -1784,7 +1804,7 @@ fn mount_blender_stress_tab(
     };
     let tele_sig: Signal<BlenderStudioTelemetry> = signals.get_telemetry();
     let mono_muted_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -1793,7 +1813,7 @@ fn mount_blender_stress_tab(
         }
     };
     let sec_lbl_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -2170,27 +2190,27 @@ fn create_blender_sync_scope(
             let current_tab: usize = signals.get_active_tab().get();
             if current_tab == 1 {
                 state_tab.ensure_blender_stress_lab_ready();
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         });
         let _: Effect = Effect::new(move || {
             let next_preset: usize = signals.get_preset_idx().get();
             if prev_preset.replace(next_preset) != next_preset {
                 state_preset.switch_blender_preset(next_preset);
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         });
         let _: Effect = Effect::new(move || {
             let idx: usize = signals.get_debug_view_idx().get();
             let mode: EuvViewport3DDebugView = EuvViewport3DDebugView::from_index(idx);
             let _: bool = signals.get_debug_view().set_if_changed(mode);
-            notify_frame_needed();
+            Context::notify_frame_needed();
         });
         let _: Effect = Effect::new(move || {
             let next_mode: usize = signals.get_vram_budget_idx().get();
             if prev_vram.replace(next_mode) != next_mode {
                 state_vram.set_blender_vram_budget_mode(next_mode);
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
         });
         let _: Effect = Effect::new(move || {
@@ -2200,7 +2220,7 @@ fn create_blender_sync_scope(
                 let _: bool = guard.set_collection_visible(BLENDER_COL_HERO, hero_vis);
                 let _: bool = guard.set_collection_visible(BLENDER_COL_PROPS, props_vis);
             }
-            notify_frame_needed();
+            Context::notify_frame_needed();
         });
         Effect::new(move || {
             let tint_idx: usize =
@@ -2217,7 +2237,7 @@ fn create_blender_sync_scope(
                 &world_mat,
                 (base_c, metallic, roughness, clearcoat, emissive),
             );
-            notify_frame_needed();
+            Context::notify_frame_needed();
         })
     });
     scope
@@ -2233,7 +2253,7 @@ fn create_blender_sync_scope(
 /// # Returns
 ///
 /// - `NodeId` - Mounted `/blender` showcase page handle.
-pub fn mount_blender_studio_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_blender_studio_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let handles: BlenderViewportHandles = state.get_blender_handles().clone();
     let signals: BlenderStudioSignals = state.blender_group();
     let (init_metrics, sdna_summary): (BlenderObjectMetrics, String) = {
@@ -2296,7 +2316,7 @@ pub fn mount_blender_studio_page(state: &ShowcaseState, tokens: ThemeTokens) -> 
     let sync_scope: Scope =
         create_blender_sync_scope(state, signals, Rc::clone(handles.get_studio_world()));
     let focus_state: ShowcaseState = state.clone();
-    let focus_ctx: Context = current_context();
+    let focus_ctx: Context = Context::current();
     let (focus_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let active_tab: usize = signals.get_active_tab().get();
@@ -2311,7 +2331,7 @@ pub fn mount_blender_studio_page(state: &ShowcaseState, tokens: ThemeTokens) -> 
             } else {
                 BLENDER_VP_STRESS_TITLE
             };
-            with_context(focus_ctx.clone(), || {
+            Context::with(focus_ctx.clone(), || {
                 if focus_state.record_visible_game_viewport(ROUTE_BLENDER, label) {
                     let _: bool = focus_state.focus_primary_game_viewport(ROUTE_BLENDER);
                 }
@@ -2344,7 +2364,7 @@ pub fn mount_blender_studio_page(state: &ShowcaseState, tokens: ThemeTokens) -> 
             { stress_tab }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(page, sync_scope);

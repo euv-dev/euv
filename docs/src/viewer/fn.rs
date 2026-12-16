@@ -38,22 +38,6 @@ fn is_safe_catalog_name(name: &str) -> bool {
     parts.iter().all(|seg: &&str| is_safe_catalog_segment(seg))
 }
 
-/// Validates that a digest string is a 64-character lowercase hexadecimal SHA-256 hash.
-///
-/// # Arguments
-///
-/// - `&str` - Candidate SHA-256 digest string.
-///
-/// # Returns
-///
-/// - `bool` - `true` when properly formatted.
-fn is_valid_sha256_hex(digest: &str) -> bool {
-    digest.len() == 64
-        && digest
-            .bytes()
-            .all(|blue_val: u8| blue_val.is_ascii_hexdigit() && !blue_val.is_ascii_uppercase())
-}
-
 /// Parses and validates a `/api/page-artifacts` JSON response into `DocsCatalogArtifact` entries.
 ///
 /// # Arguments
@@ -63,7 +47,7 @@ fn is_valid_sha256_hex(digest: &str) -> bool {
 /// # Returns
 ///
 /// - `Result<Vec<DocsCatalogArtifact>, String>` - Validated catalog artifacts or shape error message.
-pub fn parse_catalog_artifacts_json(raw: &str) -> Result<Vec<DocsCatalogArtifact>, String> {
+pub(crate) fn parse_catalog_artifacts_json(raw: &str) -> Result<Vec<DocsCatalogArtifact>, String> {
     let val: Value = serde_json::from_str(raw).map_err(|_| DOCS_CATALOG_ERR_SHAPE.to_string())?;
     if val.get(DOCS_CATALOG_FIELD_SUCCESS).and_then(Value::as_bool) == Some(false) {
         return Err(DOCS_CATALOG_ERR_SHAPE.to_string());
@@ -118,7 +102,7 @@ pub fn parse_catalog_artifacts_json(raw: &str) -> Result<Vec<DocsCatalogArtifact
             .and_then(Value::as_str)
             .ok_or_else(|| DOCS_CATALOG_ERR_SHAPE.to_string())?
             .to_string();
-        if !is_valid_sha256_hex(&sha256) {
+        if !DynamicCrypto::is_valid_sha256_hex(&sha256) {
             return Err(DOCS_CATALOG_ERR_SHAPE.to_string());
         }
         let updated_at: i64 = entry
@@ -152,7 +136,7 @@ pub fn parse_catalog_artifacts_json(raw: &str) -> Result<Vec<DocsCatalogArtifact
 ///
 /// - `String` - Formatted size string (for example `"1.42 MB (1488976 B)"`).
 #[must_use]
-pub fn format_catalog_bytes(bytes: u64) -> String {
+pub(crate) fn format_catalog_bytes(bytes: u64) -> String {
     if bytes >= 1_048_576 {
         let mb: f64 = (bytes as f64) / 1_048_576.0;
         format!("{mb:.2} MB ({bytes} B)")
@@ -174,7 +158,7 @@ pub fn format_catalog_bytes(bytes: u64) -> String {
 ///
 /// - `String` - Formatted UTC timestamp string.
 #[must_use]
-pub fn format_catalog_utc(timestamp: i64) -> String {
+pub(crate) fn format_catalog_utc(timestamp: i64) -> String {
     DateTime::from_timestamp(timestamp, 0)
         .map(|dt: DateTime<Utc>| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
         .unwrap_or_else(|| format!("{timestamp} UTC"))
@@ -404,7 +388,7 @@ pub(crate) fn normalize_docs_portable_href(href: &str, site_url: &str) -> String
     };
     let rest: &str = origin_raw.get(scheme_len..).unwrap_or_default();
     let host_end: usize = rest.find('/').unwrap_or(rest.len());
-    let origin: &str = safe_utf8_prefix(origin_raw, scheme_len + host_end);
+    let origin: &str = SafeSync::utf8_prefix(origin_raw, scheme_len + host_end);
     if trimmed.len() >= origin.len()
         && trimmed
             .get(..origin.len())
@@ -455,8 +439,8 @@ pub(crate) fn navigate_doc_href_in_state(href: &str, state: &DocsViewerState) {
                     false
                 }
             };
-            request_shell_chrome_reveal();
-            notify_frame_needed();
+            EuvFullscreenContext::request_shell_chrome_reveal();
+            Context::notify_frame_needed();
         }
         return;
     }
@@ -472,7 +456,7 @@ pub(crate) fn navigate_doc_href_in_state(href: &str, state: &DocsViewerState) {
         open_browser_url(trimmed, true);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let _: bool = open_external_url(trimmed);
+            let _: bool = SystemCapabilities::open_external_url(trimmed);
         }
         return;
     }
@@ -523,8 +507,8 @@ pub(crate) fn navigate_doc_href_in_state(href: &str, state: &DocsViewerState) {
                 false
             }
         };
-        request_shell_chrome_reveal();
-        notify_frame_needed();
+        EuvFullscreenContext::request_shell_chrome_reveal();
+        Context::notify_frame_needed();
     }
 }
 
@@ -554,7 +538,7 @@ fn navigate_doc_href_resolved(
         let anchor: String = DocSite::decode_percent_utf8(raw_anchor);
         if !anchor.is_empty() {
             let _: bool = active_toc_slug.set_if_changed(anchor);
-            request_shell_chrome_reveal();
+            EuvFullscreenContext::request_shell_chrome_reveal();
         }
         return true;
     }
@@ -571,14 +555,14 @@ fn navigate_doc_href_resolved(
     if clean == DOCS_DIRECTORY_ROUTE {
         let _: bool = active_route.set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
         let _: bool = active_toc_slug.set_if_changed(String::new());
-        request_shell_chrome_reveal();
+        EuvFullscreenContext::request_shell_chrome_reveal();
         return true;
     }
     let current_route: String = active_route.get_untracked();
     if let Some(page) = site.resolve_doc_link(current_route.as_str(), trimmed) {
         let _: bool = active_route.set_if_changed(page.get_route().clone());
         let _: bool = active_toc_slug.set_if_changed(String::new());
-        request_shell_chrome_reveal();
+        EuvFullscreenContext::request_shell_chrome_reveal();
         true
     } else {
         false
@@ -672,7 +656,7 @@ async fn fetch_catalog_wasm() -> Result<Vec<DocsCatalogArtifact>, String> {
 /// # Returns
 ///
 /// - `NodeId` - Mounted catalog section container node.
-pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeId {
     let lang: String = state.get_site().resolved_lang().to_string();
     let [
         title_lbl,
@@ -685,7 +669,7 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
     ]: [&'static str; 7] = catalog_locale_labels(&lang);
     let state_body: DocsViewerState = state.clone();
     let build_catalog_children = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let palette: ThemePalette = live_tok.get_palette();
         let is_loading: bool = state_body.get_catalog_loading().get();
         let is_error: bool = state_body.get_catalog_error().get();
@@ -756,15 +740,19 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
             let copy_press_sig: Signal<bool> = Signal::new(false);
             let copy_timer_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
             let copy_timer_click: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
-            let sha_copy_ctx: Context = current_context();
+            let sha_copy_ctx: Context = Context::current();
             let ctx_for_copy: Context = sha_copy_ctx.clone();
             let sha_open_sig: Signal<bool> = Signal::new(false);
             let on_copy_sha = move |_: &Event| {
                 let _: bool = ctx_for_copy.copy_to_clipboard(&sha_copy_val);
                 let _: bool = copied_sig.set_if_changed(true);
-                schedule_copy_feedback_reset(&ctx_for_copy, &copy_timer_click, move || {
-                    let _: bool = copied_sig.set_if_changed(false);
-                });
+                EuvFullscreenButton::schedule_copy_feedback_reset(
+                    &ctx_for_copy,
+                    &copy_timer_click,
+                    move || {
+                        let _: bool = copied_sig.set_if_changed(false);
+                    },
+                );
             };
             let on_copy_enter = move |_: &Event| {
                 let _: bool = copy_hov_sig.set_if_changed(true);
@@ -780,8 +768,8 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                 let _: bool = copy_press_sig.set_if_changed(false);
             };
             let copy_btn_style = move || -> Style {
-                let live_tokens: ThemeTokens = use_live_tokens(tokens);
-                let mut button_style: Style = toolbar_action_button_style(
+                let live_tokens: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+                let mut button_style: Style = EuvFullscreenButton::toolbar_action_button_style(
                     live_tokens,
                     false,
                     copy_hov_sig.get(),
@@ -794,9 +782,10 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                 button_style
             };
             let copy_lbl_style = move || -> Style {
-                let live_palette: ThemePalette = use_live_tokens(tokens).get_palette();
+                let live_palette: ThemePalette =
+                    UiThemeState::use_live_tokens(tokens).get_palette();
                 let surf: SurfaceColors =
-                    resolve_toolbar_action_surface(live_palette, false, false);
+                    EuvFullscreenButton::resolve_toolbar_action_surface(live_palette, false, false);
                 style! {
                     Text::Size(Length::Number(12.0))
                     Text::Weight(FontWeight::Medium)
@@ -831,7 +820,7 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
             let copy_timer_cleanup: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
             let sha_cleanup_ctx: Context = sha_copy_ctx.clone();
             let (copy_cleanup_scope, _): (Scope, ()) = Scope::run(|_: Scope| {
-                on_cleanup(move || {
+                ReactiveRuntime::on_cleanup(move || {
                     let pending_id: u64 = copy_timer_cleanup.replace(0);
                     sha_cleanup_ctx.cancel_timeout(pending_id);
                 });
@@ -859,7 +848,7 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                     }
                 }
             };
-            current_context().get_scene().with_write(
+            Context::current().get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.attach_scope(sha_body, copy_cleanup_scope);
                 },
@@ -873,11 +862,11 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                 let _: bool = card_hov.set_if_changed(false);
             };
             let card_wrap_style = move || -> Style {
-                let tok: ThemeTokens = use_live_tokens(tokens);
+                let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 docs_interactive_card_style(tok, true, card_hov.get(), None)
             };
             let art_title_style = move || -> Style {
-                let live_tok_now: ThemeTokens = use_live_tokens(tokens);
+                let live_tok_now: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 let lp: ThemePalette = live_tok_now.get_palette();
                 let lg: ThemeGeometry = live_tok_now.get_geometry();
                 style! {
@@ -888,7 +877,7 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
                 }
             };
             let art_sub_style = move || -> Style {
-                let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+                let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
                 style! {
                     Width::Size(Length::Percent(100.0))
                     Text::Size(Length::Number(13.0))
@@ -981,7 +970,7 @@ pub fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -> NodeI
 ///
 /// - `String` - Relative URL prefix reaching the built site root (`"./"`, `"../"`, ...).
 #[must_use]
-pub fn asset_base_for_locale_prefix(locale_prefix: &str) -> String {
+pub(crate) fn asset_base_for_locale_prefix(locale_prefix: &str) -> String {
     let depth: usize = locale_prefix
         .trim()
         .split('/')
@@ -1005,7 +994,7 @@ pub fn asset_base_for_locale_prefix(locale_prefix: &str) -> String {
 ///
 /// - `String` - Relative navigation href targeting the destination locale directory.
 #[must_use]
-pub fn resolve_locale_switch_href(
+pub(crate) fn resolve_locale_switch_href(
     active_locale_prefix: &str,
     target_locale_prefix: &str,
 ) -> String {
@@ -1033,7 +1022,7 @@ pub fn resolve_locale_switch_href(
 ///
 /// - `String` - Locale-switch URL preserving the current page route and optional `#anchor`.
 #[must_use]
-pub fn build_locale_switch_url(
+pub(crate) fn build_locale_switch_url(
     base_url: &str,
     target_locale_prefix: &str,
     active_route: &str,
@@ -1085,7 +1074,10 @@ pub fn build_locale_switch_url(
 ///
 /// - `String` - Normalized site-root directory path ending in `'/'` (for example `"/pages/docs/"`).
 #[must_use]
-pub fn resolve_site_root_from_pathname(pathname: &str, active_locale_prefix: &str) -> String {
+pub(crate) fn resolve_site_root_from_pathname(
+    pathname: &str,
+    active_locale_prefix: &str,
+) -> String {
     let mut trimmed: &str = pathname.trim();
     if trimmed.is_empty() {
         return asset_base_for_locale_prefix(active_locale_prefix);
@@ -1211,7 +1203,7 @@ fn docs_rounded_stroke(
 ///
 /// - `&'static str` - Clean display title shown in theme dropdown menus.
 #[must_use]
-pub fn docs_scheme_display_label(scheme: DesignScheme) -> &'static str {
+pub(crate) fn docs_scheme_display_label(scheme: DesignScheme) -> &'static str {
     scheme.display_label()
 }
 
@@ -1598,7 +1590,9 @@ fn draw_docs_tree_chevron(
 ///
 /// - `Vec<(String, String, bool, String, String)>` - Non-empty ordered footer segments ready for symmetrical `|` rendering.
 #[must_use]
-pub fn build_docs_footer_segments(site: &DocSite) -> Vec<(String, String, bool, String, String)> {
+pub(crate) fn build_docs_footer_segments(
+    site: &DocSite,
+) -> Vec<(String, String, bool, String, String)> {
     let non_icp_url: String = if site.get_footer_link().trim().is_empty() {
         DOCS_DEFAULT_REPO_URL.to_string()
     } else {
@@ -1656,7 +1650,7 @@ pub fn build_docs_footer_segments(site: &DocSite) -> Vec<(String, String, bool, 
 /// # Returns
 ///
 /// - `NodeId` - Mounted centered footer container handle.
-pub fn mount_docs_footer(site: &DocSite, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_docs_footer(site: &DocSite, tokens: ThemeTokens) -> NodeId {
     mount_docs_footer_with_recorder(site, tokens, None)
 }
 
@@ -1703,9 +1697,9 @@ fn mount_docs_footer_with_recorder(
         };
         let icon_node_opt: Option<NodeId> = if !icon_url.is_empty() {
             let resolved_icon: String =
-                resolve_markdown_asset_url(icon_url.as_str(), asset_base.as_str());
-            if let Some(buf) = cached_network_image(&resolved_icon) {
-                let ctx: Context = current_context();
+                EuvMarkdown::resolve_asset_url(icon_url.as_str(), asset_base.as_str());
+            if let Some(buf) = Context::cached_network_image(&resolved_icon) {
+                let ctx: Context = Context::current();
                 Some(ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         let computed_style: Style = style! {
@@ -1744,7 +1738,7 @@ fn mount_docs_footer_with_recorder(
             }
         };
         let seg_row_style = move || -> Style {
-            let tok: ThemeTokens = use_live_tokens(tokens);
+            let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let lp: ThemePalette = tok.get_palette();
             let lg: ThemeGeometry = tok.get_geometry();
             let hovered: bool = has_link && seg_hov.get();
@@ -1946,7 +1940,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
         let dir_route_sig: Signal<String> = state.get_active_route();
         let on_browse_dir = move |_: &Event| {
             let _: bool = dir_route_sig.set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
-            request_shell_chrome_reveal();
+            EuvFullscreenContext::request_shell_chrome_reveal();
         };
         action_buttons.push(view! {
             EuvButton {
@@ -2069,7 +2063,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                 }
             };
             let feat_card_style = move || -> Style {
-                let tok: ThemeTokens = use_live_tokens(tokens);
+                let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 docs_interactive_card_style(
                     tok,
                     has_link,
@@ -2078,7 +2072,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                 )
             };
             let feat_title_style = move || -> Style {
-                let tok: ThemeTokens = use_live_tokens(tokens);
+                let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 let lp: ThemePalette = tok.get_palette();
                 style! {
                     Width::Size(Length::Percent(100.0))
@@ -2089,7 +2083,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                 }
             };
             let feat_detail_style = move || -> Style {
-                let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+                let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
                 let mut detail_st: Style = style! {
                     Flex::Grow(FlexFactor::One)
                     Flex::Shrink(FlexFactor::One)
@@ -2134,7 +2128,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
             .default_expanded(false)
             .selected(home_tree_sel)
             .mount();
-        let ctx_tree: Context = current_context();
+        let ctx_tree: Context = Context::current();
         let (nav_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 if let Some(dest) = home_tree_sel.get()
@@ -2142,7 +2136,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
                 {
                     let _: bool = home_tree_sel.set_if_changed(None);
                     let _: bool = active_route_hub.set_if_changed(dest);
-                    request_shell_chrome_reveal();
+                    EuvFullscreenContext::request_shell_chrome_reveal();
                 }
             })
         });
@@ -2195,7 +2189,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
         stat_grid_builder = stat_grid_builder.card(card);
     }
     let stat_grid: NodeId = stat_grid_builder.mount();
-    let hero_brand_logo: ImageBuffer = euv_brand_logo_image();
+    let hero_brand_logo: ImageBuffer = EuvBrandLogo::image();
     let home_outer_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::AlignItems(AlignItems::Center)
@@ -2236,9 +2230,9 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_SM))
     };
-    let vp_home: Signal<Size> = current_context().get_viewport_size();
+    let vp_home: Signal<Size> = Context::current().get_viewport_size();
     let text_tertiary_style = move || -> Style {
-        let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         let compact: bool = vp_home.get().get_width() < DOCS_COMPACT_SEARCH_BREAKPOINT;
         style! {
             Width::Size(Length::Percent(100.0))
@@ -2248,7 +2242,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
         }
     };
     let text_quaternary_style = move || -> Style {
-        let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         let compact: bool = vp_home.get().get_width() < DOCS_COMPACT_SEARCH_BREAKPOINT;
         style! {
             Width::Size(Length::Percent(100.0))
@@ -2614,7 +2608,7 @@ fn scroll_doc_to_toc_slug_cached(
     let content_y: f32 =
         (heading_bounds.get_y() - scroll_bounds.get_y() + cur_scroll.get_y().max(0.0)).max(0.0);
     let max_scroll: f32 = (content_h - scroll_view_h).max(0.0);
-    let target_y: f32 = safe_clamp_f32(content_y - 16.0, 0.0, max_scroll);
+    let target_y: f32 = SafeSync::clamp_f32(content_y - 16.0, 0.0, max_scroll);
     tree.set_scroll_offset(scroll_id, Point::new(cur_scroll.get_x(), target_y));
     tree.mark_dirty(scroll_id, DIRTY_PAINT);
     Some(target_y)
@@ -2686,7 +2680,7 @@ fn scroll_node_into_scroll_view(
         return true;
     }
     let rel_top: f32 = cur_off.get_y() + (item_top - view_top);
-    let centered: f32 = safe_clamp_f32(rel_top - (view_h - item_h) * 0.5, 0.0, max_scroll);
+    let centered: f32 = SafeSync::clamp_f32(rel_top - (view_h - item_h) * 0.5, 0.0, max_scroll);
     if (centered - cur_off.get_y()).abs() > 0.5 {
         tree.set_scroll_offset(scroll_id, Point::new(cur_off.get_x(), centered));
         tree.mark_dirty(scroll_id, DIRTY_PAINT);
@@ -2929,7 +2923,7 @@ fn mount_docs_toc_tree_branch(
     let hovered_sig: Signal<bool> = Signal::new(false);
     let slug_for_style: String = slug_owned.clone();
     let row_style = move || -> Style {
-        let tok: ThemeTokens = use_live_tokens(tokens);
+        let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = tok.get_palette();
         let is_active: bool = active_slug.get() == slug_for_style;
         let active_bg: Option<Color> = is_active.then(|| lp.get_primary().multiply_alpha(0.10));
@@ -2946,7 +2940,7 @@ fn mount_docs_toc_tree_branch(
     };
     let slug_for_bar: String = slug_owned.clone();
     let bar_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         let is_active: bool = active_slug.get() == slug_for_bar;
         let is_hov: bool = hovered_sig.get();
         let bar_bg: Color = if is_active {
@@ -2969,7 +2963,7 @@ fn mount_docs_toc_tree_branch(
     };
     let slug_for_txt: String = slug_owned.clone();
     let txt_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         let is_active: bool = active_slug.get() == slug_for_txt;
         let is_hov: bool = hovered_sig.get();
         let fg: Color = if is_active {
@@ -3014,7 +3008,7 @@ fn mount_docs_toc_tree_branch(
         let _: bool = expanded_sig.set(!expanded_sig.get_untracked());
     };
     let paint_chev = move |bounds: Rect, display_list: &mut DisplayList| {
-        let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         draw_docs_tree_chevron(
             bounds,
             display_list,
@@ -3054,7 +3048,7 @@ fn mount_docs_toc_tree_branch(
         }
     };
     let guide_line_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         style! {
             Width::Size(Length::Number(1.0))
             Flex::Shrink(FlexFactor::None)
@@ -3137,12 +3131,12 @@ fn mount_docs_toc_tree_branch(
         let _: Option<NodeId> = map.insert(slug_owned, row_node);
     }
     if has_children {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let scale_factor: SceneHandle = ctx.get_scene().clone();
         let (chev_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let _: bool = expanded_sig.get();
-                let _: ThemeTokens = use_live_tokens(tokens);
+                let _: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 scale_factor.with_write(
                     |tree: &mut SceneTree| {
                         tree.mark_dirty(chev_canvas, DIRTY_PAINT);
@@ -3212,7 +3206,7 @@ fn mount_docs_tree_toc(
         .collect();
     let title_owned: String = title.to_string();
     let container_style = move || -> Style {
-        let tok: ThemeTokens = use_live_tokens(tokens);
+        let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = tok.get_palette();
         let lg: ThemeGeometry = tok.get_geometry();
         let card_s: SurfaceColors = lp.surface(SurfaceRole::Card);
@@ -3228,7 +3222,7 @@ fn mount_docs_tree_toc(
         }
     };
     let header_txt_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
@@ -3242,7 +3236,7 @@ fn mount_docs_tree_toc(
         }
     };
     let count_pill_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         style! {
             Height::Size(Length::Number(18.0))
             Space::Padding(Edges::symmetric(0.0, 6.0))
@@ -3254,7 +3248,7 @@ fn mount_docs_tree_toc(
         }
     };
     let count_txt_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         style! {
             Flex::AlignSelf(AlignSelf::Center)
             Text::Size(Length::Number(11.0))
@@ -3263,7 +3257,7 @@ fn mount_docs_tree_toc(
         }
     };
     let hdr_divider_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         let is_open: bool = open_sig.get();
         style! {
             Layout::Display(if is_open { Display::Flex } else { Display::None })
@@ -3273,8 +3267,8 @@ fn mount_docs_tree_toc(
         }
     };
     let paint_toc_icon = move |bounds: Rect, display_list: &mut DisplayList| {
-        let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
-        draw_euv_icon(
+        let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
+        EuvIcon::draw(
             EuvIconName::Menu,
             bounds,
             display_list,
@@ -3306,7 +3300,7 @@ fn mount_docs_tree_toc(
         }
     };
     let paint_hdr_chev = move |bounds: Rect, display_list: &mut DisplayList| {
-        let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         draw_docs_tree_chevron(
             bounds,
             display_list,
@@ -3381,12 +3375,12 @@ fn mount_docs_tree_toc(
         }
     };
     if collapsible_card {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let scale_factor: SceneHandle = ctx.get_scene().clone();
         let (hdr_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let _: bool = open_sig.get();
-                let _: ThemeTokens = use_live_tokens(tokens);
+                let _: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 scale_factor.with_write(
                     |tree: &mut SceneTree| {
                         tree.mark_dirty(hdr_chev, DIRTY_PAINT);
@@ -3470,7 +3464,7 @@ fn mount_docs_password_gate(
         }
     };
     let err_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         style! {
             Layout::Display(if wrong_sig.get() {
                 Display::Flex
@@ -3532,7 +3526,7 @@ fn mount_docs_password_gate(
 /// # Returns
 ///
 /// - `NodeId` - Mounted article page container node.
-pub fn mount_doc_page_with_context(
+pub(crate) fn mount_doc_page_with_context(
     page: &DocPage,
     state: &DocsViewerState,
     tokens: ThemeTokens,
@@ -3548,7 +3542,7 @@ pub fn mount_doc_page_with_context(
         let secret_owned: String = secret.trim().to_string();
         let unlocked_sig: Signal<Vec<String>> = state.get_unlocked_passwords();
         let build_gated = move || -> Vec<NodeId> {
-            let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+            let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
             let unlocked: bool = unlocked_sig
                 .get()
                 .iter()
@@ -3652,10 +3646,10 @@ fn mount_section_index_child_grid(
         };
         let on_click_card = move |_: &Event| {
             let _: bool = active_route.set_if_changed(dest_route.clone());
-            request_shell_chrome_reveal();
+            EuvFullscreenContext::request_shell_chrome_reveal();
         };
         let wrap_style = move || -> Style {
-            let tok: ThemeTokens = use_live_tokens(tokens);
+            let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let mut style: Style = docs_interactive_card_style(tok, true, hov_sig.get(), None);
             style
                 .get_mut_layout()
@@ -3670,7 +3664,7 @@ fn mount_section_index_child_grid(
             Flex::Shrink(FlexFactor::None)
         };
         let title_style = move || -> Style {
-            let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+            let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
             style! {
                 Flex::Grow(FlexFactor::One)
                 Flex::Shrink(FlexFactor::One)
@@ -3682,7 +3676,7 @@ fn mount_section_index_child_grid(
             }
         };
         let sum_style = move || -> Style {
-            let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+            let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
             let mut st: Style = style! {
                 Flex::Grow(FlexFactor::One)
                 Flex::Shrink(FlexFactor::One)
@@ -3844,8 +3838,8 @@ pub(crate) fn docs_search_modal_metrics(
     viewport: Size,
     safe: SafeAreaInsets,
 ) -> (f32, f32, f32, f32) {
-    let width: f32 = safe_clamp_f32(viewport.get_width(), 0.0, f32::MAX);
-    let height: f32 = safe_clamp_f32(viewport.get_height(), 0.0, f32::MAX);
+    let width: f32 = SafeSync::clamp_f32(viewport.get_width(), 0.0, f32::MAX);
+    let height: f32 = SafeSync::clamp_f32(viewport.get_height(), 0.0, f32::MAX);
     let safe_left: f32 = safe.get_left().max(0.0);
     let safe_right: f32 = safe.get_right().max(0.0);
     let safe_top: f32 = safe.get_top().max(0.0);
@@ -3853,7 +3847,7 @@ pub(crate) fn docs_search_modal_metrics(
     let margin: f32 = if width < 480.0 { SPACE_SM } else { SPACE_MD };
     let available_width: f32 = (width - safe_left - safe_right - margin * 2.0).max(0.0);
     let modal_width: f32 = available_width.min(DOCS_SEARCH_MODAL_MAX_WIDTH);
-    let top: f32 = safe_clamp_f32(height * 0.08, SPACE_SM, DOCS_SEARCH_MODAL_MAX_TOP);
+    let top: f32 = SafeSync::clamp_f32(height * 0.08, SPACE_SM, DOCS_SEARCH_MODAL_MAX_TOP);
     let available_height: f32 = (height - safe_top - safe_bottom - top * 2.0).max(0.0);
     let max_height: f32 = available_height.min(DOCS_SEARCH_MODAL_MAX_HEIGHT);
     let list_height: f32 = (max_height - DOCS_SEARCH_MODAL_CHROME_HEIGHT).max(0.0);
@@ -4025,12 +4019,12 @@ fn mount_unlocked_doc_article(
                 let _: bool = crumb_state
                     .get_active_route()
                     .set_if_changed(target_route.clone());
-                request_shell_chrome_reveal();
-                notify_frame_needed();
+                EuvFullscreenContext::request_shell_chrome_reveal();
+                Context::notify_frame_needed();
             }
         })
     });
-    current_context().get_scene().with_write(
+    Context::current().get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(breadcrumb_node, crumb_scope);
         },
@@ -4086,7 +4080,7 @@ fn mount_unlocked_doc_article(
         Some(state.get_last_opened_url()),
     );
     let has_toc: bool = !page.get_toc().is_empty();
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let pager_scene: SceneHandle = ctx.get_scene().clone();
@@ -4310,7 +4304,7 @@ fn mount_unlocked_doc_article(
                 false
             }
         };
-        notify_frame_needed();
+        Context::notify_frame_needed();
     });
     let right_toc_widget: NodeId = mount_docs_tree_toc(
         page.get_toc(),
@@ -4564,7 +4558,7 @@ fn mount_unlocked_doc_article(
                             })
                             .unwrap_or((0.0, 0.0));
                         let max_scroll: f32 = (content_h - scroll_rect.get_height()).max(0.0);
-                        let clamped_y: f32 = safe_clamp_f32(*saved_y, 0.0, max_scroll);
+                        let clamped_y: f32 = SafeSync::clamp_f32(*saved_y, 0.0, max_scroll);
                         tree.set_scroll_offset(scroll_id, Point::new(cur_x, clamped_y));
                         tree.mark_dirty(scroll_id, DIRTY_PAINT);
                         let valid_saved: Option<String> =
@@ -4648,8 +4642,11 @@ fn mount_unlocked_doc_article(
                                 .unwrap_or(0.0)
                                 .min(avail_h);
                             let max_sticky: f32 = (wide_rect.get_height() - toc_h).max(0.0);
-                            let sticky_y: f32 =
-                                safe_clamp_f32(pin_screen_y - wide_rect.get_y(), 0.0, max_sticky);
+                            let sticky_y: f32 = SafeSync::clamp_f32(
+                                pin_screen_y - wide_rect.get_y(),
+                                0.0,
+                                max_sticky,
+                            );
                             if let Some(item_count_primary) = tree.get_node_mut(right_toc_host) {
                                 let cur_ty: f32 = item_count_primary
                                     .style_ref()
@@ -4800,7 +4797,7 @@ fn mount_fallback_doc_blocks(page: &DocPage, asset_base: &str, tokens: ThemeToke
                     }
                     DocBlock::Paragraph(text) => {
                         EuvMarkdownParagraph {
-                            inlines: parse_markdown_inlines(text)
+                            inlines: EuvMarkdown::parse_inlines(text)
                             tokens: tokens
                             asset_base: asset_base
                         }
@@ -4857,7 +4854,7 @@ fn mount_fallback_doc_blocks(page: &DocPage, asset_base: &str, tokens: ThemeToke
 /// # Returns
 ///
 /// - `NodeId` - Mounted page container node.
-pub fn mount_doc_page(page: &DocPage, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_doc_page(page: &DocPage, tokens: ThemeTokens) -> NodeId {
     let mut meta_bar: EuvDocMetaBar = EuvDocMetaBar::new(
         page.get_section().clone(),
         page.reading_minutes(),
@@ -4969,7 +4966,7 @@ fn mount_docs_directory_link_row(
     let indent_px: f32 = SPACE_SM + (capped_depth as f32) * 10.0;
     let clickable: bool = target_route.is_some();
     let row_style = move || -> Style {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         docs_interactive_row_style(
             live_tok,
             None,
@@ -4980,7 +4977,7 @@ fn mount_docs_directory_link_row(
         )
     };
     let text_style = move || -> Style {
-        let live_palette: ThemePalette = use_live_tokens(tokens).get_palette();
+        let live_palette: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         let fg: Color = if is_dir_header {
             live_palette.get_foreground()
         } else {
@@ -5014,7 +5011,7 @@ fn mount_docs_directory_link_row(
     let on_click = move |_: &Event| {
         if let Some(route_val) = target_route.as_ref() {
             let _: bool = active_route.set_if_changed(route_val.clone());
-            request_shell_chrome_reveal();
+            EuvFullscreenContext::request_shell_chrome_reveal();
         }
     };
     let label_owned: String = label.to_string();
@@ -5093,7 +5090,7 @@ fn collect_docs_directory_rows_indexed(
 ///
 /// - `NodeId` - Mounted centered full-directory page container handle.
 fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let [projects_lbl, pages_lbl, standalone_lbl, empty_lbl]: [&'static str; 4] =
         state.directory_meta_labels();
     let [all_lbl, clear_lbl, expand_all_lbl, collapse_all_lbl]: [&'static str; 4] =
@@ -5200,7 +5197,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         let on_proj_click = move |_: &Event| {
             if let Some(target) = project_target.as_ref() {
                 let _: bool = active_route.set_if_changed(target.clone());
-                request_shell_chrome_reveal();
+                EuvFullscreenContext::request_shell_chrome_reveal();
             }
         };
         let on_toggle_enter = move |_: &Event| {
@@ -5214,7 +5211,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             let _: bool = expanded_sig.set_if_changed(next);
         };
         let card_shell_style = move || -> Style {
-            let tok: ThemeTokens = use_live_tokens(tokens);
+            let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let mut st: Style = docs_interactive_card_style(tok, false, false, None);
             let _: &mut LayoutStyle = st
                 .get_mut_layout()
@@ -5230,7 +5227,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             Space::Gap(Length::Number(SPACE_XS))
         };
         let toggle_btn_style = move || -> Style {
-            let tok: ThemeTokens = use_live_tokens(tokens);
+            let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let lp: ThemePalette = tok.get_palette();
             let lg: ThemeGeometry = tok.get_geometry();
             let bg: Color = lp
@@ -5259,14 +5256,14 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             Height::Size(Length::Number(12.0))
         };
         let paint_chev = move |bounds: Rect, display_list: &mut DisplayList| {
-            let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+            let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
             let is_open: bool = expanded_sig.get_untracked()
                 || !filter_sig.get_untracked().trim().is_empty()
                 || !selected_proj_sig.get_untracked().is_empty();
             draw_docs_tree_chevron(bounds, display_list, lp.get_muted_foreground(), is_open);
         };
         let proj_head_style = move || -> Style {
-            let live_tokens: ThemeTokens = use_live_tokens(tokens);
+            let live_tokens: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let mut st: Style = docs_interactive_row_style(
                 live_tokens,
                 None,
@@ -5294,7 +5291,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             Space::Gap(Length::Number(2.0))
         };
         let proj_title_style = move || -> Style {
-            let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+            let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
             style! {
                 Width::Size(Length::Percent(100.0))
                 Text::Size(Length::Number(15.0))
@@ -5305,7 +5302,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             }
         };
         let proj_sum_style = move || -> Style {
-            let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+            let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
             style! {
                 Width::Size(Length::Percent(100.0))
                 Text::Size(Length::Number(12.0))
@@ -5420,7 +5417,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         let standalone_expanded: Signal<bool> = Signal::new(true);
         expand_signals.push(standalone_expanded);
         let standalone_card_style = move || -> Style {
-            let tok: ThemeTokens = use_live_tokens(tokens);
+            let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let mut st: Style = docs_interactive_card_style(tok, false, false, None);
             let _: &mut LayoutStyle = st
                 .get_mut_layout()
@@ -5430,7 +5427,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             st
         };
         let standalone_title_style = move || -> Style {
-            let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+            let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
             style! {
                 Width::Size(Length::Percent(100.0))
                 Text::Size(Length::Number(15.0))
@@ -5510,7 +5507,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             let _: bool = all_hov.set_if_changed(false);
         };
         let all_chip_style = move || -> Style {
-            let tok: ThemeTokens = use_live_tokens(tokens);
+            let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let lp: ThemePalette = tok.get_palette();
             let lg: ThemeGeometry = tok.get_geometry();
             let active: bool = selected_proj_sig.get().is_empty();
@@ -5531,7 +5528,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             }
         };
         let all_chip_txt_style = move || -> Style {
-            let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+            let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
             let active: bool = selected_proj_sig.get().is_empty();
             let fg: Color = if active {
                 lp.surface(SurfaceRole::Primary).get_fg()
@@ -5580,7 +5577,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                 let _: bool = chip_hov.set_if_changed(false);
             };
             let chip_style = move || -> Style {
-                let tok: ThemeTokens = use_live_tokens(tokens);
+                let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 let lp: ThemePalette = tok.get_palette();
                 let lg: ThemeGeometry = tok.get_geometry();
                 let active: bool = selected_proj_sig.get() == key_st;
@@ -5611,7 +5608,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
                 }
             };
             let chip_txt_style = move || -> Style {
-                let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+                let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
                 let active: bool = selected_proj_sig.get() == key_txt;
                 let fg: Color = if active {
                     lp.surface(SurfaceRole::Primary).get_fg()
@@ -5665,11 +5662,11 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         Space::Gap(Length::Number(SPACE_LG))
     };
     let header_card_style = move || -> Style {
-        let tok: ThemeTokens = use_live_tokens(tokens);
+        let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         docs_interactive_card_style(tok, false, false, None)
     };
     let header_title_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(26.0))
@@ -5678,7 +5675,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         }
     };
     let header_sub_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(14.0))
@@ -5735,7 +5732,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         let _: bool = toggle_all_hov.set_if_changed(false);
     };
     let toggle_all_style = move || -> Style {
-        let tok: ThemeTokens = use_live_tokens(tokens);
+        let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = tok.get_palette();
         let lg: ThemeGeometry = tok.get_geometry();
         let surf: SurfaceColors = lp.interaction_colors(
@@ -5757,7 +5754,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         }
     };
     let toggle_all_txt_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         style! {
             Text::Size(Length::Number(13.0))
             Text::Weight(FontWeight::Medium)
@@ -5777,7 +5774,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         Space::Gap(Length::Number(SPACE_MD))
     };
     let proj_badge_pill_style = move || -> Style {
-        let tok: ThemeTokens = use_live_tokens(tokens);
+        let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let surf: SurfaceColors = tok.get_palette().surface(SurfaceRole::Primary);
         style! {
             Flex::Direction(FlexDirection::Row)
@@ -5788,7 +5785,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         }
     };
     let proj_badge_txt_style = move || -> Style {
-        let surf: SurfaceColors = use_live_tokens(tokens)
+        let surf: SurfaceColors = UiThemeState::use_live_tokens(tokens)
             .get_palette()
             .surface(SurfaceRole::Primary);
         style! {
@@ -5798,7 +5795,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         }
     };
     let page_badge_pill_style = move || -> Style {
-        let tok: ThemeTokens = use_live_tokens(tokens);
+        let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let surf: SurfaceColors = tok.get_palette().surface(SurfaceRole::Secondary);
         style! {
             Flex::Direction(FlexDirection::Row)
@@ -5809,7 +5806,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
         }
     };
     let page_badge_txt_style = move || -> Style {
-        let surf: SurfaceColors = use_live_tokens(tokens)
+        let surf: SurfaceColors = UiThemeState::use_live_tokens(tokens)
             .get_palette()
             .surface(SurfaceRole::Secondary);
         style! {
@@ -5911,7 +5908,7 @@ fn mount_docs_full_directory_page(state: &DocsViewerState, tokens: ThemeTokens) 
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let scene_filter: SceneHandle = ctx.get_scene().clone();
     let (filter_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
@@ -6050,7 +6047,8 @@ fn ensure_docs_routes_registered(state: &DocsViewerState) {
         &dir_title,
         PageRetention::Freeze,
         move |_: &EuvRouteMatch| {
-            let tok: ThemeTokens = untracked(|| dir_state.get_theme().get_tokens().get());
+            let tok: ThemeTokens =
+                ReactiveRuntime::untracked(|| dir_state.get_theme().get_tokens().get());
             mount_docs_full_directory_page(&dir_state, tok)
         },
     );
@@ -6064,7 +6062,8 @@ fn ensure_docs_routes_registered(state: &DocsViewerState) {
             &route_title,
             PageRetention::Freeze,
             move |_: &EuvRouteMatch| {
-                let tok: ThemeTokens = untracked(|| node_style.get_theme().get_tokens().get());
+                let tok: ThemeTokens =
+                    ReactiveRuntime::untracked(|| node_style.get_theme().get_tokens().get());
                 match node_style.get_site().find_by_route(&route_path) {
                     Some(point_val) => mount_doc_page_with_context(point_val, &node_style, tok),
                     None => view! {
@@ -6103,8 +6102,8 @@ fn docs_dropdown_anchor_rect(
     desired_w: f32,
     desired_h: f32,
 ) -> (f32, f32, f32, f32) {
-    let vp_w: f32 = safe_clamp_f32(box_size.get_width(), 0.0, f32::MAX);
-    let vp_h: f32 = safe_clamp_f32(box_size.get_height(), 0.0, f32::MAX);
+    let vp_w: f32 = SafeSync::clamp_f32(box_size.get_width(), 0.0, f32::MAX);
+    let vp_h: f32 = SafeSync::clamp_f32(box_size.get_height(), 0.0, f32::MAX);
     let margin: f32 = DOCS_DROPDOWN_EDGE_MARGIN;
     let safe_l: f32 = safe.get_left().max(0.0);
     let safe_r: f32 = safe.get_right().max(0.0);
@@ -6139,7 +6138,7 @@ fn docs_dropdown_anchor_rect(
     };
     let min_left: f32 = safe_l + margin;
     let max_left: f32 = (vp_w - safe_r - menu_w - margin).max(min_left);
-    let left: f32 = safe_clamp_f32(raw_left, min_left, max_left);
+    let left: f32 = SafeSync::clamp_f32(raw_left, min_left, max_left);
     let min_top: f32 = safe_t + margin;
     let top_clamped: f32 = raw_top.max(min_top);
     let avail_below: f32 = (vp_h - safe_b - top_clamped - margin).max(0.0);
@@ -6198,7 +6197,7 @@ fn mount_docs_catalog_branch(
     let node_for_ancestor: DocCatalogNode = node.clone();
     let route_for_style: Option<String> = direct_route.clone();
     let row_style = move || -> Style {
-        let tok: ThemeTokens = use_live_tokens(tokens);
+        let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = tok.get_palette();
         let cur: String = active_route.get();
         let is_active: bool = route_for_style.as_deref() == Some(cur.as_str());
@@ -6214,7 +6213,7 @@ fn mount_docs_catalog_branch(
     };
     let route_for_txt: Option<String> = direct_route.clone();
     let txt_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         let cur: String = active_route.get();
         let is_active: bool = route_for_txt.as_deref() == Some(cur.as_str());
         let fg: Color = if is_active {
@@ -6298,7 +6297,7 @@ fn mount_docs_catalog_branch(
     };
     let route_for_chev: Option<String> = direct_route;
     let paint_chev = move |bounds: Rect, display_list: &mut DisplayList| {
-        let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let cur: String = active_route.get_untracked();
         let is_active: bool = route_for_chev.as_deref() == Some(cur.as_str());
         let col: Color = if is_active {
@@ -6309,7 +6308,7 @@ fn mount_docs_catalog_branch(
         draw_docs_tree_chevron(bounds, display_list, col, expanded_sig.get_untracked());
     };
     let lock_dot_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         style! {
             Width::Size(Length::Number(6.0))
             Height::Size(Length::Number(6.0))
@@ -6324,7 +6323,7 @@ fn mount_docs_catalog_branch(
         if !expanded_sig.get() {
             return Vec::new();
         }
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         children_data
             .iter()
             .map(|child: &DocCatalogNode| {
@@ -6355,7 +6354,7 @@ fn mount_docs_catalog_branch(
         }
     };
     let tree_guide_style = move || -> Style {
-        let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+        let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         style! {
             Width::Size(Length::Number(1.0))
             Flex::Shrink(FlexFactor::None)
@@ -6441,7 +6440,7 @@ fn mount_docs_catalog_branch(
         let _: Option<NodeId> = map.insert(route_key.to_string(), row_node);
     }
     if is_dir && has_children {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let scale_factor: SceneHandle = ctx.get_scene().clone();
         let (branch_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = Effect::new(move || {
@@ -6453,7 +6452,7 @@ fn mount_docs_catalog_branch(
             Effect::new(move || {
                 let _: bool = expanded_sig.get();
                 let _: String = active_route.get();
-                let _: ThemeTokens = use_live_tokens(tokens);
+                let _: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 scale_factor.with_write(
                     |tree: &mut SceneTree| {
                         tree.mark_dirty(chev_canvas, DIRTY_PAINT);
@@ -6514,14 +6513,14 @@ fn mount_docs_catalog_tree(state: &DocsViewerState, tokens: ThemeTokens) -> Node
         let scoped_nodes: Vec<DocCatalogNode> =
             state_children.project_scoped_catalog_nodes(&cur_route);
         let expand_top_default: bool = scoped_nodes.len() == 1 || total_pages <= 24;
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let mut out_nodes: Vec<NodeId> = Vec::with_capacity(scoped_nodes.len() + 1);
         if multi_project_site && scoped_nodes.len() == 1 && scoped_nodes[0].get_is_dir() {
             let dir_back_hov: Signal<bool> = Signal::new(false);
             let dir_label: String = format!("← {}", state_children.directory_page_title());
             let dir_a11y: String = dir_label.clone();
             let dir_back_style = move || -> Style {
-                let lt: ThemeTokens = use_live_tokens(tokens);
+                let lt: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 let lp: ThemePalette = lt.get_palette();
                 let lg: ThemeGeometry = lt.get_geometry();
                 let bg: Color = lp
@@ -6545,7 +6544,7 @@ fn mount_docs_catalog_tree(state: &DocsViewerState, tokens: ThemeTokens) -> Node
                 }
             };
             let dir_back_text_style = move || -> Style {
-                let lp: ThemePalette = use_live_tokens(tokens).get_palette();
+                let lp: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
                 style! {
                     Text::Size(Length::Number(12.0))
                     Text::Weight(FontWeight::Medium)
@@ -6562,7 +6561,7 @@ fn mount_docs_catalog_tree(state: &DocsViewerState, tokens: ThemeTokens) -> Node
             };
             let on_dir_click = move |_: &Event| {
                 let _: bool = active_route.set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
-                request_shell_chrome_reveal();
+                EuvFullscreenContext::request_shell_chrome_reveal();
             };
             out_nodes.push(view! {
                 row {
@@ -6624,19 +6623,19 @@ fn mount_docs_locale_dropdown_portal(
     tokens: ThemeTokens,
     triggers: Vec<NodeId>,
 ) -> NodeId {
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let open_sig: Signal<bool> = state.get_locale_menu_open();
     let last_href_sig: Signal<String> = state.get_last_locale_href();
     let active_route_sig: Signal<String> = state.get_active_route();
     let active_toc_sig: Signal<String> = state.get_active_toc_slug();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let palette: ThemePalette = init_tok.get_palette();
     let geometry: ThemeGeometry = init_tok.get_geometry();
     let card_s: SurfaceColors = palette.surface(SurfaceRole::Card);
     let menu_r: f32 = geometry.get_radius_lg();
-    let item_r: f32 = concentric_radius(menu_r, CONTROL_INSET);
+    let item_r: f32 = ThemeTokens::concentric_radius(menu_r, CONTROL_INSET);
     let active_prefix: String = state.get_site().get_locale_prefix().clone();
     let locales: Vec<DocLocaleConfig> = state.get_site().get_locales().clone();
     let hovered_idx: Signal<Option<usize>> = Signal::new(None);
@@ -6684,9 +6683,9 @@ fn mount_docs_locale_dropdown_portal(
         };
         let paint_check = move |bounds: Rect, display_list: &mut DisplayList| {
             if is_cur {
-                let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+                let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
                 let fg: Color = lp.surface(SurfaceRole::Primary).get_fg();
-                draw_euv_icon(EuvIconName::Check, bounds, display_list, fg);
+                EuvIcon::draw(EuvIconName::Check, bounds, display_list, fg);
             }
         };
         let mut txt_id: NodeId = NodeId::default();
@@ -6893,7 +6892,7 @@ fn mount_docs_locale_dropdown_portal(
         });
         Effect::new(move || {
             let hov: Option<usize> = hovered_idx.get();
-            let tok: ThemeTokens = use_live_tokens(tokens);
+            let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let lp: ThemePalette = tok.get_palette();
             let lg: ThemeGeometry = tok.get_geometry();
             let cs: SurfaceColors = lp.surface(SurfaceRole::Card);
@@ -6941,7 +6940,7 @@ fn mount_docs_locale_dropdown_portal(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(tree, owned_nodes.as_slice());
+            UiThemeState::mark_owned(tree, owned_nodes.as_slice());
             tree.attach_scope(portal, scope);
         },
         (),
@@ -6965,7 +6964,7 @@ fn mount_docs_scheme_dropdown_portal(
     tokens: ThemeTokens,
     triggers: Vec<NodeId>,
 ) -> NodeId {
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let open_sig: Signal<bool> = state.get_scheme_menu_open();
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
@@ -6985,12 +6984,12 @@ fn mount_docs_scheme_dropdown_portal(
     let mode_picker: NodeId = EuvSegmented::new(mode_labels, mode_idx_sig, tokens).mount();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let palette: ThemePalette = init_tok.get_palette();
     let geometry: ThemeGeometry = init_tok.get_geometry();
     let card_s: SurfaceColors = palette.surface(SurfaceRole::Card);
     let menu_r: f32 = geometry.get_radius_lg();
-    let item_r: f32 = concentric_radius(menu_r, CONTROL_INSET);
+    let item_r: f32 = ThemeTokens::concentric_radius(menu_r, CONTROL_INSET);
     let all_schemes: [DesignScheme; 17] = DesignScheme::all();
     let init_scheme: DesignScheme = scheme_sig.get_untracked();
     let init_mode: ThemeMode = mode_sig.get_untracked();
@@ -7016,9 +7015,9 @@ fn mount_docs_scheme_dropdown_portal(
         };
         let paint_check = move |bounds: Rect, display_list: &mut DisplayList| {
             if scheme_sig.get_untracked() == scheme {
-                let lp: ThemePalette = live_tokens_untracked(tokens).get_palette();
+                let lp: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
                 let fg: Color = lp.surface(SurfaceRole::Primary).get_fg();
-                draw_euv_icon(EuvIconName::Check, bounds, display_list, fg);
+                EuvIcon::draw(EuvIconName::Check, bounds, display_list, fg);
             }
         };
         let mut dot_id: NodeId = NodeId::default();
@@ -7211,7 +7210,7 @@ fn mount_docs_scheme_dropdown_portal(
             if !is_open {
                 let _: bool = hovered_idx.set_if_changed(None);
             }
-            let mode_height: f32 = live_tokens_untracked(tokens)
+            let mode_height: f32 = UiThemeState::live_tokens_untracked(tokens)
                 .get_geometry()
                 .get_control_md();
             let inner_max_h: f32 =
@@ -7264,7 +7263,7 @@ fn mount_docs_scheme_dropdown_portal(
             let cur_scheme: DesignScheme = scheme_sig.get();
             let cur_mode: ThemeMode = mode_sig.get();
             let hov: Option<usize> = hovered_idx.get();
-            let tok: ThemeTokens = use_live_tokens(tokens);
+            let tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let lp: ThemePalette = tok.get_palette();
             let lg: ThemeGeometry = tok.get_geometry();
             let cs: SurfaceColors = lp.surface(SurfaceRole::Card);
@@ -7376,7 +7375,7 @@ fn mount_docs_scheme_dropdown_portal(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(tree, owned_nodes.as_slice());
+            UiThemeState::mark_owned(tree, owned_nodes.as_slice());
             tree.attach_scope(portal, scope);
         },
         (),
@@ -7400,7 +7399,7 @@ fn resolve_docs_topbar_icon_btn_style(
     hov_sig: Signal<bool>,
     press_sig: Signal<bool>,
 ) -> Style {
-    let live_tok: ThemeTokens = use_live_tokens(tokens);
+    let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
     let live_p: ThemePalette = live_tok.get_palette();
     let live_g: ThemeGeometry = live_tok.get_geometry();
     let is_hov: bool = hov_sig.get();
@@ -7489,17 +7488,17 @@ fn bind_docs_command_result_clicks(
 /// # Returns
 ///
 /// - `NodeId` - Mounted documentation application root handle.
-pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
-    let mut rctx: Context = current_context();
+pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
+    let mut rctx: Context = Context::current();
     let (prefs_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         let (_, fx): (UiPersistedPrefs, Effect) = state
             .get_theme()
             .enable_persistence(&rctx, DOCS_THEME_PREFS_STORAGE_KEY);
         fx
     });
-    provide_theme(state.get_theme().clone());
+    UiThemeState::provide(state.get_theme().clone());
     ensure_docs_routes_registered(state);
-    let tokens: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let active_route: Signal<String> = state.get_active_route();
     let cmd_open: Signal<bool> = state.get_cmd_open();
     let cmd_query: Signal<String> = state.get_cmd_query();
@@ -7548,8 +7547,8 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             }
             cmd_action_indices.set((toggle_idx, scheme_idx));
             let click_items: Rc<[String]> = Rc::from(items.as_slice());
-            let live_tok: ThemeTokens = live_tokens_untracked(tokens);
-            let cmd_list: NodeId = with_context(cmd_ctx.clone(), || {
+            let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+            let cmd_list: NodeId = Context::with(cmd_ctx.clone(), || {
                 view! {
                     EuvCommand {
                         items: items
@@ -7646,7 +7645,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             }
             modal_theme_ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
-                    remap_subtree_theme_in_place(tree, cmd_modal, old_tok, next_tok);
+                    UiThemeState::remap_subtree_in_place(tree, cmd_modal, old_tok, next_tok);
                 },
                 (),
             );
@@ -7754,7 +7753,8 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let state_fallback: DocsViewerState = state.clone();
     let outlet_node: NodeId = router
         .outlet(move |matched: &EuvRouteMatch| {
-            let tok: ThemeTokens = untracked(|| state_fallback.get_theme().get_tokens().get());
+            let tok: ThemeTokens =
+                ReactiveRuntime::untracked(|| state_fallback.get_theme().get_tokens().get());
             if matched.get_path() == DOCS_DIRECTORY_ROUTE {
                 return mount_docs_full_directory_page(&state_fallback, tok);
             }
@@ -7841,7 +7841,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         style
     };
     let search_mob_lbl_style = move || -> Style {
-        let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         let surface: SurfaceColors =
             live_p.interaction_colors(InteractionRole::OutlineSurface, false, false, false);
         let compact: bool =
@@ -7890,7 +7890,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     };
     let catalog_for_dir_mob_style: Signal<bool> = state.get_catalog_drawer_open();
     let dir_btn_style_mob = move || -> Style {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_palette: ThemePalette = live_tok.get_palette();
         let live_geo: ThemeGeometry = live_tok.get_geometry();
         let is_active: bool =
@@ -7918,7 +7918,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         }
     };
     let dir_pill_style = move || -> Style {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_palette: ThemePalette = live_tok.get_palette();
         let live_geo: ThemeGeometry = live_tok.get_geometry();
         let is_active: bool = active_route.get() == DOCS_DIRECTORY_ROUTE;
@@ -7943,7 +7943,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         }
     };
     let dir_lbl_style = move || -> Style {
-        let live_palette: ThemePalette = use_live_tokens(tokens).get_palette();
+        let live_palette: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         let is_active: bool = active_route.get() == DOCS_DIRECTORY_ROUTE;
         let surface: SurfaceColors = live_palette.interaction_colors(
             InteractionRole::OutlineSurface,
@@ -7959,7 +7959,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     };
     let vp_for_search_pill: Signal<Size> = rctx.get_viewport_size();
     let search_pill_style = move || -> Style {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
         let is_hov: bool = search_pill_hov.get();
@@ -7987,7 +7987,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         }
     };
     let search_lbl_style = move || -> Style {
-        let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         let surface: SurfaceColors =
             live_p.interaction_colors(InteractionRole::OutlineSurface, false, false, false);
         style! {
@@ -7996,7 +7996,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         }
     };
     let kbd_badge_style = move || -> Style {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
         style! {
@@ -8009,7 +8009,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         }
     };
     let paint_dir_desk = move |bounds: Rect, display_list: &mut DisplayList| {
-        let live_palette: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let live_palette: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let is_active: bool = active_route.get_untracked() == DOCS_DIRECTORY_ROUTE;
         let fg: Color = live_palette
             .interaction_colors(InteractionRole::OutlineSurface, is_active, false, false)
@@ -8017,7 +8017,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         draw_docs_directory_icon(bounds, display_list, fg);
     };
     let paint_dir_mob = move |bounds: Rect, display_list: &mut DisplayList| {
-        let live_palette: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let live_palette: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let is_active: bool = active_route.get_untracked() == DOCS_DIRECTORY_ROUTE;
         let fg: Color = live_palette
             .interaction_colors(InteractionRole::OutlineSurface, is_active, false, false)
@@ -8025,26 +8025,26 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         draw_docs_directory_icon(bounds, display_list, fg);
     };
     let paint_search_desk = move |bounds: Rect, display_list: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         let fg: Color = live_p
             .interaction_colors(InteractionRole::OutlineSurface, false, false, false)
             .get_fg();
         draw_docs_search_icon(bounds, display_list, fg);
     };
     let paint_search_mob = move |bounds: Rect, draw_commands: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         draw_docs_search_icon(bounds, draw_commands, live_p.get_foreground());
     };
     let paint_globe_desk = move |bounds: Rect, command_list: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         draw_docs_globe_icon(bounds, command_list, live_p.get_foreground());
     };
     let paint_globe_mob = move |bounds: Rect, display_list_primary: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         draw_docs_globe_icon(bounds, display_list_primary, live_p.get_foreground());
     };
     let paint_scheme_desk = move |bounds: Rect, display_list_secondary: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         draw_docs_palette_icon(
             bounds,
             display_list_secondary,
@@ -8053,7 +8053,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         );
     };
     let paint_scheme_mob = move |bounds: Rect, display_list_next: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         draw_docs_palette_icon(
             bounds,
             display_list_next,
@@ -8062,7 +8062,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         );
     };
     let paint_mode_desk = move |bounds: Rect, display_list_alt: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         match theme_mode_sig.get_untracked() {
             ThemeMode::Dark => {
                 draw_docs_sun_icon(bounds, display_list_alt, live_p.get_foreground())
@@ -8073,7 +8073,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         }
     };
     let paint_mode_mob = move |bounds: Rect, display_list_inner: &mut DisplayList| {
-        let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::live_tokens_untracked(tokens).get_palette();
         match theme_mode_sig.get_untracked() {
             ThemeMode::Dark => {
                 draw_docs_sun_icon(bounds, display_list_inner, live_p.get_foreground())
@@ -8093,7 +8093,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         let _: bool = scheme_open.set_if_changed(false);
         let _: bool = cmd_open.set_if_changed(false);
         let _: bool = active_route.set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
-        request_shell_chrome_reveal();
+        EuvFullscreenContext::request_shell_chrome_reveal();
     };
     let state_dir_mob: DocsViewerState = state.clone();
     let on_open_dir_mob = move |_: &Event| {
@@ -8107,7 +8107,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         } else {
             let _: bool = catalog_for_dir_mob.set_if_changed(false);
             let _: bool = active_route.set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
-            request_shell_chrome_reveal();
+            EuvFullscreenContext::request_shell_chrome_reveal();
         }
     };
     let on_dir_desk_enter = move |_: &Event| {
@@ -8534,7 +8534,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         let _: bool = locale_open.set_if_changed(false);
         let _: bool = scheme_open.set_if_changed(false);
         let _: bool = active_route.set_if_changed(home_for_brand.clone());
-        request_shell_chrome_reveal();
+        EuvFullscreenContext::request_shell_chrome_reveal();
         brand_scene.with_write(
             |tree: &mut SceneTree| {
                 reset_active_scroll_in_subtree(tree, outlet_node);
@@ -8548,14 +8548,14 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             return;
         }
         let _: bool = active_route.set_if_changed(target_route.to_string());
-        request_shell_chrome_reveal();
+        EuvFullscreenContext::request_shell_chrome_reveal();
         crumb_scene.with_write(
             |tree: &mut SceneTree| {
                 reset_active_scroll_in_subtree(tree, outlet_node);
             },
             (),
         );
-        notify_frame_needed();
+        Context::notify_frame_needed();
     };
     let shell: EuvAppShell = EuvAppShell::new(
         state.get_site().get_title().clone(),
@@ -8567,7 +8567,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     .sidebar_visible(sidebar_visible_sig)
     .drawer_open(catalog_open)
     .show_mobile_menu_button(false)
-    .brand_logo(euv_brand_logo_image())
+    .brand_logo(EuvBrandLogo::image())
     .auto_hide_chrome_on_scroll(init_mobile_auto_hide)
     .auto_hide_chrome_signal(auto_hide_chrome_sig)
     .on_brand_click(on_brand_home)
@@ -8605,7 +8605,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             );
             sync_state.get_pending_post_layout_sync().set(true);
             sync_docs_post_layout_positions(&sync_state, &sync_scene);
-            notify_frame_needed();
+            Context::notify_frame_needed();
         })
     });
     let locale_portal_opt: Option<NodeId> = if has_multi_locales {
@@ -8718,7 +8718,7 @@ pub fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
 /// # Returns
 ///
 /// - `NodeId` - Mounted reactive documentation shell node.
-pub fn mount_docs_viewer(
+pub(crate) fn mount_docs_viewer(
     site: &DocSite,
     active_route: Signal<String>,
     search_query: Signal<String>,
@@ -8739,8 +8739,11 @@ pub fn mount_docs_viewer(
 /// # Returns
 ///
 /// - `Result<FrameStats, PlatformError>` - Frame render telemetry.
-pub fn render_docs_smoke(site: &DocSite, headless: bool) -> Result<FrameStats, PlatformError> {
-    render_docs_app(site, headless, false)
+pub(crate) fn render_docs_smoke(
+    site: &DocSite,
+    headless: bool,
+) -> Result<FrameStats, PlatformError> {
+    DocsViewerState::render_app(site, headless, false)
 }
 
 /// Resolves the default `RenderConfig` for the documentation viewer (`Software` for deterministic headless captures; hardware-first direct GPU `Adaptive` with WebGL2/WebGPU fallback for live native & Web targets).
@@ -8753,7 +8756,7 @@ pub fn render_docs_smoke(site: &DocSite, headless: bool) -> Result<FrameStats, P
 ///
 /// - `RenderConfig` - Selected documentation viewer rendering configuration.
 #[must_use]
-pub fn docs_default_render_config(headless: bool) -> RenderConfig {
+pub(crate) fn docs_default_render_config(headless: bool) -> RenderConfig {
     if headless {
         RenderConfig::software()
     } else {
@@ -8774,20 +8777,20 @@ pub fn docs_default_render_config(headless: bool) -> RenderConfig {
 /// # Returns
 ///
 /// - `Result<FrameStats, PlatformError>` - Final rendered frame telemetry.
-pub fn render_docs_app(
+pub(crate) fn render_docs_app(
     site: &DocSite,
     headless: bool,
     interactive: bool,
 ) -> Result<FrameStats, PlatformError> {
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg
         .set_title(DOCS_WINDOW_TITLE.to_string())
         .set_size(DOCS_WINDOW_WIDTH, DOCS_WINDOW_HEIGHT)
-        .set_render(docs_default_render_config(headless))
-        .set_icon(Some(euv_brand_logo_image()));
+        .set_render(DocsViewerState::default_render_config(headless))
+        .set_icon(Some(EuvBrandLogo::image()));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
     let mut app: App = if headless {
@@ -8915,7 +8918,7 @@ fn resolve_docs_candidate_path(site: &DocSite, raw_path: &str) -> Option<String>
 ///
 /// - `(String, Option<String>)` - Resolved canonical route path and optional heading anchor slug.
 #[must_use]
-pub fn normalize_docs_history_target(
+pub(crate) fn normalize_docs_history_target(
     site: &DocSite,
     raw_hash: &str,
     raw_pathname: &str,
@@ -8977,7 +8980,7 @@ pub fn normalize_docs_history_target(
 /// # Returns
 ///
 /// - `String` - Normalized canonical documentation route applied to `state`.
-pub fn apply_docs_history_navigation(
+pub(crate) fn apply_docs_history_navigation(
     app: &mut App,
     state: &DocsViewerState,
     raw_hash: &str,
@@ -8987,9 +8990,11 @@ pub fn apply_docs_history_navigation(
         normalize_docs_history_target(state.get_site(), raw_hash, raw_pathname);
     let _: usize = EuvOverlayStack::dismiss_all();
     let _: bool = state.get_cmd_open().set_if_changed(false);
-    if app.is_immersive_fullscreen() || is_fullscreen_active() || EuvOverlayStack::has_fullscreen()
+    if app.is_immersive_fullscreen()
+        || EuvFullscreenContext::is_active()
+        || EuvOverlayStack::has_fullscreen()
     {
-        let _: usize = sync_external_fullscreen_exit();
+        let _: usize = EuvFullscreenContext::sync_external_exit();
         app.set_immersive_fullscreen(false);
     }
     let _: bool = state
@@ -9010,7 +9015,7 @@ pub fn apply_docs_history_navigation(
     let _: bool = state.get_pending_anchor_scroll().set_if_changed(anchor);
     let _: bool = state.get_pending_scroll_restore().set_if_changed(None);
     state.get_pending_post_layout_sync().set(true);
-    request_shell_chrome_reveal();
+    EuvFullscreenContext::request_shell_chrome_reveal();
     target_route
 }
 
@@ -9439,7 +9444,7 @@ fn web_docs_attach_browser_listeners(win: &Window) {
 ///
 /// - `u64` - Deterministic initial frame hash, or `0` on startup failure.
 #[cfg(target_arch = "wasm32")]
-pub fn boot_wasm_docs_bundle(bundle_json: &str) -> u64 {
+pub(crate) fn boot_wasm_docs_bundle(bundle_json: &str) -> u64 {
     let site: DocSite = serde_json::from_str::<DocSite>(bundle_json).unwrap_or_else(|_| {
         DocSite::new(
             DOCS_SITE_TITLE.to_string(),
@@ -9461,7 +9466,7 @@ pub fn boot_wasm_docs_bundle(bundle_json: &str) -> u64 {
 ///
 /// - `u64` - Deterministic initial frame hash, or `0` on startup failure.
 #[cfg(target_arch = "wasm32")]
-pub fn boot_wasm_docs_compressed_bundle(shell_json: &str, compressed_bodies: &[u8]) -> u64 {
+pub(crate) fn boot_wasm_docs_compressed_bundle(shell_json: &str, compressed_bodies: &[u8]) -> u64 {
     let site: DocSite = unpack_site_bundle(shell_json, compressed_bodies).unwrap_or_else(|_| {
         DocSite::new(
             DOCS_SITE_TITLE.to_string(),
@@ -9484,16 +9489,16 @@ pub fn boot_wasm_docs_compressed_bundle(shell_json: &str, compressed_bodies: &[u
 #[cfg(target_arch = "wasm32")]
 fn boot_wasm_docs_site(site: DocSite) -> u64 {
     console_error_panic_hook::set_once();
-    reset_reactive_runtime();
-    register_frame_wakeup(web_docs_wake_raf);
+    ReactiveRuntime::reset();
+    Context::register_frame_wakeup(web_docs_wake_raf);
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg
         .set_title(format!("{} · {EUV_DOCS_RELEASE_MARKER}", site.get_title()))
         .set_size(DOCS_WINDOW_WIDTH, DOCS_WINDOW_HEIGHT)
-        .set_render(docs_default_render_config(false));
+        .set_render(DocsViewerState::default_render_config(false));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
     let mut app: App = match App::new(app_cfg) {
@@ -9609,7 +9614,7 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
 ///
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_render_route(route: &str) -> u64 {
+pub(crate) fn wasm_docs_render_route(route: &str) -> u64 {
     let raw_pathname: String = window()
         .and_then(|win: Window| win.location().pathname().ok())
         .unwrap_or_default();
@@ -9741,12 +9746,12 @@ fn web_docs_flush_pending_inputs(app: &mut App, state: &DocsViewerState) -> bool
                 }
                 WebDocsDeferredEvent::FullscreenExited => {
                     if app.is_immersive_fullscreen()
-                        || is_fullscreen_active()
+                        || EuvFullscreenContext::is_active()
                         || EuvOverlayStack::has_fullscreen()
                     {
-                        let _: usize = sync_external_fullscreen_exit();
+                        let _: usize = EuvFullscreenContext::sync_external_exit();
                         app.set_immersive_fullscreen(false);
-                        let measured: SafeAreaInsets = web_query_safe_area_insets();
+                        let measured: SafeAreaInsets = WebPlatform::query_safe_area_insets();
                         app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, measured));
                     }
                 }
@@ -9760,7 +9765,7 @@ fn web_docs_flush_pending_inputs(app: &mut App, state: &DocsViewerState) -> bool
     let pending_resize: Option<(u32, u32, f32)> =
         WEB_DOCS_PENDING_RESIZE.with(|cell: &Cell<Option<(u32, u32, f32)>>| cell.take());
     if let Some((phys_w, phys_h, dpr)) = pending_resize {
-        let scale: f32 = clamp_viewport_scale(dpr);
+        let scale: f32 = ViewportMetrics::clamp_scale(dpr);
         let pw: u32 = phys_w.max(64);
         let ph: u32 = phys_h.max(64);
         if let Some(win) = window()
@@ -9784,7 +9789,7 @@ fn web_docs_flush_pending_inputs(app: &mut App, state: &DocsViewerState) -> bool
             },
             (),
         );
-        let measured_safe: SafeAreaInsets = web_query_safe_area_insets();
+        let measured_safe: SafeAreaInsets = WebPlatform::query_safe_area_insets();
         let effective_safe: SafeAreaInsets = if app.is_immersive_fullscreen() {
             SafeAreaInsets::default()
         } else {
@@ -9852,7 +9857,7 @@ fn web_docs_flush_pending_inputs(app: &mut App, state: &DocsViewerState) -> bool
 ///
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_pointer_move(pos_x: f32, pos_y: f32) -> u64 {
+pub(crate) fn wasm_docs_pointer_move(pos_x: f32, pos_y: f32) -> u64 {
     WEB_DOCS_PENDING_MOVE.with(|cell: &Cell<Option<WebDocsPendingMove>>| {
         cell.set(Some((1, false, pos_x, pos_y, 0.0)));
     });
@@ -9871,7 +9876,7 @@ pub fn wasm_docs_pointer_move(pos_x: f32, pos_y: f32) -> u64 {
 ///
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
+pub(crate) fn wasm_docs_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
     let mut handled: bool = false;
     let hash: u64 = WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
@@ -9916,7 +9921,7 @@ pub fn wasm_docs_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
 ///
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_pointer_up(pos_x: f32, pos_y: f32) -> u64 {
+pub(crate) fn wasm_docs_pointer_up(pos_x: f32, pos_y: f32) -> u64 {
     let mut handled: bool = false;
     let hash: u64 = WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
@@ -9965,7 +9970,7 @@ pub fn wasm_docs_pointer_up(pos_x: f32, pos_y: f32) -> u64 {
 ///
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_pointer_event(
+pub(crate) fn wasm_docs_pointer_event(
     kind: u8,
     pointer_id: u32,
     is_touch: bool,
@@ -9992,7 +9997,7 @@ pub fn wasm_docs_pointer_event(
 ///
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_pointer_event_button(
+pub(crate) fn wasm_docs_pointer_event_button(
     kind: u8,
     pointer_id: u32,
     is_touch: bool,
@@ -10095,7 +10100,7 @@ fn web_docs_normalize_wheel_axis(delta: f32) -> f32 {
 ///
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_scroll(dx: f32, dy: f32) -> u64 {
+pub(crate) fn wasm_docs_scroll(dx: f32, dy: f32) -> u64 {
     let norm_dx: f32 = web_docs_normalize_wheel_axis(dx);
     let norm_dy: f32 = web_docs_normalize_wheel_axis(dy);
     WEB_DOCS_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| {
@@ -10124,7 +10129,7 @@ pub fn wasm_docs_scroll(dx: f32, dy: f32) -> u64 {
 ///
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_scroll_at(pos_x: f32, pos_y: f32, dx: f32, dy: f32) -> u64 {
+pub(crate) fn wasm_docs_scroll_at(pos_x: f32, pos_y: f32, dx: f32, dy: f32) -> u64 {
     let norm_dx: f32 = web_docs_normalize_wheel_axis(dx);
     let norm_dy: f32 = web_docs_normalize_wheel_axis(dy);
     WEB_DOCS_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| {
@@ -10144,8 +10149,8 @@ pub fn wasm_docs_scroll_at(pos_x: f32, pos_y: f32, dx: f32, dy: f32) -> u64 {
 ///
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_sync_safe_area() -> u64 {
-    let measured: SafeAreaInsets = web_query_safe_area_insets();
+pub(crate) fn wasm_docs_sync_safe_area() -> u64 {
+    let measured: SafeAreaInsets = WebPlatform::query_safe_area_insets();
     let (changed, hash): (bool, u64) =
         WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
             let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut()
@@ -10190,7 +10195,13 @@ pub fn wasm_docs_sync_safe_area() -> u64 {
 ///
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_key_down_mods(key: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> u64 {
+pub(crate) fn wasm_docs_key_down_mods(
+    key: &str,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+    meta: bool,
+) -> u64 {
     let mut handled: bool = false;
     let hash: u64 = WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut() {
@@ -10231,7 +10242,7 @@ pub fn wasm_docs_key_down_mods(key: &str, ctrl: bool, shift: bool, alt: bool, me
 ///
 /// - `String` - Selected UTF-8 text copied to the clipboard, or empty string.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_copy_selected() -> String {
+pub(crate) fn wasm_docs_copy_selected() -> String {
     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let Ok(borrow) = slot.try_borrow() else {
             return String::new();
@@ -10241,7 +10252,7 @@ pub fn wasm_docs_copy_selected() -> String {
         };
         let selected: String = app.get_scene().get_selected_text().unwrap_or_default();
         if !selected.is_empty() {
-            cache_clipboard_text(selected.as_str());
+            SystemCapabilities::cache_clipboard_text(selected.as_str());
         }
         selected
     })
@@ -10253,7 +10264,7 @@ pub fn wasm_docs_copy_selected() -> String {
 ///
 /// - `String` - Cut UTF-8 text removed from the active input, or empty string.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_cut_selected() -> String {
+pub(crate) fn wasm_docs_cut_selected() -> String {
     let cut_str: String =
         WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
             let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut()
@@ -10282,7 +10293,7 @@ pub fn wasm_docs_cut_selected() -> String {
 ///
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_text_input(text: &str) -> u64 {
+pub(crate) fn wasm_docs_text_input(text: &str) -> u64 {
     if text.is_empty() {
         return 0;
     }
@@ -10315,7 +10326,7 @@ pub fn wasm_docs_text_input(text: &str) -> u64 {
 /// - `bool` - Whether an interactive text input (for example Search modal or Password gate) currently holds focus.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn wasm_docs_has_focused_input() -> bool {
+pub(crate) fn wasm_docs_has_focused_input() -> bool {
     WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
         let borrow: Ref<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow() {
             Ok(guard) => guard,
@@ -10348,7 +10359,7 @@ pub fn wasm_docs_has_focused_input() -> bool {
 ///
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_key_down(key: &str) -> u64 {
+pub(crate) fn wasm_docs_key_down(key: &str) -> u64 {
     wasm_docs_key_down_mods(key, false, false, false, false)
 }
 
@@ -10372,7 +10383,7 @@ fn web_docs_now_ms() -> f64 {
 /// - `bool` - `true` when another rAF tick is required; `false` when the host may park at 0 rAF/s.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn wasm_docs_needs_frame() -> bool {
+pub(crate) fn wasm_docs_needs_frame() -> bool {
     let pending_flag: bool = WEB_DOCS_NEEDS_FRAME.with(Cell::get)
         || WEB_DOCS_PENDING_MOVE
             .with(|cell: &Cell<Option<WebDocsPendingMove>>| cell.get().is_some())
@@ -10380,7 +10391,7 @@ pub fn wasm_docs_needs_frame() -> bool {
             .with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.get().is_some())
         || WEB_DOCS_PENDING_RESIZE
             .with(|cell: &Cell<Option<(u32, u32, f32)>>| cell.get().is_some())
-        || is_frame_needed();
+        || Context::is_frame_needed();
     if pending_flag {
         return true;
     }
@@ -10403,7 +10414,7 @@ pub fn wasm_docs_needs_frame() -> bool {
 /// - `i32` - Remaining delay in milliseconds (`0` when ready immediately), or `-1` when no idle settle timer is needed.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn wasm_docs_idle_settle_delay_ms() -> i32 {
+pub(crate) fn wasm_docs_idle_settle_delay_ms() -> i32 {
     if wasm_docs_needs_frame() {
         return -1;
     }
@@ -10433,7 +10444,7 @@ pub fn wasm_docs_idle_settle_delay_ms() -> i32 {
 ///
 /// - `bool` - `true` when one final `Idle` badge frame must be rendered.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_transition_to_idle_if_settled() -> bool {
+pub(crate) fn wasm_docs_transition_to_idle_if_settled() -> bool {
     let needs_paint: bool =
         WEB_DOCS_RUNTIME.with(|slot: &RefCell<Option<(App, DocsViewerState)>>| {
             let mut borrow: RefMut<'_, Option<(App, DocsViewerState)>> = match slot.try_borrow_mut()
@@ -10462,7 +10473,7 @@ pub fn wasm_docs_transition_to_idle_if_settled() -> bool {
 ///
 /// - `u64` - Rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
+pub(crate) fn wasm_docs_tick(dt_secs: f32) -> u64 {
     let safe_dt: f32 = if dt_secs.is_finite() && dt_secs > 0.0 {
         dt_secs
     } else {
@@ -10479,7 +10490,7 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
         let had_inputs: bool = web_docs_flush_pending_inputs(app, state);
         let dirty_flag: bool = WEB_DOCS_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.replace(false));
         let needs_post_sync: bool = state.get_pending_post_layout_sync().replace(false);
-        let frame_requested: bool = take_frame_needed();
+        let frame_requested: bool = Context::take_frame_needed();
         let active_step: bool = needs_post_sync
             || had_inputs
             || dirty_flag
@@ -10517,7 +10528,7 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
             let rev_before: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
             state.sync_post_layout_positions(app.get_scene());
             let rev_after: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
-            if rev_after != rev_before || is_frame_needed() {
+            if rev_after != rev_before || Context::is_frame_needed() {
                 WEB_DOCS_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
             }
             return hash;
@@ -10550,10 +10561,10 @@ pub fn wasm_docs_tick(dt_secs: f32) -> u64 {
 ///
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_resize(width: u32, height: u32, dpr: f32) -> u64 {
+pub(crate) fn wasm_docs_resize(width: u32, height: u32, dpr: f32) -> u64 {
     let width_val: u32 = width.max(64);
     let height_val: u32 = height.max(64);
-    let scale: f32 = clamp_viewport_scale(dpr);
+    let scale: f32 = ViewportMetrics::clamp_scale(dpr);
     let metrics: ViewportMetrics =
         ViewportMetrics::from_logical(f64::from(width_val), f64::from(height_val), scale);
     wasm_docs_resize_physical(
@@ -10575,8 +10586,8 @@ pub fn wasm_docs_resize(width: u32, height: u32, dpr: f32) -> u64 {
 ///
 /// - `u64` - Latest rendered frame hash.
 #[cfg(target_arch = "wasm32")]
-pub fn wasm_docs_resize_physical(phys_w: u32, phys_h: u32, dpr: f32) -> u64 {
-    let scale: f32 = clamp_viewport_scale(dpr);
+pub(crate) fn wasm_docs_resize_physical(phys_w: u32, phys_h: u32, dpr: f32) -> u64 {
+    let scale: f32 = ViewportMetrics::clamp_scale(dpr);
     let pw: u32 = phys_w.max(64);
     let ph: u32 = phys_h.max(64);
     WEB_DOCS_PENDING_RESIZE.with(|cell: &Cell<Option<(u32, u32, f32)>>| {

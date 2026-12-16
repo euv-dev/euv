@@ -32,7 +32,7 @@ pub(crate) fn rt_srgb_lut() -> &'static [u8; 4096] {
 ///
 /// - `u8` - Quantized sRGB byte in `0..=255`.
 #[must_use]
-pub fn linear_to_srgb_u8(linear: f32) -> u8 {
+pub(crate) fn linear_to_srgb_u8(linear: f32) -> u8 {
     let clamped: f32 = if linear.is_finite() {
         linear.clamp(0.0, 1.0)
     } else {
@@ -54,7 +54,7 @@ pub fn linear_to_srgb_u8(linear: f32) -> u8 {
 ///
 /// - `[u8; 4]` - Encoded opaque sRGB `[R, G, B, 255]` pixel.
 #[must_use]
-pub fn tonemap_pixel(hdr: Vec3, mode: RtTonemapMode, exposure: f32) -> [u8; 4] {
+pub(crate) fn tonemap_pixel(hdr: Vec3, mode: RtTonemapMode, exposure: f32) -> [u8; 4] {
     let exp_scale: f32 = exposure.max(0.0);
     let exposed: Vec3 = Vec3::new(
         if hdr.get_x().is_finite() {
@@ -98,7 +98,7 @@ pub fn tonemap_pixel(hdr: Vec3, mode: RtTonemapMode, exposure: f32) -> [u8; 4] {
 /// - `RtTonemapMode` - Tone-mapping operator.
 /// - `f32` - Linear exposure multiplier.
 /// - `&mut [u8]` - Destination RGBA8 byte slice (`len >= hdr.len() * 4`).
-pub fn tonemap_hdr_to_rgba8(
+pub(crate) fn tonemap_hdr_to_rgba8(
     hdr: &[Vec3],
     mode: RtTonemapMode,
     exposure: f32,

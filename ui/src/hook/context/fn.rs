@@ -9,7 +9,7 @@ fn fullscreen_signal() -> Signal<bool> {
     FULLSCREEN_ACTIVE_SIG.with(|slot: &RefCell<Option<Signal<bool>>>| {
         if let Ok(guard) = slot.try_borrow()
             && let Some(sig) = *guard
-            && untracked(|| sig.try_get().is_some())
+            && ReactiveRuntime::untracked(|| sig.try_get().is_some())
         {
             return sig;
         }
@@ -28,7 +28,7 @@ fn fullscreen_signal() -> Signal<bool> {
 ///
 /// - `Signal<bool>` - Reactive fullscreen active flag (`true` while one or more fullscreen portals are open).
 #[must_use]
-pub fn use_fullscreen_active() -> Signal<bool> {
+pub(crate) fn use_fullscreen_active() -> Signal<bool> {
     fullscreen_signal()
 }
 
@@ -41,7 +41,7 @@ fn shell_chrome_reveal_signal() -> Signal<u64> {
     SHELL_CHROME_REVEAL_SIG.with(|slot: &RefCell<Option<Signal<u64>>>| {
         if let Ok(guard) = slot.try_borrow()
             && let Some(sig) = *guard
-            && untracked(|| sig.try_get().is_some())
+            && ReactiveRuntime::untracked(|| sig.try_get().is_some())
         {
             return sig;
         }
@@ -59,7 +59,7 @@ fn shell_chrome_reveal_signal() -> Signal<u64> {
 ///
 /// - `Signal<u64>` - Monotonic shell chrome reveal epoch signal.
 #[must_use]
-pub fn use_shell_chrome_reveal_epoch() -> Signal<u64> {
+pub(crate) fn use_shell_chrome_reveal_epoch() -> Signal<u64> {
     shell_chrome_reveal_signal()
 }
 
@@ -97,7 +97,7 @@ where
     SHELL_CHROME_PRE_REVEAL_HOOKS.with(|slot: &RefCell<Vec<ShellChromePreRevealEntry>>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             guard.retain(|existing: &ShellChromePreRevealEntry| {
-                untracked(|| existing.liveness_sig.try_get()).is_some()
+                ReactiveRuntime::untracked(|| existing.liveness_sig.try_get()).is_some()
             });
             guard.push(entry);
         }
@@ -124,7 +124,7 @@ pub(crate) fn unregister_shell_chrome_hooks(hook_id: u64) {
 ///
 /// - `bool` - Whether open mobile navigation drawers should also be closed for this route transition.
 pub(crate) fn request_shell_chrome_pre_reveal(close_drawer: bool) {
-    request_cancel_scroll_inertia();
+    Context::request_cancel_scroll_inertia();
     if SHELL_CHROME_PRE_REVEAL_REENTRANT.with(Cell::get) {
         return;
     }
@@ -132,7 +132,7 @@ pub(crate) fn request_shell_chrome_pre_reveal(close_drawer: bool) {
         SHELL_CHROME_PRE_REVEAL_HOOKS.with(|slot: &RefCell<Vec<ShellChromePreRevealEntry>>| {
             if let Ok(mut guard) = slot.try_borrow_mut() {
                 guard.retain(|entry: &ShellChromePreRevealEntry| {
-                    untracked(|| entry.liveness_sig.try_get()).is_some()
+                    ReactiveRuntime::untracked(|| entry.liveness_sig.try_get()).is_some()
                 });
                 guard
                     .iter()
@@ -161,7 +161,7 @@ pub(crate) fn sync_shell_chrome_scroll_observers() {
         SHELL_CHROME_PRE_REVEAL_HOOKS.with(|slot: &RefCell<Vec<ShellChromePreRevealEntry>>| {
             if let Ok(mut guard) = slot.try_borrow_mut() {
                 guard.retain(|entry: &ShellChromePreRevealEntry| {
-                    untracked(|| entry.liveness_sig.try_get()).is_some()
+                    ReactiveRuntime::untracked(|| entry.liveness_sig.try_get()).is_some()
                 });
                 guard
                     .iter()
@@ -184,10 +184,12 @@ pub(crate) fn sync_shell_chrome_scroll_observers() {
 }
 
 /// Signals every active `EuvAppShell` to immediately reveal both top and bottom navigation bars, cancel residual scroll inertia, and re-anchor scroll auto-hide tracking.
-pub fn request_shell_chrome_reveal() {
+pub(crate) fn request_shell_chrome_reveal() {
     request_shell_chrome_pre_reveal(true);
     let sig: Signal<u64> = shell_chrome_reveal_signal();
-    let next_epoch: u64 = untracked(|| sig.try_get()).unwrap_or(0).wrapping_add(1);
+    let next_epoch: u64 = ReactiveRuntime::untracked(|| sig.try_get())
+        .unwrap_or(0)
+        .wrapping_add(1);
     let _: bool = sig.set(next_epoch);
 }
 
@@ -197,9 +199,9 @@ pub fn request_shell_chrome_reveal() {
 ///
 /// - `bool` - `true` while fullscreen depth is greater than zero.
 #[must_use]
-pub fn is_fullscreen_active() -> bool {
+pub(crate) fn is_fullscreen_active() -> bool {
     let sig: Signal<bool> = fullscreen_signal();
-    untracked(|| sig.try_get()).unwrap_or(false)
+    ReactiveRuntime::untracked(|| sig.try_get()).unwrap_or(false)
 }
 
 /// Registers the live application `Context` so UI fullscreen transitions stay synchronized with `Context::immersive_fullscreen`.
@@ -209,7 +211,7 @@ pub fn is_fullscreen_active() -> bool {
 /// # Arguments
 ///
 /// - `&Context` - Live application context handle.
-pub fn bind_fullscreen_context(ctx: &Context) {
+pub(crate) fn bind_fullscreen_context(ctx: &Context) {
     FULLSCREEN_CONTEXT_HANDLE.with(|slot: &RefCell<Option<Context>>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             *guard = Some(ctx.clone());
@@ -233,9 +235,10 @@ pub fn bind_fullscreen_context(ctx: &Context) {
     }
     let alive: Rc<Cell<bool>> = Rc::new(Cell::new(true));
     let alive_cleanup: Rc<Cell<bool>> = Rc::clone(&alive);
-    let prev_ctx_fs: Cell<bool> = Cell::new(untracked(|| ctx_fs_sig.try_get()).unwrap_or(false));
+    let prev_ctx_fs: Cell<bool> =
+        Cell::new(ReactiveRuntime::untracked(|| ctx_fs_sig.try_get()).unwrap_or(false));
     let (watch_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        on_cleanup(move || {
+        ReactiveRuntime::on_cleanup(move || {
             alive_cleanup.set(false);
         });
         Effect::new(move || {
@@ -275,7 +278,7 @@ fn live_fullscreen_context() -> Option<Context> {
             .ok()
             .and_then(|guard: Ref<'_, Option<Context>>| guard.clone());
         candidate.filter(|ctx: &Context| {
-            untracked(|| ctx.immersive_fullscreen_signal().try_get().is_some())
+            ReactiveRuntime::untracked(|| ctx.immersive_fullscreen_signal().try_get().is_some())
         })
     })
 }
@@ -291,7 +294,7 @@ fn live_fullscreen_context() -> Option<Context> {
 ///
 /// - `bool` - `true` only when `portal` is mounted as `NodeKind::Portal`, visible (`Display != None`, `opacity > 0.0`), has children, and has no hidden or zero-opacity ancestor.
 #[must_use]
-pub fn is_fullscreen_portal_visible(tree: &SceneTree, portal: NodeId) -> bool {
+pub(crate) fn is_fullscreen_portal_visible(tree: &SceneTree, portal: NodeId) -> bool {
     if portal == NodeId::default() {
         return false;
     }
@@ -335,10 +338,10 @@ pub fn is_fullscreen_portal_visible(tree: &SceneTree, portal: NodeId) -> bool {
 ///
 /// - `bool` - `true` when `portal` is verified visible and fullscreen entry succeeded; `false` otherwise.
 #[must_use]
-pub fn enter_fullscreen_for_portal(ctx: &Context, portal: NodeId) -> bool {
+pub(crate) fn enter_fullscreen_for_portal(ctx: &Context, portal: NodeId) -> bool {
     bind_fullscreen_context(ctx);
     let visible: bool = ctx.get_scene().with_read(
-        |tree: &SceneTree| is_fullscreen_portal_visible(tree, portal),
+        |tree: &SceneTree| EuvFullscreenContext::is_portal_visible(tree, portal),
         false,
     );
     if !visible {
@@ -349,7 +352,7 @@ pub fn enter_fullscreen_for_portal(ctx: &Context, portal: NodeId) -> bool {
 }
 
 /// Increments the global fullscreen depth counter, hiding shell navigation chrome and requesting OS immersive fullscreen on `0 -> 1`.
-pub fn enter_fullscreen() {
+pub(crate) fn enter_fullscreen() {
     let sig: Signal<bool> = fullscreen_signal();
     let prev: usize = FULLSCREEN_DEPTH.with(|depth: &Cell<usize>| {
         let cur: usize = depth.get();
@@ -361,12 +364,16 @@ pub fn enter_fullscreen() {
     }
     if prev == 0 {
         let _: bool = sig.set_if_changed(true);
-        let _: bool = dispatch_native_action(NATIVE_ACTION_FULLSCREEN, FULLSCREEN_ACTION_ON, "");
+        let _: bool = SystemCapabilities::dispatch_native_action(
+            NATIVE_ACTION_FULLSCREEN,
+            FULLSCREEN_ACTION_ON,
+            "",
+        );
     }
 }
 
 /// Decrements the global fullscreen depth counter, restoring shell navigation chrome, dismissing any remaining fullscreen portals, and exiting OS immersive fullscreen on `1 -> 0`.
-pub fn exit_fullscreen() {
+pub(crate) fn exit_fullscreen() {
     let sig: Signal<bool> = fullscreen_signal();
     let prev: usize = FULLSCREEN_DEPTH.with(|depth: &Cell<usize>| {
         let cur: usize = depth.get();
@@ -379,8 +386,12 @@ pub fn exit_fullscreen() {
     if prev == 1 {
         let _: bool = sig.set_if_changed(false);
         let _: usize = EuvOverlayStack::dismiss_fullscreen();
-        let _: bool = dispatch_native_action(NATIVE_ACTION_FULLSCREEN, FULLSCREEN_ACTION_OFF, "");
-        notify_frame_needed();
+        let _: bool = SystemCapabilities::dispatch_native_action(
+            NATIVE_ACTION_FULLSCREEN,
+            FULLSCREEN_ACTION_OFF,
+            "",
+        );
+        Context::notify_frame_needed();
     }
 }
 
@@ -389,7 +400,7 @@ pub fn exit_fullscreen() {
 /// # Returns
 ///
 /// - `usize` - Number of open fullscreen component portals dismissed back to inline layout.
-pub fn sync_external_fullscreen_exit() -> usize {
+pub(crate) fn sync_external_fullscreen_exit() -> usize {
     let dismissed: usize = EuvOverlayStack::dismiss_fullscreen();
     FULLSCREEN_DEPTH.with(|depth: &Cell<usize>| depth.set(0));
     if let Some(ctx) = live_fullscreen_context() {
@@ -398,17 +409,17 @@ pub fn sync_external_fullscreen_exit() -> usize {
     FULLSCREEN_ACTIVE_SIG.with(|slot: &RefCell<Option<Signal<bool>>>| {
         if let Ok(guard) = slot.try_borrow()
             && let Some(sig) = *guard
-            && untracked(|| sig.try_get().is_some())
+            && ReactiveRuntime::untracked(|| sig.try_get().is_some())
         {
             let _: bool = sig.set_if_changed(false);
         }
     });
-    notify_frame_needed();
+    Context::notify_frame_needed();
     dismissed
 }
 
 /// Resets the global fullscreen depth counter to zero and restores chrome visibility (useful for test cleanup).
-pub fn reset_fullscreen_state() {
+pub(crate) fn reset_fullscreen_state() {
     let was_active: bool = FULLSCREEN_DEPTH.with(|depth: &Cell<usize>| depth.replace(0) > 0);
     if let Some(ctx) = live_fullscreen_context() {
         ctx.set_immersive_fullscreen(false);
@@ -426,13 +437,17 @@ pub fn reset_fullscreen_state() {
     FULLSCREEN_ACTIVE_SIG.with(|slot: &RefCell<Option<Signal<bool>>>| {
         if let Ok(guard) = slot.try_borrow()
             && let Some(sig) = *guard
-            && untracked(|| sig.try_get().is_some())
+            && ReactiveRuntime::untracked(|| sig.try_get().is_some())
         {
             let _: bool = sig.set_if_changed(false);
         }
     });
     if was_active {
-        let _: bool = dispatch_native_action(NATIVE_ACTION_FULLSCREEN, FULLSCREEN_ACTION_OFF, "");
+        let _: bool = SystemCapabilities::dispatch_native_action(
+            NATIVE_ACTION_FULLSCREEN,
+            FULLSCREEN_ACTION_OFF,
+            "",
+        );
     }
 }
 
@@ -445,7 +460,7 @@ fn theme_provider_signal() -> Signal<u64> {
     ACTIVE_THEME_GEN.with(|slot: &RefCell<Option<Signal<u64>>>| {
         if let Ok(guard) = slot.try_borrow()
             && let Some(sig) = *guard
-            && untracked(|| sig.try_get().is_some())
+            && ReactiveRuntime::untracked(|| sig.try_get().is_some())
         {
             return sig;
         }
@@ -482,8 +497,8 @@ fn bind_selection_theme(tokens: Memo<ThemeTokens>, previous: Option<Rc<SceneHand
         SELECTION_THEME_WATCH.set(Some((effect, owner)));
         return;
     }
-    let scene: Option<Rc<SceneHandle>> = if has_context() {
-        Some(Rc::new(current_context().get_scene().clone()))
+    let scene: Option<Rc<SceneHandle>> = if Context::has() {
+        Some(Rc::new(Context::current().get_scene().clone()))
     } else {
         previous
     };
@@ -503,7 +518,7 @@ fn bind_selection_theme(tokens: Memo<ThemeTokens>, previous: Option<Rc<SceneHand
 /// # Arguments
 ///
 /// - `UiThemeState` - Reactive theme controller to install as the ambient theme.
-pub fn provide_theme(theme: UiThemeState) {
+pub(crate) fn provide_theme(theme: UiThemeState) {
     let tokens: Memo<ThemeTokens> = theme.get_tokens();
     let previous: Option<Rc<SceneHandle>> = detach_selection_theme_watch();
     ACTIVE_THEME_STATE.with(|slot: &RefCell<Option<UiThemeState>>| {
@@ -518,7 +533,7 @@ pub fn provide_theme(theme: UiThemeState) {
 }
 
 /// Clears any ambient `UiThemeState` registered on the current thread.
-pub fn clear_provided_theme() {
+pub(crate) fn clear_provided_theme() {
     drop(detach_selection_theme_watch());
     ACTIVE_THEME_STATE.with(|slot: &RefCell<Option<UiThemeState>>| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
@@ -528,7 +543,7 @@ pub fn clear_provided_theme() {
     ACTIVE_THEME_GEN.with(|slot: &RefCell<Option<Signal<u64>>>| {
         if let Ok(guard) = slot.try_borrow()
             && let Some(sig) = *guard
-            && untracked(|| sig.try_get().is_some())
+            && ReactiveRuntime::untracked(|| sig.try_get().is_some())
         {
             let next_gen: u64 = sig.get_untracked().wrapping_add(1);
             let _: bool = sig.set(next_gen);
@@ -542,14 +557,15 @@ pub fn clear_provided_theme() {
 ///
 /// - `Option<UiThemeState>` - Active reactive theme controller, or `None` when none is provided.
 #[must_use]
-pub fn active_theme_state() -> Option<UiThemeState> {
+pub(crate) fn active_theme_state() -> Option<UiThemeState> {
     ACTIVE_THEME_STATE.with(|slot: &RefCell<Option<UiThemeState>>| {
         let candidate: Option<UiThemeState> = slot
             .try_borrow()
             .ok()
             .and_then(|guard: Ref<'_, Option<UiThemeState>>| guard.clone());
-        candidate
-            .filter(|theme: &UiThemeState| untracked(|| theme.get_tokens().try_get().is_some()))
+        candidate.filter(|theme: &UiThemeState| {
+            ReactiveRuntime::untracked(|| theme.get_tokens().try_get().is_some())
+        })
     })
 }
 
@@ -563,7 +579,7 @@ pub fn active_theme_state() -> Option<UiThemeState> {
 ///
 /// - `ThemeTokens` - Current theme tokens (subscribing the active reactive observer when ambient theme exists).
 #[must_use]
-pub fn use_live_tokens(fallback: ThemeTokens) -> ThemeTokens {
+pub(crate) fn use_live_tokens(fallback: ThemeTokens) -> ThemeTokens {
     let _: u64 = theme_provider_signal().get();
     match active_theme_state() {
         Some(theme) => theme.get_tokens().try_get().unwrap_or(fallback),
@@ -581,12 +597,12 @@ pub fn use_live_tokens(fallback: ThemeTokens) -> ThemeTokens {
 ///
 /// - `ThemeTokens` - Current theme tokens read without reactive tracking.
 #[must_use]
-pub fn live_tokens_untracked(fallback: ThemeTokens) -> ThemeTokens {
+pub(crate) fn live_tokens_untracked(fallback: ThemeTokens) -> ThemeTokens {
     match active_theme_state() {
         Some(theme) => {
             let tokens: Memo<ThemeTokens> = theme.get_tokens();
             bind_selection_theme(tokens, None);
-            untracked(|| tokens.try_get()).unwrap_or(fallback)
+            ReactiveRuntime::untracked(|| tokens.try_get()).unwrap_or(fallback)
         }
         None => fallback,
     }
@@ -674,7 +690,7 @@ fn remap_color_or_keep(color: Color, pairs: &[(Color, Color)]) -> Color {
 ///
 /// - `Color` - Remapped foreground / icon color (unchanged when `from == to` or no token matches).
 #[must_use]
-pub fn remap_theme_color(color: Color, from: ThemeTokens, to: ThemeTokens) -> Color {
+pub(crate) fn remap_theme_color(color: Color, from: ThemeTokens, to: ThemeTokens) -> Color {
     if from == to || color.get_alpha() == 0 {
         return color;
     }
@@ -993,7 +1009,7 @@ fn cached_remap_pairs(
 ///
 /// - `&mut SceneTree` - Active retained scene tree.
 /// - `&[NodeId]` - Component-owned node handles.
-pub fn mark_theme_owned(tree: &mut SceneTree, nodes: &[NodeId]) {
+pub(crate) fn mark_theme_owned(tree: &mut SceneTree, nodes: &[NodeId]) {
     for &nid in nodes.iter() {
         tree.set_theme_owned(nid, true);
     }
@@ -1007,13 +1023,13 @@ pub fn mark_theme_owned(tree: &mut SceneTree, nodes: &[NodeId]) {
 /// - `NodeId` - Root node handle of the subtree to restyle in-place.
 /// - `ThemeTokens` - Previously applied theme tokens.
 /// - `ThemeTokens` - Newly active theme tokens.
-pub fn remap_subtree_theme_in_place(
+pub(crate) fn remap_subtree_theme_in_place(
     tree: &mut SceneTree,
     root: NodeId,
     old_tokens: ThemeTokens,
     new_tokens: ThemeTokens,
 ) {
-    remap_subtree_theme_excluding(tree, root, None, old_tokens, new_tokens);
+    UiThemeState::remap_subtree_excluding(tree, root, None, old_tokens, new_tokens);
 }
 
 /// Remaps colors, borders, radii, and shadows in-place across the scene subtree rooted at `root`, optionally skipping an independently managed child subtree `exclude`.
@@ -1025,7 +1041,7 @@ pub fn remap_subtree_theme_in_place(
 /// - `Option<NodeId>` - Optional descendant root handle excluded from traversal.
 /// - `ThemeTokens` - Previously applied theme tokens.
 /// - `ThemeTokens` - Newly active theme tokens.
-pub fn remap_subtree_theme_excluding(
+pub(crate) fn remap_subtree_theme_excluding(
     tree: &mut SceneTree,
     root: NodeId,
     exclude: Option<NodeId>,

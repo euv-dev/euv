@@ -66,7 +66,7 @@ fn component_pages_mount_with_zero_panics_and_zero_horizontal_overflow_at_390_an
         ROUTE_LAB,
     ];
     let sizes: [(u32, u32); 2] = [(390, 844), (1920, 1080)];
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -93,7 +93,7 @@ fn component_pages_mount_with_zero_panics_and_zero_horizontal_overflow_at_390_an
 
 #[test]
 fn forms_page_interactions_toggle_switch_pin_and_validation() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     navigate_and_settle(&mut app, &state, ROUTE_FORMS);
@@ -120,7 +120,7 @@ fn forms_page_interactions_toggle_switch_pin_and_validation() {
 
 #[test]
 fn controls_page_interactions_switch_tabs_loading_and_steps() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     navigate_and_settle(&mut app, &state, ROUTE_CONTROLS);
@@ -149,7 +149,7 @@ fn controls_page_interactions_switch_tabs_loading_and_steps() {
 
 #[test]
 fn data_page_interactions_sort_datatable_and_scroll_100k_virtual_list() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     navigate_and_settle(&mut app, &state, ROUTE_DATA);
@@ -165,7 +165,7 @@ fn data_page_interactions_sort_datatable_and_scroll_100k_virtual_list() {
 
 #[test]
 fn display_page_interactions_open_hover_card_and_toggle_collapsible() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     navigate_and_settle(&mut app, &state, ROUTE_DISPLAY);
@@ -178,7 +178,7 @@ fn display_page_interactions_open_hover_card_and_toggle_collapsible() {
 
 #[test]
 fn overlays_page_lazy_mounts_portals_on_open_and_launches_command_palette() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     navigate_and_settle(&mut app, &state, ROUTE_OVERLAYS);
@@ -225,7 +225,7 @@ fn overlays_page_lazy_mounts_portals_on_open_and_launches_command_palette() {
 
 #[test]
 fn lab_page_omits_ai_bridge_and_persists_architecture_rtl_and_counter() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     navigate_and_settle(&mut app, &state, ROUTE_LAB);
@@ -256,13 +256,14 @@ fn lab_page_omits_ai_bridge_and_persists_architecture_rtl_and_counter() {
 
 #[test]
 fn lab_page_bind_children_rebuilds_use_live_theme_after_mode_switch() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     navigate_and_settle(&mut app, &state, ROUTE_LAB);
     state.toggle_theme_mode();
     let _: FrameStats = app.step_frame().unwrap();
-    let active_tok: ThemeTokens = untracked(|| state.get_theme().get_tokens().get());
+    let active_tok: ThemeTokens =
+        ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let expected_fg: Color = active_tok.get_palette().get_foreground();
     let _: bool = {
         if let Some(mut updated_value) = (state.get_lab_block_scroll_chain()).try_get_untracked() {
@@ -317,7 +318,7 @@ fn lab_page_bind_children_rebuilds_use_live_theme_after_mode_switch() {
 
 #[test]
 fn settings_page_and_preference_signals_mount_and_reset_cleanly() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -353,7 +354,7 @@ fn settings_page_and_preference_signals_mount_and_reset_cleanly() {
 
 #[test]
 fn settings_page_syncs_mode_and_scheme_with_topbar_live_and_across_freeze_resume() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -445,13 +446,13 @@ fn settings_page_syncs_mode_and_scheme_with_topbar_live_and_across_freeze_resume
         Some(expected_active_light_bg)
     );
     assert!(find_visible_text(&app, scheme_display_label(light_scheme)));
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn settings_navbar_mode_toggle_updates_active_theme_with_consistent_transition_across_triggers() {
-    reset_reactive_runtime();
-    set_reduced_motion(false);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(false);
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -692,5 +693,5 @@ fn settings_navbar_mode_toggle_updates_active_theme_with_consistent_transition_a
         "/themes dark auditor errors: {:?}",
         themes_report.get_findings()
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

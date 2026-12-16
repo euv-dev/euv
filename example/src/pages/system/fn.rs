@@ -18,7 +18,7 @@ pub(crate) fn mount_stable_log_box(
     max_slots: usize,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let scene_handle: SceneHandle = ctx.get_scene().clone();
     let palette: ThemePalette = tokens.get_palette();
     let geometry: ThemeGeometry = tokens.get_geometry();
@@ -87,7 +87,8 @@ pub(crate) fn mount_stable_log_box(
             }
             let empty_flipped: bool = was_empty.replace(is_empty) != is_empty;
             let slot0_color: Option<Color> = if empty_flipped {
-                let live_p: ThemePalette = live_tokens_untracked(tokens).get_palette();
+                let live_p: ThemePalette =
+                    UiThemeState::live_tokens_untracked(tokens).get_palette();
                 Some(if is_empty {
                     live_p.get_muted_foreground()
                 } else {
@@ -191,12 +192,12 @@ pub(crate) fn mount_system_event_card(
     tokens: ThemeTokens,
 ) -> (NodeId, Scope) {
     let palette: ThemePalette = tokens.get_palette();
-    let ctx: Context = current_context();
-    let app_state_sig: Signal<AppState> = use_app_state();
-    let sys_theme_sig: Signal<ThemeMode> = use_system_theme();
-    let net_status_sig: Signal<NetworkStatus> = use_network_status();
-    let kb_height_sig: Signal<f32> = use_keyboard_height();
-    let safe_area_sig: Signal<SafeAreaInsets> = use_safe_area();
+    let ctx: Context = Context::current();
+    let app_state_sig: Signal<AppState> = SystemEventSubscription::use_app_state();
+    let sys_theme_sig: Signal<ThemeMode> = SystemEventSubscription::use_system_theme();
+    let net_status_sig: Signal<NetworkStatus> = SystemEventSubscription::use_network_status();
+    let kb_height_sig: Signal<f32> = SystemEventSubscription::use_keyboard_height();
+    let safe_area_sig: Signal<SafeAreaInsets> = SystemEventSubscription::use_safe_area();
     let low_power_sig: Signal<bool> = ctx.get_low_power_mode();
     let sys_log_sig: Signal<Vec<String>> = state.get_system_event_log();
     let sys_count_sig: Signal<u32> = state.get_system_event_count();
@@ -206,7 +207,7 @@ pub(crate) fn mount_system_event_card(
     let page_appear_count: Signal<u32> = Signal::new(0);
     let page_disappear_count: Signal<u32> = Signal::new(0);
     let (hook_scope, _): (Scope, SystemEventSubscription) = Scope::run(|_: Scope| {
-        let _: SystemEventSubscription = on_appear(move || {
+        let _: SystemEventSubscription = SystemEventSubscription::on_appear(move || {
             let _: bool = {
                 if let Some(mut updated_value) = page_appear_count.try_get_untracked() {
                     {
@@ -219,7 +220,7 @@ pub(crate) fn mount_system_event_card(
                 }
             };
         });
-        on_disappear(move || {
+        SystemEventSubscription::on_disappear(move || {
             let _: bool = {
                 if let Some(mut updated_value) = page_disappear_count.try_get_untracked() {
                     {
@@ -413,7 +414,7 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
         )
     };
     let last_hook_line = move || -> String { format!("Last Hook: {}", last_ev_sig.get()) };
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let scene_handle: SceneHandle = ctx.get_scene().clone();
     let empty_text_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -527,7 +528,8 @@ pub(crate) fn mount_system_freeze_card(state: &ShowcaseState, tokens: ThemeToken
             let entries: Vec<EuvRouteLifecycleEntry> = entries_sig.get();
             let visible_count: usize = entries.len().min(SYSTEM_FREEZE_SLOT_MAX);
             let count_changed: bool = prev_count.replace(visible_count) != visible_count;
-            let live_palette: ThemePalette = live_tokens_untracked(tokens).get_palette();
+            let live_palette: ThemePalette =
+                UiThemeState::live_tokens_untracked(tokens).get_palette();
             let success_surface: SurfaceColors = live_palette.surface(SurfaceRole::Success);
             let primary_surface: SurfaceColors = live_palette.surface(SurfaceRole::Primary);
             update_scene.with_write(
@@ -674,7 +676,7 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
         )
     };
     let pad_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live.get_palette();
         let lg: ThemeGeometry = live.get_geometry();
         let pressed: bool = pointer_down.get();
@@ -703,7 +705,7 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
         }
     };
     let pad_text_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live.get_palette();
         let fg: Color = if pointer_down.get() {
             lp.get_primary_foreground()
@@ -718,7 +720,7 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
         }
     };
     let pad_coords_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live.get_palette();
         let fg: Color = if pointer_down.get() {
             lp.get_primary_foreground()
@@ -881,7 +883,7 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
             }
         }
     };
-    let mut sys_ctx: Context = current_context();
+    let mut sys_ctx: Context = Context::current();
     sys_ctx.on_pointer_cancel(pad_node, on_pad_cancel);
     card_node
 }
@@ -896,8 +898,8 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
 /// # Returns
 ///
 /// - `NodeId` - Mounted system diagnostics page node.
-pub fn mount_system_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let ctx: Context = current_context();
+pub(crate) fn mount_system_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+    let ctx: Context = Context::current();
     let (event_card, hook_scope): (NodeId, Scope) = mount_system_event_card(state, tokens);
     let freeze_card: NodeId = mount_system_freeze_card(state, tokens);
     let input_card: NodeId = mount_system_input_card(tokens);

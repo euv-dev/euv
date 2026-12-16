@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `io::Result<ScaffoldReport>` - Created project root and ordered file list, or I/O / validation error.
-pub fn scaffold_with_options(options: &ScaffoldOptions) -> io::Result<ScaffoldReport> {
+pub(crate) fn scaffold_with_options(options: &ScaffoldOptions) -> io::Result<ScaffoldReport> {
     let name: &str = options.get_project_name().trim();
     validate_project_name(name)?;
     let parent_dir: &Path = options.get_parent_dir();
@@ -55,7 +55,10 @@ pub fn scaffold_with_options(options: &ScaffoldOptions) -> io::Result<ScaffoldRe
 ///
 /// - `String` - Multi-line terminal summary with next-step commands.
 #[must_use]
-pub fn format_scaffold_report(report: &ScaffoldReport, template: ProjectTemplateArg) -> String {
+pub(crate) fn format_scaffold_report(
+    report: &ScaffoldReport,
+    template: ProjectTemplateArg,
+) -> String {
     let mut out: String = format!(
         "Created euv project ({}) at {}\n",
         template.as_str(),

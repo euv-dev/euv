@@ -305,7 +305,7 @@ fn soa_gpu_abi_sizes_and_send_sync_bounds() {
 fn engine_worker_pool_chunks_work_steal_and_spin_toggle() {
     let pool: &EngineWorkerPool = global_engine_worker_pool();
     assert!(pool.total_threads() >= 1);
-    assert!(is_engine_worker_pool_ready());
+    assert!(EngineWorkerPool::is_ready());
     let total_items: usize = 512;
     let visit_counts: Vec<AtomicUsize> = (0..total_items)
         .map(|_: usize| AtomicUsize::new(0))
@@ -336,13 +336,13 @@ fn engine_worker_pool_chunks_work_steal_and_spin_toggle() {
     set_engine_worker_spin_active(true);
     #[cfg(not(target_arch = "wasm32"))]
     assert_eq!(
-        engine_worker_active_spin_limit(),
+        EngineWorkerPool::active_spin_limit(),
         ENGINE_WORKER_SPIN_LIMIT_ACTIVE
     );
     set_engine_worker_spin_active(false);
     #[cfg(not(target_arch = "wasm32"))]
     assert_eq!(
-        engine_worker_active_spin_limit(),
+        EngineWorkerPool::active_spin_limit(),
         ENGINE_WORKER_SPIN_LIMIT_IDLE
     );
 }
@@ -485,8 +485,12 @@ fn simd_kernels_match_reference_across_ascii_translate_and_cull() {
         })
         .collect();
     let target_indices: [u32; 9] = [1, 3, 4, 7, 8, 9, 12, 15, 18];
-    let translated_count: usize =
-        simd_translate_subtree_4x(boxes.as_mut_slice(), &target_indices, 12.5, -4.25);
+    let translated_count: usize = ParallelLayoutSolver::simd_translate_subtree_4x(
+        boxes.as_mut_slice(),
+        &target_indices,
+        12.5,
+        -4.25,
+    );
     assert_eq!(translated_count, target_indices.len());
     for (slot_idx, item_box) in boxes.iter().enumerate() {
         let base: f32 = (slot_idx as f32) * 10.0;
@@ -507,7 +511,7 @@ fn simd_kernels_match_reference_across_ascii_translate_and_cull() {
     let mut raw_rects: Vec<[f32; 4]> = (0..19usize)
         .map(|idx: usize| [idx as f32, (idx * 2) as f32, 30.0, 15.0])
         .collect();
-    simd_translate_rects_contiguous_4x(raw_rects.as_mut_slice(), 5.0, 7.5);
+    ParallelLayoutSolver::simd_translate_rects_contiguous_4x(raw_rects.as_mut_slice(), 5.0, 7.5);
     for (idx, rect) in raw_rects.iter().enumerate() {
         assert!((rect[0] - ((idx as f32) + 5.0)).abs() <= 0.0001);
         assert!((rect[1] - (((idx * 2) as f32) + 7.5)).abs() <= 0.0001);
@@ -537,7 +541,7 @@ fn simd_kernels_match_reference_across_ascii_translate_and_cull() {
         })
         .collect();
     let mut packed_out: Vec<GpuPrimitiveInstance> = Vec::new();
-    let visible_count: usize = simd_cull_pack_primitives_4x(
+    let visible_count: usize = ParallelLayoutSolver::simd_cull_pack_primitives_4x(
         &candidate_rects,
         candidate_visuals.as_slice(),
         [0.0, 0.0, 200.0, 200.0],

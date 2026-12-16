@@ -93,7 +93,7 @@ pub(crate) fn hash_rgba8_image_content(width: u32, height: u32, pixels: &[u8]) -
 ///
 /// - `&mut Vec<DirtyBufferSpan>` - Dirty spans to merge in place.
 /// - `usize` - Maximum gap in bytes between adjacent dirty spans that triggers merging.
-pub fn coalesce_dirty_buffer_spans(spans: &mut Vec<DirtyBufferSpan>, max_gap_bytes: usize) {
+pub(crate) fn coalesce_dirty_buffer_spans(spans: &mut Vec<DirtyBufferSpan>, max_gap_bytes: usize) {
     if spans.len() <= 1 {
         return;
     }

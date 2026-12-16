@@ -1331,3 +1331,240 @@ impl UiPersistedPrefs {
         ctx.storage_set(storage_key, &encoded)
     }
 }
+
+/// Static associated API wrappers on `ThemeTokens`.
+impl ThemeTokens {
+    /// Computes the concentric inner corner radius for a child inset `inset` px inside a container of radius `outer`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Outer container corner radius in logical pixels.
+    /// - `f32` - Uniform inset between the container edge and the child in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Inner radius `(outer - inset).max(2.0)` (full pills stay full pills).
+    #[must_use]
+    pub fn concentric_radius(outer: f32, inset: f32) -> f32 {
+        concentric_radius(outer, inset)
+    }
+
+    /// Computes the WCAG 2.1 contrast ratio between two opaque 24-bit RGB hex colors in `const` contexts.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - First `0xRRGGBB` color.
+    /// - `u32` - Second `0xRRGGBB` color.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Contrast ratio in `[1.0, 21.0]`.
+    #[must_use]
+    pub const fn contrast_ratio_hex(lhs: u32, rhs: u32) -> f32 {
+        contrast_ratio_hex(lhs, rhs)
+    }
+
+    /// Computes the WCAG 2.1 relative luminance of an opaque color (alpha ignored).
+    ///
+    /// # Arguments
+    ///
+    /// - `Color` - Source color.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Relative luminance in `[0.0, 1.0]`.
+    #[must_use]
+    pub fn relative_luminance(color: Color) -> f32 {
+        relative_luminance(color)
+    }
+
+    /// Composites a (possibly translucent) foreground color over an opaque background (source-over).
+    ///
+    /// # Arguments
+    ///
+    /// - `Color` - Foreground color with alpha.
+    /// - `Color` - Background color (treated as opaque).
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Opaque composited color.
+    #[must_use]
+    pub fn blend_over(fg: Color, bg: Color) -> Color {
+        blend_over(fg, bg)
+    }
+
+    /// Linearly mixes two opaque RGB colors in `const` contexts using an 8-bit weight `rhs_weight` in `0..=255`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Color` - Base color (`weight = 255 - rhs_weight`).
+    /// - `Color` - Target color (`weight = rhs_weight`).
+    /// - `u8` - Interpolation factor toward `rhs` (`0` = `lhs`, `255` = `rhs`).
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Opaque interpolated color.
+    #[must_use]
+    pub const fn mix_rgb_const(lhs: Color, rhs: Color, rhs_weight: u8) -> Color {
+        mix_rgb_const(lhs, rhs, rhs_weight)
+    }
+
+    /// Computes the WCAG 2.1 contrast ratio between two colors (`1.0` = identical, `21.0` = black on white).
+    ///
+    /// `fg` is alpha-composited over `bg` first, so translucent text is measured as it is actually perceived.
+    ///
+    /// # Arguments
+    ///
+    /// - `Color` - Foreground color.
+    /// - `Color` - Background color.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Contrast ratio in `[1.0, 21.0]`.
+    #[must_use]
+    pub fn contrast_ratio(fg: Color, bg: Color) -> f32 {
+        contrast_ratio(fg, bg)
+    }
+
+    /// Returns the global reactive Reduced Motion signal shared by every `euv-ui` transition.
+    ///
+    /// Setting it to `true` collapses every unified motion duration to `MOTION_REDUCED_SECS`.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<bool>` - Shared reactive Reduced Motion toggle.
+    #[must_use]
+    pub fn use_reduced_motion() -> Signal<bool> {
+        use_reduced_motion()
+    }
+
+    /// Returns whether global Reduced Motion is enabled without creating a reactive dependency.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while Reduced Motion is enabled.
+    #[must_use]
+    pub fn is_reduced_motion() -> bool {
+        is_reduced_motion()
+    }
+
+    /// Enables or disables global Reduced Motion for every `euv-ui` transition.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to collapse all unified motion durations to `MOTION_REDUCED_SECS`.
+    pub fn set_reduced_motion(enabled: bool) {
+        set_reduced_motion(enabled)
+    }
+
+    /// Resolves a unified motion duration against the global Reduced Motion preference.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Base duration in seconds (`MOTION_MICRO_SECS`, `MOTION_STANDARD_SECS`, or `MOTION_EMPHASIZED_SECS`).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - `MOTION_REDUCED_SECS` while Reduced Motion is enabled, otherwise `base_secs`.
+    #[must_use]
+    pub fn motion_duration(base_secs: f32) -> f32 {
+        motion_duration(base_secs)
+    }
+
+    /// Builds the unified smooth theme surface re-tint transition (`MOTION_STANDARD_SECS`, `MOTION_EASE_ENTER`, zero overshoot).
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target visible surface or card container node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeTransition` - Monotonic paint-only composite fade transition respecting Reduced Motion.
+    #[must_use]
+    pub fn surface_transition(node: NodeId) -> NodeTransition {
+        theme_surface_transition(node)
+    }
+
+    /// Builds the unified smooth theme icon or swatch transition (`MOTION_STANDARD_SECS`, `MOTION_EASE_ENTER`, zero overshoot).
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target visible icon canvas or color swatch dot node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeTransition` - Monotonic fade + micro-scale transition respecting Reduced Motion.
+    #[must_use]
+    pub fn icon_transition(node: NodeId) -> NodeTransition {
+        theme_icon_transition(node)
+    }
+
+    /// Builds the unified smooth `EuvSegmented` active pill selection transition (`MOTION_STANDARD_SECS`, `MOTION_EASE_ENTER`, zero overshoot).
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Newly active segment tab node handle.
+    /// - `f32` - Directional horizontal starting offset in logical pixels clamped to `[-SEGMENTED_PILL_SLIDE_OFFSET_PX, SEGMENTED_PILL_SLIDE_OFFSET_PX]`.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeTransition` - Monotonic directional glide + fade + micro-scale transition respecting Reduced Motion.
+    #[must_use]
+    pub fn segmented_pill_transition(node: NodeId, from_offset_x: f32) -> NodeTransition {
+        segmented_pill_transition(node, from_offset_x)
+    }
+
+    /// Builds the unified smooth dropdown enter transition shared by theme palette selectors (`MOTION_STANDARD_SECS`, `MOTION_EASE_ENTER`).
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target dropdown menu panel node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeTransition` - Monotonic downward slide + fade + scale transition respecting Reduced Motion.
+    #[must_use]
+    pub fn dropdown_enter_transition(node: NodeId) -> NodeTransition {
+        theme_dropdown_enter_transition(node)
+    }
+
+    /// Starts `theme_surface_transition(node)` on `tree` only when `node` is alive and currently visible.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable retained scene tree.
+    /// - `NodeId` - Target surface container node handle.
+    pub fn start_surface_transition(tree: &mut SceneTree, node: NodeId) {
+        start_theme_surface_transition(tree, node)
+    }
+
+    /// Starts `theme_icon_transition(node)` on `tree` only when `node` is alive and currently visible.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable retained scene tree.
+    /// - `NodeId` - Target icon canvas or swatch node handle.
+    pub fn start_icon_transition(tree: &mut SceneTree, node: NodeId) {
+        start_theme_icon_transition(tree, node)
+    }
+
+    /// Starts `theme_dropdown_enter_transition(node)` on `tree` only when `node` is alive and currently visible.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable retained scene tree.
+    /// - `NodeId` - Target dropdown panel node handle.
+    pub fn start_dropdown_enter_transition(tree: &mut SceneTree, node: NodeId) {
+        start_theme_dropdown_enter_transition(tree, node)
+    }
+
+    /// Cancels any active theme transition on `node` and restores full opacity and identity transform.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable retained scene tree.
+    /// - `NodeId` - Target node handle.
+    pub fn cancel_transition(tree: &mut SceneTree, node: NodeId) {
+        cancel_theme_transition(tree, node)
+    }
+}

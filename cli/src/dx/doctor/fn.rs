@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `FullDoctorReport` - Complete toolchain and target readiness report.
 #[must_use]
-pub fn collect_full_doctor_report() -> FullDoctorReport {
+pub(crate) fn collect_full_doctor_report() -> FullDoctorReport {
     let probe: HostCapabilityProbe = HostCapabilityProbe::detect();
     collect_full_doctor_report_from_probe(&probe)
 }
@@ -21,7 +21,9 @@ pub fn collect_full_doctor_report() -> FullDoctorReport {
 ///
 /// - `FullDoctorReport` - Structured toolchain and 38-target readiness report.
 #[must_use]
-pub fn collect_full_doctor_report_from_probe(probe: &HostCapabilityProbe) -> FullDoctorReport {
+pub(crate) fn collect_full_doctor_report_from_probe(
+    probe: &HostCapabilityProbe,
+) -> FullDoctorReport {
     let tool_specs: [(&str, &str, bool, &str, &str); 25] = [
         (
             BIN_RUSTC,
@@ -238,7 +240,7 @@ pub fn collect_full_doctor_report_from_probe(probe: &HostCapabilityProbe) -> Ful
 /// # Returns
 ///
 /// - `Vec<DoctorFixResult>` - Ordered outcome for each attempted target installation.
-pub fn run_doctor_fix(probe: &HostCapabilityProbe) -> Vec<DoctorFixResult> {
+pub(crate) fn run_doctor_fix(probe: &HostCapabilityProbe) -> Vec<DoctorFixResult> {
     let missing_triples: Vec<String> = probe.missing_installable_triples();
     let mut results: Vec<DoctorFixResult> = Vec::with_capacity(missing_triples.len());
     for triple in missing_triples.into_iter() {
@@ -285,7 +287,7 @@ pub fn run_doctor_fix(probe: &HostCapabilityProbe) -> Vec<DoctorFixResult> {
 ///
 /// - `String` - Human-readable terminal report.
 #[must_use]
-pub fn format_full_doctor_report(report: &FullDoctorReport, targets_only: bool) -> String {
+pub(crate) fn format_full_doctor_report(report: &FullDoctorReport, targets_only: bool) -> String {
     let mut out: String = format!(
         "euv doctor — host: {}-{} ({}/{} targets ready)\n\n",
         report.get_host_os(),
@@ -352,7 +354,7 @@ pub fn format_full_doctor_report(report: &FullDoctorReport, targets_only: bool) 
 ///
 /// - `String` - Aligned plain-text target table.
 #[must_use]
-pub fn format_targets_table(capabilities: &[TargetCapability], ready_only: bool) -> String {
+pub(crate) fn format_targets_table(capabilities: &[TargetCapability], ready_only: bool) -> String {
     let mut table: TerminalTable = TerminalTable::with_headers(vec![
         HEADER_STATUS.to_string(),
         DOCTOR_HDR_TARGET.to_string(),

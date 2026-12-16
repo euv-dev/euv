@@ -413,7 +413,7 @@ fn test_macos_content_bounds_and_occlusion_helpers() {
     assert!(!macos_window_number_is_unoccluded(0, 0));
     assert!(!macos_window_number_is_unoccluded(-1, -1));
     let viewport: Size = Size::new(400.0, 300.0);
-    assert!(macos_pointer_event_targets_unoccluded_window(
+    assert!(MacOsPlatform::pointer_event_targets_unoccluded_window(
         0x1000,
         0x1000,
         42,
@@ -421,7 +421,7 @@ fn test_macos_content_bounds_and_occlusion_helpers() {
         Point::new(120.0, 80.0),
         viewport,
     ));
-    assert!(!macos_pointer_event_targets_unoccluded_window(
+    assert!(!MacOsPlatform::pointer_event_targets_unoccluded_window(
         0,
         0x1000,
         42,
@@ -429,7 +429,7 @@ fn test_macos_content_bounds_and_occlusion_helpers() {
         Point::new(120.0, 80.0),
         viewport,
     ));
-    assert!(!macos_pointer_event_targets_unoccluded_window(
+    assert!(!MacOsPlatform::pointer_event_targets_unoccluded_window(
         0x2000,
         0x1000,
         42,
@@ -437,7 +437,7 @@ fn test_macos_content_bounds_and_occlusion_helpers() {
         Point::new(120.0, 80.0),
         viewport,
     ));
-    assert!(!macos_pointer_event_targets_unoccluded_window(
+    assert!(!MacOsPlatform::pointer_event_targets_unoccluded_window(
         0x1000,
         0x1000,
         42,
@@ -445,7 +445,7 @@ fn test_macos_content_bounds_and_occlusion_helpers() {
         Point::new(120.0, 80.0),
         viewport,
     ));
-    assert!(!macos_pointer_event_targets_unoccluded_window(
+    assert!(!MacOsPlatform::pointer_event_targets_unoccluded_window(
         0x1000,
         0x1000,
         42,

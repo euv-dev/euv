@@ -588,34 +588,52 @@ fn text_edit_history_undo_redo_word_jump_and_ime_preedit() {
 
 #[test]
 fn system_clipboard_and_os_theme_contracts() {
-    assert_eq!(parse_windows_apps_use_light_theme(0), ThemeMode::Dark);
-    assert_eq!(parse_windows_apps_use_light_theme(1), ThemeMode::Light);
     assert_eq!(
-        parse_linux_theme_hint("'prefer-dark'"),
+        SystemCapabilities::parse_windows_apps_use_light_theme(0),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        SystemCapabilities::parse_windows_apps_use_light_theme(1),
+        ThemeMode::Light
+    );
+    assert_eq!(
+        SystemCapabilities::parse_linux_theme_hint("'prefer-dark'"),
         Some(ThemeMode::Dark)
     );
     assert_eq!(
-        parse_linux_theme_hint("Adwaita:dark"),
+        SystemCapabilities::parse_linux_theme_hint("Adwaita:dark"),
         Some(ThemeMode::Dark)
     );
-    assert_eq!(parse_linux_theme_hint("Yaru-light"), Some(ThemeMode::Light));
-    assert_eq!(parse_linux_theme_hint("   "), None);
-    assert_eq!(parse_colorfgbg_theme_hint("15;0"), Some(ThemeMode::Dark));
-    assert_eq!(parse_colorfgbg_theme_hint("0;15"), Some(ThemeMode::Light));
-    clear_theme_query_bridge();
-    let live_theme: ThemeMode = query_system_theme_mode();
+    assert_eq!(
+        SystemCapabilities::parse_linux_theme_hint("Yaru-light"),
+        Some(ThemeMode::Light)
+    );
+    assert_eq!(SystemCapabilities::parse_linux_theme_hint("   "), None);
+    assert_eq!(
+        SystemCapabilities::parse_colorfgbg_theme_hint("15;0"),
+        Some(ThemeMode::Dark)
+    );
+    assert_eq!(
+        SystemCapabilities::parse_colorfgbg_theme_hint("0;15"),
+        Some(ThemeMode::Light)
+    );
+    SystemCapabilities::clear_theme_query_bridge();
+    let live_theme: ThemeMode = SystemCapabilities::query_system_theme_mode();
     assert!(matches!(live_theme, ThemeMode::Light | ThemeMode::Dark));
-    register_theme_query_bridge(bridged_theme_reader_dark);
-    assert_eq!(query_system_theme_mode(), ThemeMode::Dark);
-    clear_theme_query_bridge();
-    clear_clipboard_read_bridge();
+    SystemCapabilities::register_theme_query_bridge(bridged_theme_reader_dark);
+    assert_eq!(
+        SystemCapabilities::query_system_theme_mode(),
+        ThemeMode::Dark
+    );
+    SystemCapabilities::clear_theme_query_bridge();
+    SystemCapabilities::clear_clipboard_read_bridge();
     let original_clipboard: Option<String> = read_system_clipboard();
-    register_clipboard_read_bridge(bridged_clipboard_reader_sample);
+    SystemCapabilities::register_clipboard_read_bridge(bridged_clipboard_reader_sample);
     assert_eq!(
         read_system_clipboard().as_deref(),
         Some("bridged-clipboard-payload")
     );
-    clear_clipboard_read_bridge();
+    SystemCapabilities::clear_clipboard_read_bridge();
     let probe_text: &str = "euv-runtime-prod-clipboard-probe-你好";
     let _: bool = write_system_clipboard(probe_text);
     assert_eq!(read_system_clipboard().as_deref(), Some(probe_text));

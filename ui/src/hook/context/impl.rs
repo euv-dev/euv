@@ -75,9 +75,10 @@ impl UiThemeState {
             };
         let _: bool = self.get_mode_preference().set_if_changed(next_pref);
         let _: bool = self.get_mode().set_if_changed(next_mode);
-        if has_context() && active_theme_state().is_none() {
-            let ctx: Context = current_context();
-            untracked(|| self.get_tokens().get()).sync_touch_selection_theme(ctx.get_scene());
+        if Context::has() && active_theme_state().is_none() {
+            let ctx: Context = Context::current();
+            ReactiveRuntime::untracked(|| self.get_tokens().get())
+                .sync_touch_selection_theme(ctx.get_scene());
         }
     }
 
@@ -93,9 +94,10 @@ impl UiThemeState {
         let _: bool = self
             .get_mode()
             .set_if_changed(pref.resolve(system_prefers_dark));
-        if has_context() && active_theme_state().is_none() {
-            let ctx: Context = current_context();
-            untracked(|| self.get_tokens().get()).sync_touch_selection_theme(ctx.get_scene());
+        if Context::has() && active_theme_state().is_none() {
+            let ctx: Context = Context::current();
+            ReactiveRuntime::untracked(|| self.get_tokens().get())
+                .sync_touch_selection_theme(ctx.get_scene());
         }
     }
 
@@ -131,7 +133,7 @@ impl UiThemeState {
             let pref: ThemeModePreference = pref_sig.get();
             let sys_dark: bool = sys_dark_sig.get();
             if mode_sig.set_if_changed(pref.resolve(sys_dark)) {
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
             if active_theme_state().is_none() {
                 tokens_memo.get().sync_touch_selection_theme(&scene);
@@ -194,7 +196,7 @@ impl UiThemeState {
             let cur_pref: ThemeModePreference = pref_sig.get();
             let cur_sys_dark: bool = sys_dark_sig.get();
             if mode_sig.set_if_changed(cur_pref.resolve(cur_sys_dark)) {
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }
             if active_theme_state().is_none() {
                 tokens_memo.get().sync_touch_selection_theme(&scene_sync);
@@ -235,5 +237,233 @@ impl UiThemeState {
     #[must_use]
     pub fn current_tokens(&self) -> ThemeTokens {
         self.get_tokens().get()
+    }
+}
+
+/// Static associated API wrappers on `EuvFullscreenContext`.
+impl EuvFullscreenContext {
+    /// Returns the shared reactive fullscreen signal observed by `EuvAppShell` and fullscreen-aware components.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<bool>` - Reactive fullscreen active flag (`true` while one or more fullscreen portals are open).
+    #[must_use]
+    pub fn use_active() -> Signal<bool> {
+        use_fullscreen_active()
+    }
+
+    /// Returns the shared reactive reveal epoch observed by `EuvAppShell` so any route transition immediately restores hidden top and bottom navigation chrome.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<u64>` - Monotonic shell chrome reveal epoch signal.
+    #[must_use]
+    pub fn use_shell_chrome_reveal_epoch() -> Signal<u64> {
+        use_shell_chrome_reveal_epoch()
+    }
+
+    /// Signals every active `EuvAppShell` to immediately reveal both top and bottom navigation bars, cancel residual scroll inertia, and re-anchor scroll auto-hide tracking.
+    pub fn request_shell_chrome_reveal() {
+        request_shell_chrome_reveal()
+    }
+
+    /// Returns whether any fullscreen portal is currently active without creating a reactive dependency.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while fullscreen depth is greater than zero.
+    #[must_use]
+    pub fn is_active() -> bool {
+        is_fullscreen_active()
+    }
+
+    /// Registers the live application `Context` so UI fullscreen transitions stay synchronized with `Context::immersive_fullscreen`.
+    ///
+    /// Installs a single deduplicated root-attached observer so external fullscreen exits (e.g. browser `Esc`/`fullscreenchange` or OS exit) automatically dismiss all open fullscreen portals and restore pre-fullscreen inline layouts.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Context` - Live application context handle.
+    pub fn bind(ctx: &Context) {
+        bind_fullscreen_context(ctx)
+    }
+
+    /// Verifies that `portal` is a live, visible, non-empty fullscreen portal in `tree` with no hidden ancestor.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Fullscreen portal node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` only when `portal` is mounted as `NodeKind::Portal`, visible (`Display != None`, `opacity > 0.0`), has children, and has no hidden or zero-opacity ancestor.
+    #[must_use]
+    pub fn is_portal_visible(tree: &SceneTree, portal: NodeId) -> bool {
+        is_fullscreen_portal_visible(tree, portal)
+    }
+
+    /// Enters OS immersive fullscreen strictly when `portal` is verified live and visible in `ctx`'s scene tree.
+    ///
+    /// Guarantees strong 1:1 consistency between fullscreen component visibility and system fullscreen state: if the portal failed to mount, was hidden, or has no children, system fullscreen is not invoked.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Context` - Live application context handle.
+    /// - `NodeId` - Fullscreen portal node handle expected to be visible.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `portal` is verified visible and fullscreen entry succeeded; `false` otherwise.
+    #[must_use]
+    pub fn enter_for_portal(ctx: &Context, portal: NodeId) -> bool {
+        enter_fullscreen_for_portal(ctx, portal)
+    }
+
+    /// Increments the global fullscreen depth counter, hiding shell navigation chrome and requesting OS immersive fullscreen on `0 -> 1`.
+    pub fn enter() {
+        enter_fullscreen()
+    }
+
+    /// Decrements the global fullscreen depth counter, restoring shell navigation chrome, dismissing any remaining fullscreen portals, and exiting OS immersive fullscreen on `1 -> 0`.
+    pub fn exit() {
+        exit_fullscreen()
+    }
+
+    /// Synchronizes an external browser or OS fullscreen exit (`Esc`, `fullscreenchange`, window exit) by dismissing all open fullscreen portals (`Z_INDEX_FULLSCREEN`) and resetting global immersive fullscreen state.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of open fullscreen component portals dismissed back to inline layout.
+    pub fn sync_external_exit() -> usize {
+        sync_external_fullscreen_exit()
+    }
+
+    /// Resets the global fullscreen depth counter to zero and restores chrome visibility (useful for test cleanup).
+    pub fn reset() {
+        reset_fullscreen_state()
+    }
+}
+
+/// Static associated API wrappers on `UiThemeState`.
+impl UiThemeState {
+    /// Registers the active application `UiThemeState` for reactive in-place theme updates across components.
+    ///
+    /// # Arguments
+    ///
+    /// - `UiThemeState` - Reactive theme controller to install as the ambient theme.
+    pub fn provide(theme: UiThemeState) {
+        provide_theme(theme)
+    }
+
+    /// Clears any ambient `UiThemeState` registered on the current thread.
+    pub fn clear_provided() {
+        clear_provided_theme()
+    }
+
+    /// Returns the ambient `UiThemeState` if one is active and its reactive signals are still alive.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<UiThemeState>` - Active reactive theme controller, or `None` when none is provided.
+    #[must_use]
+    pub fn active() -> Option<UiThemeState> {
+        active_theme_state()
+    }
+
+    /// Resolves live `ThemeTokens` reactively from the ambient `UiThemeState`, falling back to `fallback`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeTokens` - Static fallback tokens used when no ambient theme is provided.
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeTokens` - Current theme tokens (subscribing the active reactive observer when ambient theme exists).
+    #[must_use]
+    pub fn use_live_tokens(fallback: ThemeTokens) -> ThemeTokens {
+        use_live_tokens(fallback)
+    }
+
+    /// Resolves live `ThemeTokens` without subscribing reactive observers (suitable for canvas painters and handlers).
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeTokens` - Static fallback tokens used when no ambient theme is provided.
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeTokens` - Current theme tokens read without reactive tracking.
+    #[must_use]
+    pub fn live_tokens_untracked(fallback: ThemeTokens) -> ThemeTokens {
+        live_tokens_untracked(fallback)
+    }
+
+    /// Remaps a single foreground / icon color from `from` theme tokens onto `to` theme tokens.
+    ///
+    /// Useful for canvas painters (such as `EuvIcon`) that receive a resolved color at mount time and need to stay
+    /// synchronized when the ambient `UiThemeState` switches themes in-place.
+    ///
+    /// # Arguments
+    ///
+    /// - `Color` - Color captured under `from`.
+    /// - `ThemeTokens` - Origin theme tokens at mount time.
+    /// - `ThemeTokens` - Live target theme tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Remapped foreground / icon color (unchanged when `from == to` or no token matches).
+    #[must_use]
+    pub fn remap_color(color: Color, from: ThemeTokens, to: ThemeTokens) -> Color {
+        remap_theme_color(color, from, to)
+    }
+
+    /// Marks every node in `nodes` as reactively theme-owned so generic in-place theme remaps skip their paint.
+    ///
+    /// Components whose themed paint depends on interactive state (switch tracks, checkbox boxes, active tabs, slider
+    /// fills, ...) MUST mark those nodes and repaint them from `use_live_tokens()` inside their own reactive `Effect`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Active retained scene tree.
+    /// - `&[NodeId]` - Component-owned node handles.
+    pub fn mark_owned(tree: &mut SceneTree, nodes: &[NodeId]) {
+        mark_theme_owned(tree, nodes)
+    }
+
+    /// Remaps colors, borders, radii, and shadows in-place across the scene subtree rooted at `root` without tearing down nodes or resetting scroll positions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Active retained scene tree.
+    /// - `NodeId` - Root node handle of the subtree to restyle in-place.
+    /// - `ThemeTokens` - Previously applied theme tokens.
+    /// - `ThemeTokens` - Newly active theme tokens.
+    pub fn remap_subtree_in_place(
+        tree: &mut SceneTree,
+        root: NodeId,
+        old_tokens: ThemeTokens,
+        new_tokens: ThemeTokens,
+    ) {
+        remap_subtree_theme_in_place(tree, root, old_tokens, new_tokens)
+    }
+
+    /// Remaps colors, borders, radii, and shadows in-place across the scene subtree rooted at `root`, optionally skipping an independently managed child subtree `exclude`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Active retained scene tree.
+    /// - `NodeId` - Root node handle of the subtree to restyle in-place.
+    /// - `Option<NodeId>` - Optional descendant root handle excluded from traversal.
+    /// - `ThemeTokens` - Previously applied theme tokens.
+    /// - `ThemeTokens` - Newly active theme tokens.
+    pub fn remap_subtree_excluding(
+        tree: &mut SceneTree,
+        root: NodeId,
+        exclude: Option<NodeId>,
+        old_tokens: ThemeTokens,
+        new_tokens: ThemeTokens,
+    ) {
+        remap_subtree_theme_excluding(tree, root, exclude, old_tokens, new_tokens)
     }
 }

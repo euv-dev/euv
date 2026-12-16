@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `(Vec3, Vec3)` - Right-handed orthonormal `(tangent, bitangent)` axes perpendicular to `normal`.
 #[must_use]
-pub fn build_orthonormal_basis(normal: Vec3) -> (Vec3, Vec3) {
+pub(crate) fn build_orthonormal_basis(normal: Vec3) -> (Vec3, Vec3) {
     let n: Vec3 = normal.normalize();
     let nz: f32 = n.get_z();
     let sign: f32 = if nz >= 0.0 { 1.0 } else { -1.0 };
@@ -38,7 +38,7 @@ pub fn build_orthonormal_basis(normal: Vec3) -> (Vec3, Vec3) {
 ///
 /// - `(Vec3, Vec3, bool)` - Oriented `(geometric_normal, shading_normal, front_face)` tuple.
 #[must_use]
-pub fn orient_hit_normals(
+pub(crate) fn orient_hit_normals(
     ray_dir: Vec3,
     geometric_normal: Vec3,
     shading_normal: Vec3,
@@ -73,7 +73,7 @@ pub fn orient_hit_normals(
 ///
 /// - `Option<(f32, f32, f32)>` - Parametric hit distance and clamped barycentric coordinates `(t, u, v)` if intersected.
 #[must_use]
-pub fn intersect_triangle_moller_trumbore(
+pub(crate) fn intersect_triangle_moller_trumbore(
     origin: Vec3,
     direction: Vec3,
     triangle: &RtTriangle,

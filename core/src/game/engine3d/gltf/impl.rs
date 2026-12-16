@@ -172,3 +172,54 @@ impl ImportedScene3D {
         }
     }
 }
+
+/// Static associated API wrappers on `MemoryGltfResolver`.
+impl MemoryGltfResolver {
+    /// Parses a self-contained binary Khronos GLB v2 container (`.glb`) into an `ImportedScene3D`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.glb` file bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ImportedScene3D, String>` - Fully imported scene bundle or validation error.
+    pub fn parse_glb_bytes(bytes: &[u8]) -> Result<ImportedScene3D, String> {
+        parse_glb_bytes(bytes)
+    }
+
+    /// Parses either a binary `.glb` container or UTF-8 `.gltf` JSON byte slice with optional external URI resolver.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.glb` or `.gltf` bytes.
+    /// - `Option<&dyn GltfBufferResolver>` - Optional external buffer/image resolver for `.gltf`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ImportedScene3D, String>` - Imported scene bundle or parse error.
+    pub fn parse_gltf_or_glb_bytes(
+        bytes: &[u8],
+        resolver: Option<&dyn GltfBufferResolver>,
+    ) -> Result<ImportedScene3D, String> {
+        parse_gltf_or_glb_bytes(bytes, resolver)
+    }
+}
+
+/// Extended static associated API wrappers on `MemoryGltfResolver`.
+impl MemoryGltfResolver {
+    /// Parses all `KHR_materials_anisotropy` and `KHR_materials_iridescence` extension blocks from a glTF 2.0 JSON document.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - UTF-8 glTF 2.0 JSON document text.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<GltfMaterialExtensionData>, String>` - Per-material extension parameter table aligned with `materials`.
+    pub fn parse_gltf_material_extensions(
+        json_source: &str,
+    ) -> Result<Vec<GltfMaterialExtensionData>, String> {
+        parse_gltf_material_extensions(json_source)
+    }
+}

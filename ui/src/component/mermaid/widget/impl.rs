@@ -34,7 +34,7 @@ impl EuvMermaid {
     ///
     /// - `NodeId` - Mounted Mermaid diagram card handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         bind_fullscreen_context(&ctx);
         let base_tokens: ThemeTokens = self.get_tokens();
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -104,7 +104,7 @@ impl EuvMermaid {
         let inline_cache: RefCell<Option<MermaidInlinePaintEntry>> = RefCell::new(None);
         let paint_inline = move |bounds: Rect, draw_commands: &mut DisplayList| {
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-            let cur_scale: f32 = clamp_viewport_scale(draw_commands.get_scale_factor());
+            let cur_scale: f32 = ViewportMetrics::clamp_scale(draw_commands.get_scale_factor());
             let scale_bits: u32 = cur_scale.to_bits();
             if let Ok(guard) = inline_cache.try_borrow()
                 && let Some(cached) = guard.as_ref()
@@ -158,7 +158,8 @@ impl EuvMermaid {
                 let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
                 let cur_zoom: f32 = zoom_sig.get_untracked();
                 let zoom_bits: u32 = cur_zoom.to_bits();
-                let cur_scale: f32 = clamp_viewport_scale(display_list_primary.get_scale_factor());
+                let cur_scale: f32 =
+                    ViewportMetrics::clamp_scale(display_list_primary.get_scale_factor());
                 let scale_bits: u32 = cur_scale.to_bits();
                 if let Ok(guard) = modal_cache.try_borrow()
                     && let Some(cached) = guard.as_ref()
@@ -307,36 +308,40 @@ impl EuvMermaid {
             modal_scroll_st
                 .get_mut_layout()
                 .set_flex_direction(FlexDirection::Column);
-            let (zoom_out_btn, _): (NodeId, NodeId) = mount_toolbar_label_button(
-                base_tokens,
-                MERMAID_ZOOM_MINUS,
-                MERMAID_BUTTON_ZOOM_OUT,
-                (false, true),
-                on_zoom_out,
-            );
-            let (zoom_reset_btn, zoom_reset_txt): (NodeId, NodeId) = mount_toolbar_label_button(
-                base_tokens,
-                MERMAID_ZOOM_INIT_LABEL,
-                MERMAID_BUTTON_ZOOM_RESET,
-                (true, false),
-                on_zoom_reset,
-            );
-            let (zoom_in_btn, _): (NodeId, NodeId) = mount_toolbar_label_button(
-                base_tokens,
-                MERMAID_ZOOM_PLUS,
-                MERMAID_BUTTON_ZOOM_IN,
-                (false, true),
-                on_zoom_in,
-            );
+            let (zoom_out_btn, _): (NodeId, NodeId) =
+                EuvFullscreenButton::mount_toolbar_label_button(
+                    base_tokens,
+                    MERMAID_ZOOM_MINUS,
+                    MERMAID_BUTTON_ZOOM_OUT,
+                    (false, true),
+                    on_zoom_out,
+                );
+            let (zoom_reset_btn, zoom_reset_txt): (NodeId, NodeId) =
+                EuvFullscreenButton::mount_toolbar_label_button(
+                    base_tokens,
+                    MERMAID_ZOOM_INIT_LABEL,
+                    MERMAID_BUTTON_ZOOM_RESET,
+                    (true, false),
+                    on_zoom_reset,
+                );
+            let (zoom_in_btn, _): (NodeId, NodeId) =
+                EuvFullscreenButton::mount_toolbar_label_button(
+                    base_tokens,
+                    MERMAID_ZOOM_PLUS,
+                    MERMAID_BUTTON_ZOOM_IN,
+                    (false, true),
+                    on_zoom_in,
+                );
             let mut top_bar_node: NodeId = NodeId::default();
             let mut body_scroll_node: NodeId = NodeId::default();
             let mut modal_canvas_node: NodeId = NodeId::default();
-            let (modal_copy_btn, modal_copy_icon): (NodeId, NodeId) = mount_toolbar_icon_button(
-                base_tokens,
-                init_copy_a11y,
-                on_modal_copy,
-                paint_modal_copy_icon,
-            );
+            let (modal_copy_btn, modal_copy_icon): (NodeId, NodeId) =
+                EuvFullscreenButton::mount_toolbar_icon_button(
+                    base_tokens,
+                    init_copy_a11y,
+                    on_modal_copy,
+                    paint_modal_copy_icon,
+                );
             let column_secondary_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Height::Size(Length::Percent(100.0))
@@ -367,7 +372,7 @@ impl EuvMermaid {
                 Space::Gap(Length::Number(SPACE_SM))
                 Layout::Overflow(Overflow::Hidden)
             };
-            let row_eighth_style: Style = toolbar_action_badge_style(live_tok);
+            let row_eighth_style: Style = EuvFullscreenButton::toolbar_action_badge_style(live_tok);
             let text_tertiary_style: Style = style! {
                 Text::Size(Length::Number(10.5))
                 Text::Weight(FontWeight::Bold)
@@ -545,12 +550,13 @@ impl EuvMermaid {
             modal_panel
         };
         let mut fs_portal: NodeId = NodeId::default();
-        let (inline_copy_btn, inline_copy_icon): (NodeId, NodeId) = mount_toolbar_icon_button(
-            base_tokens,
-            MERMAID_BUTTON_COPY,
-            on_copy_click,
-            paint_inline_copy_icon,
-        );
+        let (inline_copy_btn, inline_copy_icon): (NodeId, NodeId) =
+            EuvFullscreenButton::mount_toolbar_icon_button(
+                base_tokens,
+                MERMAID_BUTTON_COPY,
+                on_copy_click,
+                paint_inline_copy_icon,
+            );
         let mut inline_scroll_st: Style = Style::default();
         inline_scroll_st
             .get_mut_layout()
@@ -587,7 +593,7 @@ impl EuvMermaid {
             Space::Gap(Length::Number(SPACE_SM))
             Layout::Overflow(Overflow::Hidden)
         };
-        let row_tertiary_style: Style = toolbar_action_badge_style(tokens);
+        let row_tertiary_style: Style = EuvFullscreenButton::toolbar_action_badge_style(tokens);
         let text_style: Style = style! {
             Text::Size(Length::Number(10.5))
             Text::Weight(FontWeight::Bold)
@@ -705,7 +711,7 @@ impl EuvMermaid {
         let ctx_cleanup: Context = ctx.clone();
         let timer_cleanup: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            on_cleanup(move || {
+            ReactiveRuntime::on_cleanup(move || {
                 let pending_timer: u64 = timer_cleanup.replace(0);
                 if pending_timer != 0 {
                     ctx_cleanup.cancel_timeout(pending_timer);
@@ -756,7 +762,7 @@ impl EuvMermaid {
                                 .set_height(Length::Number(vh));
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             scene_tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                            notify_frame_needed();
+                            Context::notify_frame_needed();
                         }
                     },
                     (),
@@ -814,7 +820,7 @@ impl EuvMermaid {
                     let vp_now: Size = vp_sig.get_untracked();
                     let vw: f32 = vp_now.get_width().max(1.0);
                     let vh: f32 = vp_now.get_height().max(1.0);
-                    let modal_panel: NodeId = with_context(ctx_build.clone(), &build_fs_panel);
+                    let modal_panel: NodeId = Context::with(ctx_build.clone(), &build_fs_panel);
                     let portal_shown: bool = modal_panel != NodeId::default()
                         && handle.with_write(
                             |tree: &mut SceneTree| {
@@ -840,7 +846,7 @@ impl EuvMermaid {
                                 animate_fullscreen_portal_enter(tree, fs_portal);
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                notify_frame_needed();
+                                Context::notify_frame_needed();
                                 true
                             },
                             false,
@@ -859,7 +865,7 @@ impl EuvMermaid {
                         let _: bool = fs_open.set_if_changed(false);
                     }
                     in_enter_guard.set(false);
-                    notify_frame_needed();
+                    Context::notify_frame_needed();
                 } else {
                     in_enter_guard.set(false);
                     if fs_acquired.replace(false) {
@@ -876,5 +882,53 @@ impl EuvMermaid {
             (),
         );
         root
+    }
+}
+
+/// Static associated API wrappers on `EuvMermaid`.
+impl EuvMermaid {
+    /// Parses raw Mermaid source text into a structured `MermaidDiagram` AST covering flowchart, sequence, state, class, ER, pie, Gantt, timeline, mindmap, XY chart, and gitGraph diagrams.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw Mermaid diagram definition.
+    ///
+    /// # Returns
+    ///
+    /// - `MermaidDiagram` - Parsed diagram ready for native vector or SVG rendering.
+    #[must_use]
+    pub fn parse(source: &str) -> MermaidDiagram {
+        parse_mermaid_diagram(source)
+    }
+
+    /// Computes the exact intrinsic logical canvas `(width, height)` enclosing all primitives of `diagram` plus safe outer viewport margins.
+    ///
+    /// # Arguments
+    ///
+    /// - `&MermaidDiagram` - Parsed Mermaid diagram AST.
+    ///
+    /// # Returns
+    ///
+    /// - `Size` - Intrinsic logical canvas dimensions in pixels guaranteed to prevent clipping.
+    #[must_use]
+    pub fn measure(diagram: &MermaidDiagram) -> Size {
+        measure_mermaid_diagram(diagram)
+    }
+
+    /// Renders a parsed `MermaidDiagram` directly onto `display_list` strictly inside logical `bounds` with zero overlaps and zero clipped primitives.
+    ///
+    /// # Arguments
+    ///
+    /// - `&MermaidDiagram` - Parsed Mermaid diagram AST.
+    /// - `Rect` - Target logical canvas bounds.
+    /// - `&mut DisplayList` - Active draw command buffer.
+    /// - `ThemeTokens` - Active theme tokens.
+    pub fn draw(
+        diagram: &MermaidDiagram,
+        bounds: Rect,
+        display_list: &mut DisplayList,
+        tokens: ThemeTokens,
+    ) {
+        draw_mermaid_diagram(diagram, bounds, display_list, tokens)
     }
 }

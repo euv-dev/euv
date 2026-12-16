@@ -1901,3 +1901,52 @@ impl HarmonyPlatform {
         self.host_channel_capabilities().select_channel(requested)
     }
 }
+
+/// Extended static associated API wrappers on `HarmonyPlatform`.
+impl HarmonyPlatform {
+    /// Copies RGBA8 pixels from `framebuffer` into a strided destination buffer, optionally restricted to `dirty_rect`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Framebuffer` - Source RGBA8 framebuffer.
+    /// - `&mut [u8]` - Destination mapped buffer memory.
+    /// - `u32` - Destination surface width in pixels.
+    /// - `u32` - Destination surface height in pixels.
+    /// - `usize` - Destination row stride in bytes.
+    /// - `Option<Rect>` - Optional dirty pixel rectangle to copy; `None` copies the full overlapping intersection.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total pixel bytes written into `dst`.
+    pub fn copy_rgba_to_strided_buffer(
+        framebuffer: &Framebuffer,
+        dst: &mut [u8],
+        dst_width: u32,
+        dst_height: u32,
+        dst_stride_bytes: usize,
+        dirty_rect: Option<Rect>,
+    ) -> usize {
+        harmony_copy_rgba_to_strided_buffer(
+            framebuffer,
+            dst,
+            dst_width,
+            dst_height,
+            dst_stride_bytes,
+            dirty_rect,
+        )
+    }
+
+    /// Maps an EUV `CursorIcon` to the HarmonyOS ArkUI pointer style integer code.
+    ///
+    /// # Arguments
+    ///
+    /// - `CursorIcon` - Semantic cursor icon.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - ArkUI pointer style identifier.
+    #[must_use]
+    pub const fn cursor_to_pointer_style(cursor: CursorIcon) -> i32 {
+        harmony_cursor_to_pointer_style(cursor)
+    }
+}

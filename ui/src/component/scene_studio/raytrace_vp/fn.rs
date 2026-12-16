@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `&'static str` - Concise scene preset title.
 #[must_use]
-pub fn raytrace_preset_label(preset: EuvRaytracePreset) -> &'static str {
+pub(crate) fn raytrace_preset_label(preset: EuvRaytracePreset) -> &'static str {
     match preset {
         EuvRaytracePreset::CornellBox => RT_VP_PRESET_CORNELL,
         EuvRaytracePreset::GlassGallery => RT_VP_PRESET_GALLERY,
@@ -28,7 +28,7 @@ pub fn raytrace_preset_label(preset: EuvRaytracePreset) -> &'static str {
 ///
 /// - `&'static str` - Concise integrator label.
 #[must_use]
-pub fn raytrace_integrator_label(mode: RtIntegratorMode) -> &'static str {
+pub(crate) fn raytrace_integrator_label(mode: RtIntegratorMode) -> &'static str {
     match mode {
         RtIntegratorMode::PathTrace => RT_VP_MODE_PATH_TRACE,
         RtIntegratorMode::Whitted => RT_VP_MODE_WHITTED,
@@ -47,7 +47,7 @@ pub fn raytrace_integrator_label(mode: RtIntegratorMode) -> &'static str {
 ///
 /// - `RtIntegratorMode` - Next integrator mode in the cycle.
 #[must_use]
-pub fn next_raytrace_integrator(mode: RtIntegratorMode) -> RtIntegratorMode {
+pub(crate) fn next_raytrace_integrator(mode: RtIntegratorMode) -> RtIntegratorMode {
     match mode {
         RtIntegratorMode::PathTrace => RtIntegratorMode::Whitted,
         RtIntegratorMode::Whitted => RtIntegratorMode::Rtao,
@@ -68,7 +68,7 @@ pub fn next_raytrace_integrator(mode: RtIntegratorMode) -> RtIntegratorMode {
 ///
 /// - `(u32, u32)` - Multiple-of-8 `(width, height)` pixel dimensions (`>= 512x288` native, `>= 480x270` wasm).
 #[must_use]
-pub fn compute_raytrace_target_dims(
+pub(crate) fn compute_raytrace_target_dims(
     bounds: Rect,
     scale_factor: f32,
     fullscreen: bool,
@@ -190,7 +190,7 @@ pub(crate) fn update_raytrace_preset_camera(
 ///
 /// - `RaytraceScene` - Ready-to-trace scene with rebuilt TLAS and positioned orbit camera.
 #[must_use]
-pub fn build_raytrace_preset_scene(
+pub(crate) fn build_raytrace_preset_scene(
     preset: EuvRaytracePreset,
     aspect: f32,
     yaw: f32,
@@ -224,7 +224,7 @@ pub fn build_raytrace_preset_scene(
 ///
 /// - `String` - Formatted single-line HUD telemetry text.
 #[must_use]
-pub fn format_raytrace_hud_line(
+pub(crate) fn format_raytrace_hud_line(
     preset: EuvRaytracePreset,
     integrator: RtIntegratorMode,
     denoiser: bool,

@@ -399,3 +399,20 @@ impl LtcAreaLightEvaluator {
         )
     }
 }
+
+/// Extended static associated API wrappers on `LtcAreaLightEvaluator`.
+impl LtcAreaLightEvaluator {
+    /// Clips a 4-vertex quadrilateral against the upper-hemisphere horizon plane `z >= 0` with zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `[Vec3; 4]` - Quad vertices in local shading or cosine space.
+    ///
+    /// # Returns
+    ///
+    /// - `([Vec3; 5], usize)` - Clipped vertex array and active vertex count (`0`, `3`, `4`, or `5`).
+    #[must_use]
+    pub fn clip_quad_to_horizon(vertices: [Vec3; 4]) -> ([Vec3; 5], usize) {
+        clip_quad_to_horizon(vertices)
+    }
+}

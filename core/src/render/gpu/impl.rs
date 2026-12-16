@@ -1215,3 +1215,228 @@ impl ShaderPrecompileReport {
         )
     }
 }
+
+/// Static associated API wrappers on `NativeGpuDriver`.
+impl NativeGpuDriver {
+    /// Converts a `DamageRegion` into physical `PixelDirtyRect` entries clamped to `(fb_w, fb_h)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `DamageRegion` - Frame damage region from layout/paint.
+    /// - `u32` - Surface width in physical pixels.
+    /// - `u32` - Surface height in physical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<PixelDirtyRect>` - Clamped physical dirty rectangles (`empty` when no damage).
+    #[must_use]
+    pub fn damage_region_to_pixel_dirty_rects(
+        damage: DamageRegion,
+        fb_w: u32,
+        fb_h: u32,
+    ) -> Vec<PixelDirtyRect> {
+        damage_region_to_pixel_dirty_rects(damage, fb_w, fb_h)
+    }
+
+    /// Compiles a complete `DisplayList` directly into a zero-CPU-mirror `DirectGpuFrameBatch` with R8 glyph atlas and RGBA8 image sheet uploads for Android GLES 3.0 and iOS Metal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DisplayList` - Scene draw command stream for the current frame.
+    /// - `Option<&mut GlyphAtlas>` - Shared glyph atlas used to rasterize and pack `PrimKind::GlyphAlpha8` quads.
+    /// - `Option<&NativeSystemFont>` - Optional native OS font provider for glyph rasterization.
+    /// - `u64` - Previously uploaded glyph atlas revision (`0` forces initial upload).
+    ///
+    /// # Returns
+    ///
+    /// - `DirectGpuFrameBatch` - Self-contained direct-GPU primitive, range, blur, and atlas payload (`cpu_mirror_active = false`).
+    #[must_use]
+    pub fn compile_display_list_direct_gpu_batch(
+        display_list: &DisplayList,
+        glyph_atlas: Option<&mut GlyphAtlas>,
+        font_provider: Option<&NativeSystemFont>,
+        last_glyph_revision: u64,
+    ) -> DirectGpuFrameBatch {
+        compile_display_list_direct_gpu_batch(
+            display_list,
+            glyph_atlas,
+            font_provider,
+            last_glyph_revision,
+        )
+    }
+
+    /// Returns the preferred native hardware `GraphicsBackend` for the active compilation target.
+    ///
+    /// # Returns
+    ///
+    /// - `GraphicsBackend` - Host-native GPU graphics backend (`Metal`, `Direct3D12`, `Vulkan`, `WebGl2`, or `Headless`).
+    #[must_use]
+    pub const fn default_native_backend() -> GraphicsBackend {
+        default_native_gpu_backend()
+    }
+
+    /// Precompiles all built-in GPU shader programs (`UiUber`, `BackdropBlur`, `Engine3dPbr`, `FluidOceanOptical`) and warms optical LUTs for `backend`, returning cached results in `< 5 us` on subsequent calls.
+    ///
+    /// # Arguments
+    ///
+    /// - `GraphicsBackend` - Target graphics backend (`default_native_gpu_backend()` for active OS hardware).
+    ///
+    /// # Returns
+    ///
+    /// - `ShaderPrecompileReport` - Detailed precompilation status, cache-hit flag, and cold vs warm timing telemetry.
+    #[must_use]
+    pub fn precompile_shaders(backend: GraphicsBackend) -> ShaderPrecompileReport {
+        precompile_shaders(backend)
+    }
+
+    /// Launches non-blocking background-thread GPU shader precompilation for `backend` to eliminate 40-180ms cold-start main-thread frame hitches.
+    ///
+    /// # Arguments
+    ///
+    /// - `GraphicsBackend` - Target graphics backend to warm on a background worker thread.
+    pub fn precompile_shaders_async(backend: GraphicsBackend) {
+        precompile_shaders_async(backend)
+    }
+
+    /// Returns the latest cached `ShaderPrecompileReport` without triggering compilation if precompilation has not completed yet.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ShaderPrecompileReport>` - Cached precompile report prioritizing the active native GPU backend, or `None`.
+    #[must_use]
+    pub fn shader_precompile_status() -> Option<ShaderPrecompileReport> {
+        shader_precompile_status()
+    }
+
+    /// Returns `true` while an asynchronous background shader precompilation worker thread is actively compiling PSOs.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when background precompilation is currently in flight.
+    #[must_use]
+    pub fn is_shader_precompile_in_flight() -> bool {
+        is_shader_precompile_in_flight()
+    }
+}
+
+/// Extended static associated API wrappers on `NativeGpuDriver`.
+impl NativeGpuDriver {
+    /// Probes the host OS for a physical GPU adapter, compiles or loads cached native UI pipelines, and returns handles.
+    ///
+    /// # Arguments
+    ///
+    /// - `GraphicsBackend` - Requested graphics backend.
+    ///
+    /// # Returns
+    ///
+    /// - `(GpuAdapterInfo, usize, usize, usize)` - Adapter info plus `(device, queue, library)` raw handles.
+    #[must_use]
+    pub fn probe_native_gpu(backend: GraphicsBackend) -> (GpuAdapterInfo, usize, usize, usize) {
+        probe_native_gpu(backend)
+    }
+
+    /// Uploads instanced quad buffers and submits a command buffer to the active physical GPU.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Raw OS device handle.
+    /// - `usize` - Raw OS command queue handle.
+    /// - `&[GpuBatch]` - Compiled instanced draw batches.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total GPU instances uploaded and submitted.
+    pub fn submit_native_gpu_batches(
+        device_handle: usize,
+        queue_handle: usize,
+        batches: &[GpuBatch],
+    ) -> usize {
+        submit_native_gpu_batches(device_handle, queue_handle, batches)
+    }
+
+    /// Returns the canonical 5-attribute GLES 3.0 instanced vertex layout matching `GLSL_ES3_UI_VERTEX_SHADER` and 64-byte `GpuPrimitiveInstance`.
+    ///
+    /// # Returns
+    ///
+    /// - `[Gles3InstanceAttribSpec; 5]` - Ordered instanced vertex attribute bindings (`locations 1..=5`, stride `64`).
+    #[must_use]
+    pub const fn gles3_ui_instance_attribs() -> [Gles3InstanceAttribSpec; 5] {
+        gles3_ui_instance_attribs()
+    }
+
+    /// Converts a top-left physical scissor rectangle into an OpenGL ES bottom-left scissor tuple `(x, y, width, height)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Surface height in physical pixels.
+    /// - `u32` - Top-left scissor X coordinate.
+    /// - `u32` - Top-left scissor Y coordinate.
+    /// - `u32` - Scissor width in physical pixels.
+    /// - `u32` - Scissor height in physical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `[i32; 4]` - OpenGL ES `[x, y_bottom_up, width, height]` scissor rectangle.
+    #[must_use]
+    pub fn gles3_scissor_from_top_down(
+        surface_h: u32,
+        sx: u32,
+        sy: u32,
+        stroke_width: u32,
+        sh: u32,
+    ) -> [i32; 4] {
+        gles3_scissor_from_top_down(surface_h, sx, sy, stroke_width, sh)
+    }
+
+    /// Selects the lowest-cost texture upload strategy (`MultiRect`, `MergedBbox`, `FullFrame`, or `None`) from dirty rectangles and surface dimensions.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Framebuffer width in pixels.
+    /// - `u32` - Framebuffer height in pixels.
+    /// - `&[PixelDirtyRect]` - Candidate damaged sub-rectangles in physical pixels.
+    /// - `bool` - When `true`, forces a `FullFrame` upload (e.g. surface resize or first frame).
+    ///
+    /// # Returns
+    ///
+    /// - `AdaptiveUploadPlan` - Selected strategy, coalesced rectangle list, and byte/cost metrics.
+    #[must_use]
+    pub fn select_adaptive_upload_plan(
+        fb_w: u32,
+        fb_h: u32,
+        dirty_rects: &[PixelDirtyRect],
+        force_full: bool,
+    ) -> AdaptiveUploadPlan {
+        select_adaptive_upload_plan(fb_w, fb_h, dirty_rects, force_full)
+    }
+
+    /// Flattens pre-compiled `HardwareRenderer` `GpuBatch` and `GpuBackdropBlurPass` slices into a single direct-GPU frame payload.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Physical surface width in pixels.
+    /// - `u32` - Physical surface height in pixels.
+    /// - `Color` - Surface clear color.
+    /// - `&[GpuBatch]` - Ordered GPU batches from `HardwareRenderer::active_batches_slice()`.
+    /// - `&[GpuBackdropBlurPass]` - Ordered Dual-Kawase backdrop blur passes.
+    ///
+    /// # Returns
+    ///
+    /// - `DirectGpuFrameBatch` - Flat 64-byte primitive stream and scissor draw ranges with `cpu_mirror_active = false`.
+    #[must_use]
+    pub fn build_direct_gpu_frame_batch_from_batches(
+        viewport_width: u32,
+        viewport_height: u32,
+        clear_color: Color,
+        batches: &[GpuBatch],
+        blur_passes: &[GpuBackdropBlurPass],
+    ) -> DirectGpuFrameBatch {
+        build_direct_gpu_frame_batch_from_batches(
+            viewport_width,
+            viewport_height,
+            clear_color,
+            batches,
+            blur_passes,
+        )
+    }
+}

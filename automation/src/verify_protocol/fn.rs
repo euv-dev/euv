@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `bool` - `true` iff at least one allocation has passed through `VerifyCountingAllocator`.
 #[must_use]
-pub fn is_verify_allocator_installed() -> bool {
+pub(crate) fn is_verify_allocator_installed() -> bool {
     let probe: Box<u8> = Box::new(1);
     drop(probe);
     VERIFY_ALLOCATOR_INSTALLED.load(Ordering::Acquire)
@@ -18,7 +18,7 @@ pub fn is_verify_allocator_installed() -> bool {
 ///
 /// - `String` - Normalized platform tag (e.g. `"macos-aarch64"`, `"linux-x86_64"`, `"wasm32-unknown"`).
 #[must_use]
-pub fn host_platform_tag() -> String {
+pub(crate) fn host_platform_tag() -> String {
     format!("{OS}-{ARCH}")
 }
 
@@ -81,7 +81,7 @@ fn percentile_ms(samples: &mut [f64], pct: f64) -> f64 {
 ///
 /// - `f64` - Non-negative Sobel gradient sharpness metric (`0.0` for uniform/empty buffers).
 #[must_use]
-pub fn compute_framebuffer_sharpness(fb: &Framebuffer) -> f64 {
+pub(crate) fn compute_framebuffer_sharpness(fb: &Framebuffer) -> f64 {
     let width: usize = fb.get_width() as usize;
     let height: usize = fb.get_height() as usize;
     let pixels: &[u8] = fb.get_pixels().as_slice();
@@ -136,7 +136,7 @@ pub fn compute_framebuffer_sharpness(fb: &Framebuffer) -> f64 {
 ///
 /// - `(f64, f64)` - Tuple `(ssim, psnr_db)`.
 #[must_use]
-pub fn compute_rgba_ssim_psnr(candidate: &[u8], reference: &[u8]) -> (f64, f64) {
+pub(crate) fn compute_rgba_ssim_psnr(candidate: &[u8], reference: &[u8]) -> (f64, f64) {
     let px_count: usize = candidate.len().min(reference.len()) / 4;
     if px_count == 0 {
         return (0.0, 0.0);
@@ -308,8 +308,10 @@ fn audit_all_thirty_four_themes() -> (u64, f64, u64) {
             let palette: ThemePalette = tokens.get_palette();
             for srole in surface_roles.into_iter() {
                 let surface: SurfaceColors = palette.surface(srole);
-                let effective_bg: Color = blend_over(surface.get_bg(), palette.get_background());
-                let ratio: f64 = f64::from(contrast_ratio(surface.get_fg(), effective_bg));
+                let effective_bg: Color =
+                    ThemeTokens::blend_over(surface.get_bg(), palette.get_background());
+                let ratio: f64 =
+                    f64::from(ThemeTokens::contrast_ratio(surface.get_fg(), effective_bg));
                 if ratio < min_contrast {
                     min_contrast = ratio;
                 }
@@ -340,8 +342,10 @@ fn audit_all_thirty_four_themes() -> (u64, f64, u64) {
                         hover_violations += 1;
                     }
                     for state in [idle, hovered, pressed] {
-                        let effective_bg: Color = blend_over(state.get_bg(), parent_bg);
-                        let ratio: f64 = f64::from(contrast_ratio(state.get_fg(), effective_bg));
+                        let effective_bg: Color =
+                            ThemeTokens::blend_over(state.get_bg(), parent_bg);
+                        let ratio: f64 =
+                            f64::from(ThemeTokens::contrast_ratio(state.get_fg(), effective_bg));
                         if ratio < min_contrast {
                             min_contrast = ratio;
                         }
@@ -529,7 +533,7 @@ fn probe_ui_consistency_suite(
                     Text::Size(Length::Number(13.0))
                     Text::Color(palette.get_card_foreground())
                 };
-                let mut ctx: Context = current_context();
+                let mut ctx: Context = Context::current();
                 let fs_btn: NodeId = ctx.view(fs_btn_style);
                 ctx.set_a11y(
                     fs_btn,
@@ -801,7 +805,7 @@ fn probe_smooth_scroll_and_thumb_grab() -> (u64, f64) {
     let sc_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let sc_writer: Rc<Cell<NodeId>> = Rc::clone(&sc_cell);
     let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let sc: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
@@ -870,7 +874,7 @@ fn probe_smooth_scroll_and_thumb_grab() -> (u64, f64) {
     let grab_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let grab_writer: Rc<Cell<NodeId>> = Rc::clone(&grab_cell);
     let _: NodeId = grab_app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let scroll_node: NodeId = ctx.scroll_view(
             Style::default()
                 .column()
@@ -941,8 +945,8 @@ fn probe_smooth_scroll_and_thumb_grab() -> (u64, f64) {
 fn probe_route_pre_reveal() -> u64 {
     reset_verify_reactive_runtime();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    set_reduced_motion(true);
+    EuvFullscreenContext::reset();
+    ThemeTokens::set_reduced_motion(true);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new(VERIFY_ROUTE_FEED.to_string());
     let Ok(mut app) = create_probe_app(
@@ -1066,7 +1070,7 @@ fn probe_route_pre_reveal() -> u64 {
         },
         false,
     );
-    set_reduced_motion(false);
+    ThemeTokens::set_reduced_motion(false);
     if nav_visible { 0 } else { 1 }
 }
 
@@ -1079,9 +1083,9 @@ fn probe_route_pre_reveal() -> u64 {
 fn probe_webview_frame0_dispatches() -> u64 {
     reset_verify_reactive_runtime();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    set_reduced_motion(false);
-    clear_link_action_history();
+    EuvFullscreenContext::reset();
+    ThemeTokens::set_reduced_motion(false);
+    SystemCapabilities::clear_link_action_history();
     let Ok(mut app) = create_probe_app(
         PlatformKind::Ios,
         430,
@@ -1107,10 +1111,11 @@ fn probe_webview_frame0_dispatches() -> u64 {
     let _: Result<FrameStats, PlatformError> = app.step_frame();
     let _: bool = open_sig.set(true);
     let _: Result<FrameStats, PlatformError> = app.step_game_frame(0.0);
-    let (opens, updates, closes): (u64, u64, u64) = webview_sheet_native_dispatch_counts();
+    let (opens, updates, closes): (u64, u64, u64) =
+        SystemCapabilities::webview_sheet_native_dispatch_counts();
     let frame0_dispatches: u64 = opens + updates + closes;
-    let _: bool = close_webview_sheet_bridge();
-    clear_link_action_history();
+    let _: bool = SystemCapabilities::close_webview_sheet_bridge();
+    SystemCapabilities::clear_link_action_history();
     frame0_dispatches
 }
 
@@ -1133,7 +1138,7 @@ fn probe_portal_pointer_move_drift() -> f64 {
     };
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -1698,7 +1703,7 @@ fn probe_perf_non_regression_suite(
             let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
             let palette: ThemePalette = tokens.get_palette();
             let _: NodeId = idle_app.mount(move || {
-                let idle_sig: Signal<bool> = current_context().get_is_idle();
+                let idle_sig: Signal<bool> = Context::current().get_is_idle();
                 let root_style: Style = style! {
                     Flex::Direction(FlexDirection::Column)
                     Width::Size(Length::Percent(100.0))
@@ -1729,15 +1734,15 @@ fn probe_perf_non_regression_suite(
             });
             for _ in 0..6usize {
                 let _: Result<FrameStats, PlatformError> = idle_app.step_frame();
-                flush_effects();
+                ReactiveRuntime::flush_effects();
                 if !idle_app.has_dirty_scene() {
                     break;
                 }
             }
-            let _: bool = take_frame_needed();
+            let _: bool = Context::take_frame_needed();
             let _: bool = idle_app.transition_to_idle_if_settled();
             let _: Result<FrameStats, PlatformError> = idle_app.step_frame();
-            let _: bool = take_frame_needed();
+            let _: bool = Context::take_frame_needed();
             let mut redraws: u64 = 0;
             for _ in 0..5usize {
                 if idle_app.has_pending_work() {
@@ -1860,7 +1865,7 @@ fn render_hidpi_visual_probe_framebuffer() -> Option<Framebuffer> {
                 VERIFY_VISUAL_PROBE_CLEAR_RGBA[3],
             ))
         };
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(root_style);
         for (x, y, width, height, rgba) in VERIFY_VISUAL_PROBE_RECTS {
             let rect_style: Style = style! {
@@ -1885,7 +1890,7 @@ fn render_hidpi_visual_probe_framebuffer() -> Option<Framebuffer> {
 ///
 /// - `Framebuffer` - Deterministic RGBA8 ground-truth framebuffer.
 #[must_use]
-pub fn render_hidpi_visual_reference_framebuffer() -> Framebuffer {
+pub(crate) fn render_hidpi_visual_reference_framebuffer() -> Framebuffer {
     let width: u32 = VERIFY_VISUAL_PROBE_WIDTH * VERIFY_VISUAL_PROBE_SCALE as u32;
     let height: u32 = VERIFY_VISUAL_PROBE_HEIGHT * VERIFY_VISUAL_PROBE_SCALE as u32;
     let mut framebuffer: Framebuffer = Framebuffer::allocate(width, height);
@@ -1928,7 +1933,7 @@ pub fn render_hidpi_visual_reference_framebuffer() -> Framebuffer {
 ///
 /// - `(f64, f64, bool)` - Tuple `(ssim, psnr_db, passed)`.
 #[must_use]
-pub fn evaluate_visual_reference_against_probe(
+pub(crate) fn evaluate_visual_reference_against_probe(
     reference: &Framebuffer,
     probe: &Framebuffer,
 ) -> (f64, f64, bool) {
@@ -1953,7 +1958,7 @@ pub fn evaluate_visual_reference_against_probe(
 ///
 /// - `(f64, f64, bool)` - Tuple `(ssim, psnr_db, passed)`.
 #[must_use]
-pub fn evaluate_hidpi_visual_reference_probe() -> (f64, f64, bool) {
+pub(crate) fn evaluate_hidpi_visual_reference_probe() -> (f64, f64, bool) {
     let Some(probe) = render_hidpi_visual_probe_framebuffer() else {
         return (0.0, 0.0, false);
     };
@@ -2137,7 +2142,7 @@ fn probe_visual_quality_suite(
 ///
 /// - `Vec<VerifyFailure>` - All baseline regression or threshold failures (empty on clean pass).
 #[must_use]
-pub fn evaluate_against_baseline(
+pub(crate) fn evaluate_against_baseline(
     report: &VerifyProtocolReportV1,
     baseline: &VerifyBaselineV1,
 ) -> Vec<VerifyFailure> {
@@ -2468,7 +2473,10 @@ pub fn evaluate_against_baseline(
 ///
 /// - `&mut VerifyProtocolReportV1` - Mutable report to evaluate.
 /// - `&VerifyBaselineV1` - Reference baseline document.
-pub fn apply_baseline_evaluation(report: &mut VerifyProtocolReportV1, baseline: &VerifyBaselineV1) {
+pub(crate) fn apply_baseline_evaluation(
+    report: &mut VerifyProtocolReportV1,
+    baseline: &VerifyBaselineV1,
+) {
     let reg_failures: Vec<VerifyFailure> = evaluate_against_baseline(report, baseline);
     for failure in reg_failures.into_iter() {
         let already_recorded: bool =
@@ -2530,7 +2538,7 @@ pub fn apply_baseline_evaluation(report: &mut VerifyProtocolReportV1, baseline: 
 ///
 /// - `Vec<String>` - List of validation errors (empty when 100% valid).
 #[must_use]
-pub fn validate_verify_report_structure(
+pub(crate) fn validate_verify_report_structure(
     report: &VerifyProtocolReportV1,
     baseline: Option<&VerifyBaselineV1>,
 ) -> Vec<String> {
@@ -2656,14 +2664,14 @@ fn reset_verify_reactive_runtime() {
         .try_with(Cell::get)
         .unwrap_or(false);
     if !preserve {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
     }
 }
 
 /// Resets probe-owned reactive state on targets that support isolated worker threads.
 #[cfg(not(target_arch = "wasm32"))]
 fn reset_verify_reactive_runtime() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 /// Computes the non-negative allocation delta between two cumulative counter samples.
@@ -2777,9 +2785,9 @@ pub(crate) fn verify_run_config_from_request(request: &Value) -> VerifyRunConfig
 ///
 /// - `VerifyProtocolReportV1` - Complete machine-verifiable JSON protocol report.
 #[must_use]
-pub fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyProtocolReportV1 {
+pub(crate) fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyProtocolReportV1 {
     let _run_guard: VerifyRunLockGuard = VerifyRunLockGuard::acquire();
-    install_panic_forensics_hook();
+    PanicForensicsRecord::install_hook();
     #[cfg(not(target_arch = "wasm32"))]
     let started: Instant = Instant::now();
     #[cfg(target_arch = "wasm32")]
@@ -2855,7 +2863,7 @@ pub fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyProtocolR
         platform: host_platform_tag(),
         execution_mode: VerifyExecutionMode::HeadlessCpu,
         suite_filter: filter,
-        timestamp_utc: format_utc_timestamp_now(),
+        timestamp_utc: PanicForensicsRecord::format_utc_timestamp_now(),
         elapsed_ms,
         verdict,
         suites: VerifySuitesReport::new(ui_report, interaction_report, perf_report, visual_report),
@@ -2930,7 +2938,7 @@ fn isolated_worker_failure_report(config: &VerifyRunConfig) -> VerifyProtocolRep
         platform: host_platform_tag(),
         execution_mode: VerifyExecutionMode::HeadlessCpu,
         suite_filter: config.get_suite_filter(),
-        timestamp_utc: format_utc_timestamp_now(),
+        timestamp_utc: PanicForensicsRecord::format_utc_timestamp_now(),
         elapsed_ms: 0,
         verdict: VerifyVerdict::Fail,
         suites: VerifySuitesReport::default(),
@@ -2971,7 +2979,7 @@ pub(crate) fn apply_live_ui_anomaly_counts(
 ///
 /// - `VerifyProtocolReportV1` - Live protocol report (`execution_mode = "live_bridge"`).
 #[must_use]
-pub fn run_live_verify_protocol(
+pub(crate) fn run_live_verify_protocol(
     app: &mut App,
     suite_filter: VerifySuiteFilter,
     hooks: Option<&AiAppHooks>,
@@ -2993,7 +3001,7 @@ pub fn run_live_verify_protocol(
 ///
 /// - `VerifyProtocolReportV1` - Live protocol report (`execution_mode = "live_bridge"`).
 #[must_use]
-pub fn run_live_verify_protocol_with_config(
+pub(crate) fn run_live_verify_protocol_with_config(
     app: &mut App,
     config: &VerifyRunConfig,
     hooks: Option<&AiAppHooks>,
@@ -3005,7 +3013,11 @@ pub fn run_live_verify_protocol_with_config(
     let suite_filter: VerifySuiteFilter = config.get_suite_filter();
     let active_route: String = hooks
         .and_then(|hook_ref: &AiAppHooks| hook_ref.read_route())
-        .unwrap_or_else(|| snapshot_runtime_context().get_active_route().clone());
+        .unwrap_or_else(|| {
+            PanicForensicsRecord::snapshot_runtime_context()
+                .get_active_route()
+                .clone()
+        });
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let anomaly_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(app, &audit_cfg);
     #[cfg(not(target_arch = "wasm32"))]
@@ -3259,7 +3271,7 @@ fn display_node_visibility(
 ///
 /// - `VerifyDisplaySnapshotV1` - Normalized JSON-serializable display snapshot.
 #[must_use]
-pub fn capture_display_snapshot(app: &App) -> VerifyDisplaySnapshotV1 {
+pub(crate) fn capture_display_snapshot(app: &App) -> VerifyDisplaySnapshotV1 {
     let win: WindowState = app.get_window_state();
     let vw: f32 = win.get_logical_width();
     let vh: f32 = win.get_logical_height();
@@ -3393,8 +3405,11 @@ pub fn capture_display_snapshot(app: &App) -> VerifyDisplaySnapshotV1 {
 ///
 /// - `VerifyEventTraceV1` - Normalized event trace snapshot.
 #[must_use]
-pub fn capture_event_trace(app: Option<&App>, active_route: Option<&str>) -> VerifyEventTraceV1 {
-    let ctx: PanicRuntimeContext = snapshot_runtime_context();
+pub(crate) fn capture_event_trace(
+    app: Option<&App>,
+    active_route: Option<&str>,
+) -> VerifyEventTraceV1 {
+    let ctx: PanicRuntimeContext = PanicForensicsRecord::snapshot_runtime_context();
     let events: Vec<RuntimeEventBreadcrumb> = ctx.get_recent_breadcrumbs().clone();
     let route_str: String = active_route
         .filter(|val: &&str| !val.is_empty())
@@ -3407,7 +3422,7 @@ pub fn capture_event_trace(app: Option<&App>, active_route: Option<&str>) -> Ver
         ),
         None => (ctx.get_frame_seq(), ctx.get_is_idle()),
     };
-    let rstats: ReactiveStats = reactive_stats();
+    let rstats: ReactiveStats = ReactiveRuntime::global_stats();
     let reactive_nodes: usize = rstats
         .get_live_signals()
         .saturating_add(rstats.get_live_memos())
@@ -3433,7 +3448,7 @@ pub fn capture_event_trace(app: Option<&App>, active_route: Option<&str>) -> Ver
 ///
 /// - `VerifyRuntimeTelemetryV1` - Normalized runtime telemetry snapshot using `MeasuredValue<T>`.
 #[must_use]
-pub fn capture_runtime_telemetry(app: &App) -> VerifyRuntimeTelemetryV1 {
+pub(crate) fn capture_runtime_telemetry(app: &App) -> VerifyRuntimeTelemetryV1 {
     let telemetry: FrameTelemetry = app.last_frame_telemetry();
     let phases: FramePhaseMetrics = telemetry.get_phases();
     let timing_enabled: bool = app.is_telemetry_enabled();
@@ -3491,8 +3506,8 @@ pub fn capture_runtime_telemetry(app: &App) -> VerifyRuntimeTelemetryV1 {
 ///
 /// - `VerifyPanicForensicsReportV1` - Normalized panic forensics feed.
 #[must_use]
-pub fn capture_panic_forensics_report() -> VerifyPanicForensicsReportV1 {
-    let records: Vec<PanicForensicsRecord> = all_panic_forensics();
+pub(crate) fn capture_panic_forensics_report() -> VerifyPanicForensicsReportV1 {
+    let records: Vec<PanicForensicsRecord> = PanicForensicsRecord::all();
     VerifyPanicForensicsReportV1::new(
         VERIFY_PANIC_FORENSICS_SCHEMA_V1.to_string(),
         records.len(),
@@ -3512,7 +3527,7 @@ pub fn capture_panic_forensics_report() -> VerifyPanicForensicsReportV1 {
 ///
 /// - `String` - Normalized JSON response payload.
 #[must_use]
-pub fn dispatch_ai_protocol_json(
+pub(crate) fn dispatch_ai_protocol_json(
     app: Option<&mut App>,
     hooks: Option<&AiAppHooks>,
     request_json: &str,
@@ -3629,7 +3644,7 @@ pub fn dispatch_ai_protocol_json(
 ///
 /// - `String` - Normalized JSON response string.
 #[must_use]
-pub fn dispatch_headless_ai_protocol_json(request_json: &str) -> String {
+pub(crate) fn dispatch_headless_ai_protocol_json(request_json: &str) -> String {
     dispatch_ai_protocol_json(None, None, request_json)
 }
 
@@ -3691,7 +3706,7 @@ pub unsafe extern "C" fn euv_ai_protocol_free_string(ptr: *mut c_char) {
 
 /// Installs the browser `window.__euvAiProtocol` JS bridge on `wasm32` when the `devtools` feature is enabled.
 #[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
-pub fn install_wasm_ai_protocol_bridge() {
+pub(crate) fn install_wasm_ai_protocol_bridge() {
     let Some(browser_win) = window() else {
         return;
     };
@@ -3771,4 +3786,4 @@ pub fn install_wasm_ai_protocol_bridge() {
 
 /// Zero-cost no-op `install_wasm_ai_protocol_bridge` stub for non-WASM targets or default production builds without `devtools`.
 #[cfg(not(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools"))))]
-pub const fn install_wasm_ai_protocol_bridge() {}
+pub(crate) const fn install_wasm_ai_protocol_bridge() {}

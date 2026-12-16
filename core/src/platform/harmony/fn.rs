@@ -303,7 +303,7 @@ unsafe extern "C" {
 ///
 /// - `SafeAreaInsets` - Sanitized safe-area insets in logical `vp`.
 #[must_use]
-pub fn resolve_harmony_avoid_area(
+pub(crate) fn resolve_harmony_avoid_area(
     device_type: HarmonyDeviceType,
     avoid: HarmonyAvoidArea,
     density: f32,
@@ -375,7 +375,7 @@ pub fn resolve_harmony_avoid_area(
 ///
 /// - `KeyCode` - Normalized EUV key code.
 #[must_use]
-pub const fn harmony_keycode_to_euv(ohos_code: i32) -> KeyCode {
+pub(crate) const fn harmony_keycode_to_euv(ohos_code: i32) -> KeyCode {
     if ohos_code >= HARMONY_KEYCODE_0 && ohos_code <= HARMONY_KEYCODE_9 {
         let digit: u8 = b'0' + ((ohos_code - HARMONY_KEYCODE_0) as u8);
         return KeyCode::Character(digit as char);
@@ -414,7 +414,7 @@ pub const fn harmony_keycode_to_euv(ohos_code: i32) -> KeyCode {
 ///
 /// - `PointerButton` - Normalized EUV pointer button.
 #[must_use]
-pub const fn harmony_mouse_button_to_euv(ohos_button: i32) -> PointerButton {
+pub(crate) const fn harmony_mouse_button_to_euv(ohos_button: i32) -> PointerButton {
     match ohos_button {
         HARMONY_MOUSE_BUTTON_RIGHT => PointerButton::Secondary,
         HARMONY_MOUSE_BUTTON_MIDDLE => PointerButton::Auxiliary,
@@ -432,7 +432,7 @@ pub const fn harmony_mouse_button_to_euv(ohos_button: i32) -> PointerButton {
 ///
 /// - `i32` - OpenHarmony `PointerStyle` numeric enum value.
 #[must_use]
-pub const fn harmony_cursor_to_pointer_style(cursor: CursorIcon) -> i32 {
+pub(crate) const fn harmony_cursor_to_pointer_style(cursor: CursorIcon) -> i32 {
     match cursor {
         CursorIcon::Default => HARMONY_POINTER_STYLE_DEFAULT,
         CursorIcon::Pointer => HARMONY_POINTER_STYLE_HAND_POINTING,
@@ -457,7 +457,7 @@ pub const fn harmony_cursor_to_pointer_style(cursor: CursorIcon) -> i32 {
 ///
 /// - `MemoryPressure` - Normalized memory pressure severity.
 #[must_use]
-pub const fn harmony_memory_level_to_pressure(level: i32) -> MemoryPressure {
+pub(crate) const fn harmony_memory_level_to_pressure(level: i32) -> MemoryPressure {
     match level {
         HARMONY_MEMORY_CRITICAL => MemoryPressure::Critical,
         HARMONY_MEMORY_MODERATE | HARMONY_MEMORY_LOW => MemoryPressure::Warning,
@@ -479,7 +479,7 @@ pub const fn harmony_memory_level_to_pressure(level: i32) -> MemoryPressure {
 /// # Returns
 ///
 /// - `usize` - Total pixel bytes written into `dst`.
-pub fn harmony_copy_rgba_to_strided_buffer(
+pub(crate) fn harmony_copy_rgba_to_strided_buffer(
     framebuffer: &Framebuffer,
     dst: &mut [u8],
     dst_width: u32,

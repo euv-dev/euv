@@ -12,7 +12,7 @@ use super::*;
 ///
 /// - `Vec3` - Unit 3D world direction corresponding to `(face, u, v)`.
 #[must_use]
-pub fn cubemap_face_uv_to_dir(face: usize, u: f32, v: f32) -> Vec3 {
+pub(crate) fn cubemap_face_uv_to_dir(face: usize, u: f32, v: f32) -> Vec3 {
     let su: f32 = u * 2.0 - 1.0;
     let sv: f32 = v * 2.0 - 1.0;
     let raw: Vec3 = match face {
@@ -36,7 +36,7 @@ pub fn cubemap_face_uv_to_dir(face: usize, u: f32, v: f32) -> Vec3 {
 ///
 /// - `(usize, f32, f32)` - Tuple `(face_index, u, v)` matching `cubemap_face_uv_to_dir`.
 #[must_use]
-pub fn dir_to_cubemap_face_uv(direction: Vec3) -> (usize, f32, f32) {
+pub(crate) fn dir_to_cubemap_face_uv(direction: Vec3) -> (usize, f32, f32) {
     let d: Vec3 = direction.normalize();
     let ax: f32 = d.get_x().abs();
     let ay: f32 = d.get_y().abs();
@@ -96,7 +96,7 @@ pub fn dir_to_cubemap_face_uv(direction: Vec3) -> (usize, f32, f32) {
 /// - `&mut [[f32; 3]; SH9_BAND_COUNT]` - Mutable SH9 irradiance coefficient accumulator.
 /// - `Vec3` - Unit direction vector pointing toward the incoming light.
 /// - `Vec3` - Incoming linear HDR RGB radiance scaled by solid-angle weight.
-pub fn accumulate_sh9_directional(
+pub(crate) fn accumulate_sh9_directional(
     coeffs: &mut [[f32; 3]; SH9_BAND_COUNT],
     direction: Vec3,
     radiance_weight: Vec3,

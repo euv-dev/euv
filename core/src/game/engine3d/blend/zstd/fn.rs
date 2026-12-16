@@ -997,7 +997,7 @@ fn decompress_single_zstd_frame(bytes: &[u8], out: &mut Vec<u8>) -> Result<usize
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Decompressed raw payload bytes or a structured decoding error.
-pub fn decompress_zstd_frame(bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn decompress_zstd_frame(bytes: &[u8]) -> Result<Vec<u8>, String> {
     if bytes.is_empty() {
         return Ok(Vec::new());
     }

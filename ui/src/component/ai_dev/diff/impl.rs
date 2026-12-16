@@ -235,7 +235,7 @@ impl EuvDiffViewer {
         tok_state: &mut CodeTokenizerState,
         tokens: ThemeTokens,
     ) -> (NodeId, NodeId) {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let palette: ThemePalette = tokens.get_palette();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let (row_bg, gutter_bg, word_bg, sign_col, bar_col): (Color, Color, Color, Color, Color) =
@@ -369,7 +369,7 @@ impl EuvDiffViewer {
         tok_state: &mut CodeTokenizerState,
         tokens: ThemeTokens,
     ) -> (NodeId, NodeId) {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let palette: ThemePalette = tokens.get_palette();
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let Some(line) = line_opt else {
@@ -671,7 +671,7 @@ impl EuvDiffViewer {
             Text::Color(fold_fg)
         };
         let paint_fold_chev = move |bounds: Rect, list: &mut DisplayList| {
-            draw_disclosure_chevron(false, bounds, list, fold_fg);
+            EuvIcon::draw_disclosure_chevron(false, bounds, list, fold_fg);
         };
         view! {
             column {
@@ -722,7 +722,7 @@ impl EuvDiffViewer {
         half_width: bool,
         select_mode: TextSelectMode,
     ) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let pane_st: Style = if half_width {
             style! {
                 Flex::Grow(FlexFactor::One)
@@ -1067,7 +1067,7 @@ impl EuvDiffViewer {
     ///
     /// - `NodeId` - Mounted diff viewer root handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_pal: ThemePalette = init_tok.get_palette();
@@ -1195,7 +1195,7 @@ impl EuvDiffViewer {
             Space::Gap(Length::Number(SPACE_XS))
             Layout::Overflow(Overflow::Hidden)
         };
-        let pill_st: Style = toolbar_action_badge_style(init_tok);
+        let pill_st: Style = EuvFullscreenButton::toolbar_action_badge_style(init_tok);
         let init_pill_bg: Color = init_action_surface.get_bg();
         let init_add_fg: Color =
             if contrast_ratio(init_eva.get_diff_add(), init_pill_bg) >= CONTRAST_MIN_TEXT {
@@ -1325,7 +1325,7 @@ impl EuvDiffViewer {
                 let avail_w: f32 = resolve_diff_available_width(vp_w, style_override);
                 let cur_mode: DiffViewMode = resolve_effective_diff_mode(raw_mode, avail_w);
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let btns: Vec<NodeId> = with_context(ctx_mode.clone(), || {
+                let btns: Vec<NodeId> = Context::with(ctx_mode.clone(), || {
                     let unified_btn: NodeId = if cur_mode == DiffViewMode::Unified {
                         EuvButton::new(DIFF_BTN_UNIFIED.to_string(), tok)
                             .small()
@@ -1462,7 +1462,7 @@ impl EuvDiffViewer {
                     },
                     (),
                 );
-                let rows: Vec<NodeId> = with_context(ctx_render.clone(), || {
+                let rows: Vec<NodeId> = Context::with(ctx_render.clone(), || {
                     if hunks.is_empty() {
                         let empty_st: Style = style! {
                             Text::Size(Length::Number(12.5))
@@ -1598,5 +1598,124 @@ impl EuvDiffViewer {
             (),
         );
         mounted
+    }
+}
+
+/// Static associated API wrappers on `EuvDiffViewer`.
+impl EuvDiffViewer {
+    /// Computes inline word-level diff spans between a paired removed line and added line using Patience LIS + linear-space Myers diff.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Original line text.
+    /// - `&str` - Modified line text.
+    ///
+    /// # Returns
+    ///
+    /// - `(Vec<DiffWordSpan>, Vec<DiffWordSpan>)` - `(old_line_spans, new_line_spans)`.
+    #[must_use]
+    pub fn compute_word_diff(
+        old_line: &str,
+        new_line: &str,
+    ) -> (Vec<DiffWordSpan>, Vec<DiffWordSpan>) {
+        compute_word_diff(old_line, new_line)
+    }
+
+    /// Computes a minimal line diff between `old_text` and `new_text` using Patience LIS anchors + linear-space Myers divide-and-conquer with paired inline word highlights.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Original multi-line text.
+    /// - `&str` - Modified multi-line text.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<DiffLine>` - Ordered edit script with dual line numbers and inline word spans.
+    #[must_use]
+    pub fn compute_line_diff(old_text: &str, new_text: &str) -> Vec<DiffLine> {
+        compute_line_diff(old_text, new_text)
+    }
+
+    /// Summarizes total added, removed, and unchanged line counts for a computed diff.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[DiffLine]` - Computed line diff sequence.
+    ///
+    /// # Returns
+    ///
+    /// - `DiffSummary` - Aggregate line counts.
+    #[must_use]
+    pub fn summarize_diff(lines: &[DiffLine]) -> DiffSummary {
+        summarize_diff(lines)
+    }
+
+    /// Groups a flat line diff into visible hunks and collapsed unchanged context blocks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[DiffLine]` - Computed flat diff lines.
+    /// - `usize` - Number of unchanged context lines preserved around each edit (`0` defaults to `3`).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<DiffHunk>` - Ordered visible and collapsed diff hunks.
+    #[must_use]
+    pub fn group_diff_hunks(lines: &[DiffLine], context_lines: usize) -> Vec<DiffHunk> {
+        group_diff_hunks(lines, context_lines)
+    }
+
+    /// Resolves theme-safe WCAG AA `(row_bg, word_bg, fg_text, sign_color)` colors for a diff line kind across all 34 themes.
+    ///
+    /// # Arguments
+    ///
+    /// - `DiffLineKind` - Line change classification.
+    /// - `ThemePalette` - Live theme palette.
+    ///
+    /// # Returns
+    ///
+    /// - `(Color, Color, Color, Color)` - `(row_bg, word_highlight_bg, readable_fg, gutter_sign_color)`.
+    #[must_use]
+    pub fn diff_line_colors(
+        kind: DiffLineKind,
+        palette: ThemePalette,
+    ) -> (Color, Color, Color, Color) {
+        diff_line_colors(kind, palette)
+    }
+
+    /// Resolves `DiffViewMode::Auto` into two-column `SideBySide` when `available_width >= DIFF_SIDE_BY_SIDE_MIN_WIDTH` or single-column `Unified` when narrower, preserving explicit user-selected modes.
+    ///
+    /// # Arguments
+    ///
+    /// - `DiffViewMode` - Requested or user-selected diff presentation mode.
+    /// - `f32` - Available logical container or viewport width in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `DiffViewMode` - Concrete `DiffViewMode::SideBySide` or `DiffViewMode::Unified`.
+    #[inline(always)]
+    #[must_use]
+    pub fn resolve_effective_diff_mode(mode: DiffViewMode, available_width: f32) -> DiffViewMode {
+        resolve_effective_diff_mode(mode, available_width)
+    }
+
+    /// Intersects syntax-highlighted `CodeSpan` ranges with word-level `DiffWordSpan` change flags so VS Code diff lines preserve full Eva syntax coloring alongside inline word highlights.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw source line text.
+    /// - `&[DiffWordSpan]` - Inline word-level diff spans covering the exact bytes of `line_text`.
+    /// - `CodeLang` - Pre-resolved language hint for Eva tokenization.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(String, CodeTokenKind, bool)>` - Ordered `(slice, token_kind, word_changed)` triples.
+    #[must_use]
+    pub fn intersect_diff_syntax_and_words(
+        line_text: &str,
+        word_spans: &[DiffWordSpan],
+        lang: CodeLang,
+    ) -> Vec<(String, CodeTokenKind, bool)> {
+        intersect_diff_syntax_and_words(line_text, word_spans, lang)
     }
 }

@@ -91,7 +91,7 @@ pub(crate) fn svgf_fast_normal_weight(normal_dot: f32, phi: f32) -> f32 {
 ///
 /// - `f32` - Non-negative edge-stopping weight in `[0.0, 1.0]`.
 #[must_use]
-pub fn svgf_edge_stopping_weight(
+pub(crate) fn svgf_edge_stopping_weight(
     normals: [Vec3; 2],
     depths: [f32; 2],
     luminances: [f32; 2],
@@ -122,7 +122,7 @@ pub fn svgf_edge_stopping_weight(
 ///
 /// - `f32` - Non-negative luminance variance across all pixels.
 #[must_use]
-pub fn compute_image_luminance_variance(pixels: &[Vec3]) -> f32 {
+pub(crate) fn compute_image_luminance_variance(pixels: &[Vec3]) -> f32 {
     if pixels.is_empty() {
         return 0.0;
     }

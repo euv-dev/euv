@@ -494,66 +494,77 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
             let _: SystemEventSubscription = on_background(move || {
                 bg_c.set(bg_c.get() + 1);
             });
-            let _: SystemEventSubscription = on_inactive(move || {
+            let _: SystemEventSubscription = SystemEventSubscription::on_inactive(move || {
                 inact_c.set(inact_c.get() + 1);
             });
-            let _: SystemEventSubscription = on_terminate(move || {
+            let _: SystemEventSubscription = SystemEventSubscription::on_terminate(move || {
                 term_c.set(term_c.get() + 1);
             });
-            let _: SystemEventSubscription = on_focus_change(move |focused: bool| {
-                foc_c.set(Some(focused));
-            });
             let _: SystemEventSubscription =
-                on_resize(move |width_val: f32, height_val: f32, source_val: f32| {
-                    res_c.set((width_val, height_val, source_val));
+                SystemEventSubscription::on_focus_change(move |focused: bool| {
+                    foc_c.set(Some(focused));
                 });
-            let _: SystemEventSubscription = on_safe_area_change(move |insets: SafeAreaInsets| {
-                safe_c.set(insets);
-            });
+            let _: SystemEventSubscription = SystemEventSubscription::on_resize(
+                move |width_val: f32, height_val: f32, source_val: f32| {
+                    res_c.set((width_val, height_val, source_val));
+                },
+            );
             let _: SystemEventSubscription =
-                on_orientation_change(move |orient: ScreenOrientation| {
+                SystemEventSubscription::on_safe_area_change(move |insets: SafeAreaInsets| {
+                    safe_c.set(insets);
+                });
+            let _: SystemEventSubscription =
+                SystemEventSubscription::on_orientation_change(move |orient: ScreenOrientation| {
                     ori_c.set(Some(orient));
                 });
-            let _: SystemEventSubscription = on_theme_change(move |theme: ThemeMode| {
-                thm_c.set(Some(theme));
-            });
-            let _: SystemEventSubscription = on_locale_change(move |loc: &str| {
-                *loc_c.borrow_mut() = loc.to_string();
-            });
             let _: SystemEventSubscription =
-                on_keyboard_change(move |vis: bool, span_height: f32| {
+                SystemEventSubscription::on_theme_change(move |theme: ThemeMode| {
+                    thm_c.set(Some(theme));
+                });
+            let _: SystemEventSubscription =
+                SystemEventSubscription::on_locale_change(move |loc: &str| {
+                    *loc_c.borrow_mut() = loc.to_string();
+                });
+            let _: SystemEventSubscription =
+                SystemEventSubscription::on_keyboard_change(move |vis: bool, span_height: f32| {
                     kb_c.set((vis, span_height));
                 });
-            let _: SystemEventSubscription = on_memory_warning(move |point_val: MemoryPressure| {
-                mem_c.set(Some(point_val));
-            });
-            let _: SystemEventSubscription = on_low_power_change(move |en: bool| {
-                lp_c.set(en);
-            });
-            let _: SystemEventSubscription = on_network_change(move |node_style: NetworkStatus| {
-                net_c.set(Some(node_style));
-            });
-            let _: SystemEventSubscription = on_system_back(move || {
+            let _: SystemEventSubscription =
+                SystemEventSubscription::on_memory_warning(move |point_val: MemoryPressure| {
+                    mem_c.set(Some(point_val));
+                });
+            let _: SystemEventSubscription =
+                SystemEventSubscription::on_low_power_change(move |en: bool| {
+                    lp_c.set(en);
+                });
+            let _: SystemEventSubscription =
+                SystemEventSubscription::on_network_change(move |node_style: NetworkStatus| {
+                    net_c.set(Some(node_style));
+                });
+            let _: SystemEventSubscription = SystemEventSubscription::on_system_back(move || {
                 back_c.set(back_c.get() + 1);
             });
-            let _: SystemEventSubscription = on_deep_link(move |uri: &str| {
-                *link_c.borrow_mut() = uri.to_string();
-            });
-            let _: SystemEventSubscription = on_clipboard_change(move || {
-                clip_c.set(clip_c.get() + 1);
-            });
+            let _: SystemEventSubscription =
+                SystemEventSubscription::on_deep_link(move |uri: &str| {
+                    *link_c.borrow_mut() = uri.to_string();
+                });
+            let _: SystemEventSubscription =
+                SystemEventSubscription::on_clipboard_change(move || {
+                    clip_c.set(clip_c.get() + 1);
+                });
         });
         let (scope_b, _): (Scope, ()) = Scope::run(move |_owner_scope: Scope| {
-            let _: SystemEventSubscription = on_system_back(move || {
+            let _: SystemEventSubscription = SystemEventSubscription::on_system_back(move || {
                 frz_c.set(frz_c.get() + 1);
             });
-            let _: SystemEventSubscription = on_terminate(move || {
+            let _: SystemEventSubscription = SystemEventSubscription::on_terminate(move || {
                 act_term_c.set(act_term_c.get() + 1);
             });
         });
-        let manual_sub: SystemEventSubscription = on_system_back(move || {
-            man_c.set(man_c.get() + 1);
-        });
+        let manual_sub: SystemEventSubscription =
+            SystemEventSubscription::on_system_back(move || {
+                man_c.set(man_c.get() + 1);
+            });
         sa_cell_c.set(Some(scope_a));
         sb_cell_c.set(Some(scope_b));
         ms_cell_c.set(Some(manual_sub));
@@ -1091,16 +1102,30 @@ fn open_external_url_validates_scheme_and_dispatches_bridge() {
         }
         kind == NATIVE_ACTION_OPEN_URL
     }
-    assert!(is_valid_external_url("https://github.com/euv-dev/euv"));
-    assert!(is_valid_external_url("http://localhost:8080/docs?v=1#top"));
-    assert!(!is_valid_external_url(""));
-    assert!(!is_valid_external_url("   "));
-    assert!(!is_valid_external_url("javascript:alert(1)"));
-    assert!(!is_valid_external_url("file:///etc/passwd"));
-    assert!(!is_valid_external_url("https://"));
-    assert!(!is_valid_external_url("https:///only-path"));
-    assert!(!is_valid_external_url("https://github.com/euv\nnewline"));
-    assert!(!is_valid_external_url("https://github.com/has space"));
+    assert!(SystemCapabilities::is_valid_external_url(
+        "https://github.com/euv-dev/euv"
+    ));
+    assert!(SystemCapabilities::is_valid_external_url(
+        "http://localhost:8080/docs?v=1#top"
+    ));
+    assert!(!SystemCapabilities::is_valid_external_url(""));
+    assert!(!SystemCapabilities::is_valid_external_url("   "));
+    assert!(!SystemCapabilities::is_valid_external_url(
+        "javascript:alert(1)"
+    ));
+    assert!(!SystemCapabilities::is_valid_external_url(
+        "file:///etc/passwd"
+    ));
+    assert!(!SystemCapabilities::is_valid_external_url("https://"));
+    assert!(!SystemCapabilities::is_valid_external_url(
+        "https:///only-path"
+    ));
+    assert!(!SystemCapabilities::is_valid_external_url(
+        "https://github.com/euv\nnewline"
+    ));
+    assert!(!SystemCapabilities::is_valid_external_url(
+        "https://github.com/has space"
+    ));
     if let Ok(mut guard) = LAST_CALL.lock() {
         *guard = None;
     }

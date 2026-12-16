@@ -244,7 +244,7 @@ fn background_freeze_processes_lifecycle_and_system_events_wakes_and_handles_ter
         let _: SystemEventSubscription = on_foreground(move || {
             fg_c.set(fg_c.get().saturating_add(1));
         });
-        let _: SystemEventSubscription = on_terminate(move || {
+        let _: SystemEventSubscription = SystemEventSubscription::on_terminate(move || {
             term_c.set(term_c.get().saturating_add(1));
         });
         let mut ctx: Context = current_context();
@@ -845,7 +845,7 @@ fn fifty_cycle_rapid_exit_terminate_background_reentry_keeps_ui_100_percent_inte
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let exit_ctx: Context = ctx.clone();
-        let _: SystemEventSubscription = on_system_back(move || {
+        let _: SystemEventSubscription = SystemEventSubscription::on_system_back(move || {
             exit_ctx.request_exit();
         });
         let _: Effect = Effect::new(move || {
@@ -4910,7 +4910,7 @@ fn app_handles_non_finite_events_zero_resize_cycle_rejection_stale_teardown_and_
     clear_network_image_cache();
     cache_network_image("https://example.test/ok.png", ImageBuffer::default());
     assert!(cached_network_image("https://example.test/ok.png").is_some());
-    complete_network_image_load("https://example.test/fail.png", None);
+    Context::complete_network_image_load("https://example.test/fail.png", None);
     clear_network_image_cache();
     let panicking_task: BackgroundTask<u32> = BackgroundTask::spawn(|| -> u32 {
         panic!("intentional worker failure for guard verification");
@@ -6815,4 +6815,176 @@ fn scroll_into_view_and_keyboard_avoidance_emit_surgical_container_damage() {
         0.0,
     );
     assert!(scroll_y_kb > 0.0);
+}
+
+#[test]
+fn clickable_row_with_pointer_move_inside_scroll_allows_vertical_touch_scroll() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(320, 420).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    config_spec.set_window(win);
+    let mut app: App = App::headless(config_spec).unwrap();
+    let scroll_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let row_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let clicks: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let sc_c: Rc<Cell<NodeId>> = Rc::clone(&scroll_slot);
+    let row_c: Rc<Cell<NodeId>> = Rc::clone(&row_slot);
+    let clicks_c: Rc<Cell<usize>> = Rc::clone(&clicks);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let scene: SceneHandle = ctx.get_scene().clone();
+        let mut sc_st: Style = Style::default();
+        sc_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Number(320.0))
+            .set_height(Length::Number(420.0));
+        let mut row_st: Style = Style::default();
+        row_st
+            .get_mut_layout()
+            .set_width(Length::Percent(100.0))
+            .set_height(Length::Number(64.0))
+            .set_flex_shrink(0.0);
+        let (sc_id, first_row): (NodeId, NodeId) = scene.with_write(
+            |tree: &mut SceneTree| {
+                let sid: NodeId = tree.create_scroll_view(sc_st);
+                let mut first: NodeId = NodeId::default();
+                for idx in 0..16_usize {
+                    let r: NodeId = tree.create_view(row_st);
+                    tree.append_child(sid, r);
+                    if idx == 0 {
+                        first = r;
+                    }
+                }
+                (sid, first)
+            },
+            (NodeId::default(), NodeId::default()),
+        );
+        ctx.on_pointer_down(first_row, move |_: &Event| {});
+        ctx.on_pointer_move(first_row, move |_: &Event| {});
+        ctx.on_click(first_row, move |_: &Event| {
+            clicks_c.set(clicks_c.get() + 1);
+        });
+        sc_c.set(sc_id);
+        row_c.set(first_row);
+        sc_id
+    });
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let scroll_id: NodeId = scroll_slot.get();
+    let first_row: NodeId = row_slot.get();
+    assert_eq!(
+        app.get_scene()
+            .with_read(|t: &SceneTree| hit_test(t, Point::new(120.0, 32.0)), None),
+        Some(first_row)
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 120.0, 32.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 120.0, 20.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 120.0, -40.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, 120.0, -40.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let scroll_y: f32 = app.get_scene().with_read(
+        |t: &SceneTree| {
+            t.get_node(scroll_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(scroll_y > 30.0);
+    assert_eq!(clicks.get(), 0);
+}
+
+#[test]
+fn cold_start_clear_color_matches_dark_system_theme_and_preserves_custom_override() {
+    reset_reactive_runtime();
+    let dark_cfg: AppConfig = AppConfig::default().with_theme_clear_color(ThemeMode::Dark);
+    assert_eq!(dark_cfg.get_clear_color(), APP_DARK_CLEAR_COLOR);
+    let light_cfg: AppConfig = AppConfig::default().with_theme_clear_color(ThemeMode::Light);
+    assert_eq!(light_cfg.get_clear_color(), COLOR_WHITE);
+
+    let mut dark_plat: HeadlessPlatform = HeadlessPlatform::default();
+    let _: &mut HeadlessPlatform = dark_plat.set_theme(ThemeMode::Dark);
+    let app_auto: App = App::with_platform(AppConfig::default(), Box::new(dark_plat)).unwrap();
+    assert_eq!(
+        app_auto.get_config().get_clear_color(),
+        APP_DARK_CLEAR_COLOR
+    );
+
+    let custom_bg: Color = Color::rgba(18, 24, 38, 255);
+    let mut custom_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = custom_cfg.set_clear_color(custom_bg);
+    let mut dark_plat2: HeadlessPlatform = HeadlessPlatform::default();
+    let _: &mut HeadlessPlatform = dark_plat2.set_theme(ThemeMode::Dark);
+    let app_custom: App = App::with_platform(custom_cfg, Box::new(dark_plat2)).unwrap();
+    assert_eq!(app_custom.get_config().get_clear_color(), custom_bg);
+}
+
+#[test]
+fn static_associated_core_wrappers_smoke_cover_all_public_entry_points() {
+    ReactiveRuntime::reset();
+    let _: DynamicUpdateHub = DynamicUpdateHub::current();
+    SystemFontInfo::set_native_text_metrics_enabled(false);
+    SystemFontInfo::set_native_text_metrics_scale(1.0);
+    let w: f32 = SvgfDenoiser::edge_stopping_weight(
+        [Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
+        [1.0, 1.0],
+        [0.5, 0.5],
+        0.1,
+        1.0,
+        SvgfConfig::default(),
+    );
+    assert!(w.is_finite() && w > 0.0);
+    let h: f32 = RaytraceScene::halton_sequence(3, 2);
+    assert!(h > 0.0 && h < 1.0);
+    let _: Vec<RuntimeEventBreadcrumb> = PanicForensicsRecord::snapshot_runtime_breadcrumbs();
+    let _: bool = PanicForensicsRecord::is_terminal_panic_restore_enabled();
+    let _: usize = PanicForensicsRecord::count();
+    #[cfg(target_os = "macos")]
+    {
+        let _: u64 = MacOsPlatform::display_link_tick_count();
+    }
+    assert_eq!(
+        MiniAppPlatform::memory_level_to_pressure(15),
+        MemoryPressure::Critical
+    );
+    let dirty: Vec<PixelDirtyRect> =
+        NativeGpuDriver::damage_region_to_pixel_dirty_rects(DamageRegion::full(), 100, 100);
+    assert_eq!(dirty.len(), 1);
+    let ign: f32 = SoftwareRenderer::interleaved_gradient_noise(4, 7);
+    assert!(ign.is_finite() && (-1.0..=1.0).contains(&ign));
+    let blended: Color =
+        SoftwareRenderer::composite_fill_and_border(COLOR_WHITE, COLOR_BLACK, 1.0, 0.5);
+    assert!(blended.get_alpha() > 0);
+    let mut app: App = App::headless(AppConfig::default()).unwrap();
+    let _: NodeId = app.mount(|| -> NodeId {
+        let frag: NodeId = NodeInitPatch::mount_fragment();
+        let empty: NodeId = NodeInitPatch::empty_slot_fallback()();
+        let fallback_col: NodeId = NodeInitPatch::mount_slot_fallback_column();
+        let ctx: Context = Context::current();
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let root: NodeId = tree.create_view(Style::default());
+                tree.append_child(root, frag);
+                tree.append_child(root, empty);
+                tree.append_child(root, fallback_col);
+                root
+            },
+            NodeId::default(),
+        )
+    });
+    let _: FrameStats = app.step_frame().unwrap();
 }

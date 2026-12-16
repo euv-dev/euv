@@ -10,8 +10,8 @@ use super::*;
 ///
 /// - `BenchMetric` - Measured latency and throughput telemetry.
 #[must_use]
-pub fn bench_reactive_signals_and_memos(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_reactive_signals_and_memos(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let source: Signal<i64> = Signal::new(0);
     let left: Memo<i64> = Memo::new(move || source.get() + 1);
@@ -41,8 +41,8 @@ pub fn bench_reactive_signals_and_memos(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured latency and throughput telemetry.
 #[must_use]
-pub fn bench_selector_o1(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_selector_o1(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let selected: Signal<usize> = Signal::new(0);
     let selector: Selector<usize> = Selector::new(move || selected.get());
@@ -73,12 +73,12 @@ pub fn bench_selector_o1(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured latency and cache-hit telemetry.
 #[must_use]
-pub fn bench_layout_cache(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_layout_cache(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let scene: SceneHandle = SceneHandle::new_tree();
     let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
-    let container: NodeId = with_context(ctx, || {
+    let container: NodeId = Context::with(ctx, || {
         let column_thirteenth_style: Style = style! {
             Width::Size(Length::Number(800.0))
             Height::Size(Length::Number(600.0))
@@ -142,7 +142,7 @@ pub fn bench_layout_cache(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured frame latency, FPS throughput, and pixel hash.
 #[must_use]
-pub fn bench_software_rasterizer(iterations: usize) -> BenchMetric {
+pub(crate) fn bench_software_rasterizer(iterations: usize) -> BenchMetric {
     bench_render_pipeline(BENCH_SW_RASTER_NAME, RenderConfig::software(), iterations)
 }
 
@@ -156,7 +156,7 @@ pub fn bench_software_rasterizer(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured frame latency, FPS throughput, and batch count.
 #[must_use]
-pub fn bench_hardware_gpu_batching(iterations: usize) -> BenchMetric {
+pub(crate) fn bench_hardware_gpu_batching(iterations: usize) -> BenchMetric {
     bench_render_pipeline(BENCH_HW_BATCH_NAME, RenderConfig::hardware(), iterations)
 }
 
@@ -170,7 +170,7 @@ pub fn bench_hardware_gpu_batching(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured latency and packed glyph count.
 #[must_use]
-pub fn bench_unicode_glyph_atlas(iterations: usize) -> BenchMetric {
+pub(crate) fn bench_unicode_glyph_atlas(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
     let sample_chars: [char; 8] = ['A', 'g', '9', '跨', '端', '原', '生', '框'];
     let provider: NativeSystemFont = NativeSystemFont::deterministic();
@@ -203,8 +203,8 @@ pub fn bench_unicode_glyph_atlas(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured full-frame raster latency and FPS throughput.
 #[must_use]
-pub fn bench_software_full_redraw(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_software_full_redraw(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
@@ -292,7 +292,7 @@ pub fn bench_software_full_redraw(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured physics tick latency and collision throughput.
 #[must_use]
-pub fn bench_game_ecs_physics(iterations: usize) -> BenchMetric {
+pub(crate) fn bench_game_ecs_physics(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
     let mut world: GameWorld = GameWorld::with_capacity(256);
     for idx in 0..256usize {
@@ -357,7 +357,7 @@ pub fn bench_game_ecs_physics(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured particle update latency, sustained active count, and allocation telemetry.
 #[must_use]
-pub fn bench_game_particles(iterations: usize) -> BenchMetric {
+pub(crate) fn bench_game_particles(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
     let origin: Point = Point::new(400.0, 300.0);
     let mut system: ParticleSystem = ParticleSystem::with_capacity(BENCH_PARTICLE_TARGET_ACTIVE);
@@ -466,7 +466,7 @@ fn drive_game3d_camera_input(input: &mut InputState, step: usize) {
 ///
 /// - `BenchMetric` - Measured 3D frame latency, triangle throughput, BVH ray count, and allocation telemetry.
 #[must_use]
-pub fn bench_game3d_pbr_bvh_raytrace(iterations: usize) -> BenchMetric {
+pub(crate) fn bench_game3d_pbr_bvh_raytrace(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
     let warmup: usize = if count >= 10 {
         BENCH_GAME3D_WARMUP_ITERS
@@ -525,7 +525,7 @@ pub fn bench_game3d_pbr_bvh_raytrace(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured frame latency, FPS throughput, resolution, ray count, and allocation telemetry.
 #[must_use]
-pub fn bench_game3d_cinematic_max_rt(iterations: usize) -> BenchMetric {
+pub(crate) fn bench_game3d_cinematic_max_rt(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
     let warmup: usize = if count >= 10 {
         BENCH_GAME3D_WARMUP_ITERS
@@ -605,7 +605,7 @@ pub fn bench_game3d_cinematic_max_rt(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured frame latency, Hi-Z occlusion culling, probe reprojection hits, and zero-alloc telemetry.
 #[must_use]
-pub fn bench_game3d_ue5_dense_city_hiz_tsr(iterations: usize) -> BenchMetric {
+pub(crate) fn bench_game3d_ue5_dense_city_hiz_tsr(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
     let warmup: usize = if count >= 10 {
         BENCH_GAME3D_WARMUP_ITERS
@@ -700,8 +700,8 @@ pub fn bench_game3d_ue5_dense_city_hiz_tsr(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured frame latency, throughput, and final virtual scroll offset.
 #[must_use]
-pub fn bench_stress_long_list_100k(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_stress_long_list_100k(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
@@ -784,12 +784,12 @@ pub fn bench_stress_long_list_100k(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured per-pass layout latency and node count.
 #[must_use]
-pub fn bench_stress_complex_layout_2000(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_stress_complex_layout_2000(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let scene: SceneHandle = SceneHandle::new_tree();
     let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
-    let (leaf_nodes, page): (Vec<NodeId>, NodeId) = with_context(ctx, || {
+    let (leaf_nodes, page): (Vec<NodeId>, NodeId) = Context::with(ctx, || {
         let mut leaves: Vec<NodeId> = Vec::with_capacity(50);
         let mut sections: Vec<NodeId> = Vec::with_capacity(50);
         for section_idx in 0..50usize {
@@ -910,8 +910,8 @@ pub fn bench_stress_complex_layout_2000(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured batch update + reactive flush + scene patch latency.
 #[must_use]
-pub fn bench_stress_bulk_reactive_1000(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_stress_bulk_reactive_1000(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
@@ -962,12 +962,12 @@ pub fn bench_stress_bulk_reactive_1000(iterations: usize) -> BenchMetric {
     let start: Instant = Instant::now();
     let mut last_rev: u64 = 0;
     for tick in 1..=(count as u32) {
-        batch(|| {
+        ReactiveRuntime::batch(|| {
             for (idx, sig) in signals.iter().enumerate() {
                 let _: bool = sig.set_if_changed(tick.wrapping_add(idx as u32));
             }
         });
-        flush_effects();
+        ReactiveRuntime::flush_effects();
         if app.step_frame().is_ok() {
             last_rev = app.get_last_rendered_revision();
         }
@@ -990,8 +990,8 @@ pub fn bench_stress_bulk_reactive_1000(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured latency per full dynamic WASM hot-swap cycle.
 #[must_use]
-pub fn bench_stress_wasm_dynamic_hotswap(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_stress_wasm_dynamic_hotswap(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 480).set_render(RenderConfig::hardware());
@@ -1007,10 +1007,12 @@ pub fn bench_stress_wasm_dynamic_hotswap(iterations: usize) -> BenchMetric {
     };
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let registry: RegistryWasmFetcher = RegistryWasmFetcher::default();
-    let wasm_v1: Vec<u8> = build_partial_widget_wasm(BENCH_WASM_TITLE_V1, 1, 0x2563EB);
-    let wasm_v2: Vec<u8> = build_partial_widget_wasm(BENCH_WASM_TITLE_V2, 2, 0x7C3AED);
-    let csum_v1: u64 = compute_wasm_checksum(&wasm_v1);
-    let csum_v2: u64 = compute_wasm_checksum(&wasm_v2);
+    let wasm_v1: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm(BENCH_WASM_TITLE_V1, 1, 0x2563EB);
+    let wasm_v2: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm(BENCH_WASM_TITLE_V2, 2, 0x7C3AED);
+    let csum_v1: u64 = WasmSandboxConfig::compute_checksum(&wasm_v1);
+    let csum_v2: u64 = WasmSandboxConfig::compute_checksum(&wasm_v2);
     registry.register(
         BENCH_WASM_URL_V1.to_string(),
         wasm_v1,
@@ -1088,8 +1090,8 @@ pub fn bench_stress_wasm_dynamic_hotswap(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured frame latency and FPS throughput at `1440x3168`.
 #[must_use]
-pub fn bench_stress_hidpi_4x_1440x3168(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_stress_hidpi_4x_1440x3168(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
@@ -1180,8 +1182,8 @@ pub fn bench_stress_hidpi_4x_1440x3168(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured input + hit-test latency and throughput.
 #[must_use]
-pub fn bench_stress_scroll_physics_and_hittest(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_stress_scroll_physics_and_hittest(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 792).set_render(RenderConfig::hardware());
@@ -1236,7 +1238,9 @@ pub fn bench_stress_scroll_physics_and_hittest(iterations: usize) -> BenchMetric
             PointerEvent::touch(1, 180.0, pos_y),
         ));
         let found: bool = app.get_scene().with_read(
-            |tree: &SceneTree| hit_test(tree, Point::new(180.0, 320.0)).is_some(),
+            |tree: &SceneTree| {
+                LayoutEngine::hit_test_tree(tree, Point::new(180.0, 320.0)).is_some()
+            },
             false,
         );
         if found {
@@ -1277,8 +1281,8 @@ pub fn bench_stress_scroll_physics_and_hittest(iterations: usize) -> BenchMetric
 ///
 /// - `BenchMetric` - Measured frame latency, throughput, and pixel hash.
 #[must_use]
-pub fn bench_software_rounded_clip_cards(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_software_rounded_clip_cards(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
@@ -1392,8 +1396,8 @@ pub fn bench_software_rounded_clip_cards(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured frame latency, throughput, and pixel hash.
 #[must_use]
-pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(RenderConfig::software());
@@ -1610,8 +1614,8 @@ pub fn bench_software_primitives_image_vec(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured portal animation frame latency and throughput.
 #[must_use]
-pub fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
@@ -1743,8 +1747,8 @@ pub fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured active hardware batching latency and total draw batches.
 #[must_use]
-pub fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
@@ -1863,7 +1867,7 @@ pub fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured latency, throughput, and checksum.
 #[must_use]
-pub fn bench_font_text_wrap_measure_cache(iterations: usize) -> BenchMetric {
+pub(crate) fn bench_font_text_wrap_measure_cache(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
     let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
     let style: TextStyle = TextStyle::default();
@@ -1909,8 +1913,8 @@ pub fn bench_font_text_wrap_measure_cache(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured smooth-scroll latency and throughput.
 #[must_use]
-pub fn bench_app_smooth_scroll_fractional(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_app_smooth_scroll_fractional(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(360, 792).set_render(RenderConfig::hardware());
@@ -1994,8 +1998,8 @@ pub fn bench_app_smooth_scroll_fractional(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured Markdown mount latency and scene node count.
 #[must_use]
-pub fn bench_ui_markdown_codeblock_mount(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_ui_markdown_codeblock_mount(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let scene: SceneHandle = SceneHandle::new_tree();
@@ -2003,7 +2007,7 @@ pub fn bench_ui_markdown_codeblock_mount(iterations: usize) -> BenchMetric {
     let start: Instant = Instant::now();
     let mut peak_nodes: usize = 0;
     for _ in 0..count {
-        let (scope, root_node): (Scope, NodeId) = with_context(ctx.clone(), || {
+        let (scope, root_node): (Scope, NodeId) = Context::with(ctx.clone(), || {
             Scope::run(|_: Scope| {
                 view! {
                     EuvMarkdown {
@@ -2039,8 +2043,8 @@ pub fn bench_ui_markdown_codeblock_mount(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured declarative mount latency and live node count per mount.
 #[must_use]
-pub fn bench_ui_view_macro_mount_500_nodes(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_ui_view_macro_mount_500_nodes(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
@@ -2050,7 +2054,7 @@ pub fn bench_ui_view_macro_mount_500_nodes(iterations: usize) -> BenchMetric {
     let start: Instant = Instant::now();
     let mut nodes_per_mount: usize = 0;
     for _ in 0..count {
-        let (scope, root_node): (Scope, NodeId) = with_context(ctx.clone(), || {
+        let (scope, root_node): (Scope, NodeId) = Context::with(ctx.clone(), || {
             Scope::run(|_: Scope| {
                 let shell_style: Style = style! {
                     Flex::Direction(FlexDirection::Column)
@@ -2134,8 +2138,8 @@ pub fn bench_ui_view_macro_mount_500_nodes(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured route switch latency and frozen route count.
 #[must_use]
-pub fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
@@ -2270,8 +2274,8 @@ pub fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured data table update latency and throughput.
 #[must_use]
-pub fn bench_ui_datatable_filter_select(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_ui_datatable_filter_select(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
@@ -2362,8 +2366,8 @@ pub fn bench_ui_datatable_filter_select(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured clipped chart render throughput and latency.
 #[must_use]
-pub fn bench_ui_echart_clipped_render(iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+pub(crate) fn bench_ui_echart_clipped_render(iterations: usize) -> BenchMetric {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let opt: EuvChartOption = EuvChartOption::default()
@@ -2392,7 +2396,7 @@ pub fn bench_ui_echart_clipped_render(iterations: usize) -> BenchMetric {
     for _ in 0..count {
         let mut dl: DisplayList = DisplayList::default();
         let _: EuvChartRenderResult =
-            render_echart_in_viewport(&opt, &state, bounds, visible, tokens, &mut dl);
+            EuvChartState::render_in_viewport(&opt, &state, bounds, visible, tokens, &mut dl);
         total_cmds += dl.get_commands().len();
     }
     build_metric(
@@ -2413,13 +2417,13 @@ pub fn bench_ui_echart_clipped_render(iterations: usize) -> BenchMetric {
 ///
 /// - `BenchMetric` - Measured trailing-input and chat-bubble mount throughput.
 #[must_use]
-pub fn bench_ui_input_trailing_and_chat_mount(iterations: usize) -> BenchMetric {
+pub(crate) fn bench_ui_input_trailing_and_chat_mount(iterations: usize) -> BenchMetric {
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let start: Instant = Instant::now();
     let mut rendered_nodes: usize = 0;
     for _ in 0..count {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let val_sig: Signal<String> = Signal::new(String::from(BENCH_TITLE));
         let msg_sig: Signal<String> = Signal::new(String::from(BENCH_CHAT_BODY));
         let mut cfg: AppConfig = AppConfig::default();
@@ -2471,7 +2475,7 @@ pub fn bench_ui_input_trailing_and_chat_mount(iterations: usize) -> BenchMetric 
 ///
 /// - `BenchReport` - Aggregated benchmark results.
 #[must_use]
-pub fn run_full_benchmark_suite() -> BenchReport {
+pub(crate) fn run_full_benchmark_suite() -> BenchReport {
     run_filtered_benchmark_suite(None)
 }
 
@@ -2485,7 +2489,7 @@ pub fn run_full_benchmark_suite() -> BenchReport {
 ///
 /// - `BenchReport` - Aggregated results for all matching benchmarks.
 #[must_use]
-pub fn run_filtered_benchmark_suite(filter: Option<&str>) -> BenchReport {
+pub(crate) fn run_filtered_benchmark_suite(filter: Option<&str>) -> BenchReport {
     let entries: [BenchCase; 31] = [
         BenchCase {
             name: BENCH_REACTIVE_NAME,
@@ -2659,7 +2663,7 @@ fn build_test_image_buffer(width: u32, height: u32, alpha: u8) -> ImageBuffer {
 ///
 /// - `String` - Human-readable report table.
 #[must_use]
-pub fn format_bench_report(report: &BenchReport) -> String {
+pub(crate) fn format_bench_report(report: &BenchReport) -> String {
     let mut out: String = String::from(REPORT_HEADER);
     for matrix_elems in report.get_metrics().iter() {
         out.push_str(&format!(
@@ -2686,7 +2690,7 @@ pub fn format_bench_report(report: &BenchReport) -> String {
 ///
 /// - `String` - Pretty-printed JSON string.
 #[must_use]
-pub fn report_to_json(report: &BenchReport) -> String {
+pub(crate) fn report_to_json(report: &BenchReport) -> String {
     to_string_pretty(report).unwrap_or_default()
 }
 
@@ -2702,7 +2706,7 @@ pub fn report_to_json(report: &BenchReport) -> String {
 ///
 /// - `BenchMetric` - Measured frame telemetry guaranteed to execute non-zero draw batches.
 fn bench_render_pipeline(name: &str, render: RenderConfig, iterations: usize) -> BenchMetric {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();

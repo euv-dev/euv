@@ -32,7 +32,7 @@ pub(crate) const fn build_ascii_advance_lut() -> [f32; 128] {
 /// - `f32` - Width multiplier (`1.0` for monospace or non-bold weights, `BOLD_PROPORTIONAL_FACTOR` for bold proportional weights).
 #[inline(always)]
 #[must_use]
-pub fn text_bold_advance_factor(style: TextStyle) -> f32 {
+pub(crate) fn text_bold_advance_factor(style: TextStyle) -> f32 {
     if style.get_family() == FontFamily::Monospace {
         1.0
     } else if style.get_weight().is_bold() {
@@ -53,7 +53,7 @@ pub fn text_bold_advance_factor(style: TextStyle) -> f32 {
 /// - `[u8; BITMAP_GLYPH_HEIGHT]` - Seven 5-bit row bitmasks.
 #[inline(always)]
 #[must_use]
-pub fn glyph_bitmap_rows(ch: char) -> [u8; BITMAP_GLYPH_HEIGHT] {
+pub(crate) fn glyph_bitmap_rows(ch: char) -> [u8; BITMAP_GLYPH_HEIGHT] {
     let code: u32 = ch as u32;
     if (ASCII_FIRST_PRINTABLE..=ASCII_LAST_PRINTABLE).contains(&code) {
         ASCII_FONT_5X7[(code - ASCII_FIRST_PRINTABLE) as usize]
@@ -73,7 +73,7 @@ pub fn glyph_bitmap_rows(ch: char) -> [u8; BITMAP_GLYPH_HEIGHT] {
 /// - `bool` - `true` when `ch` is a Regional Indicator code point.
 #[inline(always)]
 #[must_use]
-pub fn is_regional_indicator(ch: char) -> bool {
+pub(crate) fn is_regional_indicator(ch: char) -> bool {
     let cp: u32 = ch as u32;
     (0x1F1E6..=0x1F1FF).contains(&cp)
 }
@@ -89,7 +89,7 @@ pub fn is_regional_indicator(ch: char) -> bool {
 /// - `bool` - `true` when `ch` is a skin-tone modifier.
 #[inline(always)]
 #[must_use]
-pub fn is_emoji_modifier(ch: char) -> bool {
+pub(crate) fn is_emoji_modifier(ch: char) -> bool {
     let cp: u32 = ch as u32;
     (0x1F3FB..=0x1F3FF).contains(&cp)
 }
@@ -105,7 +105,7 @@ pub fn is_emoji_modifier(ch: char) -> bool {
 /// - `bool` - `true` when `ch` is zero-width or combining.
 #[inline(always)]
 #[must_use]
-pub fn is_zero_width_or_combining(ch: char) -> bool {
+pub(crate) fn is_zero_width_or_combining(ch: char) -> bool {
     let cp: u32 = ch as u32;
     if cp < 0x0300 {
         return false;
@@ -174,7 +174,7 @@ fn is_grapheme_extend_char(ch: char) -> bool {
 ///
 /// - `bool` - `true` when `cluster` is an emoji pictograph, flag, keycap, skin-tone, ZWJ, or VS16 emoji sequence.
 #[must_use]
-pub fn is_emoji_presentation_cluster(cluster: &str) -> bool {
+pub(crate) fn is_emoji_presentation_cluster(cluster: &str) -> bool {
     if cluster.is_empty() || cluster.is_ascii() {
         return false;
     }
@@ -224,7 +224,7 @@ pub fn is_emoji_presentation_cluster(cluster: &str) -> bool {
 ///
 /// - `usize` - Exclusive ending byte offset of the grapheme cluster (`<= text.len()`).
 #[must_use]
-pub fn next_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
+pub(crate) fn next_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
     let mut start: usize = byte_pos.min(text.len());
     while start > 0 && !text.is_char_boundary(start) {
         start -= 1;
@@ -288,7 +288,7 @@ pub fn next_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
 ///
 /// - `usize` - Starting byte offset of the immediately preceding grapheme cluster.
 #[must_use]
-pub fn prev_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
+pub(crate) fn prev_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
     let mut target: usize = byte_pos.min(text.len());
     while target > 0 && !text.is_char_boundary(target) {
         target -= 1;
@@ -330,7 +330,7 @@ pub fn prev_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
 ///
 /// - `usize` - Valid extended grapheme cluster boundary `<= text.len()`.
 #[must_use]
-pub fn snap_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
+pub(crate) fn snap_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
     let mut clamped: usize = byte_pos.min(text.len());
     while clamped > 0 && !text.is_char_boundary(clamped) {
         clamped -= 1;
@@ -367,7 +367,7 @@ pub fn snap_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
 ///
 /// - `f32` - Advance width in logical pixels (`0.0` for invisible zero-width formatters).
 #[must_use]
-pub fn measure_grapheme_advance(cluster: &str, style: TextStyle) -> f32 {
+pub(crate) fn measure_grapheme_advance(cluster: &str, style: TextStyle) -> f32 {
     if cluster.is_empty() {
         return 0.0;
     }
@@ -398,7 +398,7 @@ pub fn measure_grapheme_advance(cluster: &str, style: TextStyle) -> f32 {
 /// - `f32` - Advance width in logical pixels.
 #[inline(always)]
 #[must_use]
-pub fn measure_char_advance(ch: char, style: TextStyle) -> f32 {
+pub(crate) fn measure_char_advance(ch: char, style: TextStyle) -> f32 {
     let code: u32 = ch as u32;
     if is_zero_width_or_combining(ch) {
         return 0.0;
@@ -565,7 +565,7 @@ fn compute_edt_2d(grid: &mut [f32], width: usize, height: usize) {
 ///
 /// - `SdfGlyphField` - Resolution-independent signed-distance field ready for smooth analytic reconstruction.
 #[must_use]
-pub fn build_glyph_sdf_field(
+pub(crate) fn build_glyph_sdf_field(
     source: &RasterizedGlyph,
     canonical_size_px: f32,
     spread_px: f32,
@@ -641,7 +641,7 @@ pub fn build_glyph_sdf_field(
 ///
 /// - `RasterizedGlyph` - Crisp analytically anti-aliased glyph bitmap at `target_size_px`.
 #[must_use]
-pub fn evaluate_glyph_sdf(field: &SdfGlyphField, target_size_px: f32) -> RasterizedGlyph {
+pub(crate) fn evaluate_glyph_sdf(field: &SdfGlyphField, target_size_px: f32) -> RasterizedGlyph {
     let finite_target: f32 = if target_size_px.is_finite() {
         target_size_px
     } else {
@@ -727,7 +727,7 @@ pub fn evaluate_glyph_sdf(field: &SdfGlyphField, target_size_px: f32) -> Rasteri
 ///
 /// - `RasterizedGlyph` - Coverage bitmap and pixel metrics.
 #[must_use]
-pub fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
+pub(crate) fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
     if key.uses_analytic_sdf_fallback() {
         let canonical_key: GlyphKey = key.with_physical_size(GLYPH_SDF_CANONICAL_PX);
         let canonical_glyph: RasterizedGlyph = rasterize_glyph(canonical_key);

@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `f32` - Inner radius `(outer - inset).max(2.0)` (full pills stay full pills).
 #[must_use]
-pub fn concentric_radius(outer: f32, inset: f32) -> f32 {
+pub(crate) fn concentric_radius(outer: f32, inset: f32) -> f32 {
     if outer >= RADIUS_PILL {
         RADIUS_PILL
     } else {
@@ -74,7 +74,7 @@ pub(crate) const fn relative_luminance_rgb(red_val: u8, green_val: u8, blue_val:
 ///
 /// - `f32` - Contrast ratio in `[1.0, 21.0]`.
 #[must_use]
-pub const fn contrast_ratio_hex(lhs: u32, rhs: u32) -> f32 {
+pub(crate) const fn contrast_ratio_hex(lhs: u32, rhs: u32) -> f32 {
     let l1: f32 = relative_luminance_rgb(
         ((lhs >> 16) & 0xFF) as u8,
         ((lhs >> 8) & 0xFF) as u8,
@@ -102,7 +102,7 @@ pub const fn contrast_ratio_hex(lhs: u32, rhs: u32) -> f32 {
 ///
 /// - `f32` - Relative luminance in `[0.0, 1.0]`.
 #[must_use]
-pub fn relative_luminance(color: Color) -> f32 {
+pub(crate) fn relative_luminance(color: Color) -> f32 {
     color.relative_luminance()
 }
 
@@ -117,7 +117,7 @@ pub fn relative_luminance(color: Color) -> f32 {
 ///
 /// - `Color` - Opaque composited color.
 #[must_use]
-pub fn blend_over(fg: Color, bg: Color) -> Color {
+pub(crate) fn blend_over(fg: Color, bg: Color) -> Color {
     fg.blend_over(bg.with_alpha(255))
 }
 
@@ -133,7 +133,7 @@ pub fn blend_over(fg: Color, bg: Color) -> Color {
 ///
 /// - `Color` - Opaque interpolated color.
 #[must_use]
-pub const fn mix_rgb_const(lhs: Color, rhs: Color, rhs_weight: u8) -> Color {
+pub(crate) const fn mix_rgb_const(lhs: Color, rhs: Color, rhs_weight: u8) -> Color {
     let lhs_rgba: [u8; 4] = lhs.to_rgba_bytes();
     let rhs_rgba: [u8; 4] = rhs.to_rgba_bytes();
     let w_rhs: u32 = rhs_weight as u32;
@@ -159,7 +159,7 @@ pub const fn mix_rgb_const(lhs: Color, rhs: Color, rhs_weight: u8) -> Color {
 ///
 /// - `f32` - Contrast ratio in `[1.0, 21.0]`.
 #[must_use]
-pub fn contrast_ratio(fg: Color, bg: Color) -> f32 {
+pub(crate) fn contrast_ratio(fg: Color, bg: Color) -> f32 {
     let opaque_bg: Color = bg.with_alpha(255);
     fg.blend_over(opaque_bg).wcag_contrast_ratio(opaque_bg)
 }
@@ -173,7 +173,7 @@ fn reduced_motion_signal() -> Signal<bool> {
     REDUCED_MOTION_SIG.with(|slot: &RefCell<Option<Signal<bool>>>| {
         if let Ok(guard) = slot.try_borrow()
             && let Some(sig) = *guard
-            && untracked(|| sig.try_get().is_some())
+            && ReactiveRuntime::untracked(|| sig.try_get().is_some())
         {
             return sig;
         }
@@ -193,7 +193,7 @@ fn reduced_motion_signal() -> Signal<bool> {
 ///
 /// - `Signal<bool>` - Shared reactive Reduced Motion toggle.
 #[must_use]
-pub fn use_reduced_motion() -> Signal<bool> {
+pub(crate) fn use_reduced_motion() -> Signal<bool> {
     reduced_motion_signal()
 }
 
@@ -203,14 +203,14 @@ pub fn use_reduced_motion() -> Signal<bool> {
 ///
 /// - `bool` - `true` while Reduced Motion is enabled.
 #[must_use]
-pub fn is_reduced_motion() -> bool {
+pub(crate) fn is_reduced_motion() -> bool {
     REDUCED_MOTION_SIG.with(|slot: &RefCell<Option<Signal<bool>>>| {
         let current: Option<Signal<bool>> = slot
             .try_borrow()
             .ok()
             .and_then(|guard: Ref<'_, Option<Signal<bool>>>| *guard);
         current
-            .and_then(|sig: Signal<bool>| untracked(|| sig.try_get()))
+            .and_then(|sig: Signal<bool>| ReactiveRuntime::untracked(|| sig.try_get()))
             .unwrap_or(false)
     })
 }
@@ -220,7 +220,7 @@ pub fn is_reduced_motion() -> bool {
 /// # Arguments
 ///
 /// - `bool` - `true` to collapse all unified motion durations to `MOTION_REDUCED_SECS`.
-pub fn set_reduced_motion(enabled: bool) {
+pub(crate) fn set_reduced_motion(enabled: bool) {
     let _: bool = reduced_motion_signal().set_if_changed(enabled);
 }
 
@@ -234,7 +234,7 @@ pub fn set_reduced_motion(enabled: bool) {
 ///
 /// - `f32` - `MOTION_REDUCED_SECS` while Reduced Motion is enabled, otherwise `base_secs`.
 #[must_use]
-pub fn motion_duration(base_secs: f32) -> f32 {
+pub(crate) fn motion_duration(base_secs: f32) -> f32 {
     if is_reduced_motion() {
         MOTION_REDUCED_SECS
     } else {
@@ -252,7 +252,7 @@ pub fn motion_duration(base_secs: f32) -> f32 {
 ///
 /// - `NodeTransition` - Monotonic paint-only composite fade transition respecting Reduced Motion.
 #[must_use]
-pub fn theme_surface_transition(node: NodeId) -> NodeTransition {
+pub(crate) fn theme_surface_transition(node: NodeId) -> NodeTransition {
     NodeTransition::fade(
         node,
         THEME_TRANSITION_FROM_OPACITY,
@@ -273,7 +273,7 @@ pub fn theme_surface_transition(node: NodeId) -> NodeTransition {
 ///
 /// - `NodeTransition` - Monotonic fade + micro-scale transition respecting Reduced Motion.
 #[must_use]
-pub fn theme_icon_transition(node: NodeId) -> NodeTransition {
+pub(crate) fn theme_icon_transition(node: NodeId) -> NodeTransition {
     NodeTransition::fade(
         node,
         THEME_ICON_FROM_OPACITY,
@@ -296,7 +296,7 @@ pub fn theme_icon_transition(node: NodeId) -> NodeTransition {
 ///
 /// - `NodeTransition` - Monotonic directional glide + fade + micro-scale transition respecting Reduced Motion.
 #[must_use]
-pub fn segmented_pill_transition(node: NodeId, from_offset_x: f32) -> NodeTransition {
+pub(crate) fn segmented_pill_transition(node: NodeId, from_offset_x: f32) -> NodeTransition {
     let clamped_x: f32 = from_offset_x.clamp(
         -SEGMENTED_PILL_SLIDE_OFFSET_PX,
         SEGMENTED_PILL_SLIDE_OFFSET_PX,
@@ -324,7 +324,7 @@ pub fn segmented_pill_transition(node: NodeId, from_offset_x: f32) -> NodeTransi
 ///
 /// - `NodeTransition` - Monotonic downward slide + fade + scale transition respecting Reduced Motion.
 #[must_use]
-pub fn theme_dropdown_enter_transition(node: NodeId) -> NodeTransition {
+pub(crate) fn theme_dropdown_enter_transition(node: NodeId) -> NodeTransition {
     NodeTransition::slide_fade(
         node,
         Point::new(0.0, -THEME_DROPDOWN_SLIDE_OFFSET_Y),
@@ -344,7 +344,7 @@ pub fn theme_dropdown_enter_transition(node: NodeId) -> NodeTransition {
 ///
 /// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `NodeId` - Target surface container node handle.
-pub fn start_theme_surface_transition(tree: &mut SceneTree, node: NodeId) {
+pub(crate) fn start_theme_surface_transition(tree: &mut SceneTree, node: NodeId) {
     if tree.is_node_visible(node) {
         tree.start_transition(theme_surface_transition(node));
     }
@@ -356,7 +356,7 @@ pub fn start_theme_surface_transition(tree: &mut SceneTree, node: NodeId) {
 ///
 /// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `NodeId` - Target icon canvas or swatch node handle.
-pub fn start_theme_icon_transition(tree: &mut SceneTree, node: NodeId) {
+pub(crate) fn start_theme_icon_transition(tree: &mut SceneTree, node: NodeId) {
     if tree.is_node_visible(node) {
         tree.start_transition(theme_icon_transition(node));
     }
@@ -368,7 +368,7 @@ pub fn start_theme_icon_transition(tree: &mut SceneTree, node: NodeId) {
 ///
 /// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `NodeId` - Target dropdown panel node handle.
-pub fn start_theme_dropdown_enter_transition(tree: &mut SceneTree, node: NodeId) {
+pub(crate) fn start_theme_dropdown_enter_transition(tree: &mut SceneTree, node: NodeId) {
     if tree.is_node_visible(node) {
         tree.start_transition(theme_dropdown_enter_transition(node));
     }
@@ -380,7 +380,7 @@ pub fn start_theme_dropdown_enter_transition(tree: &mut SceneTree, node: NodeId)
 ///
 /// - `&mut SceneTree` - Mutable retained scene tree.
 /// - `NodeId` - Target node handle.
-pub fn cancel_theme_transition(tree: &mut SceneTree, node: NodeId) {
+pub(crate) fn cancel_theme_transition(tree: &mut SceneTree, node: NodeId) {
     tree.cancel_node_transitions(node);
     if let Some(target) = tree.get_node_mut(node) {
         let paint: &mut PaintStyle = target.get_mut_style().get_mut_paint();

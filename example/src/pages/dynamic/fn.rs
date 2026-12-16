@@ -9,7 +9,8 @@ use super::*;
 pub(crate) fn run_dynamic_http_wasm(mgr: &WasmDynamicManager, status_sig: Signal<String>) {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let bytes: Vec<u8> = build_partial_widget_wasm(DYNAMIC_HTTP_MODULE_TITLE, 3, 0x059669);
+        let bytes: Vec<u8> =
+            WasmSandboxConfig::build_partial_widget_wasm(DYNAMIC_HTTP_MODULE_TITLE, 3, 0x059669);
         let bytes_srv: Vec<u8> = bytes.clone();
         match TcpListener::bind(DYNAMIC_HTTP_BIND_ADDR) {
             Ok(listener) => {
@@ -33,8 +34,8 @@ pub(crate) fn run_dynamic_http_wasm(mgr: &WasmDynamicManager, status_sig: Signal
                 let url: String = format!("http://127.0.0.1:{port}/live-module-v3.wasm");
                 let req: WasmDownloadRequest =
                     WasmDownloadRequest::partial(url.clone(), SLOT_WASM_WIDGET.to_string(), 3)
-                        .with_checksum(compute_wasm_checksum(&bytes))
-                        .with_signature(compute_wasm_signature(
+                        .with_checksum(WasmSandboxConfig::compute_checksum(&bytes))
+                        .with_signature(WasmSandboxConfig::compute_signature(
                             &bytes,
                             3,
                             WASM_SHOWCASE_SIGNING_KEY,
@@ -60,14 +61,19 @@ pub(crate) fn run_dynamic_http_wasm(mgr: &WasmDynamicManager, status_sig: Signal
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let bytes: Vec<u8> = build_partial_widget_wasm(TITLE_WASM_PARTIAL_V1, 1, 0x2563EB);
+        let bytes: Vec<u8> =
+            WasmSandboxConfig::build_partial_widget_wasm(TITLE_WASM_PARTIAL_V1, 1, 0x2563EB);
         let req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_PARTIAL_V1.to_string(),
             SLOT_WASM_WIDGET.to_string(),
             1,
         )
-        .with_checksum(compute_wasm_checksum(&bytes))
-        .with_signature(compute_wasm_signature(&bytes, 1, WASM_SHOWCASE_SIGNING_KEY))
+        .with_checksum(WasmSandboxConfig::compute_checksum(&bytes))
+        .with_signature(WasmSandboxConfig::compute_signature(
+            &bytes,
+            1,
+            WASM_SHOWCASE_SIGNING_KEY,
+        ))
         .with_allow_downgrade(true);
         match mgr.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
             Ok(tex_v) => {
@@ -98,7 +104,7 @@ pub(crate) fn mount_dynamic_native_banner(
     hub_click: DynamicUpdateHub,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let success_surface: SurfaceColors = live_tok.get_palette().surface(SurfaceRole::Success);
     let banner_title: String = format!("Native Hot-Swapped Banner v{next_v} (Zero Restart)");
     let on_claim = move |_: &Event| {
@@ -177,14 +183,19 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
         run_dynamic_http_wasm(&m_http, wasm_status_sig);
     };
     let on_p1 = move |_: &Event| {
-        let bytes: Vec<u8> = build_partial_widget_wasm(TITLE_WASM_PARTIAL_V1, 1, 0x2563EB);
+        let bytes: Vec<u8> =
+            WasmSandboxConfig::build_partial_widget_wasm(TITLE_WASM_PARTIAL_V1, 1, 0x2563EB);
         let req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_PARTIAL_V1.to_string(),
             SLOT_WASM_WIDGET.to_string(),
             1,
         )
-        .with_checksum(compute_wasm_checksum(&bytes))
-        .with_signature(compute_wasm_signature(&bytes, 1, WASM_SHOWCASE_SIGNING_KEY))
+        .with_checksum(WasmSandboxConfig::compute_checksum(&bytes))
+        .with_signature(WasmSandboxConfig::compute_signature(
+            &bytes,
+            1,
+            WASM_SHOWCASE_SIGNING_KEY,
+        ))
         .with_allow_downgrade(true);
         match m_p1.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
             Ok(item_val) => {
@@ -198,14 +209,19 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
         }
     };
     let on_p2 = move |_: &Event| {
-        let bytes: Vec<u8> = build_partial_widget_wasm(DYNAMIC_PARTIAL_V2_TITLE, 2, 0x7C3AED);
+        let bytes: Vec<u8> =
+            WasmSandboxConfig::build_partial_widget_wasm(DYNAMIC_PARTIAL_V2_TITLE, 2, 0x7C3AED);
         let req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_PARTIAL_V2.to_string(),
             SLOT_WASM_WIDGET.to_string(),
             2,
         )
-        .with_checksum(compute_wasm_checksum(&bytes))
-        .with_signature(compute_wasm_signature(&bytes, 2, WASM_SHOWCASE_SIGNING_KEY))
+        .with_checksum(WasmSandboxConfig::compute_checksum(&bytes))
+        .with_signature(WasmSandboxConfig::compute_signature(
+            &bytes,
+            2,
+            WASM_SHOWCASE_SIGNING_KEY,
+        ))
         .with_allow_downgrade(true);
         match m_p2.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
             Ok(tex_v) => {
@@ -363,11 +379,15 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
     let m_gbad: WasmDynamicManager = wasm_mgr.clone();
     let m_grb: WasmDynamicManager = wasm_mgr;
     let on_g1 = move |_: &Event| {
-        let bytes: Vec<u8> = build_global_app_wasm(DYNAMIC_GLOBAL_V1_TITLE, 1);
+        let bytes: Vec<u8> = WasmSandboxConfig::build_global_app_wasm(DYNAMIC_GLOBAL_V1_TITLE, 1);
         let req: WasmDownloadRequest =
             WasmDownloadRequest::global(URL_WASM_GLOBAL_V1.to_string(), 1)
-                .with_checksum(compute_wasm_checksum(&bytes))
-                .with_signature(compute_wasm_signature(&bytes, 1, WASM_SHOWCASE_SIGNING_KEY))
+                .with_checksum(WasmSandboxConfig::compute_checksum(&bytes))
+                .with_signature(WasmSandboxConfig::compute_signature(
+                    &bytes,
+                    1,
+                    WASM_SHOWCASE_SIGNING_KEY,
+                ))
                 .with_allow_downgrade(true);
         match m_g1.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
             Ok(item_val) => {
@@ -381,11 +401,15 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
         }
     };
     let on_g2 = move |_: &Event| {
-        let bytes: Vec<u8> = build_global_app_wasm(DYNAMIC_GLOBAL_V2_TITLE, 2);
+        let bytes: Vec<u8> = WasmSandboxConfig::build_global_app_wasm(DYNAMIC_GLOBAL_V2_TITLE, 2);
         let req: WasmDownloadRequest =
             WasmDownloadRequest::global(URL_WASM_GLOBAL_V2.to_string(), 2)
-                .with_checksum(compute_wasm_checksum(&bytes))
-                .with_signature(compute_wasm_signature(&bytes, 2, WASM_SHOWCASE_SIGNING_KEY))
+                .with_checksum(WasmSandboxConfig::compute_checksum(&bytes))
+                .with_signature(WasmSandboxConfig::compute_signature(
+                    &bytes,
+                    2,
+                    WASM_SHOWCASE_SIGNING_KEY,
+                ))
                 .with_allow_downgrade(true);
         match m_g2.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
             Ok(tex_v) => {
@@ -501,13 +525,14 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
     };
     let m_tamper: WasmDynamicManager = wasm_mgr.clone();
     let on_tamper = move |_: &Event| {
-        let good: Vec<u8> = build_partial_widget_wasm(TITLE_WASM_PARTIAL_V1, 1, 0x2563EB);
+        let good: Vec<u8> =
+            WasmSandboxConfig::build_partial_widget_wasm(TITLE_WASM_PARTIAL_V1, 1, 0x2563EB);
         let req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_TAMPERED.to_string(),
             SLOT_WASM_WIDGET.to_string(),
             13,
         )
-        .with_checksum(compute_wasm_checksum(&good))
+        .with_checksum(WasmSandboxConfig::compute_checksum(&good))
         .with_allow_downgrade(true);
         let res: String = format!(
             "Blocked Tampered Checksum -> {:?}",
@@ -1115,7 +1140,7 @@ pub(crate) fn bootstrap_showcase_hot_updates(hub: &DynamicUpdateHub) {
         let has_server_env: bool = env::var(ENV_EUV_UPDATE_URL)
             .ok()
             .is_some_and(|v: String| !v.trim().is_empty());
-        let env_cfg: HotUpdateProxyConfig = resolve_proxy_env();
+        let env_cfg: HotUpdateProxyConfig = UpdateClientConfig::resolve_proxy_env();
         let has_cache_dir: bool = env_cfg.cache_dir_path().is_some();
         if !has_server_env && !has_cache_dir {
             return;
@@ -1148,7 +1173,7 @@ pub(crate) fn bootstrap_showcase_hot_updates(hub: &DynamicUpdateHub) {
 ///
 /// - `bool` - `true` when the deep link requested navigating to `/dynamic`.
 pub(crate) fn apply_hot_update_deep_link(hub: &DynamicUpdateHub, query: &str) -> bool {
-    let env_cfg: HotUpdateProxyConfig = resolve_proxy_env();
+    let env_cfg: HotUpdateProxyConfig = UpdateClientConfig::resolve_proxy_env();
     let mut server: Option<String> = None;
     let mut proxy: Option<String> = env_cfg.proxy_url_str().map(str::to_string);
     let mut channel: String = env_cfg.get_channel().clone();
@@ -1340,17 +1365,19 @@ fn spawn_web_hot_update_pull(
                 return;
             }
         };
-        let manifest: ReleaseManifest = match parse_release_manifest_json(&manifest_json) {
-            Ok(parsed) => parsed,
-            Err(err) => {
-                let msg: String = err.to_string();
-                let mut st: HotUpdateLiveStatus = hub.hot_update_status_signal().get_untracked();
-                let _: &mut HotUpdateLiveStatus = st.set_last_error(msg.clone());
-                hub.update_hot_update_status(st);
-                let _: bool = detail_sig.set(msg);
-                return;
-            }
-        };
+        let manifest: ReleaseManifest =
+            match UpdateClientConfig::parse_release_manifest_json(&manifest_json) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    let msg: String = err.to_string();
+                    let mut st: HotUpdateLiveStatus =
+                        hub.hot_update_status_signal().get_untracked();
+                    let _: &mut HotUpdateLiveStatus = st.set_last_error(msg.clone());
+                    hub.update_hot_update_status(st);
+                    let _: bool = detail_sig.set(msg);
+                    return;
+                }
+            };
         let cur_seq: u64 = hub
             .hot_update_status_signal()
             .get_untracked()
@@ -1383,7 +1410,11 @@ fn spawn_web_hot_update_pull(
             WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
         );
         let candidate: PreparedReleaseCandidate =
-            match prepare_verified_release_from_blobs(&client_cfg, &manifest_json, &blobs) {
+            match UpdateClientConfig::prepare_verified_release_from_blobs(
+                &client_cfg,
+                &manifest_json,
+                &blobs,
+            ) {
                 Ok(cand) => cand,
                 Err(err) => {
                     let msg: String = err.to_string();
@@ -1444,7 +1475,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
     let hub: DynamicUpdateHub = state.get_dynamic_hub().clone();
     let live_status_sig: Signal<HotUpdateLiveStatus> = hub.hot_update_status_signal();
     let init_live: HotUpdateLiveStatus = live_status_sig.get_untracked();
-    let env_cfg: HotUpdateProxyConfig = resolve_proxy_env();
+    let env_cfg: HotUpdateProxyConfig = UpdateClientConfig::resolve_proxy_env();
     let cache_dir_opt: Option<PathBuf> = env_cfg.cache_dir_path().map(Path::to_path_buf);
     #[cfg(target_arch = "wasm32")]
     let init_server: String = if !init_live.get_server_url().is_empty() {
@@ -1761,7 +1792,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
         let btn_fill: Style = style! {
             Width::Size(Length::Percent(100.0))
         };
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let node_id: NodeId = view! {
             EuvButton {
                 label: label
@@ -1947,11 +1978,11 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
         apply_stream_stage(4);
     };
     let validator_slot = move || -> Vec<NodeId> {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let raw: String = json_sig.get();
-        let (label, tone): (&str, EuvTone) = if parse_ai_dynamic_spec(&raw).is_ok() {
+        let (label, tone): (&str, EuvTone) = if AiDynamicSpec::parse(&raw).is_ok() {
             (AI_STUDIO_STATUS_VALID, EuvTone::Success)
-        } else if parse_streaming_ai_dynamic_spec(&raw).is_some() {
+        } else if AiDynamicSpec::parse_streaming(&raw).is_some() {
             (AI_STUDIO_STATUS_STREAMING, EuvTone::Primary)
         } else {
             (AI_STUDIO_STATUS_ERROR, EuvTone::Destructive)
@@ -1968,7 +1999,7 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
         if preset_sig.get() != 3 {
             return Vec::new();
         }
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let pal: ThemePalette = live.get_palette();
         let lbl_st: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -2065,7 +2096,7 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
         Space::Gap(Length::Number(SPACE_MD))
     };
     let host_log_st = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let pal: ThemePalette = live.get_palette();
         let geom: ThemeGeometry = live.get_geometry();
         style! {
@@ -2110,7 +2141,7 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().mutate(move |tree: &mut SceneTree| {
         tree.attach_scope(card_node, preset_sync_scope);
     });
@@ -2127,7 +2158,7 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
 /// # Returns
 ///
 /// - `NodeId` - Mounted dynamic updates page node.
-pub fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_dynamic_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     state.ensure_wasm_registry_loaded();
     let ai_studio_card: NodeId = mount_ai_dynamic_studio_card(tokens);
     let proxy_card: NodeId = mount_dynamic_proxy_hot_update_card(state, tokens);

@@ -304,7 +304,7 @@ impl EuvRouter {
             if will_change_path {
                 request_shell_chrome_reveal();
             }
-            batch(|| {
+            ReactiveRuntime::batch(|| {
                 let _: bool = self.get_current_path().set_if_changed(path);
                 let _: bool = self.get_can_go_back().set_if_changed(back);
                 let _: bool = self.get_can_go_forward().set_if_changed(fwd);
@@ -451,7 +451,7 @@ impl EuvRouter {
                     alpha_val.get_path().cmp(blue_val.get_path())
                 },
             );
-            batch(|| {
+            ReactiveRuntime::batch(|| {
                 let _: bool = frozen_sig.set_if_changed(frozen);
                 let _: bool = alive_sig.set_if_changed(alive);
                 let _: bool = entries_sig.set_if_changed(entries);
@@ -468,7 +468,7 @@ impl EuvRouter {
             }
         }
         if frozen_sig.has_subscribers() || alive_sig.has_subscribers() {
-            batch(|| {
+            ReactiveRuntime::batch(|| {
                 let _: bool = frozen_sig.set_if_changed(frozen);
                 let _: bool = alive_sig.set_if_changed(alive);
             });
@@ -933,7 +933,7 @@ impl EuvRouterOutlet {
         let bottom_inset: f32 =
             EXIT_TOAST_BOTTOM_OFFSET + safe_area_sig.get_untracked().get_bottom();
         let mut ctx_local: Context = ctx.clone();
-        let toast_node: NodeId = with_context(ctx.clone(), || {
+        let toast_node: NodeId = Context::with(ctx.clone(), || {
             let portal_style: Style = style! {
                 Layout::Display(Display::None)
                 Layout::Position(Position::Fixed)
@@ -1059,7 +1059,7 @@ impl EuvRouterOutlet {
         let hub_c: Option<DynamicUpdateHub> = env.hub_opt.clone();
         let target_p_c: String = target_path.to_string();
         let (page_scope, page_node): (Scope, NodeId) = Scope::run(|_: Scope| {
-            with_context(env.ctx.clone(), || {
+            Context::with(env.ctx.clone(), || {
                 if let Some(hub) = hub_c.as_ref() {
                     let local_fb: Rc<dyn Fn() -> NodeId> = Rc::new(move || {
                         if let Some(builder) = builder_opt.as_ref() {
@@ -1205,7 +1205,7 @@ impl EuvRouterOutlet {
     ///
     /// - `NodeId` - Mounted router outlet container handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         bind_fullscreen_context(&ctx);
         let mut host_style: Style = Style::default();
         host_style
@@ -1325,7 +1325,7 @@ impl EuvRouterOutlet {
         let theme_drag: Option<UiThemeState> = theme_opt.clone();
         let route_order_drag: Vec<String> = route_order.clone();
         let (outlet_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            on_cleanup(move || {
+            ReactiveRuntime::on_cleanup(move || {
                 if let Ok(mut map) = cache_cleanup.try_borrow_mut() {
                     for (_, entry) in map.drain() {
                         entry.scope.dispose();
@@ -1625,7 +1625,7 @@ impl EuvRouterOutlet {
                     }
                     let cur_tokens: Option<ThemeTokens> =
                         theme_drag.as_ref().map(|blend_factor: &UiThemeState| {
-                            untracked(|| blend_factor.get_tokens().get())
+                            ReactiveRuntime::untracked(|| blend_factor.get_tokens().get())
                         });
                     let cur_pad: Edges = page_pad_opt
                         .map(|source_val: Signal<Edges>| source_val.get_untracked())
@@ -1840,8 +1840,11 @@ impl EuvRouterOutlet {
                             ctx_back.request_exit();
                         } else {
                             armed_exit_at_ms.set(Some(now_ms));
-                            let handled_by_os: bool =
-                                dispatch_native_action(NATIVE_ACTION_TOAST, &exit_prompt_text, "");
+                            let handled_by_os: bool = SystemCapabilities::dispatch_native_action(
+                                NATIVE_ACTION_TOAST,
+                                &exit_prompt_text,
+                                "",
+                            );
                             if !handled_by_os {
                                 let tid: NodeId = Self::ensure_exit_toast(
                                     &ctx_back,
@@ -2270,7 +2273,7 @@ impl EuvRouterOutlet {
                             }
                             let _: bool = tree.set_keyboard_inset(false, 0.0, 0.0, 0.0);
                             if has_trans {
-                                request_cancel_scroll_inertia();
+                                Context::request_cancel_scroll_inertia();
                                 tree.cancel_node_transitions(hit.wrapper);
                             }
                             if let Some(item_count_2) = tree.get_node_mut(hit.wrapper) {
@@ -2338,7 +2341,7 @@ impl EuvRouterOutlet {
                                 && (prev_had_focus
                                     || mount_env.ctx.get_keyboard_visible().get_untracked())
                             {
-                                let _: bool = dispatch_native_action(
+                                let _: bool = SystemCapabilities::dispatch_native_action(
                                     NATIVE_ACTION_IME,
                                     ROUTER_IME_ACTION_HIDE,
                                     "",
@@ -2406,11 +2409,11 @@ impl EuvRouterOutlet {
                             ctrl.resume_page(hit.page_id, 1);
                     }
                     if !prev_obs.is_empty() {
-                        dispatch_lifecycle_freeze(&prev_obs);
+                        PageLifecycleEntry::dispatch_freeze(&prev_obs);
                     }
                     if hit.phase == LifecyclePhase::Frozen {
                         if !page_obs.is_empty() {
-                            dispatch_lifecycle_resume(&page_obs);
+                            PageLifecycleEntry::dispatch_resume(&page_obs);
                         }
                         hit.scope.resume();
                     }
@@ -2432,7 +2435,7 @@ impl EuvRouterOutlet {
                         active_path.as_str(),
                     );
                     if !page_obs.is_empty() {
-                        dispatch_lifecycle_activate(&page_obs);
+                        PageLifecycleEntry::dispatch_activate(&page_obs);
                     }
                     mount_env.ctx.emit_subtree_appear(hit.wrapper);
                     if let Ok(mut active_slot) = active_key_cell.try_borrow_mut() {
@@ -2662,8 +2665,11 @@ impl EuvRouterOutlet {
                         || blurred_prev_focus
                         || mount_env.ctx.get_keyboard_visible().get_untracked()
                     {
-                        let _: bool =
-                            dispatch_native_action(NATIVE_ACTION_IME, ROUTER_IME_ACTION_HIDE, "");
+                        let _: bool = SystemCapabilities::dispatch_native_action(
+                            NATIVE_ACTION_IME,
+                            ROUTER_IME_ACTION_HIDE,
+                            "",
+                        );
                     }
                 }
                 if reusable && let Some(hit) = cached_hit {
@@ -2676,7 +2682,7 @@ impl EuvRouterOutlet {
                     let page_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> = scene.with_write(
                         |tree: &mut SceneTree| {
                             if route_changed {
-                                request_cancel_scroll_inertia();
+                                Context::request_cancel_scroll_inertia();
                                 tree.cancel_node_transitions(hit.wrapper);
                                 if let Some(item_count_5) = tree.get_node_mut(hit.wrapper) {
                                     let computed_style_slot: &mut Style =
@@ -2750,7 +2756,7 @@ impl EuvRouterOutlet {
                     );
                     if route_changed && hit.phase == LifecyclePhase::Frozen {
                         if !page_obs.is_empty() {
-                            dispatch_lifecycle_resume(&page_obs);
+                            PageLifecycleEntry::dispatch_resume(&page_obs);
                         }
                         hit.scope.resume();
                     }
@@ -2774,7 +2780,7 @@ impl EuvRouterOutlet {
                                 ctrl.resume_page(hit.page_id, 1);
                         }
                         if !page_obs.is_empty() {
-                            dispatch_lifecycle_activate(&page_obs);
+                            PageLifecycleEntry::dispatch_activate(&page_obs);
                         }
                         mount_env.ctx.emit_subtree_appear(hit.wrapper);
                     }

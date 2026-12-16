@@ -857,7 +857,7 @@ impl BridgeWorkerState {
         auth_rejected: &Arc<AtomicU64>,
     ) -> Option<BridgeWorkerRoute> {
         let auth_res: Result<(), (&'static str, &'static str, &'static str)> =
-            match safe_rwlock_read(security) {
+            match SafeSync::rwlock_read(security) {
                 Some(guard) => guard.authorize(requires_action, token),
                 None => Err((
                     HTTP_STATUS_SERVICE_UNAVAILABLE,
@@ -951,11 +951,12 @@ impl BridgeWorkerState {
             };
         }
         if path == HTTP_PATH_AI_HEALTH {
-            let (dropped_obs, obs_seq): (u64, u64) = match try_safe_rwlock_read(observation_slot) {
-                Some(guard) => (guard.dropped_total, guard.published_seq),
-                None => (0, 0),
-            };
-            let read_only_default: bool = match try_safe_rwlock_read(security) {
+            let (dropped_obs, obs_seq): (u64, u64) =
+                match SafeSync::try_rwlock_read(observation_slot) {
+                    Some(guard) => (guard.dropped_total, guard.published_seq),
+                    None => (0, 0),
+                };
+            let read_only_default: bool = match SafeSync::try_rwlock_read(security) {
                 Some(guard) => guard.read_only_default,
                 None => false,
             };
@@ -987,7 +988,8 @@ impl BridgeWorkerState {
             {
                 return denied;
             }
-            let obs_opt: Option<AiObservationFrame> = match safe_rwlock_write(observation_slot) {
+            let obs_opt: Option<AiObservationFrame> = match SafeSync::rwlock_write(observation_slot)
+            {
                 Some(mut guard) => guard.consume_latest(),
                 None => None,
             };
@@ -1635,7 +1637,7 @@ impl DevAutomationBridge {
     #[must_use]
     pub fn with_read_only_default(self, read_only: bool) -> Self {
         let Self { security, .. } = &self;
-        if let Some(mut guard) = safe_rwlock_write(security) {
+        if let Some(mut guard) = SafeSync::rwlock_write(security) {
             guard.read_only_default = read_only;
         }
         self
@@ -1654,7 +1656,7 @@ impl DevAutomationBridge {
     #[must_use]
     pub fn with_app_scope(self, scope: &str) -> Self {
         let Self { security, .. } = &self;
-        if let Some(mut guard) = safe_rwlock_write(security) {
+        if let Some(mut guard) = SafeSync::rwlock_write(security) {
             guard.app_scope = scope.to_string();
         }
         self
@@ -1673,7 +1675,7 @@ impl DevAutomationBridge {
     #[must_use]
     pub fn with_session_clock(self, clock_ms: Arc<AtomicU64>) -> Self {
         let Self { security, .. } = &self;
-        if let Some(mut guard) = safe_rwlock_write(security) {
+        if let Some(mut guard) = SafeSync::rwlock_write(security) {
             guard.clock_ms = Some(clock_ms);
         }
         self
@@ -1701,7 +1703,7 @@ impl DevAutomationBridge {
         ttl_ms: u64,
     ) -> DevBridgeSession {
         let Self { security, .. } = self;
-        let Some(mut guard) = safe_rwlock_write(security) else {
+        let Some(mut guard) = SafeSync::rwlock_write(security) else {
             return DevBridgeSession::new(
                 session_id.to_string(),
                 token.to_string(),
@@ -1741,7 +1743,7 @@ impl DevAutomationBridge {
     /// - `bool` - `true` when a matching session was found and revoked.
     pub fn revoke_session(&self, token: &str) -> bool {
         let Self { security, .. } = self;
-        let Some(mut guard) = safe_rwlock_write(security) else {
+        let Some(mut guard) = SafeSync::rwlock_write(security) else {
             return false;
         };
         guard
@@ -1786,7 +1788,7 @@ impl DevAutomationBridge {
             capture_source: capture.get_capture_source_kind(),
             snapshot: Some(capture.get_snapshot().clone()),
         };
-        let Some(mut guard) = safe_rwlock_write(observation_slot) else {
+        let Some(mut guard) = SafeSync::rwlock_write(observation_slot) else {
             return 0;
         };
         guard.publish(frame)
@@ -1807,7 +1809,7 @@ impl DevAutomationBridge {
             observation_slot, ..
         } = self;
         let mut guard: RwLockWriteGuard<'_, DevBridgeObservationSlot> =
-            safe_rwlock_write(observation_slot)?;
+            SafeSync::rwlock_write(observation_slot)?;
         guard.consume_latest()
     }
 
@@ -1896,7 +1898,7 @@ impl DevAutomationBridge {
         let Self {
             observation_slot, ..
         } = self;
-        match try_safe_rwlock_read(observation_slot) {
+        match SafeSync::try_rwlock_read(observation_slot) {
             Some(guard) => guard.dropped_total,
             None => 0,
         }
@@ -1916,7 +1918,7 @@ impl DevAutomationBridge {
         let Self {
             observation_slot, ..
         } = self;
-        match try_safe_rwlock_read(observation_slot) {
+        match SafeSync::try_rwlock_read(observation_slot) {
             Some(guard) => guard.published_seq,
             None => 0,
         }

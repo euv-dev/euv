@@ -536,7 +536,7 @@ fn decode_symbol(reader: &mut CodecBitReader<'_>, table: &[u16]) -> Result<usize
 ///
 /// - `Vec<u8>` - Compact compressed byte stream prefixed with `CODEC_MAGIC`.
 #[must_use]
-pub fn compress_docs_bytes(input: &[u8]) -> Vec<u8> {
+pub(crate) fn compress_docs_bytes(input: &[u8]) -> Vec<u8> {
     let mut header: Vec<u8> = Vec::with_capacity(16);
     header.extend_from_slice(&CODEC_MAGIC);
     header.push(CODEC_VERSION);
@@ -564,7 +564,7 @@ pub fn compress_docs_bytes(input: &[u8]) -> Vec<u8> {
 /// # Returns
 ///
 /// - `Result<Vec<u8>, DocsCodecError>` - Bit-exact restored byte payload or typed decode error.
-pub fn decompress_docs_bytes(compressed: &[u8]) -> Result<Vec<u8>, DocsCodecError> {
+pub(crate) fn decompress_docs_bytes(compressed: &[u8]) -> Result<Vec<u8>, DocsCodecError> {
     if compressed.len() < CODEC_MAGIC.len() + 1 {
         return Err(DocsCodecError::Truncated);
     }
@@ -664,7 +664,7 @@ pub fn decompress_docs_bytes(compressed: &[u8]) -> Result<Vec<u8>, DocsCodecErro
 /// # Returns
 ///
 /// - `Result<PackedSiteBundle, DocsCodecError>` - Split plaintext shell JSON and compressed body bytes.
-pub fn pack_site_bundle(site: &DocSite) -> Result<PackedSiteBundle, DocsCodecError> {
+pub(crate) fn pack_site_bundle(site: &DocSite) -> Result<PackedSiteBundle, DocsCodecError> {
     let mut shell: DocSite = site.clone();
     let mut bodies: Vec<PackedPageBody> = Vec::with_capacity(shell.get_pages().len());
     for page in shell.get_mut_pages().iter_mut() {
@@ -695,7 +695,7 @@ pub fn pack_site_bundle(site: &DocSite) -> Result<PackedSiteBundle, DocsCodecErr
 /// # Returns
 ///
 /// - `Result<DocSite, DocsCodecError>` - Fully hydrated `DocSite` ready for native rendering and search.
-pub fn unpack_site_bundle(
+pub(crate) fn unpack_site_bundle(
     shell_json: &str,
     compressed_bodies: &[u8],
 ) -> Result<DocSite, DocsCodecError> {

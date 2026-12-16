@@ -61,7 +61,7 @@ impl EuvSidebarNav {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
@@ -362,7 +362,7 @@ impl EuvTabs {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
@@ -612,7 +612,7 @@ impl EuvBottomNav {
     ///
     /// - `NodeId` - Mounted bottom navigation bar container handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();

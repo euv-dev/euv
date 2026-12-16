@@ -1053,7 +1053,7 @@ impl ShowcaseState {
                             BlenderStudioCameraPreset::HeroThreeQuarter,
                         );
                     }
-                    notify_frame_needed();
+                    Context::notify_frame_needed();
                 }
                 LazyBlenderStudioScene::create_deferred(blender_rt_install, blender_sigs_install)
             },
@@ -1079,7 +1079,7 @@ impl ShowcaseState {
             default_timing,
             default_upload,
         ): (&str, &str, bool, &str, &str) =
-            Self::default_adaptive_render_profile(current_platform());
+            Self::default_adaptive_render_profile(Context::current_platform());
         let state: Self = Self {
             route: Signal::new(ROUTE_OVERVIEW.to_string()),
             state_scope,
@@ -1332,7 +1332,7 @@ impl ShowcaseState {
         upload_strategy: &str,
         handoff_counts: (u64, u64, u64),
     ) {
-        batch(|| {
+        ReactiveRuntime::batch(|| {
             let _: bool = self
                 .get_adaptive_active_backend()
                 .set_if_changed(active_backend.to_string());
@@ -1542,7 +1542,7 @@ impl ShowcaseState {
     /// - `&Self` - Reactive showcase state reference.
     /// - `ShowcasePersistedSettings` - Settings snapshot to apply.
     pub fn apply_persisted_settings(&self, settings: ShowcasePersistedSettings) {
-        batch(|| {
+        ReactiveRuntime::batch(|| {
             let _: bool = self
                 .get_auto_hide_chrome()
                 .set_if_changed(settings.get_auto_hide_chrome());
@@ -1559,7 +1559,7 @@ impl ShowcaseState {
                 .get_adaptive_auto_switch()
                 .set_if_changed(settings.get_adaptive_auto_switch());
         });
-        set_reduced_motion(settings.get_reduced_motion());
+        ThemeTokens::set_reduced_motion(settings.get_reduced_motion());
     }
 
     /// Loads persisted theme and showcase settings from `ctx`, binds live OS appearance tracking, and registers reactive persistence effects in the current scope.
@@ -1599,7 +1599,7 @@ impl ShowcaseState {
                 .set_swipe_routing(swipe_sig.get())
                 .set_reduced_motion(reduced_sig.get())
                 .set_adaptive_auto_switch(adaptive_sig.get());
-            set_reduced_motion(next.get_reduced_motion());
+            ThemeTokens::set_reduced_motion(next.get_reduced_motion());
             if last_saved.replace(next) != next {
                 let _: bool = next.save_to_context(&persist_ctx, SHOWCASE_SETTINGS_PREFS_KEY);
             }
@@ -1625,7 +1625,7 @@ impl ShowcaseState {
     /// - `&Self` - Reactive showcase state reference.
     pub fn reset_preferences_to_defaults(&self) {
         let sys_dark: bool = self.get_system_prefers_dark_cached().get();
-        batch(|| {
+        ReactiveRuntime::batch(|| {
             self.apply_persisted_settings(ShowcasePersistedSettings::default());
             let _: bool = self
                 .get_theme()
@@ -2074,7 +2074,7 @@ impl ShowcaseState {
         if let Some(tele) = tele_opt {
             let _: bool = self.blender_group().get_telemetry().set_if_changed(tele);
         }
-        notify_frame_needed();
+        Context::notify_frame_needed();
     }
 
     /// Returns the `/blender` active tab index signal (`0=Studio, 1=Streaming Stress Lab`).
@@ -4104,10 +4104,12 @@ impl ShowcaseState {
     ///
     /// - `WasmSampleBundle` - Pre-built `.wasm` registry entries.
     fn build_wasm_sample_bundle() -> WasmSampleBundle {
-        let p_v1: Vec<u8> = build_partial_widget_wasm(TITLE_WASM_PARTIAL_V1, 1, 0x2563EB);
-        let p_v2: Vec<u8> = build_partial_widget_wasm(WASM_TITLE_PARTIAL_V2, 2, 0x7C3AED);
-        let g_v1: Vec<u8> = build_global_app_wasm(WASM_TITLE_GLOBAL_V1, 1);
-        let g_v2: Vec<u8> = build_global_app_wasm(WASM_TITLE_GLOBAL_V2, 2);
+        let p_v1: Vec<u8> =
+            WasmSandboxConfig::build_partial_widget_wasm(TITLE_WASM_PARTIAL_V1, 1, 0x2563EB);
+        let p_v2: Vec<u8> =
+            WasmSandboxConfig::build_partial_widget_wasm(WASM_TITLE_PARTIAL_V2, 2, 0x7C3AED);
+        let g_v1: Vec<u8> = WasmSandboxConfig::build_global_app_wasm(WASM_TITLE_GLOBAL_V1, 1);
+        let g_v2: Vec<u8> = WasmSandboxConfig::build_global_app_wasm(WASM_TITLE_GLOBAL_V2, 2);
         let entries: Vec<WasmRegistryEntry> = vec![
             WasmRegistryEntry {
                 url: URL_WASM_PARTIAL_V1.to_string(),
@@ -4147,7 +4149,7 @@ impl ShowcaseState {
             },
             WasmRegistryEntry {
                 url: URL_WASM_CORRUPTED.to_string(),
-                bytes: build_faulty_wasm(WasmFaultKind::CorruptedMagic),
+                bytes: WasmSandboxConfig::build_faulty_wasm(WasmFaultKind::CorruptedMagic),
                 etag: WASM_ETAG_CORRUPT.to_string(),
                 fault: WasmFaultKind::None,
             },
@@ -4159,31 +4161,31 @@ impl ShowcaseState {
             },
             WasmRegistryEntry {
                 url: URL_WASM_BAD_ABI.to_string(),
-                bytes: build_faulty_wasm(WasmFaultKind::AbiMismatch),
+                bytes: WasmSandboxConfig::build_faulty_wasm(WasmFaultKind::AbiMismatch),
                 etag: WASM_ETAG_ABI.to_string(),
                 fault: WasmFaultKind::None,
             },
             WasmRegistryEntry {
                 url: URL_WASM_MISSING_EXPORT.to_string(),
-                bytes: build_faulty_wasm(WasmFaultKind::MissingExport),
+                bytes: WasmSandboxConfig::build_faulty_wasm(WasmFaultKind::MissingExport),
                 etag: WASM_ETAG_NOEXP.to_string(),
                 fault: WasmFaultKind::None,
             },
             WasmRegistryEntry {
                 url: URL_WASM_FUEL_BOMB.to_string(),
-                bytes: build_faulty_wasm(WasmFaultKind::InfiniteLoopOutOfFuel),
+                bytes: WasmSandboxConfig::build_faulty_wasm(WasmFaultKind::InfiniteLoopOutOfFuel),
                 etag: WASM_ETAG_FUEL.to_string(),
                 fault: WasmFaultKind::None,
             },
             WasmRegistryEntry {
                 url: URL_WASM_TRAP.to_string(),
-                bytes: build_faulty_wasm(WasmFaultKind::ExecutionTrap),
+                bytes: WasmSandboxConfig::build_faulty_wasm(WasmFaultKind::ExecutionTrap),
                 etag: WASM_ETAG_TRAP.to_string(),
                 fault: WasmFaultKind::None,
             },
             WasmRegistryEntry {
                 url: URL_WASM_OVERSIZED.to_string(),
-                bytes: build_faulty_wasm(WasmFaultKind::OversizedBinary),
+                bytes: WasmSandboxConfig::build_faulty_wasm(WasmFaultKind::OversizedBinary),
                 etag: WASM_ETAG_BIG.to_string(),
                 fault: WasmFaultKind::None,
             },
@@ -4963,7 +4965,7 @@ impl ShowcaseState {
     ///
     /// - `bool` - Whether a matching canvas was found and recorded.
     pub(crate) fn record_visible_game_viewport(&self, route: &'static str, label: &str) -> bool {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let target: Option<NodeId> = ctx.get_scene().with_read(
             |tree: &SceneTree| {
                 let mut first_any: Option<NodeId> = None;
@@ -5007,7 +5009,7 @@ impl ShowcaseState {
     ///
     /// - `bool` - Whether viewport focus was applied.
     pub(crate) fn focus_primary_game_viewport(&self, route: &str) -> bool {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         self.focus_primary_game_viewport_with_context(route, &ctx)
     }
 
@@ -5787,10 +5789,10 @@ impl DemoPhysicsScene {
                 );
             }
         }
-        let wall_x0: f32 = safe_clamp_f32(inner_x0, 2.0, vp_w - 4.0);
-        let wall_y0: f32 = safe_clamp_f32(inner_y0, 2.0, vp_h - 4.0);
-        let wall_x1: f32 = safe_clamp_f32(inner_x0 + inner_w, wall_x0 + 2.0, vp_w - 2.0);
-        let wall_y1: f32 = safe_clamp_f32(inner_y0 + inner_h, wall_y0 + 2.0, vp_h - 2.0);
+        let wall_x0: f32 = SafeSync::clamp_f32(inner_x0, 2.0, vp_w - 4.0);
+        let wall_y0: f32 = SafeSync::clamp_f32(inner_y0, 2.0, vp_h - 4.0);
+        let wall_x1: f32 = SafeSync::clamp_f32(inner_x0 + inner_w, wall_x0 + 2.0, vp_w - 2.0);
+        let wall_y1: f32 = SafeSync::clamp_f32(inner_y0 + inner_h, wall_y0 + 2.0, vp_h - 2.0);
         let wall_rect: Rect = Rect::new(wall_x0, wall_y0, wall_x1 - wall_x0, wall_y1 - wall_y0);
         ctx.stroke_rect(wall_rect, 5.0 * zoom, Color::rgba(56, 189, 248, 48));
         ctx.stroke_rect(wall_rect, 1.8 * zoom, Color::rgba(125, 211, 252, 225));
@@ -6048,9 +6050,9 @@ impl DemoPhysicsScene {
                 + (self.get_wave() as f32) * 0.45;
             let radius: f32 = 138.0 + ((idx % 3) as f32) * 44.0;
             let sx: f32 =
-                safe_clamp_f32(cx + angle.cos() * radius, 96.0, bounds.get_width() - 96.0);
+                SafeSync::clamp_f32(cx + angle.cos() * radius, 96.0, bounds.get_width() - 96.0);
             let sy: f32 =
-                safe_clamp_f32(cy + angle.sin() * radius, 96.0, bounds.get_height() - 96.0);
+                SafeSync::clamp_f32(cy + angle.sin() * radius, 96.0, bounds.get_height() - 96.0);
             let speed: f32 = 95.0 + ((idx % 4) as f32) * 28.0;
             let eid: EntityId = self
                 .get_mut_world()
@@ -7337,7 +7339,7 @@ impl GameScene for DemoOpenWorld3DScene {
                 .get_mut_renderer()
                 .apply_frame_pacing_feedback(prev_render_ms, &mut quality);
         }
-        let dpr: f32 = clamp_viewport_scale(ctx.scale_factor());
+        let dpr: f32 = ViewportMetrics::clamp_scale(ctx.scale_factor());
         let drs_res_scale: f32 =
             if quality.get_resolution_scale().is_finite() && quality.get_resolution_scale() > 0.0 {
                 quality.get_resolution_scale().clamp(0.25, 2.0)
@@ -7362,11 +7364,11 @@ impl GameScene for DemoOpenWorld3DScene {
             drs_res_scale * workload_scale
         };
         let effective_res_scale: f32 = combined_scale.clamp(min_scale_floor, 2.0);
-        let phys_w: u32 = compute_lossless_physical_dim(
+        let phys_w: u32 = ViewportMetrics::compute_lossless_physical_dim(
             f64::from(size.get_width().max(64.0)) * f64::from(effective_res_scale),
             dpr,
         );
-        let phys_h: u32 = compute_lossless_physical_dim(
+        let phys_h: u32 = ViewportMetrics::compute_lossless_physical_dim(
             f64::from(size.get_height().max(64.0)) * f64::from(effective_res_scale),
             dpr,
         );
@@ -7449,7 +7451,7 @@ impl GameScene for DemoOpenWorld3DScene {
                     .as_ref()
                     .map(|mesh_buf: &Arc<GpuWorld3dMeshBuffer>| {
                         let mut recycled_pass: Box<GpuWorld3dScenePass> =
-                            take_recycled_world3d_scene_pass();
+                            GameRenderContext::take_recycled_world3d_scene_pass();
                         world.build_gpu_scene_pass_into(
                             snapshots,
                             alpha,
@@ -7664,5 +7666,418 @@ impl GameScene for DemoOpenWorld3DScene {
             10.5,
             Color::hex(0xE2E8F0),
         );
+    }
+}
+
+/// Public showcase application lifecycle, capture, and automation entrypoints on `ShowcaseState`.
+impl ShowcaseState {
+    /// Creates a configured showcase application and reactive state for `headless` and `mode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - When `true`, boots with `HeadlessPlatform`.
+    /// - `RenderMode` - Requested rendering pipeline mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(App, Self), PlatformError>` - Initialized showcase app and state.
+    pub fn create_app(headless: bool, mode: RenderMode) -> Result<(App, Self), PlatformError> {
+        create_showcase_app(headless, mode)
+    }
+
+    /// Runs a deterministic single-frame headless smoke test of the showcase application.
+    ///
+    /// # Arguments
+    ///
+    /// - `RenderMode` - Requested rendering pipeline mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, PlatformError>` - Rendered frame statistics.
+    pub fn run_headless_smoke(mode: RenderMode) -> Result<FrameStats, PlatformError> {
+        run_headless_smoke(mode)
+    }
+
+    /// Captures showcase screenshots into `out_dir` across standard pages and themes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Destination screenshot directory.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<usize, PlatformError>` - Number of captured screenshots.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn capture_screenshots(out_dir: &Path) -> Result<usize, PlatformError> {
+        capture_showcase_screenshots(out_dir)
+    }
+
+    /// Dispatches an `euv://` automation URI against `app` and `state`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Active EUV application runtime.
+    /// - `&Self` - Active showcase state.
+    /// - `&str` - Automation URI string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Serialized `AiSchemaResponse` JSON when handled.
+    #[cfg(any(debug_assertions, feature = "devtools", test))]
+    #[must_use]
+    pub fn dispatch_automation_uri(app: &mut App, state: &Self, uri: &str) -> Option<String> {
+        dispatch_automation_uri(app, state, uri)
+    }
+
+    /// Reports whether the active showcase view has an unpaused game viewport requiring continuous frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active EUV application runtime.
+    /// - `&Self` - Active showcase state.
+    /// - `&mut Vec<Rect>` - Reusable scratch buffer for viewport bounds.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when continuous frame stepping is needed.
+    #[must_use]
+    pub fn has_active_game_viewport(app: &App, state: &Self, scratch: &mut Vec<Rect>) -> bool {
+        showcase_has_active_game_viewport(app, state, scratch)
+    }
+
+    /// Synchronizes adaptive render telemetry into showcase signals whenever metrics change.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active showcase state.
+    /// - `&mut App` - Active EUV application runtime.
+    /// - `&mut Option<ShowcaseAdaptiveSyncKey>` - Deduplication key updated in place.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when signals were updated.
+    pub fn sync_adaptive_if_changed(
+        state: &Self,
+        app: &mut App,
+        last_key: &mut Option<ShowcaseAdaptiveSyncKey>,
+    ) -> bool {
+        sync_showcase_adaptive_if_changed(state, app, last_key)
+    }
+
+    /// Mounts the reactive showcase root shell node tree for `state`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active showcase state.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted root container handle.
+    pub fn mount_root(state: &Self) -> NodeId {
+        mount_showcase_root(state)
+    }
+
+    /// Creates a showcase app with default `RenderMode::Auto`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - When `true`, boots with `HeadlessPlatform`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(App, Self), PlatformError>` - Initialized showcase app and state.
+    pub fn create_app_default(headless: bool) -> Result<(App, Self), PlatformError> {
+        create_showcase_app_default(headless)
+    }
+
+    /// Creates a showcase app with an injected storage handle and initial system theme.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformStorageHandle` - Persistent key-value storage handle.
+    /// - `bool` - Initial system dark mode preference.
+    /// - `RenderMode` - Requested rendering pipeline mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(App, Self), PlatformError>` - Initialized showcase app and state.
+    pub fn create_app_with_storage(
+        storage: PlatformStorageHandle,
+        system_prefers_dark: bool,
+        mode: RenderMode,
+    ) -> Result<(App, Self), PlatformError> {
+        create_showcase_app_with_storage(storage, system_prefers_dark, mode)
+    }
+
+    /// Creates a showcase app targeting a simulated `PlatformKind`.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Simulated target platform kind.
+    /// - `RenderMode` - Requested rendering pipeline mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(App, Self), PlatformError>` - Initialized showcase app and state.
+    pub fn create_app_for_platform(
+        platform: PlatformKind,
+        mode: RenderMode,
+    ) -> Result<(App, Self), PlatformError> {
+        create_showcase_app_for_platform(platform, mode)
+    }
+
+    /// Creates a showcase app targeting a simulated `PlatformKind` and explicit viewport metrics.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Simulated target platform kind.
+    /// - `RenderMode` - Requested rendering pipeline mode.
+    /// - `u32` - Logical viewport width.
+    /// - `u32` - Logical viewport height.
+    /// - `f32` - Initial DPI scale factor.
+    /// - `SafeAreaInsets` - Simulated safe-area insets.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(App, Self), PlatformError>` - Initialized showcase app and state.
+    pub fn create_app_for_platform_with_viewport(
+        platform: PlatformKind,
+        mode: RenderMode,
+        logical_width: u32,
+        logical_height: u32,
+        initial_scale: f32,
+        safe_area: SafeAreaInsets,
+    ) -> Result<(App, Self), PlatformError> {
+        create_showcase_app_for_platform_with_viewport(
+            platform,
+            mode,
+            logical_width,
+            logical_height,
+            initial_scale,
+            safe_area,
+        )
+    }
+
+    /// Normalizes a raw browser URL hash against static showcase routes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw `window.location.hash` string.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Canonical known showcase route path.
+    #[must_use]
+    pub fn normalize_web_hash_route(raw_hash: &str) -> String {
+        normalize_web_hash_route(raw_hash)
+    }
+
+    /// Resolves a raw browser URL hash against static routes and an optional dynamic hub.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw `window.location.hash` string.
+    /// - `Option<&DynamicUpdateHub>` - Optional live dynamic hub.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Canonical known route path.
+    #[must_use]
+    pub fn resolve_web_hash_route(raw_hash: &str, hub: Option<&DynamicUpdateHub>) -> String {
+        resolve_web_hash_route(raw_hash, hub)
+    }
+
+    /// Applies browser history hash navigation onto `app` and `state`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Active EUV application runtime.
+    /// - `&Self` - Active showcase state.
+    /// - `&str` - Raw `window.location.hash` string.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Normalized route path applied to `state`.
+    pub fn apply_history_route(app: &mut App, state: &Self, raw_hash: &str) -> String {
+        apply_showcase_history_route(app, state, raw_hash)
+    }
+
+    /// Reports whether a browser DOM keystroke belongs to an active IME composition.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - DOM `isComposing` flag.
+    /// - `&str` - DOM `key` value.
+    /// - `u32` - DOM `keyCode` value.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when consumed by IME composition.
+    #[must_use]
+    pub fn web_is_ime_composition_key(is_composing: bool, key: &str, key_code: u32) -> bool {
+        web_is_ime_composition_key(is_composing, key, key_code)
+    }
+
+    /// Reports whether a browser `keydown` should also emit `WindowEvent::TextInput`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether the hidden IME proxy input is active.
+    /// - `Modifiers` - Active keyboard modifiers.
+    /// - `&str` - DOM `key` value.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when printable text input should be dispatched.
+    #[must_use]
+    pub fn web_should_dispatch_text_input(ime_active: bool, mods: Modifiers, key: &str) -> bool {
+        web_should_dispatch_text_input(ime_active, mods, key)
+    }
+
+    /// Maps browser DOM `key` and `code` strings into a normalized `KeyCode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - DOM `KeyboardEvent.key`.
+    /// - `&str` - DOM `KeyboardEvent.code`.
+    ///
+    /// # Returns
+    ///
+    /// - `KeyCode` - Normalized `euv` key code.
+    #[must_use]
+    pub fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
+        map_web_dom_key(key, code_str)
+    }
+
+    /// Resolves the live Web presentation path label from rendered `FrameStats`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&FrameStats` - Frame telemetry from `App::step_game_frame`.
+    /// - `bool` - Whether `App::is_idle()` reported an idle tick.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ShowcaseWebPresentationPath>` - Updated presentation path when rendered.
+    #[must_use]
+    pub fn resolve_web_live_presentation_path(
+        stats: &FrameStats,
+        is_idle: bool,
+    ) -> Option<ShowcaseWebPresentationPath> {
+        resolve_web_live_presentation_path(stats, is_idle)
+    }
+
+    /// Builds a preset `World3D` scene and provenance string for Blender Studio.
+    ///
+    /// # Arguments
+    ///
+    /// - `BlenderStudioPreset` - Selected studio preset.
+    ///
+    /// # Returns
+    ///
+    /// - `(World3D, String)` - Loaded `World3D` scene and format provenance summary.
+    #[must_use]
+    pub fn build_studio_preset_world(preset: BlenderStudioPreset) -> (World3D, String) {
+        build_studio_preset_world(preset)
+    }
+
+    /// Mounts the currently active showcase route view.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active showcase state.
+    /// - `ThemeTokens` - Active design tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted page container handle.
+    pub fn mount_active_route(state: &Self, tokens: ThemeTokens) -> NodeId {
+        mount_active_route(state, tokens)
+    }
+
+    /// Returns the peak concurrent stress-lab runner count observed in this process.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Maximum concurrent runner count.
+    #[must_use]
+    pub fn stress_peak_concurrent_runners() -> usize {
+        stress_peak_concurrent_runners()
+    }
+
+    /// Returns the active stress-lab runner count in this process.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Active runner count.
+    #[must_use]
+    pub fn stress_active_runners() -> usize {
+        stress_active_runners()
+    }
+
+    /// Executes a single stress-lab scenario through the serial queue.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state.
+    /// - `&str` - Scenario identifier.
+    pub fn execute_stress_case(state: &Self, scenario_id: &str) {
+        execute_stress_case(state, scenario_id);
+    }
+
+    /// Allocates a hidden standby `<canvas>` for zero-flicker presentation switching on WebAssembly.
+    ///
+    /// # Arguments
+    ///
+    /// - `ShowcaseWebPresentationPath` - Target presentation backend.
+    /// - `u32` - Physical canvas width.
+    /// - `u32` - Physical canvas height.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when standby canvas pre-warming began.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn web_begin_independent_canvas_switch(
+        target: ShowcaseWebPresentationPath,
+        width: u32,
+        height: u32,
+    ) -> bool {
+        web_begin_independent_canvas_switch(target, width, height)
+    }
+
+    /// Commits a pre-warmed standby `<canvas>` atomically at a frame boundary on WebAssembly.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Expected physical width.
+    /// - `u32` - Expected physical height.
+    /// - `u64` - Expected scene revision.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the atomic swap committed.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn web_commit_independent_canvas_switch(
+        expected_width: u32,
+        expected_height: u32,
+        expected_scene_version: u64,
+    ) -> bool {
+        web_commit_independent_canvas_switch(
+            expected_width,
+            expected_height,
+            expected_scene_version,
+        )
+    }
+
+    /// Executes a batch of stress-lab scenarios serially through the queue.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state.
+    /// - `&[&str]` - Ordered scenario identifiers.
+    pub fn execute_stress_batch(state: &Self, ids: &[&str]) {
+        execute_stress_batch(state, ids);
     }
 }

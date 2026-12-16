@@ -266,7 +266,7 @@ impl EuvChatMessage {
     ///
     /// - `NodeId` - Mounted chat message root node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let palette: ThemePalette = init_tok.get_palette();
@@ -715,7 +715,7 @@ impl EuvChatMessage {
         let timer_cleanup: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
         let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            on_cleanup(move || {
+            ReactiveRuntime::on_cleanup(move || {
                 let pending_id: u64 = timer_cleanup.replace(0);
                 if pending_id != 0 {
                     ctx_cleanup.cancel_timeout(pending_id);
@@ -1036,7 +1036,7 @@ impl EuvChatThread {
     ///
     /// - `NodeId` - Mounted chat thread root node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let messages_sig: Signal<Vec<ChatMessageData>> = self.get_messages();
         let auto_h: bool = self.get_auto_height();
@@ -1217,7 +1217,7 @@ impl EuvChatThread {
             Effect::new(move || {
                 let items: Vec<ChatMessageData> = messages_sig.get();
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let built: Vec<NodeId> = with_context(ctx_list.clone(), || {
+                let built: Vec<NodeId> = Context::with(ctx_list.clone(), || {
                     if items.is_empty() {
                         let pal: ThemePalette = tok.get_palette();
                         let gm: ThemeGeometry = tok.get_geometry();
@@ -1514,7 +1514,7 @@ impl EuvChatComposer {
     ///
     /// - `NodeId` - Mounted composer root node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let palette: ThemePalette = init_tok.get_palette();
@@ -1876,7 +1876,7 @@ impl EuvChatComposer {
                 let send_cb_local: Option<ChatSendCallback> = send_cb_btn.as_ref().map(Rc::clone);
                 let stop_cb_local: Option<ChatActionCallback> = stop_cb_btn.as_ref().map(Rc::clone);
                 let handle_btn_local: SceneHandle = handle_btn_clear.clone();
-                let btn_nodes: Vec<NodeId> = with_context(ctx_btn.clone(), || {
+                let btn_nodes: Vec<NodeId> = Context::with(ctx_btn.clone(), || {
                     let live_pal: ThemePalette = tok.get_palette();
                     let icon_st: Style = style! {
                         Width::Size(Length::Number(15.0))

@@ -1593,3 +1593,35 @@ impl PlatformStorage for WebPlatform {
         self.get_storage().clear()
     }
 }
+
+/// Static associated API wrappers on `WebPlatform`.
+impl WebPlatform {
+    /// Reads real browser CSS `env(safe-area-inset-*)` values via computed `padding-*` on a hidden probe, returning `0.0` whenever the browser reports no safe area.
+    ///
+    /// # Returns
+    ///
+    /// - `SafeAreaInsets` - Exact browser-reported safe-area insets (`0.0` on every edge without a real safe area).
+    #[must_use]
+    pub fn query_safe_area_insets() -> SafeAreaInsets {
+        web_query_safe_area_insets()
+    }
+
+    /// Requests or exits browser Fullscreen API cleanly on `document.documentElement` with Safari WebKit fallback.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to enter fullscreen; `false` to exit fullscreen.
+    pub fn set_fullscreen(enabled: bool) {
+        web_set_fullscreen(enabled)
+    }
+
+    /// Checks whether the browser exposes `navigator.gpu` for WebGPU hardware acceleration.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `navigator.gpu` is present and non-null.
+    #[must_use]
+    pub fn has_webgpu() -> bool {
+        web_has_webgpu()
+    }
+}

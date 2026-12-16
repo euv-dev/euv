@@ -34,7 +34,7 @@ fn resolve_android_java_pkg_dir(build_dir: &Path, package_id: &str) -> PathBuf {
 /// # Returns
 ///
 /// - `io::Result<AndroidAbi>` - Parsed ABI or an `InvalidInput` error.
-pub fn parse_android_abi(raw: &str) -> io::Result<AndroidAbi> {
+pub(crate) fn parse_android_abi(raw: &str) -> io::Result<AndroidAbi> {
     let normalized: String = raw.trim().to_ascii_lowercase();
     if normalized == ANDROID_ABI_ARM64
         || normalized == ANDROID_ABI_ALIAS_ARM64
@@ -71,7 +71,7 @@ pub fn parse_android_abi(raw: &str) -> io::Result<AndroidAbi> {
 ///
 /// - `String` - Parsed semantic version string, falling back to `0.1.0` when unavailable.
 #[must_use]
-pub fn resolve_workspace_semver(workspace_root: &Path) -> String {
+pub(crate) fn resolve_workspace_semver(workspace_root: &Path) -> String {
     resolve_workspace_metadata(workspace_root)
         .map(|metadata: WorkspaceMetadata| metadata.get_version().clone())
         .unwrap_or_else(|_| MOBILE_FALLBACK_VERSION.to_string())
@@ -87,7 +87,7 @@ pub fn resolve_workspace_semver(workspace_root: &Path) -> String {
 ///
 /// - `u32` - Positive version code (`>= 1`).
 #[must_use]
-pub fn compute_semver_version_code(version: &str) -> u32 {
+pub(crate) fn compute_semver_version_code(version: &str) -> u32 {
     let core_part: &str = version.split('-').next().unwrap_or(version);
     let mut segments: Vec<u32> = Vec::new();
     for token in core_part.split('.') {
@@ -114,7 +114,7 @@ pub fn compute_semver_version_code(version: &str) -> u32 {
 ///
 /// - `&'static str` - Rust expression string written into `host_config.rs`.
 #[must_use]
-pub fn render_mode_const_expr(render_mode: RenderArg) -> &'static str {
+pub(crate) fn render_mode_const_expr(render_mode: RenderArg) -> &'static str {
     match render_mode {
         RenderArg::Hardware => HOST_RENDER_EXPR_HARDWARE,
         RenderArg::Hybrid => HOST_RENDER_EXPR_HYBRID,
@@ -133,7 +133,7 @@ pub fn render_mode_const_expr(render_mode: RenderArg) -> &'static str {
 ///
 /// - `usize` - Total number of matching `devtools`-only byte sequences.
 #[must_use]
-pub fn count_ai_schema_markers(bytes: &[u8]) -> usize {
+pub(crate) fn count_ai_schema_markers(bytes: &[u8]) -> usize {
     let mut hits: usize = count_subslice_occurrences(bytes, MOBILE_AI_SCHEMA_V1_MARKER)
         + count_subslice_occurrences(bytes, MOBILE_AI_SCHEMA_V2_MARKER);
     for marker in MOBILE_DEVTOOLS_EXTRA_MARKERS.iter() {
@@ -179,7 +179,7 @@ fn count_subslice_occurrences(haystack: &[u8], needle: &[u8]) -> usize {
 /// # Returns
 ///
 /// - `io::Result<()>` - `Ok(())` when clean, or an error describing the leak count.
-pub fn assert_release_binary_ai_schema_clean(binary_path: &Path) -> io::Result<()> {
+pub(crate) fn assert_release_binary_ai_schema_clean(binary_path: &Path) -> io::Result<()> {
     let raw_bytes: Vec<u8> = fs::read(binary_path)?;
     let leak_count: usize = count_ai_schema_markers(&raw_bytes);
     if leak_count != 0 {
@@ -202,7 +202,7 @@ pub fn assert_release_binary_ai_schema_clean(binary_path: &Path) -> io::Result<(
 /// # Returns
 ///
 /// - `io::Result<()>` - Write outcome.
-pub fn write_icon_or_fallback(
+pub(crate) fn write_icon_or_fallback(
     icon_writer: Option<&MobileIconWriter<'_>>,
     output_path: &Path,
     size_px: u32,
@@ -226,7 +226,7 @@ pub fn write_icon_or_fallback(
 ///
 /// - `&'static str` - Prebuilt LLVM host tag (`darwin-x86_64`, `linux-x86_64`, or `windows-x86_64`).
 #[must_use]
-pub fn resolve_android_ndk_host_tag(host_os: &str) -> &'static str {
+pub(crate) fn resolve_android_ndk_host_tag(host_os: &str) -> &'static str {
     if host_os == MOBILE_HOST_OS_MACOS {
         return ANDROID_NDK_HOST_TAG_MACOS;
     }
@@ -247,7 +247,7 @@ pub fn resolve_android_ndk_host_tag(host_os: &str) -> &'static str {
 /// # Returns
 ///
 /// - `io::Result<PathBuf>` - Resolved executable path or `NotFound` error.
-pub fn resolve_android_ndk_linker(
+pub(crate) fn resolve_android_ndk_linker(
     ndk_llvm_bin: &Path,
     abi: AndroidAbi,
     api_level: &str,
@@ -319,7 +319,7 @@ pub fn resolve_android_ndk_linker(
 /// # Returns
 ///
 /// - `io::Result<AndroidToolchain>` - Populated toolchain paths or a diagnostic `NotFound` error.
-pub fn detect_android_toolchain(
+pub(crate) fn detect_android_toolchain(
     api_level: Option<&str>,
     build_tools: Option<&str>,
 ) -> io::Result<AndroidToolchain> {
@@ -409,7 +409,7 @@ pub(crate) fn android_default_retain_data() -> bool {
 ///
 /// - `String` - Complete UTF-8 `AndroidManifest.xml` text.
 #[must_use]
-pub fn render_android_manifest_xml(
+pub(crate) fn render_android_manifest_xml(
     config: &AndroidBuildConfig,
     version: &str,
     version_code: u32,
@@ -501,7 +501,7 @@ pub fn render_android_manifest_xml(
 /// # Returns
 ///
 /// - `io::Result<AndroidBuildReport>` - Summary of generated paths and resolved metadata.
-pub fn generate_android_host_project(
+pub(crate) fn generate_android_host_project(
     config: &AndroidBuildConfig,
     icon_writer: Option<&MobileIconWriter<'_>>,
 ) -> io::Result<AndroidBuildReport> {
@@ -590,7 +590,7 @@ pub fn generate_android_host_project(
 /// # Returns
 ///
 /// - `io::Result<AndroidBuildReport>` - Detailed build report including final APK path and byte length.
-pub fn build_android_apk(
+pub(crate) fn build_android_apk(
     config: &AndroidBuildConfig,
     icon_writer: Option<&MobileIconWriter<'_>>,
 ) -> io::Result<AndroidBuildReport> {
@@ -703,7 +703,10 @@ pub fn build_android_apk(
 /// # Returns
 ///
 /// - `io::Result<()>` - Success or I/O / malformed-ZIP error.
-pub fn append_stored_entries_to_zip(zip_path: &Path, entries: &[(&str, &[u8])]) -> io::Result<()> {
+pub(crate) fn append_stored_entries_to_zip(
+    zip_path: &Path,
+    entries: &[(&str, &[u8])],
+) -> io::Result<()> {
     let existing: Vec<u8> = fs::read(zip_path)?;
     let eocd_pos: usize = locate_zip_eocd(&existing)?;
     let existing_count: usize =
@@ -775,7 +778,7 @@ pub fn append_stored_entries_to_zip(zip_path: &Path, entries: &[(&str, &[u8])]) 
 ///
 /// - `u32` - CRC-32 checksum.
 #[must_use]
-pub fn compute_ieee_crc32(data: &[u8]) -> u32 {
+pub(crate) fn compute_ieee_crc32(data: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;
     for byte_val in data.iter().copied() {
         crc ^= u32::from(byte_val);
@@ -1176,7 +1179,7 @@ fn compile_android_java_dex(
 /// # Returns
 ///
 /// - `io::Result<Vec<u8>>` - Decoded raw byte payload or `InvalidData` on malformed input.
-pub fn decode_signing_base64(input: &str) -> io::Result<Vec<u8>> {
+pub(crate) fn decode_signing_base64(input: &str) -> io::Result<Vec<u8>> {
     let mut cleaned: Vec<u8> = Vec::with_capacity(input.len());
     for byte in input.bytes() {
         if !byte.is_ascii_whitespace() {
@@ -1278,7 +1281,7 @@ pub fn decode_signing_base64(input: &str) -> io::Result<Vec<u8>> {
 ///
 /// - `BTreeMap<String, String>` - Parsed key-value map ignoring blank lines and `#` comments.
 #[must_use]
-pub fn parse_signing_env_file(contents: &str) -> BTreeMap<String, String> {
+pub(crate) fn parse_signing_env_file(contents: &str) -> BTreeMap<String, String> {
     let mut map: BTreeMap<String, String> = BTreeMap::new();
     for raw_line in contents.lines() {
         let trimmed: &str = raw_line.trim();
@@ -1360,7 +1363,7 @@ where
 /// # Returns
 ///
 /// - `io::Result<(PathBuf, String, String, String, Option<PathBuf>)>` - Tuple of `(keystore_path, store_pass, key_pass, key_alias, temp_file_to_cleanup)`.
-pub fn resolve_android_signing_spec_with_env<F>(
+pub(crate) fn resolve_android_signing_spec_with_env<F>(
     config: &AndroidBuildConfig,
     temp_dir: &Path,
     env_lookup: F,

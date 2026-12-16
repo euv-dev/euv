@@ -1216,3 +1216,32 @@ impl AssetStreamCoordinator {
         )
     }
 }
+
+/// Extended static associated API wrappers on `AssetStreamCoordinator`.
+impl AssetStreamCoordinator {
+    /// Encodes a pre-cooked streamable RGBA8 texture mip payload with the compact `EUVTEX01` header for zero-parse `.euvpak` streaming.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Mip width in texels.
+    /// - `u32` - Mip height in texels.
+    /// - `u8` - Mip level index (`0` = full resolution).
+    /// - `u8` - Total allocated mipmap levels.
+    /// - `bool` - True when texels use sRGB encoding.
+    /// - `&[u8]` - Packed RGBA8 texel bytes (`width * height * 4`).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<u8>` - Framed `EUVTEX01` binary payload suitable for `EuvPakWriter::add_entry` or `add_mip_tail`.
+    #[must_use]
+    pub fn encode_euvtex_mip_payload(
+        width: u32,
+        height: u32,
+        mip_level: u8,
+        total_mip_levels: u8,
+        is_srgb: bool,
+        rgba8: &[u8],
+    ) -> Vec<u8> {
+        encode_euvtex_mip_payload(width, height, mip_level, total_mip_levels, is_srgb, rgba8)
+    }
+}

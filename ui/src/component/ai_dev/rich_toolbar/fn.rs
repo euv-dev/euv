@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `(&'static str, &'static str)` - Visible compact label and descriptive accessibility label.
 #[must_use]
-pub fn rich_format_action_labels(action: RichFormatAction) -> (&'static str, &'static str) {
+pub(crate) fn rich_format_action_labels(action: RichFormatAction) -> (&'static str, &'static str) {
     match action {
         RichFormatAction::Bold => (RTB_LBL_BOLD, RTB_A11Y_BOLD),
         RichFormatAction::Italic => (RTB_LBL_ITALIC, RTB_A11Y_ITALIC),
@@ -37,7 +37,7 @@ pub fn rich_format_action_labels(action: RichFormatAction) -> (&'static str, &'s
 ///
 /// - `String` - Formatted Markdown string.
 #[must_use]
-pub fn apply_markdown_format(selection: &str, action: RichFormatAction) -> String {
+pub(crate) fn apply_markdown_format(selection: &str, action: RichFormatAction) -> String {
     let body: &str = if selection.is_empty() {
         RTB_DEFAULT_PLACEHOLDER
     } else {

@@ -14,7 +14,7 @@ use super::*;
 ///
 /// - `f32` - Total advance width matching `DeterministicTextMeasurer` within `< 1e-4` px.
 #[must_use]
-pub fn simd_measure_ascii_advance(
+pub(crate) fn simd_measure_ascii_advance(
     bytes: &[u8],
     font_size: f32,
     bold_factor: f32,
@@ -203,7 +203,7 @@ pub(crate) fn measure_text_simd_or_fallback(
 /// - `Rect` - Translated rectangle preserving exact width and height.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[must_use]
-pub fn simd_translate_rect(rect: Rect, delta_x: f32, delta_y: f32) -> Rect {
+pub(crate) fn simd_translate_rect(rect: Rect, delta_x: f32, delta_y: f32) -> Rect {
     let raw: [f32; 4] = [
         rect.get_x(),
         rect.get_y(),
@@ -329,7 +329,7 @@ pub(crate) unsafe fn simd_translate_subtree_ptr_4x(
 /// # Returns
 ///
 /// - `usize` - Number of layout boxes translated.
-pub fn simd_translate_subtree_4x(
+pub(crate) fn simd_translate_subtree_4x(
     boxes: &mut [LayoutBox],
     arena_indices: &[u32],
     delta_x: f32,
@@ -354,7 +354,11 @@ pub fn simd_translate_subtree_4x(
 /// - `&mut [[f32; 4]]` - Contiguous rectangle array (`[x, y, width, height]`).
 /// - `f32` - Horizontal translation delta.
 /// - `f32` - Vertical translation delta.
-pub fn simd_translate_rects_contiguous_4x(rects: &mut [[f32; 4]], delta_x: f32, delta_y: f32) {
+pub(crate) fn simd_translate_rects_contiguous_4x(
+    rects: &mut [[f32; 4]],
+    delta_x: f32,
+    delta_y: f32,
+) {
     if (delta_x == 0.0 && delta_y == 0.0) || rects.is_empty() {
         return;
     }
@@ -521,7 +525,7 @@ pub(crate) fn simd_cull_mask_4x(rects: &[[f32; 4]; 4], clip_rect: [f32; 4]) -> u
 /// # Returns
 ///
 /// - `usize` - Number of visible primitives emitted into `out_instances`.
-pub fn simd_cull_pack_primitives_4x(
+pub(crate) fn simd_cull_pack_primitives_4x(
     rects: &[[f32; 4]],
     visuals: &[GpuVisualStyleInput],
     clip_rect: [f32; 4],
@@ -542,7 +546,7 @@ pub fn simd_cull_pack_primitives_4x(
             rects[offset + 2],
             rects[offset + 3],
         ];
-        let culled_mask: u8 = simd_cull_mask_4x(&pack_rects, clip_rect);
+        let culled_mask: u8 = ParallelLayoutSolver::simd_cull_mask_4x(&pack_rects, clip_rect);
         if culled_mask != 0x0F {
             for lane in 0..SIMD_VECTOR_LANES {
                 if (culled_mask & (1_u8 << lane)) == 0 {

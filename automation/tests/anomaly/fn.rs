@@ -6,7 +6,7 @@ fn ui_anomaly_rule_count_matches_all_rules() {
 }
 
 fn headless_app_with_safe_area(width: u32, height: u32, safe_area: SafeAreaInsets) -> App {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(width, height)
         .set_render(RenderConfig::software());
@@ -25,7 +25,7 @@ fn headless_app(width: u32, height: u32) -> App {
 fn rule1_edge_flush_inset_catches_flush_and_protruding_children_and_passes_inset_card() {
     let mut broken_flush: App = headless_app(640, 480);
     let _: NodeId = broken_flush.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -67,7 +67,7 @@ fn rule1_edge_flush_inset_catches_flush_and_protruding_children_and_passes_inset
     assert!(flush_report.assert_clean().is_err());
     let mut broken_protrude: App = headless_app(640, 480);
     let _: NodeId = broken_protrude.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -102,7 +102,7 @@ fn rule1_edge_flush_inset_catches_flush_and_protruding_children_and_passes_inset
     assert!(protrude_report.has_rule(UiAnomalyRule::EdgeFlushInset));
     let mut clean_app: App = headless_app(640, 480);
     let _: NodeId = clean_app.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -149,7 +149,7 @@ fn rule1_edge_flush_inset_catches_flush_and_protruding_children_and_passes_inset
 fn rule2_clipped_overflow_catches_non_scroll_hidden_overflow_and_allows_scroll_view() {
     let mut broken: App = headless_app(640, 480);
     let _: NodeId = broken.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -181,7 +181,7 @@ fn rule2_clipped_overflow_catches_non_scroll_hidden_overflow_and_allows_scroll_v
     assert!(broken_report.has_rule(UiAnomalyRule::ClippedOrOverflowingContent));
     let mut clean: App = headless_app(640, 480);
     let _: NodeId = clean.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -245,7 +245,7 @@ fn rule3_safe_area_collision_catches_top_and_bottom_scroll_traps_and_passes_padd
     let ios_safe: SafeAreaInsets = SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0);
     let mut broken_top: App = headless_app_with_safe_area(390, 844, ios_safe);
     let _: NodeId = broken_top.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -269,7 +269,7 @@ fn rule3_safe_area_collision_catches_top_and_bottom_scroll_traps_and_passes_padd
     assert!(top_report.has_rule(UiAnomalyRule::SafeAreaCollision));
     let mut broken_bottom: App = headless_app_with_safe_area(390, 844, ios_safe);
     let _: NodeId = broken_bottom.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.scroll_view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -304,7 +304,7 @@ fn rule3_safe_area_collision_catches_top_and_bottom_scroll_traps_and_passes_padd
     assert!(bottom_report.has_rule(UiAnomalyRule::SafeAreaCollision));
     let mut clean: App = headless_app_with_safe_area(390, 844, ios_safe);
     let _: NodeId = clean.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.scroll_view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -344,7 +344,7 @@ fn rule3_safe_area_collision_catches_top_and_bottom_scroll_traps_and_passes_padd
 fn rule4_sibling_overlap_catches_in_flow_overlap_and_exempts_absolute_overlay() {
     let mut broken: App = headless_app(640, 480);
     let _: NodeId = broken.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Row)
             Width::Size(Length::Percent(100.0))
@@ -377,7 +377,7 @@ fn rule4_sibling_overlap_catches_in_flow_overlap_and_exempts_absolute_overlay() 
     assert!(broken_report.has_rule(UiAnomalyRule::SiblingOverlap));
     let mut clean: App = headless_app(640, 480);
     let _: NodeId = clean.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Row)
             Width::Size(Length::Percent(100.0))
@@ -427,7 +427,7 @@ fn rule5_contrast_floor_composites_semi_transparent_ancestors_and_enforces_wcag_
     assert!((same_ratio - 1.0).abs() < 0.01);
     let mut broken_error: App = headless_app(640, 480);
     let _: NodeId = broken_error.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -460,7 +460,7 @@ fn rule5_contrast_floor_composites_semi_transparent_ancestors_and_enforces_wcag_
     assert!(err_report.assert_clean().is_err());
     let mut warn_only: App = headless_app(640, 480);
     let _: NodeId = warn_only.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -489,7 +489,7 @@ fn rule5_contrast_floor_composites_semi_transparent_ancestors_and_enforces_wcag_
     assert!(warn_report.assert_clean_for(&strict_cfg).is_err());
     let mut clean: App = headless_app(640, 480);
     let _: NodeId = clean.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -524,7 +524,7 @@ fn rule5_contrast_floor_composites_semi_transparent_ancestors_and_enforces_wcag_
 fn rule6_sibling_control_height_parity_catches_uneven_toolbar_and_passes_uniform_bar() {
     let mut broken: App = headless_app(640, 480);
     let _: NodeId = broken.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -570,7 +570,7 @@ fn rule6_sibling_control_height_parity_catches_uneven_toolbar_and_passes_uniform
     );
     let mut clean: App = headless_app(640, 480);
     let _: NodeId = clean.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -616,7 +616,7 @@ fn rule7_scroll_trap_static_and_active_behavioral_chaining_probe() {
     let trapped_ids: Rc<RefCell<Option<(NodeId, NodeId)>>> = Rc::new(RefCell::new(None));
     let trapped_ids_m: Rc<RefCell<Option<(NodeId, NodeId)>>> = Rc::clone(&trapped_ids);
     let _: NodeId = trapped_app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let outer: NodeId = ctx.scroll_view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -689,7 +689,7 @@ fn rule7_scroll_trap_static_and_active_behavioral_chaining_probe() {
     let clean_ids: Rc<RefCell<Option<(NodeId, NodeId)>>> = Rc::new(RefCell::new(None));
     let clean_ids_m: Rc<RefCell<Option<(NodeId, NodeId)>>> = Rc::clone(&clean_ids);
     let _: NodeId = clean_app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let outer: NodeId = ctx.scroll_view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -765,7 +765,7 @@ fn rule7_scroll_trap_static_and_active_behavioral_chaining_probe() {
 fn rule8_reactive_render_coherency_catches_stale_click_and_passes_repainting_button() {
     let mut stale_app: App = headless_app(480, 320);
     let _: NodeId = stale_app.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -813,7 +813,7 @@ fn rule8_reactive_render_coherency_catches_stale_click_and_passes_repainting_but
     let t_click: Signal<bool> = toggled;
     let t_style: Signal<bool> = toggled;
     let _: NodeId = reactive_app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -942,7 +942,7 @@ fn rule9_display_list_z_order_catches_occluded_text_and_passes_layered_chart() {
 fn automator_unified_audit_and_json_serialization_on_canonical_dashboard() {
     let mut app: App = headless_app(800, 600);
     let _: NodeId = app.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.scroll_view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -1045,7 +1045,7 @@ fn standalone_scene_tree_audit_and_portal_z_order_isolation_produce_zero_false_p
     let target_text: Rc<RefCell<Option<NodeId>>> = Rc::new(RefCell::new(None));
     let target_text_m: Rc<RefCell<Option<NodeId>>> = Rc::clone(&target_text);
     let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))

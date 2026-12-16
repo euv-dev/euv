@@ -71,7 +71,7 @@ fn refine_edge_crossing(sdf: &SdfNode, p0: Vec3, p1: Vec3, v0: f32, v1: f32) -> 
 ///
 /// - `Mesh3D` - Welded outward-wound triangle mesh with central-difference smooth normals, box UVs, and tangents.
 #[must_use]
-pub fn marching_cubes_to_mesh(
+pub(crate) fn marching_cubes_to_mesh(
     sdf: &SdfNode,
     bounds: AxisAlignedBox3D,
     resolution: [u32; 3],

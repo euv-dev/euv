@@ -235,7 +235,7 @@ pub(crate) fn try_plan_in_place_tail_update(
 ///
 /// - `String` - Human-readable status heading (`"Thinking..."` or `"Thought for X.Xs"`).
 #[must_use]
-pub fn format_thinking_header(is_open: bool, elapsed_ms: u64) -> String {
+pub(crate) fn format_thinking_header(is_open: bool, elapsed_ms: u64) -> String {
     if is_open {
         if elapsed_ms >= 100 {
             let secs: f32 = (elapsed_ms as f32) / 1000.0;
@@ -379,7 +379,7 @@ pub(crate) fn mount_streaming_heading(
             }
         };
     }
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let wrap_st: Style = style! {
         Flex::Grow(FlexFactor::One)
         Flex::Shrink(FlexFactor::One)
@@ -567,7 +567,7 @@ pub(crate) fn mount_details_card(
     selected_citation: Signal<Option<usize>>,
     callbacks: &StreamingRenderCallbacks,
 ) -> NodeId {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let palette: ThemePalette = live_tok.get_palette();
     let geom: ThemeGeometry = live_tok.get_geometry();
@@ -715,7 +715,7 @@ pub(crate) fn mount_thinking_card_live(
     thinking_ms_sig: Option<Signal<u64>>,
     tokens: ThemeTokens,
 ) -> (NodeId, NodeId) {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let palette: ThemePalette = live_tok.get_palette();
     let geom: ThemeGeometry = live_tok.get_geometry();
@@ -941,7 +941,7 @@ pub(crate) fn mount_streaming_open_code_card(
     on_copy_opt: Option<MarkdownStrCallback>,
     collapsed_by_default: bool,
 ) -> (NodeId, NodeId, Rc<RefCell<String>>) {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let live_tok: ThemeTokens = live_tokens_untracked(tokens);
     let palette: ThemePalette = live_tok.get_palette();
     let geom: ThemeGeometry = live_tok.get_geometry();
@@ -1221,7 +1221,7 @@ pub(crate) fn mount_streaming_paragraph(
             let _: &mut EuvMarkdownParagraph = para.set_on_link(Some(Rc::clone(link_cb)));
         }
         let para_node: NodeId = para.mount();
-        let para_ctx: Context = current_context();
+        let para_ctx: Context = Context::current();
         para_ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let mut is_col: bool = false;
@@ -1252,7 +1252,7 @@ pub(crate) fn mount_streaming_paragraph(
         );
         return para_node;
     }
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
     let flow_st: Style = style! {
         Width::Max(Length::Percent(100.0))
@@ -1662,7 +1662,7 @@ pub(crate) fn mount_streaming_block(
             EuvEChart::new(opt, tokens).style(chart_st).mount()
         }
         StreamingMdBlockKind::Html { source } => {
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             let live_tok: ThemeTokens = live_tokens_untracked(tokens);
             let palette: ThemePalette = live_tok.get_palette();
             let geom: ThemeGeometry = live_tok.get_geometry();

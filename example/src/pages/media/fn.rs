@@ -10,7 +10,7 @@ use super::*;
 /// # Returns
 ///
 /// - `NodeId` - Mounted Media Studio page node.
-pub fn mount_media_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_media_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     state.ensure_media_loaded();
     let link_log: Signal<String> = state.get_media_html_link_log();
     let media_loading: Signal<bool> = state.get_media_loading();
@@ -24,7 +24,7 @@ pub fn mount_media_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     };
     let link_log_text = move || -> String { link_log.get() };
     let status_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.5))
@@ -33,7 +33,7 @@ pub fn mount_media_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         }
     };
     let link_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -42,7 +42,7 @@ pub fn mount_media_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         }
     };
     let on_html_link = move |href: String| {
-        let _: bool = open_external_url(&href);
+        let _: bool = SystemCapabilities::open_external_url(&href);
         let _: bool = link_log_cb.set_if_changed(format!("Opened native link: {href}"));
     };
     let media_cards: Vec<NodeId> = vec![

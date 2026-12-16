@@ -1,17 +1,17 @@
 use super::*;
 
 fn palette_site() -> DocSite {
-    let home: DocPage = parse_markdown_page(
+    let home: DocPage = DocPage::parse_markdown(
         "/",
         "Home",
         "---\nhome: true\ntitle: Home\n---\nWelcome to the command palette fixture.\n",
     );
-    let start: DocPage = parse_markdown_page(
+    let start: DocPage = DocPage::parse_markdown(
         "/guide/start",
         "Guide",
         "---\ntitle: Start Unique\norder: 1\n---\n## Overview\n\nStarting article.\n",
     );
-    let next: DocPage = parse_markdown_page(
+    let next: DocPage = DocPage::parse_markdown(
         "/guide/next",
         "Guide",
         "---\ntitle: Next Unique\norder: 2\n---\n## Overview\n\nNext article.\n",
@@ -24,17 +24,17 @@ fn palette_site() -> DocSite {
 }
 
 fn no_toc_site() -> DocSite {
-    let home: DocPage = parse_markdown_page(
+    let home: DocPage = DocPage::parse_markdown(
         "/",
         "Home",
         "---\nhome: true\ntitle: Home\n---\nWelcome to the no-TOC fixture.\n",
     );
-    let plain: DocPage = parse_markdown_page(
+    let plain: DocPage = DocPage::parse_markdown(
         "/guide/plain",
         "Guide",
         "---\ntitle: Plain Unique\norder: 1\n---\nPlain article body without headings.\n",
     );
-    let other: DocPage = parse_markdown_page(
+    let other: DocPage = DocPage::parse_markdown(
         "/guide/other",
         "Guide",
         "---\ntitle: Other Unique\norder: 2\n---\n## Overview\n\nOther article.\n",
@@ -52,10 +52,10 @@ fn mount_palette_app(
     width: u32,
     height: u32,
 ) -> (App, DocsViewerState, NodeId) {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(
         site,

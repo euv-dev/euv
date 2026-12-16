@@ -40,7 +40,7 @@ fn platform_ext_id(platform_key: &str, suffix: &str) -> String {
 /// - `u64` - Remaining live destroyed-owner subscriber count (expected `0`).
 #[must_use]
 pub(crate) fn probe_destroyed_owner_live_objects() -> u64 {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let probe_sig: Signal<u32> = Signal::new(1);
     let (scope, _memo): (Scope, Memo<u32>) = Scope::run(|_: Scope| {
         let derived: Memo<u32> = Memo::new(move || probe_sig.get().wrapping_mul(3));
@@ -63,7 +63,7 @@ pub(crate) fn probe_destroyed_owner_live_objects() -> u64 {
 ///
 /// - `ObservabilityReportV1` - Validatable observability report with real layout, TTFF, 240/360/480Hz, and native heap metrics.
 #[must_use]
-pub fn emit_stress_observability_report(
+pub(crate) fn emit_stress_observability_report(
     report: &StressMatrixReport,
     commit: &str,
     profile: &str,
@@ -769,7 +769,7 @@ fn map_observable_f64_metric(
 ///
 /// - `ObservabilityReportV1` - Validatable observability report v1 document.
 #[must_use]
-pub fn emit_adaptive_observability_report(
+pub(crate) fn emit_adaptive_observability_report(
     metrics: &AdaptiveFrameMetrics,
     platform: ObservabilityPlatform,
     target_labels: (&str, &str, &str, &str),
@@ -1043,7 +1043,7 @@ pub fn emit_adaptive_observability_report(
 ///
 /// - `String` - Pretty-printed JSON payload.
 #[must_use]
-pub fn observability_report_to_json(report: &ObservabilityReportV1) -> String {
+pub(crate) fn observability_report_to_json(report: &ObservabilityReportV1) -> String {
     to_string_pretty(report).unwrap_or_default()
 }
 
@@ -1056,7 +1056,9 @@ pub fn observability_report_to_json(report: &ObservabilityReportV1) -> String {
 /// # Returns
 ///
 /// - `Result<(), Vec<String>>` - `Ok(())` when valid, or list of semantic/structural diagnostics.
-pub fn validate_observability_report(report: &ObservabilityReportV1) -> Result<(), Vec<String>> {
+pub(crate) fn validate_observability_report(
+    report: &ObservabilityReportV1,
+) -> Result<(), Vec<String>> {
     let mut errors: Vec<String> = Vec::new();
     if report.get_schema_version().as_str() != OBSERVABILITY_SCHEMA_VERSION_V1 {
         errors.push(OBS_ERR_SCHEMA_VERSION.to_string());

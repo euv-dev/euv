@@ -4,10 +4,10 @@ use euv::{
     ANDROID_ACTION_CANCEL, ANDROID_ACTION_DOWN, ANDROID_ACTION_MOVE, ANDROID_ACTION_UP, App,
     DeviceMotionSample, FrameStats, Framebuffer, KeyCode, KeyEvent, Modifiers, NativeSystemFont,
     PlatformKind, PointerEvent, Point, RenderMode, SafeAreaInsets, SystemEvent,
-    TouchPointerTracker, WEARABLE_CROWN_PIXELS_PER_DETENT, WindowEvent, WindowId,
-    compute_wearable_safe_area, WearableShape,
+    TouchPointerTracker, WEARABLE_CROWN_PIXELS_PER_DETENT, WearablePlatform, WearableShape,
+    WindowEvent, WindowId,
 };
-use euv_example::{ShowcaseState, create_showcase_app_for_platform_with_viewport};
+use euv_example::ShowcaseState;
 
 pub struct EuvWatchOsHost {
     app: App,
@@ -35,8 +35,8 @@ pub extern "C" fn euv_watchos_create(
         2.0
     };
     let safe: SafeAreaInsets =
-        compute_wearable_safe_area(WearableShape::Squircle, w as f32, h as f32, 0.0);
-    let Ok((mut app, state)) = create_showcase_app_for_platform_with_viewport(
+        WearablePlatform::compute_safe_area(WearableShape::Squircle, w as f32, h as f32, 0.0);
+    let Ok((mut app, state)) = ShowcaseState::create_app_for_platform_with_viewport(
         PlatformKind::Wearable,
         RenderMode::Software,
         w,
@@ -101,7 +101,7 @@ pub unsafe extern "C" fn euv_watchos_resize(
     let ph: u32 = ((h as f32) * dpr).round().max(1.0) as u32;
     host.app.set_exact_physical_viewport(pw, ph, dpr);
     let safe: SafeAreaInsets =
-        compute_wearable_safe_area(WearableShape::Squircle, w as f32, h as f32, 0.0);
+        WearablePlatform::compute_safe_area(WearableShape::Squircle, w as f32, h as f32, 0.0);
     let wid: WindowId = host.app.get_window_state().get_id();
     host.app
         .dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe));

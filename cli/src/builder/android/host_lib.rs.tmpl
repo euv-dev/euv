@@ -21,16 +21,13 @@ use euv::{
     IncrementalGpuGlyphAtlas,
     IncrementalGpuImageAtlas, KeyCode, KeyEvent, MIN_REFRESH_RATE_HZ, MemoryPressure,
     MobileFailoverAction, MobileFailoverController, MobilePresentPath, MobileSurfaceFault,
-    MobileUploadStrategy, Modifiers, NativeSystemFont, NetworkStatus, PBR_MAX_LOCAL_LIGHTS,
+    MobileUploadStrategy, Modifiers, NativeGpuDriver, NativeSystemFont, NetworkStatus, PBR_MAX_LOCAL_LIGHTS,
     PBR_PSO_VARIANT_ALPHA_BLEND, PixelDirtyRect, Point, PointerEvent, PresentOutcome, PrimKind,
-    QuantizedSkinVertex3D, QuantizedVertex3D, RasterizedGlyph, Rect, RenderMode, SafeAreaInsets,
-    SystemEvent, TextStyle, ThemeMode, WindowEvent, WindowId, damage_region_to_pixel_dirty_rects,
-    gles3_scissor_from_top_down, gles3_ui_instance_attribs, is_frame_needed,
-    register_external_cluster_rasterizer, register_external_glyph_rasterizer,
-    register_frame_wakeup, register_native_action_bridge,
-    reset_reactive_runtime, select_adaptive_upload_plan,
+    QuantizedSkinVertex3D, QuantizedVertex3D, RasterizedGlyph, ReactiveRuntime, Rect, RenderMode,
+    SafeAreaInsets, SystemCapabilities, SystemEvent, SystemFontInfo, TextStyle, ThemeMode,
+    WindowEvent, WindowId,
 };
-use euv_example::{ShowcaseState, create_showcase_app_for_platform};
+use euv_example::ShowcaseState;
 
 pub type JniEnv = *mut *const JniNativeInterface;
 pub type JObject = *mut c_void;
@@ -2535,7 +2532,7 @@ impl EglPresenter {
     fn bind_instance_attribs_at(instance_vbo: u32, base_byte_offset: usize) {
         unsafe {
             glBindBuffer(GL_ARRAY_BUFFER, instance_vbo);
-            for spec in gles3_ui_instance_attribs().iter() {
+            for spec in NativeGpuDriver::gles3_ui_instance_attribs().iter() {
                 let offset_ptr: *const c_void =
                     base_byte_offset.saturating_add(spec.get_byte_offset()) as *const c_void;
                 glEnableVertexAttribArray(spec.get_location());
@@ -3129,7 +3126,7 @@ impl EglPresenter {
                             continue;
                         }
                         let sc: [i32; 4] =
-                            gles3_scissor_from_top_down(vh, sx0, sy0, sx1 - sx0, sy1 - sy0);
+                            NativeGpuDriver::gles3_scissor_from_top_down(vh, sx0, sy0, sx1 - sx0, sy1 - sy0);
                         if sc[2] <= 0 || sc[3] <= 0 {
                             continue;
                         }
@@ -3368,7 +3365,7 @@ impl EglPresenter {
                         pixels.as_ptr().add(byte_off).cast::<c_void>(),
                     );
                     if draw_w == fb_w && draw_h == fb_h {
-                        damage_rects.push(gles3_scissor_from_top_down(draw_h, rx, ry, rw, rh));
+                        damage_rects.push(NativeGpuDriver::gles3_scissor_from_top_down(draw_h, rx, ry, rw, rh));
                     }
                 }
                 glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
@@ -3729,27 +3726,27 @@ pub extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeCreate(
                     BRIDGE_CLASS_REF.store(global_cls, Ordering::Release);
                     if !act_mid.is_null() {
                         ACTION_METHOD.store(act_mid, Ordering::Release);
-                        register_native_action_bridge(android_native_action_bridge);
+                        SystemCapabilities::register_native_action_bridge(android_native_action_bridge);
                     }
                     if !glyph_mid.is_null() {
                         GLYPH_METHOD.store(glyph_mid, Ordering::Release);
-                        register_external_glyph_rasterizer(android_jni_rasterize_glyph);
+                        SystemFontInfo::register_external_glyph_rasterizer(android_jni_rasterize_glyph);
                     }
                     if !cluster_mid.is_null() {
                         CLUSTER_METHOD.store(cluster_mid, Ordering::Release);
-                        register_external_cluster_rasterizer(Some(android_jni_rasterize_cluster));
+                        SystemFontInfo::register_external_cluster_rasterizer(Some(android_jni_rasterize_cluster));
                     }
                     if !wake_mid.is_null() {
                         WAKE_METHOD.store(wake_mid, Ordering::Release);
-                        register_frame_wakeup(android_request_frame_wakeup);
+                        Context::register_frame_wakeup(android_request_frame_wakeup);
                     }
                 }
             }
         }
     }
     let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
-    reset_reactive_runtime();
-    let Ok((mut app, state)) = create_showcase_app_for_platform(
+    ReactiveRuntime::reset();
+    let Ok((mut app, state)) = ShowcaseState::create_app_for_platform(
         host_config::HOST_PLATFORM_KIND,
         host_config::HOST_RENDER_MODE,
     ) else {
@@ -3833,7 +3830,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDestroy(
     let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
     let handle: Box<EuvAndroidHandle> = unsafe { Box::from_raw(ptr as *mut EuvAndroidHandle) };
     drop(handle);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[unsafe(no_mangle)]
@@ -3898,7 +3895,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeSetSurface(
                 let ph: u32 = if live_h > 0 { live_h as u32 } else { phys_height.max(200) as u32 };
                 let s: f32 = scale.clamp(0.25, 16.0);
                 let _: bool =
-                    euv::android_set_native_window_frame_rate(h.native_window as usize, h.target_refresh_hz);
+                    AndroidPlatform::set_native_window_frame_rate(h.native_window as usize, h.target_refresh_hz);
                 let egl_ok: bool = if let Some(egl) = h.egl.as_mut() {
                     egl.sync_surface_size(h.native_window, pw, ph)
                 } else {
@@ -3935,7 +3932,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeSetSurface(
                     h.sw_buf_w = 0;
                     h.sw_buf_h = 0;
                     h.last_scale = s;
-                    let _: bool = euv::android_set_native_window_frame_rate(
+                    let _: bool = AndroidPlatform::set_native_window_frame_rate(
                         h.native_window as usize,
                         h.target_refresh_hz,
                     );
@@ -3975,7 +3972,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeSetSurface(
             let pw: u32 = if live_w > 0 { live_w as u32 } else { phys_width.max(200) as u32 };
             let ph: u32 = if live_h > 0 { live_h as u32 } else { phys_height.max(200) as u32 };
             let s: f32 = scale.clamp(0.25, 16.0);
-            let _: bool = euv::android_set_native_window_frame_rate(win as usize, h.target_refresh_hz);
+            let _: bool = AndroidPlatform::set_native_window_frame_rate(win as usize, h.target_refresh_hz);
             let sw_only: bool = host_config::HOST_RENDER_MODE == RenderMode::Software;
             h.egl_fallback_software = sw_only;
             if !sw_only {
@@ -4095,7 +4092,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeNeedsFrame(
         || h.height == 0
         || h.pending_retry_present
         || h.app.has_pending_work()
-        || is_frame_needed()
+        || Context::is_frame_needed()
     {
         1
     } else {
@@ -4310,10 +4307,10 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepSurface
             if w > 0 && ht > 0 {
                 let dmg = h.app.last_frame_damage();
                 let dirty_rects: Vec<PixelDirtyRect> =
-                    damage_region_to_pixel_dirty_rects(dmg, w, ht);
+                    NativeGpuDriver::damage_region_to_pixel_dirty_rects(dmg, w, ht);
                 let force_full: bool = force_present != 0 || retry_needed || dmg.get_full_damage();
                 let plan: AdaptiveUploadPlan =
-                    select_adaptive_upload_plan(w, ht, &dirty_rects, force_full);
+                    NativeGpuDriver::select_adaptive_upload_plan(w, ht, &dirty_rects, force_full);
                 if h.failover.get_active_path() == MobilePresentPath::GpuUpload
                     && !h.egl_fallback_software
                 {
@@ -4706,7 +4703,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeFlushTouchB
             if !raw_ptr.is_null() && cap >= byte_len as i64 {
                 let bytes: &[u8] = std::slice::from_raw_parts(raw_ptr.cast::<u8>(), byte_len);
                 let entries: Vec<euv::AndroidTouchBatchEntry> =
-                    euv::android_decode_touch_batch(bytes);
+                    AndroidPlatform::decode_touch_batch(bytes);
                 for entry in entries.into_iter() {
                     let pid: u64 = (entry.get_pointer_id().max(0) as u64).saturating_add(1);
                     let x: f32 = entry.get_x();

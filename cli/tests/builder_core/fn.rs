@@ -28,7 +28,7 @@ fn codecs_round_trip_crc32_adler32_deflate_zlib_and_gzip() {
     assert_eq!(zlib_decompress(&zlib_bytes).unwrap(), repetitive);
     let gzip_bytes: Vec<u8> = gzip_compress(&repetitive);
     assert_eq!(&gzip_bytes[0..3], &[0x1F, 0x8B, 0x08]);
-    assert_eq!(gzip_decompress(&gzip_bytes).unwrap(), repetitive);
+    assert_eq!(Cli::gzip_decompress(&gzip_bytes).unwrap(), repetitive);
     let mut pseudo_random: Vec<u8> = Vec::with_capacity(2048);
     let mut seed: u32 = 0x1234_5678;
     let mut idx: usize = 0;
@@ -40,7 +40,7 @@ fn codecs_round_trip_crc32_adler32_deflate_zlib_and_gzip() {
     let zlib_rand: Vec<u8> = zlib_compress(&pseudo_random);
     assert_eq!(zlib_decompress(&zlib_rand).unwrap(), pseudo_random);
     let gzip_rand: Vec<u8> = gzip_compress(&pseudo_random);
-    assert_eq!(gzip_decompress(&gzip_rand).unwrap(), pseudo_random);
+    assert_eq!(Cli::gzip_decompress(&gzip_rand).unwrap(), pseudo_random);
 }
 
 fn compute_laplacian_sharpness(image: &RgbaImage) -> f64 {
@@ -109,7 +109,7 @@ fn icon_brand_png_ico_and_icns_round_trip_and_headers() {
     let uri_payload: &str = DEFAULT_BRAND_LOGO_DATA_URI
         .strip_prefix(PNG_DATA_URI_PREFIX)
         .unwrap();
-    let uri_png: Vec<u8> = decode_base64(uri_payload).unwrap();
+    let uri_png: Vec<u8> = Cli::decode_base64(uri_payload).unwrap();
     let uri_img: RgbaImage = decode_png_rgba(&uri_png).unwrap();
     assert_eq!(uri_img.get_width(), 192);
     assert_eq!(uri_img.get_height(), 192);
@@ -186,7 +186,7 @@ fn icon_brand_png_ico_and_icns_round_trip_and_headers() {
     assert_eq!(found_chunks.as_slice(), &ICNS_ICON_SPECS);
     let temp_dir: PathBuf = make_temp_test_dir("icons");
     let android_res: PathBuf = temp_dir.join("res");
-    let android_icons: Vec<PathBuf> = write_android_mipmap_icons(&android_res, None).unwrap();
+    let android_icons: Vec<PathBuf> = Cli::write_android_mipmap_icons(&android_res, None).unwrap();
     assert_eq!(android_icons.len(), 18);
     let fg_xxx: RgbaImage = decode_png_rgba(
         &fs::read(android_res.join("mipmap-xxxhdpi/ic_launcher_foreground.png")).unwrap(),
@@ -217,7 +217,7 @@ fn icon_brand_png_ico_and_icns_round_trip_and_headers() {
     assert!(bg_xml.contains("#FFFFFF"));
     assert!(!bg_xml.contains("#09090B"));
     let ios_dir: PathBuf = temp_dir.join("ios");
-    let ios_icons: Vec<PathBuf> = write_ios_bundle_icons(&ios_dir, None).unwrap();
+    let ios_icons: Vec<PathBuf> = Cli::write_ios_bundle_icons(&ios_dir, None).unwrap();
     assert_eq!(ios_icons.len(), 5);
     for &(name, expected_dim) in IOS_BUNDLE_ICON_SPECS.iter() {
         let raw_ios: Vec<u8> = fs::read(ios_dir.join(name)).unwrap();
@@ -282,7 +282,7 @@ fn zip_stored_and_deflate_append_and_tar_gz_structure() {
         true,
         ARCHIVE_EXECUTABLE_FILE_MODE,
     )];
-    let updated_size: u64 = append_entries_to_zip(&zip_path, &appended).unwrap();
+    let updated_size: u64 = Cli::append_entries_to_zip(&zip_path, &appended).unwrap();
     assert!(updated_size > zip_size);
     let updated_raw: Vec<u8> = fs::read(&zip_path).unwrap();
     let eocd_start: usize = updated_raw.len() - 22;
@@ -299,7 +299,7 @@ fn zip_stored_and_deflate_append_and_tar_gz_structure() {
         archive_directory_to_tar_gz(&stage_dir, &tgz_path, Some("EuvShowcase.app")).unwrap();
     assert!(tgz_size > 32);
     let gz_raw: Vec<u8> = fs::read(&tgz_path).unwrap();
-    let tar_raw: Vec<u8> = gzip_decompress(&gz_raw).unwrap();
+    let tar_raw: Vec<u8> = Cli::gzip_decompress(&gz_raw).unwrap();
     assert_eq!(tar_raw.len() % 512, 0);
     assert_eq!(&tar_raw[257..263], b"ustar\0");
     let first_name_end: usize = tar_raw[..100]
@@ -462,6 +462,7 @@ fn web_zero_js_packaging_preserves_css_preload_export_stripping_and_404_parity()
         sized_html.contains("const displayTotal=expectedTotal>0?Math.max(expectedTotal,loaded):0;")
     );
     assert!(sized_html.contains("0.00 MB / "));
+    assert!(sized_html.contains("WebAssembly.compileStreaming"));
     let leaky_dir: PathBuf = make_temp_test_dir("web-leaky");
     fs::write(
         leaky_dir.join("euv_example_bg.wasm"),
@@ -719,7 +720,7 @@ fn app_icons_use_luminous_studio_canvas_and_safe_zone_centering() {
     assert_eq!(cropped_custom.get_height(), 8);
     let temp_dir: PathBuf = make_temp_test_dir("studio-icons");
     let ios_dir: PathBuf = temp_dir.join("ios");
-    let _: Vec<PathBuf> = write_ios_bundle_icons(&ios_dir, None).unwrap();
+    let _: Vec<PathBuf> = Cli::write_ios_bundle_icons(&ios_dir, None).unwrap();
     for &(name, expected_dim) in IOS_BUNDLE_ICON_SPECS.iter() {
         let raw_ios: Vec<u8> = fs::read(ios_dir.join(name)).unwrap();
         assert_eq!(raw_ios[25], 2);
@@ -729,7 +730,7 @@ fn app_icons_use_luminous_studio_canvas_and_safe_zone_centering() {
         assert_luminous_white_outer_ring(&ios_img);
     }
     let android_res: PathBuf = temp_dir.join("android_res");
-    let _: Vec<PathBuf> = write_android_mipmap_icons(&android_res, None).unwrap();
+    let _: Vec<PathBuf> = Cli::write_android_mipmap_icons(&android_res, None).unwrap();
     let bg_xml: String =
         fs::read_to_string(android_res.join("values/ic_launcher_background.xml")).unwrap();
     assert!(bg_xml.contains("#FFFFFF"));
@@ -860,7 +861,7 @@ fn app_icons_use_luminous_studio_canvas_and_safe_zone_centering() {
     }
     let default_uri: String = resolve_icon_data_uri(None).unwrap();
     let uri_payload: &str = default_uri.strip_prefix(PNG_DATA_URI_PREFIX).unwrap();
-    let uri_img: RgbaImage = decode_png_rgba(&decode_base64(uri_payload).unwrap()).unwrap();
+    let uri_img: RgbaImage = decode_png_rgba(&Cli::decode_base64(uri_payload).unwrap()).unwrap();
     assert_eq!(uri_img.get_width(), 192);
     assert_eq!(uri_img.get_height(), 192);
     assert_transparent_corners(&uri_img);
@@ -994,7 +995,7 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     assert!(deb_control.contains("Package: euv-showcase"));
     assert!(deb_control.contains("Architecture: amd64"));
 
-    let iss_x64: String = render_windows_inno_script(
+    let iss_x64: String = Cli::render_windows_inno_script(
         &spec,
         &dual_bins,
         &ico_path,
@@ -1003,7 +1004,7 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     );
     assert!(iss_x64.contains("ArchitecturesAllowed=x64compatible"));
     assert!(iss_x64.contains("AppId={{dev.euv.showcase}}"));
-    let iss_arm: String = render_windows_inno_script(
+    let iss_arm: String = Cli::render_windows_inno_script(
         &win_arm_spec,
         &single_bin,
         &ico_path,
@@ -1012,7 +1013,7 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     );
     assert!(iss_arm.contains("ArchitecturesAllowed=arm64"));
     let nsi_body: String =
-        render_windows_nsis_script(&spec, &single_bin, &ico_path, &temp_dir.join("setup.exe"));
+        Cli::render_windows_nsis_script(&spec, &single_bin, &ico_path, &temp_dir.join("setup.exe"));
     assert!(nsi_body.contains("WriteUninstaller"));
 
     assert_eq!(
@@ -1110,12 +1111,17 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     let verbatim_bin: [PathBuf; 1] = [PathBuf::from(r"\\?\D:\a\euv\euv\dist\euv-example.exe")];
     let verbatim_ico: PathBuf = PathBuf::from(r"\\?\UNC\buildhost\share\euv.ico");
     let verbatim_out: PathBuf = PathBuf::from(r"\\?\D:\a\euv\euv\dist\out");
-    let clean_iss: String =
-        render_windows_inno_script(&spec, &verbatim_bin, &verbatim_ico, &verbatim_out, "setup");
+    let clean_iss: String = Cli::render_windows_inno_script(
+        &spec,
+        &verbatim_bin,
+        &verbatim_ico,
+        &verbatim_out,
+        "setup",
+    );
     assert!(!clean_iss.contains(r"\\?\"));
     assert!(clean_iss.contains(r"OutputDir=D:\a\euv\euv\dist\out"));
     assert!(clean_iss.contains(r"SetupIconFile=\\buildhost\share\euv.ico"));
-    let clean_nsi: String = render_windows_nsis_script(
+    let clean_nsi: String = Cli::render_windows_nsis_script(
         &spec,
         &verbatim_bin,
         &verbatim_ico,

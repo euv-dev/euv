@@ -118,7 +118,7 @@ pub(crate) fn mount_lab_architecture_card(state: &ShowcaseState, tokens: ThemeTo
 /// - `NodeId` - Mounted scroll and bubbling recipe card node.
 pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
-    let touches_sig: Signal<Vec<(u64, Point)>> = current_context().get_active_touches();
+    let touches_sig: Signal<Vec<(u64, Point)>> = Context::current().get_active_touches();
     let block_scroll: Signal<bool> = state.get_lab_block_scroll_chain();
     let stop_bubble: Signal<bool> = state.get_lab_stop_click_bubble();
     let parent_clicks: Signal<u32> = state.get_lab_parent_clicks();
@@ -132,7 +132,7 @@ pub(crate) fn mount_lab_scroll_recipe_card(state: &ShowcaseState, tokens: ThemeT
         )
     };
     let build_nested_box = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
         let locked: bool = block_scroll.get();
@@ -271,7 +271,7 @@ pub(crate) fn mount_lab_rtl_recipe_card(state: &ShowcaseState, tokens: ThemeToke
         )
     };
     let build_dir_preview = move || -> Vec<NodeId> {
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let dir: EuvTextDirection = if rtl_sig.get() {
             EuvTextDirection::Rtl
@@ -516,7 +516,7 @@ pub(crate) fn mount_lab_thread_recipe_card(tokens: ThemeTokens) -> NodeId {
 /// # Returns
 ///
 /// - `NodeId` - Mounted architecture and cases page node.
-pub fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_lab_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let arch_card: NodeId = mount_lab_architecture_card(state, tokens);
     let recipe_cards: Vec<NodeId> = vec![
         mount_lab_scroll_recipe_card(state, tokens),

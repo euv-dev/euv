@@ -231,7 +231,7 @@ impl RaytraceViewportRuntime {
         Some(self.render_samples_batch(batch))
     }
 
-    /// Renders a crystal-clear denoised initial batch (`RT_VP_INITIAL_SAMPLES`) for Frame 0 or camera/preset resets.
+    /// Renders a crystal-clear denoised initial ReactiveRuntime::batch (`RT_VP_INITIAL_SAMPLES`) for Frame 0 or camera/preset resets.
     ///
     /// # Returns
     ///
@@ -379,7 +379,7 @@ impl EuvRaytraceViewport {
     ///
     /// - `NodeId` - Mounted viewport frame root handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let initial_preset: EuvRaytracePreset = self.get_preset();
@@ -522,7 +522,7 @@ impl EuvRaytraceViewport {
                     scene_move.with_write(
                         |tree: &mut SceneTree| {
                             tree.mark_dirty(canvas_node, DIRTY_PAINT);
-                            notify_frame_needed();
+                            Context::notify_frame_needed();
                         },
                         (),
                     );
@@ -548,7 +548,7 @@ impl EuvRaytraceViewport {
                 scene_up.with_write(
                     |tree: &mut SceneTree| {
                         tree.mark_dirty(canvas_node, DIRTY_PAINT);
-                        notify_frame_needed();
+                        Context::notify_frame_needed();
                     },
                     (),
                 );
@@ -594,7 +594,7 @@ impl EuvRaytraceViewport {
                         scene_key.with_write(
                             |tree: &mut SceneTree| {
                                 tree.mark_dirty(canvas_node, DIRTY_PAINT);
-                                notify_frame_needed();
+                                Context::notify_frame_needed();
                             },
                             (),
                         );
@@ -610,7 +610,7 @@ impl EuvRaytraceViewport {
                         scene_key.with_write(
                             |tree: &mut SceneTree| {
                                 tree.mark_dirty(canvas_node, DIRTY_PAINT);
-                                notify_frame_needed();
+                                Context::notify_frame_needed();
                             },
                             (),
                         );
@@ -656,7 +656,7 @@ impl EuvRaytraceViewport {
                     scene_sync.with_write(
                         |tree: &mut SceneTree| {
                             tree.mark_dirty(canvas_node, DIRTY_PAINT);
-                            notify_frame_needed();
+                            Context::notify_frame_needed();
                         },
                         (),
                     );
@@ -679,7 +679,7 @@ impl EuvRaytraceViewport {
                     scene_sync.with_write(
                         |tree: &mut SceneTree| {
                             tree.mark_dirty(canvas_node, DIRTY_PAINT);
-                            notify_frame_needed();
+                            Context::notify_frame_needed();
                         },
                         (),
                     );

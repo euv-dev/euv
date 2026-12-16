@@ -1814,3 +1814,49 @@ impl PlatformStorage for MacOsPlatform {
         self.persistent_storage().clear()
     }
 }
+
+/// Extended static associated API wrappers on `MacOsPlatform`.
+impl MacOsPlatform {
+    /// Returns the monotonic tick count emitted by the active macOS `CVDisplayLink`.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Total `CVDisplayLink` callbacks observed in this process.
+    #[must_use]
+    pub fn display_link_tick_count() -> u64 {
+        macos_display_link_tick_count()
+    }
+
+    /// Validates that an AppKit pointer event belongs to `target_window_ptr`, lands inside content bounds, and is not occluded by another macOS window.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Raw `NSEvent.window` pointer (`0` for unassociated screen-space events).
+    /// - `usize` - Raw target `NSWindow*` pointer.
+    /// - `isize` - Target `NSWindow.windowNumber`.
+    /// - `isize` - Frontmost `NSWindow` number at the event's screen point.
+    /// - `Point` - Converted logical coordinates in top-left content view space.
+    /// - `Size` - Content view logical dimensions in points.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` only when the event targets this exact unoccluded window within its content bounds.
+    #[must_use]
+    pub fn pointer_event_targets_unoccluded_window(
+        event_window_ptr: usize,
+        target_window_ptr: usize,
+        target_window_number: isize,
+        topmost_window_number: isize,
+        ui_point: Point,
+        logical_size: Size,
+    ) -> bool {
+        macos_pointer_event_targets_unoccluded_window(
+            event_window_ptr,
+            target_window_ptr,
+            target_window_number,
+            topmost_window_number,
+            ui_point,
+            logical_size,
+        )
+    }
+}

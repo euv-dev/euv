@@ -3,16 +3,15 @@ mod host_config;
 use std::ffi::{CStr, CString, c_char, c_void};
 
 use euv::{
-    AdaptiveUploadPlan, App, Color, DamageRegion, DeviceMotionSample, DirectGpuScenePass,
+    AdaptiveUploadPlan, App, Color, Context, DamageRegion, DeviceMotionSample, DirectGpuScenePass,
     Framebuffer, GpuAtlasPixelFormat, GpuBatch, GpuDriver, GpuFrameSubmission, GraphicsBackend,
-    ImeEvent, IosPresentTelemetry, KeyCode, KeyEvent, MIN_REFRESH_RATE_HZ, MemoryPressure,
+    ImeEvent, IosPlatform, IosPresentTelemetry, KeyCode, KeyEvent, MIN_REFRESH_RATE_HZ, MemoryPressure,
     MobileFailoverAction, MobileFailoverController, MobilePresentPath, MobileSurfaceFault,
     MobileUploadStrategy, Modifiers, NativeGpuDriver, NetworkStatus, PixelDirtyRect, PlatformKind,
-    PointerEvent, PresentOutcome, RenderMode, SafeAreaInsets, SystemEvent, ThemeMode, WindowEvent,
-    WindowId, damage_region_to_pixel_dirty_rects, ios_is_simulator_target, register_frame_wakeup,
-    register_native_action_bridge, reset_reactive_runtime, select_adaptive_upload_plan,
+    PointerEvent, PresentOutcome, ReactiveRuntime, RenderMode, SafeAreaInsets, SystemCapabilities,
+    SystemEvent, ThemeMode, WindowEvent, WindowId,
 };
-use euv_example::{ShowcaseState, create_showcase_app_for_platform};
+use euv_example::ShowcaseState;
 
 unsafe extern "C" {
     fn euv_ios_invoke_native_action(
@@ -93,16 +92,16 @@ pub extern "C" fn euv_ios_create(
     safe_bottom: f32,
     safe_left: f32,
 ) -> *mut EuvIosHandle {
-    register_native_action_bridge(ios_native_action_bridge);
-    register_frame_wakeup(ios_frame_wakeup_bridge);
-    reset_reactive_runtime();
+    SystemCapabilities::register_native_action_bridge(ios_native_action_bridge);
+    Context::register_frame_wakeup(ios_frame_wakeup_bridge);
+    ReactiveRuntime::reset();
     let platform: PlatformKind = if is_ipad != 0 {
         PlatformKind::IpadOs
     } else {
         PlatformKind::Ios
     };
     let Ok((mut app, state)) =
-        create_showcase_app_for_platform(platform, host_config::HOST_RENDER_MODE)
+        ShowcaseState::create_app_for_platform(platform, host_config::HOST_RENDER_MODE)
     else {
         return std::ptr::null_mut();
     };
@@ -128,7 +127,7 @@ pub extern "C" fn euv_ios_create(
     } else {
         MobilePresentPath::GpuDirect
     };
-    let is_sim: bool = ios_is_simulator_target();
+    let is_sim: bool = IosPlatform::is_simulator_target();
     let handle: Box<EuvIosHandle> = Box::new(EuvIosHandle {
         app,
         _state: state,
@@ -165,7 +164,7 @@ pub unsafe extern "C" fn euv_ios_destroy(handle: *mut EuvIosHandle) {
     }
     let boxed: Box<EuvIosHandle> = unsafe { Box::from_raw(handle) };
     drop(boxed);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[unsafe(no_mangle)]
@@ -1125,9 +1124,9 @@ pub unsafe extern "C" fn euv_ios_step_upload_plan(
     h.width = w;
     h.height = ht;
     let dmg: DamageRegion = h.app.last_frame_damage();
-    let dirty_rects: Vec<PixelDirtyRect> = damage_region_to_pixel_dirty_rects(dmg, w, ht);
+    let dirty_rects: Vec<PixelDirtyRect> = NativeGpuDriver::damage_region_to_pixel_dirty_rects(dmg, w, ht);
     let force_full: bool = force != 0 || prev_w != w || prev_h != ht || dmg.get_full_damage();
-    h.upload_plan = select_adaptive_upload_plan(w, ht, &dirty_rects, force_full);
+    h.upload_plan = NativeGpuDriver::select_adaptive_upload_plan(w, ht, &dirty_rects, force_full);
     if !out_ptr.is_null() {
         unsafe { *out_ptr = fb.get_pixels().as_ptr() };
     }

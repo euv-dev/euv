@@ -45,7 +45,7 @@ fn icon_line(display_list: &mut DisplayList, from: Point, to: Point, color: Colo
 /// - `Rect` - Target logical bounding box.
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Foreground stroke and accent fill color.
-pub fn draw_euv_icon(
+pub(crate) fn draw_euv_icon(
     name: EuvIconName,
     bounds: Rect,
     display_list: &mut DisplayList,
@@ -684,7 +684,7 @@ pub fn draw_euv_icon(
 /// - `Rect` - Target logical bounding box.
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Foreground stroke color.
-pub fn draw_disclosure_chevron(
+pub(crate) fn draw_disclosure_chevron(
     expanded: bool,
     bounds: Rect,
     display_list: &mut DisplayList,

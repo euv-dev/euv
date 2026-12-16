@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `u64` - Last GPU compute pass duration in nanoseconds (`0` before first hardware compute completion).
 #[must_use]
-pub fn last_gpu_compute_ns() -> u64 {
+pub(crate) fn last_gpu_compute_ns() -> u64 {
     LAST_GPU_COMPUTE_NS.load(Ordering::Acquire)
 }
 
@@ -16,7 +16,7 @@ pub fn last_gpu_compute_ns() -> u64 {
 ///
 /// - `u64` - Last GPU render pass duration in nanoseconds (`0` before first hardware render completion).
 #[must_use]
-pub fn last_gpu_render_ns() -> u64 {
+pub(crate) fn last_gpu_render_ns() -> u64 {
     LAST_GPU_RENDER_NS.load(Ordering::Acquire)
 }
 
@@ -26,7 +26,7 @@ pub fn last_gpu_render_ns() -> u64 {
 ///
 /// - `u64` - Completed GPU fence identifier.
 #[must_use]
-pub fn completed_gpu_fence() -> u64 {
+pub(crate) fn completed_gpu_fence() -> u64 {
     COMPLETED_GPU_FENCE.load(Ordering::Acquire)
 }
 
@@ -36,7 +36,7 @@ pub fn completed_gpu_fence() -> u64 {
 ///
 /// - `u64` - Submitted GPU fence identifier.
 #[must_use]
-pub fn submitted_gpu_fence() -> u64 {
+pub(crate) fn submitted_gpu_fence() -> u64 {
     SUBMITTED_GPU_FENCE.load(Ordering::Acquire)
 }
 
@@ -55,7 +55,7 @@ pub fn submitted_gpu_fence() -> u64 {
 ///
 /// - `u32` - Packed 32-bit `flags_kind` bitfield.
 #[must_use]
-pub const fn pack_gpu_layout_flags(
+pub(crate) const fn pack_gpu_layout_flags(
     mode: GpuLayoutMode,
     justify: GpuJustifyMode,
     align: GpuAlignMode,
@@ -88,7 +88,9 @@ pub const fn pack_gpu_layout_flags(
 ///
 /// - `GpuComputeDispatchResult` - Resolved rects, compacted visible primitives, indirect args, and hit-test result.
 #[must_use]
-pub fn execute_cpu_reference_compute(scene: &GpuComputeSceneInput) -> GpuComputeDispatchResult {
+pub(crate) fn execute_cpu_reference_compute(
+    scene: &GpuComputeSceneInput,
+) -> GpuComputeDispatchResult {
     #[cfg(not(target_arch = "wasm32"))]
     let started: Instant = Instant::now();
     let nodes: &[GpuLayoutNodeInput] = scene.get_nodes().as_slice();
@@ -713,7 +715,10 @@ fn cpu_ref_hit_test(
 ///
 /// - `f32` - Maximum absolute difference across all `[x, y, width, height]` rect lanes (`f32::INFINITY` on length mismatch).
 #[must_use]
-pub fn max_layout_output_error_px(lhs: &[GpuLayoutNodeOutput], rhs: &[GpuLayoutNodeOutput]) -> f32 {
+pub(crate) fn max_layout_output_error_px(
+    lhs: &[GpuLayoutNodeOutput],
+    rhs: &[GpuLayoutNodeOutput],
+) -> f32 {
     if lhs.len() != rhs.len() {
         return f32::INFINITY;
     }

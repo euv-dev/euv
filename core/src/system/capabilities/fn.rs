@@ -5,7 +5,7 @@ use super::*;
 /// # Arguments
 ///
 /// - `fn(&str, &str, &str) -> bool` - Host callback handling `(kind, arg1, arg2)` and returning whether native OS execution succeeded.
-pub fn register_native_action_bridge(bridge: fn(&str, &str, &str) -> bool) {
+pub(crate) fn register_native_action_bridge(bridge: fn(&str, &str, &str) -> bool) {
     EXTERNAL_NATIVE_ACTION_BRIDGE.store(bridge as *mut (), Ordering::Release);
 }
 
@@ -20,7 +20,7 @@ pub fn register_native_action_bridge(bridge: fn(&str, &str, &str) -> bool) {
 /// # Returns
 ///
 /// - `bool` - `true` when handled by an active native OS host bridge.
-pub fn dispatch_native_action(kind: &str, arg1: &str, arg2: &str) -> bool {
+pub(crate) fn dispatch_native_action(kind: &str, arg1: &str, arg2: &str) -> bool {
     let raw: *mut () = EXTERNAL_NATIVE_ACTION_BRIDGE.load(Ordering::Acquire);
     if raw.is_null() {
         return false;
@@ -40,7 +40,7 @@ pub fn dispatch_native_action(kind: &str, arg1: &str, arg2: &str) -> bool {
 /// # Returns
 ///
 /// - `bool` - `true` when at least one native or host clipboard sink accepted `text`.
-pub fn write_system_clipboard(text: &str) -> bool {
+pub(crate) fn write_system_clipboard(text: &str) -> bool {
     if let Some(cache_guard) = safe_rwlock_write(&NATIVE_CLIPBOARD_CACHE) {
         let mut cache_guard: RwLockWriteGuard<'_, Option<String>> = cache_guard;
         *cache_guard = Some(text.to_string());
@@ -73,12 +73,12 @@ pub fn write_system_clipboard(text: &str) -> bool {
 /// # Arguments
 ///
 /// - `fn() -> Option<String>` - Host callback returning current UTF-8 clipboard text.
-pub fn register_clipboard_read_bridge(bridge: fn() -> Option<String>) {
+pub(crate) fn register_clipboard_read_bridge(bridge: fn() -> Option<String>) {
     EXTERNAL_CLIPBOARD_READ_BRIDGE.store(bridge as *mut (), Ordering::Release);
 }
 
 /// Clears any registered host clipboard read callback.
-pub fn clear_clipboard_read_bridge() {
+pub(crate) fn clear_clipboard_read_bridge() {
     EXTERNAL_CLIPBOARD_READ_BRIDGE.store(null_mut(), Ordering::Release);
 }
 
@@ -87,12 +87,12 @@ pub fn clear_clipboard_read_bridge() {
 /// # Arguments
 ///
 /// - `fn() -> ThemeMode` - Host callback returning the current system appearance mode.
-pub fn register_theme_query_bridge(bridge: fn() -> ThemeMode) {
+pub(crate) fn register_theme_query_bridge(bridge: fn() -> ThemeMode) {
     EXTERNAL_THEME_QUERY_BRIDGE.store(bridge as *mut (), Ordering::Release);
 }
 
 /// Clears any registered host theme query callback.
-pub fn clear_theme_query_bridge() {
+pub(crate) fn clear_theme_query_bridge() {
     EXTERNAL_THEME_QUERY_BRIDGE.store(null_mut(), Ordering::Release);
 }
 
@@ -101,7 +101,7 @@ pub fn clear_theme_query_bridge() {
 /// # Arguments
 ///
 /// - `&str` - UTF-8 text string to store in the in-process fallback cache.
-pub fn cache_clipboard_text(text: &str) {
+pub(crate) fn cache_clipboard_text(text: &str) {
     if let Some(cache_guard) = safe_rwlock_write(&NATIVE_CLIPBOARD_CACHE) {
         let mut cache_guard: RwLockWriteGuard<'_, Option<String>> = cache_guard;
         *cache_guard = Some(text.to_string());
@@ -109,7 +109,7 @@ pub fn cache_clipboard_text(text: &str) {
 }
 
 /// Clears the process-local clipboard fallback cache for isolated tests.
-pub fn clear_clipboard_cache() {
+pub(crate) fn clear_clipboard_cache() {
     if let Some(cache_guard) = safe_rwlock_write(&NATIVE_CLIPBOARD_CACHE) {
         let mut cache_guard: RwLockWriteGuard<'_, Option<String>> = cache_guard;
         *cache_guard = None;
@@ -122,7 +122,7 @@ pub fn clear_clipboard_cache() {
 ///
 /// - `Option<String>` - Current clipboard UTF-8 string, if available.
 #[must_use]
-pub fn read_system_clipboard() -> Option<String> {
+pub(crate) fn read_system_clipboard() -> Option<String> {
     let raw_bridge: *mut () = EXTERNAL_CLIPBOARD_READ_BRIDGE.load(Ordering::Acquire);
     if !raw_bridge.is_null() {
         // SAFETY: `raw_bridge` is stored exclusively via `register_clipboard_read_bridge` from a `fn() -> Option<String>` pointer.
@@ -159,7 +159,7 @@ pub fn read_system_clipboard() -> Option<String> {
 /// # Arguments
 ///
 /// - `ClipboardReadCallback` - Callback receiving `Some(String)` when clipboard text is available, or `None` otherwise.
-pub fn request_system_clipboard(on_ready: ClipboardReadCallback) {
+pub(crate) fn request_system_clipboard(on_ready: ClipboardReadCallback) {
     #[cfg(target_arch = "wasm32")]
     {
         web_read_clipboard_async(on_ready);
@@ -180,7 +180,7 @@ pub fn request_system_clipboard(on_ready: ClipboardReadCallback) {
 ///
 /// - `ThemeMode` - Resolved `ThemeMode::Dark` or `ThemeMode::Light`.
 #[must_use]
-pub const fn parse_windows_apps_use_light_theme(dword_value: u32) -> ThemeMode {
+pub(crate) const fn parse_windows_apps_use_light_theme(dword_value: u32) -> ThemeMode {
     if dword_value == 0 {
         ThemeMode::Dark
     } else {
@@ -198,7 +198,7 @@ pub const fn parse_windows_apps_use_light_theme(dword_value: u32) -> ThemeMode {
 ///
 /// - `Option<ThemeMode>` - Detected `Dark` or `Light` preference when recognized.
 #[must_use]
-pub fn parse_linux_theme_hint(raw_hint: &str) -> Option<ThemeMode> {
+pub(crate) fn parse_linux_theme_hint(raw_hint: &str) -> Option<ThemeMode> {
     let normalized: String = raw_hint
         .trim()
         .trim_matches('\'')
@@ -226,7 +226,7 @@ pub fn parse_linux_theme_hint(raw_hint: &str) -> Option<ThemeMode> {
 ///
 /// - `Option<ThemeMode>` - Detected appearance mode when the background ANSI index parses cleanly.
 #[must_use]
-pub fn parse_colorfgbg_theme_hint(raw_value: &str) -> Option<ThemeMode> {
+pub(crate) fn parse_colorfgbg_theme_hint(raw_value: &str) -> Option<ThemeMode> {
     let bg_segment: &str = raw_value.trim().rsplit(';').next()?;
     let bg_index: u32 = bg_segment.trim().parse::<u32>().ok()?;
     if bg_index < 7 || bg_index == 8 {
@@ -242,7 +242,7 @@ pub fn parse_colorfgbg_theme_hint(raw_value: &str) -> Option<ThemeMode> {
 ///
 /// - `ThemeMode` - Live OS light or dark appearance preference.
 #[must_use]
-pub fn query_system_theme_mode() -> ThemeMode {
+pub(crate) fn query_system_theme_mode() -> ThemeMode {
     let raw_bridge: *mut () = EXTERNAL_THEME_QUERY_BRIDGE.load(Ordering::Acquire);
     if !raw_bridge.is_null() {
         // SAFETY: `raw_bridge` is stored exclusively via `register_theme_query_bridge` from a `fn() -> ThemeMode` pointer.
@@ -795,7 +795,7 @@ fn linux_query_system_theme() -> ThemeMode {
 ///
 /// - `bool` - `true` when `url` has a valid `http://` or `https://` prefix, a non-empty host authority, and no control or whitespace characters.
 #[must_use]
-pub fn is_valid_external_url(url: &str) -> bool {
+pub(crate) fn is_valid_external_url(url: &str) -> bool {
     let trimmed: &str = url.trim();
     if trimmed.is_empty() {
         return false;
@@ -875,7 +875,7 @@ fn open_external_url_desktop(target: &str) -> bool {
 /// # Returns
 ///
 /// - `bool` - `true` when the URL passed validation and was accepted by a host bridge or OS/browser launcher.
-pub fn open_external_url(url: &str) -> bool {
+pub(crate) fn open_external_url(url: &str) -> bool {
     if !is_valid_external_url(url) {
         return false;
     }
@@ -1067,7 +1067,7 @@ fn dispatch_webview_native_close() -> bool {
 /// # Returns
 ///
 /// - `bool` - `true` when `url` passed validation and the WebView sheet state updated.
-pub fn open_webview_sheet_bridge(url: &str, title: &str) -> bool {
+pub(crate) fn open_webview_sheet_bridge(url: &str, title: &str) -> bool {
     if !is_valid_external_url(url) {
         return false;
     }
@@ -1110,7 +1110,7 @@ pub fn open_webview_sheet_bridge(url: &str, title: &str) -> bool {
 /// # Returns
 ///
 /// - `bool` - `true` when `url` passed validation and the deferred WebView open was staged.
-pub fn open_webview_sheet_bridge_deferred(url: &str, title: &str) -> bool {
+pub(crate) fn open_webview_sheet_bridge_deferred(url: &str, title: &str) -> bool {
     if !is_valid_external_url(url) {
         return false;
     }
@@ -1148,7 +1148,7 @@ pub fn open_webview_sheet_bridge_deferred(url: &str, title: &str) -> bool {
 }
 
 /// Cancels any pending deferred native WebView open when the half-sheet closes before settling.
-pub fn cancel_pending_webview_sheet_open() {
+pub(crate) fn cancel_pending_webview_sheet_open() {
     WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
         if let Ok(mut state_guard) = cell.try_borrow_mut() {
             let _: &mut WebViewNativeLifecycle = state_guard.set_pending_open(None);
@@ -1166,7 +1166,7 @@ pub fn cancel_pending_webview_sheet_open() {
 /// # Returns
 ///
 /// - `bool` - `true` when the geometry or opacity changed and was dispatched to the host overlay.
-pub fn sync_webview_sheet_frame(bounds: Rect, opacity: f32) -> bool {
+pub(crate) fn sync_webview_sheet_frame(bounds: Rect, opacity: f32) -> bool {
     let left_px: f32 = if bounds.get_x().is_finite() {
         bounds.get_x()
     } else {
@@ -1273,7 +1273,7 @@ pub fn sync_webview_sheet_frame(bounds: Rect, opacity: f32) -> bool {
 /// # Returns
 ///
 /// - `bool` - `true` when an active WebView target existed and a reload command was dispatched.
-pub fn reload_webview_sheet_bridge() -> bool {
+pub(crate) fn reload_webview_sheet_bridge() -> bool {
     let active_target: Option<(String, String)> =
         LAST_WEBVIEW_SHEET.with(|cell: &RefCell<Option<(String, String)>>| {
             cell.try_borrow()
@@ -1341,7 +1341,7 @@ pub fn reload_webview_sheet_bridge() -> bool {
 /// # Returns
 ///
 /// - `bool` - `true` when handled by an active native host bridge.
-pub fn close_webview_sheet_bridge() -> bool {
+pub(crate) fn close_webview_sheet_bridge() -> bool {
     LAST_WEBVIEW_SHEET.with(|cell: &RefCell<Option<(String, String)>>| {
         if let Ok(mut guard) = cell.try_borrow_mut() {
             *guard = None;
@@ -1383,7 +1383,7 @@ pub fn close_webview_sheet_bridge() -> bool {
 ///
 /// - `bool` - `true` once the native WebView has been opened/attached and not yet closed.
 #[must_use]
-pub fn is_webview_sheet_native_attached() -> bool {
+pub(crate) fn is_webview_sheet_native_attached() -> bool {
     WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
         cell.try_borrow()
             .map(|guard: Ref<'_, WebViewNativeLifecycle>| guard.get_native_attached())
@@ -1397,7 +1397,7 @@ pub fn is_webview_sheet_native_attached() -> bool {
 ///
 /// - `bool` - `true` while a deferred open is pending attachment.
 #[must_use]
-pub fn has_pending_webview_sheet_open() -> bool {
+pub(crate) fn has_pending_webview_sheet_open() -> bool {
     WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
         cell.try_borrow()
             .map(|guard: Ref<'_, WebViewNativeLifecycle>| guard.has_pending_open())
@@ -1411,7 +1411,7 @@ pub fn has_pending_webview_sheet_open() -> bool {
 ///
 /// - `(u64, u64, u64)` - Tuple of `(open_dispatches, frame_dispatches, close_dispatches)`.
 #[must_use]
-pub fn webview_sheet_native_dispatch_counts() -> (u64, u64, u64) {
+pub(crate) fn webview_sheet_native_dispatch_counts() -> (u64, u64, u64) {
     WEBVIEW_NATIVE_STATE.with(|cell: &RefCell<WebViewNativeLifecycle>| {
         cell.try_borrow()
             .map(|guard: Ref<'_, WebViewNativeLifecycle>| {
@@ -1431,7 +1431,7 @@ pub fn webview_sheet_native_dispatch_counts() -> (u64, u64, u64) {
 ///
 /// - `Option<(Rect, f32)>` - Last dispatched embedded WebView viewport rectangle and opacity.
 #[must_use]
-pub fn last_webview_sheet_frame() -> Option<(Rect, f32)> {
+pub(crate) fn last_webview_sheet_frame() -> Option<(Rect, f32)> {
     LAST_WEBVIEW_FRAME.with(|cell: &RefCell<Option<(Rect, f32)>>| {
         cell.try_borrow()
             .ok()
@@ -1445,7 +1445,7 @@ pub fn last_webview_sheet_frame() -> Option<(Rect, f32)> {
 ///
 /// - `Option<String>` - Last external browser URL, if any.
 #[must_use]
-pub fn last_opened_external_url() -> Option<String> {
+pub(crate) fn last_opened_external_url() -> Option<String> {
     safe_rwlock_read(&LAST_EXTERNAL_URL)
         .and_then(|guard: RwLockReadGuard<'_, Option<String>>| guard.clone())
 }
@@ -1456,7 +1456,7 @@ pub fn last_opened_external_url() -> Option<String> {
 ///
 /// - `Option<(String, String)>` - Active WebView sheet URL and title, if open.
 #[must_use]
-pub fn active_webview_sheet_target() -> Option<(String, String)> {
+pub(crate) fn active_webview_sheet_target() -> Option<(String, String)> {
     LAST_WEBVIEW_SHEET.with(|cell: &RefCell<Option<(String, String)>>| {
         cell.try_borrow()
             .ok()
@@ -1465,7 +1465,7 @@ pub fn active_webview_sheet_target() -> Option<(String, String)> {
 }
 
 /// Clears recorded `open_external_url` and `open_webview_sheet_bridge` telemetry for isolated test runs.
-pub fn clear_link_action_history() {
+pub(crate) fn clear_link_action_history() {
     if let Some(mut ext_guard) = safe_rwlock_write(&LAST_EXTERNAL_URL) {
         *ext_guard = None;
     }

@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `SafeAreaInsets` - Sanitized safe-area insets in logical dp.
 #[must_use]
-pub fn resolve_miniapp_safe_area(
+pub(crate) fn resolve_miniapp_safe_area(
     info: &MiniAppSystemInfo,
     include_capsule_clearance: bool,
 ) -> SafeAreaInsets {
@@ -46,7 +46,7 @@ pub fn resolve_miniapp_safe_area(
 ///
 /// - `MemoryPressure` - Normalized memory pressure severity.
 #[must_use]
-pub const fn miniapp_memory_level_to_pressure(level: i32) -> MemoryPressure {
+pub(crate) const fn miniapp_memory_level_to_pressure(level: i32) -> MemoryPressure {
     if level >= 10 {
         MemoryPressure::Critical
     } else if level > 0 {

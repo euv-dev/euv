@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Decoded byte vector or validation error.
-pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     let mut cleaned: Vec<u8> = Vec::with_capacity(input.len());
     for byte_val in input.bytes() {
         if !byte_val.is_ascii_whitespace() {
@@ -86,7 +86,7 @@ fn decode_base64_sextet(byte_val: u8) -> Result<u8, String> {
 ///
 /// - `u32` - Computed CRC-32 digest.
 #[must_use]
-pub fn compute_crc32(data: &[u8]) -> u32 {
+pub(crate) fn compute_crc32(data: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;
     for &byte_val in data.iter() {
         crc ^= u32::from(byte_val);
@@ -166,7 +166,7 @@ fn build_lanczos3_taps(src_dim: usize, dst_dim: usize) -> Vec<(usize, Vec<f64>)>
 ///
 /// - `[f64; 256]` - Linear-light intensity table for all 8-bit sRGB channel values.
 #[must_use]
-pub fn build_srgb_to_linear_lut() -> [f64; 256] {
+pub(crate) fn build_srgb_to_linear_lut() -> [f64; 256] {
     let mut lut: [f64; 256] = [0.0; 256];
     for (idx, slot) in lut.iter_mut().enumerate() {
         let s: f64 = (idx as f64) / 255.0;
@@ -189,7 +189,7 @@ pub fn build_srgb_to_linear_lut() -> [f64; 256] {
 ///
 /// - `u8` - Quantized sRGB channel byte in `0..=255`.
 #[must_use]
-pub fn linear_f64_to_srgb_u8(linear: f64) -> u8 {
+pub(crate) fn linear_f64_to_srgb_u8(linear: f64) -> u8 {
     let clamped: f64 = linear.clamp(0.0, 1.0);
     let srgb: f64 = if clamped <= 0.003_130_8 {
         clamped * 12.92
@@ -213,7 +213,7 @@ pub fn linear_f64_to_srgb_u8(linear: f64) -> u8 {
 ///
 /// - `Vec<u8>` - Resampled RGBA8 pixel buffer (`dst_w * dst_h * 4`).
 #[must_use]
-pub fn resize_rgba_lanczos3(
+pub(crate) fn resize_rgba_lanczos3(
     src_pixels: &[u8],
     src_w: u32,
     src_h: u32,
@@ -306,7 +306,7 @@ pub fn resize_rgba_lanczos3(
 ///
 /// - `u32` - Computed Adler-32 digest.
 #[must_use]
-pub fn compute_adler32(data: &[u8]) -> u32 {
+pub(crate) fn compute_adler32(data: &[u8]) -> u32 {
     let mut sum_a: u32 = 1;
     let mut sum_b: u32 = 0;
     for &byte_val in data.iter() {
@@ -499,7 +499,7 @@ fn inflate_deflate_with_consumed(input: &[u8]) -> Result<(Vec<u8>, usize), Strin
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Decompressed bytes or error.
-pub fn inflate_deflate_raw(input: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn inflate_deflate_raw(input: &[u8]) -> Result<Vec<u8>, String> {
     let (out, _): (Vec<u8>, usize) = inflate_deflate_with_consumed(input)?;
     Ok(out)
 }
@@ -513,7 +513,7 @@ pub fn inflate_deflate_raw(input: &[u8]) -> Result<Vec<u8>, String> {
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Decompressed bytes or container/checksum error.
-pub fn inflate_zlib(input: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn inflate_zlib(input: &[u8]) -> Result<Vec<u8>, String> {
     if input.len() < 6 {
         return Err(ERR_ZLIB_INVALID.to_string());
     }
@@ -556,7 +556,7 @@ pub fn inflate_zlib(input: &[u8]) -> Result<Vec<u8>, String> {
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Decompressed bytes or error.
-pub fn inflate_gzip(input: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn inflate_gzip(input: &[u8]) -> Result<Vec<u8>, String> {
     if input.len() < 18 || input[0..2] != GZIP_SIGNATURE || input[2] != 8 {
         return Err(ERR_GZIP_INVALID.to_string());
     }
@@ -893,7 +893,7 @@ fn png_pixel_to_rgba(
 /// # Returns
 ///
 /// - `Result<DecodedRgbaImage, String>` - Decoded RGBA8 image or parse/decompression error.
-pub fn decode_png_rgba(bytes: &[u8]) -> Result<DecodedRgbaImage, String> {
+pub(crate) fn decode_png_rgba(bytes: &[u8]) -> Result<DecodedRgbaImage, String> {
     if bytes.len() < 33 || bytes[0..8] != PNG_SIGNATURE {
         return Err(ERR_PNG_INVALID.to_string());
     }
@@ -1089,7 +1089,7 @@ fn append_png_chunk(out: &mut Vec<u8>, chunk_type: [u8; 4], payload: &[u8]) {
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Encoded PNG bytes or validation error.
-pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     let w_usize: usize = width as usize;
     let h_usize: usize = height as usize;
     let expected: usize = w_usize.saturating_mul(h_usize).saturating_mul(4);
@@ -1263,7 +1263,7 @@ fn jpeg_decode_block(
 /// # Returns
 ///
 /// - `Result<DecodedRgbaImage, String>` - Decoded RGBA8 image or parse error.
-pub fn decode_jpeg_rgba(bytes: &[u8]) -> Result<DecodedRgbaImage, String> {
+pub(crate) fn decode_jpeg_rgba(bytes: &[u8]) -> Result<DecodedRgbaImage, String> {
     if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
         return Err(ERR_JPEG_INVALID.to_string());
     }
@@ -1712,7 +1712,7 @@ fn append_jpeg_dht(out: &mut Vec<u8>, tc_th: u8, bits: &[u8; 16], values: &[u8])
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Encoded JPEG bytes or validation error.
-pub fn encode_jpeg_rgba(
+pub(crate) fn encode_jpeg_rgba(
     width: u32,
     height: u32,
     rgba: &[u8],
@@ -1836,7 +1836,7 @@ pub fn encode_jpeg_rgba(
 ///
 /// - `f32` - Equivalent single-precision floating-point value.
 #[must_use]
-pub fn f16_bits_to_f32(half_bits: u16) -> f32 {
+pub(crate) fn f16_bits_to_f32(half_bits: u16) -> f32 {
     let sign: u32 = u32::from(half_bits & 0x8000) << 16;
     let exp: u32 = u32::from((half_bits >> 10) & 0x1F);
     let mant: u32 = u32::from(half_bits & 0x03FF);
@@ -1875,7 +1875,7 @@ pub fn f16_bits_to_f32(half_bits: u16) -> f32 {
 ///
 /// - `u16` - Rounded 16-bit half-float bit pattern.
 #[must_use]
-pub fn f32_to_f16_bits(value: f32) -> u16 {
+pub(crate) fn f32_to_f16_bits(value: f32) -> u16 {
     let bits: u32 = value.to_bits();
     let sign: u16 = ((bits >> 16) & 0x8000) as u16;
     let exp: i32 = ((bits >> 23) & 0xFF) as i32;
@@ -1933,7 +1933,7 @@ fn rgbe_to_linear(rgbe: [u8; 4]) -> [f32; 3] {
 /// # Returns
 ///
 /// - `Result<DecodedHdrImage, String>` - Decoded linear HDR image or parse error.
-pub fn decode_radiance_hdr(bytes: &[u8]) -> Result<DecodedHdrImage, String> {
+pub(crate) fn decode_radiance_hdr(bytes: &[u8]) -> Result<DecodedHdrImage, String> {
     let valid_magic: bool =
         bytes.starts_with(HDR_MAGIC_RADIANCE) || bytes.starts_with(HDR_MAGIC_RGBE);
     if !valid_magic {
@@ -2176,7 +2176,7 @@ fn exr_decompress_rle(input: &[u8], expected_len: usize) -> Result<Vec<u8>, Stri
 /// # Returns
 ///
 /// - `Result<DecodedHdrImage, String>` - Decoded linear HDR image or parse error.
-pub fn decode_openexr_hdr(bytes: &[u8]) -> Result<DecodedHdrImage, String> {
+pub(crate) fn decode_openexr_hdr(bytes: &[u8]) -> Result<DecodedHdrImage, String> {
     if bytes.len() < 16 || bytes[0..4] != OPENEXR_SIGNATURE {
         return Err(ERR_EXR_INVALID.to_string());
     }
@@ -2385,7 +2385,7 @@ pub fn decode_openexr_hdr(bytes: &[u8]) -> Result<DecodedHdrImage, String> {
 /// # Returns
 ///
 /// - `Result<DecodedRgbaImage, String>` - Decoded RGBA8 raster image or format error.
-pub fn decode_raster_image_rgba(bytes: &[u8]) -> Result<DecodedRgbaImage, String> {
+pub(crate) fn decode_raster_image_rgba(bytes: &[u8]) -> Result<DecodedRgbaImage, String> {
     if bytes.len() >= 8 && bytes[0..8] == PNG_SIGNATURE {
         return decode_png_rgba(bytes);
     }

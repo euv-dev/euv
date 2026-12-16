@@ -623,7 +623,7 @@ unsafe extern "system" {
 /// # Returns
 ///
 /// - `bool` - `true` when `timeBeginPeriod(1)` succeeded.
-pub fn win32_enable_high_res_timer() -> bool {
+pub(crate) fn win32_enable_high_res_timer() -> bool {
     *WIN32_HIGH_RES_TIMER_INIT.get_or_init(|| -> bool {
         // SAFETY: Standard Win32 multimedia timer resolution request.
         unsafe { timeBeginPeriod(1) == 0 }
@@ -635,7 +635,7 @@ pub fn win32_enable_high_res_timer() -> bool {
 /// # Arguments
 ///
 /// - `u64` - Sleep duration in microseconds.
-pub fn win32_sleep_precise_us(duration_us: u64) {
+pub(crate) fn win32_sleep_precise_us(duration_us: u64) {
     if duration_us == 0 {
         return;
     }
@@ -682,7 +682,7 @@ pub fn win32_sleep_precise_us(duration_us: u64) {
 ///
 /// - `Win32DxgiSwapChainConfig` - Resolved waitable swapchain and VRR tearing flags.
 #[must_use]
-pub fn win32_probe_dxgi_swapchain_config() -> Win32DxgiSwapChainConfig {
+pub(crate) fn win32_probe_dxgi_swapchain_config() -> Win32DxgiSwapChainConfig {
     *WIN32_DXGI_SWAPCHAIN_CONFIG.get_or_init(|| -> Win32DxgiSwapChainConfig {
         let dxgi_wide: Vec<u16> = win32_wide(WIN32_DLL_DXGI);
         // SAFETY: Loads `dxgi.dll` once and checks for `CreateDXGIFactory1` export.
@@ -5608,7 +5608,7 @@ pub(crate) fn win32_destroy(hwnd: usize) {
 ///
 /// - `ThemeMode` - Detected Windows appearance mode (`ThemeMode::Dark` when `AppsUseLightTheme == 0`).
 #[must_use]
-pub fn win32_system_theme() -> ThemeMode {
+pub(crate) fn win32_system_theme() -> ThemeMode {
     let subkey_utf16: Vec<u16> = WIN32_THEME_PERSONALIZE_SUBKEY
         .encode_utf16()
         .chain(Some(0))

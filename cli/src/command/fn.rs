@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `io::Result<String>` - Command output text or I/O execution error.
-pub fn execute_cli(cli: &Cli) -> io::Result<String> {
+pub(crate) fn execute_cli(cli: &Cli) -> io::Result<String> {
     match cli.get_command() {
         Commands::Doctor { fix, targets, json } => {
             let probe: HostCapabilityProbe = HostCapabilityProbe::detect();
@@ -908,7 +908,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             let mut update_store: UpdateStore = UpdateStore::new(store.clone());
             update_store.set_max_artifact_bytes(DEFAULT_MAX_ARTIFACT_BYTES);
             let initial_bytes: Vec<u8> = fs::read(file)?;
-            let mut last_sha: String = sha256_hex(&initial_bytes);
+            let mut last_sha: String = DynamicCrypto::sha256_hex(&initial_bytes);
             let initial_report: PublishReport = update_store.publish_artifact_direct(
                 project,
                 channel,
@@ -928,7 +928,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
                 let Ok(next_bytes) = fs::read(file) else {
                     continue;
                 };
-                let next_sha: String = sha256_hex(&next_bytes);
+                let next_sha: String = DynamicCrypto::sha256_hex(&next_bytes);
                 if next_sha == last_sha {
                     continue;
                 }
@@ -1202,7 +1202,9 @@ fn resolve_push_artifact_bytes(
         })
         .unwrap_or(DEFAULT_UPDATE_ACCENT_RGB);
     if wasm_widget {
-        return Ok(build_partial_widget_wasm(title_text, 1, accent_rgb));
+        return Ok(WasmSandboxConfig::build_partial_widget_wasm(
+            title_text, 1, accent_rgb,
+        ));
     }
     let body_text: &str = body
         .map(str::trim)
@@ -1345,13 +1347,13 @@ fn run_docs_build_args(args: &DocsBuildArgs) -> io::Result<String> {
         .ok()
         .flatten()
         .is_some_and(|loaded: LoadedEuvConfig| loaded.get_config().get_docs().get_wasm());
-    let has_multilocale_frontmatter: bool = load_site_config(&root)
+    let has_multilocale_frontmatter: bool = DocSiteConfig::load(&root)
         .is_some_and(|site_cfg: DocSiteConfig| !site_cfg.get_locales().is_empty());
     let explicit_wasm: bool = args.get_wasm() || config_prefers_wasm;
     let wants_wasm_site: bool = explicit_wasm || has_multilocale_frontmatter;
     let use_wasm_site: bool = !args.get_static_html() && wants_wasm_site;
     if use_wasm_site {
-        let report: GeneratedSiteReport = build_multilocale_wasm_site(
+        let report: GeneratedSiteReport = DocsBuildOptions::build_multilocale_wasm_site(
             &root,
             args.get_out(),
             args.get_release(),
@@ -1404,7 +1406,7 @@ fn run_docs_dev_args(build: &DocsBuildArgs, server: &ServerBindArgs) -> io::Resu
 ///
 /// - `DoctorReport` - Structured toolchain readiness report.
 #[must_use]
-pub fn collect_doctor_report() -> DoctorReport {
+pub(crate) fn collect_doctor_report() -> DoctorReport {
     let rustc_version: String = probe_command(BIN_RUSTC, &[ARG_VERSION]);
     let cargo_version: String = probe_command(BIN_CARGO, &[ARG_VERSION]);
     let wasm_pack_version: String = probe_command(BIN_WASM_PACK, &[ARG_VERSION]);
@@ -1418,7 +1420,7 @@ pub fn collect_doctor_report() -> DoctorReport {
     let installed_raw: String =
         probe_command(BIN_RUSTUP, &[ARG_TARGET_SUB, ARG_LIST, ARG_INSTALLED]);
     let installed_set: Vec<&str> = installed_raw.lines().map(str::trim).collect();
-    let specs: Vec<TargetSpec> = resolve_target_specs(TargetArg::All);
+    let specs: Vec<TargetSpec> = Cli::resolve_target_specs(TargetArg::All);
     let targets: Vec<TargetReadiness> = specs
         .into_iter()
         .map(|spec: TargetSpec| {
@@ -1457,7 +1459,7 @@ pub fn collect_doctor_report() -> DoctorReport {
 ///
 /// - `Vec<BuildStep>` - Ordered check steps with duplicate target triples removed.
 #[must_use]
-pub fn resolve_check_steps(target: TargetArg, package: Option<&str>) -> Vec<BuildStep> {
+pub(crate) fn resolve_check_steps(target: TargetArg, package: Option<&str>) -> Vec<BuildStep> {
     let packages: Vec<String> = match package {
         Some(pkg) => vec![pkg.to_string()],
         None => Vec::new(),
@@ -1477,7 +1479,7 @@ pub fn resolve_check_steps(target: TargetArg, package: Option<&str>) -> Vec<Buil
 ///
 /// - `Vec<BuildStep>` - Ordered check steps with duplicate target triples removed.
 #[must_use]
-pub fn resolve_check_steps_many(
+pub(crate) fn resolve_check_steps_many(
     targets: &[TargetArg],
     packages: &[String],
     deny_warnings: bool,
@@ -1523,7 +1525,7 @@ pub fn resolve_check_steps_many(
 ///
 /// - `BuildStep` - Concrete run command step.
 #[must_use]
-pub fn resolve_run_step(
+pub(crate) fn resolve_run_step(
     target: TargetArg,
     render: RenderArg,
     release: bool,
@@ -1552,7 +1554,7 @@ pub fn resolve_run_step(
 ///
 /// - `BuildStep` - Concrete run command step.
 #[must_use]
-pub fn resolve_run_step_with_form_factor(
+pub(crate) fn resolve_run_step_with_form_factor(
     target: TargetArg,
     form_factor: HarmonyFormFactorArg,
     render: RenderArg,
@@ -1632,7 +1634,7 @@ pub fn resolve_run_step_with_form_factor(
 /// # Returns
 ///
 /// - `io::Result<ScaffoldReport>` - List of created project files or I/O error.
-pub fn scaffold_project(parent_dir: &Path, name: &str) -> io::Result<ScaffoldReport> {
+pub(crate) fn scaffold_project(parent_dir: &Path, name: &str) -> io::Result<ScaffoldReport> {
     let project_dir: PathBuf = parent_dir.join(name);
     let src_dir: PathBuf = project_dir.join(SRC_DIR_NAME);
     fs::create_dir_all(&src_dir)?;
@@ -1667,7 +1669,7 @@ pub fn scaffold_project(parent_dir: &Path, name: &str) -> io::Result<ScaffoldRep
 /// # Returns
 ///
 /// - `io::Result<PathBuf>` - Path to the generated `index.html` entry file.
-pub fn package_zero_js_web_bundle(out_dir: &Path, title: &str) -> io::Result<PathBuf> {
+pub(crate) fn package_zero_js_web_bundle(out_dir: &Path, title: &str) -> io::Result<PathBuf> {
     let mut wasm_name: Option<String> = None;
     let mut loader_path: Option<PathBuf> = None;
     let mut removable: Vec<PathBuf> = Vec::new();
@@ -1755,7 +1757,7 @@ pub fn package_zero_js_web_bundle(out_dir: &Path, title: &str) -> io::Result<Pat
 ///
 /// - `String` - Multi-line formatted summary.
 #[must_use]
-pub fn format_doctor_report(report: &DoctorReport) -> String {
+pub(crate) fn format_doctor_report(report: &DoctorReport) -> String {
     let mut out: String = format!(
         "rustc: {}\ncargo: {}\nwasm-pack: {}\napple-sdk: {}\nandroid-ndk: {}\nharmony-sdk: {}\nnode: {}\ntargets:\n",
         report.get_rustc_version(),

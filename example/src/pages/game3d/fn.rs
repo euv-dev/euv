@@ -10,7 +10,7 @@ use super::*;
 /// # Returns
 ///
 /// - `NodeId` - Mounted 3D engine showcase page handle.
-pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let host: GameEngineHost = state.get_game3d_host().clone();
     let quality_sig: Signal<RenderQualityConfig> = state.get_engine3d_quality();
     let preset_idx: Signal<usize> = state.get_engine3d_preset_idx();
@@ -56,7 +56,7 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         )
     };
     let telemetry_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.5))
@@ -72,11 +72,11 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     state.record_primary_game_viewport(ROUTE_GAME_3D, viewport);
     bind_node_input_focus_handler(state, viewport, false);
     let fs_enter_btn: NodeId = mount_game_fullscreen_enter_button(fs_3d_open, tokens);
-    let vp_sig: Signal<Size> = use_viewport_size();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let vp_frame_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let height_val: f32 = adaptive_viewport_height(vp_sig.get().get_height());
-        game_viewport_frame_style(live, height_val)
+        EuvFullscreenButton::game_viewport_frame_style(live, height_val)
     };
     let viewport_frame: NodeId = view! {
         column {
@@ -87,7 +87,7 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     };
     let fs_3d_portal: NodeId =
         mount_game_fullscreen_portal(fs_3d_open, &host, viewport, tokens, state, ROUTE_GAME_3D);
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
             let p_idx: usize = preset_idx.get();
@@ -130,7 +130,7 @@ pub fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     });
     let status_text = move || -> String { status_sig.get() };
     let hint_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))

@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `io::Result<HarmonyDeviceKind>` - Parsed form factor or `InvalidInput` error.
-pub fn parse_harmony_device_kind(raw: &str) -> io::Result<HarmonyDeviceKind> {
+pub(crate) fn parse_harmony_device_kind(raw: &str) -> io::Result<HarmonyDeviceKind> {
     let lower: String = raw.trim().to_ascii_lowercase();
     if lower == HARMONY_DEVICE_PHONE {
         return Ok(HarmonyDeviceKind::Phone);
@@ -54,7 +54,7 @@ pub fn parse_harmony_device_kind(raw: &str) -> io::Result<HarmonyDeviceKind> {
 /// # Returns
 ///
 /// - `io::Result<Vec<MiniAppVendor>>` - Resolved vendor list or `InvalidInput` error.
-pub fn parse_miniapp_vendors(raw: &str) -> io::Result<Vec<MiniAppVendor>> {
+pub(crate) fn parse_miniapp_vendors(raw: &str) -> io::Result<Vec<MiniAppVendor>> {
     let lower: String = raw.trim().to_ascii_lowercase();
     if lower == LABEL_ALL {
         return Ok(ALL_MINIAPP_VENDORS.to_vec());
@@ -113,7 +113,7 @@ pub fn parse_miniapp_vendors(raw: &str) -> io::Result<Vec<MiniAppVendor>> {
 /// # Returns
 ///
 /// - `io::Result<Vec<QuickAppVendor>>` - Resolved QuickApp vendor list.
-pub fn parse_quickapp_vendors(raw: &str) -> io::Result<Vec<QuickAppVendor>> {
+pub(crate) fn parse_quickapp_vendors(raw: &str) -> io::Result<Vec<QuickAppVendor>> {
     let lower: String = raw.trim().to_ascii_lowercase();
     if lower == LABEL_ALL || lower == ALIAS_QUICKAPP {
         return Ok(ALL_QUICKAPP_VENDORS.to_vec());
@@ -145,7 +145,7 @@ pub fn parse_quickapp_vendors(raw: &str) -> io::Result<Vec<QuickAppVendor>> {
 /// # Returns
 ///
 /// - `io::Result<Vec<WearableVendor>>` - Resolved wearable vendor list.
-pub fn parse_wearable_vendors(raw: &str) -> io::Result<Vec<WearableVendor>> {
+pub(crate) fn parse_wearable_vendors(raw: &str) -> io::Result<Vec<WearableVendor>> {
     let lower: String = raw.trim().to_ascii_lowercase();
     if lower == LABEL_ALL
         || lower == HARMONY_DEVICE_WEARABLE
@@ -206,7 +206,7 @@ pub fn parse_wearable_vendors(raw: &str) -> io::Result<Vec<WearableVendor>> {
 ///
 /// - `(String, String)` - Pair of `(cjs_glue, esm_glue)` strings ready for MiniApp, QuickApp, and Wearable hosts.
 #[must_use]
-pub fn patch_wasm_host_glue(raw_no_modules_js: &str) -> (String, String) {
+pub(crate) fn patch_wasm_host_glue(raw_no_modules_js: &str) -> (String, String) {
     let mut patched: String = if raw_no_modules_js.contains(WASM_OLD_INIT_FETCH) {
         raw_no_modules_js.replacen(WASM_OLD_INIT_FETCH, WASM_VENDOR_INIT_GUARD, 1)
     } else {
@@ -248,7 +248,7 @@ pub fn patch_wasm_host_glue(raw_no_modules_js: &str) -> (String, String) {
 /// # Returns
 ///
 /// - `io::Result<SharedWasmHostArtifacts>` - Paths and byte size of the built host WASM core.
-pub fn build_shared_wasm_host(
+pub(crate) fn build_shared_wasm_host(
     config: &SharedWasmHostConfig,
 ) -> io::Result<SharedWasmHostArtifacts> {
     let workspace_root: PathBuf = resolve_absolute_path(config.get_workspace_root());
@@ -379,7 +379,7 @@ pub fn build_shared_wasm_host(
 /// # Returns
 ///
 /// - `io::Result<HarmonyBuildReport>` - Summary of generated HarmonyOS directories and metadata.
-pub fn generate_harmony_project(
+pub(crate) fn generate_harmony_project(
     config: &HarmonyBuildConfig,
     icon_writer: Option<&MobileIconWriter<'_>>,
 ) -> io::Result<HarmonyBuildReport> {
@@ -444,7 +444,7 @@ pub fn generate_harmony_project(
 /// # Returns
 ///
 /// - `io::Result<HarmonyBuildReport>` - Build report with compiled `.so` paths and optional `.hap`.
-pub fn build_harmony_app(
+pub(crate) fn build_harmony_app(
     config: &HarmonyBuildConfig,
     icon_writer: Option<&MobileIconWriter<'_>>,
 ) -> io::Result<HarmonyBuildReport> {
@@ -534,7 +534,7 @@ pub fn build_harmony_app(
 /// # Returns
 ///
 /// - `io::Result<HarmonyBuildReport>` - Build report for the patched Atomic Service project.
-pub fn generate_harmony_atomic_project(
+pub(crate) fn generate_harmony_atomic_project(
     config: &HarmonyBuildConfig,
     icon_writer: Option<&MobileIconWriter<'_>>,
 ) -> io::Result<HarmonyBuildReport> {
@@ -599,7 +599,7 @@ pub fn generate_harmony_atomic_project(
 /// # Returns
 ///
 /// - `io::Result<PathBuf>` - Generated vendor output directory path.
-pub fn generate_miniapp_project(
+pub(crate) fn generate_miniapp_project(
     config: &MiniAppBuildConfig,
     vendor: MiniAppVendor,
     wasm_artifacts: Option<&SharedWasmHostArtifacts>,
@@ -698,7 +698,7 @@ pub fn generate_miniapp_project(
 /// # Returns
 ///
 /// - `io::Result<MiniAppBuildReport>` - Summary of generated MiniApp vendor directories.
-pub fn build_miniapp_targets(
+pub(crate) fn build_miniapp_targets(
     config: &MiniAppBuildConfig,
     icon_writer: Option<&MobileIconWriter<'_>>,
 ) -> io::Result<MiniAppBuildReport> {
@@ -751,7 +751,7 @@ pub fn build_miniapp_targets(
 /// # Returns
 ///
 /// - `io::Result<PathBuf>` - Generated QuickApp project directory.
-pub fn generate_quickapp_project(
+pub(crate) fn generate_quickapp_project(
     config: &QuickAppBuildConfig,
     vendor: QuickAppVendor,
     wasm_artifacts: Option<&SharedWasmHostArtifacts>,
@@ -870,7 +870,7 @@ pub fn generate_quickapp_project(
 /// # Returns
 ///
 /// - `io::Result<QuickAppBuildReport>` - Summary of generated QuickApp project directories.
-pub fn build_quickapp_targets(
+pub(crate) fn build_quickapp_targets(
     config: &QuickAppBuildConfig,
     icon_writer: Option<&MobileIconWriter<'_>>,
 ) -> io::Result<QuickAppBuildReport> {
@@ -919,7 +919,7 @@ pub fn build_quickapp_targets(
 /// # Returns
 ///
 /// - `io::Result<WearableBuildReport>` - Summary of generated wearable project directories and artifacts.
-pub fn build_wearable_targets(
+pub(crate) fn build_wearable_targets(
     config: &WearableBuildConfig,
     icon_writer: Option<&MobileIconWriter<'_>>,
 ) -> io::Result<WearableBuildReport> {

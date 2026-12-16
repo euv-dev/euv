@@ -950,3 +950,16 @@ impl PlatformStorage for IosPlatform {
         self.get_storage().clear()
     }
 }
+
+/// Static associated API wrappers on `IosPlatform`.
+impl IosPlatform {
+    /// Returns `true` when compiled for an Apple iOS Simulator target (`target_abi = "sim"`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` on iOS Simulator targets; `false` on physical devices.
+    #[must_use]
+    pub const fn is_simulator_target() -> bool {
+        ios_is_simulator_target()
+    }
+}

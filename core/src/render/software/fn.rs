@@ -80,7 +80,7 @@ pub(crate) const fn build_gaussian_erfc_lut() -> [f32; 513] {
 ///
 /// - `f32` - Smooth $C^\infty$ shadow opacity multiplier in `[0.0, 1.0]`.
 #[must_use]
-pub fn fast_gaussian_shadow_falloff(dist: f32, inv_sigma: f32) -> f32 {
+pub(crate) fn fast_gaussian_shadow_falloff(dist: f32, inv_sigma: f32) -> f32 {
     let tex_u: f32 = dist * inv_sigma;
     if tex_u >= GAUSSIAN_LUT_RANGE {
         return 0.0;
@@ -145,7 +145,7 @@ pub(crate) fn hash_text_layout_key(text: &str, style: TextStyle) -> u64 {
 ///
 /// - `f32` - Centered high-frequency dither value in `[-0.5, 0.5]`.
 #[must_use]
-pub fn interleaved_gradient_noise(pos_x: u32, pos_y: u32) -> f32 {
+pub(crate) fn interleaved_gradient_noise(pos_x: u32, pos_y: u32) -> f32 {
     let fx: f32 = pos_x as f32;
     let fy: f32 = pos_y as f32;
     let item_count: f32 = (52.982_918 * (fx * 0.067_110_56 + fy * 0.005_837_15).fract()).fract();
@@ -163,7 +163,7 @@ pub fn interleaved_gradient_noise(pos_x: u32, pos_y: u32) -> f32 {
 ///
 /// - `f32` - Smooth $C^\infty$ shadow opacity multiplier in `[0.0, 1.0]`.
 #[must_use]
-pub fn gaussian_shadow_falloff(dist: f32, sigma: f32) -> f32 {
+pub(crate) fn gaussian_shadow_falloff(dist: f32, sigma: f32) -> f32 {
     let safe_sigma: f32 = sigma.max(0.5);
     let pos_x: f32 = dist / (safe_sigma * SQRT_2);
     let abs_x: f32 = pos_x.abs();
@@ -196,7 +196,7 @@ pub fn gaussian_shadow_falloff(dist: f32, sigma: f32) -> f32 {
 ///
 /// - `f32` - Quadrant corner radius.
 #[must_use]
-pub fn quadrant_corner_radius(radius: CornerRadius, px: f32, py: f32) -> f32 {
+pub(crate) fn quadrant_corner_radius(radius: CornerRadius, px: f32, py: f32) -> f32 {
     if px < 0.0 {
         if py < 0.0 {
             radius.get_top_left()
@@ -224,7 +224,7 @@ pub fn quadrant_corner_radius(radius: CornerRadius, px: f32, py: f32) -> f32 {
 ///
 /// - `f32` - Signed distance (`<= 0.0` inside, `> 0.0` outside).
 #[must_use]
-pub fn rounded_box_sdf(px: f32, py: f32, half_w: f32, half_h: f32, radius: f32) -> f32 {
+pub(crate) fn rounded_box_sdf(px: f32, py: f32, half_w: f32, half_h: f32, radius: f32) -> f32 {
     let red_val: f32 = radius.min(half_w).min(half_h).max(0.0);
     let qx: f32 = px.abs() - half_w + red_val;
     let qy: f32 = py.abs() - half_h + red_val;
@@ -244,7 +244,7 @@ pub fn rounded_box_sdf(px: f32, py: f32, half_w: f32, half_h: f32, radius: f32) 
 ///
 /// - `f32` - Pixel coverage in `[0.0, 1.0]`.
 #[must_use]
-pub fn sdf_coverage(distance: f32, aa: AntialiasingMode) -> f32 {
+pub(crate) fn sdf_coverage(distance: f32, aa: AntialiasingMode) -> f32 {
     match aa {
         AntialiasingMode::None => {
             if distance <= 0.0 {
@@ -282,7 +282,7 @@ pub fn sdf_coverage(distance: f32, aa: AntialiasingMode) -> f32 {
 /// - `(f32, f32)` - Tuple `(outer_coverage, inner_fill_coverage)` in `[0.0, 1.0]`.
 #[inline(always)]
 #[must_use]
-pub fn rounded_box_supersampled_coverage(
+pub(crate) fn rounded_box_supersampled_coverage(
     px: f32,
     py: f32,
     half_w: f32,
@@ -357,7 +357,7 @@ pub fn rounded_box_supersampled_coverage(
 /// - `f32` - Subpixel coverage in `[0.0, 1.0]`.
 #[inline(always)]
 #[must_use]
-pub fn circle_supersampled_coverage(dx: f32, dy: f32, radius: f32) -> f32 {
+pub(crate) fn circle_supersampled_coverage(dx: f32, dy: f32, radius: f32) -> f32 {
     let d2: f32 = dx * dx + dy * dy;
     let out_lim: f32 = radius + 0.625;
     if d2 > out_lim * out_lim {
@@ -450,7 +450,13 @@ pub(crate) fn triangle_supersampled_coverage_precomputed(
 ///
 /// - `f32` - Subpixel coverage in `[0.0, 1.0]`.
 #[must_use]
-pub fn triangle_supersampled_coverage(px: f32, py: f32, p0: Point, p1: Point, p2: Point) -> f32 {
+pub(crate) fn triangle_supersampled_coverage(
+    px: f32,
+    py: f32,
+    p0: Point,
+    p1: Point,
+    p2: Point,
+) -> f32 {
     let area: f32 = (p1.get_x() - p0.get_x()) * (p2.get_y() - p0.get_y())
         - (p1.get_y() - p0.get_y()) * (p2.get_x() - p0.get_x());
     if area.abs() < 1e-5 {
@@ -494,7 +500,7 @@ pub fn triangle_supersampled_coverage(px: f32, py: f32, p0: Point, p1: Point, p2
 ///
 /// - `Rect` - Edge-aligned physical rectangle.
 #[must_use]
-pub fn snap_physical_rect(rect: Rect, scale: f32) -> Rect {
+pub(crate) fn snap_physical_rect(rect: Rect, scale: f32) -> Rect {
     let x0: f32 = (rect.get_x() * scale).round();
     let y0: f32 = (rect.get_y() * scale).round();
     let x1: f32 = (rect.right() * scale).round();
@@ -515,7 +521,7 @@ pub fn snap_physical_rect(rect: Rect, scale: f32) -> Rect {
 ///
 /// - `Color` - Premultiplication-free blended RGBA pixel sample ready for framebuffer alpha blending.
 #[must_use]
-pub fn composite_fill_and_border(
+pub(crate) fn composite_fill_and_border(
     fill: Color,
     border: Color,
     outer_cov: f32,
@@ -2384,7 +2390,7 @@ pub(crate) fn try_get_ready_band_worker_pool() -> Option<&'static BandWorkerPool
 ///
 /// - `bool` - `true` when worker threads are ready for lock-free dispatch.
 #[must_use]
-pub fn is_band_worker_pool_ready() -> bool {
+pub(crate) fn is_band_worker_pool_ready() -> bool {
     is_engine_worker_pool_ready()
 }
 
@@ -2394,7 +2400,7 @@ pub fn is_band_worker_pool_ready() -> bool {
 ///
 /// - `u32` - Active adaptive spin iteration count.
 #[must_use]
-pub fn band_worker_active_spin_limit() -> u32 {
+pub(crate) fn band_worker_active_spin_limit() -> u32 {
     engine_worker_active_spin_limit()
 }
 
@@ -2408,7 +2414,7 @@ pub(crate) fn set_band_worker_spin_active(active: bool) {
 }
 
 /// Triggers non-blocking asynchronous background initialization of the unified `EngineWorkerPool` after Frame 1 completes.
-pub fn warm_band_worker_pool_async() {
+pub(crate) fn warm_band_worker_pool_async() {
     warm_engine_worker_pool_async();
 }
 

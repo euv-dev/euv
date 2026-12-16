@@ -2108,3 +2108,81 @@ impl DynamicReleaseRuntime {
         Ok(())
     }
 }
+
+/// Static associated API wrappers on `UpdateClientConfig`.
+impl UpdateClientConfig {
+    /// Encodes raw proxy credentials (`"user:pass"`) into an HTTP `Basic <base64>` header value, or preserves pre-prefixed auth schemes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw proxy credential string (e.g. `"dev:secret"`, `"Basic ..."`, or `"Bearer ..."`).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Normalized `Proxy-Authorization` header value.
+    #[must_use]
+    pub fn encode_proxy_basic_auth(raw: &str) -> String {
+        encode_proxy_basic_auth(raw)
+    }
+
+    /// Resolves a `HotUpdateProxyConfig` from standard process environment variables (`EUV_UPDATE_URL`, `EUV_PROXY_URL`, `HTTPS_PROXY`, `HTTP_PROXY`).
+    ///
+    /// # Returns
+    ///
+    /// - `HotUpdateProxyConfig` - Resolved on-device hot-update configuration.
+    #[must_use]
+    pub fn resolve_proxy_env() -> HotUpdateProxyConfig {
+        resolve_proxy_env()
+    }
+
+    /// Starts the dedicated background `UpdateWorker` thread with live Hyperlane SSE subscription and manifest reconciliation (Sec 11.2 / 11.8).
+    ///
+    /// # Arguments
+    ///
+    /// - `UpdateClientConfig` - Client connection, negotiation, verification key, and budget configuration.
+    /// - `Arc<dyn StateMigrator>` - Pure background state migrator.
+    /// - `Option<ReleaseManifest>` - Optional currently active built-in or cached manifest baseline.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<UpdateWorkerHandle, DynamicReleaseError>` - Running handle with non-blocking candidate mailbox.
+    pub fn start_updates(
+        config: UpdateClientConfig,
+        migrator: Arc<dyn StateMigrator>,
+        initial_manifest: Option<ReleaseManifest>,
+    ) -> Result<UpdateWorkerHandle, DynamicReleaseError> {
+        start_updates(config, migrator, initial_manifest)
+    }
+
+    /// Parses a JSON-encoded `ReleaseManifest` payload (used by both native transports and `wasm32` browser `fetch` clients).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw manifest JSON string.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ReleaseManifest, DynamicReleaseError>` - Parsed `ReleaseManifest` or typed storage error.
+    pub fn parse_release_manifest_json(json: &str) -> Result<ReleaseManifest, DynamicReleaseError> {
+        parse_release_manifest_json(json)
+    }
+
+    /// Verifies a signed JSON manifest and pre-fetched SHA-256 blobs, warming both declarative and WASM artifacts for immediate atomic apply.
+    ///
+    /// # Arguments
+    ///
+    /// - `&UpdateClientConfig` - Client verification key, ABI, capabilities, delivery mode, and sandbox limits.
+    /// - `&str` - Signed `ReleaseManifest` JSON payload.
+    /// - `&BTreeMap<String, Vec<u8>>` - Raw downloaded blob bytes keyed by lowercase 64-character SHA-256 digest.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<PreparedReleaseCandidate, DynamicReleaseError>` - Verified, warmed candidate ready for `DynamicUpdateHub::apply_prepared_release`.
+    pub fn prepare_verified_release_from_blobs(
+        config: &UpdateClientConfig,
+        manifest_json: &str,
+        blobs: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<PreparedReleaseCandidate, DynamicReleaseError> {
+        prepare_verified_release_from_blobs(config, manifest_json, blobs)
+    }
+}

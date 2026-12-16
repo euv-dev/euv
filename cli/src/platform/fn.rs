@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `TargetArg` - Host platform target argument.
 #[must_use]
-pub const fn host_native_target() -> TargetArg {
+pub(crate) const fn host_native_target() -> TargetArg {
     if cfg!(target_os = "macos") {
         TargetArg::Macos
     } else if cfg!(target_os = "windows") {
@@ -32,7 +32,7 @@ pub const fn host_native_target() -> TargetArg {
 ///
 /// - `TargetCategory` - High-level ecosystem category.
 #[must_use]
-pub const fn category_for_target(target: TargetArg) -> TargetCategory {
+pub(crate) const fn category_for_target(target: TargetArg) -> TargetCategory {
     match target {
         TargetArg::Web => TargetCategory::Web,
         TargetArg::Macos | TargetArg::Windows | TargetArg::Linux | TargetArg::Desktop => {
@@ -91,7 +91,7 @@ pub const fn category_for_target(target: TargetArg) -> TargetCategory {
 ///
 /// - `&'static str` - Host-aware Rust target triple.
 #[must_use]
-pub const fn target_triple_for_host(target: TargetArg) -> &'static str {
+pub(crate) const fn target_triple_for_host(target: TargetArg) -> &'static str {
     match target {
         TargetArg::Web
         | TargetArg::VivoWatch
@@ -145,7 +145,7 @@ pub const fn target_triple_for_host(target: TargetArg) -> &'static str {
 ///
 /// - `Vec<TargetArg>` - Ordered 36 production targets.
 #[must_use]
-pub fn resolve_production_targets() -> Vec<TargetArg> {
+pub(crate) fn resolve_production_targets() -> Vec<TargetArg> {
     vec![
         TargetArg::Web,
         TargetArg::Android,
@@ -192,7 +192,7 @@ pub fn resolve_production_targets() -> Vec<TargetArg> {
 ///
 /// - `Vec<TargetArg>` - Ordered list of all 38 concrete platform targets.
 #[must_use]
-pub fn resolve_all_concrete_targets() -> Vec<TargetArg> {
+pub(crate) fn resolve_all_concrete_targets() -> Vec<TargetArg> {
     let mut targets: Vec<TargetArg> = Vec::with_capacity(38);
     targets.push(TargetArg::Web);
     targets.push(TargetArg::Android);
@@ -214,7 +214,7 @@ pub fn resolve_all_concrete_targets() -> Vec<TargetArg> {
 ///
 /// - `Vec<TargetArg>` - Expanded concrete targets in canonical order.
 #[must_use]
-pub fn expand_target_arg(target: TargetArg) -> Vec<TargetArg> {
+pub(crate) fn expand_target_arg(target: TargetArg) -> Vec<TargetArg> {
     match target {
         TargetArg::All => resolve_production_targets(),
         TargetArg::Native => vec![host_native_target()],
@@ -287,7 +287,7 @@ pub fn expand_target_arg(target: TargetArg) -> Vec<TargetArg> {
 ///
 /// - `Vec<TargetArg>` - Deduplicated list of concrete platform targets.
 #[must_use]
-pub fn resolve_targets_dedup(targets: &[TargetArg]) -> Vec<TargetArg> {
+pub(crate) fn resolve_targets_dedup(targets: &[TargetArg]) -> Vec<TargetArg> {
     let input: Vec<TargetArg> = if targets.is_empty() {
         vec![TargetArg::Native]
     } else {
@@ -314,7 +314,7 @@ pub fn resolve_targets_dedup(targets: &[TargetArg]) -> Vec<TargetArg> {
 ///
 /// - `Vec<TargetSpec>` - Resolved platform target specifications (36 for `All`).
 #[must_use]
-pub fn resolve_target_specs(target: TargetArg) -> Vec<TargetSpec> {
+pub(crate) fn resolve_target_specs(target: TargetArg) -> Vec<TargetSpec> {
     expand_target_arg(target)
         .into_iter()
         .map(spec_for_platform)
@@ -331,7 +331,7 @@ pub fn resolve_target_specs(target: TargetArg) -> Vec<TargetSpec> {
 ///
 /// - `Vec<TargetSpec>` - Ordered deduplicated target specifications.
 #[must_use]
-pub fn resolve_target_specs_many(targets: &[TargetArg]) -> Vec<TargetSpec> {
+pub(crate) fn resolve_target_specs_many(targets: &[TargetArg]) -> Vec<TargetSpec> {
     resolve_targets_dedup(targets)
         .into_iter()
         .map(spec_for_platform)
@@ -348,7 +348,7 @@ pub fn resolve_target_specs_many(targets: &[TargetArg]) -> Vec<TargetSpec> {
 ///
 /// - `TargetSpec` - Platform specification with triple, system APIs, and GPU backend.
 #[must_use]
-pub fn spec_for_platform(target: TargetArg) -> TargetSpec {
+pub(crate) fn spec_for_platform(target: TargetArg) -> TargetSpec {
     let triple: &str = target_triple_for_host(target);
     let core_kind_opt: Option<(&str, &str, &str, PlatformKind)> = match target {
         TargetArg::Web => Some((NAME_WEB, API_WEB, ARTIFACT_WEB, PlatformKind::Web)),
@@ -597,7 +597,11 @@ pub fn spec_for_platform(target: TargetArg) -> TargetSpec {
 ///
 /// - `Vec<BuildPlan>` - Resolved build plans for every selected target.
 #[must_use]
-pub fn resolve_build_plans(target: TargetArg, render: RenderArg, release: bool) -> Vec<BuildPlan> {
+pub(crate) fn resolve_build_plans(
+    target: TargetArg,
+    render: RenderArg,
+    release: bool,
+) -> Vec<BuildPlan> {
     resolve_build_plans_with_form_factor(target, HarmonyFormFactorArg::Phone, render, release)
 }
 
@@ -614,7 +618,7 @@ pub fn resolve_build_plans(target: TargetArg, render: RenderArg, release: bool) 
 ///
 /// - `Vec<BuildPlan>` - Resolved build plans for every selected target.
 #[must_use]
-pub fn resolve_build_plans_with_form_factor(
+pub(crate) fn resolve_build_plans_with_form_factor(
     target: TargetArg,
     form_factor: HarmonyFormFactorArg,
     render: RenderArg,
@@ -636,7 +640,7 @@ pub fn resolve_build_plans_with_form_factor(
 ///
 /// - `Vec<BuildPlan>` - Ordered deduplicated build plans.
 #[must_use]
-pub fn resolve_build_plans_for_targets(
+pub(crate) fn resolve_build_plans_for_targets(
     targets: &[TargetArg],
     form_factor: HarmonyFormFactorArg,
     render: RenderArg,

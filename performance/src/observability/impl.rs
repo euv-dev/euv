@@ -431,4 +431,61 @@ impl ObservabilityReportV1 {
         } = *self;
         adaptive_router
     }
+
+    /// Emits a v1 observability report from a completed `StressMatrixReport`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&StressMatrixReport` - Completed stress-matrix report.
+    /// - `&str` - Git commit SHA label.
+    /// - `&str` - Build profile label.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Populated v1 observability report.
+    #[must_use]
+    pub fn from_stress_matrix(report: &StressMatrixReport, commit: &str, profile: &str) -> Self {
+        emit_stress_observability_report(report, commit, profile)
+    }
+
+    /// Emits a v1 observability report from an adaptive frame metrics snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AdaptiveFrameMetrics` - Measured adaptive render metrics.
+    /// - `ObservabilityPlatform` - Target platform enum.
+    /// - `(&str, &str, &str, &str)` - Target label tuple.
+    /// - `(&str, &str)` - Build label tuple `(commit, profile)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Populated v1 observability report.
+    #[must_use]
+    pub fn from_adaptive_metrics(
+        metrics: &AdaptiveFrameMetrics,
+        platform: ObservabilityPlatform,
+        target_labels: (&str, &str, &str, &str),
+        build_labels: (&str, &str),
+    ) -> Self {
+        emit_adaptive_observability_report(metrics, platform, target_labels, build_labels)
+    }
+
+    /// Validates this observability report against all v1 schema and semantic invariants.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), Vec<String>>` - `Ok(())` when valid or a list of violation messages.
+    pub fn validate(&self) -> Result<(), Vec<String>> {
+        validate_observability_report(self)
+    }
+
+    /// Serializes this observability report into JSON.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - JSON representation of this report.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        observability_report_to_json(self)
+    }
 }

@@ -518,7 +518,7 @@ pub(crate) fn macos_display_link_refresh_hz(link: usize) -> Option<f32> {
 ///
 /// - `u64` - Total `CVDisplayLink` callbacks observed in this process.
 #[must_use]
-pub fn macos_display_link_tick_count() -> u64 {
+pub(crate) fn macos_display_link_tick_count() -> u64 {
     MACOS_CV_DISPLAY_LINK_TICKS.load(Ordering::Relaxed)
 }
 
@@ -1793,7 +1793,7 @@ pub(crate) fn macos_map_modifiers(flags: usize) -> Modifiers {
 ///
 /// - `bool` - `true` only when all values are finite, bounds are non-empty, and `(pos_x, pos_y)` lies inside the content view.
 #[must_use]
-pub fn macos_point_inside_content_bounds(
+pub(crate) fn macos_point_inside_content_bounds(
     pos_x: f32,
     pos_y: f32,
     logical_width: f32,
@@ -1822,7 +1822,7 @@ pub fn macos_point_inside_content_bounds(
 ///
 /// - `bool` - `true` only when `target_window_number > 0` and no other window occludes it at the probed screen point.
 #[must_use]
-pub fn macos_window_number_is_unoccluded(
+pub(crate) fn macos_window_number_is_unoccluded(
     target_window_number: isize,
     topmost_window_number: isize,
 ) -> bool {
@@ -1844,7 +1844,7 @@ pub fn macos_window_number_is_unoccluded(
 ///
 /// - `bool` - `true` only when the event targets this exact unoccluded window within its content bounds.
 #[must_use]
-pub fn macos_pointer_event_targets_unoccluded_window(
+pub(crate) fn macos_pointer_event_targets_unoccluded_window(
     event_window_ptr: usize,
     target_window_ptr: usize,
     target_window_number: isize,
@@ -3055,7 +3055,7 @@ pub(crate) fn macos_window_refresh_rate_hz(ns_window: *mut c_void) -> f32 {
 ///
 /// - `f32` - Native display refresh rate in Hertz (e.g. `120.0`, `144.0`, `180.0`, or `60.0` fallback).
 #[must_use]
-pub fn macos_display_refresh_rate_hz() -> f32 {
+pub(crate) fn macos_display_refresh_rate_hz() -> f32 {
     let screen_cls: *mut c_void = objc_class(OBJC_CLS_NS_SCREEN);
     let screen: *mut c_void = objc_send_ptr0(screen_cls, objc_sel(OBJC_SEL_MAIN_SCREEN));
     if screen.is_null() {
@@ -3075,7 +3075,7 @@ pub fn macos_display_refresh_rate_hz() -> f32 {
 ///
 /// - `f32` - Retina display scale factor (`1.0`, `2.0`, etc.).
 #[must_use]
-pub fn macos_backing_scale_factor() -> f32 {
+pub(crate) fn macos_backing_scale_factor() -> f32 {
     let screen_cls: *mut c_void = objc_class(OBJC_CLS_NS_SCREEN);
     let screen: *mut c_void = objc_send_ptr0(screen_cls, objc_sel(OBJC_SEL_MAIN_SCREEN));
     if screen.is_null() {
@@ -3086,7 +3086,7 @@ pub fn macos_backing_scale_factor() -> f32 {
 }
 
 /// Marks the macOS system appearance state dirty and wakes any idle AppKit event loop immediately.
-pub fn macos_notify_system_theme_changed() {
+pub(crate) fn macos_notify_system_theme_changed() {
     MACOS_SYSTEM_THEME_DIRTY.store(true, Ordering::Release);
     macos_post_wakeup_event();
 }
@@ -3146,7 +3146,7 @@ pub(crate) fn macos_install_theme_observer() {
 ///
 /// - `Option<String>` - Decoded UTF-8 preference string when present and typed as `CFString`.
 #[must_use]
-pub fn macos_cf_string_preference(key: &str) -> Option<String> {
+pub(crate) fn macos_cf_string_preference(key: &str) -> Option<String> {
     let key_cf: *const c_void = macos_ns_string(key).cast_const();
     if key_cf.is_null() {
         return None;
@@ -3181,7 +3181,7 @@ pub fn macos_cf_string_preference(key: &str) -> Option<String> {
 ///
 /// - `ThemeMode` - Detected macOS appearance mode.
 #[must_use]
-pub fn macos_system_theme() -> ThemeMode {
+pub(crate) fn macos_system_theme() -> ThemeMode {
     if let Some(cf_style) = macos_cf_string_preference(MACOS_APPLE_INTERFACE_STYLE_KEY) {
         return parse_macos_appearance_name(None, Some(cf_style.as_str()));
     }

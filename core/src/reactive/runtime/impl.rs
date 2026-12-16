@@ -2985,3 +2985,80 @@ impl ReactiveRuntime {
         false
     }
 }
+
+/// Static associated API wrappers on `ReactiveRuntime`.
+impl ReactiveRuntime {
+    /// Flushes all pending reactive effects in topological depth order when not inside a batch.
+    pub fn flush_effects() {
+        flush_effects()
+    }
+
+    /// Coalesces multiple signal writes inside `operation` into a single reactive flush pass.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Closure executing reactive writes.
+    ///
+    /// # Returns
+    ///
+    /// - `ReturnValue` - Value returned by `operation`.
+    pub fn batch<CallbackFn, ReturnValue>(operation: CallbackFn) -> ReturnValue
+    where
+        CallbackFn: FnOnce() -> ReturnValue,
+    {
+        batch(operation)
+    }
+
+    /// Executes `operation` without tracking any reactive signal or memo reads (panic-safe and nested-`with_ref` safe).
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Closure whose reactive reads should remain untracked.
+    ///
+    /// # Returns
+    ///
+    /// - `ReturnValue` - Value returned by `operation`.
+    pub fn untracked<CallbackFn, ReturnValue>(operation: CallbackFn) -> ReturnValue
+    where
+        CallbackFn: FnOnce() -> ReturnValue,
+    {
+        untracked(operation)
+    }
+
+    /// Registers a cleanup callback on the currently active reactive scope.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Cleanup callback executed once when the active scope disposes.
+    pub fn on_cleanup<CallbackFn>(cleanup: CallbackFn)
+    where
+        CallbackFn: FnOnce() + 'static,
+    {
+        on_cleanup(cleanup)
+    }
+
+    /// Returns diagnostic statistics for the current thread's reactive runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `ReactiveStats` - Snapshot of live signals, memos, effects, scopes, and clock.
+    #[must_use]
+    pub fn global_stats() -> ReactiveStats {
+        reactive_stats()
+    }
+
+    /// Returns edge slab and arena capacity metrics for the current thread's reactive runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `ReactiveGraphMetrics` - Snapshot of live edge count, total edge allocations, and arena capacities.
+    #[must_use]
+    pub fn global_graph_metrics() -> ReactiveGraphMetrics {
+        reactive_graph_metrics()
+    }
+
+    /// Resets the current thread's reactive runtime to an empty slim cold-start state.
+    pub fn reset() {
+        reset_reactive_runtime()
+    }
+}

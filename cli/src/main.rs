@@ -1,10 +1,8 @@
 use std::process::exit;
 
 use {
-    clap::Parser,
-    euv_automation::VerifyCountingAllocator,
-    euv_cli::{Cli, execute_cli},
-    euv_core::install_panic_forensics_hook,
+    clap::Parser, euv_automation::VerifyCountingAllocator, euv_cli::Cli,
+    euv_core::PanicForensicsRecord,
 };
 
 #[global_allocator]
@@ -12,9 +10,9 @@ static EUV_VERIFY_ALLOCATOR: VerifyCountingAllocator = VerifyCountingAllocator;
 
 /// Body of the `main` free function.
 fn main() {
-    install_panic_forensics_hook();
+    PanicForensicsRecord::install_hook();
     let cli: Cli = Cli::parse();
-    match execute_cli(&cli) {
+    match cli.execute() {
         Ok(output) => {
             println!("{output}");
         }

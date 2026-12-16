@@ -15,7 +15,7 @@ fn find_badge_text_run(display_list: &DisplayList, label: &str) -> (Rect, TextSt
 
 #[test]
 fn euv_badge_short_label_remains_compact_without_ellipsis() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let label: &str = "Running";
     let mut win: WindowConfig = WindowConfig::default();
@@ -89,7 +89,7 @@ fn euv_badge_short_label_remains_compact_without_ellipsis() {
 
 #[test]
 fn euv_badge_long_label_in_narrow_column_clamps_to_parent_and_renders_ellipsis() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let label: &str = "Extremely Long Deployment Status Badge Label That Must Truncate";
     let mut win: WindowConfig = WindowConfig::default();
@@ -188,7 +188,7 @@ fn euv_badge_long_label_in_narrow_column_clamps_to_parent_and_renders_ellipsis()
 
 #[test]
 fn euv_badge_long_label_in_narrow_row_with_sibling_shrinks_and_renders_ellipsis() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let label: &str = "Production Release Candidate v2.4.0-rc1";
     let mut win: WindowConfig = WindowConfig::default();

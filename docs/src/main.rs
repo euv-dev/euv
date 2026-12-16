@@ -5,8 +5,7 @@ use std::{env, path::PathBuf, process::exit};
 use euv_docs::{
     DOCS_FLAG_DEBUG, DOCS_FLAG_GENERATE, DOCS_FLAG_HEADLESS, DOCS_FLAG_INTERACTIVE,
     DOCS_FLAG_LOCALE, DOCS_FLAG_RELEASE, DOCS_FLAG_STATIC_HTML, DocSite, DocSiteConfig,
-    DocsBuildOptions, GeneratedSiteReport, build_docs_bundle, build_multilocale_wasm_site,
-    load_doc_site_with_options, load_site_config, render_docs_app,
+    DocsBuildOptions, DocsViewerState, GeneratedSiteReport,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -114,10 +113,10 @@ fn main() {
     let resolved_src: PathBuf = src_dir.unwrap_or_else(|| PathBuf::from(DEFAULT_DOCS_DIR));
     if generate_mode {
         let has_locales: bool = !force_static_html
-            && load_site_config(&resolved_src)
+            && DocSiteConfig::load(&resolved_src)
                 .is_some_and(|config_spec: DocSiteConfig| !config_spec.get_locales().is_empty());
         if has_locales {
-            match build_multilocale_wasm_site(
+            match DocsBuildOptions::build_multilocale_wasm_site(
                 &resolved_src,
                 &out_dir,
                 release_mode,
@@ -135,7 +134,7 @@ fn main() {
         opts.set_title(title_override)
             .set_base_url(base_url)
             .set_clean_urls(true);
-        match build_docs_bundle(&resolved_src, &out_dir, &opts) {
+        match DocsBuildOptions::build_docs_bundle(&resolved_src, &out_dir, &opts) {
             Ok(report) => print_report(&report),
             Err(err) => {
                 eprintln!("{err}");
@@ -144,7 +143,7 @@ fn main() {
         }
         return;
     }
-    let site: DocSite = match load_doc_site_with_options(&resolved_src, title_override.as_deref()) {
+    let site: DocSite = match DocSite::load_with_options(&resolved_src, title_override.as_deref()) {
         Ok(loaded) => loaded,
         Err(err) => {
             eprintln!("{err}");
@@ -153,7 +152,7 @@ fn main() {
     };
     let headless: bool = args.iter().any(|arg: &String| arg == DOCS_FLAG_HEADLESS);
     let interactive: bool = args.iter().any(|arg: &String| arg == DOCS_FLAG_INTERACTIVE);
-    match render_docs_app(&site, headless, interactive) {
+    match DocsViewerState::render_app(&site, headless, interactive) {
         Ok(stats) => {
             println!(
                 "pages={} draw_commands={} frame_hash={:#018x}",

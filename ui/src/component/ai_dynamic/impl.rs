@@ -1148,3 +1148,128 @@ impl EuvAiDynamicUi {
         }
     }
 }
+
+/// Static associated API wrappers on `AiDynamicSpec`.
+impl AiDynamicSpec {
+    /// Returns the concise LLM system prompt contract documenting the `euv-ui` AI Dynamic UI schema.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Machine-readable prompt contract string.
+    #[must_use]
+    pub fn prompt_contract() -> &'static str {
+        ai_dynamic_ui_prompt_contract()
+    }
+
+    /// Returns the machine-readable JSON Schema (Draft 2020-12) describing `AiDynamicSpec` for LLM tool definitions.
+    ///
+    /// # Returns
+    ///
+    /// - `Value` - Structured JSON Schema document.
+    #[must_use]
+    pub fn json_schema() -> Value {
+        ai_dynamic_ui_json_schema()
+    }
+
+    /// Parses an LLM-generated `AiDynamicSpec` with resilient fence stripping, trailing-comma repair, alias normalization, and strict sandbox budget enforcement.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw JSON or Markdown-fenced LLM output.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiDynamicSpec, AiDynamicParseError>` - Validated specification or structured parse error.
+    pub fn parse(raw: &str) -> Result<AiDynamicSpec, AiDynamicParseError> {
+        parse_ai_dynamic_spec(raw)
+    }
+
+    /// Progressively parses a partial or streaming LLM JSON payload by auto-closing truncated structures and pruning incomplete stub nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Partial or complete JSON text (optionally wrapped in an unclosed Markdown fence).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiDynamicSpec>` - Valid renderable specification when enough structure has arrived.
+    #[must_use]
+    pub fn parse_streaming(partial_json: &str) -> Option<AiDynamicSpec> {
+        parse_streaming_ai_dynamic_spec(partial_json)
+    }
+
+    /// Evaluates a sandboxed dynamic expression against `state` and `scope`.
+    ///
+    /// Supports arithmetic (`+ - * / %`), comparisons (`== != < <= > >=`), logical operators (`&& || !`), ternary (`cond ? a : b`), array/object literals, property/index access, `{{...}}` template strings, and built-in safe helpers (`len`, `round`, `floor`, `ceil`, `abs`, `min`, `max`, `upper`, `lower`, `trim`, `contains`, `str`, `num`, `count_where`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sandboxed expression or template string.
+    /// - `&AiDynamicStateMap` - Active reactive state map.
+    /// - `&AiDynamicEvalScope` - Active loop scope carrying `item` and `index` bindings.
+    ///
+    /// # Returns
+    ///
+    /// - `Value` - Evaluated deterministic JSON value (`Value::Null` on empty or malformed input).
+    #[must_use]
+    pub fn eval_expr(expr: &str, state: &AiDynamicStateMap, scope: &AiDynamicEvalScope) -> Value {
+        eval_ai_dynamic_expr(expr, state, scope)
+    }
+
+    /// Evaluates a sandboxed dynamic expression and coerces the result to a boolean truthiness verdict.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sandboxed boolean expression.
+    /// - `&AiDynamicStateMap` - Active reactive state map.
+    /// - `&AiDynamicEvalScope` - Active loop scope.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Truthiness result.
+    #[must_use]
+    pub fn eval_bool(expr: &str, state: &AiDynamicStateMap, scope: &AiDynamicEvalScope) -> bool {
+        eval_ai_dynamic_bool(expr, state, scope)
+    }
+
+    /// Interpolates all `{{expr}}`, `{{state.key}}`, `{{item.field}}`, and `{{index}}` placeholders in `template`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Template string with zero or more `{{...}}` placeholders.
+    /// - `&AiDynamicStateMap` - Active reactive state map.
+    /// - `&AiDynamicEvalScope` - Active loop scope.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Resolved display string.
+    #[must_use]
+    pub fn interpolate_template(
+        template: &str,
+        state: &AiDynamicStateMap,
+        scope: &AiDynamicEvalScope,
+    ) -> String {
+        interpolate_ai_dynamic_template(template, state, scope)
+    }
+
+    /// Executes a sequence of deterministic sandboxed `AiDynamicOp` mutations against `state` and returns any emitted toast and host events.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[AiDynamicOp]` - Ordered operations to execute.
+    /// - `&mut AiDynamicStateMap` - Mutable reactive state map.
+    /// - `&AiDynamicStateMap` - Immutable initial state snapshot used by `ResetState`.
+    /// - `&AiDynamicEvalScope` - Active loop evaluation scope.
+    ///
+    /// # Returns
+    ///
+    /// - `(Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>)` - Latest toast banner and all emitted host events.
+    pub fn execute_ops(
+        ops: &[AiDynamicOp],
+        state: &mut AiDynamicStateMap,
+        initial_state: &AiDynamicStateMap,
+        scope: &AiDynamicEvalScope,
+    ) -> (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) {
+        execute_ai_dynamic_ops(ops, state, initial_state, scope)
+    }
+}

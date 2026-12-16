@@ -603,7 +603,7 @@ impl EuvFluidViewport {
     ///
     /// - `NodeId` - Mounted viewport frame root handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let initial_solver: EuvFluidSolverKind = self.get_solver();
@@ -713,7 +713,7 @@ impl EuvFluidViewport {
                     scene_down.with_write(
                         |tree: &mut SceneTree| {
                             tree.mark_dirty(canvas_node, DIRTY_PAINT);
-                            notify_frame_needed();
+                            Context::notify_frame_needed();
                         },
                         (),
                     );
@@ -749,7 +749,7 @@ impl EuvFluidViewport {
                     scene_move.with_write(
                         |tree: &mut SceneTree| {
                             tree.mark_dirty(canvas_node, DIRTY_PAINT);
-                            notify_frame_needed();
+                            Context::notify_frame_needed();
                         },
                         (),
                     );
@@ -793,7 +793,7 @@ impl EuvFluidViewport {
                         scene_key.with_write(
                             |tree: &mut SceneTree| {
                                 tree.mark_dirty(canvas_node, DIRTY_PAINT);
-                                notify_frame_needed();
+                                Context::notify_frame_needed();
                             },
                             (),
                         );
@@ -808,7 +808,7 @@ impl EuvFluidViewport {
                         scene_key.with_write(
                             |tree: &mut SceneTree| {
                                 tree.mark_dirty(canvas_node, DIRTY_PAINT);
-                                notify_frame_needed();
+                                Context::notify_frame_needed();
                             },
                             (),
                         );
@@ -851,7 +851,7 @@ impl EuvFluidViewport {
                     scene_sync.with_write(
                         |tree: &mut SceneTree| {
                             tree.mark_dirty(canvas_node, DIRTY_PAINT);
-                            notify_frame_needed();
+                            Context::notify_frame_needed();
                         },
                         (),
                     );
@@ -873,7 +873,7 @@ impl EuvFluidViewport {
                     scene_sync.with_write(
                         |tree: &mut SceneTree| {
                             tree.mark_dirty(canvas_node, DIRTY_PAINT);
-                            notify_frame_needed();
+                            Context::notify_frame_needed();
                         },
                         (),
                     );

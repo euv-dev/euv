@@ -137,7 +137,7 @@ fn uitc_4_all_34_themes_mount_with_pill_radii_and_wcag_contrast() {
     let modes: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
     for scheme in schemes.into_iter() {
         for mode in modes.into_iter() {
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             clear_provided_theme();
             EuvOverlayStack::clear();
             let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
@@ -428,7 +428,7 @@ fn uitc_4_all_34_themes_mount_with_pill_radii_and_wcag_contrast() {
 
 #[test]
 fn uitc_4_live_theme_switch_and_post_switch_interactions_have_zero_stale_colors() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     provide_theme(theme_state.clone());
@@ -611,7 +611,7 @@ fn uitc_4_live_theme_switch_and_post_switch_interactions_have_zero_stale_colors(
 
 #[test]
 fn uitc_4_equal_inset_concentric_geometry_and_popup_1_to_1_width() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut app: App = headless_app(460, 900);
@@ -728,7 +728,7 @@ fn uitc_4_equal_inset_concentric_geometry_and_popup_1_to_1_width() {
 
 #[test]
 fn uitc_4_overlays_animate_close_with_pointer_events_none_and_cancel_on_reopen() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     EuvOverlayStack::clear();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
@@ -896,7 +896,7 @@ fn uitc_4_overlays_animate_close_with_pointer_events_none_and_cancel_on_reopen()
 
 #[test]
 fn uitc_4_data_table_numeric_header_sort_unicode_filter_and_resizable_drag() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut app: App = headless_app(540, 700);
@@ -1003,7 +1003,7 @@ fn uitc_4_data_table_numeric_header_sort_unicode_filter_and_resizable_drag() {
 
 #[test]
 fn unified_motion_tokens_and_reduced_motion_close_timing() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     set_reduced_motion(false);
     let mut app: App = headless_app(600, 600);

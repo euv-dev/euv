@@ -13,7 +13,7 @@ use super::*;
 /// # Returns
 ///
 /// - `Option<RwLockReadGuard<'_, T>>` - Acquired shared read guard, or `None` when `CurrentThread` contention persists.
-pub fn safe_rwlock_read<T>(lock: &RwLock<T>) -> Option<RwLockReadGuard<'_, T>> {
+pub(crate) fn safe_rwlock_read<T>(lock: &RwLock<T>) -> Option<RwLockReadGuard<'_, T>> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         if let Ok(guard) = lock.try_read() {
@@ -59,7 +59,7 @@ pub fn safe_rwlock_read<T>(lock: &RwLock<T>) -> Option<RwLockReadGuard<'_, T>> {
 /// # Returns
 ///
 /// - `Option<RwLockWriteGuard<'_, T>>` - Acquired exclusive write guard, or `None` when `CurrentThread` contention persists.
-pub fn safe_rwlock_write<T>(lock: &RwLock<T>) -> Option<RwLockWriteGuard<'_, T>> {
+pub(crate) fn safe_rwlock_write<T>(lock: &RwLock<T>) -> Option<RwLockWriteGuard<'_, T>> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         if let Ok(guard) = lock.try_write() {
@@ -102,7 +102,7 @@ pub fn safe_rwlock_write<T>(lock: &RwLock<T>) -> Option<RwLockWriteGuard<'_, T>>
 ///
 /// - `Option<RwLockReadGuard<'_, T>>` - Shared read guard when immediately available, or `None` on contention.
 #[must_use]
-pub fn try_safe_rwlock_read<T>(lock: &RwLock<T>) -> Option<RwLockReadGuard<'_, T>> {
+pub(crate) fn try_safe_rwlock_read<T>(lock: &RwLock<T>) -> Option<RwLockReadGuard<'_, T>> {
     lock.try_read().ok()
 }
 
@@ -116,7 +116,7 @@ pub fn try_safe_rwlock_read<T>(lock: &RwLock<T>) -> Option<RwLockReadGuard<'_, T
 ///
 /// - `Option<RwLockWriteGuard<'_, T>>` - Exclusive write guard when immediately available, or `None` on contention.
 #[must_use]
-pub fn try_safe_rwlock_write<T>(lock: &RwLock<T>) -> Option<RwLockWriteGuard<'_, T>> {
+pub(crate) fn try_safe_rwlock_write<T>(lock: &RwLock<T>) -> Option<RwLockWriteGuard<'_, T>> {
     lock.try_write().ok()
 }
 
@@ -132,7 +132,7 @@ pub fn try_safe_rwlock_write<T>(lock: &RwLock<T>) -> Option<RwLockWriteGuard<'_,
 ///
 /// - `f32` - Finite or clamped floating-point value within `[min(bound_a, bound_b), max(bound_a, bound_b)]`.
 #[must_use]
-pub fn safe_clamp_f32(value: f32, bound_a: f32, bound_b: f32) -> f32 {
+pub(crate) fn safe_clamp_f32(value: f32, bound_a: f32, bound_b: f32) -> f32 {
     let (lo, hi): (f32, f32) = match (bound_a.is_nan(), bound_b.is_nan()) {
         (false, false) => {
             if bound_a <= bound_b {
@@ -164,7 +164,7 @@ pub fn safe_clamp_f32(value: f32, bound_a: f32, bound_b: f32) -> f32 {
 ///
 /// - `f64` - Finite or clamped floating-point value within `[min(bound_a, bound_b), max(bound_a, bound_b)]`.
 #[must_use]
-pub fn safe_clamp_f64(value: f64, bound_a: f64, bound_b: f64) -> f64 {
+pub(crate) fn safe_clamp_f64(value: f64, bound_a: f64, bound_b: f64) -> f64 {
     let (lo, hi): (f64, f64) = match (bound_a.is_nan(), bound_b.is_nan()) {
         (false, false) => {
             if bound_a <= bound_b {
@@ -195,7 +195,7 @@ pub fn safe_clamp_f64(value: f64, bound_a: f64, bound_b: f64) -> f64 {
 ///
 /// - `&str` - Valid UTF-8 prefix slice of length `<= max_bytes`.
 #[must_use]
-pub fn safe_utf8_prefix(text: &str, max_bytes: usize) -> &str {
+pub(crate) fn safe_utf8_prefix(text: &str, max_bytes: usize) -> &str {
     if max_bytes >= text.len() {
         return text;
     }

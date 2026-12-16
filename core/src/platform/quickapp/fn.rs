@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `f32` - Equivalent EUV logical coordinate in dp.
 #[must_use]
-pub fn quickapp_design_px_to_dp(design_px: f32, metrics: &QuickAppDeviceMetrics) -> f32 {
+pub(crate) fn quickapp_design_px_to_dp(design_px: f32, metrics: &QuickAppDeviceMetrics) -> f32 {
     if !design_px.is_finite() {
         return 0.0;
     }
@@ -40,7 +40,7 @@ pub fn quickapp_design_px_to_dp(design_px: f32, metrics: &QuickAppDeviceMetrics)
 ///
 /// - `SafeAreaInsets` - Sanitized safe-area insets in logical dp.
 #[must_use]
-pub fn resolve_quickapp_safe_area(metrics: &QuickAppDeviceMetrics) -> SafeAreaInsets {
+pub(crate) fn resolve_quickapp_safe_area(metrics: &QuickAppDeviceMetrics) -> SafeAreaInsets {
     let density: f32 =
         if metrics.get_screen_density().is_finite() && metrics.get_screen_density() >= 0.75 {
             metrics.get_screen_density()

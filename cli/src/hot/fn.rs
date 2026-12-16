@@ -11,12 +11,12 @@ use super::*;
 /// # Returns
 ///
 /// - `io::Result<GeneratedSiteReport>` - Summary report of generated pages or I/O error.
-pub fn build_docs_site(
+pub(crate) fn build_docs_site(
     src_dir: &Path,
     out_dir: &Path,
     options: &DocsBuildOptions,
 ) -> io::Result<GeneratedSiteReport> {
-    build_docs_bundle(src_dir, out_dir, options)
+    DocsBuildOptions::build_docs_bundle(src_dir, out_dir, options)
 }
 
 /// Compiles a fresh signed Dynamic WASM OTA hot-update bundle for version `version`.
@@ -31,7 +31,7 @@ pub fn build_docs_site(
 ///
 /// - `OtaBundleState` - Signed manifest and executable `.wasm` bytes.
 #[must_use]
-pub fn build_dev_ota_state(
+pub(crate) fn build_dev_ota_state(
     version: u64,
     title: &str,
     changed_files: Vec<String>,
@@ -41,9 +41,11 @@ pub fn build_dev_ota_state(
     } else {
         0x059669
     };
-    let wasm_bytes: Vec<u8> = build_partial_widget_wasm(title, version, accent_hex);
-    let checksum: u64 = compute_wasm_checksum(&wasm_bytes);
-    let signature: String = compute_wasm_signature(&wasm_bytes, version, OTA_DEV_SIGNING_KEY);
+    let wasm_bytes: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm(title, version, accent_hex);
+    let checksum: u64 = WasmSandboxConfig::compute_checksum(&wasm_bytes);
+    let signature: String =
+        WasmSandboxConfig::compute_signature(&wasm_bytes, version, OTA_DEV_SIGNING_KEY);
     let manifest: OtaManifest = OtaManifest::new(
         version,
         OTA_SLOT_DEV.to_string(),
@@ -67,7 +69,7 @@ pub fn build_dev_ota_state(
 ///
 /// - `String` - HTML document containing the live-reload client snippet.
 #[must_use]
-pub fn inject_dev_hmr_into_html(html: &str, hmr_endpoint: &str) -> String {
+pub(crate) fn inject_dev_hmr_into_html(html: &str, hmr_endpoint: &str) -> String {
     if html.contains(hmr_endpoint) {
         return html.to_string();
     }
@@ -93,7 +95,7 @@ pub fn inject_dev_hmr_into_html(html: &str, hmr_endpoint: &str) -> String {
 ///
 /// - `PathBuf` - Local update store root path.
 #[must_use]
-pub fn resolve_dev_ota_store_dir(config: &DevServerConfig) -> PathBuf {
+pub(crate) fn resolve_dev_ota_store_dir(config: &DevServerConfig) -> PathBuf {
     match config.try_get_ota_store_dir() {
         Some(explicit) => explicit.clone(),
         None => config.get_out_dir().join(DEV_OTA_STORE_SUBDIR),
@@ -110,7 +112,7 @@ pub fn resolve_dev_ota_store_dir(config: &DevServerConfig) -> PathBuf {
 ///
 /// - `(String, String, String)` - Non-empty `(project, channel, signing_key)` triple.
 #[must_use]
-pub fn resolve_dev_ota_identity(config: &DevServerConfig) -> (String, String, String) {
+pub(crate) fn resolve_dev_ota_identity(config: &DevServerConfig) -> (String, String, String) {
     let project: String = if config.get_ota_project().trim().is_empty() {
         DEFAULT_DEV_OTA_PROJECT.to_string()
     } else {
@@ -140,7 +142,10 @@ pub fn resolve_dev_ota_identity(config: &DevServerConfig) -> (String, String, St
 ///
 /// - `Vec<(String, String)>` - Ordered `(key, value)` environment variable pairs.
 #[must_use]
-pub fn build_child_dev_env(config: &DevServerConfig, dev_url: &str) -> Vec<(String, String)> {
+pub(crate) fn build_child_dev_env(
+    config: &DevServerConfig,
+    dev_url: &str,
+) -> Vec<(String, String)> {
     let mut vars: Vec<(String, String)> = vec![
         (ENV_DEV_URL.to_string(), dev_url.to_string()),
         (ENV_HMR_URL.to_string(), format!("{dev_url}{HMR_ENDPOINT}")),
@@ -180,7 +185,7 @@ pub fn build_child_dev_env(config: &DevServerConfig, dev_url: &str) -> Vec<(Stri
 /// # Returns
 ///
 /// - `io::Result<PublishReport>` - Atomic publish summary triggering live v1 SSE delivery.
-pub fn push_hot_ota_artifact(
+pub(crate) fn push_hot_ota_artifact(
     store: &UpdateStore,
     config: &DevServerConfig,
     artifact_path: &Path,
@@ -243,7 +248,7 @@ fn publish_dev_status_v1_release(
 /// # Returns
 ///
 /// - `io::Result<DevServerHandle>` - Running server handle or startup error.
-pub fn start_dev_server(config: DevServerConfig) -> io::Result<DevServerHandle> {
+pub(crate) fn start_dev_server(config: DevServerConfig) -> io::Result<DevServerHandle> {
     start_dev_server_with_hook(config, None)
 }
 
@@ -257,7 +262,7 @@ pub fn start_dev_server(config: DevServerConfig) -> io::Result<DevServerHandle> 
 /// # Returns
 ///
 /// - `io::Result<DevServerHandle>` - Running server handle or startup error.
-pub fn start_dev_server_with_hook(
+pub(crate) fn start_dev_server_with_hook(
     config: DevServerConfig,
     rebuild_hook: Option<DevRebuildHook>,
 ) -> io::Result<DevServerHandle> {
@@ -357,7 +362,7 @@ pub fn start_dev_server_with_hook(
 /// # Returns
 ///
 /// - `io::Result<DevServerReport>` - Server startup summary report or I/O error.
-pub fn run_dev_blocking(config: DevServerConfig) -> io::Result<DevServerReport> {
+pub(crate) fn run_dev_blocking(config: DevServerConfig) -> io::Result<DevServerReport> {
     run_dev_blocking_with_hook(config, None)
 }
 
@@ -371,7 +376,7 @@ pub fn run_dev_blocking(config: DevServerConfig) -> io::Result<DevServerReport> 
 /// # Returns
 ///
 /// - `io::Result<DevServerReport>` - Server startup summary report or I/O error.
-pub fn run_dev_blocking_with_hook(
+pub(crate) fn run_dev_blocking_with_hook(
     config: DevServerConfig,
     rebuild_hook: Option<DevRebuildHook>,
 ) -> io::Result<DevServerReport> {
@@ -739,7 +744,7 @@ fn run_watch_rebuild_loop(
 fn compute_ota_artifact_stamp(watch_path: &Path) -> String {
     if watch_path.is_file() {
         return fs::read(watch_path)
-            .map(|bytes: Vec<u8>| sha256_hex(&bytes))
+            .map(|bytes: Vec<u8>| DynamicCrypto::sha256_hex(&bytes))
             .unwrap_or_default();
     }
     let snap: WatchSnapshot = WatchSnapshot::scan(watch_path, &WATCH_EXTS_CODE).unwrap_or_default();
@@ -752,7 +757,7 @@ fn compute_ota_artifact_stamp(watch_path: &Path) -> String {
             stamp.get_size_bytes()
         ));
     }
-    sha256_hex(acc.as_bytes())
+    DynamicCrypto::sha256_hex(acc.as_bytes())
 }
 
 /// Resolves the crate directory for `package` under `src_dir` so `wasm-pack` compiles the right workspace member.
@@ -766,7 +771,7 @@ fn compute_ota_artifact_stamp(watch_path: &Path) -> String {
 ///
 /// - `PathBuf` - Directory containing the target crate's `Cargo.toml`.
 #[must_use]
-pub fn resolve_web_package_dir(src_dir: &Path, package: Option<&str>) -> PathBuf {
+pub(crate) fn resolve_web_package_dir(src_dir: &Path, package: Option<&str>) -> PathBuf {
     let Some(pkg_name) = package
         .map(str::trim)
         .filter(|name: &&str| !name.is_empty())
@@ -856,7 +861,7 @@ fn rebuild_web_dev_bundle(config: &DevServerConfig) -> io::Result<()> {
 ///
 /// - `TargetArg` - Concrete run target (`Native`, `Tui`, or `Cli`).
 #[must_use]
-pub const fn run_target_for_dev(target: DevTargetArg) -> TargetArg {
+pub(crate) const fn run_target_for_dev(target: DevTargetArg) -> TargetArg {
     match target {
         DevTargetArg::Tui => TargetArg::Tui,
         DevTargetArg::Cli => TargetArg::Cli,
@@ -1430,7 +1435,7 @@ fn hex_nibble(byte: u8) -> Option<u8> {
 ///
 /// - `Option<PathBuf>` - Existing file path inside `out_dir`, if found.
 #[must_use]
-pub fn resolve_static_file_with_spa(
+pub(crate) fn resolve_static_file_with_spa(
     out_dir: &Path,
     url_path: &str,
     spa_fallback: bool,
@@ -1480,7 +1485,7 @@ pub fn resolve_static_file_with_spa(
 ///
 /// - `&'static str` - Appropriate MIME type string.
 #[must_use]
-pub fn mime_type_for_path(path: &Path) -> &'static str {
+pub(crate) fn mime_type_for_path(path: &Path) -> &'static str {
     let Some(ext) = path.extension().and_then(|ext_os: &OsStr| ext_os.to_str()) else {
         return MIME_OCTET;
     };

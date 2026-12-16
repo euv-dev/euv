@@ -139,7 +139,7 @@ fn collect_nine_pixel_pill_backgrounds(tree: &SceneTree, node_id: NodeId, out: &
 #[test]
 fn euv_icon_foreground_matches_explicit_dark_light_theme_tokens() {
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         clear_provided_theme();
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Cupertino, mode);
         let theme: UiThemeState = UiThemeState::new(DesignScheme::Cupertino, mode);
@@ -176,7 +176,7 @@ fn euv_icon_foreground_matches_explicit_dark_light_theme_tokens() {
 
 #[test]
 fn euv_icon_context_dark_mode_uses_dark_default_tokens_without_provider() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let tokens: ThemeTokens =
         ThemeTokens::resolve(ThemeTokens::default().get_scheme(), ThemeMode::Dark);
@@ -184,7 +184,7 @@ fn euv_icon_context_dark_mode_uses_dark_default_tokens_without_provider() {
     let _: &mut AppConfig = config.set_window(WindowConfig::default().set_size(160, 160).clone());
     let mut app: App = App::headless(config).expect("headless icon app");
     let root: NodeId = app.mount(|| {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let _: bool = ctx.get_theme_mode().set(ThemeMode::Dark);
         view! {
             EuvIcon {
@@ -214,7 +214,7 @@ fn euv_icon_explicit_style_color_survives_dark_light_theme_switch() {
         (ThemeMode::Light, ThemeMode::Dark),
         (ThemeMode::Dark, ThemeMode::Light),
     ] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         clear_provided_theme();
         let explicit_color: Color = Color::rgb(40, 200, 160);
         let icon_style: Style = style! {
@@ -267,7 +267,7 @@ fn euv_icon_explicit_style_color_survives_dark_light_theme_switch() {
 fn markdown_highlight_uses_warning_surface_tokens_across_all_34_themes() {
     for scheme in DesignScheme::all() {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             clear_provided_theme();
             let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
             let warning_surface: SurfaceColors = tokens.get_palette().surface(SurfaceRole::Warning);
@@ -312,7 +312,7 @@ fn markdown_highlight_uses_warning_surface_tokens_across_all_34_themes() {
 #[test]
 fn markdown_fullscreen_dots_use_semantic_status_colors_in_dark_light() {
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         clear_provided_theme();
         reset_fullscreen_state();
         let _: usize = EuvOverlayStack::dismiss_all();
@@ -403,7 +403,7 @@ fn vscode_explorer_surface_harmonization_uses_theme_palette_roles_in_dark_light(
 fn html_preview_blockquote_uses_muted_surface_tokens_across_all_34_themes() {
     for scheme in DesignScheme::all() {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             clear_provided_theme();
             let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
             let muted_surface: SurfaceColors = tokens.get_palette().surface(SurfaceRole::Muted);
@@ -412,7 +412,7 @@ fn html_preview_blockquote_uses_muted_surface_tokens_across_all_34_themes() {
                 config.set_window(WindowConfig::default().set_size(320, 160).clone());
             let mut app: App = App::headless(config).expect("headless html preview app");
             let root: NodeId = app.mount(move || {
-                let ctx: Context = current_context();
+                let ctx: Context = Context::current();
                 crate::component::render_html_preview(
                     &ctx,
                     "<blockquote>Quoted text</blockquote>",

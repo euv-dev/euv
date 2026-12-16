@@ -1348,4 +1348,26 @@ impl WearablePlatform {
     ) -> HostChannelSelection {
         self.host_channel_capabilities().select_channel(requested)
     }
+
+    /// Computes shape-aware logical `SafeAreaInsets` for a smartwatch display.
+    ///
+    /// # Arguments
+    ///
+    /// - `WearableShape` - Physical watch screen geometry.
+    /// - `f32` - Logical viewport width in dp.
+    /// - `f32` - Logical viewport height in dp.
+    /// - `f32` - Optional flat-tire bottom chin height in logical dp.
+    ///
+    /// # Returns
+    ///
+    /// - `SafeAreaInsets` - Sanitized inscribed safe-area insets in logical dp.
+    #[must_use]
+    pub fn compute_safe_area(
+        shape: WearableShape,
+        logical_width: f32,
+        logical_height: f32,
+        chin_height_dp: f32,
+    ) -> SafeAreaInsets {
+        compute_wearable_safe_area(shape, logical_width, logical_height, chin_height_dp)
+    }
 }

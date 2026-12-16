@@ -17,7 +17,7 @@ pub use {app::*, pages::*, state::*};
 #[cfg(any(debug_assertions, feature = "devtools"))]
 use euv_automation::AI_SCHEMA_PROTOCOL_VERSION;
 #[cfg(target_arch = "wasm32")]
-use euv_automation::install_wasm_ai_protocol_bridge;
+use euv_automation::VerifyProtocolReportV1;
 #[cfg(test)]
 use euv_automation::{
     AiAction, AiAnomalyKind, AiLayoutAnomaly, AiLayoutNode, AiRuntimeSnapshot, AiSchemaRequest,

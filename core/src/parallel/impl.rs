@@ -417,3 +417,50 @@ impl Drop for EngineWorkerPool {
         }
     }
 }
+
+/// Static associated API wrappers on `EngineWorkerPool`.
+impl EngineWorkerPool {
+    /// Returns the process-wide `EngineWorkerPool`, initializing it synchronously if not yet warm.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static EngineWorkerPool` - Shared process-wide work-stealing worker pool.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn global() -> &'static EngineWorkerPool {
+        global_engine_worker_pool()
+    }
+}
+
+/// Extended static associated API wrappers on `EngineWorkerPool`.
+impl EngineWorkerPool {
+    /// Returns the current lifecycle state of the process-wide `EngineWorkerPool`.
+    ///
+    /// # Returns
+    ///
+    /// - `EnginePoolState` - Current initialization state (`Uninitialized`, `Spawning`, or `Ready`).
+    #[must_use]
+    pub fn global_state() -> EnginePoolState {
+        engine_worker_pool_state()
+    }
+
+    /// Returns `true` when the process-wide `EngineWorkerPool` is warm and ready for lock-free dispatch.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when background worker threads are ready.
+    #[must_use]
+    pub fn is_ready() -> bool {
+        is_engine_worker_pool_ready()
+    }
+
+    /// Returns the active adaptive worker spin iteration limit (`ENGINE_WORKER_SPIN_LIMIT_ACTIVE` or `0`).
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Active adaptive spin iteration count.
+    #[must_use]
+    pub fn active_spin_limit() -> u32 {
+        engine_worker_active_spin_limit()
+    }
+}

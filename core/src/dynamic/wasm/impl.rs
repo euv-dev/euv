@@ -1974,3 +1974,120 @@ impl WasmDynamicManager {
         }
     }
 }
+
+/// Static associated API wrappers on `WasmSandboxConfig`.
+impl WasmSandboxConfig {
+    /// Computes a deterministic 64-bit FNV-1a checksum over raw `.wasm` binary bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.wasm` binary slice.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic non-zero digest.
+    #[must_use]
+    #[inline]
+    pub fn compute_checksum(bytes: &[u8]) -> u64 {
+        compute_wasm_checksum(bytes)
+    }
+
+    /// Computes a deterministic keyed integrity signature tag for a `.wasm` binary and release version.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.wasm` binary bytes.
+    /// - `u64` - Release version number.
+    /// - `&str` - Shared verification key or signing secret.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted signature tag (`"euv-sig-v1:<hex>"`).
+    #[must_use]
+    pub fn compute_signature(bytes: &[u8], version: u64, signing_key: &str) -> String {
+        compute_wasm_signature(bytes, version, signing_key)
+    }
+
+    /// Parses and validates a standard WebAssembly binary (`.wasm`) into a `WasmParsedModule`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.wasm` binary bytes.
+    /// - `&WasmSandboxConfig` - Sandbox memory and binary limits enforced during validation.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<WasmParsedModule, WasmDynamicError>` - Validated executable module or typed error.
+    pub fn parse_binary(
+        bytes: &[u8],
+        config: &WasmSandboxConfig,
+    ) -> Result<WasmParsedModule, WasmDynamicError> {
+        parse_wasm_binary(bytes, config)
+    }
+
+    /// Executes an exported WebAssembly function inside a fuel-metered, memory-bounded sandbox.
+    ///
+    /// # Arguments
+    ///
+    /// - `&WasmParsedModule` - Validated `.wasm` module.
+    /// - `&str` - Exported function name (e.g. `"euv_render"`, `"euv_on_event"`, `"euv_abi_version"`).
+    /// - `&[i32]` - Positional `i32` arguments passed to the export.
+    /// - `&WasmSandboxConfig` - Fuel and memory limits.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<WasmExecutionOutput, WasmDynamicError>` - Execution output including emitted native UI spec or bundle.
+    pub fn execute_export(
+        module: &WasmParsedModule,
+        export_name: &str,
+        args: &[i32],
+        config: &WasmSandboxConfig,
+    ) -> Result<WasmExecutionOutput, WasmDynamicError> {
+        execute_wasm_export(module, export_name, args, config)
+    }
+
+    /// Builds a genuine signed partial-slot `.wasm` binary rendering a rich native `DynamicNodeSpec` with live interactive state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Display title rendered by the WASM widget.
+    /// - `u64` - Release version number.
+    /// - `u32` - Accent RGB hex color.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<u8>` - Spec-compliant executable `.wasm` binary bytes.
+    #[must_use]
+    pub fn build_partial_widget_wasm(title: &str, version: u64, accent_hex: u32) -> Vec<u8> {
+        build_partial_widget_wasm(title, version, accent_hex)
+    }
+
+    /// Builds a genuine global full-app `.wasm` binary emitting a complete `DynamicUpdateBundle` that atomically takes over the root shell.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Global release title.
+    /// - `u64` - Monotonic global release version.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<u8>` - Spec-compliant executable global `.wasm` binary bytes.
+    #[must_use]
+    pub fn build_global_app_wasm(title: &str, version: u64) -> Vec<u8> {
+        build_global_app_wasm(title, version)
+    }
+
+    /// Builds a faulty `.wasm` binary exercising a specific security, integrity, ABI, or sandbox trap case.
+    ///
+    /// # Arguments
+    ///
+    /// - `WasmFaultKind` - Specific failure case to compile into the test binary.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<u8>` - Crafted `.wasm` binary bytes triggering `fault`.
+    #[must_use]
+    pub fn build_faulty_wasm(fault: WasmFaultKind) -> Vec<u8> {
+        build_faulty_wasm(fault)
+    }
+}

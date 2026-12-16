@@ -12,7 +12,7 @@ use super::*;
 ///
 /// - `Option<(f32, f32)>` - Ordered intersection distances `(t_near, t_far)` if hit.
 #[must_use]
-pub fn ray_sphere_intersect(origin: Vec3, dir: Vec3, radius: f32) -> Option<(f32, f32)> {
+pub(crate) fn ray_sphere_intersect(origin: Vec3, dir: Vec3, radius: f32) -> Option<(f32, f32)> {
     let b: f32 = origin.dot(dir);
     let c: f32 = origin.length_sq() - radius * radius;
     let disc: f32 = b * b - c;
@@ -33,7 +33,7 @@ pub fn ray_sphere_intersect(origin: Vec3, dir: Vec3, radius: f32) -> Option<(f32
 ///
 /// - `f32` - Rayleigh phase density in inverse steradians.
 #[must_use]
-pub fn rayleigh_phase(cos_theta: f32) -> f32 {
+pub(crate) fn rayleigh_phase(cos_theta: f32) -> f32 {
     let mu: f32 = cos_theta.clamp(-1.0, 1.0);
     (3.0 / (16.0 * PI)) * (1.0 + mu * mu)
 }
@@ -49,7 +49,7 @@ pub fn rayleigh_phase(cos_theta: f32) -> f32 {
 ///
 /// - `f32` - Mie phase density in inverse steradians.
 #[must_use]
-pub fn cornette_shanks_mie_phase(cos_theta: f32, g: f32) -> f32 {
+pub(crate) fn cornette_shanks_mie_phase(cos_theta: f32, g: f32) -> f32 {
     let mu: f32 = cos_theta.clamp(-1.0, 1.0);
     let cg: f32 = g.clamp(-0.95, 0.95);
     let g2: f32 = cg * cg;
@@ -70,7 +70,7 @@ pub fn cornette_shanks_mie_phase(cos_theta: f32, g: f32) -> f32 {
 ///
 /// - `Vec3` - Linear HDR star radiance (zero below horizon).
 #[must_use]
-pub fn procedural_night_starfield(view_dir: Vec3, intensity: f32) -> Vec3 {
+pub(crate) fn procedural_night_starfield(view_dir: Vec3, intensity: f32) -> Vec3 {
     let dir: Vec3 = view_dir.normalize();
     if dir.get_y() <= 0.02 || intensity <= 0.0 {
         return Vec3::zero();
@@ -111,7 +111,7 @@ pub fn procedural_night_starfield(view_dir: Vec3, intensity: f32) -> Vec3 {
 ///
 /// - `Vec3` - Unit vector pointing toward the sun (`+X` East, `+Y` Up, `+Z` South).
 #[must_use]
-pub fn solar_ephemeris_direction(
+pub(crate) fn solar_ephemeris_direction(
     time_of_day_hours: f32,
     latitude_deg: f32,
     day_of_year: f32,

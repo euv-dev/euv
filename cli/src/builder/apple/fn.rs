@@ -12,7 +12,7 @@ use super::*;
 ///
 /// - `String` - Complete XML `Info.plist` contents.
 #[must_use]
-pub fn render_ios_info_plist(version: &str, build_number: &str, bundle_id: &str) -> String {
+pub(crate) fn render_ios_info_plist(version: &str, build_number: &str, bundle_id: &str) -> String {
     let (display_name, url_scheme): (String, String) = if bundle_id == "dev.euv.showcase" {
         ("Euv Studio".to_string(), "euv".to_string())
     } else {
@@ -156,7 +156,11 @@ pub fn render_ios_info_plist(version: &str, build_number: &str, bundle_id: &str)
 ///
 /// - `String` - Complete XML `Info.plist` contents for watchOS.
 #[must_use]
-pub fn render_watchos_info_plist(version: &str, build_number: &str, bundle_id: &str) -> String {
+pub(crate) fn render_watchos_info_plist(
+    version: &str,
+    build_number: &str,
+    bundle_id: &str,
+) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -191,7 +195,7 @@ pub fn render_watchos_info_plist(version: &str, build_number: &str, bundle_id: &
 /// # Returns
 ///
 /// - `io::Result<AppleBuildReport>` - Summary of generated host files and bundle destination.
-pub fn generate_apple_host_project(
+pub(crate) fn generate_apple_host_project(
     config: &AppleBuildConfig,
     icon_writer: Option<&MobileIconWriter<'_>>,
 ) -> io::Result<AppleBuildReport> {
@@ -258,7 +262,7 @@ pub fn generate_apple_host_project(
 /// # Returns
 ///
 /// - `io::Result<AppleBuildReport>` - Detailed build report including compiled binary size and archive path.
-pub fn build_apple_bundle(
+pub(crate) fn build_apple_bundle(
     config: &AppleBuildConfig,
     icon_writer: Option<&MobileIconWriter<'_>>,
 ) -> io::Result<AppleBuildReport> {

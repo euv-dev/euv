@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `io::Result<Vec<u8>>` - Decoded byte vector or format error.
-pub fn decode_base64(input: &str) -> io::Result<Vec<u8>> {
+pub(crate) fn decode_base64(input: &str) -> io::Result<Vec<u8>> {
     let mut out: Vec<u8> = Vec::with_capacity((input.len() * 3) / 4);
     let mut quartet: [u8; 4] = [0u8; 4];
     let mut q_len: usize = 0;
@@ -63,7 +63,7 @@ pub fn decode_base64(input: &str) -> io::Result<Vec<u8>> {
 ///
 /// - `String` - Base64-encoded ASCII string.
 #[must_use]
-pub fn encode_base64(bytes: &[u8]) -> String {
+pub(crate) fn encode_base64(bytes: &[u8]) -> String {
     let mut out: String = String::with_capacity(bytes.len().div_ceil(3) * 4);
     let mut idx: usize = 0;
     while idx < bytes.len() {
@@ -103,7 +103,7 @@ pub fn encode_base64(bytes: &[u8]) -> String {
 /// # Returns
 ///
 /// - `io::Result<Vec<u8>>` - Raw `1024x1024` PNG bytes copied from `DEFAULT_BRAND_ICON_1024_PNG`.
-pub fn default_brand_logo_png_bytes() -> io::Result<Vec<u8>> {
+pub(crate) fn default_brand_logo_png_bytes() -> io::Result<Vec<u8>> {
     if !DEFAULT_BRAND_ICON_1024_PNG.starts_with(&PNG_SIGNATURE) {
         return Err(Error::new(ErrorKind::InvalidData, ERR_PNG_INVALID));
     }
@@ -119,7 +119,7 @@ pub fn default_brand_logo_png_bytes() -> io::Result<Vec<u8>> {
 /// # Returns
 ///
 /// - `io::Result<Vec<u8>>` - Validated PNG byte buffer.
-pub fn resolve_icon_png_bytes(custom_icon: Option<&Path>) -> io::Result<Vec<u8>> {
+pub(crate) fn resolve_icon_png_bytes(custom_icon: Option<&Path>) -> io::Result<Vec<u8>> {
     if let Some(path) = custom_icon {
         let bytes: Vec<u8> = fs::read(path)?;
         if bytes.starts_with(&PNG_SIGNATURE) {
@@ -148,7 +148,7 @@ pub fn resolve_icon_png_bytes(custom_icon: Option<&Path>) -> io::Result<Vec<u8>>
 /// # Returns
 ///
 /// - `io::Result<RgbaImage>` - Decoded RGBA8 image.
-pub fn resolve_icon_rgba(custom_icon: Option<&Path>) -> io::Result<RgbaImage> {
+pub(crate) fn resolve_icon_rgba(custom_icon: Option<&Path>) -> io::Result<RgbaImage> {
     let png_bytes: Vec<u8> = resolve_icon_png_bytes(custom_icon)?;
     decode_png_rgba(&png_bytes)
 }
@@ -162,7 +162,7 @@ pub fn resolve_icon_rgba(custom_icon: Option<&Path>) -> io::Result<RgbaImage> {
 /// # Returns
 ///
 /// - `io::Result<String>` - Self-contained crisp `192x192` luminous studio badge PNG data URI.
-pub fn resolve_icon_data_uri(custom_icon: Option<&Path>) -> io::Result<String> {
+pub(crate) fn resolve_icon_data_uri(custom_icon: Option<&Path>) -> io::Result<String> {
     if custom_icon.is_none() && resolve_env_icon_path().is_none() {
         return Ok(DEFAULT_BRAND_LOGO_DATA_URI.to_string());
     }
@@ -182,7 +182,7 @@ pub fn resolve_icon_data_uri(custom_icon: Option<&Path>) -> io::Result<String> {
 /// # Returns
 ///
 /// - `io::Result<RgbaImage>` - Decoded RGBA8 pixel buffer.
-pub fn decode_png_rgba(png_bytes: &[u8]) -> io::Result<RgbaImage> {
+pub(crate) fn decode_png_rgba(png_bytes: &[u8]) -> io::Result<RgbaImage> {
     if png_bytes.len() < 33 || !png_bytes.starts_with(&PNG_SIGNATURE) {
         return Err(Error::new(ErrorKind::InvalidData, ERR_PNG_INVALID));
     }
@@ -317,7 +317,7 @@ pub fn decode_png_rgba(png_bytes: &[u8]) -> io::Result<RgbaImage> {
 ///
 /// - `RgbaImage` - High-definition resampled RGBA8 image.
 #[must_use]
-pub fn resize_rgba(image: &RgbaImage, target_width: u32, target_height: u32) -> RgbaImage {
+pub(crate) fn resize_rgba(image: &RgbaImage, target_width: u32, target_height: u32) -> RgbaImage {
     let dst_w: u32 = cmp::max(1, target_width);
     let dst_h: u32 = cmp::max(1, target_height);
     let src_w: u32 = image.get_width();
@@ -325,7 +325,8 @@ pub fn resize_rgba(image: &RgbaImage, target_width: u32, target_height: u32) -> 
     if src_w == dst_w && src_h == dst_h {
         return image.clone();
     }
-    let dst_pixels: Vec<u8> = resize_rgba_lanczos3(image.get_pixels(), src_w, src_h, dst_w, dst_h);
+    let dst_pixels: Vec<u8> =
+        DecodedRgbaImage::resize_rgba_lanczos3(image.get_pixels(), src_w, src_h, dst_w, dst_h);
     RgbaImage::new(dst_w, dst_h, dst_pixels)
 }
 
@@ -339,7 +340,7 @@ pub fn resize_rgba(image: &RgbaImage, target_width: u32, target_height: u32) -> 
 ///
 /// - `RgbaImage` - Tightly cropped RGBA8 sub-image ready for optical centering.
 #[must_use]
-pub fn crop_icon_optical_bounds(source: &RgbaImage) -> RgbaImage {
+pub(crate) fn crop_icon_optical_bounds(source: &RgbaImage) -> RgbaImage {
     let width: u32 = source.get_width();
     let height: u32 = source.get_height();
     if width == 0 || height == 0 {
@@ -404,7 +405,7 @@ pub fn crop_icon_optical_bounds(source: &RgbaImage) -> RgbaImage {
 ///
 /// - `RgbaImage` - Fully opaque (`alpha == 255`) composited RGBA8 image.
 #[must_use]
-pub fn composite_rgba_on_background(image: &RgbaImage, bg_rgb: [u8; 3]) -> RgbaImage {
+pub(crate) fn composite_rgba_on_background(image: &RgbaImage, bg_rgb: [u8; 3]) -> RgbaImage {
     let pixels: &[u8] = image.get_pixels();
     let width: u32 = image.get_width();
     let height: u32 = image.get_height();
@@ -421,7 +422,7 @@ pub fn composite_rgba_on_background(image: &RgbaImage, bg_rgb: [u8; 3]) -> RgbaI
     if all_opaque {
         return image.clone();
     }
-    let lut: [f64; 256] = build_srgb_to_linear_lut();
+    let lut: [f64; 256] = DecodedRgbaImage::build_srgb_to_linear_lut();
     let bg_r: f64 = lut[usize::from(bg_rgb[0])];
     let bg_g: f64 = lut[usize::from(bg_rgb[1])];
     let bg_b: f64 = lut[usize::from(bg_rgb[2])];
@@ -446,9 +447,9 @@ pub fn composite_rgba_on_background(image: &RgbaImage, bg_rgb: [u8; 3]) -> RgbaI
             let r_lin: f64 = lut[usize::from(pixels[off])] * a + bg_r * inv_a;
             let g_lin: f64 = lut[usize::from(pixels[off + 1])] * a + bg_g * inv_a;
             let b_lin: f64 = lut[usize::from(pixels[off + 2])] * a + bg_b * inv_a;
-            out[off] = linear_f64_to_srgb_u8(r_lin);
-            out[off + 1] = linear_f64_to_srgb_u8(g_lin);
-            out[off + 2] = linear_f64_to_srgb_u8(b_lin);
+            out[off] = DecodedRgbaImage::linear_f64_to_srgb_u8(r_lin);
+            out[off + 1] = DecodedRgbaImage::linear_f64_to_srgb_u8(g_lin);
+            out[off + 2] = DecodedRgbaImage::linear_f64_to_srgb_u8(b_lin);
             out[off + 3] = 255;
         }
         px_idx += 1;
@@ -468,7 +469,7 @@ pub fn composite_rgba_on_background(image: &RgbaImage, bg_rgb: [u8; 3]) -> RgbaI
 ///
 /// - `RgbaImage` - Fully opaque (`alpha == 255`) luminous white/pearl studio icon raster.
 #[must_use]
-pub fn compose_studio_card_icon(source: &RgbaImage, size: u32, fill_pct: u32) -> RgbaImage {
+pub(crate) fn compose_studio_card_icon(source: &RgbaImage, size: u32, fill_pct: u32) -> RgbaImage {
     let cropped: RgbaImage = crop_icon_optical_bounds(source);
     compose_studio_card_from_cropped(&cropped, size, fill_pct)
 }
@@ -484,7 +485,7 @@ pub fn compose_studio_card_icon(source: &RgbaImage, size: u32, fill_pct: u32) ->
 ///
 /// - `RgbaImage` - Fully opaque (`alpha == 255`) studio icon strictly clear of Apple squircle masks.
 #[must_use]
-pub fn compose_apple_opaque_icon(source: &RgbaImage, size: u32) -> RgbaImage {
+pub(crate) fn compose_apple_opaque_icon(source: &RgbaImage, size: u32) -> RgbaImage {
     compose_studio_card_icon(source, size, IOS_ICON_SAFE_ZONE_PCT)
 }
 
@@ -499,7 +500,7 @@ pub fn compose_apple_opaque_icon(source: &RgbaImage, size: u32) -> RgbaImage {
 ///
 /// - `RgbaImage` - Transparent-corner RGBA8 macOS HIG icon raster.
 #[must_use]
-pub fn compose_macos_icon(source: &RgbaImage, size: u32) -> RgbaImage {
+pub(crate) fn compose_macos_icon(source: &RgbaImage, size: u32) -> RgbaImage {
     let cropped: RgbaImage = crop_icon_optical_bounds(source);
     compose_rounded_studio_tile_from_cropped(
         &cropped,
@@ -522,7 +523,7 @@ pub fn compose_macos_icon(source: &RgbaImage, size: u32) -> RgbaImage {
 ///
 /// - `RgbaImage` - Transparent-corner RGBA8 rounded-square studio badge legible on Light and Dark surfaces.
 #[must_use]
-pub fn compose_studio_badge_icon(source: &RgbaImage, size: u32) -> RgbaImage {
+pub(crate) fn compose_studio_badge_icon(source: &RgbaImage, size: u32) -> RgbaImage {
     let cropped: RgbaImage = crop_icon_optical_bounds(source);
     compose_rounded_studio_tile_from_cropped(
         &cropped,
@@ -545,7 +546,7 @@ pub fn compose_studio_badge_icon(source: &RgbaImage, size: u32) -> RgbaImage {
 ///
 /// - `RgbaImage` - Fully opaque luminous white/pearl legacy launcher icon raster.
 #[must_use]
-pub fn compose_android_legacy_icon(source: &RgbaImage, size: u32) -> RgbaImage {
+pub(crate) fn compose_android_legacy_icon(source: &RgbaImage, size: u32) -> RgbaImage {
     compose_studio_card_icon(source, size, ANDROID_LEGACY_ICON_INSET_PCT)
 }
 
@@ -560,7 +561,10 @@ pub fn compose_android_legacy_icon(source: &RgbaImage, size: u32) -> RgbaImage {
 ///
 /// - `RgbaImage` - Transparent `layer_size x layer_size` RGBA8 foreground with zero pixels outside the `66dp` safe zone.
 #[must_use]
-pub fn compose_android_adaptive_foreground(source: &RgbaImage, layer_size: u32) -> RgbaImage {
+pub(crate) fn compose_android_adaptive_foreground(
+    source: &RgbaImage,
+    layer_size: u32,
+) -> RgbaImage {
     let cropped: RgbaImage = crop_icon_optical_bounds(source);
     compose_android_adaptive_foreground_from_cropped(&cropped, layer_size)
 }
@@ -576,7 +580,7 @@ pub fn compose_android_adaptive_foreground(source: &RgbaImage, layer_size: u32) 
 ///
 /// - `RgbaImage` - Circular RGBA8 round launcher icon with luminous white disc and transparent outer corners.
 #[must_use]
-pub fn compose_android_round_icon(source: &RgbaImage, size: u32) -> RgbaImage {
+pub(crate) fn compose_android_round_icon(source: &RgbaImage, size: u32) -> RgbaImage {
     let cropped: RgbaImage = crop_icon_optical_bounds(source);
     compose_android_round_from_cropped(&cropped, size)
 }
@@ -591,7 +595,7 @@ pub fn compose_android_round_icon(source: &RgbaImage, size: u32) -> RgbaImage {
 ///
 /// - `Vec<u8>` - Complete standards-compliant RGBA PNG file bytes.
 #[must_use]
-pub fn encode_png_rgba(image: &RgbaImage) -> Vec<u8> {
+pub(crate) fn encode_png_rgba(image: &RgbaImage) -> Vec<u8> {
     let width: u32 = image.get_width();
     let height: u32 = image.get_height();
     let stride: usize = (width as usize) * 4;
@@ -610,7 +614,7 @@ pub fn encode_png_rgba(image: &RgbaImage) -> Vec<u8> {
 ///
 /// - `Vec<u8>` - Complete standards-compliant 24-bit RGB PNG file bytes.
 #[must_use]
-pub fn encode_png_rgb(image: &RgbaImage) -> Vec<u8> {
+pub(crate) fn encode_png_rgb(image: &RgbaImage) -> Vec<u8> {
     let width: u32 = image.get_width();
     let height: u32 = image.get_height();
     let px_count: usize = (width as usize) * (height as usize);
@@ -643,7 +647,7 @@ pub fn encode_png_rgb(image: &RgbaImage) -> Vec<u8> {
 ///
 /// - `Vec<u8>` - Complete Windows `.ico` file bytes.
 #[must_use]
-pub fn encode_ico_from_rgba(source: &RgbaImage) -> Vec<u8> {
+pub(crate) fn encode_ico_from_rgba(source: &RgbaImage) -> Vec<u8> {
     let cropped: RgbaImage = crop_icon_optical_bounds(source);
     let mut frames: Vec<(u32, Vec<u8>)> = Vec::with_capacity(ICO_ICON_SIZES.len());
     for &size in ICO_ICON_SIZES.iter() {
@@ -691,7 +695,7 @@ pub fn encode_ico_from_rgba(source: &RgbaImage) -> Vec<u8> {
 ///
 /// - `Vec<u8>` - Complete macOS `.icns` file bytes.
 #[must_use]
-pub fn encode_icns_from_rgba(source: &RgbaImage) -> Vec<u8> {
+pub(crate) fn encode_icns_from_rgba(source: &RgbaImage) -> Vec<u8> {
     let cropped: RgbaImage = crop_icon_optical_bounds(source);
     let mut png_cache: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
     let mut body: Vec<u8> = Vec::new();
@@ -731,7 +735,11 @@ pub fn encode_icns_from_rgba(source: &RgbaImage) -> Vec<u8> {
 /// # Returns
 ///
 /// - `io::Result<()>` - Write completion result.
-pub fn write_icon_png(output_path: &Path, size: u32, custom_icon: Option<&Path>) -> io::Result<()> {
+pub(crate) fn write_icon_png(
+    output_path: &Path,
+    size: u32,
+    custom_icon: Option<&Path>,
+) -> io::Result<()> {
     if size == DEFAULT_MASTER_ICON_SIZE
         && custom_icon.is_none()
         && resolve_env_icon_path().is_none()
@@ -756,7 +764,7 @@ pub fn write_icon_png(output_path: &Path, size: u32, custom_icon: Option<&Path>)
 /// # Returns
 ///
 /// - `io::Result<()>` - Write completion result.
-pub fn write_opaque_icon_png(
+pub(crate) fn write_opaque_icon_png(
     output_path: &Path,
     size: u32,
     bg_rgb: [u8; 3],
@@ -771,7 +779,7 @@ pub fn write_opaque_icon_png(
         let dim_usize: usize = dim as usize;
         let (scaled, off_x, off_y): (RgbaImage, usize, usize) =
             fit_cropped_icon_to_canvas(&cropped, dim, IOS_ICON_SAFE_ZONE_PCT, None);
-        let srgb_lut: [f64; 256] = build_srgb_to_linear_lut();
+        let srgb_lut: [f64; 256] = DecodedRgbaImage::build_srgb_to_linear_lut();
         let mut canvas: Vec<u8> = vec![0u8; dim_usize * dim_usize * 4];
         let mut px_idx: usize = 0;
         let total_px: usize = dim_usize * dim_usize;
@@ -800,7 +808,7 @@ pub fn write_opaque_icon_png(
 /// # Returns
 ///
 /// - `io::Result<()>` - Rewrite result (no-op for non-PNG test stubs or `1x1` fallback placeholders).
-pub fn flatten_png_file_to_opaque_rgb(png_path: &Path, bg_rgb: [u8; 3]) -> io::Result<()> {
+pub(crate) fn flatten_png_file_to_opaque_rgb(png_path: &Path, bg_rgb: [u8; 3]) -> io::Result<()> {
     let Some(decoded) = try_decode_non_placeholder_png(png_path)? else {
         return Ok(());
     };
@@ -819,7 +827,7 @@ pub fn flatten_png_file_to_opaque_rgb(png_path: &Path, bg_rgb: [u8; 3]) -> io::R
 /// # Returns
 ///
 /// - `io::Result<()>` - Rewrite result (no-op for non-PNG test stubs or `1x1` fallback placeholders).
-pub fn convert_png_file_to_apple_app_icon(
+pub(crate) fn convert_png_file_to_apple_app_icon(
     png_path: &Path,
     size: u32,
     is_watch: bool,
@@ -846,7 +854,7 @@ pub fn convert_png_file_to_apple_app_icon(
 /// # Returns
 ///
 /// - `io::Result<()>` - Rewrite result (no-op for non-PNG test stubs or `1x1` fallback placeholders).
-pub fn convert_png_file_to_studio_card_icon(png_path: &Path, size: u32) -> io::Result<()> {
+pub(crate) fn convert_png_file_to_studio_card_icon(png_path: &Path, size: u32) -> io::Result<()> {
     let Some(decoded) = try_decode_non_placeholder_png(png_path)? else {
         return Ok(());
     };
@@ -864,7 +872,10 @@ pub fn convert_png_file_to_studio_card_icon(png_path: &Path, size: u32) -> io::R
 /// # Returns
 ///
 /// - `io::Result<()>` - Rewrite result (no-op for non-PNG test stubs or `1x1` fallback placeholders).
-pub fn convert_png_file_to_android_legacy_icon(png_path: &Path, size: u32) -> io::Result<()> {
+pub(crate) fn convert_png_file_to_android_legacy_icon(
+    png_path: &Path,
+    size: u32,
+) -> io::Result<()> {
     let Some(decoded) = try_decode_non_placeholder_png(png_path)? else {
         return Ok(());
     };
@@ -882,7 +893,7 @@ pub fn convert_png_file_to_android_legacy_icon(png_path: &Path, size: u32) -> io
 /// # Returns
 ///
 /// - `io::Result<()>` - Rewrite result (no-op for non-PNG test stubs or `1x1` fallback placeholders).
-pub fn convert_png_file_to_android_adaptive_foreground(
+pub(crate) fn convert_png_file_to_android_adaptive_foreground(
     png_path: &Path,
     layer_size: u32,
 ) -> io::Result<()> {
@@ -903,7 +914,7 @@ pub fn convert_png_file_to_android_adaptive_foreground(
 /// # Returns
 ///
 /// - `io::Result<()>` - Rewrite result (no-op for non-PNG test stubs or `1x1` fallback placeholders).
-pub fn convert_png_file_to_android_round_icon(png_path: &Path, size: u32) -> io::Result<()> {
+pub(crate) fn convert_png_file_to_android_round_icon(png_path: &Path, size: u32) -> io::Result<()> {
     let Some(decoded) = try_decode_non_placeholder_png(png_path)? else {
         return Ok(());
     };
@@ -921,7 +932,7 @@ pub fn convert_png_file_to_android_round_icon(png_path: &Path, size: u32) -> io:
 /// # Returns
 ///
 /// - `io::Result<()>` - Write completion result.
-pub fn write_icon_ico(output_path: &Path, custom_icon: Option<&Path>) -> io::Result<()> {
+pub(crate) fn write_icon_ico(output_path: &Path, custom_icon: Option<&Path>) -> io::Result<()> {
     let source: RgbaImage = resolve_icon_rgba(custom_icon)?;
     let encoded: Vec<u8> = encode_ico_from_rgba(&source);
     write_icon_file(output_path, &encoded)
@@ -937,7 +948,7 @@ pub fn write_icon_ico(output_path: &Path, custom_icon: Option<&Path>) -> io::Res
 /// # Returns
 ///
 /// - `io::Result<()>` - Write completion result.
-pub fn write_icon_icns(output_path: &Path, custom_icon: Option<&Path>) -> io::Result<()> {
+pub(crate) fn write_icon_icns(output_path: &Path, custom_icon: Option<&Path>) -> io::Result<()> {
     let source: RgbaImage = resolve_icon_rgba(custom_icon)?;
     let encoded: Vec<u8> = encode_icns_from_rgba(&source);
     write_icon_file(output_path, &encoded)
@@ -953,7 +964,7 @@ pub fn write_icon_icns(output_path: &Path, custom_icon: Option<&Path>) -> io::Re
 /// # Returns
 ///
 /// - `io::Result<Vec<PathBuf>>` - Written launcher icon PNG and XML resource paths.
-pub fn write_android_mipmap_icons(
+pub(crate) fn write_android_mipmap_icons(
     res_dir: &Path,
     custom_icon: Option<&Path>,
 ) -> io::Result<Vec<PathBuf>> {
@@ -1018,7 +1029,7 @@ pub fn write_android_mipmap_icons(
 /// # Returns
 ///
 /// - `io::Result<Vec<PathBuf>>` - Written bundle icon file paths.
-pub fn write_ios_bundle_icons(
+pub(crate) fn write_ios_bundle_icons(
     bundle_dir: &Path,
     custom_icon: Option<&Path>,
 ) -> io::Result<Vec<PathBuf>> {
@@ -1045,7 +1056,7 @@ pub fn write_ios_bundle_icons(
 /// # Returns
 ///
 /// - `io::Result<Vec<PathBuf>>` - Written PNG icon paths starting with top-level `euv.png`.
-pub fn write_linux_desktop_icons(
+pub(crate) fn write_linux_desktop_icons(
     out_dir: &Path,
     custom_icon: Option<&Path>,
 ) -> io::Result<Vec<PathBuf>> {
@@ -1111,7 +1122,10 @@ pub fn write_linux_desktop_icons(
 /// # Returns
 ///
 /// - `io::Result<Vec<PathBuf>>` - Written icon file paths.
-pub fn write_web_icons(out_dir: &Path, custom_icon: Option<&Path>) -> io::Result<Vec<PathBuf>> {
+pub(crate) fn write_web_icons(
+    out_dir: &Path,
+    custom_icon: Option<&Path>,
+) -> io::Result<Vec<PathBuf>> {
     write_named_png_specs(out_dir, &WEB_BUNDLE_ICON_SPECS, custom_icon)
 }
 
@@ -1125,7 +1139,10 @@ pub fn write_web_icons(out_dir: &Path, custom_icon: Option<&Path>) -> io::Result
 /// # Returns
 ///
 /// - `io::Result<Vec<PathBuf>>` - Written icon file paths.
-pub fn write_web_raw_icons(out_dir: &Path, custom_icon: Option<&Path>) -> io::Result<Vec<PathBuf>> {
+pub(crate) fn write_web_raw_icons(
+    out_dir: &Path,
+    custom_icon: Option<&Path>,
+) -> io::Result<Vec<PathBuf>> {
     write_named_png_specs(out_dir, &WEB_RAW_ICON_SPECS, custom_icon)
 }
 
@@ -1528,9 +1545,9 @@ fn blend_hairline_rgb(base_rgb: [u8; 3], rim_weight: f64, srgb_lut: &[f64; 256])
     let b_lin: f64 = srgb_lut[usize::from(STUDIO_HAIRLINE_RGB[2])] * a
         + srgb_lut[usize::from(base_rgb[2])] * inv_a;
     [
-        linear_f64_to_srgb_u8(r_lin),
-        linear_f64_to_srgb_u8(g_lin),
-        linear_f64_to_srgb_u8(b_lin),
+        DecodedRgbaImage::linear_f64_to_srgb_u8(r_lin),
+        DecodedRgbaImage::linear_f64_to_srgb_u8(g_lin),
+        DecodedRgbaImage::linear_f64_to_srgb_u8(b_lin),
     ]
 }
 
@@ -1592,9 +1609,9 @@ fn composite_layer_over_canvas(
                     let b_lin: f64 = (srgb_lut[usize::from(src_px[src_off + 2])] * sa
                         + srgb_lut[usize::from(canvas[dst_off + 2])] * da_wt)
                         * inv_out_a;
-                    canvas[dst_off] = linear_f64_to_srgb_u8(r_lin);
-                    canvas[dst_off + 1] = linear_f64_to_srgb_u8(g_lin);
-                    canvas[dst_off + 2] = linear_f64_to_srgb_u8(b_lin);
+                    canvas[dst_off] = DecodedRgbaImage::linear_f64_to_srgb_u8(r_lin);
+                    canvas[dst_off + 1] = DecodedRgbaImage::linear_f64_to_srgb_u8(g_lin);
+                    canvas[dst_off + 2] = DecodedRgbaImage::linear_f64_to_srgb_u8(b_lin);
                     canvas[dst_off + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
                 }
             }
@@ -1619,7 +1636,7 @@ fn compose_studio_card_from_cropped(cropped: &RgbaImage, size: u32, fill_pct: u3
     let dim: u32 = cmp::max(1, size);
     let dim_usize: usize = dim as usize;
     let dim_f: f64 = f64::from(dim);
-    let srgb_lut: [f64; 256] = build_srgb_to_linear_lut();
+    let srgb_lut: [f64; 256] = DecodedRgbaImage::build_srgb_to_linear_lut();
     let mut canvas: Vec<u8> = vec![0u8; dim_usize * dim_usize * 4];
     let mut y: usize = 0;
     while y < dim_usize {
@@ -1678,7 +1695,7 @@ fn compose_rounded_studio_tile_from_cropped(
     let shadow_cy: f64 = center + dim_f * MACOS_ICON_SHADOW_OFFSET_Y_RATIO;
     let shadow_sigma: f64 = (dim_f * MACOS_ICON_SHADOW_SIGMA_RATIO).max(0.5);
     let shadow_cutoff: f64 = shadow_sigma * 3.0;
-    let srgb_lut: [f64; 256] = build_srgb_to_linear_lut();
+    let srgb_lut: [f64; 256] = DecodedRgbaImage::build_srgb_to_linear_lut();
     let shadow_r_lin: f64 = srgb_lut[usize::from(MACOS_ICON_SHADOW_RGB[0])];
     let shadow_g_lin: f64 = srgb_lut[usize::from(MACOS_ICON_SHADOW_RGB[1])];
     let shadow_b_lin: f64 = srgb_lut[usize::from(MACOS_ICON_SHADOW_RGB[2])];
@@ -1747,9 +1764,9 @@ fn compose_rounded_studio_tile_from_cropped(
                     let b_lin: f64 = (srgb_lut[usize::from(tile_rgb[2])] * tile_cov
                         + shadow_b_lin * bg_wt)
                         * inv_a;
-                    canvas[off] = linear_f64_to_srgb_u8(r_lin);
-                    canvas[off + 1] = linear_f64_to_srgb_u8(g_lin);
-                    canvas[off + 2] = linear_f64_to_srgb_u8(b_lin);
+                    canvas[off] = DecodedRgbaImage::linear_f64_to_srgb_u8(r_lin);
+                    canvas[off + 1] = DecodedRgbaImage::linear_f64_to_srgb_u8(g_lin);
+                    canvas[off + 2] = DecodedRgbaImage::linear_f64_to_srgb_u8(b_lin);
                     canvas[off + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
                 }
             }
@@ -1786,7 +1803,7 @@ fn compose_android_adaptive_foreground_from_cropped(
         Some(ANDROID_ADAPTIVE_SAFE_RADIUS_RATIO),
     );
     let mut canvas: Vec<u8> = vec![0u8; dim_usize * dim_usize * 4];
-    let srgb_lut: [f64; 256] = build_srgb_to_linear_lut();
+    let srgb_lut: [f64; 256] = DecodedRgbaImage::build_srgb_to_linear_lut();
     composite_layer_over_canvas(&mut canvas, dim_usize, &scaled, off_x, off_y, &srgb_lut);
     let center: f64 = f64::from(dim) * 0.5;
     let safe_limit: f64 = f64::from(dim) * ANDROID_ADAPTIVE_CIRCLE_LIMIT_RATIO;
@@ -1828,7 +1845,7 @@ fn compose_android_round_from_cropped(cropped: &RgbaImage, size: u32) -> RgbaIma
     let center: f64 = dim_f * 0.5;
     let radius: f64 = center - 0.5;
     let hairline_w: f64 = (dim_f / 512.0).clamp(0.75, 1.5);
-    let srgb_lut: [f64; 256] = build_srgb_to_linear_lut();
+    let srgb_lut: [f64; 256] = DecodedRgbaImage::build_srgb_to_linear_lut();
     let mut canvas: Vec<u8> = vec![0u8; dim_usize * dim_usize * 4];
     let mut y: usize = 0;
     while y < dim_usize {

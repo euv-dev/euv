@@ -68,7 +68,7 @@ fn docs_and_web_js_bridge_zero_dom_thrash_and_demand_driven_raf_contracts() {
     assert!(docs_viewer.contains("docs_default_render_config"));
     assert!(docs_viewer.contains("RenderConfig::adaptive()"));
     assert!(docs_viewer.contains("wasm_docs_needs_frame"));
-    assert!(docs_viewer.contains("register_frame_wakeup(web_docs_wake_raf)"));
+    assert!(docs_viewer.contains("Context::register_frame_wakeup(web_docs_wake_raf)"));
     assert!(!docs_bundle.contains("setInterval("));
     assert!(docs_bundle.contains("devicePixelContentBoxSize"));
     assert!(docs_bundle.contains("euv_docs_needs_frame"));
@@ -94,7 +94,7 @@ fn docs_and_web_js_bridge_zero_dom_thrash_and_demand_driven_raf_contracts() {
     assert!(macos_fn.contains("macos_dequeue_native_events"));
     assert!(runner_impl.contains("fn handle_live_resize_now"));
     assert!(runner_impl.contains("fn poll_or_wait_events"));
-    assert!(example_main.contains("sync_showcase_adaptive_if_changed"));
+    assert!(example_main.contains("ShowcaseState::sync_adaptive_if_changed"));
     assert!(example_main.contains("wait_background_events"));
 }
 

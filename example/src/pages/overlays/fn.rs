@@ -21,7 +21,7 @@ pub(crate) fn attach_lazy_overlay_portal<CallbackFn>(
 where
     CallbackFn: Fn(ThemeTokens) -> NodeId + 'static,
 {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let mounted: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let factory_rc: Rc<CallbackFn> = Rc::new(factory);
     let ctx_m: Context = ctx.clone();
@@ -32,8 +32,8 @@ where
         if mounted_m.replace(true) {
             return;
         }
-        let live_tok: ThemeTokens = untracked(|| theme_m.get_tokens().get());
-        let portal_node: NodeId = with_context(ctx_m.clone(), || factory_m(live_tok));
+        let live_tok: ThemeTokens = ReactiveRuntime::untracked(|| theme_m.get_tokens().get());
+        let portal_node: NodeId = Context::with(ctx_m.clone(), || factory_m(live_tok));
         let tok_sig: Memo<ThemeTokens> = theme_m.get_tokens();
         let prev_tok: Rc<Cell<ThemeTokens>> = Rc::new(Cell::new(live_tok));
         let theme_ctx: Context = ctx_m.clone();
@@ -46,7 +46,7 @@ where
                 }
                 theme_ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
-                        remap_subtree_theme_in_place(tree, portal_node, old_tok, next_tok);
+                        UiThemeState::remap_subtree_in_place(tree, portal_node, old_tok, next_tok);
                     },
                     (),
                 );
@@ -348,7 +348,7 @@ pub(crate) fn mount_overlays_anchored_card(state: &ShowcaseState, tokens: ThemeT
 /// # Returns
 ///
 /// - `NodeId` - Mounted overlays page node.
-pub fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
     let theme: UiThemeState = state.get_theme().clone();
     let modal_open: Signal<bool> = state.get_modal_open();

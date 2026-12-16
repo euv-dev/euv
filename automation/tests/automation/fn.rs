@@ -1,7 +1,7 @@
 use super::*;
 
 fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let count: Signal<i32> = Signal::new(0);
     let typed: Signal<String> = Signal::new(String::new());
     let mut win: WindowConfig = WindowConfig::default();
@@ -13,7 +13,7 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
     let c_text: Signal<i32> = count;
     let t_in: Signal<String> = typed;
     let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.scroll_view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -391,7 +391,7 @@ fn dev_automation_bridge_non_blocking_latency_and_backpressure_work() {
 
 #[test]
 fn ai_schema_v2_direct_query_parity_same_frame_layout_state_and_redaction() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -400,7 +400,7 @@ fn ai_schema_v2_direct_query_parity_same_frame_layout_state_and_redaction() {
     let status_holder: Rc<RefCell<Option<NodeId>>> = Rc::new(RefCell::new(None));
     let status_holder_mount: Rc<RefCell<Option<NodeId>>> = Rc::clone(&status_holder);
     let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -996,7 +996,7 @@ fn test_dev_bridge_config_and_batch_http_endpoints() {
 
 #[test]
 fn headless_ui_automator_full_events_assertions_and_script_coverage() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let right_clicks: Signal<i32> = Signal::new(0);
     let typed: Signal<String> = Signal::new(String::new());
     let mut win: WindowConfig = WindowConfig::default();
@@ -1007,7 +1007,7 @@ fn headless_ui_automator_full_events_assertions_and_script_coverage() {
     let rc_sig: Signal<i32> = right_clicks;
     let t_sig: Signal<String> = typed;
     let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.scroll_view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))

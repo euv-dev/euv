@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn platform_routes_mount_with_zero_panics_and_zero_horizontal_overflow_at_390_and_1920() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -79,7 +79,7 @@ fn platform_routes_mount_with_zero_panics_and_zero_horizontal_overflow_at_390_an
 
 #[test]
 fn reactive_page_macros_store_pulse_watch_and_keyed_list_update_live() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: bool = state.get_route().set(ROUTE_REACTIVE.to_string());
@@ -141,9 +141,9 @@ fn reactive_page_macros_store_pulse_watch_and_keyed_list_update_live() {
 
 #[test]
 fn render_and_window_controls_stay_widget_scoped_and_system_monitor_moved() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
-        create_showcase_app_for_platform(PlatformKind::MacOs, RenderMode::Auto).unwrap();
+        ShowcaseState::create_app_for_platform(PlatformKind::MacOs, RenderMode::Auto).unwrap();
     let initial_mode: RenderMode = app.get_renderer().get_active_mode();
     let initial_cfg: RenderConfig = app.get_renderer().get_config();
     let _: bool = state.get_route().set(ROUTE_RENDER.to_string());
@@ -207,7 +207,7 @@ fn render_and_window_controls_stay_widget_scoped_and_system_monitor_moved() {
 
 #[test]
 fn system_page_records_events_freeze_metrics_and_input_pad() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -246,7 +246,7 @@ fn system_page_records_events_freeze_metrics_and_input_pad() {
 
 #[test]
 fn automation_page_renders_ai_schema_v2_and_clean_anomaly_check() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: bool = state.get_route().set(ROUTE_AUTOMATION.to_string());
@@ -426,9 +426,9 @@ fn find_system_log_box_and_slots(app: &App) -> (NodeId, Point, Vec<NodeId>) {
 
 #[test]
 fn system_page_scrolls_smoothly_under_rapid_live_system_events_on_desktop_and_mobile() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
-        create_showcase_app_for_platform(PlatformKind::MacOs, RenderMode::Software).unwrap();
+        ShowcaseState::create_app_for_platform(PlatformKind::MacOs, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: FrameStats = app.step_frame().unwrap();
     let _: bool = state.get_route().set(ROUTE_SYSTEM.to_string());
@@ -483,9 +483,9 @@ fn system_page_scrolls_smoothly_under_rapid_live_system_events_on_desktop_and_mo
         "desktop /system audit errors: {:?}",
         desktop_report.get_findings()
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut mobile_app, mobile_state): (App, ShowcaseState) =
-        create_showcase_app_for_platform(PlatformKind::Ios, RenderMode::Software).unwrap();
+        ShowcaseState::create_app_for_platform(PlatformKind::Ios, RenderMode::Software).unwrap();
     let mwid: WindowId = mobile_app.get_window_state().get_id();
     mobile_app.queue_window_command(WindowCommand::SetSize(mwid, 390, 844));
     mobile_app.dispatch_window_event(WindowEvent::Resized(mwid, 390, 844, 2.0));
@@ -560,5 +560,5 @@ fn system_page_scrolls_smoothly_under_rapid_live_system_events_on_desktop_and_mo
         "mobile /system audit errors: {:?}",
         mobile_report.get_findings()
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

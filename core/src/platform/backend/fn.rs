@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `PlatformKind` - Active platform kind (`iPadOS` is refined dynamically on iOS via `UIDevice`).
 #[must_use]
-pub fn detect_current_platform() -> PlatformKind {
+pub(crate) fn detect_current_platform() -> PlatformKind {
     #[cfg(target_arch = "wasm32")]
     {
         PlatformKind::Web
@@ -51,7 +51,7 @@ pub fn detect_current_platform() -> PlatformKind {
 ///
 /// - `Box<dyn PlatformBackend>` - Ready-to-use native OS or web platform backend.
 #[must_use]
-pub fn create_native_platform() -> Box<dyn PlatformBackend> {
+pub(crate) fn create_native_platform() -> Box<dyn PlatformBackend> {
     #[cfg(target_arch = "wasm32")]
     {
         Box::new(WebPlatform::default())
@@ -100,7 +100,7 @@ pub fn create_native_platform() -> Box<dyn PlatformBackend> {
 ///
 /// - `Box<dyn PlatformBackend>` - Concrete native, adaptive, or emulated platform backend.
 #[must_use]
-pub fn create_platform_for_kind(kind: PlatformKind) -> Box<dyn PlatformBackend> {
+pub(crate) fn create_platform_for_kind(kind: PlatformKind) -> Box<dyn PlatformBackend> {
     match kind {
         PlatformKind::Terminal => Box::new(TerminalPlatform::with_mode(
             TerminalHostMode::InteractiveTui,
@@ -114,7 +114,7 @@ pub fn create_platform_for_kind(kind: PlatformKind) -> Box<dyn PlatformBackend> 
         PlatformKind::QuickApp => Box::new(QuickAppPlatform::default()),
         PlatformKind::Headless => Box::new(HeadlessPlatform::default()),
         other => {
-            if other == detect_current_platform() {
+            if other == GpuFrameSubmission::detect_current_platform() {
                 create_native_platform()
             } else {
                 Box::new(HeadlessPlatform::emulating(
@@ -138,7 +138,7 @@ pub fn create_platform_for_kind(kind: PlatformKind) -> Box<dyn PlatformBackend> 
 ///
 /// - `LiveResizeTrampolineGuard` - Guard restoring any prior trampoline on drop.
 #[must_use]
-pub fn install_live_resize_trampoline(
+pub(crate) fn install_live_resize_trampoline(
     callback: fn(usize, NativeLiveResizeAction),
     ctx_addr: usize,
 ) -> LiveResizeTrampolineGuard {
@@ -158,7 +158,8 @@ pub fn install_live_resize_trampoline(
 /// # Returns
 ///
 /// - `bool` - `true` when an active trampoline handled the notification synchronously; `false` when none is installed.
-pub fn notify_native_live_resize(action: NativeLiveResizeAction) -> bool {
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+pub(crate) fn notify_native_live_resize(action: NativeLiveResizeAction) -> bool {
     let entry: Option<LiveResizeTrampolineEntry> =
         LIVE_RESIZE_TRAMPOLINE.with(|slot: &Cell<Option<LiveResizeTrampolineEntry>>| slot.get());
     let Some((callback, ctx_addr)) = entry else {
@@ -189,7 +190,7 @@ pub fn notify_native_live_resize(action: NativeLiveResizeAction) -> bool {
 /// # Arguments
 ///
 /// - `Vec<NativeModalToken>` - Ordered native modal event tokens previously dequeued by `PlatformBackend::dequeue_native_events`.
-pub fn dispatch_native_modal_tokens(tokens: Vec<NativeModalToken>) {
+pub(crate) fn dispatch_native_modal_tokens(tokens: Vec<NativeModalToken>) {
     if tokens.is_empty() {
         return;
     }
@@ -239,7 +240,7 @@ pub(crate) fn pack_bgra_subrect(
 /// # Arguments
 ///
 /// - `&mut Vec<WindowEvent>` - Pending window event queue to compact in place.
-pub fn coalesce_window_events(events: &mut Vec<WindowEvent>) {
+pub(crate) fn coalesce_window_events(events: &mut Vec<WindowEvent>) {
     if events.len() < 2 {
         return;
     }
@@ -308,7 +309,7 @@ pub fn coalesce_window_events(events: &mut Vec<WindowEvent>) {
 ///
 /// - `Vec<WindowEvent>` - Coalesced events ready for dispatch (zero allocations when empty).
 #[must_use]
-pub fn drain_events_preserving_capacity(queue: &mut Vec<WindowEvent>) -> Vec<WindowEvent> {
+pub(crate) fn drain_events_preserving_capacity(queue: &mut Vec<WindowEvent>) -> Vec<WindowEvent> {
     if queue.is_empty() {
         return Vec::new();
     }
@@ -333,8 +334,9 @@ pub fn drain_events_preserving_capacity(queue: &mut Vec<WindowEvent>) -> Vec<Win
 /// # Returns
 ///
 /// - `bool` - `true` when GPU upload is required; `false` when the resident GPU texture is already up to date.
+#[cfg(any(not(target_os = "android"), test))]
 #[must_use]
-pub fn should_upload_atlas(
+pub(crate) fn should_upload_atlas(
     cached_rev: u64,
     cached_w: u32,
     cached_h: u32,
@@ -362,7 +364,7 @@ pub fn should_upload_atlas(
 ///
 /// - `(u32, u32, u32, u32)` - Clamped scissor `(x, y, width, height)` inside the viewport.
 #[must_use]
-pub fn compute_clamped_scissor_rect(
+pub(crate) fn compute_clamped_scissor_rect(
     scissor: Rect,
     viewport_width: u32,
     viewport_height: u32,
@@ -395,7 +397,7 @@ pub fn compute_clamped_scissor_rect(
 /// - `u32` - Sub-rectangle height in pixels.
 /// - `bool` - When `true`, forces output alpha channel to `0xFF` (`XRGB8888`).
 /// - `&mut Vec<u8>` - Reusable destination staging buffer filled in place.
-pub fn pack_rgba_subrect_to_bgra_into(
+pub(crate) fn pack_rgba_subrect_to_bgra_into(
     framebuffer: &Framebuffer,
     x0: u32,
     y0: u32,
@@ -461,7 +463,7 @@ pub fn pack_rgba_subrect_to_bgra_into(
 /// - `&Framebuffer` - Source RGBA8 framebuffer providing physical bounds.
 /// - `DamageRegion` - Frame damage region (empty, partial multi-rect, or full-frame).
 /// - `&mut Vec<(u32, u32, u32, u32)>` - Reusable output vector cleared and populated in place.
-pub fn normalize_damage_rects_into(
+pub(crate) fn normalize_damage_rects_into(
     framebuffer: &Framebuffer,
     damage: DamageRegion,
     out: &mut Vec<(u32, u32, u32, u32)>,
@@ -515,7 +517,7 @@ pub fn normalize_damage_rects_into(
 ///
 /// - `usize` - Number of 256-texel texture rows populated (`0` when `morph_deltas` is empty).
 #[must_use]
-pub fn pack_pbr_morph_deltas_into(morph_deltas: &[[f32; 4]], out: &mut Vec<f32>) -> usize {
+pub(crate) fn pack_pbr_morph_deltas_into(morph_deltas: &[[f32; 4]], out: &mut Vec<f32>) -> usize {
     if morph_deltas.is_empty() {
         out.clear();
         return 0;
@@ -542,7 +544,7 @@ pub fn pack_pbr_morph_deltas_into(morph_deltas: &[[f32; 4]], out: &mut Vec<f32>)
 ///
 /// - `usize` - Number of 256-texel texture rows populated (`0` when `bones` is empty).
 #[must_use]
-pub fn pack_pbr_bone_matrices_into(bones: &[[f32; 16]], out: &mut Vec<f32>) -> usize {
+pub(crate) fn pack_pbr_bone_matrices_into(bones: &[[f32; 16]], out: &mut Vec<f32>) -> usize {
     if bones.is_empty() {
         out.clear();
         return 0;
@@ -570,7 +572,7 @@ pub fn pack_pbr_bone_matrices_into(bones: &[[f32; 16]], out: &mut Vec<f32>) -> u
 ///
 /// - `bool` - `true` when any batch contains a `PrimKind::BackdropBlur` primitive.
 #[must_use]
-pub fn flatten_gpu_batches_into(
+pub(crate) fn flatten_gpu_batches_into(
     batches: &[GpuBatch],
     out_prims: &mut Vec<GpuPrimitiveInstance>,
     out_ranges: &mut Vec<(u32, u32, Rect, [f32; 2], bool)>,
@@ -865,7 +867,7 @@ pub(crate) fn host_apply_common_window_state(
 /// - `Option<PathBuf>` - Resolved preferences JSON path when a root directory is available.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_default_prefs_path_for(
+pub(crate) fn resolve_default_prefs_path_for(
     env_override: Option<&str>,
     home: Option<&str>,
     xdg_config: Option<&str>,
@@ -926,7 +928,7 @@ pub fn resolve_default_prefs_path_for(
 /// - `Option<PathBuf>` - Target preferences JSON file path.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn resolve_default_prefs_path() -> Option<PathBuf> {
+pub(crate) fn resolve_default_prefs_path() -> Option<PathBuf> {
     let env_override: Option<String> = env::var(ENV_EUV_PREFS_PATH).ok();
     let home: Option<String> = env::var(PREFS_ENV_HOME)
         .ok()
@@ -954,7 +956,7 @@ pub fn resolve_default_prefs_path() -> Option<PathBuf> {
 /// - `BTreeMap<String, String>` - Loaded key-value entries.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn load_prefs_json_map(path: &Path) -> BTreeMap<String, String> {
+pub(crate) fn load_prefs_json_map(path: &Path) -> BTreeMap<String, String> {
     let Ok(raw_text) = fs::read_to_string(path) else {
         return BTreeMap::new();
     };
@@ -981,7 +983,7 @@ pub fn load_prefs_json_map(path: &Path) -> BTreeMap<String, String> {
 ///
 /// - `Result<(), PlatformError>` - Atomic write status.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_prefs_json_map_atomic(
+pub(crate) fn save_prefs_json_map_atomic(
     path: &Path,
     entries: &BTreeMap<String, String>,
 ) -> Result<(), PlatformError> {
@@ -1143,7 +1145,7 @@ pub(crate) fn disk_prefs_clear(custom_path: Option<&Path>) -> Result<(), Platfor
 ///
 /// - `Option<ThemeMode>` - Parsed theme mode when recognized.
 #[must_use]
-pub fn parse_theme_mode_token(raw: &str) -> Option<ThemeMode> {
+pub(crate) fn parse_theme_mode_token(raw: &str) -> Option<ThemeMode> {
     let lower: String = raw.trim().to_ascii_lowercase();
     match lower.as_str() {
         THEME_TOKEN_DARK | "prefer-dark" | "night" | "darkaqua" | "1" | THEME_TOKEN_TRUE => {
@@ -1166,7 +1168,7 @@ pub fn parse_theme_mode_token(raw: &str) -> Option<ThemeMode> {
 ///
 /// - `Option<ThemeMode>` - Detected dark or light background theme when parseable.
 #[must_use]
-pub fn parse_colorfgbg_theme(raw: &str) -> Option<ThemeMode> {
+pub(crate) fn parse_colorfgbg_theme(raw: &str) -> Option<ThemeMode> {
     let bg_str: &str = raw
         .split(';')
         .map(str::trim)
@@ -1209,7 +1211,7 @@ pub fn parse_colorfgbg_theme(raw: &str) -> Option<ThemeMode> {
 ///
 /// - `Option<ThemeMode>` - Parsed dark or light preference when declared.
 #[must_use]
-pub fn parse_gtk_settings_ini_theme(contents: &str) -> Option<ThemeMode> {
+pub(crate) fn parse_gtk_settings_ini_theme(contents: &str) -> Option<ThemeMode> {
     for raw_line in contents.lines() {
         let trimmed: &str = raw_line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
@@ -1247,7 +1249,7 @@ pub fn parse_gtk_settings_ini_theme(contents: &str) -> Option<ThemeMode> {
 ///
 /// - `ThemeMode` - Resolved Linux appearance mode (`ThemeMode::Light` fallback).
 #[must_use]
-pub fn parse_linux_theme_hints(
+pub(crate) fn parse_linux_theme_hints(
     euv_theme: Option<&str>,
     gtk_theme: Option<&str>,
     desktop_hint: Option<&str>,
@@ -1300,7 +1302,7 @@ pub fn parse_linux_theme_hints(
 ///
 /// - `ThemeMode` - Resolved Windows appearance mode.
 #[must_use]
-pub fn parse_windows_light_theme_registry(reg_value: Option<u32>) -> ThemeMode {
+pub(crate) fn parse_windows_light_theme_registry(reg_value: Option<u32>) -> ThemeMode {
     match reg_value {
         Some(dword) => parse_windows_apps_use_light_theme(dword),
         None => ThemeMode::Light,
@@ -1317,8 +1319,9 @@ pub fn parse_windows_light_theme_registry(reg_value: Option<u32>) -> ThemeMode {
 /// # Returns
 ///
 /// - `ThemeMode` - Resolved macOS appearance mode.
+#[cfg(any(target_os = "macos", test))]
 #[must_use]
-pub fn parse_macos_appearance_name(
+pub(crate) fn parse_macos_appearance_name(
     appearance_name: Option<&str>,
     apple_interface_style: Option<&str>,
 ) -> ThemeMode {
@@ -1349,7 +1352,7 @@ pub fn parse_macos_appearance_name(
 /// - `ThemeMode` - Detected Linux appearance mode.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn detect_linux_system_theme() -> ThemeMode {
+pub(crate) fn detect_linux_system_theme() -> ThemeMode {
     let euv_theme: Option<String> = env::var(ENV_EUV_SYSTEM_THEME).ok();
     let gtk_theme: Option<String> = env::var(PREFS_ENV_GTK_THEME).ok();
     let desktop_hint: Option<String> = env::var(PREFS_ENV_ADW_DEBUG_COLOR_SCHEME)
@@ -1394,7 +1397,7 @@ pub fn detect_linux_system_theme() -> ThemeMode {
 /// - `ThemeMode` - Resolved terminal appearance mode.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn detect_terminal_system_theme(default_mode: ThemeMode) -> ThemeMode {
+pub(crate) fn detect_terminal_system_theme(default_mode: ThemeMode) -> ThemeMode {
     if let Ok(raw_override) = env::var(ENV_EUV_SYSTEM_THEME)
         && let Some(mode) = parse_theme_mode_token(raw_override.as_str())
     {
@@ -1419,7 +1422,7 @@ pub fn detect_terminal_system_theme(default_mode: ThemeMode) -> ThemeMode {
 ///
 /// - `Option<char>` - Decoded non-control Unicode scalar (including supplementary-plane emoji), or `None` when awaiting a trailing surrogate or filtering control codes.
 #[must_use]
-pub fn decode_utf16_wm_char(pending_high: &mut Option<u16>, code_unit: u16) -> Option<char> {
+pub(crate) fn decode_utf16_wm_char(pending_high: &mut Option<u16>, code_unit: u16) -> Option<char> {
     if (0xD800..=0xDBFF).contains(&code_unit) {
         *pending_high = Some(code_unit);
         return None;

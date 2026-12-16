@@ -112,7 +112,7 @@ fn sanitize_ccw_profile(profile_2d: &[Vec2]) -> Vec<Vec2> {
 ///
 /// - `Vec<[usize; 3]>` - Counter-clockwise triangle index triplets referencing `profile_2d`.
 #[must_use]
-pub fn triangulate_polygon_2d(profile_2d: &[Vec2]) -> Vec<[usize; 3]> {
+pub(crate) fn triangulate_polygon_2d(profile_2d: &[Vec2]) -> Vec<[usize; 3]> {
     let n: usize = profile_2d.len();
     if n < 3 {
         return Vec::new();
@@ -262,7 +262,7 @@ fn sample_scale_curve(scale_curve: &[f32], t: f32) -> f32 {
 ///
 /// - `Mesh3D` - Watertight outward-wound extruded 3D mesh with ear-clipped end caps.
 #[must_use]
-pub fn extrude_profile(
+pub(crate) fn extrude_profile(
     profile_2d: &[Vec2],
     depth: f32,
     bevel_size: f32,
@@ -438,7 +438,7 @@ pub fn extrude_profile(
 ///
 /// - `Mesh3D` - Outward-wound revolved surface or closed solid mesh.
 #[must_use]
-pub fn lathe_revolve(profile_2d: &[Vec2], segments: u32, sweep_angle: f32) -> Mesh3D {
+pub(crate) fn lathe_revolve(profile_2d: &[Vec2], segments: u32, sweep_angle: f32) -> Mesh3D {
     if profile_2d.len() < 2 {
         return Mesh3D::from_parts(
             SPLINE_NAME_LATHE.to_string(),
@@ -559,7 +559,7 @@ pub fn lathe_revolve(profile_2d: &[Vec2], segments: u32, sweep_angle: f32) -> Me
 ///
 /// - `Mesh3D` - Watertight outward-wound swept tube mesh with end caps when the spline is open.
 #[must_use]
-pub fn sweep_along_spline(
+pub(crate) fn sweep_along_spline(
     profile_2d: &[Vec2],
     spline: &Spline3D,
     samples: u32,
@@ -829,7 +829,7 @@ fn append_ring_cap_3d(
 ///
 /// - `Mesh3D` - Watertight outward-wound lofted 3D mesh with end caps when `closed` is `false`.
 #[must_use]
-pub fn loft_profiles(profiles_3d: &[Vec<Vec3>], closed: bool) -> Mesh3D {
+pub(crate) fn loft_profiles(profiles_3d: &[Vec<Vec3>], closed: bool) -> Mesh3D {
     let valid_rings: Vec<&Vec<Vec3>> = profiles_3d
         .iter()
         .filter(|r: &&Vec<Vec3>| r.len() >= 3)

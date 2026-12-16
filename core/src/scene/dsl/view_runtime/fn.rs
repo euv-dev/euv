@@ -7,7 +7,7 @@ use super::*;
 /// - `NodeId` - Created container node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_view_default() -> NodeId {
+pub(crate) fn mount_view_default() -> NodeId {
     mount_view(Style::default())
 }
 
@@ -22,7 +22,7 @@ pub fn mount_view_default() -> NodeId {
 /// - `NodeId` - Created container node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_view(style: Style) -> NodeId {
+pub(crate) fn mount_view(style: Style) -> NodeId {
     with_current_context(|context: &Context| {
         context.get_scene().with_write(
             |tree: &mut SceneTree| tree.create_view(style),
@@ -38,7 +38,7 @@ pub fn mount_view(style: Style) -> NodeId {
 /// - `NodeId` - Created row container node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_row_default() -> NodeId {
+pub(crate) fn mount_row_default() -> NodeId {
     mount_view(Style::default())
 }
 
@@ -53,7 +53,7 @@ pub fn mount_row_default() -> NodeId {
 /// - `NodeId` - Created row container node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_row(mut style: Style) -> NodeId {
+pub(crate) fn mount_row(mut style: Style) -> NodeId {
     let layout: &mut LayoutStyle = style.get_mut_layout();
     if layout.get_display() != Display::None {
         layout.set_display(Display::Flex);
@@ -69,7 +69,7 @@ pub fn mount_row(mut style: Style) -> NodeId {
 /// - `NodeId` - Created column container node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_column_default() -> NodeId {
+pub(crate) fn mount_column_default() -> NodeId {
     let mut style: Style = Style::default();
     style
         .get_mut_layout()
@@ -88,7 +88,7 @@ pub fn mount_column_default() -> NodeId {
 /// - `NodeId` - Created column container node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_column(mut style: Style) -> NodeId {
+pub(crate) fn mount_column(mut style: Style) -> NodeId {
     let layout: &mut LayoutStyle = style.get_mut_layout();
     if layout.get_display() != Display::None {
         layout.set_display(Display::Flex);
@@ -104,7 +104,7 @@ pub fn mount_column(mut style: Style) -> NodeId {
 /// - `NodeId` - Created grid container node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_grid_default() -> NodeId {
+pub(crate) fn mount_grid_default() -> NodeId {
     let mut style: Style = Style::default();
     style
         .get_mut_layout()
@@ -124,7 +124,7 @@ pub fn mount_grid_default() -> NodeId {
 /// - `NodeId` - Created grid container node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_grid(mut style: Style) -> NodeId {
+pub(crate) fn mount_grid(mut style: Style) -> NodeId {
     let layout: &mut LayoutStyle = style.get_mut_layout();
     if layout.get_display() != Display::Grid && layout.get_display() != Display::None {
         layout.set_display(Display::Grid).set_grid_columns(2);
@@ -139,7 +139,7 @@ pub fn mount_grid(mut style: Style) -> NodeId {
 /// - `NodeId` - Created scroll container node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_scroll_default() -> NodeId {
+pub(crate) fn mount_scroll_default() -> NodeId {
     let mut style: Style = Style::default();
     style
         .get_mut_layout()
@@ -158,7 +158,7 @@ pub fn mount_scroll_default() -> NodeId {
 /// - `NodeId` - Created scroll container node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_scroll(style: Style) -> NodeId {
+pub(crate) fn mount_scroll(style: Style) -> NodeId {
     with_current_context(|context: &Context| {
         context.get_scene().with_write(
             |tree: &mut SceneTree| tree.create_scroll_view(style),
@@ -174,7 +174,7 @@ pub fn mount_scroll(style: Style) -> NodeId {
 /// - `NodeId` - Created portal node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_portal_default() -> NodeId {
+pub(crate) fn mount_portal_default() -> NodeId {
     mount_portal(Style::default())
 }
 
@@ -189,7 +189,7 @@ pub fn mount_portal_default() -> NodeId {
 /// - `NodeId` - Created portal node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_portal(style: Style) -> NodeId {
+pub(crate) fn mount_portal(style: Style) -> NodeId {
     with_current_context(|context: &Context| {
         context.get_scene().with_write(
             |tree: &mut SceneTree| tree.create_portal(style),
@@ -205,7 +205,7 @@ pub fn mount_portal(style: Style) -> NodeId {
 /// - `NodeId` - Created fragment node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_fragment() -> NodeId {
+pub(crate) fn mount_fragment() -> NodeId {
     with_current_context(|context: &Context| {
         context.get_scene().with_write(
             |tree: &mut SceneTree| tree.create_fragment(),
@@ -225,7 +225,7 @@ pub fn mount_fragment() -> NodeId {
 /// - `NodeId` - Created text node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_plain_text_str(content: &str) -> NodeId {
+pub(crate) fn mount_plain_text_str(content: &str) -> NodeId {
     mount_text_str(content, Style::default())
 }
 
@@ -241,7 +241,7 @@ pub fn mount_plain_text_str(content: &str) -> NodeId {
 /// - `NodeId` - Created text node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_text_str(content: &str, style: Style) -> NodeId {
+pub(crate) fn mount_text_str(content: &str, style: Style) -> NodeId {
     let owned_text: String = content.to_string();
     with_current_context(|context: &Context| {
         context.get_scene().with_write(
@@ -263,7 +263,7 @@ pub fn mount_text_str(content: &str, style: Style) -> NodeId {
 /// - `NodeId` - Created input node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_input_node(state: InputNodeState, style: Style) -> NodeId {
+pub(crate) fn mount_input_node(state: InputNodeState, style: Style) -> NodeId {
     with_current_context(|context: &Context| {
         context.get_scene().with_write(
             |tree: &mut SceneTree| tree.create_input(state, style),
@@ -284,7 +284,7 @@ pub fn mount_input_node(state: InputNodeState, style: Style) -> NodeId {
 /// - `NodeId` - Created image node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_image_node(buffer: ImageBuffer, style: Style) -> NodeId {
+pub(crate) fn mount_image_node(buffer: ImageBuffer, style: Style) -> NodeId {
     with_current_context(|context: &Context| {
         context.get_scene().with_write(
             |tree: &mut SceneTree| tree.create_image(buffer, style),
@@ -306,7 +306,7 @@ pub fn mount_image_node(buffer: ImageBuffer, style: Style) -> NodeId {
 /// - `NodeId` - Created canvas node handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn mount_canvas_node(
+pub(crate) fn mount_canvas_node(
     style: Style,
     caching: CanvasCaching,
     painter: CanvasDrawCallback,
@@ -332,7 +332,7 @@ pub fn mount_canvas_node(
 ///
 /// - `NodeId` - Mounted dynamic component slot node handle.
 #[must_use]
-pub fn mount_dynamic_slot(
+pub(crate) fn mount_dynamic_slot(
     slot_id: String,
     style: Style,
     hub: Option<DynamicUpdateHub>,
@@ -359,7 +359,7 @@ pub fn mount_dynamic_slot(
 ///
 /// - `NodeId` - Mounted dynamic page slot node handle.
 #[must_use]
-pub fn mount_dynamic_page_slot(
+pub(crate) fn mount_dynamic_page_slot(
     route: String,
     style: Style,
     hub: Option<DynamicUpdateHub>,
@@ -379,7 +379,7 @@ pub fn mount_dynamic_page_slot(
 ///
 /// - `DynamicSlotFallback` - Shared empty view fallback builder.
 #[must_use]
-pub fn empty_slot_fallback() -> DynamicSlotFallback {
+pub(crate) fn empty_slot_fallback() -> DynamicSlotFallback {
     Rc::new(mount_view_default)
 }
 
@@ -389,7 +389,7 @@ pub fn empty_slot_fallback() -> DynamicSlotFallback {
 ///
 /// - `NodeId` - Mounted full-width column wrapper node.
 #[must_use]
-pub fn mount_slot_fallback_column() -> NodeId {
+pub(crate) fn mount_slot_fallback_column() -> NodeId {
     let mut style: Style = Style::default();
     style
         .get_mut_layout()
@@ -405,7 +405,7 @@ pub fn mount_slot_fallback_column() -> NodeId {
 /// - `NodeId` - Parent container node handle.
 /// - `NodeId` - Child node handle to attach.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn append_view_child(parent: NodeId, child: NodeId) {
+pub(crate) fn append_view_child(parent: NodeId, child: NodeId) {
     with_current_context(|context: &Context| {
         context.get_scene().with_write(
             |tree: &mut SceneTree| {
@@ -423,7 +423,7 @@ pub fn append_view_child(parent: NodeId, child: NodeId) {
 /// - `NodeId` - Parent container node handle.
 /// - `&[NodeId]` - Ordered child node handles to attach.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn append_view_children(parent: NodeId, children: &[NodeId]) {
+pub(crate) fn append_view_children(parent: NodeId, children: &[NodeId]) {
     if children.is_empty() {
         return;
     }
@@ -443,7 +443,7 @@ pub fn append_view_children(parent: NodeId, children: &[NodeId]) {
 ///
 /// - `NodeId` - Parent container node handle.
 /// - `Iter` - Iterable of mountable `Component` items.
-pub fn mount_spread_into<Iter, Item>(parent: NodeId, items: Iter)
+pub(crate) fn mount_spread_into<Iter, Item>(parent: NodeId, items: Iter)
 where
     Iter: IntoIterator<Item = Item>,
     Item: Component,
@@ -458,7 +458,7 @@ where
 ///
 /// - `&mut Vec<NodeId>` - Target child accumulator.
 /// - `Iter` - Iterable of mountable `Component` items.
-pub fn extend_spread_into<Iter, Item>(batch: &mut Vec<NodeId>, items: Iter)
+pub(crate) fn extend_spread_into<Iter, Item>(batch: &mut Vec<NodeId>, items: Iter)
 where
     Iter: IntoIterator<Item = Item>,
     Item: Component,
@@ -477,7 +477,7 @@ where
 /// - `EventHandler` - Shared boxed event callback.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn into_ui_event_handler<HandlerFn>(handler: HandlerFn) -> EventHandler
+pub(crate) fn into_ui_event_handler<HandlerFn>(handler: HandlerFn) -> EventHandler
 where
     HandlerFn: FnMut(&Event) + 'static,
 {
@@ -495,7 +495,7 @@ where
 /// - `CanvasDrawCallback` - Shared boxed canvas painter callback.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn into_canvas_painter<PainterFn>(painter: PainterFn) -> CanvasDrawCallback
+pub(crate) fn into_canvas_painter<PainterFn>(painter: PainterFn) -> CanvasDrawCallback
 where
     PainterFn: FnMut(Rect, &mut DisplayList) + 'static,
 {
@@ -509,7 +509,7 @@ where
 /// - `NodeId` - Target scene node handle.
 /// - `EventHandler` - Click callback handler.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn bind_node_on_click(node: NodeId, handler: EventHandler) {
+pub(crate) fn bind_node_on_click(node: NodeId, handler: EventHandler) {
     with_current_context(|context: &Context| {
         context.get_scene().with_write(
             |tree: &mut SceneTree| {
@@ -539,7 +539,7 @@ pub fn bind_node_on_click(node: NodeId, handler: EventHandler) {
 /// - `NodeId` - Unmodified `parent` handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn finish_node_child(parent: NodeId, child: NodeId) -> NodeId {
+pub(crate) fn finish_node_child(parent: NodeId, child: NodeId) -> NodeId {
     append_view_child(parent, child);
     parent
 }
@@ -556,7 +556,7 @@ pub fn finish_node_child(parent: NodeId, child: NodeId) -> NodeId {
 /// - `NodeId` - Unmodified `parent` handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn finish_node_children(parent: NodeId, children: &[NodeId]) -> NodeId {
+pub(crate) fn finish_node_children(parent: NodeId, children: &[NodeId]) -> NodeId {
     append_view_children(parent, children);
     parent
 }
@@ -573,7 +573,7 @@ pub fn finish_node_children(parent: NodeId, children: &[NodeId]) -> NodeId {
 /// - `NodeId` - Unmodified `node` handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn finish_node_on_click(node: NodeId, handler: EventHandler) -> NodeId {
+pub(crate) fn finish_node_on_click(node: NodeId, handler: EventHandler) -> NodeId {
     bind_node_on_click(node, handler);
     node
 }
@@ -590,7 +590,7 @@ pub fn finish_node_on_click(node: NodeId, handler: EventHandler) -> NodeId {
 /// - `NodeId` - Unmodified `node` handle.
 #[must_use]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
-pub fn finish_node_patch(node: NodeId, patch: NodeInitPatch) -> NodeId {
+pub(crate) fn finish_node_patch(node: NodeId, patch: NodeInitPatch) -> NodeId {
     apply_node_init_patch(node, patch);
     node
 }
@@ -601,7 +601,7 @@ pub fn finish_node_patch(node: NodeId, patch: NodeInitPatch) -> NodeId {
 ///
 /// - `NodeId` - Target scene node handle.
 /// - `NodeInitPatch` - Accumulated event and accessibility modifiers.
-pub fn apply_node_init_patch(node: NodeId, patch: NodeInitPatch) {
+pub(crate) fn apply_node_init_patch(node: NodeId, patch: NodeInitPatch) {
     let NodeInitPatch {
         focusable,
         on_click,

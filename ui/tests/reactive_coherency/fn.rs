@@ -56,7 +56,7 @@ fn switch_parts(app: &App, switch_root: NodeId) -> (NodeId, NodeId, Option<NodeI
 
 #[test]
 fn switch_click_thumb_track_and_label_updates_state_layout_and_pixels() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let checked: Signal<bool> = Signal::new(false);
     let mut app: App = make_ui_app(360, 180);
@@ -71,7 +71,7 @@ fn switch_click_thumb_track_and_label_updates_state_layout_and_pixels() {
             }
         };
         sw_c.set(node_id);
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -139,7 +139,7 @@ fn switch_click_thumb_track_and_label_updates_state_layout_and_pixels() {
 
 #[test]
 fn switch_inside_scrolled_view_toggles_layout_and_pixels_on_every_click() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let checked: Signal<bool> = Signal::new(false);
     let mut app: App = make_ui_app(360, 220);
@@ -156,7 +156,7 @@ fn switch_inside_scrolled_view_toggles_layout_and_pixels_on_every_click() {
             }
         };
         sw_c.set(node_id);
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -240,9 +240,9 @@ fn switch_inside_scrolled_view_toggles_layout_and_pixels_on_every_click() {
 
 #[test]
 fn switch_after_freeze_route_switch_and_multihop_theme_switch_updates_pixels() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
-    let tokens_init: ThemeTokens = untracked(|| theme.get_tokens().get());
+    let tokens_init: ThemeTokens = ReactiveRuntime::untracked(|| theme.get_tokens().get());
     let checked: Signal<bool> = Signal::new(false);
     let router: EuvRouter = EuvRouter::new("/").with_default_retention(PageRetention::Freeze);
     let router_c: EuvRouter = router.clone();
@@ -262,7 +262,7 @@ fn switch_after_freeze_route_switch_and_multihop_theme_switch_updates_pixels() {
                         }
                     };
                     sw_c.set(node_id);
-                    let mut ctx: Context = current_context();
+                    let mut ctx: Context = Context::current();
                     let page: NodeId = ctx.view(style! {
                         Flex::Direction(FlexDirection::Column)
                         Width::Size(Length::Percent(100.0))
@@ -339,7 +339,7 @@ fn switch_after_freeze_route_switch_and_multihop_theme_switch_updates_pixels() {
 
 #[test]
 fn switch_reentrant_signal_update_during_scene_borrow_updates_pixels_and_keeps_click_working() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let checked: Signal<bool> = Signal::new(false);
     let mut app: App = make_ui_app(320, 140);
@@ -354,7 +354,7 @@ fn switch_reentrant_signal_update_during_scene_borrow_updates_pixels_and_keeps_c
             }
         };
         sw_c.set(node_id);
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -428,7 +428,7 @@ fn switch_reentrant_signal_update_during_scene_borrow_updates_pixels_and_keeps_c
 
 #[test]
 fn checkbox_radio_tabs_slider_and_reactive_text_update_pixels_on_interaction() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let cb_checked: Signal<bool> = Signal::new(false);
     let radio_sel: Signal<usize> = Signal::new(0);
@@ -474,7 +474,7 @@ fn checkbox_radio_tabs_slider_and_reactive_text_update_pixels_on_interaction() {
                 tokens: tokens
             }
         };
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let status_node: NodeId = ctx.reactive_text(
             style! {
                 Text::Size(Length::Number(14.0))
@@ -562,7 +562,7 @@ fn checkbox_radio_tabs_slider_and_reactive_text_update_pixels_on_interaction() {
 
 #[test]
 fn checkbox_inside_cached_card_updates_retained_static_checkmark_pixels() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let cb_checked: Signal<bool> = Signal::new(false);
     let cb_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -584,7 +584,7 @@ fn checkbox_inside_cached_card_updates_retained_static_checkmark_pixels() {
                 { node_id }
             }
         };
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))

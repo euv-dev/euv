@@ -10,7 +10,7 @@ fn platform_kind_supports_all_13_targets_and_capabilities_matrix() {
         let id: &str = kind.as_str();
         assert_eq!(PlatformKind::from_str_id(id), Some(kind));
         let caps: PlatformCapabilities = PlatformCapabilities::for_platform(kind);
-        let backend: Box<dyn PlatformBackend> = create_platform_for_kind(kind);
+        let backend: Box<dyn PlatformBackend> = GpuFrameSubmission::create_platform_for_kind(kind);
         assert_eq!(backend.kind(), kind);
         if kind.is_wearable() {
             assert!(caps.get_rotary_input());
@@ -308,7 +308,7 @@ fn wearable_all_vendors_round_safe_area_crown_aod_and_gestures() {
         assert!((WEARABLE_MIN_COMPACT_SCALE..=WEARABLE_MAX_COMPACT_SCALE).contains(&scale));
     }
     let round_chin: SafeAreaInsets =
-        compute_wearable_safe_area(WearableShape::Round, 200.0, 200.0, 40.0);
+        WearablePlatform::compute_safe_area(WearableShape::Round, 200.0, 200.0, 40.0);
     assert!(round_chin.get_bottom() >= 40.0);
     let mut watch: WearablePlatform = WearablePlatform::for_vendor(WearableVendor::WearOs);
     let _: WindowState = watch
@@ -900,7 +900,7 @@ fn harmony_pc_miniapp_13_quickapp_wearable_and_ios_metal_archive_guard() {
         KeyCode::Character('a')
     );
     assert_eq!(
-        harmony_cursor_to_pointer_style(CursorIcon::Pointer),
+        HarmonyPlatform::cursor_to_pointer_style(CursorIcon::Pointer),
         HARMONY_POINTER_STYLE_HAND_POINTING
     );
     pc.apply_command(WindowCommand::SetTitle(wid, "Euv Harmony PC".to_string()))

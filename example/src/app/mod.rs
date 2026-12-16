@@ -8,8 +8,12 @@ mod r#struct;
 #[cfg(target_arch = "wasm32")]
 mod r#type;
 
-pub use {r#const::*, r#enum::*, r#fn::*, r#struct::*};
+#[cfg(target_arch = "wasm32")]
+pub use r#fn::*;
+pub use {r#const::*, r#enum::*, r#struct::*};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use r#fn::*;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use {r#static::*, r#type::*};
 

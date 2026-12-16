@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `&'static str` - Concise solver display label.
 #[must_use]
-pub fn fluid_solver_label(solver: EuvFluidSolverKind) -> &'static str {
+pub(crate) fn fluid_solver_label(solver: EuvFluidSolverKind) -> &'static str {
     match solver {
         EuvFluidSolverKind::OceanBuoyancy => FLUID_VP_SOLVER_OCEAN,
         EuvFluidSolverKind::SphLiquid => FLUID_VP_SOLVER_SPH,
@@ -30,7 +30,11 @@ pub fn fluid_solver_label(solver: EuvFluidSolverKind) -> &'static str {
 ///
 /// - `(u32, u32)` - Multiple-of-8 `(width, height)` pixel dimensions (`>= 512x288` native, `>= 480x270` wasm).
 #[must_use]
-pub fn compute_fluid_target_dims(bounds: Rect, scale_factor: f32, fullscreen: bool) -> (u32, u32) {
+pub(crate) fn compute_fluid_target_dims(
+    bounds: Rect,
+    scale_factor: f32,
+    fullscreen: bool,
+) -> (u32, u32) {
     let bw: f32 = bounds.get_width();
     let bh: f32 = bounds.get_height();
     let aspect: f32 = if bw.is_finite() && bh.is_finite() && bw >= 32.0 && bh >= 32.0 {
@@ -687,7 +691,7 @@ pub(crate) fn rasterize_ocean_and_wake(
         let view: FluidRgbaMutView = FluidRgbaMutView {
             ptr: out_rgba.as_mut_ptr(),
         };
-        global_engine_worker_pool().parallel_for_chunks(
+        EngineWorkerPool::global().parallel_for_chunks(
             height_px,
             8,
             |band_start: usize, band_end: usize, _: usize| {
@@ -979,7 +983,7 @@ pub(crate) fn rasterize_sph_basin_hd(
         let view: FluidRgbaMutView = FluidRgbaMutView {
             ptr: out_rgba.as_mut_ptr(),
         };
-        global_engine_worker_pool().parallel_for_chunks(
+        EngineWorkerPool::global().parallel_for_chunks(
             height_px,
             16,
             |band_start: usize, band_end: usize, _: usize| {

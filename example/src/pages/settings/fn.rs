@@ -14,7 +14,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let pref_sig: Signal<ThemeModePreference> = state.get_theme().get_mode_preference();
-    let sys_dark_sig: Signal<bool> = current_context().get_system_prefers_dark();
+    let sys_dark_sig: Signal<bool> = Context::current().get_system_prefers_dark();
     let state_mode: ShowcaseState = state.clone();
     let initial_mode_idx: usize = match pref_sig.get_untracked() {
         ThemeModePreference::Light => 0,
@@ -88,7 +88,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
             })
             .mount();
     let contrast_sample_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         style! {
@@ -103,7 +103,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         }
     };
     let contrast_head_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(13.0))
@@ -112,7 +112,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         }
     };
     let contrast_body_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -124,7 +124,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         Space::Gap(Length::Number(SPACE_SM))
     };
     let section_heading_style = move || -> Style {
-        let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(13.5))
@@ -133,7 +133,7 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         }
     };
     let section_sub_style = move || -> Style {
-        let live_p: ThemePalette = use_live_tokens(tokens).get_palette();
+        let live_p: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -269,10 +269,10 @@ pub(crate) fn mount_settings_appearance_card(state: &ShowcaseState, tokens: Them
         contrast_head_node,
         contrast_body_node,
     ];
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(tree, &owned_theme_nodes);
+            UiThemeState::mark_owned(tree, &owned_theme_nodes);
             tree.attach_scope(card_node, sync_scope);
         },
         (),
@@ -418,9 +418,9 @@ pub(crate) fn mount_settings_runtime_card(
     tokens: ThemeTokens,
 ) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
-    let platform: PlatformKind = current_platform();
-    let vp_now: Size = use_viewport_size().get_untracked();
-    let sa_now: SafeAreaInsets = use_safe_area().get_untracked();
+    let platform: PlatformKind = Context::current_platform();
+    let vp_now: Size = EuvHooks::use_viewport_size().get_untracked();
+    let sa_now: SafeAreaInsets = SystemEventSubscription::use_safe_area().get_untracked();
     let state_reset: ShowcaseState = state.clone();
     let diag_node: NodeId = EuvDescriptions::new(
         vec![
@@ -451,7 +451,7 @@ pub(crate) fn mount_settings_runtime_card(
     .mount();
     let action_log_text = move || -> String { action_log.get() };
     let on_open_github = move |_: &Event| {
-        let _: bool = open_external_url(PROJECT_GITHUB_URL);
+        let _: bool = SystemCapabilities::open_external_url(PROJECT_GITHUB_URL);
         let _: bool = action_log.set(SETTINGS_ACTION_LOG_GITHUB.to_string());
     };
     let on_reset_defaults = move |_: &Event| {
@@ -707,7 +707,7 @@ pub(crate) fn mount_settings_adaptive_render_card(
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(card_node, sync_scope);
@@ -728,7 +728,7 @@ pub(crate) fn mount_settings_adaptive_render_card(
 ///
 /// - `NodeId` - Mounted hot-update status card handle.
 pub(crate) fn mount_settings_hot_update_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let config_spec: HotUpdateProxyConfig = resolve_proxy_env();
+    let config_spec: HotUpdateProxyConfig = UpdateClientConfig::resolve_proxy_env();
     let proxy_label: &str = config_spec
         .proxy_url_str()
         .unwrap_or(SETTINGS_HOT_DIRECT_PROXY);
@@ -781,7 +781,7 @@ pub(crate) fn mount_settings_hot_update_card(state: &ShowcaseState, tokens: Them
 /// # Returns
 ///
 /// - `NodeId` - Mounted settings page container handle.
-pub fn mount_settings_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_settings_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let action_log: Signal<String> = Signal::new(SETTINGS_ACTION_LOG_READY.to_string());
     let appearance_card: NodeId = mount_settings_appearance_card(state, tokens);
     let chrome_card: NodeId = mount_settings_chrome_card(state, tokens);
@@ -798,19 +798,19 @@ pub fn mount_settings_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         .child(hot_update_card)
         .child(runtime_card)
         .mount();
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let prev_page_theme_key: Cell<ThemeKey> = Cell::new(init_tok.key());
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let sc_page: SceneHandle = ctx.get_scene().clone();
     let (page_theme_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let old_key: ThemeKey = prev_page_theme_key.replace(live_tok.key());
             if old_key == live_tok.key() {
                 return;
             }
             sc_page.mutate(move |tree: &mut SceneTree| {
-                start_theme_surface_transition(tree, page_node);
+                ThemeTokens::start_surface_transition(tree, page_node);
             });
         })
     });

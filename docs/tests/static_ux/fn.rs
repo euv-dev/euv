@@ -360,7 +360,7 @@ fn static_wcag_math_matches_independent_reference_ratios() {
 }
 
 fn round2_static_site() -> (DocSite, DocPage) {
-    let page: DocPage = parse_markdown_page(
+    let page: DocPage = DocPage::parse_markdown(
         "/guide/round2",
         "Guide",
         "---\ntitle: Round Two UX\norder: 1\n---\n## Overview\n\nBody.\n\n### Details\n\n```rust\nlet wide_code_value = 1;\n```\n\n| Name | Value |\n| --- | --- |\n| Wide | ABCDEFGHIJKLMNOPQRSTUVWXYZ |\n",
@@ -376,7 +376,7 @@ fn round2_static_site() -> (DocSite, DocPage) {
 #[test]
 fn round2_static_inline_toc_disclosure_tracks_heading_breakpoints() {
     let (site, page): (DocSite, DocPage) = round2_static_site();
-    let html: String = render_page_html(&site, &page, "2026-12-11T00:00:00Z");
+    let html: String = DocsBuildOptions::render_page_html(&site, &page, "2026-12-11T00:00:00Z");
     assert!(html.contains("<details class=\"toc-disclosure\"><summary>On this page</summary>"));
     assert!(html.contains("href=\"#overview\""));
     assert!(html.contains("href=\"#details\""));
@@ -392,7 +392,7 @@ fn round2_static_inline_toc_disclosure_tracks_heading_breakpoints() {
         .expect("wide TOC media rule");
     let wide_rule: &str = css_block(wide, ".toc-disclosure").expect("wide inline TOC rule");
     assert_eq!(css_property(wide_rule, "display"), Some("none"));
-    let plain: DocPage = parse_markdown_page(
+    let plain: DocPage = DocPage::parse_markdown(
         "/guide/plain",
         "Guide",
         "---\ntitle: Plain\n---\nBody without headings.\n",
@@ -402,7 +402,8 @@ fn round2_static_inline_toc_disclosure_tracks_heading_breakpoints() {
         "Docs".to_string(),
         vec![plain.clone()],
     );
-    let plain_html: String = render_page_html(&plain_site, &plain, "2026-12-11T00:00:00Z");
+    let plain_html: String =
+        DocsBuildOptions::render_page_html(&plain_site, &plain, "2026-12-11T00:00:00Z");
     assert!(!plain_html.contains("class=\"toc-disclosure\""));
 }
 
@@ -438,7 +439,7 @@ fn round2_static_search_options_expose_selected_and_active_descendant() {
 #[test]
 fn round2_static_overflow_regions_are_keyboard_focusable() {
     let (site, page): (DocSite, DocPage) = round2_static_site();
-    let html: String = render_page_html(&site, &page, "2026-12-11T00:00:00Z");
+    let html: String = DocsBuildOptions::render_page_html(&site, &page, "2026-12-11T00:00:00Z");
     assert!(html.contains("<pre tabindex=\"0\" role=\"region\" aria-label=\"Code block\">"));
     assert!(html.contains(
         "<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Table\">"

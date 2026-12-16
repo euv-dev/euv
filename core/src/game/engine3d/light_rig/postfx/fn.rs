@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `[f32; 3]` - Strictly finite, non-negative clamped HDR RGB triplet.
 #[must_use]
-pub fn sanitize_hdr_rgb(rgb: [f32; 3]) -> [f32; 3] {
+pub(crate) fn sanitize_hdr_rgb(rgb: [f32; 3]) -> [f32; 3] {
     let clean: fn(f32) -> f32 = |v: f32| -> f32 {
         if v.is_finite() {
             v.clamp(0.0, POSTFX_MAX_HDR_RADIANCE)
@@ -31,7 +31,7 @@ pub fn sanitize_hdr_rgb(rgb: [f32; 3]) -> [f32; 3] {
 ///
 /// - `f32` - Non-negative linear luminance scalar.
 #[must_use]
-pub fn postfx_rgb_luminance(rgb: [f32; 3]) -> f32 {
+pub(crate) fn postfx_rgb_luminance(rgb: [f32; 3]) -> f32 {
     (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]).max(0.0)
 }
 
@@ -45,7 +45,7 @@ pub fn postfx_rgb_luminance(rgb: [f32; 3]) -> f32 {
 ///
 /// - `Vec3` - Display-referred linear RGB color in `[0.0, 1.0]`.
 #[must_use]
-pub fn reinhard_tonemap(hdr: Vec3) -> Vec3 {
+pub(crate) fn reinhard_tonemap(hdr: Vec3) -> Vec3 {
     let r: f32 = hdr.get_x().max(0.0);
     let g: f32 = hdr.get_y().max(0.0);
     let b: f32 = hdr.get_z().max(0.0);
@@ -74,7 +74,7 @@ pub fn reinhard_tonemap(hdr: Vec3) -> Vec3 {
 ///
 /// - `Vec3` - Finite display-referred linear RGB color in `[0.0, 1.0]`.
 #[must_use]
-pub fn apply_tone_map(hdr: Vec3, operator: ToneMapOperator3D) -> Vec3 {
+pub(crate) fn apply_tone_map(hdr: Vec3, operator: ToneMapOperator3D) -> Vec3 {
     let safe: [f32; 3] = sanitize_hdr_rgb([hdr.get_x(), hdr.get_y(), hdr.get_z()]);
     let safe_v: Vec3 = Vec3::from_array(safe);
     let mapped: Vec3 = match operator {
@@ -111,7 +111,7 @@ pub fn apply_tone_map(hdr: Vec3, operator: ToneMapOperator3D) -> Vec3 {
 ///
 /// - `f32` - sRGB gamma-encoded value in `[0.0, 1.0]`.
 #[must_use]
-pub fn linear_to_srgb_f32(linear_ch: f32) -> f32 {
+pub(crate) fn linear_to_srgb_f32(linear_ch: f32) -> f32 {
     let c: f32 = if linear_ch.is_finite() {
         linear_ch.clamp(0.0, 1.0)
     } else {
@@ -134,7 +134,7 @@ pub fn linear_to_srgb_f32(linear_ch: f32) -> f32 {
 ///
 /// - `u8` - Quantized sRGB channel byte.
 #[must_use]
-pub fn srgb_f32_to_u8(srgb_ch: f32) -> u8 {
+pub(crate) fn srgb_f32_to_u8(srgb_ch: f32) -> u8 {
     let clamped: f32 = if srgb_ch.is_finite() {
         srgb_ch.clamp(0.0, 1.0)
     } else {
@@ -155,7 +155,7 @@ pub fn srgb_f32_to_u8(srgb_ch: f32) -> u8 {
 ///
 /// - `[f32; 3]` - Thresholded bloom contribution with total energy strictly `<= rgb`.
 #[must_use]
-pub fn soft_knee_bloom_prefilter(rgb: [f32; 3], threshold: f32, soft_knee: f32) -> [f32; 3] {
+pub(crate) fn soft_knee_bloom_prefilter(rgb: [f32; 3], threshold: f32, soft_knee: f32) -> [f32; 3] {
     let brightness: f32 = rgb[0].max(rgb[1]).max(rgb[2]);
     if brightness <= 1.0e-6 {
         return [0.0, 0.0, 0.0];
@@ -180,7 +180,7 @@ pub fn soft_knee_bloom_prefilter(rgb: [f32; 3], threshold: f32, soft_knee: f32) 
 ///
 /// - `Vec3` - Graded finite non-negative linear HDR RGB color.
 #[must_use]
-pub fn apply_color_grading(hdr: Vec3, grading: &ColorGradingConfig3D) -> Vec3 {
+pub(crate) fn apply_color_grading(hdr: Vec3, grading: &ColorGradingConfig3D) -> Vec3 {
     let temp: f32 = grading.get_temperature().clamp(-1.0, 1.0);
     let tint: f32 = grading.get_tint().clamp(-1.0, 1.0);
     let wb_r: f32 = (1.0 + 0.18 * temp + 0.08 * tint).clamp(0.5, 1.6);

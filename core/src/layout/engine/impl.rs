@@ -2996,3 +2996,21 @@ impl LayoutEngine {
         }
     }
 }
+
+/// Static associated API wrappers on `LayoutEngine`.
+impl LayoutEngine {
+    /// Finds the topmost interactive scene node containing `point`, respecting z-index and clipping with zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree after layout.
+    /// - `Point` - Logical pointer coordinates in root space.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Topmost matching node handle, if any.
+    #[must_use]
+    pub fn hit_test_tree(tree: &SceneTree, point: Point) -> Option<NodeId> {
+        hit_test(tree, point)
+    }
+}

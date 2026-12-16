@@ -9,7 +9,7 @@
 ///
 /// - `usize` - Largest valid UTF-8 character boundary `<= byte_index.min(text.len())`.
 #[must_use]
-pub fn clamp_utf8_boundary(text: &str, byte_index: usize) -> usize {
+pub(crate) fn clamp_utf8_boundary(text: &str, byte_index: usize) -> usize {
     let mut clamped: usize = byte_index.min(text.len());
     while clamped > 0 && !text.is_char_boundary(clamped) {
         clamped = clamped.saturating_sub(1);
@@ -28,7 +28,7 @@ pub fn clamp_utf8_boundary(text: &str, byte_index: usize) -> usize {
 ///
 /// - `usize` - Start byte offset of the previous Unicode scalar value, or `0`.
 #[must_use]
-pub fn prev_char_boundary(text: &str, byte_index: usize) -> usize {
+pub(crate) fn prev_char_boundary(text: &str, byte_index: usize) -> usize {
     let clamped: usize = clamp_utf8_boundary(text, byte_index);
     if clamped == 0 {
         return 0;
@@ -51,7 +51,7 @@ pub fn prev_char_boundary(text: &str, byte_index: usize) -> usize {
 ///
 /// - `usize` - End byte offset of the character at `byte_index`, or `text.len()`.
 #[must_use]
-pub fn next_char_boundary(text: &str, byte_index: usize) -> usize {
+pub(crate) fn next_char_boundary(text: &str, byte_index: usize) -> usize {
     let clamped: usize = clamp_utf8_boundary(text, byte_index);
     if clamped >= text.len() {
         return text.len();
@@ -74,7 +74,7 @@ pub fn next_char_boundary(text: &str, byte_index: usize) -> usize {
 ///
 /// - `bool` - `true` for alphanumeric characters and underscore.
 #[must_use]
-pub fn is_word_char(ch: char) -> bool {
+pub(crate) fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
 
@@ -89,7 +89,7 @@ pub fn is_word_char(ch: char) -> bool {
 ///
 /// - `usize` - Byte offset at the start of the preceding word or punctuation run.
 #[must_use]
-pub fn prev_word_boundary(text: &str, byte_index: usize) -> usize {
+pub(crate) fn prev_word_boundary(text: &str, byte_index: usize) -> usize {
     let clamped: usize = clamp_utf8_boundary(text, byte_index);
     if clamped == 0 {
         return 0;
@@ -129,7 +129,7 @@ pub fn prev_word_boundary(text: &str, byte_index: usize) -> usize {
 ///
 /// - `usize` - Byte offset at the end of the following word or punctuation run.
 #[must_use]
-pub fn next_word_boundary(text: &str, byte_index: usize) -> usize {
+pub(crate) fn next_word_boundary(text: &str, byte_index: usize) -> usize {
     let clamped: usize = clamp_utf8_boundary(text, byte_index);
     if clamped >= text.len() {
         return text.len();

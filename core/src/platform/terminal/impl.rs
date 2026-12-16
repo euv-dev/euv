@@ -1943,3 +1943,11 @@ impl TerminalPlatform {
         Ok(telemetry)
     }
 }
+
+/// Extended static associated API wrappers on `TerminalPlatform`.
+impl TerminalPlatform {
+    /// Signals a `SIGWINCH` resize wakeup across both the atomic flag and the Unix self-pipe.
+    pub fn signal_sigwinch_wakeup() {
+        terminal_signal_sigwinch_wakeup()
+    }
+}

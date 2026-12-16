@@ -33,7 +33,7 @@ fn scene_contains_text_fragment(app: &App, needle: &str) -> bool {
 
 #[test]
 fn water_route_is_lazy_at_boot_and_mounts_cleanly_across_viewports() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -68,7 +68,7 @@ fn water_route_is_lazy_at_boot_and_mounts_cleanly_across_viewports() {
 
 #[test]
 fn water_device_motion_events_rotate_gravity_and_update_telemetry() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -128,7 +128,7 @@ fn water_device_motion_events_rotate_gravity_and_update_telemetry() {
 
 #[test]
 fn water_interactive_controls_rotate_buoyancy_and_fullscreen_portal() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -183,13 +183,13 @@ fn water_interactive_controls_rotate_buoyancy_and_fullscreen_portal() {
     let _: FrameStats = click_at(&mut app, enter_pt);
     let fs_stats: FrameStats = step_water_frames(&mut app, 4);
     assert!(state.get_water_fullscreen_open().get_untracked());
-    assert!(is_fullscreen_active());
+    assert!(EuvFullscreenContext::is_active());
     assert_ne!(fs_stats.get_frame_hash(), 0);
     let exit_pt: Point = find_a11y_center(&app, "Exit Fullscreen");
     let _: FrameStats = click_at(&mut app, exit_pt);
     let _: FrameStats = step_water_frames(&mut app, 4);
     assert!(!state.get_water_fullscreen_open().get_untracked());
-    assert!(!is_fullscreen_active());
+    assert!(!EuvFullscreenContext::is_active());
     app.dispatch_window_event(WindowEvent::KeyDown(
         wid,
         KeyEvent::new(KeyCode::Character('f'), Modifiers::default(), false),
@@ -223,7 +223,7 @@ fn water_interactive_controls_rotate_buoyancy_and_fullscreen_portal() {
 
 #[test]
 fn water_and_game3d_four_sided_safe_area_controls_are_clickable() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -312,7 +312,7 @@ fn water_and_game3d_four_sided_safe_area_controls_are_clickable() {
     }
     let _: FrameStats = click_at(&mut app, fs_pt_raw);
     let _: FrameStats = step_water_frames(&mut app, 4);
-    assert!(is_fullscreen_active());
+    assert!(EuvFullscreenContext::is_active());
     app.dispatch_window_event(WindowEvent::KeyDown(
         wid,
         KeyEvent::new(KeyCode::Character('c'), Modifiers::default(), false),
@@ -334,12 +334,12 @@ fn water_and_game3d_four_sided_safe_area_controls_are_clickable() {
     );
     let _: FrameStats = click_at(&mut app, exit_3d);
     let _: FrameStats = step_water_frames(&mut app, 4);
-    assert!(!is_fullscreen_active());
+    assert!(!EuvFullscreenContext::is_active());
 }
 
 #[test]
 fn shader_precompilation_ui_cards_on_render_game3d_and_water_are_interactive() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -367,13 +367,13 @@ fn shader_precompilation_ui_cards_on_render_game3d_and_water_are_interactive() {
     assert!(!scene_contains_text_fragment(&app, "Shake"));
     assert!(!scene_contains_text_fragment(&app, "Precompile Ocean PSO"));
     assert!(find_a11y_center(&app, FULLSCREEN_BTN_ENTER_LABEL).get_x() >= 0.0);
-    let report: Option<ShaderPrecompileReport> = shader_precompile_status();
+    let report: Option<ShaderPrecompileReport> = NativeGpuDriver::shader_precompile_status();
     assert!(report.is_some_and(|rep: ShaderPrecompileReport| rep.get_ready_programs() == 4));
 }
 
 #[test]
 fn water_top_right_exit_button_is_clickable_across_iphone_duo_postures() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -392,7 +392,7 @@ fn water_top_right_exit_button_is_clickable_across_iphone_duo_postures() {
         let _: bool = state.get_water_fullscreen_open().set_if_changed(true);
         let _: FrameStats = step_water_frames(&mut app, 4);
         assert!(state.get_water_fullscreen_open().get_untracked());
-        assert!(is_fullscreen_active());
+        assert!(EuvFullscreenContext::is_active());
         let exit_bounds: Rect = app.get_scene().with_read(
             |tree: &SceneTree| {
                 for (idx, node) in tree.get_nodes().iter().enumerate() {
@@ -451,7 +451,7 @@ fn water_top_right_exit_button_is_clickable_across_iphone_duo_postures() {
             "clicking top-right exit button at {:?} must close water fullscreen at {vw}x{vh}",
             tap_pt
         );
-        assert!(!is_fullscreen_active());
+        assert!(!EuvFullscreenContext::is_active());
     }
 }
 
@@ -495,7 +495,7 @@ fn visible_content_button_labels(app: &App) -> Vec<String> {
                 let bounds: Rect = tree
                     .node_screen_bounds(nid)
                     .unwrap_or_else(|| node.get_layout_box().get_bounds());
-                if !is_fullscreen_active()
+                if !EuvFullscreenContext::is_active()
                     && (bounds.get_x() < SHELL_DESKTOP_SIDEBAR_WIDTH
                         || bounds.get_y() < MOBILE_HEADER_HEIGHT + SPACE_SM)
                 {
@@ -513,7 +513,7 @@ fn visible_content_button_labels(app: &App) -> Vec<String> {
 
 #[test]
 fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_defaults() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -612,7 +612,7 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
         let _: FrameStats = click_at(&mut app, fs_enter_pt);
         let _: FrameStats = step_water_frames(&mut app, 4);
         assert!(
-            is_fullscreen_active(),
+            EuvFullscreenContext::is_active(),
             "route {route_path} failed to enter fullscreen"
         );
         let fs_buttons: Vec<String> = visible_content_button_labels(&app);
@@ -625,7 +625,7 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
         let _: FrameStats = click_at(&mut app, fs_exit_pt);
         let _: FrameStats = step_water_frames(&mut app, 4);
         assert!(
-            !is_fullscreen_active(),
+            !EuvFullscreenContext::is_active(),
             "route {route_path} failed to exit fullscreen"
         );
         app.dispatch_window_event(WindowEvent::KeyDown(
@@ -638,7 +638,7 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
             KeyEvent::new(KeyCode::Character('f'), Modifiers::default(), false),
         ));
         assert!(
-            is_fullscreen_active(),
+            EuvFullscreenContext::is_active(),
             "route {route_path} F key must enter fullscreen"
         );
         app.dispatch_window_event(WindowEvent::KeyDown(
@@ -651,7 +651,7 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
             KeyEvent::new(KeyCode::Character('f'), Modifiers::default(), false),
         ));
         assert!(
-            !is_fullscreen_active(),
+            !EuvFullscreenContext::is_active(),
             "route {route_path} F key must exit fullscreen"
         );
     }
@@ -690,9 +690,9 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
 #[test]
 fn emulated_game_routes_mix_without_claiming_a_desktop_audio_device() {
     for platform in [PlatformKind::Android, PlatformKind::Ios] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let (mut app, state): (App, ShowcaseState) =
-            create_showcase_app_for_platform_with_viewport(
+            ShowcaseState::create_app_for_platform_with_viewport(
                 platform,
                 RenderMode::Software,
                 390,
@@ -719,7 +719,7 @@ fn emulated_game_routes_mix_without_claiming_a_desktop_audio_device() {
 
 #[test]
 fn headless_game_routes_do_not_consume_pcm_on_the_host_device() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: bool = state.get_route().set_if_changed(ROUTE_WATER.to_string());
@@ -738,7 +738,7 @@ fn headless_game_routes_do_not_consume_pcm_on_the_host_device() {
 
 #[test]
 fn game_audio_all_three_scenes_triggers_mute_toggle_and_route_leave_silence() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let water_audio: GameAudioSession = GameAudioSession::with_headless(true);
     let scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>> = Rc::new(RefCell::new(None));
     let signals_cell: Rc<Cell<Option<WaterSignals>>> = Rc::new(Cell::new(None));
@@ -843,7 +843,7 @@ fn game_audio_all_three_scenes_triggers_mute_toggle_and_route_leave_silence() {
 
 #[test]
 fn game3d_software_fallback_avoids_double_scaling_and_raises_static_resolution_budget() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 800, 2.0).unwrap();
     let _: bool = state.get_route().set_if_changed(ROUTE_GAME_3D.to_string());
@@ -1018,12 +1018,12 @@ fn game3d_software_fallback_avoids_double_scaling_and_raises_static_resolution_b
         direct_scene.get_gpu_target().get_hud_only_reuses() > reuses_before,
         "cached /game3d re-entry must reuse pooled frame even after DRS mutates resolution_scale and lod_bias"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn frozen_game_routes_do_not_silence_active_game_audio_on_switch() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -1120,5 +1120,5 @@ fn frozen_game_routes_do_not_silence_active_game_audio_on_switch() {
         AudioOutputState::Paused,
         "leaving game routes to a non-game route must still silence and pause game audio"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

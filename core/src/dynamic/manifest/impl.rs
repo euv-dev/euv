@@ -523,3 +523,21 @@ impl ClientNegotiation {
         self
     }
 }
+
+/// Static associated API wrappers on `ReleaseManifest`.
+impl ReleaseManifest {
+    /// Resolves the default compatibility track name for a host ABI and delivery mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Host ABI version.
+    /// - `DeliveryChannelMode` - Target channel delivery mode.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Deterministic track identifier.
+    #[must_use]
+    pub fn default_track_for(host_abi: u32, mode: DeliveryChannelMode) -> String {
+        default_track_for(host_abi, mode)
+    }
+}

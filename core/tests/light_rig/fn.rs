@@ -41,7 +41,8 @@ fn ltc_area_light_energy_conservation_and_horizon_clipping() {
         Vec3::new(1.0, 1.0, -0.5),
         Vec3::new(-1.0, 1.0, -0.5),
     ];
-    let (_, below_count): ([Vec3; 5], usize) = clip_quad_to_horizon(below_quad);
+    let (_, below_count): ([Vec3; 5], usize) =
+        LtcAreaLightEvaluator::clip_quad_to_horizon(below_quad);
     assert_eq!(below_count, 0);
     let straddle_quad: [Vec3; 4] = [
         Vec3::new(-1.0, -1.0, -1.0),
@@ -49,7 +50,8 @@ fn ltc_area_light_energy_conservation_and_horizon_clipping() {
         Vec3::new(1.0, 1.0, 1.0),
         Vec3::new(-1.0, 1.0, 1.0),
     ];
-    let (clipped, clipped_count): ([Vec3; 5], usize) = clip_quad_to_horizon(straddle_quad);
+    let (clipped, clipped_count): ([Vec3; 5], usize) =
+        LtcAreaLightEvaluator::clip_quad_to_horizon(straddle_quad);
     assert_eq!(clipped_count, 4);
     for vertex in clipped.iter().take(clipped_count) {
         assert!(vertex.get_z() >= -1.0e-5);

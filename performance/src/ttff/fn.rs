@@ -43,8 +43,8 @@ fn duration_ms(dur: Duration) -> f64 {
 ///
 /// - `ColdStartTtffStages` - Per-stage `ms` breakdown, layout/paint counts, and cold-boot heap allocations.
 #[must_use]
-pub fn measure_single_cold_start_ttff() -> ColdStartTtffStages {
-    reset_reactive_runtime();
+pub(crate) fn measure_single_cold_start_ttff() -> ColdStartTtffStages {
+    ReactiveRuntime::reset();
     let guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let t0: Instant = Instant::now();
     let mut win: WindowConfig = WindowConfig::default();
@@ -211,7 +211,7 @@ pub fn measure_single_cold_start_ttff() -> ColdStartTtffStages {
 ///
 /// - `ColdStartTtffReport` - Aggregated stage breakdown and raw per-run samples.
 #[must_use]
-pub fn run_cold_start_ttff_report(iterations: usize) -> ColdStartTtffReport {
+pub(crate) fn run_cold_start_ttff_report(iterations: usize) -> ColdStartTtffReport {
     let count: usize = iterations.max(1);
     let mut runs: Vec<ColdStartTtffStages> = Vec::with_capacity(count);
     for _ in 0..count {
@@ -290,7 +290,7 @@ pub fn run_cold_start_ttff_report(iterations: usize) -> ColdStartTtffReport {
 ///
 /// - `BenchMetric` - Measured cold-start TTFF latency, stage breakdown, and boot allocation telemetry.
 #[must_use]
-pub fn bench_cold_start_ttff(iterations: usize) -> BenchMetric {
+pub(crate) fn bench_cold_start_ttff(iterations: usize) -> BenchMetric {
     let report: ColdStartTtffReport = run_cold_start_ttff_report(iterations);
     let med: ColdStartTtffStages = report.get_median();
     let total_ns: f64 = report
@@ -348,7 +348,7 @@ pub fn bench_cold_start_ttff(iterations: usize) -> BenchMetric {
 ///
 /// - `String` - Formatted per-stage millisecond breakdown table.
 #[must_use]
-pub fn format_cold_start_ttff_report(report: &ColdStartTtffReport) -> String {
+pub(crate) fn format_cold_start_ttff_report(report: &ColdStartTtffReport) -> String {
     let med: ColdStartTtffStages = report.get_median();
     format!(
         "{}runs={} total_p50={:.3}ms total_p95={:.3}ms total_max={:.3}ms ready_p50={:.3}ms\n  t0->t1 app+renderer_init : {:.3}ms\n  t1->t2 font_ready        : {:.3}ms\n  t2->t3 initial_mount     : {:.3}ms\n  t3->t4 first_layout      : {:.3}ms (nodes={})\n  t4->t5 first_paint       : {:.3}ms (commands={})\n  t5->t6 first_present     : {:.3}ms (batches={})\n  cold_boot_heap           : allocs={} bytes={}\n",
@@ -382,6 +382,6 @@ pub fn format_cold_start_ttff_report(report: &ColdStartTtffReport) -> String {
 ///
 /// - `String` - Pretty-printed JSON payload.
 #[must_use]
-pub fn cold_start_ttff_to_json(report: &ColdStartTtffReport) -> String {
+pub(crate) fn cold_start_ttff_to_json(report: &ColdStartTtffReport) -> String {
     to_string_pretty(report).unwrap_or_default()
 }

@@ -150,7 +150,7 @@ pub(crate) fn default_ai_dynamic_index_var() -> String {
 ///
 /// - `&'static str` - Machine-readable prompt contract string.
 #[must_use]
-pub fn ai_dynamic_ui_prompt_contract() -> &'static str {
+pub(crate) fn ai_dynamic_ui_prompt_contract() -> &'static str {
     AI_DYNAMIC_PROMPT_CONTRACT
 }
 
@@ -160,7 +160,7 @@ pub fn ai_dynamic_ui_prompt_contract() -> &'static str {
 ///
 /// - `Value` - Structured JSON Schema document.
 #[must_use]
-pub fn ai_dynamic_ui_json_schema() -> Value {
+pub(crate) fn ai_dynamic_ui_json_schema() -> Value {
     let node_enum: Vec<Value> = AI_DYNAMIC_NODE_TYPES
         .iter()
         .map(|item: &&str| Value::String((*item).to_string()))
@@ -811,7 +811,7 @@ pub(crate) fn decode_ai_dynamic_value(
 /// # Returns
 ///
 /// - `Result<AiDynamicSpec, AiDynamicParseError>` - Validated specification or structured parse error.
-pub fn parse_ai_dynamic_spec(raw: &str) -> Result<AiDynamicSpec, AiDynamicParseError> {
+pub(crate) fn parse_ai_dynamic_spec(raw: &str) -> Result<AiDynamicSpec, AiDynamicParseError> {
     let extracted: String = extract_json_payload(raw);
     if extracted.is_empty() {
         return Err(AiDynamicParseError::EmptyInput);
@@ -941,7 +941,7 @@ pub(crate) fn drop_dangling_object_key(src: &str) -> Option<String> {
 ///
 /// - `Option<AiDynamicSpec>` - Valid renderable specification when enough structure has arrived.
 #[must_use]
-pub fn parse_streaming_ai_dynamic_spec(partial_json: &str) -> Option<AiDynamicSpec> {
+pub(crate) fn parse_streaming_ai_dynamic_spec(partial_json: &str) -> Option<AiDynamicSpec> {
     if let Ok(full_spec) = parse_ai_dynamic_spec(partial_json) {
         return Some(full_spec);
     }
@@ -1288,7 +1288,7 @@ pub(crate) fn tokenize_ai_dynamic_expr(expr: &str) -> Vec<AiDynamicExprToken> {
 ///
 /// - `Value` - Evaluated deterministic JSON value (`Value::Null` on empty or malformed input).
 #[must_use]
-pub fn eval_ai_dynamic_expr(
+pub(crate) fn eval_ai_dynamic_expr(
     expr: &str,
     state: &AiDynamicStateMap,
     scope: &AiDynamicEvalScope,
@@ -1337,7 +1337,7 @@ pub fn eval_ai_dynamic_expr(
 ///
 /// - `bool` - Truthiness result.
 #[must_use]
-pub fn eval_ai_dynamic_bool(
+pub(crate) fn eval_ai_dynamic_bool(
     expr: &str,
     state: &AiDynamicStateMap,
     scope: &AiDynamicEvalScope,
@@ -1358,7 +1358,7 @@ pub fn eval_ai_dynamic_bool(
 ///
 /// - `String` - Resolved display string.
 #[must_use]
-pub fn interpolate_ai_dynamic_template(
+pub(crate) fn interpolate_ai_dynamic_template(
     template: &str,
     state: &AiDynamicStateMap,
     scope: &AiDynamicEvalScope,
@@ -1432,7 +1432,7 @@ pub(crate) fn eval_ai_dynamic_text(
 /// # Returns
 ///
 /// - `(Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>)` - Latest toast banner and all emitted host events.
-pub fn execute_ai_dynamic_ops(
+pub(crate) fn execute_ai_dynamic_ops(
     ops: &[AiDynamicOp],
     state: &mut AiDynamicStateMap,
     initial_state: &AiDynamicStateMap,
@@ -1586,7 +1586,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                             AI_DYNAMIC_DEFAULT_INDEX_VAR.to_string(),
                             idx,
                         );
-                        if eval_ai_dynamic_bool(predicate_expr, state, &item_scope) {
+                        if AiDynamicSpec::eval_bool(predicate_expr, state, &item_scope) {
                             filtered.push(item);
                         }
                     }
@@ -1601,11 +1601,12 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                 then_ops,
                 else_ops,
             } => {
-                let branch: &[AiDynamicOp] = if eval_ai_dynamic_bool(condition_expr, state, scope) {
-                    then_ops
-                } else {
-                    else_ops
-                };
+                let branch: &[AiDynamicOp] =
+                    if AiDynamicSpec::eval_bool(condition_expr, state, scope) {
+                        then_ops
+                    } else {
+                        else_ops
+                    };
                 run_ai_dynamic_ops_inner(
                     branch,
                     state,
@@ -2268,7 +2269,7 @@ pub(crate) fn mount_ai_dynamic_node(
             gap,
             children,
         } => {
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             let bp_sig: Signal<Breakpoint> = ctx.get_breakpoint();
             let target_cols: u16 = (*columns).clamp(1, AI_DYNAMIC_MAX_GRID_COLS) as u16;
             let safe_gap: f32 = if gap.is_finite() && *gap >= 0.0 {
@@ -2383,7 +2384,7 @@ pub(crate) fn mount_ai_dynamic_node(
                         }
                     })
                 });
-                let ctx: Context = current_context();
+                let ctx: Context = Context::current();
                 let tabs_owned: Vec<AiDynamicTabPane> = tabs.clone();
                 let rt_pane: AiDynamicRuntime = runtime.clone();
                 let scope_pane: AiDynamicEvalScope = scope.clone();
@@ -2529,7 +2530,7 @@ pub(crate) fn mount_ai_dynamic_node(
                         }
                     })
                 });
-                let ctx: Context = current_context();
+                let ctx: Context = Context::current();
                 ctx.get_scene().mutate(move |tree: &mut SceneTree| {
                     tree.attach_scope(root, sync_scope);
                 });
@@ -3020,7 +3021,7 @@ pub(crate) fn mount_ai_dynamic_node(
                     tokens: base_tokens
                 }
             };
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().mutate(move |tree: &mut SceneTree| {
                 tree.attach_scope(root, sync_scope);
             });
@@ -3227,7 +3228,7 @@ pub(crate) fn mount_ai_dynamic_node(
                 .option_signal(opt_sig)
                 .style(chart_style);
             let root: NodeId = chart.mount();
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().mutate(move |tree: &mut SceneTree| {
                 tree.attach_scope(root, sync_scope);
             });
@@ -3417,8 +3418,8 @@ pub(crate) fn mount_ai_dynamic_node(
                 let live: ThemeTokens = use_live_tokens(base_tokens);
                 let st: AiDynamicStateMap = rt_btn.get_state().get();
                 let resolved_lbl: String = interpolate_ai_dynamic_template(&lbl_tpl, &st, &sc_btn);
-                let is_disabled: bool =
-                    !dis_expr.trim().is_empty() && eval_ai_dynamic_bool(&dis_expr, &st, &sc_btn);
+                let is_disabled: bool = !dis_expr.trim().is_empty()
+                    && AiDynamicSpec::eval_bool(&dis_expr, &st, &sc_btn);
                 let ops_click: Vec<AiDynamicOp> = ops_owned.clone();
                 let rt_click: AiDynamicRuntime = rt_btn.clone();
                 let sc_click: AiDynamicEvalScope = sc_btn.clone();
@@ -3538,7 +3539,7 @@ pub(crate) fn mount_ai_dynamic_node(
                     }
                 }
             };
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().mutate(move |tree: &mut SceneTree| {
                 tree.attach_scope(root, write_scope);
                 tree.attach_scope(root, read_scope);
@@ -3594,7 +3595,7 @@ pub(crate) fn mount_ai_dynamic_node(
                     tokens: base_tokens
                 }
             };
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().mutate(move |tree: &mut SceneTree| {
                 tree.attach_scope(root, write_scope);
                 tree.attach_scope(root, read_scope);
@@ -3609,7 +3610,7 @@ pub(crate) fn mount_ai_dynamic_node(
         } => {
             let st_now: AiDynamicStateMap = runtime.get_state().get_untracked();
             let init_val: bool = if !checked_expr.trim().is_empty() {
-                eval_ai_dynamic_bool(checked_expr, &st_now, &scope)
+                AiDynamicSpec::eval_bool(checked_expr, &st_now, &scope)
             } else if !state_key.is_empty() {
                 st_now.get(state_key).map(value_to_bool).unwrap_or(false)
             } else {
@@ -3655,7 +3656,7 @@ pub(crate) fn mount_ai_dynamic_node(
                 Effect::new(move || {
                     let map: AiDynamicStateMap = st_sig_r.get();
                     let ext: bool = if !expr_r.trim().is_empty() {
-                        eval_ai_dynamic_bool(&expr_r, &map, &sc_r)
+                        AiDynamicSpec::eval_bool(&expr_r, &map, &sc_r)
                     } else if !key_r.is_empty() {
                         map.get(&key_r).map(value_to_bool).unwrap_or(false)
                     } else {
@@ -3672,7 +3673,7 @@ pub(crate) fn mount_ai_dynamic_node(
                     tokens: base_tokens
                 }
             };
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().mutate(move |tree: &mut SceneTree| {
                 tree.attach_scope(root, write_scope);
                 tree.attach_scope(root, read_scope);
@@ -3790,7 +3791,7 @@ pub(crate) fn mount_ai_dynamic_node(
                     }
                 }
             };
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().mutate(move |tree: &mut SceneTree| {
                 tree.attach_scope(root, write_scope);
                 tree.attach_scope(root, read_scope);
@@ -3885,7 +3886,7 @@ pub(crate) fn mount_ai_dynamic_node(
                     ..items
                 }
             };
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().mutate(move |tree: &mut SceneTree| {
                 tree.attach_scope(root, write_scope);
                 tree.attach_scope(root, read_scope);
@@ -3948,7 +3949,7 @@ pub(crate) fn mount_ai_dynamic_node(
                     tokens: base_tokens
                 }
             };
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().mutate(move |tree: &mut SceneTree| {
                 tree.attach_scope(root, write_scope);
                 tree.attach_scope(root, read_scope);
@@ -3968,7 +3969,7 @@ pub(crate) fn mount_ai_dynamic_node(
             let build_branch = move || -> Vec<NodeId> {
                 let st: AiDynamicStateMap = rt_cond.get_state().get();
                 let active_nodes: &[AiDynamicNode] =
-                    if eval_ai_dynamic_bool(&expr_owned, &st, &sc_cond) {
+                    if AiDynamicSpec::eval_bool(&expr_owned, &st, &sc_cond) {
                         &then_owned
                     } else {
                         &else_owned

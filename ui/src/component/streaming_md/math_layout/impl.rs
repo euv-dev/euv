@@ -29,7 +29,7 @@ impl EuvMathCanvas {
     ///
     /// - `NodeId` - Mounted root container node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let display_mode: bool = self.get_display_mode();
@@ -155,5 +155,76 @@ impl EuvMathCanvas {
             (),
         );
         mounted
+    }
+}
+
+/// Static associated API wrappers on `EuvMathCanvas`.
+impl EuvMathCanvas {
+    /// Parses a LaTeX mathematical expression into a structured `MathNode` AST without panicking on partial or malformed syntax.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw LaTeX expression (without surrounding `$` or `$$` delimiters).
+    ///
+    /// # Returns
+    ///
+    /// - `MathNode` - Structured mathematical AST ready for recursive measurement and vector rendering.
+    #[must_use]
+    pub fn parse_latex(input: &str) -> MathNode {
+        parse_latex_math(input)
+    }
+
+    /// Recursively computes exact `(width, ascent, descent)` bounding metrics for `node` at `font_size`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&MathNode` - Structured LaTeX AST node.
+    /// - `f32` - Logical font size in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `MathBoxMetrics` - Strictly finite baseline-relative bounding metrics.
+    #[must_use]
+    pub fn measure_node(node: &MathNode, font_size: f32) -> MathBoxMetrics {
+        measure_math_node(node, font_size)
+    }
+
+    /// Computes all positioned bounding rectangles produced when laying out `node` at `origin`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&MathNode` - Structured LaTeX AST node.
+    /// - `Point` - `(left_x, baseline_y)` layout origin.
+    /// - `f32` - Logical font size in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<MathPaintBox>` - Ordered bounding rectangles of text runs and vector rules.
+    #[must_use]
+    pub fn layout_boxes(node: &MathNode, origin: Point, font_size: f32) -> Vec<MathPaintBox> {
+        layout_math_boxes(node, origin, font_size)
+    }
+
+    /// Renders a structured `MathNode` AST onto `display_list` with crisp vector primitives and `TextRun` commands.
+    ///
+    /// # Arguments
+    ///
+    /// - `&MathNode` - Structured LaTeX AST node.
+    /// - `Point` - `(left_x, baseline_y)` anchor point in logical canvas pixels.
+    /// - `f32` - Logical font size in pixels.
+    /// - `Color` - Foreground ink color.
+    /// - `&mut DisplayList` - Target backend-agnostic vector display list.
+    ///
+    /// # Returns
+    ///
+    /// - `MathBoxMetrics` - Measured bounding metrics of the painted expression.
+    pub fn paint_node(
+        node: &MathNode,
+        origin: Point,
+        font_size: f32,
+        color: Color,
+        display_list: &mut DisplayList,
+    ) -> MathBoxMetrics {
+        paint_math_node(node, origin, font_size, color, display_list)
     }
 }

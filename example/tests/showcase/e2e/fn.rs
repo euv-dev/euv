@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn real_interactive_e2e_clicking_navigates_all_nine_routes_and_exercises_every_feature() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let frame_overview: FrameStats = app.step_frame().unwrap();
@@ -230,17 +230,18 @@ fn real_interactive_e2e_clicking_navigates_all_nine_routes_and_exercises_every_f
 
 #[test]
 fn compact_route_menu_theme_scroll_focus_and_resize_regression_flow() {
-    reset_reactive_runtime();
-    set_reduced_motion(true);
-    let (mut app, state): (App, ShowcaseState) = create_showcase_app_for_platform_with_viewport(
-        PlatformKind::Ios,
-        RenderMode::Software,
-        320,
-        568,
-        2.0,
-        SafeAreaInsets::default(),
-    )
-    .unwrap();
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let (mut app, state): (App, ShowcaseState) =
+        ShowcaseState::create_app_for_platform_with_viewport(
+            PlatformKind::Ios,
+            RenderMode::Software,
+            320,
+            568,
+            2.0,
+            SafeAreaInsets::default(),
+        )
+        .unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let initial_mode: ThemeMode = state.get_theme().get_mode().get_untracked();
     let _: FrameStats = app.step_frame().unwrap();
@@ -409,7 +410,7 @@ fn compact_route_menu_theme_scroll_focus_and_resize_regression_flow() {
 
 #[test]
 fn showcase_supports_render_mode_switching_and_theme_cycling() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let sw_stats: FrameStats = run_headless_smoke(RenderMode::Software).unwrap();
     let hw_stats: FrameStats = run_headless_smoke(RenderMode::Hardware).unwrap();
     let hy_stats: FrameStats = run_headless_smoke(RenderMode::Hybrid).unwrap();
@@ -436,7 +437,7 @@ fn showcase_supports_render_mode_switching_and_theme_cycling() {
 
 #[test]
 fn instant_responsive_resize_adapts_shell_and_all_ten_pages_without_horizontal_overflow() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -559,7 +560,7 @@ fn instant_responsive_resize_adapts_shell_and_all_ten_pages_without_horizontal_o
 
 #[test]
 fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys_work_e2e() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -951,7 +952,7 @@ fn fast_wheel_scroll_scrollbar_slider_drag_animations_touch_scroll_and_game_keys
 
 #[test]
 fn global_wasm_takeover_responds_to_clicks_and_restores_native_shell() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -1044,7 +1045,7 @@ fn responsive_five_widths_virtual_list_alignment_and_ai_schema_hooks_pass_zero_o
         ROUTE_STRESS,
     ];
     for (vw, vh) in viewports.into_iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let (mut app, state): (App, ShowcaseState) =
             create_showcase_app(true, RenderMode::Software).unwrap();
         let wid: WindowId = app.get_window_state().get_id();
@@ -1133,7 +1134,7 @@ fn responsive_five_widths_virtual_list_alignment_and_ai_schema_hooks_pass_zero_o
 
 #[test]
 fn multitouch_lifecycle_stale_cleanup_and_smooth_scroll_inertia_never_freeze() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -1278,7 +1279,7 @@ fn multitouch_lifecycle_stale_cleanup_and_smooth_scroll_inertia_never_freeze() {
 
 #[test]
 fn interactive_stress_lab_buttons_execute_live_benchmarks_and_update_telemetry() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -1314,7 +1315,7 @@ fn interactive_stress_lab_buttons_execute_live_benchmarks_and_update_telemetry()
 
 #[test]
 fn showcase_freeze_lifecycle_markdown_studio_3d_max_defaults_and_double_back_exit_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -1365,7 +1366,7 @@ fn showcase_freeze_lifecycle_markdown_studio_3d_max_defaults_and_double_back_exi
 
 #[test]
 fn twitter_bottom_nav_swipe_routing_live_fps_drawer_drag_and_dropdown_width_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -1528,7 +1529,7 @@ fn twitter_bottom_nav_swipe_routing_live_fps_drawer_drag_and_dropdown_width_work
 
 #[test]
 fn theme_toggle_and_scheme_cycle_preserve_scroll_and_do_not_remount_pages() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -1624,9 +1625,10 @@ fn theme_toggle_and_scheme_cycle_preserve_scroll_and_do_not_remount_pages() {
     assert!((scroll_after_freeze - 260.0).abs() <= 1.0);
     let _: bool = state.get_cmd_palette_open().set_if_changed(true);
     let _: FrameStats = app.step_frame().unwrap();
-    let expected_card_bg: Color = untracked(|| state.get_theme().get_tokens().get())
-        .get_palette()
-        .get_card();
+    let expected_card_bg: Color =
+        ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get())
+            .get_palette()
+            .get_card();
     let cmd_modal_matches_theme: bool = app.get_scene().with_read(
         |tree: &SceneTree| {
             tree.get_nodes().iter().any(|normal_vec: &SceneNode| {
@@ -1645,7 +1647,7 @@ fn theme_toggle_and_scheme_cycle_preserve_scroll_and_do_not_remount_pages() {
 
 #[test]
 fn markdown_studio_renders_full_syntax_and_mermaid_with_zero_overflow() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -1798,7 +1800,7 @@ fn markdown_studio_renders_full_syntax_and_mermaid_with_zero_overflow() {
 
 #[test]
 fn system_event_monitor_tracks_normalized_events_and_signals_live() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -1843,7 +1845,7 @@ fn system_event_monitor_tracks_normalized_events_and_signals_live() {
 
 #[test]
 fn showcase_background_freeze_suspends_all_stateful_pages_and_restores_losslessly() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     app.set_telemetry_enabled(true);
@@ -2083,7 +2085,7 @@ fn showcase_background_freeze_suspends_all_stateful_pages_and_restores_losslessl
 
 #[test]
 fn showcase_lazy_cold_start_icon_chrome_and_50_cycle_exit_reenter_stay_responsive() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -2112,14 +2114,14 @@ fn showcase_lazy_cold_start_icon_chrome_and_50_cycle_exit_reenter_stay_responsiv
     for cycle in 0..25u32 {
         if cycle % 5 == 0 {
             let _: bool = state.get_cmd_palette_open().set_if_changed(true);
-            enter_fullscreen();
+            EuvFullscreenContext::enter();
             let _: FrameStats = app.step_frame().unwrap();
         }
         app.dispatch_window_event(WindowEvent::System(SystemEvent::Inactive));
         app.dispatch_window_event(WindowEvent::System(SystemEvent::Background));
         app.dispatch_window_event(WindowEvent::System(SystemEvent::Foreground));
-        if is_fullscreen_active() {
-            reset_fullscreen_state();
+        if EuvFullscreenContext::is_active() {
+            EuvFullscreenContext::reset();
         }
         if EuvOverlayStack::active_count() > 0 {
             let _: usize = EuvOverlayStack::dismiss_all();
@@ -2127,7 +2129,7 @@ fn showcase_lazy_cold_start_icon_chrome_and_50_cycle_exit_reenter_stay_responsiv
         let _: FrameStats = app.step_frame().unwrap();
     }
     assert_eq!(EuvOverlayStack::active_count(), 0);
-    assert!(!is_fullscreen_active());
+    assert!(!EuvFullscreenContext::is_active());
     assert!(!state.get_bg_frozen().get_untracked());
     let mode_before_click: ThemeMode = state.get_theme().get_mode().get_untracked();
     let mode_btn_after: Point = find_a11y_center(&app, BTN_MODE_A11Y);
@@ -2141,14 +2143,14 @@ fn showcase_lazy_cold_start_icon_chrome_and_50_cycle_exit_reenter_stay_responsiv
     assert_eq!(state.get_route().get_untracked(), ROUTE_MARKDOWN);
     for cycle in 0..50u32 {
         if cycle % 5 == 0 {
-            enter_fullscreen();
+            EuvFullscreenContext::enter();
         }
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let (mut re_app, re_state): (App, ShowcaseState) =
             create_showcase_app(true, RenderMode::Software).unwrap();
         let _: FrameStats = re_app.step_frame().unwrap();
         assert_eq!(EuvOverlayStack::active_count(), 0);
-        assert!(!is_fullscreen_active());
+        assert!(!EuvFullscreenContext::is_active());
         if cycle % 10 == 0 || cycle == 49 {
             let _: FrameStats = open_nav_and_click(&mut re_app, NAV_LABEL_MARKDOWN);
             assert_eq!(re_state.get_route().get_untracked(), ROUTE_MARKDOWN);
@@ -2159,7 +2161,7 @@ fn showcase_lazy_cold_start_icon_chrome_and_50_cycle_exit_reenter_stay_responsiv
 
 #[test]
 fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom_drag() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -2348,7 +2350,7 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
     );
     assert!(fs_pt.get_x() >= 0.0);
     let _: FrameStats = click_at(&mut app, fs_pt);
-    assert!(is_fullscreen_active());
+    assert!(EuvFullscreenContext::is_active());
     assert!(app.is_immersive_fullscreen());
     for _ in 0..16_usize {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
@@ -2417,7 +2419,7 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
     );
     assert!(close_pt.get_x() >= 0.0);
     let _: FrameStats = click_at(&mut app, close_pt);
-    assert!(!is_fullscreen_active());
+    assert!(!EuvFullscreenContext::is_active());
     assert!(!app.is_immersive_fullscreen());
     assert_eq!(EuvOverlayStack::active_count(), 0);
     let chrome_restored: bool = app.get_scene().with_read(
@@ -2439,7 +2441,7 @@ fn echarts_studio_lazy_loads_all_twenty_series_fullscreen_and_isolates_data_zoom
 
 #[test]
 fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -2640,7 +2642,7 @@ fn showcase_bottom_nav_resize_zero_pill_drift_and_page_scroll_chaining() {
 
 #[test]
 fn showcase_mounts_canonical_euv_brand_logo_image_and_window_icon() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, _state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let icon: ImageBuffer = app
@@ -2671,8 +2673,9 @@ fn showcase_mounts_canonical_euv_brand_logo_image_and_window_icon() {
 
 #[test]
 fn showcase_defaults_to_max_performance_hardware_first_and_uncapped_high_refresh() {
-    reset_reactive_runtime();
-    let (mut default_app, _): (App, ShowcaseState) = create_showcase_app_default(true).unwrap();
+    ReactiveRuntime::reset();
+    let (mut default_app, _): (App, ShowcaseState) =
+        ShowcaseState::create_app_default(true).unwrap();
     let default_cfg: RenderConfig = default_app.get_renderer().get_config();
     assert_eq!(default_cfg.get_mode(), RenderMode::Auto);
     assert!(default_cfg.get_dirty_rect_optimization());
@@ -2684,9 +2687,9 @@ fn showcase_defaults_to_max_performance_hardware_first_and_uncapped_high_refresh
         PlatformKind::Android,
         PlatformKind::Ios,
     ] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let (mut app, _): (App, ShowcaseState) =
-            create_showcase_app_for_platform(plat, RenderMode::Auto).unwrap();
+            ShowcaseState::create_app_for_platform(plat, RenderMode::Auto).unwrap();
         let config_spec: RenderConfig = app.get_renderer().get_config();
         assert_eq!(config_spec.get_mode(), RenderMode::Auto);
         assert_eq!(app.get_renderer().get_active_mode(), RenderMode::Hardware);
@@ -2698,7 +2701,7 @@ fn showcase_defaults_to_max_performance_hardware_first_and_uncapped_high_refresh
         let stats: FrameStats = app.step_frame().unwrap();
         assert_eq!(stats.get_active_mode(), RenderMode::Hardware);
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut direct_app, _): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Hardware).unwrap();
     assert!(
@@ -2714,9 +2717,9 @@ fn showcase_defaults_to_max_performance_hardware_first_and_uncapped_high_refresh
 
 #[test]
 fn showcase_page_render_and_fps_controls_are_strictly_component_scoped() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
-        create_showcase_app_for_platform(PlatformKind::MacOs, RenderMode::Auto).unwrap();
+        ShowcaseState::create_app_for_platform(PlatformKind::MacOs, RenderMode::Auto).unwrap();
     app.update_display_refresh_rate_hz(240.0);
     let _: FrameStats = app.step_frame().unwrap();
     let initial_mode: RenderMode = app.get_renderer().get_active_mode();
@@ -2776,7 +2779,7 @@ fn showcase_page_render_and_fps_controls_are_strictly_component_scoped() {
 
 #[test]
 fn showcase_cases_architecture_tab_persists_across_routes_with_uniform_spacing() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -2992,9 +2995,9 @@ fn narrow_desktop_keeps_both_navigation_bars_interactive_while_scrolling() {
         PlatformKind::Windows,
         PlatformKind::Linux,
     ] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let (mut app, state): (App, ShowcaseState) =
-            create_showcase_app_for_platform_with_viewport(
+            ShowcaseState::create_app_for_platform_with_viewport(
                 platform,
                 RenderMode::Software,
                 390,
@@ -3037,9 +3040,9 @@ fn narrow_desktop_keeps_both_navigation_bars_interactive_while_scrolling() {
 
 #[test]
 fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
-        create_showcase_app_for_platform(PlatformKind::Ios, RenderMode::Software).unwrap();
+        ShowcaseState::create_app_for_platform(PlatformKind::Ios, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     app.queue_window_command(WindowCommand::SetSize(wid, 390, 844));
     app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 1.0));
@@ -3284,17 +3287,17 @@ fn showcase_topbar_theme_reactivity_twitter_chrome_autohide_and_tables() {
     );
     assert!(fs_pt_visible.get_x() >= 0.0);
     let _: FrameStats = click_at(&mut app, fs_pt_visible);
-    assert!(is_fullscreen_active());
+    assert!(EuvFullscreenContext::is_active());
     let close_pt: Point = find_a11y_center(&app, "Close");
     assert!(close_pt.get_x() >= 0.0);
     let _: FrameStats = click_at(&mut app, close_pt);
-    assert!(!is_fullscreen_active());
+    assert!(!EuvFullscreenContext::is_active());
 }
 
 #[test]
 fn ui_anomaly_auditor_passes_all_23_routes_light_dark_desktop_mobile_and_dynamic_states() {
-    reset_reactive_runtime();
-    set_reduced_motion(false);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(false);
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -3413,7 +3416,7 @@ fn ui_anomaly_auditor_passes_all_23_routes_light_dark_desktop_mobile_and_dynamic
             break;
         }
     }
-    assert!(is_reduced_motion());
+    assert!(ThemeTokens::is_reduced_motion());
     let settings_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &config_spec);
     for formatter_ref in settings_report.get_findings().iter() {
         if formatter_ref.get_severity() == UiAnomalySeverity::Error {
@@ -3486,12 +3489,12 @@ fn ui_anomaly_auditor_passes_all_23_routes_light_dark_desktop_mobile_and_dynamic
         violations.len(),
         violations.join("\n")
     );
-    set_reduced_motion(false);
+    ThemeTokens::set_reduced_motion(false);
 }
 
 #[test]
 fn settings_adaptive_render_diagnostics_and_toggle_pass_ui_anomaly_auditor() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1440, 900).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -3591,7 +3594,7 @@ fn settings_adaptive_render_diagnostics_and_toggle_pass_ui_anomaly_auditor() {
 
 #[test]
 fn settings_adaptive_toggle_drives_real_router_and_web_coordinator_diagnostics() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Auto).unwrap();
     assert_eq!(
@@ -3648,7 +3651,7 @@ fn settings_adaptive_toggle_drives_real_router_and_web_coordinator_diagnostics()
 
 #[test]
 fn showcase_dual_pc_mobile_layout_and_topbar_icons_e2e() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -3791,7 +3794,7 @@ fn showcase_dual_pc_mobile_layout_and_topbar_icons_e2e() {
 
 #[test]
 fn showcase_topbar_palette_dropdown_and_settings_scheme_dropdown_pass_auditor() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -3874,9 +3877,9 @@ fn test_all_platforms_unified_automation_control_protocol() {
         PlatformKind::Headless,
     ];
     for platform in platforms.into_iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let (mut app, state): (App, ShowcaseState) =
-            create_showcase_app_for_platform(platform, RenderMode::Software)
+            ShowcaseState::create_app_for_platform(platform, RenderMode::Software)
                 .expect("showcase app must initialize for platform");
         let _: FrameStats = app.step_frame().expect("initial frame must render");
         let hooks: AiAppHooks = state.build_ai_hooks();
@@ -3995,10 +3998,10 @@ fn assert_zero_hovered_nodes(app: &App, context: &str) {
 
 #[test]
 fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_charts() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    set_reduced_motion(true);
+    EuvFullscreenContext::reset();
+    ThemeTokens::set_reduced_motion(true);
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
     let _: bool = state.get_reduced_motion().set(true);
@@ -4391,7 +4394,7 @@ fn eight_ui_bugs_touch_fling_hover_markdown_overlap_calendar_drawer_palette_and_
         found_dual,
         "UiAnomalyAuditor must detect nested DualScrollRegion"
     );
-    set_reduced_motion(false);
+    ThemeTokens::set_reduced_motion(false);
 }
 
 #[test]
@@ -4441,10 +4444,10 @@ fn showcase_sidebar_last_item_bottom_gap_matches_compact_grid_across_postures() 
         ),
     ];
     for (posture_label, vp_w, vp_h, safe_insets, is_mobile) in postures {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         EuvOverlayStack::clear();
-        reset_fullscreen_state();
-        set_reduced_motion(true);
+        EuvFullscreenContext::reset();
+        ThemeTokens::set_reduced_motion(true);
         let (mut app, state): (App, ShowcaseState) =
             create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
         let _: bool = state.get_reduced_motion().set(true);
@@ -4543,16 +4546,16 @@ fn showcase_sidebar_last_item_bottom_gap_matches_compact_grid_across_postures() 
             "{posture_label}: sidebar bottom gap {actual_vp_gap:.1}px diverged from expected {expected_gap:.1}px"
         );
     }
-    set_reduced_motion(false);
+    ThemeTokens::set_reduced_motion(false);
 }
 
 #[test]
 fn showcase_markdown_webview_sheet_uses_public_docs_url_and_animates_open_close() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    set_reduced_motion(false);
-    clear_link_action_history();
+    EuvFullscreenContext::reset();
+    ThemeTokens::set_reduced_motion(false);
+    SystemCapabilities::clear_link_action_history();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
     let _: bool = state.get_reduced_motion().set(false);
@@ -4614,7 +4617,7 @@ fn showcase_markdown_webview_sheet_uses_public_docs_url_and_animates_open_close(
     ));
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     assert_eq!(
-        active_webview_sheet_target().map(|pair: (String, String)| pair.0),
+        SystemCapabilities::active_webview_sheet_target().map(|pair: (String, String)| pair.0),
         Some("https://euv-dev.github.io/euv/".to_string())
     );
     let open_has_trans: bool = app
@@ -4624,7 +4627,7 @@ fn showcase_markdown_webview_sheet_uses_public_docs_url_and_animates_open_close(
         open_has_trans,
         "clicking Open WebView Drawer must start enter animation"
     );
-    assert!(last_webview_sheet_frame().is_some());
+    assert!(SystemCapabilities::last_webview_sheet_frame().is_some());
     for _ in 0..30 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
@@ -4649,8 +4652,8 @@ fn showcase_markdown_webview_sheet_uses_public_docs_url_and_animates_open_close(
     for _ in 0..35 {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    assert!(active_webview_sheet_target().is_none());
-    assert!(last_webview_sheet_frame().is_none());
+    assert!(SystemCapabilities::active_webview_sheet_target().is_none());
+    assert!(SystemCapabilities::last_webview_sheet_frame().is_none());
 }
 
 #[test]
@@ -4694,7 +4697,7 @@ fn game3d_vehicle_toggle_switches_aventador_and_shelby_cobra() {
 
 #[test]
 fn game3d_boost_drift_controls_and_live_telemetry_update() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -4794,12 +4797,12 @@ fn game3d_boost_drift_controls_and_live_telemetry_update() {
         wid,
         KeyEvent::new(KeyCode::Character('s'), Modifiers::default(), false),
     ));
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn game3d_entry_route_switch_zero_hitch_and_cached_reentry() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -4882,12 +4885,12 @@ fn game3d_entry_route_switch_zero_hitch_and_cached_reentry() {
         cached_clone_ms < 25.0 * cov_scale,
         "cached World3D + GPU mesh buffer hydration must complete fast (took {cached_clone_ms:.2} ms)"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn all_game_routes_entry_zero_hitch_and_hydrate_via_deferred_scene() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -4930,7 +4933,7 @@ fn all_game_routes_entry_zero_hitch_and_hydrate_via_deferred_scene() {
         state.get_engine3d_import_status().get_untracked().as_str(),
         DEFAULT_ENGINE3D_STATUS
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 fn water_pixel_ptr(app: &App, width: u32, height: u32) -> Option<usize> {
@@ -4953,7 +4956,7 @@ fn water_pixel_ptr(app: &App, width: u32, height: u32) -> Option<usize> {
 
 #[test]
 fn cached_water_reentry_reuses_last_optical_frame_without_rerasterizing() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -5018,12 +5021,12 @@ fn cached_water_reentry_reuses_last_optical_frame_without_rerasterizing() {
         cached_render_time_ms,
         "cached /water re-entry must not invoke the optical rasterizer"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn cached_water_reentry_invalidates_resolution_scale_during_deferred_resume() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -5063,12 +5066,12 @@ fn cached_water_reentry_invalidates_resolution_scale_during_deferred_resume() {
     )
     .expect("resolution-scaled water optical frame command");
     assert_ne!(scaled_pixels, cached_pixels);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn cached_water_reentry_invalidates_size_and_dpi_changes_during_deferred_resume() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -5123,12 +5126,12 @@ fn cached_water_reentry_invalidates_size_and_dpi_changes_during_deferred_resume(
     )
     .expect("DPI-scaled water optical frame command");
     assert_ne!(dpi_pixels, resized_pixels);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn cached_water_gpu_reentry_bypasses_software_resume_paint_cache() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Hardware).expect("create_showcase_app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -5146,13 +5149,13 @@ fn cached_water_gpu_reentry_bypasses_software_resume_paint_cache() {
     assert!(state.get_water_host().is_resume_defer_active());
     assert!(reentry_frame.get_gpu_direct_draw());
     assert_eq!(reentry_frame.get_cpu_rgba_upload_bytes(), 0);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn render_page_has_zero_graphic_over_text_overlaps_and_strict_blur_zorder_below_chrome() {
-    reset_reactive_runtime();
-    set_reduced_motion(false);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(false);
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -5317,8 +5320,8 @@ fn render_page_has_zero_graphic_over_text_overlaps_and_strict_blur_zorder_below_
 
 #[test]
 fn all_showcase_routes_have_zero_canvas_graphic_over_text_overlaps_across_viewports() {
-    reset_reactive_runtime();
-    set_reduced_motion(true);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -5415,10 +5418,10 @@ fn showcase_wide_native_mobile_and_web_chrome_auto_hide_contract() {
         (PlatformKind::Headless, true),
     ];
     for (platform, expected_visible) in wide_cases {
-        reset_reactive_runtime();
-        set_reduced_motion(true);
+        ReactiveRuntime::reset();
+        ThemeTokens::set_reduced_motion(true);
         let (mut app, state): (App, ShowcaseState) =
-            create_showcase_app_for_platform_with_viewport(
+            ShowcaseState::create_app_for_platform_with_viewport(
                 platform,
                 RenderMode::Software,
                 1280,
@@ -5490,7 +5493,7 @@ fn showcase_wide_native_mobile_and_web_chrome_auto_hide_contract() {
 
 #[test]
 fn game3d_keyboard_car_city_cameras_time_weather_pause_zero_extra_buttons() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -5544,15 +5547,21 @@ fn game3d_keyboard_car_city_cameras_time_weather_pause_zero_extra_buttons() {
     assert_eq!(state.get_engine3d_drive_state().get_untracked() & 8, 8);
     let _: FrameStats = tap_key(&mut app, wid, 'p');
     assert_eq!(state.get_engine3d_drive_state().get_untracked() & 8, 0);
-    assert_eq!(map_web_dom_key("t", "KeyT"), KeyCode::Character('t'));
-    assert_eq!(map_web_dom_key("y", "KeyY"), KeyCode::Character('y'));
-    reset_reactive_runtime();
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("t", "KeyT"),
+        KeyCode::Character('t')
+    );
+    assert_eq!(
+        ShowcaseState::map_web_dom_key("y", "KeyY"),
+        KeyCode::Character('y')
+    );
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn showcase_all_26_pages_headless_ui_full_events_and_audit() {
-    reset_reactive_runtime();
-    set_reduced_motion(true);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("create_showcase_app");
     let _: FrameStats = app.step_frame().unwrap();
@@ -5707,5 +5716,5 @@ fn showcase_all_26_pages_headless_ui_full_events_and_audit() {
         failures.len(),
         failures.join("\n")
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

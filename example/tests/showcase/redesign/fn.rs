@@ -1,21 +1,5 @@
 use super::*;
 
-fn srgb_to_linear(channel: u8) -> f32 {
-    let char_item: f32 = (channel as f32) / 255.0;
-    if char_item <= 0.04045 {
-        char_item / 12.92
-    } else {
-        ((char_item + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn relative_luminance(color: Color) -> f32 {
-    let red_val: f32 = srgb_to_linear(color.get_red());
-    let green_val: f32 = srgb_to_linear(color.get_green());
-    let blue_val: f32 = srgb_to_linear(color.get_blue());
-    0.2126 * red_val + 0.7152 * green_val + 0.0722 * blue_val
-}
-
 fn composite_over(fg: Color, bg: Color) -> Color {
     let alpha_val: f32 = (fg.get_alpha() as f32) / 255.0;
     if alpha_val >= 0.999 {
@@ -35,15 +19,6 @@ fn composite_over(fg: Color, bg: Color) -> Color {
         .round()
         .clamp(0.0, 255.0) as u8;
     Color::rgba(red_val, green_val, blue_val, 255)
-}
-
-fn contrast_ratio(fg: Color, bg: Color) -> f32 {
-    let blended_fg: Color = composite_over(fg, bg);
-    let l1: f32 = relative_luminance(blended_fg);
-    let l2: f32 = relative_luminance(bg);
-    let lighter: f32 = l1.max(l2);
-    let darker: f32 = l1.min(l2);
-    (lighter + 0.05) / (darker + 0.05)
 }
 
 fn rect_contains_point(rect: Rect, pos_x: f32, pos_y: f32) -> bool {
@@ -179,7 +154,7 @@ fn walk_contrast_subtree(
             }
             let fg: Color = node.style_ref().get_text().get_color();
             if !is_eva_code_or_markdown_alert_bg(eff_bg) {
-                let ratio: f32 = contrast_ratio(fg, eff_bg);
+                let ratio: f32 = ThemeTokens::contrast_ratio(fg, eff_bg);
                 if ratio < min_ratio {
                     let snippet: String = trimmed.chars().take(36).collect();
                     violations.push(format!(
@@ -258,7 +233,7 @@ fn collect_low_contrast_texts(app: &App, base_bg: Color, min_ratio: f32) -> Vec<
 
 #[test]
 fn redesign_all_routes_mount_cleanly_with_zero_overflow_across_viewports() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -297,12 +272,12 @@ fn redesign_all_routes_mount_cleanly_with_zero_overflow_across_viewports() {
 
 #[test]
 fn narrow_phone_postures_keep_every_route_clipped_and_shell_controls_reachable() {
-    reset_reactive_runtime();
-    set_reduced_motion(true);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
     let mut failures: Vec<String> = Vec::new();
     for platform in [PlatformKind::Ios, PlatformKind::Web] {
         let (mut app, state): (App, ShowcaseState) =
-            create_showcase_app_for_platform_with_viewport(
+            ShowcaseState::create_app_for_platform_with_viewport(
                 platform,
                 RenderMode::Software,
                 320,
@@ -346,7 +321,7 @@ fn narrow_phone_postures_keep_every_route_clipped_and_shell_controls_reachable()
 
 #[test]
 fn redesign_topbar_action_controls_share_uniform_32px_height() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, _state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -425,7 +400,7 @@ fn redesign_topbar_action_controls_share_uniform_32px_height() {
 
 #[test]
 fn redesign_overview_and_studios_adapt_to_wide_and_compact_viewports() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -464,7 +439,7 @@ fn redesign_overview_and_studios_adapt_to_wide_and_compact_viewports() {
 
 #[test]
 fn redesign_wcag_contrast_across_all_routes_light_and_dark() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -601,7 +576,7 @@ fn redesign_button_color_unity_zero_hardcoded_and_zero_stray_secondary_in_pages(
 
 #[test]
 fn redesign_game3d_and_charts_button_variant_hierarchy_and_theme_coherence() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -616,7 +591,7 @@ fn redesign_game3d_and_charts_button_variant_hierarchy_and_theme_coherence() {
         state.get_theme().select_scheme(scheme);
         let _: bool = state.get_theme().get_mode().set_if_changed(mode);
         let _: FrameStats = settle_route_frames(&mut app);
-        let expected_bg: Color = resolve_fullscreen_button_surface(
+        let expected_bg: Color = EuvFullscreenButton::resolve_surface(
             ThemeTokens::resolve(scheme, mode).get_palette(),
             EuvFullscreenButtonMode::Enter,
             false,
@@ -728,7 +703,7 @@ fn redesign_game3d_and_charts_button_variant_hierarchy_and_theme_coherence() {
 
 #[test]
 fn sidebar_non_top_level_route_items_use_normal_font_weight() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 800, 1.0)
             .expect("showcase app");
@@ -838,7 +813,7 @@ fn topbar_vector_icons_emit_continuous_connected_strokes_and_padded_gpu_primitiv
             }
         }
         let gpu_batch: DirectGpuFrameBatch =
-            compile_display_list_direct_gpu_batch(display_list, None, None, 0);
+            NativeGpuDriver::compile_display_list_direct_gpu_batch(display_list, None, None, 0);
         assert!(
             !gpu_batch.get_primitives().is_empty(),
             "topbar icon {name} must compile to GPU primitives"
@@ -881,7 +856,7 @@ fn topbar_vector_icons_emit_continuous_connected_strokes_and_padded_gpu_primitiv
 
 #[test]
 fn all_26_pages_four_viewports_light_dark_ui_consistency_and_anomaly_audit() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let nav_routes: Vec<String> = ShowcaseState::nav_items()
         .into_iter()
         .map(|item: EuvNavItem| item.get_path().clone())
@@ -1045,12 +1020,12 @@ fn all_26_pages_four_viewports_light_dark_ui_consistency_and_anomaly_audit() {
             );
         }
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn v056_pure_component_studios_interact_and_enforce_zero_anomalies() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 800, 1.0)
@@ -1073,15 +1048,15 @@ fn v056_pure_component_studios_interact_and_enforce_zero_anomalies() {
         }),
         "removed engine sandbox must not remain in showcase navigation"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn all_26_pages_and_mixed_cjk_english_symbols_hidpi_2x_painted_text_zero_overlap() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let backend: HeadlessPlatform =
         HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default())
             .with_refresh_rate_hz(60.0);
@@ -1135,11 +1110,11 @@ fn all_26_pages_and_mixed_cjk_english_symbols_hidpi_2x_painted_text_zero_overlap
         "expected 0 native 2x PaintedTextOverlap across 26 pages x 3 viewports x 2 modes:\n{}",
         overlap_errors.join("\n")
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mixed_md: &str = "# 中英文混合标题 (Mix) — 25℃ 🚀\n\n支持**中文**、*English*、`code/path-v2`、标点符号：—…【测试】→✓、引用[1]与表情 👨‍💻 ⚠️。\n\n- 列表项 A/B/C：中文与 English 混排不重叠\n- 温度 25℃ / 版权 © 2026 / 商标 ™";
     let mixed_html: &str = "<h2>HTML 预览 · Preview (25℃)</h2><p>中文与 <strong>English/Mix</strong> 符号：—…【测试】🚀</p><ul><li>条目 A/B</li><li>状态 ✓</li></ul>";
     for &(vp_w, vp_h) in [(390u32, 844u32), (1280u32, 900u32)].iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let w_backend: HeadlessPlatform =
             HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default())
                 .with_refresh_rate_hz(60.0);
@@ -1221,5 +1196,36 @@ fn all_26_pages_and_mixed_cjk_english_symbols_hidpi_2x_painted_text_zero_overlap
             "mixed CJK+English+symbols widgets @{vp_w}x{vp_h}@2x reported painted text overlaps: {overlaps:?}"
         );
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn showcase_deep_link_events_and_studio_preset_world_work_end_to_end() {
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        ShowcaseState::create_app_for_platform(PlatformKind::Headless, RenderMode::Software)
+            .expect("create showcase app");
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::DeepLink(
+        "euv://settings".to_string(),
+    )));
+    let _: FrameStats = app.step_frame().expect("settings deep link frame");
+    assert_eq!(state.get_route().get_untracked(), "/settings");
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::DeepLink(
+        "euv://".to_string(),
+    )));
+    let _: FrameStats = app.step_frame().expect("root deep link frame");
+    assert_eq!(state.get_route().get_untracked(), "/");
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::DeepLink(
+        "euv://hot-update?url=https://devhub.vip/updates".to_string(),
+    )));
+    let _: FrameStats = app.step_frame().expect("hot-update deep link frame");
+    app.dispatch_window_event(WindowEvent::System(SystemEvent::DeepLink(
+        "euv://unknown-route-xyz".to_string(),
+    )));
+    let _: FrameStats = app.step_frame().expect("unknown deep link frame");
+    let (_studio_world, studio_label): (World3D, String) =
+        ShowcaseState::build_studio_preset_world(BlenderStudioPreset::default());
+    assert!(!studio_label.is_empty());
+    ReactiveRuntime::reset();
 }

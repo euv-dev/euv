@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `io::Result<()>` - `Ok(())` when safe, or `ErrorKind::InvalidInput`.
-pub fn validate_blender_asset_id(asset_id: &str) -> io::Result<()> {
+pub(crate) fn validate_blender_asset_id(asset_id: &str) -> io::Result<()> {
     validate_safe_identifier(asset_id, ERR_BLENDER_INVALID_ASSET_ID)
 }
 
@@ -23,7 +23,10 @@ pub fn validate_blender_asset_id(asset_id: &str) -> io::Result<()> {
 /// # Returns
 ///
 /// - `io::Result<BlenderAssetFormat>` - Recognized asset format or `InvalidInput`.
-pub fn detect_blender_asset_format(path: &Path, bytes: &[u8]) -> io::Result<BlenderAssetFormat> {
+pub(crate) fn detect_blender_asset_format(
+    path: &Path,
+    bytes: &[u8],
+) -> io::Result<BlenderAssetFormat> {
     if bytes.len() >= 8 && bytes[0..8] == EUV3D_MAGIC {
         return Ok(BlenderAssetFormat::Euv3d);
     }
@@ -74,7 +77,7 @@ pub fn detect_blender_asset_format(path: &Path, bytes: &[u8]) -> io::Result<Blen
 ///
 /// - `Option<(u16, u16, u16)>` - Parsed semantic version triplet if present.
 #[must_use]
-pub fn parse_blender_version_line(stdout: &str) -> Option<(u16, u16, u16)> {
+pub(crate) fn parse_blender_version_line(stdout: &str) -> Option<(u16, u16, u16)> {
     for line in stdout.lines() {
         let trimmed: &str = line.trim();
         let Some(rest) = trimmed.strip_prefix(BLENDER_VERSION_PREFIX) else {
@@ -114,7 +117,9 @@ pub fn parse_blender_version_line(stdout: &str) -> Option<(u16, u16, u16)> {
 ///
 /// - `(Option<PathBuf>, BlenderBinarySource)` - Resolved binary path and discovery origin.
 #[must_use]
-pub fn resolve_blender_binary(explicit: Option<&Path>) -> (Option<PathBuf>, BlenderBinarySource) {
+pub(crate) fn resolve_blender_binary(
+    explicit: Option<&Path>,
+) -> (Option<PathBuf>, BlenderBinarySource) {
     if let Some(path) = explicit {
         if path.is_file() {
             return (Some(path.to_path_buf()), BlenderBinarySource::CliFlag);
@@ -216,7 +221,7 @@ fn find_blender_in_os_locations() -> Option<PathBuf> {
 ///
 /// - `Vec<PathBuf>` - Ordered list of existing Blender user add-on directories (newest version first).
 #[must_use]
-pub fn discover_blender_addon_dirs() -> Vec<PathBuf> {
+pub(crate) fn discover_blender_addon_dirs() -> Vec<PathBuf> {
     let mut config_roots: Vec<PathBuf> = Vec::new();
     if cfg!(target_os = "macos")
         && let Ok(home) = env::var(BLENDER_ENV_HOME)
@@ -264,7 +269,7 @@ pub fn discover_blender_addon_dirs() -> Vec<PathBuf> {
 ///
 /// - `bool` - `true` when TCP handshake succeeds within the bounded timeout.
 #[must_use]
-pub fn probe_localhost_tcp_port(port: u16) -> bool {
+pub(crate) fn probe_localhost_tcp_port(port: u16) -> bool {
     if port == 0 {
         return false;
     }
@@ -282,7 +287,7 @@ pub fn probe_localhost_tcp_port(port: u16) -> bool {
 ///
 /// - `BlenderDoctorReport` - Structured host readiness report.
 #[must_use]
-pub fn detect_blender_doctor(config: &BlenderDoctorConfig) -> BlenderDoctorReport {
+pub(crate) fn detect_blender_doctor(config: &BlenderDoctorConfig) -> BlenderDoctorReport {
     let (resolved_bin, binary_source): (Option<PathBuf>, BlenderBinarySource) =
         resolve_blender_binary(config.try_get_blender_bin().as_deref());
     let mut version_raw: Option<String> = None;
@@ -392,7 +397,7 @@ pub fn detect_blender_doctor(config: &BlenderDoctorConfig) -> BlenderDoctorRepor
 ///
 /// - `String` - Multi-line human-readable report.
 #[must_use]
-pub fn format_blender_doctor_report(report: &BlenderDoctorReport) -> String {
+pub(crate) fn format_blender_doctor_report(report: &BlenderDoctorReport) -> String {
     let bin_line: &str = report
         .try_get_blender_path()
         .as_deref()
@@ -564,7 +569,7 @@ fn load_obj_scene_from_bytes(path: &Path, bytes: &[u8]) -> io::Result<ImportedSc
 /// # Returns
 ///
 /// - `io::Result<BlenderInspectReport>` - Structured asset inspection report.
-pub fn inspect_blender_asset(path: &Path) -> io::Result<BlenderInspectReport> {
+pub(crate) fn inspect_blender_asset(path: &Path) -> io::Result<BlenderInspectReport> {
     if !path.is_file() {
         return Err(Error::new(
             ErrorKind::NotFound,
@@ -576,11 +581,14 @@ pub fn inspect_blender_asset(path: &Path) -> io::Result<BlenderInspectReport> {
     let format: BlenderAssetFormat = detect_blender_asset_format(path, &bytes)?;
     match format {
         BlenderAssetFormat::Blend => {
-            let native: BlendInspectionReport = inspect_blend_bytes(&bytes)
+            let native: BlendInspectionReport = BlendInspector::inspect_bytes(&bytes)
                 .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
-            let scene_summary: Option<BlenderSceneSummary> = parse_blend_bytes(&bytes)
-                .ok()
-                .map(|parsed: ImportedScene3D| BlenderSceneSummary::from_imported_scene(&parsed));
+            let scene_summary: Option<BlenderSceneSummary> =
+                BlendInspector::parse_scene_bytes(&bytes)
+                    .ok()
+                    .map(|parsed: ImportedScene3D| {
+                        BlenderSceneSummary::from_imported_scene(&parsed)
+                    });
             Ok(BlenderInspectReport {
                 path: path.display().to_string(),
                 format,
@@ -596,8 +604,9 @@ pub fn inspect_blender_asset(path: &Path) -> io::Result<BlenderInspectReport> {
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| PathBuf::from("."));
             let resolver: DirectoryGltfResolver = DirectoryGltfResolver::from_dir(base_dir);
-            let scene: ImportedScene3D = parse_gltf_or_glb_bytes(&bytes, Some(&resolver))
-                .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+            let scene: ImportedScene3D =
+                MemoryGltfResolver::parse_gltf_or_glb_bytes(&bytes, Some(&resolver))
+                    .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
             Ok(BlenderInspectReport {
                 path: path.display().to_string(),
                 format,
@@ -685,7 +694,7 @@ pub fn inspect_blender_asset(path: &Path) -> io::Result<BlenderInspectReport> {
 ///
 /// - `String` - Multi-line formatted summary.
 #[must_use]
-pub fn format_blender_inspect_report(report: &BlenderInspectReport) -> String {
+pub(crate) fn format_blender_inspect_report(report: &BlenderInspectReport) -> String {
     let mut out: String = format!(
         "path: {}\nformat: {}\nsize_bytes: {}\n",
         report.get_path(),
@@ -759,7 +768,7 @@ pub fn format_blender_inspect_report(report: &BlenderInspectReport) -> String {
 ///
 /// - `Vec<String>` - Complete argv list `[blender_bin, --background, ...]`.
 #[must_use]
-pub fn build_headless_blend_export_argv(
+pub(crate) fn build_headless_blend_export_argv(
     blender_bin: &Path,
     blend_input: &Path,
     script_path: &Path,
@@ -787,7 +796,7 @@ pub fn build_headless_blend_export_argv(
 /// # Returns
 ///
 /// - `io::Result<Vec<String>>` - Executed command argv on success, or descriptive I/O error.
-pub fn export_blend_file_to_glb(
+pub(crate) fn export_blend_file_to_glb(
     blend_input: &Path,
     glb_output: &Path,
     explicit_blender_bin: Option<&Path>,
@@ -861,11 +870,12 @@ fn load_scene_for_pipeline(
                     export_blend_file_to_glb(input, &tmp_glb, explicit_blender_bin)?;
                 let glb_bytes: Vec<u8> = fs::read(&tmp_glb)?;
                 let _: io::Result<()> = fs::remove_file(&tmp_glb);
-                let scene: ImportedScene3D = parse_gltf_or_glb_bytes(&glb_bytes, None)
-                    .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+                let scene: ImportedScene3D =
+                    MemoryGltfResolver::parse_gltf_or_glb_bytes(&glb_bytes, None)
+                        .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
                 Ok((format, scene, argv, input_bytes))
             } else {
-                let scene: ImportedScene3D = parse_blend_bytes(&raw_bytes)
+                let scene: ImportedScene3D = BlendInspector::parse_scene_bytes(&raw_bytes)
                     .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
                 let native_cmd: Vec<String> = vec![
                     BLENDER_NATIVE_PLAN_CMD.to_string(),
@@ -880,8 +890,9 @@ fn load_scene_for_pipeline(
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| PathBuf::from("."));
             let resolver: DirectoryGltfResolver = DirectoryGltfResolver::from_dir(base_dir);
-            let scene: ImportedScene3D = parse_gltf_or_glb_bytes(&raw_bytes, Some(&resolver))
-                .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+            let scene: ImportedScene3D =
+                MemoryGltfResolver::parse_gltf_or_glb_bytes(&raw_bytes, Some(&resolver))
+                    .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
             Ok((format, scene, Vec::new(), input_bytes))
         }
         BlenderAssetFormat::Obj => {
@@ -955,7 +966,9 @@ fn planned_blend_command(
 /// # Returns
 ///
 /// - `io::Result<BlenderImportReport>` - Structured import report or error.
-pub fn import_blender_asset(config: &BlenderImportConfig) -> io::Result<BlenderImportReport> {
+pub(crate) fn import_blender_asset(
+    config: &BlenderImportConfig,
+) -> io::Result<BlenderImportReport> {
     let started: Instant = Instant::now();
     let input: &Path = config.get_input();
     let out_dir: &Path = config.get_out_dir();
@@ -1027,8 +1040,9 @@ pub fn import_blender_asset(config: &BlenderImportConfig) -> io::Result<BlenderI
             let argv: Vec<String> =
                 export_blend_file_to_glb(input, &glb_out, config.try_get_blender_bin().as_deref())?;
             let glb_bytes: Vec<u8> = fs::read(&glb_out)?;
-            let parsed_scene: ImportedScene3D = parse_gltf_or_glb_bytes(&glb_bytes, None)
-                .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
+            let parsed_scene: ImportedScene3D =
+                MemoryGltfResolver::parse_gltf_or_glb_bytes(&glb_bytes, None)
+                    .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
             (glb_out, parsed_scene, argv)
         } else {
             let (_, parsed_scene, argv, _): (
@@ -1194,7 +1208,7 @@ fn execute_blender_euv3d_pipeline(
 /// # Returns
 ///
 /// - `io::Result<BlenderBakeReport>` - Verified archive metrics and checksum report.
-pub fn bake_blender_asset(config: &BlenderBakeConfig) -> io::Result<BlenderBakeReport> {
+pub(crate) fn bake_blender_asset(config: &BlenderBakeConfig) -> io::Result<BlenderBakeReport> {
     let rep: BlenderCookReport = execute_blender_euv3d_pipeline(
         config.get_input(),
         config.get_out_file(),
@@ -1237,7 +1251,7 @@ pub fn bake_blender_asset(config: &BlenderBakeConfig) -> io::Result<BlenderBakeR
 /// # Returns
 ///
 /// - `io::Result<BlenderCookReport>` - Verified v2 archive metrics, mip-tail byte count, and checksum report.
-pub fn cook_blender_asset(config: &BlenderCookConfig) -> io::Result<BlenderCookReport> {
+pub(crate) fn cook_blender_asset(config: &BlenderCookConfig) -> io::Result<BlenderCookReport> {
     execute_blender_euv3d_pipeline(
         config.get_input(),
         config.get_out_file(),
@@ -1264,7 +1278,7 @@ pub fn cook_blender_asset(config: &BlenderCookConfig) -> io::Result<BlenderCookR
 /// # Returns
 ///
 /// - `io::Result<BlenderPackReport>` - Verified `.euvpak` bundle metrics and entry index report.
-pub fn pack_blender_bundle(config: &BlenderPackConfig) -> io::Result<BlenderPackReport> {
+pub(crate) fn pack_blender_bundle(config: &BlenderPackConfig) -> io::Result<BlenderPackReport> {
     let started: Instant = Instant::now();
     let inputs: &[PathBuf] = config.get_inputs();
     if inputs.is_empty() {
@@ -1398,11 +1412,11 @@ pub fn pack_blender_bundle(config: &BlenderPackConfig) -> io::Result<BlenderPack
 /// # Returns
 ///
 /// - `io::Result<BlenderAddonInstallReport>` - Written file path, digest, and activation guide.
-pub fn install_blender_addon(
+pub(crate) fn install_blender_addon(
     config: &BlenderAddonInstallConfig,
 ) -> io::Result<BlenderAddonInstallReport> {
     let source_bytes: &[u8] = EUV_LIVE_LINK_ADDON_PY.as_bytes();
-    let sha256: String = sha256_hex(source_bytes);
+    let sha256: String = DynamicCrypto::sha256_hex(source_bytes);
     let instructions: String = format!(
         "In Blender 4.x/5.x: Edit > Preferences > Add-ons > Install from Disk -> select `{BLENDER_LIVE_LINK_ADDON_FILENAME}`, enable 'Euv Live-Link', open View3D Sidebar (N) > Euv, and run `euv blender live-sync --port {DEFAULT_BLENDER_SYNC_PORT}`."
     );
@@ -1473,7 +1487,7 @@ pub(crate) fn validate_live_asset_payload(
     } else {
         BlenderAssetFormat::Gltf
     };
-    let scene: ImportedScene3D = parse_gltf_or_glb_bytes(bytes, None)
+    let scene: ImportedScene3D = MemoryGltfResolver::parse_gltf_or_glb_bytes(bytes, None)
         .map_err(|err: String| Error::new(ErrorKind::InvalidData, err))?;
     let summary: BlenderSceneSummary = BlenderSceneSummary::from_imported_scene(&scene);
     Ok((
@@ -1490,10 +1504,13 @@ pub(crate) fn validate_live_asset_payload(
 /// - `&mut Server` - Hyperlane server instance receiving Live-Link routes.
 /// - `Arc<BlenderLiveSyncState>` - Shared Live-Link state.
 #[cfg(feature = "update-server")]
-pub fn register_blender_live_sync_routes(server: &mut Server, state: Arc<BlenderLiveSyncState>) {
+pub(crate) fn register_blender_live_sync_routes(
+    server: &mut Server,
+    state: Arc<BlenderLiveSyncState>,
+) {
     let slot: &RwLock<Option<Arc<BlenderLiveSyncState>>> =
         DEFAULT_BLENDER_LIVE_SYNC_STATE.get_or_init(|| RwLock::new(None));
-    if let Some(mut guard) = safe_rwlock_write(slot) {
+    if let Some(mut guard) = SafeSync::rwlock_write(slot) {
         *guard = Some(state);
     }
     let _: &mut Server = server
@@ -1514,7 +1531,7 @@ pub fn register_blender_live_sync_routes(server: &mut Server, state: Arc<Blender
 ///
 /// - `io::Result<BlenderLiveSyncHandle>` - Active Live-Link server handle.
 #[cfg(feature = "update-server")]
-pub fn start_blender_live_sync_server(
+pub(crate) fn start_blender_live_sync_server(
     config: BlenderLiveSyncConfig,
 ) -> io::Result<BlenderLiveSyncHandle> {
     if let Some(dir) = config.try_get_out_dir() {
@@ -1580,7 +1597,7 @@ pub fn start_blender_live_sync_server(
 ///
 /// - `io::Result<BlenderLiveSyncReport>` - Machine-readable server startup report.
 #[cfg(feature = "update-server")]
-pub fn run_blender_live_sync_blocking(
+pub(crate) fn run_blender_live_sync_blocking(
     config: BlenderLiveSyncConfig,
 ) -> io::Result<BlenderLiveSyncReport> {
     let once: bool = config.get_once();
@@ -1614,7 +1631,7 @@ pub fn run_blender_live_sync_blocking(
 ///
 /// - `io::Result<BlenderLiveSyncReport>` - Always returns `ErrorKind::Unsupported`.
 #[cfg(not(feature = "update-server"))]
-pub fn run_blender_live_sync_blocking(
+pub(crate) fn run_blender_live_sync_blocking(
     _config: BlenderLiveSyncConfig,
 ) -> io::Result<BlenderLiveSyncReport> {
     Err(Error::new(
@@ -1676,7 +1693,7 @@ fn collect_watched_blender_sources(root: &Path) -> io::Result<Vec<PathBuf>> {
 /// # Returns
 ///
 /// - `io::Result<BlenderWatchReport>` - Summary of baked outputs and Live-Link endpoints.
-pub fn run_blender_watch(config: BlenderWatchConfig) -> io::Result<BlenderWatchReport> {
+pub(crate) fn run_blender_watch(config: BlenderWatchConfig) -> io::Result<BlenderWatchReport> {
     let watch_path: PathBuf = config.get_path().clone();
     let out_dir: PathBuf = config.get_out_dir().clone();
     fs::create_dir_all(&out_dir)?;
@@ -1694,7 +1711,7 @@ pub fn run_blender_watch(config: BlenderWatchConfig) -> io::Result<BlenderWatchR
     let mut baked_assets: Vec<BlenderBakeReport> = Vec::new();
     for src in initial_sources.iter() {
         let raw: Vec<u8> = fs::read(src)?;
-        let digest: String = sha256_hex(&raw);
+        let digest: String = DynamicCrypto::sha256_hex(&raw);
         let _: Option<String> = digests.insert(src.clone(), digest);
         let stem: String = src
             .file_stem()
@@ -1762,7 +1779,7 @@ pub fn run_blender_watch(config: BlenderWatchConfig) -> io::Result<BlenderWatchR
             let Ok(raw) = fs::read(&src) else {
                 continue;
             };
-            let next_sha: String = sha256_hex(&raw);
+            let next_sha: String = DynamicCrypto::sha256_hex(&raw);
             if digests.get(&src).map(String::as_str) == Some(next_sha.as_str()) {
                 continue;
             }
@@ -1841,7 +1858,7 @@ pub(crate) fn register_blender_live_sync_state(addr: SocketAddr, state: Arc<Blen
         BLENDER_LIVE_SYNC_REGISTRY.get_or_init(|| RwLock::new(HashMap::new()));
     let Some(mut guard): Option<
         RwLockWriteGuard<'_, HashMap<SocketAddr, Arc<BlenderLiveSyncState>>>,
-    > = safe_rwlock_write(map) else {
+    > = SafeSync::rwlock_write(map) else {
         return;
     };
     let _: Option<Arc<BlenderLiveSyncState>> = guard.insert(addr, state);
@@ -1857,7 +1874,7 @@ pub(crate) fn unregister_blender_live_sync_state(addr: SocketAddr) {
     if let Some(map) = BLENDER_LIVE_SYNC_REGISTRY.get() {
         let Some(mut guard): Option<
             RwLockWriteGuard<'_, HashMap<SocketAddr, Arc<BlenderLiveSyncState>>>,
-        > = safe_rwlock_write(map) else {
+        > = SafeSync::rwlock_write(map) else {
             return;
         };
         let _: Option<Arc<BlenderLiveSyncState>> = guard.remove(&addr);
@@ -1881,13 +1898,14 @@ pub(crate) fn resolve_blender_live_sync_state(
         && let Some(map) = BLENDER_LIVE_SYNC_REGISTRY.get()
     {
         let guard: RwLockReadGuard<'_, HashMap<SocketAddr, Arc<BlenderLiveSyncState>>> =
-            safe_rwlock_read(map)?;
+            SafeSync::rwlock_read(map)?;
         if let Some(found) = guard.get(&local_addr) {
             return Some(Arc::clone(found));
         }
     }
     let lock: &RwLock<Option<Arc<BlenderLiveSyncState>>> = DEFAULT_BLENDER_LIVE_SYNC_STATE.get()?;
-    let guard: RwLockReadGuard<'_, Option<Arc<BlenderLiveSyncState>>> = safe_rwlock_read(lock)?;
+    let guard: RwLockReadGuard<'_, Option<Arc<BlenderLiveSyncState>>> =
+        SafeSync::rwlock_read(lock)?;
     guard.clone()
 }
 

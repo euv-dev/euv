@@ -350,7 +350,7 @@ fn try_parse_inline_html(text: &str, start: usize) -> Option<(StreamingMdInline,
 ///
 /// - `Vec<StreamingMdInline>` - Ordered parsed inline AST nodes.
 #[must_use]
-pub fn parse_streaming_inlines(text: &str) -> Vec<StreamingMdInline> {
+pub(crate) fn parse_streaming_inlines(text: &str) -> Vec<StreamingMdInline> {
     let bytes: &[u8] = text.as_bytes();
     let mut out: Vec<StreamingMdInline> = Vec::new();
     let mut idx: usize = 0;

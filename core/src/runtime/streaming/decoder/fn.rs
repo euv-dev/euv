@@ -37,7 +37,7 @@ pub(crate) fn stream_now_us() -> u64 {
 ///
 /// - `Vec<u8>` - Framed `EUVTEX01` binary payload suitable for `EuvPakWriter::add_entry` or `add_mip_tail`.
 #[must_use]
-pub fn encode_euvtex_mip_payload(
+pub(crate) fn encode_euvtex_mip_payload(
     width: u32,
     height: u32,
     mip_level: u8,

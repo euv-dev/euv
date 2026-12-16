@@ -474,3 +474,21 @@ impl Spline3D {
         frames
     }
 }
+
+/// Extended static associated API wrappers on `Spline3D`.
+impl Spline3D {
+    /// Lofts a watertight 3D surface through an ordered sequence of 3D cross-section profiles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Vec<Vec3>]` - Ordered sequence of 3D cross-section rings (at least 2 rings of `>= 3` vertices).
+    /// - `bool` - Whether the loft wraps seamlessly from the final ring back to the first ring.
+    ///
+    /// # Returns
+    ///
+    /// - `Mesh3D` - Watertight outward-wound lofted 3D mesh with end caps when `closed` is `false`.
+    #[must_use]
+    pub fn loft_profiles(profiles_3d: &[Vec<Vec3>], closed: bool) -> Mesh3D {
+        loft_profiles(profiles_3d, closed)
+    }
+}

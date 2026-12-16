@@ -2460,3 +2460,124 @@ impl TerminalNonGpuTelemetry {
         *input_to_output_ms
     }
 }
+
+/// Static associated API wrappers on `TerminalCellGrid`.
+impl TerminalCellGrid {
+    /// Stateless pure-text CLI renderer projecting `tree` directly into zero-ANSI UTF-8 text with zero previous-frame allocation and no event loop.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained UI scene tree to render.
+    /// - `u16` - Target text width in columns.
+    /// - `u16` - Maximum text height in rows.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Clean UTF-8 plain text containing zero ANSI escape sequences.
+    #[must_use]
+    pub fn render_static_plain_text(tree: &SceneTree, cols: u16, rows: u16) -> String {
+        render_static_plain_text(tree, cols, rows)
+    }
+}
+
+/// Extended static associated API wrappers on `TerminalCellGrid`.
+impl TerminalCellGrid {
+    /// Computes total terminal column width of a UTF-8 string across all Extended Grapheme Clusters.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - UTF-8 text slice to measure.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Sum of terminal display column widths.
+    #[must_use]
+    pub fn str_width(text: &str) -> usize {
+        terminal_str_width(text)
+    }
+
+    /// Detects whether standard output is attached to an interactive TTY (`false` when piped or redirected, or on wasm32).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when stdout is an interactive terminal.
+    #[must_use]
+    pub fn detect_stdout_is_tty() -> bool {
+        detect_stdout_is_tty()
+    }
+
+    /// Resolves whether CLI/TUI output should emit interactive ANSI diffs or zero-ANSI static plain text.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether stdout is an interactive TTY (`detect_stdout_is_tty()`).
+    /// - `Option<bool>` - Explicit user override (`Some(true)` forces ANSI TUI, `Some(false)` forces plain text, `None` auto-detects).
+    /// - `bool` - Whether `NO_COLOR` is active in the environment.
+    /// - `bool` - Whether `TERM` is `"dumb"` or empty.
+    ///
+    /// # Returns
+    ///
+    /// - `TerminalRenderMode` - Resolved terminal output mode.
+    #[must_use]
+    pub const fn resolve_cli_render_mode(
+        is_tty: bool,
+        force_ansi: Option<bool>,
+        no_color: bool,
+        term_is_dumb: bool,
+    ) -> TerminalRenderMode {
+        resolve_cli_render_mode(is_tty, force_ansi, no_color, term_is_dumb)
+    }
+
+    /// Writes structured zero-ANSI static CLI output to `stdout` and optional diagnostics exclusively to `stderr`, handling `BrokenPipe` cleanly without panicking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained UI scene tree to render.
+    /// - `u16` - Target text width in columns.
+    /// - `u16` - Maximum text height in rows.
+    /// - `Option<&str>` - Optional diagnostic status message routed strictly to `stderr`.
+    /// - `&mut WOut` - Destination standard output writer.
+    /// - `&mut WErr` - Destination standard error writer.
+    ///
+    /// # Returns
+    ///
+    /// - `CliWriteStatus` - `Written`, `BrokenPipe`, or `IoError`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn write_cli_streams<WOut, WErr>(
+        tree: &SceneTree,
+        cols: u16,
+        rows: u16,
+        diagnostic: Option<&str>,
+        stdout: &mut WOut,
+        stderr: &mut WErr,
+    ) -> CliWriteStatus
+    where
+        WOut: Write,
+        WErr: Write,
+    {
+        write_cli_streams(tree, cols, rows, diagnostic, stdout, stderr)
+    }
+
+    /// Coalesces CLI output `chunks` into bounded batches up to `max_batch_bytes` with explicit backpressure handling and non-Hz telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut WriterType` - Destination CLI writer (stdout, pipe, or deterministic buffer).
+    /// - `&[&str]` - Ordered UTF-8 output chunks to batch.
+    /// - `usize` - Maximum byte size per flushed batch (`>= 1`).
+    ///
+    /// # Returns
+    ///
+    /// - `TerminalWriteResult` - Write status and explicit non-GPU, non-Hz telemetry (`flush_latency_ms`, `bytes_written`, `backpressure_events`, `batched_flush_count`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn write_cli_batched_output<WriterType>(
+        writer: &mut WriterType,
+        chunks: &[&str],
+        max_batch_bytes: usize,
+    ) -> TerminalWriteResult
+    where
+        WriterType: Write,
+    {
+        write_cli_batched_output(writer, chunks, max_batch_bytes)
+    }
+}

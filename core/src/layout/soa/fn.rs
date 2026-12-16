@@ -11,7 +11,7 @@ use super::*;
 /// - `SoaNodeKindTag` - Compact `Copy` tag matching `kind`.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[must_use]
-pub fn soa_kind_from_node_kind(kind: &NodeKind) -> SoaNodeKindTag {
+pub(crate) fn soa_kind_from_node_kind(kind: &NodeKind) -> SoaNodeKindTag {
     match kind {
         NodeKind::View => SoaNodeKindTag::Container,
         NodeKind::Text(_) => SoaNodeKindTag::Text,
@@ -35,7 +35,7 @@ pub fn soa_kind_from_node_kind(kind: &NodeKind) -> SoaNodeKindTag {
 /// - `(u32, f32)` - Pair of `(GPU_SIZE_MODE_*, numeric_payload)`.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[must_use]
-pub fn encode_gpu_length(length: Length) -> (u32, f32) {
+pub(crate) fn encode_gpu_length(length: Length) -> (u32, f32) {
     match length {
         Length::Auto | Length::FitContent => (GPU_SIZE_MODE_AUTO, 0.0),
         Length::Number(value) => (GPU_SIZE_MODE_PX, value),
@@ -59,7 +59,7 @@ pub fn encode_gpu_length(length: Length) -> (u32, f32) {
 ///
 /// - `GpuLayoutNodeInput` - Packed 64-byte GPU compute layout input record.
 #[must_use]
-pub fn pack_gpu_layout_node_input(
+pub(crate) fn pack_gpu_layout_node_input(
     topology_links: (u32, u32, u32),
     layout_style: LayoutStyle,
     kind_tag: SoaNodeKindTag,
@@ -139,7 +139,7 @@ pub fn pack_gpu_layout_node_input(
 ///
 /// - `GpuVisualStyleInput` - Packed 48-byte GPU visual descriptor.
 #[must_use]
-pub fn pack_gpu_visual_style_input(
+pub(crate) fn pack_gpu_visual_style_input(
     paint_style: &PaintStyle,
     layout_style: LayoutStyle,
     clip_ancestor_bfs: u32,

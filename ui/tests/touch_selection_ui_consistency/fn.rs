@@ -43,7 +43,7 @@ fn collect_descendants(tree: &SceneTree, root: NodeId, out: &mut Vec<NodeId>) {
 #[test]
 fn focused_caret_tracks_live_scheme_and_mode_without_remount() {
     for multiline in [false, true] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         clear_provided_theme();
         let mut app: App = headless_app(400, 160);
         let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
@@ -136,7 +136,7 @@ fn focused_caret_tracks_live_scheme_and_mode_without_remount() {
         }
         clear_provided_theme();
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 fn selection_theme_snapshot(scene: &SceneHandle) -> TouchSelectionToolbarTheme {
@@ -148,7 +148,7 @@ fn selection_theme_snapshot(scene: &SceneHandle) -> TouchSelectionToolbarTheme {
 
 #[test]
 fn selection_theme_survives_scene_borrows_and_provider_replacement() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let mut app: App = headless_app(400, 160);
     let first: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
@@ -174,9 +174,9 @@ fn selection_theme_survives_scene_borrows_and_provider_replacement() {
         selection_theme_snapshot(&scene),
         second.current_tokens().touch_selection_toolbar_theme()
     );
-    with_context(app.get_context().clone(), || provide_theme(second.clone()));
+    Context::with(app.get_context().clone(), || provide_theme(second.clone()));
     first.select_scheme(DesignScheme::Fluent);
-    with_context(app.get_context().clone(), || first.toggle_mode());
+    Context::with(app.get_context().clone(), || first.toggle_mode());
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(
         selection_theme_snapshot(&scene),
@@ -191,12 +191,12 @@ fn selection_theme_survives_scene_borrows_and_provider_replacement() {
     second.select_scheme(DesignScheme::Linear);
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(selection_theme_snapshot(&scene), resolved);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn selection_theme_binds_when_provider_precedes_the_scene() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Geist, ThemeMode::Dark);
     provide_theme(theme.clone());
@@ -224,7 +224,7 @@ fn selection_theme_binds_when_provider_precedes_the_scene() {
         );
     }
     clear_provided_theme();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
@@ -330,7 +330,7 @@ fn touch_selection_toolbar_tokens_consistent_across_all_34_themes() {
 #[test]
 fn touch_selection_toolbar_matches_context_menu_rendered_spec_in_light_and_dark() {
     for scheme in DesignScheme::all().into_iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         clear_provided_theme();
         let mut app: App = headless_app(640, 480);
         let theme_state: UiThemeState = UiThemeState::new(scheme, ThemeMode::Light);
@@ -342,7 +342,8 @@ fn touch_selection_toolbar_matches_context_menu_rendered_spec_in_light_and_dark(
         let theme_for_mount: UiThemeState = theme_state.clone();
         let _: NodeId = app.mount(move || {
             provide_theme(theme_for_mount.clone());
-            let tok: ThemeTokens = untracked(|| theme_for_mount.get_tokens().get());
+            let tok: ThemeTokens =
+                ReactiveRuntime::untracked(|| theme_for_mount.get_tokens().get());
             let mut root_style: Style = Style::default().column();
             root_style
                 .get_mut_layout()
@@ -355,7 +356,7 @@ fn touch_selection_toolbar_matches_context_menu_rendered_spec_in_light_and_dark(
                 .get_mut_text()
                 .set_font_size(16.0)
                 .set_color(tok.get_palette().get_foreground());
-            let mut ctx: Context = current_context();
+            let mut ctx: Context = Context::current();
             let root: NodeId = ctx.view(root_style);
             let txt: NodeId = ctx.text("Selectable long-press content".to_string(), txt_style);
             text_capture.set(txt);
@@ -375,7 +376,7 @@ fn touch_selection_toolbar_matches_context_menu_rendered_spec_in_light_and_dark(
 
         for expected_mode in [ThemeMode::Light, ThemeMode::Dark].into_iter() {
             if expected_mode == ThemeMode::Dark {
-                with_context(app.get_context().clone(), || {
+                Context::with(app.get_context().clone(), || {
                     theme_state.toggle_mode();
                 });
                 let _: FrameStats = app.step_frame().expect("dark frame");
@@ -564,7 +565,7 @@ fn touch_selection_toolbar_matches_context_menu_rendered_spec_in_light_and_dark(
 
 #[test]
 fn standalone_command_and_table_track_live_theme_and_a11y_roles() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let mut app: App = headless_app(640, 480);
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
@@ -594,7 +595,7 @@ fn standalone_command_and_table_track_live_theme_and_a11y_roles() {
         cmd_cap.set(standalone);
         frameless_cap.set(frameless);
         table_cap.set(table);
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(Style::default().column());
         ctx.append(root, standalone);
         ctx.append(root, frameless);
@@ -653,5 +654,5 @@ fn standalone_command_and_table_track_live_theme_and_a11y_roles() {
         (),
     );
     clear_provided_theme();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

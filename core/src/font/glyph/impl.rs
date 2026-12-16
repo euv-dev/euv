@@ -301,3 +301,81 @@ impl RasterizedGlyph {
         self
     }
 }
+
+/// Static associated API wrappers on `GlyphKey`.
+impl GlyphKey {
+    /// Returns `true` when `ch` is a zero-width formatting control, variation selector, tag character, skin-tone modifier, or Unicode combining mark that extends the preceding grapheme cluster without adding horizontal advance.
+    ///
+    /// # Arguments
+    ///
+    /// - `char` - Unicode scalar value to classify.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `ch` is zero-width or combining.
+    #[inline(always)]
+    #[must_use]
+    pub fn is_zero_width_or_combining(ch: char) -> bool {
+        is_zero_width_or_combining(ch)
+    }
+
+    /// Returns `true` when `cluster` should render with color emoji presentation rather than monochrome text presentation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Single extended grapheme cluster slice.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `cluster` is an emoji pictograph, flag, keycap, skin-tone, ZWJ, or VS16 emoji sequence.
+    #[must_use]
+    pub fn is_emoji_presentation_cluster(cluster: &str) -> bool {
+        is_emoji_presentation_cluster(cluster)
+    }
+
+    /// Advances `byte_pos` to the exact UTF-8 byte boundary immediately following the extended grapheme cluster starting at `byte_pos`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 text string.
+    /// - `usize` - Starting byte offset inside `text`.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Exclusive ending byte offset of the grapheme cluster (`<= text.len()`).
+    #[must_use]
+    pub fn next_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
+        next_grapheme_boundary(text, byte_pos)
+    }
+
+    /// Computes deterministic logical advance width for one extended grapheme cluster under `style`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Extended grapheme cluster slice.
+    /// - `TextStyle` - Active typography style.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Advance width in logical pixels (`0.0` for invisible zero-width formatters).
+    #[must_use]
+    pub fn measure_grapheme_advance(cluster: &str, style: TextStyle) -> f32 {
+        measure_grapheme_advance(cluster, style)
+    }
+
+    /// Computes deterministic logical advance width for a character under `style`.
+    ///
+    /// # Arguments
+    ///
+    /// - `char` - Character to measure.
+    /// - `TextStyle` - Active typography style.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Advance width in logical pixels.
+    #[inline(always)]
+    #[must_use]
+    pub fn measure_char_advance(ch: char, style: TextStyle) -> f32 {
+        measure_char_advance(ch, style)
+    }
+}

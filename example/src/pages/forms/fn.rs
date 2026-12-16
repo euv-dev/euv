@@ -172,7 +172,7 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
             }
         }
     };
-    current_context().get_scene().with_write(
+    Context::current().get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(card_node, email_scope);
         },
@@ -516,7 +516,7 @@ pub(crate) fn mount_forms_pickers_card(state: &ShowcaseState, tokens: ThemeToken
 /// # Returns
 ///
 /// - `NodeId` - Mounted forms page node.
-pub fn mount_forms_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_forms_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let cards: Vec<NodeId> = vec![
         mount_forms_text_card(state, tokens),
         mount_forms_toggles_card(state, tokens),

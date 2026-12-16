@@ -99,7 +99,7 @@ use std::{
     marker::PhantomData,
     mem::{MaybeUninit, align_of, replace, size_of, swap, take, transmute},
     ops::{Add, Mul, Sub},
-    panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind, resume_unwind, set_hook, take_hook},
+    panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind, set_hook, take_hook},
     path::{Path, PathBuf},
     ptr::null_mut,
     rc::Rc,
@@ -119,6 +119,7 @@ use std::{
         stdout,
     },
     net::{SocketAddr, TcpStream, ToSocketAddrs},
+    panic::resume_unwind,
     str::Lines,
     sync::{Arc, OnceLock},
     thread::{

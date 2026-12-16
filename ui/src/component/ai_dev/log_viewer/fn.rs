@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `usize` - Index in `0..5`.
 #[must_use]
-pub fn log_level_index(level: LogLevel) -> usize {
+pub(crate) fn log_level_index(level: LogLevel) -> usize {
     match level {
         LogLevel::Trace => 0,
         LogLevel::Debug => 1,
@@ -30,7 +30,7 @@ pub fn log_level_index(level: LogLevel) -> usize {
 ///
 /// - `(&'static str, EuvTone)` - Short uppercase tag and contrast-safe tone.
 #[must_use]
-pub fn log_level_meta(level: LogLevel) -> (&'static str, EuvTone) {
+pub(crate) fn log_level_meta(level: LogLevel) -> (&'static str, EuvTone) {
     match level {
         LogLevel::Trace => (LOG_LVL_TRACE, EuvTone::Neutral),
         LogLevel::Debug => (LOG_LVL_DEBUG, EuvTone::Neutral),
@@ -52,7 +52,7 @@ pub fn log_level_meta(level: LogLevel) -> (&'static str, EuvTone) {
 ///
 /// - `Vec<usize>` - Indices of matching entries in chronological order.
 #[must_use]
-pub fn filter_log_entries(
+pub(crate) fn filter_log_entries(
     entries: &[LogEntry],
     enabled_levels: [bool; 5],
     query: &str,
@@ -61,7 +61,7 @@ pub fn filter_log_entries(
     let has_query: bool = !trimmed.is_empty();
     let mut matched: Vec<usize> = Vec::with_capacity(entries.len().min(256));
     for (idx, entry) in entries.iter().enumerate() {
-        if !enabled_levels[log_level_index(entry.get_level())] {
+        if !enabled_levels[EuvLogViewer::log_level_index(entry.get_level())] {
             continue;
         }
         if has_query
@@ -90,7 +90,7 @@ pub fn filter_log_entries(
 ///
 /// - `(usize, usize)` - Half-open range `start..end` clamped to `0..=total`.
 #[must_use]
-pub fn compute_log_window(
+pub(crate) fn compute_log_window(
     total: usize,
     scroll_y: f32,
     viewport_h: f32,
@@ -122,14 +122,15 @@ pub fn compute_log_window(
 ///
 /// - `String` - Newline-delimited plain text log transcript.
 #[must_use]
-pub fn format_filtered_logs_text(entries: &[LogEntry], indices: &[usize]) -> String {
+pub(crate) fn format_filtered_logs_text(entries: &[LogEntry], indices: &[usize]) -> String {
     let mut out: String = String::with_capacity(indices.len().saturating_mul(64));
     for (pos, entry_idx) in indices.iter().enumerate() {
         if let Some(entry) = entries.get(*entry_idx) {
             if pos > 0 {
                 out.push('\n');
             }
-            let (lvl_lbl, _): (&'static str, EuvTone) = log_level_meta(entry.get_level());
+            let (lvl_lbl, _): (&'static str, EuvTone) =
+                EuvLogViewer::log_level_meta(entry.get_level());
             out.push_str(entry.get_timestamp().as_str());
             out.push_str(" [");
             out.push_str(lvl_lbl);

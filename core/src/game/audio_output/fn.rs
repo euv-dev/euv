@@ -187,7 +187,7 @@ unsafe extern "C" {
 ///
 /// - `f32` - Finite denormal-free sample.
 #[must_use]
-pub fn sanitize_pcm_sample(sample: f32) -> f32 {
+pub(crate) fn sanitize_pcm_sample(sample: f32) -> f32 {
     if !sample.is_finite() || sample.abs() < AUDIO_DENORMAL_EPSILON {
         0.0
     } else {
@@ -205,7 +205,7 @@ pub fn sanitize_pcm_sample(sample: f32) -> f32 {
 ///
 /// - `(f32, bool)` - Limited sample in `[-1.0, 1.0]` and whether attenuation was applied.
 #[must_use]
-pub fn soft_limit_pcm_sample(sample: f32) -> (f32, bool) {
+pub(crate) fn soft_limit_pcm_sample(sample: f32) -> (f32, bool) {
     let clean: f32 = sanitize_pcm_sample(sample);
     let magnitude: f32 = clean.abs();
     if magnitude <= AUDIO_SOFT_KNEE_THRESHOLD {
@@ -228,7 +228,7 @@ pub fn soft_limit_pcm_sample(sample: f32) -> (f32, bool) {
 ///
 /// - `(f32, f32)` - Constant-power `(left, right)` linear gain factors.
 #[must_use]
-pub fn equal_power_stereo_gains(pan: f32) -> (f32, f32) {
+pub(crate) fn equal_power_stereo_gains(pan: f32) -> (f32, f32) {
     let clamped_pan: f32 = if pan.is_finite() {
         pan.clamp(-1.0, 1.0)
     } else {
@@ -1184,7 +1184,7 @@ pub(crate) fn web_audio_unlock_gesture() -> bool {
 /// # Returns
 ///
 /// - `bool` - `true` when audio is unlocked/running or running on a native platform.
-pub fn unlock_web_audio_from_user_gesture() -> bool {
+pub(crate) fn unlock_web_audio_from_user_gesture() -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         web_audio_unlock_gesture()

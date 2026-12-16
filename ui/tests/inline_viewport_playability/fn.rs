@@ -131,7 +131,7 @@ fn count_visible_fullscreen_buttons(app: &App) -> usize {
 
 #[test]
 fn fluid_inline_pointer_focus_enables_keyboard_and_cancel_stops_stirring() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let solver: Signal<EuvFluidSolverKind> = Signal::new(EuvFluidSolverKind::OceanBuoyancy);
     let status: Signal<String> = Signal::new(String::new());
@@ -173,7 +173,7 @@ fn fluid_inline_pointer_focus_enables_keyboard_and_cancel_stops_stirring() {
 
 #[test]
 fn raytrace_inline_pointer_focus_enables_keyboard_and_cancel_stops_orbit() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let preset: Signal<EuvRaytracePreset> = Signal::new(EuvRaytracePreset::CornellBox);
     let stats: Signal<RaytraceStats> = Signal::new(RaytraceStats::default());
@@ -220,7 +220,7 @@ fn raytrace_inline_pointer_focus_enables_keyboard_and_cancel_stops_orbit() {
 
 #[test]
 fn viewport3d_inline_pointer_focus_and_cancel_keep_camera_deterministic() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let camera: Signal<EuvViewport3DCameraState> = Signal::new(EuvViewport3DCameraState::default());
     let fullscreen: Signal<bool> = Signal::new(false);
@@ -265,7 +265,7 @@ fn viewport3d_inline_pointer_focus_and_cancel_keep_camera_deterministic() {
 
 #[test]
 fn game_viewports_render_extreme_sizes_with_one_fullscreen_button() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     for kind in 0..3u8 {
         let mut app: App = headless_app(640, 480);
@@ -354,7 +354,7 @@ fn find_visible_button_by_label(app: &App, label: &str) -> NodeId {
 
 #[test]
 fn fluid_canvas_escape_exits_fullscreen_and_repeated_escape_stays_inline() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let fullscreen: Signal<bool> = Signal::new(false);
     let mut app: App = mount_escape_test_viewport(0, tokens, fullscreen);
@@ -379,7 +379,7 @@ fn fluid_canvas_escape_exits_fullscreen_and_repeated_escape_stays_inline() {
 
 #[test]
 fn raytrace_canvas_escape_exits_fullscreen_and_repeated_escape_stays_inline() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let fullscreen: Signal<bool> = Signal::new(false);
     let mut app: App = mount_escape_test_viewport(1, tokens, fullscreen);
@@ -404,7 +404,7 @@ fn raytrace_canvas_escape_exits_fullscreen_and_repeated_escape_stays_inline() {
 
 #[test]
 fn viewport3d_canvas_escape_exits_fullscreen_and_repeated_escape_stays_inline() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let fullscreen: Signal<bool> = Signal::new(false);
     let mut app: App = mount_escape_test_viewport(2, tokens, fullscreen);
@@ -429,7 +429,7 @@ fn viewport3d_canvas_escape_exits_fullscreen_and_repeated_escape_stays_inline() 
 
 #[test]
 fn fluid_inline_canvas_escape_is_noop() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let fullscreen: Signal<bool> = Signal::new(false);
     let mut app: App = mount_escape_test_viewport(0, tokens, fullscreen);
@@ -443,7 +443,7 @@ fn fluid_inline_canvas_escape_is_noop() {
 
 #[test]
 fn raytrace_inline_canvas_escape_is_noop() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let fullscreen: Signal<bool> = Signal::new(false);
     let mut app: App = mount_escape_test_viewport(1, tokens, fullscreen);
@@ -457,7 +457,7 @@ fn raytrace_inline_canvas_escape_is_noop() {
 
 #[test]
 fn viewport3d_inline_canvas_escape_is_noop() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let fullscreen: Signal<bool> = Signal::new(false);
     let mut app: App = mount_escape_test_viewport(2, tokens, fullscreen);
@@ -471,7 +471,7 @@ fn viewport3d_inline_canvas_escape_is_noop() {
 
 #[test]
 fn fluid_fullscreen_button_escape_does_not_retoggle() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let fullscreen: Signal<bool> = Signal::new(true);
     let mut app: App = mount_escape_test_viewport(0, tokens, fullscreen);
@@ -493,7 +493,7 @@ fn fluid_fullscreen_button_escape_does_not_retoggle() {
 
 #[test]
 fn raytrace_fullscreen_button_escape_does_not_retoggle() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let fullscreen: Signal<bool> = Signal::new(true);
     let mut app: App = mount_escape_test_viewport(1, tokens, fullscreen);
@@ -515,7 +515,7 @@ fn raytrace_fullscreen_button_escape_does_not_retoggle() {
 
 #[test]
 fn viewport3d_fullscreen_button_escape_does_not_retoggle() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let fullscreen: Signal<bool> = Signal::new(true);
     let mut app: App = mount_escape_test_viewport(2, tokens, fullscreen);

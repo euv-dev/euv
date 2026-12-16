@@ -17,10 +17,12 @@ fn build_massive_test_euvpak(texture_count: usize, mesh_count: usize) -> Vec<u8>
     let mut writer: EuvPakWriter = EuvPakWriter::default();
     for idx in 0..texture_count {
         let tail_rgba: Vec<u8> = build_deterministic_rgba(16, 16, idx as u32);
-        let tail_payload: Vec<u8> = encode_euvtex_mip_payload(16, 16, 4, 5, true, &tail_rgba);
+        let tail_payload: Vec<u8> =
+            AssetStreamCoordinator::encode_euvtex_mip_payload(16, 16, 4, 5, true, &tail_rgba);
         let _: u64 = writer.add_mip_tail(&format!("tex/pbr_{idx:04}.tail"), &tail_payload);
         let full_rgba: Vec<u8> = build_deterministic_rgba(32, 32, idx as u32);
-        let full_payload: Vec<u8> = encode_euvtex_mip_payload(32, 32, 0, 5, true, &full_rgba);
+        let full_payload: Vec<u8> =
+            AssetStreamCoordinator::encode_euvtex_mip_payload(32, 32, 0, 5, true, &full_rgba);
         let _: u64 = writer.add_entry(
             &format!("tex/pbr_{idx:04}.mip0"),
             &full_payload,
@@ -707,7 +709,7 @@ fn euvpak_empty_file_mmap_safety_and_png_euv3d_async_decode_pipeline() {
     assert!(empty_map.is_empty());
     assert!(!empty_map.is_os_mapped());
     let png_rgba: Vec<u8> = build_deterministic_rgba(64, 64, 99);
-    let png_bytes: Vec<u8> = encode_png_rgba(64, 64, &png_rgba).unwrap();
+    let png_bytes: Vec<u8> = DecodedRgbaImage::encode_png_rgba(64, 64, &png_rgba).unwrap();
     let mut writer: EuvPakWriter = EuvPakWriter::default();
     let png_hash: u64 = writer.add_entry(
         "tex/albedo_png.png",

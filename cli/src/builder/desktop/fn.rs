@@ -13,7 +13,7 @@ use super::*;
 /// # Returns
 ///
 /// - `io::Result<(Vec<PathBuf>, Option<PathBuf>, Option<PathBuf>)>` - Tuple of `(staged_files, icon_path, archive_path)`.
-pub fn stage_desktop_artifacts(
+pub(crate) fn stage_desktop_artifacts(
     target: DesktopTargetKind,
     binary_paths: &[PathBuf],
     out_dir: &Path,
@@ -81,7 +81,7 @@ pub fn stage_desktop_artifacts(
 /// # Returns
 ///
 /// - `io::Result<DesktopBuildReport>` - Structured build report with staged files, icon, archive, and elapsed duration.
-pub fn build_desktop_client(config: &DesktopBuildConfig) -> io::Result<DesktopBuildReport> {
+pub(crate) fn build_desktop_client(config: &DesktopBuildConfig) -> io::Result<DesktopBuildReport> {
     let started: SystemTime = SystemTime::now();
     let repo_root: &Path = config.get_repo_root().as_path();
     let target: DesktopTargetKind = config.get_target();
@@ -236,7 +236,7 @@ pub fn build_desktop_client(config: &DesktopBuildConfig) -> io::Result<DesktopBu
 ///
 /// - `&'static str` - Canonical architecture label string.
 #[must_use]
-pub fn resolve_desktop_arch_label(
+pub(crate) fn resolve_desktop_arch_label(
     target: DesktopTargetKind,
     target_triple: Option<&str>,
 ) -> &'static str {
@@ -266,7 +266,7 @@ pub fn resolve_desktop_arch_label(
 ///
 /// - `&'static str` - Debian architecture label (`amd64` or `arm64`).
 #[must_use]
-pub fn resolve_deb_arch(target_triple: Option<&str>) -> &'static str {
+pub(crate) fn resolve_deb_arch(target_triple: Option<&str>) -> &'static str {
     let is_arm64: bool = match target_triple {
         Some(triple) => {
             triple.contains(DESKTOP_ARCH_AARCH64) || triple.contains(DESKTOP_ARCH_ARM64)
@@ -291,7 +291,7 @@ pub fn resolve_deb_arch(target_triple: Option<&str>) -> &'static str {
 ///
 /// - `Option<String>` - Installer filename (`.dmg`, `-setup.exe`, `.deb`) or `None` for terminal targets.
 #[must_use]
-pub fn resolve_desktop_installer_filename(
+pub(crate) fn resolve_desktop_installer_filename(
     target: DesktopTargetKind,
     spec: &DesktopInstallerSpec,
 ) -> Option<String> {
@@ -327,7 +327,7 @@ pub fn resolve_desktop_installer_filename(
 ///
 /// - `String` - Complete Apple XML property list string.
 #[must_use]
-pub fn render_macos_info_plist(spec: &DesktopInstallerSpec) -> String {
+pub(crate) fn render_macos_info_plist(spec: &DesktopInstallerSpec) -> String {
     MACOS_INFO_PLIST_TEMPLATE
         .replace("{{APP_NAME}}", &xml_escape_attr(spec.get_app_name()))
         .replace("{{BIN_NAME}}", &xml_escape_attr(spec.get_bin_name()))
@@ -349,7 +349,7 @@ pub fn render_macos_info_plist(spec: &DesktopInstallerSpec) -> String {
 /// # Returns
 ///
 /// - `io::Result<PathBuf>` - Path to the created `.app` bundle directory.
-pub fn stage_macos_app_bundle(
+pub(crate) fn stage_macos_app_bundle(
     spec: &DesktopInstallerSpec,
     binaries: &[PathBuf],
     icon_icns: &Path,
@@ -393,7 +393,7 @@ pub fn stage_macos_app_bundle(
 ///
 /// - `String` - `.desktop` file contents referencing `/usr/bin/<bin_name>` and hicolor icon name.
 #[must_use]
-pub fn render_linux_desktop_entry(spec: &DesktopInstallerSpec) -> String {
+pub(crate) fn render_linux_desktop_entry(spec: &DesktopInstallerSpec) -> String {
     let icon_name: String = sanitize_deb_package_name(spec.get_app_name());
     format!(
         concat!(
@@ -423,7 +423,7 @@ pub fn render_linux_desktop_entry(spec: &DesktopInstallerSpec) -> String {
 ///
 /// - `String` - RFC-compliant Debian control file text.
 #[must_use]
-pub fn render_linux_deb_control(spec: &DesktopInstallerSpec, installed_kb: u64) -> String {
+pub(crate) fn render_linux_deb_control(spec: &DesktopInstallerSpec, installed_kb: u64) -> String {
     let deb_pkg: String = sanitize_deb_package_name(spec.get_app_name());
     format!(
         concat!(
@@ -458,7 +458,7 @@ pub fn render_linux_deb_control(spec: &DesktopInstallerSpec, installed_kb: u64) 
 /// # Returns
 ///
 /// - `io::Result<PathBuf>` - Written `.deb` file path.
-pub fn build_linux_deb_package(
+pub(crate) fn build_linux_deb_package(
     spec: &DesktopInstallerSpec,
     binaries: &[PathBuf],
     icon_png: &Path,
@@ -548,7 +548,7 @@ pub fn build_linux_deb_package(
 ///
 /// - `String` - Complete Inno Setup script text.
 #[must_use]
-pub fn render_windows_inno_script(
+pub(crate) fn render_windows_inno_script(
     spec: &DesktopInstallerSpec,
     binaries: &[PathBuf],
     icon_ico: &Path,
@@ -631,7 +631,7 @@ pub fn render_windows_inno_script(
 ///
 /// - `String` - Complete NSIS script text.
 #[must_use]
-pub fn render_windows_nsis_script(
+pub(crate) fn render_windows_nsis_script(
     spec: &DesktopInstallerSpec,
     binaries: &[PathBuf],
     icon_ico: &Path,
@@ -697,7 +697,7 @@ pub fn render_windows_nsis_script(
 /// # Returns
 ///
 /// - `io::Result<Option<PathBuf>>` - Written native installer path or `None` for terminal targets.
-pub fn build_desktop_installer(
+pub(crate) fn build_desktop_installer(
     target: DesktopTargetKind,
     spec: &DesktopInstallerSpec,
     binaries: &[PathBuf],
@@ -1313,7 +1313,11 @@ fn build_windows_setup_installer(
 /// # Returns
 ///
 /// - `io::Result<()>` - First `Ok(())` result or the final attempt's error.
-pub fn run_with_retry<F>(max_attempts: u32, backoff_base: Duration, mut op: F) -> io::Result<()>
+pub(crate) fn run_with_retry<F>(
+    max_attempts: u32,
+    backoff_base: Duration,
+    mut op: F,
+) -> io::Result<()>
 where
     F: FnMut(u32) -> io::Result<()>,
 {

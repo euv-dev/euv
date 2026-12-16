@@ -68,7 +68,7 @@ fn terminal_char_width_handles_ascii_cjk_combining_and_control() {
     assert_eq!(terminal_char_width('\u{200B}'), 0);
     assert_eq!(terminal_char_width('\x1b'), 0);
     assert_eq!(terminal_char_width('\n'), 0);
-    assert_eq!(terminal_str_width("e\u{0301}中A"), 4);
+    assert_eq!(TerminalCellGrid::str_width("e\u{0301}中A"), 4);
 }
 
 #[test]
@@ -414,8 +414,8 @@ fn terminal_unicode_grapheme_clusters_combining_zwj_and_wrapped_reflow() {
     assert_eq!(grapheme_display_width(family), 2);
     assert_eq!(grapheme_display_width(flag), 2);
     assert_eq!(grapheme_display_width(thumb_tone), 2);
-    assert_eq!(terminal_str_width(accent), 4);
-    assert_eq!(terminal_str_width(family), 2);
+    assert_eq!(TerminalCellGrid::str_width(accent), 4);
+    assert_eq!(TerminalCellGrid::str_width(family), 2);
     let mut grid: TerminalCellGrid = TerminalCellGrid::allocate(12, 2);
     let w1: u16 = grid.write_text(0, 0, 12, &format!("{accent} {family} {flag}"));
     assert_eq!(w1, 10);
@@ -458,28 +458,28 @@ fn terminal_scroll_view_visible_range_virtualization_and_cli_pipe_mode() {
     assert!(!renderer.has_previous_frame());
     assert!(plain_mid.contains("LogEntry-0500"));
     assert_eq!(
-        resolve_cli_render_mode(false, None, false, false),
+        TerminalCellGrid::resolve_cli_render_mode(false, None, false, false),
         TerminalRenderMode::StaticPlainText
     );
     assert_eq!(
-        resolve_cli_render_mode(true, None, true, false),
+        TerminalCellGrid::resolve_cli_render_mode(true, None, true, false),
         TerminalRenderMode::StaticPlainText
     );
     assert_eq!(
-        resolve_cli_render_mode(true, None, false, true),
+        TerminalCellGrid::resolve_cli_render_mode(true, None, false, true),
         TerminalRenderMode::StaticPlainText
     );
     assert_eq!(
-        resolve_cli_render_mode(true, None, false, false),
+        TerminalCellGrid::resolve_cli_render_mode(true, None, false, false),
         TerminalRenderMode::InteractiveTui
     );
     assert_eq!(
-        resolve_cli_render_mode(false, Some(true), true, true),
+        TerminalCellGrid::resolve_cli_render_mode(false, Some(true), true, true),
         TerminalRenderMode::InteractiveTui
     );
     let mut stdout_buf: Vec<u8> = Vec::new();
     let mut stderr_buf: Vec<u8> = Vec::new();
-    let cli_status: CliWriteStatus = write_cli_streams(
+    let cli_status: CliWriteStatus = TerminalCellGrid::write_cli_streams(
         &tree,
         32,
         8,
@@ -498,7 +498,7 @@ fn terminal_scroll_view_visible_range_virtualization_and_cli_pipe_mode() {
         kind: io::ErrorKind::BrokenPipe,
     };
     let mut err_sink: Vec<u8> = Vec::new();
-    let broken_status: CliWriteStatus = write_cli_streams(
+    let broken_status: CliWriteStatus = TerminalCellGrid::write_cli_streams(
         &tree,
         32,
         8,
@@ -617,8 +617,11 @@ fn terminal_opts_out_of_gpu_routing_and_reports_non_hz_tui_and_cli_backpressure_
         broken_pipe_after: None,
         flushes: 0,
     };
-    let cli_res: TerminalWriteResult =
-        write_cli_batched_output(&mut bp_writer, &["line-1\n", "line-2\n", "line-3\n"], 16);
+    let cli_res: TerminalWriteResult = TerminalCellGrid::write_cli_batched_output(
+        &mut bp_writer,
+        &["line-1\n", "line-2\n", "line-3\n"],
+        16,
+    );
     assert_eq!(cli_res.get_status(), CliWriteStatus::Written);
     assert_eq!(
         String::from_utf8(bp_writer.output).unwrap(),
@@ -640,7 +643,7 @@ fn terminal_opts_out_of_gpu_routing_and_reports_non_hz_tui_and_cli_backpressure_
         flushes: 0,
     };
     let pipe_res: TerminalWriteResult =
-        write_cli_batched_output(&mut pipe_writer, &["abcdef", "ghijkl"], 64);
+        TerminalCellGrid::write_cli_batched_output(&mut pipe_writer, &["abcdef", "ghijkl"], 64);
     assert_eq!(pipe_res.get_status(), CliWriteStatus::BrokenPipe);
     assert!(pipe_res.get_telemetry().get_backpressure_events() >= 1);
 

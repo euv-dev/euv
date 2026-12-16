@@ -166,7 +166,7 @@ fn build_input_ctx_menu_row(
             }
         }
     };
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(row_node)
@@ -190,7 +190,7 @@ fn build_input_ctx_menu_row(
 /// - `NodeId` - Target `NodeKind::Input` scene node handle.
 /// - `ThemeTokens` - Fallback theme tokens resolved live when the menu opens.
 pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens) {
-    let mut ctx: Context = current_context();
+    let mut ctx: Context = Context::current();
     let scene: SceneHandle = ctx.get_scene().clone();
     let active_portal_slot: Rc<Cell<Option<(NodeId, NodeId)>>> = Rc::new(Cell::new(None));
     let overlay_id_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
@@ -330,7 +330,7 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
                     (None, None),
                 );
             if let Some(removed) = cut_opt {
-                let _: bool = write_system_clipboard(removed.as_str());
+                let _: bool = SystemCapabilities::write_clipboard(removed.as_str());
             }
             if let Some((handler, ev_out)) = change_cb
                 && let Ok(mut func) = handler.try_borrow_mut()
@@ -353,7 +353,7 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
                 None,
             );
             if let Some(sel) = sel_opt {
-                let _: bool = write_system_clipboard(sel.as_str());
+                let _: bool = SystemCapabilities::write_clipboard(sel.as_str());
             }
             close_copy();
         }));
@@ -362,7 +362,7 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
         let on_paste: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             close_paste();
             let scene_apply: SceneHandle = scene_paste.clone();
-            request_system_clipboard(Rc::new(move |clip_opt: Option<String>| {
+            SystemCapabilities::request_clipboard(Rc::new(move |clip_opt: Option<String>| {
                 let Some(raw_clip) = clip_opt else {
                     return;
                 };
@@ -407,7 +407,7 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
                 {
                     func(&ev_out);
                 }
-                notify_frame_needed();
+                Context::notify_frame_needed();
             }));
         }));
         let scene_sel_all: SceneHandle = scene_open.clone();
@@ -465,7 +465,7 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
             Space::Margin(Edges::symmetric(2.0, 0.0))
             Paint::Background(palette.get_border())
         };
-        let menu_content: NodeId = with_context(ctx_open.clone(), || {
+        let menu_content: NodeId = Context::with(ctx_open.clone(), || {
             let cut_row: NodeId = build_input_ctx_menu_row(
                 INPUT_CTX_LABEL_CUT,
                 if cfg!(target_os = "macos") { "⌘X" } else { "Ctrl+X" },

@@ -6,7 +6,7 @@ fn showcase_with_surface_faults(
     fault: PlatformError,
     command_fault: Option<PlatformError>,
 ) -> (App, ShowcaseState, Rc<Cell<u32>>) {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let attempts: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let backend: ShowcaseSurface = ShowcaseSurface {
         inner: HeadlessPlatform::default(),
@@ -27,7 +27,7 @@ fn showcase_with_surface_faults(
     config.set_window(window);
     let mut app: App = App::with_platform(config, Box::new(backend)).unwrap();
     let state: ShowcaseState = ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), false);
-    let _: NodeId = app.mount(|| mount_showcase_root(&state));
+    let _: NodeId = app.mount(|| ShowcaseState::mount_root(&state));
     (app, state, attempts)
 }
 
@@ -42,7 +42,7 @@ fn mount_showcase_launch_backend(
     config.set_window(window);
     let mut app: App = App::with_platform(config, Box::new(backend))?;
     let state: ShowcaseState = ShowcaseState::new_with_hub(app.get_dynamic_hub().clone(), false);
-    let _: NodeId = app.mount(|| mount_showcase_root(&state));
+    let _: NodeId = app.mount(|| ShowcaseState::mount_root(&state));
     Ok((app, state))
 }
 
@@ -52,7 +52,7 @@ fn showcase_launch_app(
     fault: Option<PlatformError>,
     bridge_probe: Option<String>,
 ) -> Result<(App, ShowcaseState), PlatformError> {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let attempts: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let failures: Vec<u32> = if fault.is_some() {
         (1..=32).collect()
@@ -76,7 +76,7 @@ fn showcase_launch_app(
 fn showcase_background_app(
     command_fault: Option<PlatformError>,
 ) -> Result<(App, ShowcaseState), PlatformError> {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let backend: ShowcaseSurface = ShowcaseSurface {
         inner: HeadlessPlatform::default(),
         attempts: Rc::new(Cell::new(0)),
@@ -162,7 +162,7 @@ fn transient_present_loss_keeps_showcase_alive_until_a_real_close() {
 #[test]
 fn freeze_between_surface_losses_only_resets_the_budget_on_a_restored_frame() {
     for restored in [false, true] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let attempts: Rc<Cell<u32>> = Rc::new(Cell::new(0));
         let frozen: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let fault: PlatformError = PlatformError::SurfaceError("restore failure".to_string());
@@ -386,7 +386,7 @@ fn invalid_os_argument_is_rejected_without_lossy_path_conversion() {
 
 #[test]
 fn headless_launcher_remains_a_single_operation() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut bytes: Vec<u8> = Vec::new();
     let args: Vec<String> = ["euv-example", "--headless", "--software", "--interactive"]
         .into_iter()
@@ -495,7 +495,7 @@ fn headless_launcher_covers_render_modes_and_output_errors() {
         vec![FLAG_HYBRID],
         vec![FLAG_HARDWARE, FLAG_HYBRID, FLAG_SOFTWARE],
     ] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut values: Vec<&str> = vec!["euv-example", FLAG_HEADLESS];
         values.extend(flags);
         let args: Vec<String> = launch_args(&values);
@@ -507,7 +507,7 @@ fn headless_launcher_covers_render_modes_and_output_errors() {
         assert!(text.contains("frame_hash=0x"));
         assert!(!text.contains("adaptive_candidate="));
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let args: Vec<String> = launch_args(&["euv-example", FLAG_HEADLESS, FLAG_SOFTWARE]);
     let mut output: &mut [u8] = &mut [];
     assert!(run_client(&args, &mut output).is_err());
@@ -519,7 +519,7 @@ fn headless_launcher_covers_render_modes_and_output_errors() {
 ))]
 #[test]
 fn ai_schema_launcher_emits_runtime_snapshot() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let args: Vec<String> = launch_args(&["euv-example", FLAG_AI_SCHEMA]);
     let mut bytes: Vec<u8> = Vec::new();
     run_client(&args, &mut bytes).unwrap();
@@ -535,7 +535,7 @@ fn ai_schema_launcher_emits_runtime_snapshot() {
 ))]
 #[test]
 fn ai_query_launcher_emits_protocol_response() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let args: Vec<String> = launch_args(&[
         "euv-example",
         FLAG_AI_QUERY,
@@ -652,7 +652,7 @@ fn ai_uri_launcher_rejects_invalid_values_before_dispatch() {
 ))]
 #[test]
 fn ai_uri_launcher_emits_protocol_response_or_stays_silent() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let args: Vec<String> = launch_args(&[
         "euv-example",
         FLAG_AI_URI,
@@ -663,7 +663,7 @@ fn ai_uri_launcher_emits_protocol_response_or_stays_silent() {
     let text: String = String::from_utf8(bytes).unwrap();
     assert!(text.contains("\"ok\":true"));
     assert!(text.contains("route"));
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let args: Vec<String> = launch_args(&["euv-example", FLAG_AI_URI, "not-an-automation-uri"]);
     let mut bytes: Vec<u8> = Vec::new();
     run_client(&args, &mut bytes).unwrap();
@@ -685,7 +685,7 @@ fn ai_launcher_propagates_output_errors() {
             "euv://automation/snapshot?include_layout_tree=false",
         ],
     ] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let args: Vec<String> = launch_args(&values);
         let mut output: &mut [u8] = &mut [];
         assert!(run_client(&args, &mut output).is_err());

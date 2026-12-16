@@ -1285,3 +1285,178 @@ impl EuvFileExplorer {
         }
     }
 }
+
+/// Static associated API wrappers on `VscodeIconTheme`.
+impl VscodeIconTheme {
+    /// Parses `git status --porcelain=v1 --ignored=matching -uall` output and propagates highest-priority
+    /// Git statuses up to every ancestor directory, matching VS Code Explorer decorations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw stdout from `git status --porcelain=v1 --ignored=matching -uall`.
+    ///
+    /// # Returns
+    ///
+    /// - `BTreeMap<String, VscodeGitStatus>` - Map from workspace-relative POSIX path to resolved Git status.
+    #[must_use]
+    pub fn parse_git_porcelain(porcelain_output: &str) -> BTreeMap<String, VscodeGitStatus> {
+        parse_vscode_git_porcelain(porcelain_output)
+    }
+
+    /// Resolves and rasterizes an embedded official `vscode-icons` SVG for a file basename with zero disk I/O across native and WebAssembly targets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - File basename (e.g. `"Cargo.toml"`, `"main.rs"`, `"Dockerfile"`).
+    /// - `ThemeMode` - Active light or dark theme polarity.
+    /// - `bool` - `true` to dim opacity for `.gitignore`-d entries.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon ready for `DrawCommand::SharedImage`.
+    #[must_use]
+    pub fn embedded_file_raster_icon(
+        filename: &str,
+        mode: ThemeMode,
+        dimmed: bool,
+    ) -> Option<VscodeRasterIcon> {
+        embedded_vscode_file_raster_icon(filename, mode, dimmed)
+    }
+
+    /// Resolves and rasterizes an embedded official `vscode-icons` SVG for a directory basename with zero disk I/O across native and WebAssembly targets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Directory basename (e.g. `"src"`, `".github"`, `"tests"`).
+    /// - `bool` - `true` when the folder is currently expanded.
+    /// - `bool` - `true` when rendering a workspace root folder icon.
+    /// - `ThemeMode` - Active light or dark theme polarity.
+    /// - `bool` - `true` to dim opacity for `.gitignore`-d entries.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon ready for `DrawCommand::SharedImage`.
+    #[must_use]
+    pub fn embedded_folder_raster_icon(
+        folder_name: &str,
+        expanded: bool,
+        is_root: bool,
+        mode: ThemeMode,
+        dimmed: bool,
+    ) -> Option<VscodeRasterIcon> {
+        embedded_vscode_folder_raster_icon(folder_name, expanded, is_root, mode, dimmed)
+    }
+
+    /// Rasterizes a VS Code `.svg` icon path into a cached straight-RGBA8 `VscodeRasterIcon` via pure-Rust `resvg`, checking local files on native targets and seamlessly falling back to the compiled-in 1,664-icon `vscode-icons` bundle across native and WebAssembly targets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Local filesystem path or embedded virtual path to the `.svg` icon file.
+    /// - `u32` - Target square physical pixel size (e.g. `32` for Retina 2x, `48` for 3x Mobile, `64` for 4x HD).
+    /// - `bool` - `true` to multiply icon opacity by `VSCODE_EXPLORER_IGNORED_ICON_ALPHA` for `.gitignore`-d entries.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<VscodeRasterIcon>` - Cached RGBA8 icon ready for `DrawCommand::SharedImage`, or `None` if unavailable.
+    #[must_use]
+    pub fn rasterize_svg_icon(
+        svg_path: &Path,
+        size_px: u32,
+        dimmed: bool,
+    ) -> Option<VscodeRasterIcon> {
+        rasterize_vscode_svg_icon(svg_path, size_px, dimmed)
+    }
+
+    /// Rasterizes a VS Code `.svg` icon path for a specific `ThemeMode` into a mode-isolated HD cache entry, adapting neutral un-overridden dark-mode outlines (`default_file.svg`) for crisp Light-theme legibility.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Local filesystem path or embedded virtual path to the `.svg` icon file.
+    /// - `u32` - Target square physical pixel size.
+    /// - `bool` - `true` to multiply icon opacity by `VSCODE_EXPLORER_IGNORED_ICON_ALPHA` for `.gitignore`-d entries.
+    /// - `ThemeMode` - Active light or dark theme polarity.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<VscodeRasterIcon>` - Cached HD RGBA8 icon ready for `DrawCommand::SharedImage`, or `None` if unavailable.
+    #[must_use]
+    pub fn rasterize_svg_icon_for_mode(
+        svg_path: &Path,
+        size_px: u32,
+        dimmed: bool,
+        mode: ThemeMode,
+    ) -> Option<VscodeRasterIcon> {
+        rasterize_vscode_svg_icon_for_mode(svg_path, size_px, dimmed, mode)
+    }
+
+    /// Discovers and loads the user's active VS Code file icon theme (e.g. `vscode-icons`) once per process.
+    ///
+    /// # Returns
+    ///
+    /// - `Arc<VscodeIconTheme>` - Cached icon theme complete with `iconDefinitions`, `light` overrides, and `languageIds`.
+    #[must_use]
+    pub fn active() -> Arc<VscodeIconTheme> {
+        active_vscode_icon_theme()
+    }
+
+    /// Returns the cached VS Code Explorer color palette for `mode`, dynamically reading the user's active
+    /// VS Code color theme (and its paired Light/Dark variant) before falling back to Eva Light/Dark Bold.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeMode` - Target light or dark polarity.
+    ///
+    /// # Returns
+    ///
+    /// - `VscodeExplorerPalette` - Resolved Explorer background, foreground, selection, hover, and Git colors.
+    #[must_use]
+    pub fn active_explorer_palette(mode: ThemeMode) -> VscodeExplorerPalette {
+        active_vscode_explorer_palette(mode)
+    }
+
+    /// Paints crisp `1px` vertical VS Code tree indent guides aligned beneath each ancestor chevron.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Visual indentation depth of the row.
+    /// - `Rect` - Bounding box of the row's leading indent canvas.
+    /// - `&mut DisplayList` - Destination vector draw command list.
+    /// - `Color` - Indent guide stroke color (`tree.indentGuidesStroke`).
+    pub fn draw_indent_guides(
+        depth: usize,
+        bounds: Rect,
+        display_list: &mut DisplayList,
+        guide_color: Color,
+    ) {
+        draw_vscode_indent_guides(depth, bounds, display_list, guide_color)
+    }
+
+    /// Mounts VS Code Explorer tree rows with real rasterized `vscode-icons` SVG icons, Eva Light/Dark Bold
+    /// colors, vertical indent guides, hover washes, rounded selection bars, and right-aligned Git badges/dots.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[EuvVscodeExplorerRow]` - Flattened visible Explorer rows in display order.
+    /// - `Option<&str>` - Workspace-relative path of the currently selected file or folder.
+    /// - `ThemeMode` - Active light or dark mode (selects `light.*` icon overrides and palette polarity).
+    /// - `VscodeExplorerPalette` - Resolved Explorer color palette (e.g. from `active_vscode_explorer_palette`).
+    /// - `&VscodeIconTheme` - Loaded VS Code icon theme (e.g. from `active_vscode_icon_theme`).
+    /// - `OnClick` - Callback invoked with `(rel_path, is_dir)` when the user clicks a row.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<NodeId>` - Mounted `euv` row nodes ready to attach to a scrollable column container.
+    pub fn mount_explorer_rows<OnClick>(
+        rows: &[EuvVscodeExplorerRow],
+        selected_path: Option<&str>,
+        mode: ThemeMode,
+        palette: VscodeExplorerPalette,
+        icon_theme: &VscodeIconTheme,
+        on_row_click: OnClick,
+    ) -> Vec<NodeId>
+    where
+        OnClick: Fn(&str, bool) + Clone + 'static,
+    {
+        mount_vscode_explorer_rows(rows, selected_path, mode, palette, icon_theme, on_row_click)
+    }
+}

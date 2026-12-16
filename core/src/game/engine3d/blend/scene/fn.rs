@@ -2153,7 +2153,7 @@ fn extract_blend_animations(
 /// # Returns
 ///
 /// - `Result<ImportedScene3D, String>` - Imported 3D scene bundle or structured `.blend` parse error.
-pub fn parse_blend_bytes(bytes: &[u8]) -> Result<ImportedScene3D, String> {
+pub(crate) fn parse_blend_bytes(bytes: &[u8]) -> Result<ImportedScene3D, String> {
     if bytes.is_empty() {
         return Err(ERR_BLEND_SCENE_EMPTY.to_string());
     }

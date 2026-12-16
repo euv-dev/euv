@@ -4,8 +4,10 @@ mod r#fn;
 mod r#impl;
 mod r#struct;
 
-pub use {r#enum::*, r#fn::*, r#struct::*};
+pub use {r#enum::*, r#struct::*};
 
 pub(crate) use r#const::*;
+
+pub(crate) use r#fn::*;
 
 use super::*;

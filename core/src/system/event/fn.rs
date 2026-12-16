@@ -109,7 +109,7 @@ pub(crate) fn record_latest_device_motion(sample: DeviceMotionSample) {
 ///
 /// - `DeviceMotionSample` - Latest sensor sample, or upright default when inactive.
 #[must_use]
-pub fn latest_device_motion() -> DeviceMotionSample {
+pub(crate) fn latest_device_motion() -> DeviceMotionSample {
     LATEST_DEVICE_MOTION
         .try_with(|cell: &Cell<DeviceMotionSample>| cell.get())
         .unwrap_or_default()
@@ -138,7 +138,7 @@ pub(crate) fn reset_system_event_hub() {
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Copyable handle supporting optional early `.unsubscribe()`.
-pub fn on_system_event<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_system_event<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(&SystemEvent) + 'static,
 {
@@ -172,7 +172,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_appear<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_appear<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut() + 'static,
 {
@@ -192,7 +192,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_disappear<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_disappear<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut() + 'static,
 {
@@ -212,7 +212,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_foreground<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_foreground<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut() + 'static,
 {
@@ -232,7 +232,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_background<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_background<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut() + 'static,
 {
@@ -252,7 +252,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_inactive<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_inactive<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut() + 'static,
 {
@@ -272,7 +272,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_terminate<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_terminate<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut() + 'static,
 {
@@ -292,7 +292,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_focus_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_focus_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(bool) + 'static,
 {
@@ -312,7 +312,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_resize<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_resize<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(f32, f32, f32) + 'static,
 {
@@ -337,7 +337,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_safe_area_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_safe_area_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(SafeAreaInsets) + 'static,
 {
@@ -357,7 +357,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_orientation_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_orientation_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(ScreenOrientation) + 'static,
 {
@@ -377,7 +377,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_theme_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_theme_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(ThemeMode) + 'static,
 {
@@ -397,7 +397,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_locale_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_locale_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(&str) + 'static,
 {
@@ -417,7 +417,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_keyboard_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_keyboard_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(bool, f32) + 'static,
 {
@@ -437,7 +437,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_memory_warning<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_memory_warning<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(MemoryPressure) + 'static,
 {
@@ -457,7 +457,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_low_power_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_low_power_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(bool) + 'static,
 {
@@ -477,7 +477,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_network_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_network_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(NetworkStatus) + 'static,
 {
@@ -497,7 +497,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_system_back<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_system_back<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut() + 'static,
 {
@@ -517,7 +517,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_deep_link<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_deep_link<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(&str) + 'static,
 {
@@ -537,7 +537,7 @@ where
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_clipboard_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_clipboard_change<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut() + 'static,
 {
@@ -554,7 +554,7 @@ where
 ///
 /// - `Signal<AppState>` - Reactive application lifecycle state signal.
 #[must_use]
-pub fn use_app_state() -> Signal<AppState> {
+pub(crate) fn use_app_state() -> Signal<AppState> {
     current_context().app_state_signal()
 }
 
@@ -564,7 +564,7 @@ pub fn use_app_state() -> Signal<AppState> {
 ///
 /// - `Signal<ThemeMode>` - Reactive OS light/dark theme signal.
 #[must_use]
-pub fn use_system_theme() -> Signal<ThemeMode> {
+pub(crate) fn use_system_theme() -> Signal<ThemeMode> {
     current_context().get_theme_mode()
 }
 
@@ -574,7 +574,7 @@ pub fn use_system_theme() -> Signal<ThemeMode> {
 ///
 /// - `Signal<NetworkStatus>` - Reactive network connectivity status signal.
 #[must_use]
-pub fn use_network_status() -> Signal<NetworkStatus> {
+pub(crate) fn use_network_status() -> Signal<NetworkStatus> {
     current_context().get_network_status()
 }
 
@@ -584,7 +584,7 @@ pub fn use_network_status() -> Signal<NetworkStatus> {
 ///
 /// - `Signal<f32>` - Reactive keyboard height signal (`0.0` when hidden).
 #[must_use]
-pub fn use_keyboard_height() -> Signal<f32> {
+pub(crate) fn use_keyboard_height() -> Signal<f32> {
     current_context().get_keyboard_height()
 }
 
@@ -597,7 +597,7 @@ pub fn use_keyboard_height() -> Signal<f32> {
 /// # Returns
 ///
 /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
-pub fn on_device_motion<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
+pub(crate) fn on_device_motion<CallbackFn>(mut handler: CallbackFn) -> SystemEventSubscription
 where
     CallbackFn: FnMut(DeviceMotionSample) + 'static,
 {
@@ -614,7 +614,7 @@ where
 ///
 /// - `Signal<SafeAreaInsets>` - Reactive display safe-area insets signal.
 #[must_use]
-pub fn use_safe_area() -> Signal<SafeAreaInsets> {
+pub(crate) fn use_safe_area() -> Signal<SafeAreaInsets> {
     current_context().get_safe_area()
 }
 
@@ -624,7 +624,7 @@ pub fn use_safe_area() -> Signal<SafeAreaInsets> {
 ///
 /// - `Signal<DeviceMotionSample>` - Reactive screen-aligned 6-DOF device motion signal.
 #[must_use]
-pub fn use_device_motion() -> Signal<DeviceMotionSample> {
+pub(crate) fn use_device_motion() -> Signal<DeviceMotionSample> {
     current_context().get_device_motion()
 }
 
@@ -636,7 +636,7 @@ pub fn use_device_motion() -> Signal<DeviceMotionSample> {
 ///
 /// - `bool` - `true` when browser permission was requested/granted or sensors are natively managed.
 #[must_use]
-pub fn request_web_motion_permission() -> bool {
+pub(crate) fn request_web_motion_permission() -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         web_request_motion_permission_impl()

@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `ThemeMode` - Detected browser appearance mode.
 #[must_use]
-pub fn web_system_theme() -> ThemeMode {
+pub(crate) fn web_system_theme() -> ThemeMode {
     if WEB_DARK_MEDIA_LISTENER_ATTACHED.with(Cell::get)
         && let Some(cached) = WEB_CACHED_THEME.with(Cell::get)
     {
@@ -378,7 +378,7 @@ pub(crate) fn web_request_persistent_storage() -> bool {
 ///
 /// - `f32` - Device pixel ratio clamped to `[WEB_DPR_MIN, WEB_DPR_MAX]`.
 #[must_use]
-pub fn web_device_pixel_ratio() -> f32 {
+pub(crate) fn web_device_pixel_ratio() -> f32 {
     window()
         .map(|width_val: Window| {
             let raw: f64 = width_val.device_pixel_ratio();
@@ -1071,7 +1071,7 @@ pub(crate) fn web_take_safe_area_dirty() -> bool {
 ///
 /// - `SafeAreaInsets` - Exact browser-reported safe-area insets (`0.0` on every edge without a real safe area).
 #[must_use]
-pub fn web_query_safe_area_insets() -> SafeAreaInsets {
+pub(crate) fn web_query_safe_area_insets() -> SafeAreaInsets {
     if WEB_VIEWPORT_LISTENER_ATTACHED.with(Cell::get)
         && let Some(cached) = WEB_CACHED_SAFE_AREA.with(Cell::get)
     {
@@ -1300,7 +1300,7 @@ fn web_query_safe_area_insets_live() -> SafeAreaInsets {
 ///
 /// - `bool` - `true` when `navigator.gpu` is present and non-null.
 #[must_use]
-pub fn web_has_webgpu() -> bool {
+pub(crate) fn web_has_webgpu() -> bool {
     let Some(win) = window() else {
         return false;
     };
@@ -1321,7 +1321,7 @@ pub fn web_has_webgpu() -> bool {
 ///
 /// - `Option<Object>` - Live `ResizeObserver` instance if supported by the browser.
 #[must_use]
-pub fn web_attach_resize_observer(
+pub(crate) fn web_attach_resize_observer(
     canvas: &HtmlCanvasElement,
     callback: &Function,
 ) -> Option<Object> {
@@ -1349,7 +1349,7 @@ pub fn web_attach_resize_observer(
 /// # Arguments
 ///
 /// - `&Object` - Active `ResizeObserver` instance.
-pub fn web_disconnect_resize_observer(observer: &Object) {
+pub(crate) fn web_disconnect_resize_observer(observer: &Object) {
     if let Ok(disc_val) = Reflect::get(observer.as_ref(), &JsValue::from_str(WEB_METHOD_DISCONNECT))
         && let Ok(disc_fn) = disc_val.dyn_into::<Function>()
     {
@@ -1849,7 +1849,7 @@ fn web_doc_has_fullscreen_element(doc: &Document) -> bool {
 /// # Arguments
 ///
 /// - `bool` - `true` to enter fullscreen; `false` to exit fullscreen.
-pub fn web_set_fullscreen(enabled: bool) {
+pub(crate) fn web_set_fullscreen(enabled: bool) {
     let Some(doc) = window().and_then(|width_val: Window| width_val.document()) else {
         return;
     };
@@ -5697,7 +5697,7 @@ fn web_read_rotation_rate_rad(event_val: &JsValue) -> [f32; 3] {
 ///
 /// - `i32` - Normalized screen rotation angle in degrees.
 #[must_use]
-pub fn web_screen_orientation_angle_deg() -> i32 {
+pub(crate) fn web_screen_orientation_angle_deg() -> i32 {
     let Some(win) = window() else {
         return 0;
     };
@@ -5905,7 +5905,7 @@ fn web_handle_device_motion(ev_val: &JsValue) {
 /// # Returns
 ///
 /// - `bool` - `true` when browser motion listeners are attached and ready.
-pub fn web_attach_device_motion_listeners() -> bool {
+pub(crate) fn web_attach_device_motion_listeners() -> bool {
     let already: bool = WEB_DEVICE_MOTION_STATE.with(|cell: &RefCell<WebDeviceMotionState>| {
         cell.try_borrow()
             .map(|node_style: Ref<'_, WebDeviceMotionState>| node_style.get_listeners_attached())
@@ -5955,7 +5955,7 @@ pub fn web_attach_device_motion_listeners() -> bool {
 ///
 /// - `Option<DeviceMotionSample>` - Latest screen-aligned sample ready for `SystemEvent::DeviceMotion`.
 #[must_use]
-pub fn web_take_pending_device_motion() -> Option<DeviceMotionSample> {
+pub(crate) fn web_take_pending_device_motion() -> Option<DeviceMotionSample> {
     WEB_DEVICE_MOTION_STATE.with(|cell: &RefCell<WebDeviceMotionState>| {
         cell.try_borrow_mut()
             .ok()

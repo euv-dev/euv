@@ -17,10 +17,10 @@ pub(crate) fn mount_window_viewport_card(
     tokens: ThemeTokens,
 ) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
-    let ctx_win: Context = current_context();
-    let vp_sig: Signal<Size> = use_viewport_size();
-    let bp_sig: Signal<Breakpoint> = use_breakpoint();
-    let safe_area_sig: Signal<SafeAreaInsets> = use_safe_area();
+    let ctx_win: Context = Context::current();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
+    let bp_sig: Signal<Breakpoint> = EuvHooks::use_breakpoint();
+    let safe_area_sig: Signal<SafeAreaInsets> = SystemEventSubscription::use_safe_area();
     let orient_sig: Signal<ScreenOrientation> = ctx_win.get_orientation();
     let locale_sig: Signal<String> = ctx_win.get_locale();
     let focus_sig: Signal<bool> = ctx_win.get_window_focused();
@@ -151,8 +151,9 @@ pub(crate) fn mount_window_viewport_card(
 /// - `NodeId` - Mounted hardware probe card node.
 pub(crate) fn mount_window_hardware_card(tokens: ThemeTokens) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
-    let (font_info, gpu_info): (SystemFontInfo, GpuAdapterInfo) = cached_window_hardware_probe();
-    let platform: PlatformKind = current_platform();
+    let (font_info, gpu_info): (SystemFontInfo, GpuAdapterInfo) =
+        RoutePrewarmer::cached_window_hardware_probe();
+    let platform: PlatformKind = Context::current_platform();
     let caps: PlatformCapabilities = PlatformCapabilities::for_platform(platform);
     let summary: String = format!(
         "Platform: {:?} | Font: {} ({:?})",
@@ -220,7 +221,7 @@ pub(crate) fn mount_window_hardware_card(tokens: ThemeTokens) -> NodeId {
 /// - `NodeId` - Mounted FPS pacing preview card node.
 pub(crate) fn mount_window_fps_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
-    let ctx_win: Context = current_context();
+    let ctx_win: Context = Context::current();
     let fps_limit_sig: Signal<Option<u32>> = ctx_win.get_fps_limit();
     let live_fps_sig: Signal<f32> = ctx_win.get_live_fps();
     let native_hz_sig: Signal<f32> = ctx_win.get_display_refresh_rate();
@@ -318,7 +319,7 @@ pub(crate) fn mount_window_services_card(
     tokens: ThemeTokens,
 ) -> (NodeId, NodeId) {
     let palette: ThemePalette = tokens.get_palette();
-    let platform: PlatformKind = current_platform();
+    let platform: PlatformKind = Context::current_platform();
     let caps: PlatformCapabilities = PlatformCapabilities::for_platform(platform);
     let hub: PlatformServiceHub = PlatformServiceHub::new(platform);
     let cam_key: &'static str = SystemPermission::Camera.native_key(platform);
@@ -377,7 +378,7 @@ pub(crate) fn mount_window_services_card(
                 "Dynamic Island LIVE ({next_pct}%) dispatched to {platform:?}"
             ));
         } else {
-            let _: bool = dispatch_native_action(
+            let _: bool = SystemCapabilities::dispatch_native_action(
                 NATIVE_ACTION_ISLAND,
                 WINDOW_ISLAND_STOP_CMD,
                 WINDOW_ISLAND_STOP_MSG,
@@ -392,8 +393,11 @@ pub(crate) fn mount_window_services_card(
             WINDOW_PROTO_APP_NAME.to_string(),
             SHOWCASE_BUNDLE_ID.to_string(),
         );
-        let native_ok: bool =
-            dispatch_native_action(NATIVE_ACTION_PROTOCOL, "euv", SHOWCASE_BUNDLE_ID);
+        let native_ok: bool = SystemCapabilities::dispatch_native_action(
+            NATIVE_ACTION_PROTOCOL,
+            "euv",
+            SHOWCASE_BUNDLE_ID,
+        );
         if let Ok(desc) = reg.register(spec, platform) {
             let tag: &str = if native_ok {
                 WINDOW_PROTO_TAG_BRIDGED
@@ -601,7 +605,7 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
         Width::Size(Length::Percent(100.0))
         Space::Gap(Length::Number(SPACE_SM))
     };
-    let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let live_p: ThemePalette = live_tok.get_palette();
     let live_g: ThemeGeometry = live_tok.get_geometry();
     let media_bg: Color = live_p.get_media_surface();
@@ -706,10 +710,10 @@ pub(crate) fn mount_window_permissions_card(
     native_feedback: Signal<String>,
     tokens: ThemeTokens,
 ) -> NodeId {
-    let platform: PlatformKind = current_platform();
+    let platform: PlatformKind = Context::current_platform();
     let target_plat_idx: Signal<usize> = state.get_os_target_platform_idx();
     let perm_statuses: Signal<Vec<PermissionStatus>> = state.get_permission_statuses();
-    let vp_sig: Signal<Size> = use_viewport_size();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let matrix_grid_style = move || -> Style {
         let cols: u16 = responsive_grid_columns(vp_sig.get().get_width(), 2);
         style! {
@@ -718,7 +722,7 @@ pub(crate) fn mount_window_permissions_card(
             Space::Gap(Length::Number(SPACE_SM))
         }
     };
-    let live: ThemeTokens = live_tokens_untracked(tokens);
+    let live: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let live_p: ThemePalette = live.get_palette();
     let live_g: ThemeGeometry = live.get_geometry();
     let perm_cards: Vec<NodeId> = WINDOW_ALL_PERMS
@@ -852,23 +856,25 @@ pub(crate) fn mount_window_permissions_card(
 /// # Returns
 ///
 /// - `NodeId` - Mounted window & hardware page node.
-pub fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let ctx_win: Context = current_context();
+pub(crate) fn mount_window_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+    let ctx_win: Context = Context::current();
     let native_feedback: Signal<String> = Signal::new(WINDOW_READY_FEEDBACK.to_string());
     let dpr_sig: Signal<f32> = Signal::new(1.0);
     let fs_sig: Signal<bool> = state.get_fullscreen();
     let prev_fs: Rc<Cell<bool>> = Rc::new(Cell::new(fs_sig.get_untracked()));
     let (win_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        let _: SystemEventSubscription = on_system_event(move |system_event: &SystemEvent| {
-            if let SystemEvent::Resize { scale_factor, .. } = system_event {
-                let _: bool = dpr_sig.set_if_changed(*scale_factor);
-            }
-        });
+        let _: SystemEventSubscription =
+            SystemEventSubscription::on_system_event(move |system_event: &SystemEvent| {
+                if let SystemEvent::Resize { scale_factor, .. } = system_event {
+                    let _: bool = dpr_sig.set_if_changed(*scale_factor);
+                }
+            });
         Effect::new(move || {
             let now_fs: bool = fs_sig.get();
             if prev_fs.replace(now_fs) != now_fs {
                 let arg: &str = if now_fs { "on" } else { "off" };
-                let _: bool = dispatch_native_action(NATIVE_ACTION_FULLSCREEN, arg, "");
+                let _: bool =
+                    SystemCapabilities::dispatch_native_action(NATIVE_ACTION_FULLSCREEN, arg, "");
                 let _: bool = native_feedback.set(format!("Immersive fullscreen mode: {arg}"));
             }
         })

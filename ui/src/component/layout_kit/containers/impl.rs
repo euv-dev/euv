@@ -341,7 +341,7 @@ impl EuvResponsiveGrid {
     ///
     /// - `NodeId` - Mounted responsive grid root node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let bp_sig: Signal<Breakpoint> = use_breakpoint();
@@ -610,7 +610,7 @@ impl EuvMasonry {
     ///
     /// - `NodeId` - Mounted masonry container root node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let bp_sig: Signal<Breakpoint> = use_breakpoint();
@@ -855,7 +855,7 @@ impl EuvSplitPane {
     ///
     /// - `NodeId` - Mounted split pane root node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let ratio_sig: Signal<f32> = self.get_ratio();

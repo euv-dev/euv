@@ -84,7 +84,11 @@ fn resolve_fs_icon_frame(bounds: Rect) -> (f32, f32, f32, f32, f32) {
 /// - `Rect` - Target logical canvas bounding box.
 /// - `&mut DisplayList` - Destination draw command list.
 /// - `Color` - Foreground stroke and bracket fill color.
-pub fn draw_fullscreen_expand_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+pub(crate) fn draw_fullscreen_expand_icon(
+    bounds: Rect,
+    display_list: &mut DisplayList,
+    color: Color,
+) {
     let (ox, oy, tex_u, stroke_width, arm_r): (f32, f32, f32, f32, f32) =
         resolve_fs_icon_frame(bounds);
     let tr_x1: f32 = ox + 19.8 * tex_u;
@@ -149,7 +153,11 @@ pub fn draw_fullscreen_expand_icon(bounds: Rect, display_list: &mut DisplayList,
 /// - `Rect` - Target logical canvas bounding box.
 /// - `&mut DisplayList` - Destination draw command list.
 /// - `Color` - Foreground stroke and bracket fill color.
-pub fn draw_fullscreen_collapse_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+pub(crate) fn draw_fullscreen_collapse_icon(
+    bounds: Rect,
+    display_list: &mut DisplayList,
+    color: Color,
+) {
     let (ox, oy, tex_u, stroke_width, arm_r): (f32, f32, f32, f32, f32) =
         resolve_fs_icon_frame(bounds);
     let arm_len: f32 = 5.6 * tex_u;
@@ -215,7 +223,7 @@ pub fn draw_fullscreen_collapse_icon(bounds: Rect, display_list: &mut DisplayLis
 /// - `Rect` - Target logical canvas bounding box.
 /// - `&mut DisplayList` - Destination draw command list.
 /// - `Color` - Foreground icon color.
-pub fn draw_fullscreen_icon(
+pub(crate) fn draw_fullscreen_icon(
     mode: EuvFullscreenButtonMode,
     bounds: Rect,
     display_list: &mut DisplayList,
@@ -240,7 +248,7 @@ pub fn draw_fullscreen_icon(
 ///
 /// - `SurfaceColors` - Paired `(bg, fg, border)` with `>= 4.5:1` contrast and strictly hover-invariant `fg` and `border`.
 #[must_use]
-pub fn resolve_fullscreen_button_surface(
+pub(crate) fn resolve_fullscreen_button_surface(
     palette: ThemePalette,
     mode: EuvFullscreenButtonMode,
     hovered: bool,
@@ -264,7 +272,7 @@ pub fn resolve_fullscreen_button_surface(
 ///
 /// - `&'static str` - `"Fullscreen"` for `Enter`, `"Exit Fullscreen"` for `Exit`.
 #[must_use]
-pub const fn fullscreen_button_default_label(mode: EuvFullscreenButtonMode) -> &'static str {
+pub(crate) const fn fullscreen_button_default_label(mode: EuvFullscreenButtonMode) -> &'static str {
     match mode {
         EuvFullscreenButtonMode::Enter => FULLSCREEN_BTN_ENTER_LABEL,
         EuvFullscreenButtonMode::Exit => FULLSCREEN_BTN_EXIT_LABEL,
@@ -284,7 +292,7 @@ pub const fn fullscreen_button_default_label(mode: EuvFullscreenButtonMode) -> &
 ///
 /// - `Style` - Canonical `EuvEChart`-aligned square button style.
 #[must_use]
-pub fn fullscreen_button_base_style(
+pub(crate) fn fullscreen_button_base_style(
     tokens: ThemeTokens,
     mode: EuvFullscreenButtonMode,
     hovered: bool,
@@ -323,7 +331,10 @@ pub fn fullscreen_button_base_style(
 ///
 /// - `(f32, f32)` - Tuple `(top_inset, right_inset)` in logical pixels.
 #[must_use]
-pub fn resolve_fullscreen_corner_insets(viewport: Size, safe_area: SafeAreaInsets) -> (f32, f32) {
+pub(crate) fn resolve_fullscreen_corner_insets(
+    viewport: Size,
+    safe_area: SafeAreaInsets,
+) -> (f32, f32) {
     let safe_lay: FullscreenSafeLayout = resolve_fullscreen_safe_layout(viewport, safe_area);
     let pad: Edges = safe_lay.get_header_padding();
     (pad.get_top().max(SPACE_SM), pad.get_right().max(SPACE_SM))
@@ -339,7 +350,7 @@ pub fn resolve_fullscreen_corner_insets(viewport: Size, safe_area: SafeAreaInset
 ///
 /// - `SurfaceColors` - Paired `(bg, fg, border)` with `>= 4.5:1` contrast.
 #[must_use]
-pub fn resolve_toolbar_header_surface(palette: ThemePalette) -> SurfaceColors {
+pub(crate) fn resolve_toolbar_header_surface(palette: ThemePalette) -> SurfaceColors {
     palette.surface(SurfaceRole::Muted)
 }
 
@@ -355,7 +366,7 @@ pub fn resolve_toolbar_header_surface(palette: ThemePalette) -> SurfaceColors {
 ///
 /// - `SurfaceColors` - Paired `(bg, fg, border)` strictly matching `EuvFullscreenButton`.
 #[must_use]
-pub fn resolve_toolbar_action_surface(
+pub(crate) fn resolve_toolbar_action_surface(
     palette: ThemePalette,
     hovered: bool,
     pressed: bool,
@@ -373,7 +384,7 @@ pub fn resolve_toolbar_action_surface(
 ///
 /// - `Color` - Success icon foreground color achieving `>= CONTRAST_MIN_TEXT` across all toolbar button states.
 #[must_use]
-pub fn resolve_toolbar_success_icon_color(palette: ThemePalette) -> Color {
+pub(crate) fn resolve_toolbar_success_icon_color(palette: ThemePalette) -> Color {
     let idle: SurfaceColors = resolve_toolbar_action_surface(palette, false, false);
     let hover: SurfaceColors = resolve_toolbar_action_surface(palette, true, false);
     let pressed: SurfaceColors = resolve_toolbar_action_surface(palette, true, true);
@@ -398,7 +409,7 @@ pub fn resolve_toolbar_success_icon_color(palette: ThemePalette) -> Color {
 ///
 /// - `Style` - Height- and border-matched toolbar badge style.
 #[must_use]
-pub fn toolbar_action_badge_style(tokens: ThemeTokens) -> Style {
+pub(crate) fn toolbar_action_badge_style(tokens: ThemeTokens) -> Style {
     let palette: ThemePalette = tokens.get_palette();
     let geometry: ThemeGeometry = tokens.get_geometry();
     let surface: SurfaceColors = resolve_toolbar_action_surface(palette, false, false);
@@ -429,7 +440,7 @@ pub fn toolbar_action_badge_style(tokens: ThemeTokens) -> Style {
 ///
 /// - `Style` - Canonical interactive toolbar button style.
 #[must_use]
-pub fn toolbar_action_button_style(
+pub(crate) fn toolbar_action_button_style(
     tokens: ThemeTokens,
     square: bool,
     hovered: bool,
@@ -477,7 +488,7 @@ pub fn toolbar_action_button_style(
 /// # Returns
 ///
 /// - `(NodeId, NodeId)` - Mounted `(button_root_node, label_text_node)` handles.
-pub fn mount_toolbar_label_button<LabelStr, CallbackFn>(
+pub(crate) fn mount_toolbar_label_button<LabelStr, CallbackFn>(
     tokens: ThemeTokens,
     label: LabelStr,
     a11y_label: &'static str,
@@ -551,7 +562,7 @@ where
     let hover_paint: PaintStyle =
         toolbar_action_button_style(init_tok, square, true, false).get_paint();
     let _: Color = init_surface.get_fg();
-    let scene_hover: SceneHandle = current_context().get_scene().clone();
+    let scene_hover: SceneHandle = Context::current().get_scene().clone();
     let hover_first_run: Cell<bool> = Cell::new(true);
     let (hover_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
@@ -571,7 +582,7 @@ where
             );
         })
     });
-    current_context().get_scene().with_write(
+    Context::current().get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn_node) {
                 let _: &mut InteractionState = node.get_mut_interaction().set_focusable(true);
@@ -602,7 +613,7 @@ where
 /// # Returns
 ///
 /// - `(NodeId, NodeId)` - Mounted `(button_root_node, icon_canvas_node)` handles.
-pub fn mount_toolbar_icon_button_in_tree<LabelStr, PaintFn>(
+pub(crate) fn mount_toolbar_icon_button_in_tree<LabelStr, PaintFn>(
     tree: &mut SceneTree,
     scene: SceneHandle,
     base_tokens: ThemeTokens,
@@ -720,7 +731,7 @@ where
 /// # Returns
 ///
 /// - `(NodeId, NodeId)` - Mounted `(button_root_node, icon_canvas_node)` handles.
-pub fn mount_toolbar_icon_button<LabelStr, ClickFn, PaintFn>(
+pub(crate) fn mount_toolbar_icon_button<LabelStr, ClickFn, PaintFn>(
     tokens: ThemeTokens,
     a11y_label: LabelStr,
     on_click: ClickFn,
@@ -731,13 +742,13 @@ where
     ClickFn: FnMut(&Event) + 'static,
     PaintFn: FnMut(Rect, &mut DisplayList) + 'static,
 {
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let scene: SceneHandle = ctx.get_scene().clone();
     let label_owned: String = a11y_label.into();
     let click_handler: EventHandler = Rc::new(RefCell::new(on_click));
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mount_toolbar_icon_button_in_tree(
+            EuvFullscreenButton::mount_toolbar_icon_button_in_tree(
                 tree,
                 scene,
                 tokens,
@@ -758,7 +769,7 @@ where
 /// - `ThemeTokens` - Live theme tokens.
 /// - `(NodeId, NodeId, NodeId)` - Tuple `(header_node, title_text_node, divider_node)`.
 /// - `&[(NodeId, NodeId)]` - Slice of `(badge_container_node, badge_text_node)` pairs sharing `toolbar_action_badge_style`.
-pub fn sync_toolbar_header_theme(
+pub(crate) fn sync_toolbar_header_theme(
     tree: &mut SceneTree,
     tokens: ThemeTokens,
     chrome_nodes: (NodeId, NodeId, NodeId),
@@ -817,7 +828,7 @@ pub fn sync_toolbar_header_theme(
 ///
 /// - `&mut SceneTree` - Mutable scene tree.
 /// - `NodeId` - Fullscreen portal node handle already set to `Display::Flex`.
-pub fn animate_fullscreen_portal_enter(tree: &mut SceneTree, portal: NodeId) {
+pub(crate) fn animate_fullscreen_portal_enter(tree: &mut SceneTree, portal: NodeId) {
     let exiting_portals: Vec<NodeId> = tree
         .get_nodes()
         .iter()
@@ -895,7 +906,7 @@ pub fn animate_fullscreen_portal_enter(tree: &mut SceneTree, portal: NodeId) {
 /// - `&Context` - Active framework context used for deferred post-exit child cleanup.
 /// - `NodeId` - Fullscreen portal node handle.
 /// - `bool` - When `true`, clears portal children after the exit transition finishes if the portal remains hidden.
-pub fn animate_fullscreen_portal_exit(
+pub(crate) fn animate_fullscreen_portal_exit(
     ctx: &Context,
     portal: NodeId,
     clear_children_on_complete: bool,
@@ -925,7 +936,7 @@ pub fn animate_fullscreen_portal_exit(
                 },
                 (),
             );
-            notify_frame_needed();
+            Context::notify_frame_needed();
         }
         return;
     }
@@ -962,7 +973,7 @@ pub fn animate_fullscreen_portal_exit(
         false,
     );
     if started {
-        notify_frame_needed();
+        Context::notify_frame_needed();
         if clear_children_on_complete {
             let cleanup_delay_ms: u64 = ((dur * 1000.0).ceil() as u64).saturating_add(32);
             let cleanup_scene: SceneHandle = scene;
@@ -990,7 +1001,7 @@ pub fn animate_fullscreen_portal_exit(
 /// - `&Context` - Active framework context owning the cross-platform timeout queue.
 /// - `&Rc<Cell<u64>>` - Mutable slot tracking the most recent scheduled timer ID.
 /// - `ResetFn` - One-shot closure restoring the copy button to its idle icon/label/a11y state.
-pub fn schedule_copy_feedback_reset<ResetFn>(
+pub(crate) fn schedule_copy_feedback_reset<ResetFn>(
     ctx: &Context,
     timer_slot: &Rc<Cell<u64>>,
     on_reset: ResetFn,
@@ -1020,7 +1031,7 @@ pub fn schedule_copy_feedback_reset<ResetFn>(
 ///
 /// - `Style` - Relative-positioned clipped container style for inline game and 3D viewports.
 #[must_use]
-pub fn game_viewport_frame_style(tokens: ThemeTokens, height_px: f32) -> Style {
+pub(crate) fn game_viewport_frame_style(tokens: ThemeTokens, height_px: f32) -> Style {
     let safe_height: f32 = height_px.max(1.0);
     style! {
         Layout::Position(Position::Relative)

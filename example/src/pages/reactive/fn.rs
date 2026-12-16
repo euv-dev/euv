@@ -61,7 +61,7 @@ pub(crate) fn mount_reactive_signal_card(state: &ShowcaseState, tokens: ThemeTok
         let _: bool = counter.set(counter.get_untracked().saturating_add(1));
     };
     let on_batch = move |_: &Event| {
-        batch(|| {
+        ReactiveRuntime::batch(|| {
             for _ in 0..10 {
                 let _: bool = counter.set(counter.get_untracked().saturating_add(1));
             }
@@ -371,7 +371,7 @@ pub(crate) fn mount_reactive_watch_card(
         let _: bool = watch_log.set_if_changed(Vec::new());
     };
     let build_watch_rows = move || -> Vec<NodeId> {
-        let live: ThemeTokens = live_tokens_untracked(tokens);
+        let live: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let live_p: ThemePalette = live.get_palette();
         let items: Vec<String> = watch_log.get();
         if items.is_empty() {
@@ -484,7 +484,7 @@ pub(crate) fn mount_reactive_tokens_card(tokens: ThemeTokens) -> NodeId {
         Space::Gap(Length::Number(SPACE_XS))
     };
     let preview_box_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let (bg, _): (Color, Color) = reactive_preview_colors(&live.get_palette(), role_idx.get());
         let (pad, rad): (f32, f32) = match density_idx.get() {
             0 => (REACTIVE_VAR_PAD_SM, REACTIVE_VAR_RAD_SM),
@@ -494,7 +494,7 @@ pub(crate) fn mount_reactive_tokens_card(tokens: ThemeTokens) -> NodeId {
         base_box.padding(Edges::all(pad)).background(bg).radius(rad)
     };
     let preview_title_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let (_, fg): (Color, Color) = reactive_preview_colors(&live.get_palette(), role_idx.get());
         style! {
             Width::Size(Length::Percent(100.0))
@@ -504,7 +504,7 @@ pub(crate) fn mount_reactive_tokens_card(tokens: ThemeTokens) -> NodeId {
         }
     };
     let preview_meta_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let (_, fg): (Color, Color) = reactive_preview_colors(&live.get_palette(), role_idx.get());
         style! {
             Width::Size(Length::Percent(100.0))
@@ -706,7 +706,7 @@ pub(crate) fn mount_reactive_list_card(tokens: ThemeTokens) -> NodeId {
         };
     };
     let build_list_rows = move || -> Vec<NodeId> {
-        let live: ThemeTokens = live_tokens_untracked(tokens);
+        let live: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let live_p: ThemePalette = live.get_palette();
         let live_g: ThemeGeometry = live.get_geometry();
         let current: Vec<(u32, String)> = items_sig.get();
@@ -838,8 +838,8 @@ pub(crate) fn mount_reactive_list_card(tokens: ThemeTokens) -> NodeId {
 /// # Returns
 ///
 /// - `NodeId` - Mounted reactivity page node.
-pub fn mount_reactive_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let ctx: Context = current_context();
+pub(crate) fn mount_reactive_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+    let ctx: Context = Context::current();
     let signal_card: NodeId = mount_reactive_signal_card(state, tokens);
     let local_card: NodeId = mount_reactive_local_card(tokens);
     let (store_card, ev_scope): (NodeId, Scope) = mount_reactive_store_card(tokens);

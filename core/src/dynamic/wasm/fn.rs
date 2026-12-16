@@ -11,7 +11,7 @@ use super::*;
 /// - `u64` - Deterministic non-zero digest.
 #[must_use]
 #[inline]
-pub fn compute_wasm_checksum(bytes: &[u8]) -> u64 {
+pub(crate) fn compute_wasm_checksum(bytes: &[u8]) -> u64 {
     const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV_PRIME: u64 = 0x0100_0000_01b3;
     let mut hash: u64 = FNV_OFFSET;
@@ -45,7 +45,7 @@ pub fn compute_wasm_checksum(bytes: &[u8]) -> u64 {
 ///
 /// - `String` - Formatted signature tag (`"euv-sig-v1:<hex>"`).
 #[must_use]
-pub fn compute_wasm_signature(bytes: &[u8], version: u64, signing_key: &str) -> String {
+pub(crate) fn compute_wasm_signature(bytes: &[u8], version: u64, signing_key: &str) -> String {
     const FNV_PRIME: u64 = 0x0100_0000_01b3;
     const SIG_MIX: u64 = 0x517c_c1b7_2722_0a95;
     let mut h1: u64 = 0xcbf2_9ce4_8422_2325 ^ version.wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -215,7 +215,7 @@ fn read_wasm_name(bytes: &[u8], cursor: &mut usize) -> Result<String, WasmDynami
 /// # Returns
 ///
 /// - `Result<WasmParsedModule, WasmDynamicError>` - Validated executable module or typed error.
-pub fn parse_wasm_binary(
+pub(crate) fn parse_wasm_binary(
     bytes: &[u8],
     config: &WasmSandboxConfig,
 ) -> Result<WasmParsedModule, WasmDynamicError> {
@@ -714,7 +714,7 @@ fn execute_wasm_with_memory_slice(
 /// # Returns
 ///
 /// - `Result<WasmExecutionOutput, WasmDynamicError>` - Execution output including emitted native UI spec or bundle.
-pub fn execute_wasm_export(
+pub(crate) fn execute_wasm_export(
     module: &WasmParsedModule,
     export_name: &str,
     args: &[i32],
@@ -1426,7 +1426,7 @@ fn execute_wasm_func_index(
 ///
 /// - `Vec<u8>` - Spec-compliant executable `.wasm` binary bytes.
 #[must_use]
-pub fn build_partial_widget_wasm(title: &str, version: u64, accent_hex: u32) -> Vec<u8> {
+pub(crate) fn build_partial_widget_wasm(title: &str, version: u64, accent_hex: u32) -> Vec<u8> {
     let mut badge: DynamicNodeSpec = DynamicNodeSpec::badge(format!("WASM v{version} · NATIVE"));
     badge
         .get_mut_style()
@@ -1617,7 +1617,7 @@ fn build_global_state_bundle(title: &str, version: u64, state_idx: u8) -> Dynami
 ///
 /// - `Vec<u8>` - Spec-compliant executable global `.wasm` binary bytes.
 #[must_use]
-pub fn build_global_app_wasm(title: &str, version: u64) -> Vec<u8> {
+pub(crate) fn build_global_app_wasm(title: &str, version: u64) -> Vec<u8> {
     let bundle_even: DynamicUpdateBundle = build_global_state_bundle(title, version, 0);
     let bundle_odd: DynamicUpdateBundle = build_global_state_bundle(title, version, 1);
     WasmModuleBuilder::global_bundle(&bundle_even)
@@ -1636,7 +1636,7 @@ pub fn build_global_app_wasm(title: &str, version: u64) -> Vec<u8> {
 ///
 /// - `Vec<u8>` - Crafted `.wasm` binary bytes triggering `fault`.
 #[must_use]
-pub fn build_faulty_wasm(fault: WasmFaultKind) -> Vec<u8> {
+pub(crate) fn build_faulty_wasm(fault: WasmFaultKind) -> Vec<u8> {
     match fault {
         WasmFaultKind::CorruptedMagic => b"NOT_A_VALID_WASM_BINARY".to_vec(),
         WasmFaultKind::AbiMismatch => {

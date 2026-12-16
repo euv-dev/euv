@@ -944,3 +944,133 @@ impl ChartRegionSolver {
         }
     }
 }
+
+/// Static associated API wrappers on `EuvChartState`.
+impl EuvChartState {
+    /// Renders a complete declarative `EuvChartOption` and interactive `EuvChartState` into `dl` inside `bounds`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&EuvChartOption` - Declarative Apache ECharts option document.
+    /// - `&EuvChartState` - Active interactive runtime state.
+    /// - `Rect` - Target logical canvas bounds.
+    /// - `ThemeTokens` - Active UI theme tokens.
+    /// - `&mut DisplayList` - Destination vector draw command buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `EuvChartRenderResult` - Resolved plot geometry, axis scales, datum hits, legend boxes, and slider hit rects.
+    #[must_use]
+    pub fn render_to_display_list(
+        option: &EuvChartOption,
+        state: &EuvChartState,
+        bounds: Rect,
+        tokens: ThemeTokens,
+        display_list: &mut DisplayList,
+    ) -> EuvChartRenderResult {
+        render_echart_to_display_list(option, state, bounds, tokens, display_list)
+    }
+
+    /// Renders a complete declarative `EuvChartOption` inside `bounds` while pinning chrome (title, legend, Y-axis strips, DataZoom slider, and floating tooltip) to `visible_viewport`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&EuvChartOption` - Declarative Apache ECharts option document.
+    /// - `&EuvChartState` - Active interactive runtime state.
+    /// - `Rect` - Full logical canvas bounds (may exceed `visible_viewport` when scrolled).
+    /// - `Rect` - Currently visible scroll viewport in canvas coordinates.
+    /// - `ThemeTokens` - Active UI theme tokens.
+    /// - `&mut DisplayList` - Destination vector draw command buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `EuvChartRenderResult` - Resolved plot geometry, axis scales, datum hits, legend boxes, and slider hit rects.
+    #[must_use]
+    pub fn render_in_viewport(
+        option: &EuvChartOption,
+        state: &EuvChartState,
+        bounds: Rect,
+        visible_viewport: Rect,
+        tokens: ThemeTokens,
+        display_list: &mut DisplayList,
+    ) -> EuvChartRenderResult {
+        render_echart_in_viewport(
+            option,
+            state,
+            bounds,
+            visible_viewport,
+            tokens,
+            display_list,
+        )
+    }
+
+    /// Applies the active toolbox `MagicType` transformation (`Line`, `Bar`, `Stack`) onto Cartesian line/bar series.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[EuvChartSeries]` - Original authored series list.
+    /// - `EuvChartMagicType` - Active MagicType override.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<EuvChartSeries>` - Transformed series list ready for rendering.
+    #[must_use]
+    pub fn apply_magic_type(
+        series: &[EuvChartSeries],
+        magic: EuvChartMagicType,
+    ) -> Vec<EuvChartSeries> {
+        apply_magic_type(series, magic)
+    }
+
+    /// Runs deterministic tooltip/click hit-testing against emitted `hits` under `Item` or `Axis` trigger semantics.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[EuvChartDatumHit]` - Emitted chart datum hits.
+    /// - `Point` - Probe pointer coordinate in logical canvas space.
+    /// - `EuvChartTooltipTrigger` - Active trigger snapping mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<EuvChartDatumHit>` - Matched datum hits (single best for `Item`, full category column for `Axis`).
+    #[must_use]
+    pub fn hit_test(
+        hits: &[EuvChartDatumHit],
+        pos: Point,
+        trigger: EuvChartTooltipTrigger,
+    ) -> Vec<EuvChartDatumHit> {
+        hit_test_chart(hits, pos, trigger)
+    }
+
+    /// Extracts a human-readable tabular `EuvChartDataViewTable` for the toolbox `DataView` mode across all series types.
+    ///
+    /// # Arguments
+    ///
+    /// - `&EuvChartOption` - Declarative chart option.
+    /// - `&EuvChartState` - Active interactive state (honors series visibility and MagicType).
+    ///
+    /// # Returns
+    ///
+    /// - `EuvChartDataViewTable` - Structured headers and rows.
+    #[must_use]
+    pub fn extract_data_view_table(
+        option: &EuvChartOption,
+        state: &EuvChartState,
+    ) -> EuvChartDataViewTable {
+        extract_data_view_table(option, state)
+    }
+
+    /// Computes the intrinsic minimum logical content `(width, height)` required to display `option` cleanly without crushing labels, bars, or dense layouts.
+    ///
+    /// # Arguments
+    ///
+    /// - `&EuvChartOption` - Declarative chart option document.
+    ///
+    /// # Returns
+    ///
+    /// - `Size` - Intrinsic minimum content dimensions `(min_width, min_height)` in logical pixels.
+    #[must_use]
+    pub fn compute_min_content_size(option: &EuvChartOption) -> Size {
+        compute_chart_min_content_size(option)
+    }
+}

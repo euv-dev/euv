@@ -12,7 +12,11 @@ use super::*;
 ///
 /// - `f32` - Normalized evaluation timestamp in `[0.0, duration_secs]`.
 #[must_use]
-pub fn wrap_animation_time(time_secs: f32, duration_secs: f32, repeat_mode: NlaRepeatMode) -> f32 {
+pub(crate) fn wrap_animation_time(
+    time_secs: f32,
+    duration_secs: f32,
+    repeat_mode: NlaRepeatMode,
+) -> f32 {
     if duration_secs <= ANIM_MIN_SPAN_SECS {
         return 0.0;
     }
@@ -43,7 +47,7 @@ pub fn wrap_animation_time(time_secs: f32, duration_secs: f32, repeat_mode: NlaR
 /// # Returns
 ///
 /// - `bool` - `true` when at least one non-zero shape key modified the output buffer.
-pub fn apply_morph_targets_into(
+pub(crate) fn apply_morph_targets_into(
     base_vertices: &[Vertex3D],
     morph_targets: &[MorphTarget3D],
     weights: &[f32],
@@ -148,7 +152,7 @@ pub fn apply_morph_targets_into(
 /// - `f32` - Normalized playback timestamp in seconds.
 /// - `bool` - Whether values represent unit quaternions `[x, y, z, w]` requiring shortest-arc SLERP and renormalization.
 /// - `&mut Vec<f32>` - Reusable destination scalar slice overwritten with `value_stride` components.
-pub fn sample_gltf_sampler_into(
+pub(crate) fn sample_gltf_sampler_into(
     sampler: &ImportedAnimationSampler3D,
     time_secs: f32,
     is_rotation: bool,

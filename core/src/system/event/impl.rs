@@ -771,3 +771,419 @@ impl SystemEventHub {
         )
     }
 }
+
+/// Static associated API wrappers on `SystemEventSubscription`.
+impl SystemEventSubscription {
+    /// Subscribes a scoped listener invoked for every normalized cross-platform `SystemEvent`.
+    ///
+    /// Automatically unregisters when the enclosing reactive `Scope` disposes.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Handler closure receiving `&SystemEvent`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Copyable handle supporting optional early `.unsubscribe()`.
+    pub fn on_system_event<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(&SystemEvent) + 'static,
+    {
+        on_system_event(handler)
+    }
+
+    /// Subscribes a scoped handler invoked when the application window or current routed page appears.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::Appear`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_appear<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut() + 'static,
+    {
+        on_appear(handler)
+    }
+
+    /// Subscribes a scoped handler invoked when the application window or current routed page disappears.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::Disappear`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_disappear<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut() + 'static,
+    {
+        on_disappear(handler)
+    }
+
+    /// Subscribes a scoped handler invoked when the application enters active foreground execution.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::Foreground`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_foreground<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut() + 'static,
+    {
+        on_foreground(handler)
+    }
+
+    /// Subscribes a scoped handler invoked when the application enters background execution.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::Background`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_background<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut() + 'static,
+    {
+        on_background(handler)
+    }
+
+    /// Subscribes a scoped handler invoked when the application transitions to inactive status.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::Inactive`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_inactive<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut() + 'static,
+    {
+        on_inactive(handler)
+    }
+
+    /// Subscribes a scoped handler invoked when the application is terminating gracefully.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::Terminate`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_terminate<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut() + 'static,
+    {
+        on_terminate(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever logical viewport size or DPI scale changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Callback receiving `(width, height, scale_factor)`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_resize<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(f32, f32, f32) + 'static,
+    {
+        on_resize(handler)
+    }
+
+    /// Returns the reactive `Signal<AppState>` from the active ambient `Context`.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<AppState>` - Reactive application lifecycle state signal.
+    #[must_use]
+    pub fn use_app_state() -> Signal<AppState> {
+        use_app_state()
+    }
+
+    /// Returns the reactive `Signal<ThemeMode>` from the active ambient `Context`.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<ThemeMode>` - Reactive OS light/dark theme signal.
+    #[must_use]
+    pub fn use_system_theme() -> Signal<ThemeMode> {
+        use_system_theme()
+    }
+
+    /// Returns the reactive `Signal<NetworkStatus>` from the active ambient `Context`.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<NetworkStatus>` - Reactive network connectivity status signal.
+    #[must_use]
+    pub fn use_network_status() -> Signal<NetworkStatus> {
+        use_network_status()
+    }
+
+    /// Returns the reactive `Signal<f32>` carrying current soft keyboard height in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<f32>` - Reactive keyboard height signal (`0.0` when hidden).
+    #[must_use]
+    pub fn use_keyboard_height() -> Signal<f32> {
+        use_keyboard_height()
+    }
+
+    /// Returns the reactive `Signal<SafeAreaInsets>` from the active ambient `Context`.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<SafeAreaInsets>` - Reactive display safe-area insets signal.
+    #[must_use]
+    pub fn use_safe_area() -> Signal<SafeAreaInsets> {
+        use_safe_area()
+    }
+
+    /// Returns the reactive `Signal<DeviceMotionSample>` from the active ambient `Context`.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<DeviceMotionSample>` - Reactive screen-aligned 6-DOF device motion signal.
+    #[must_use]
+    pub fn use_device_motion() -> Signal<DeviceMotionSample> {
+        use_device_motion()
+    }
+
+    /// Requests Web browser gyroscope/accelerometer permission (required by iOS Safari inside a user gesture) and attaches sensor listeners.
+    ///
+    /// On native targets this is a safe no-op returning `true` since hardware sensors are bridged directly via OS APIs.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when browser permission was requested/granted or sensors are natively managed.
+    #[must_use]
+    pub fn request_web_motion_permission() -> bool {
+        request_web_motion_permission()
+    }
+}
+
+/// Extended static associated API wrappers on `SystemEventSubscription`.
+impl SystemEventSubscription {
+    /// Subscribes a scoped handler invoked whenever window focus changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Callback receiving `true` on focus gain and `false` on focus loss.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_focus_change<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(bool) + 'static,
+    {
+        on_focus_change(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever safe-area insets change.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Callback receiving updated `SafeAreaInsets`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_safe_area_change<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(SafeAreaInsets) + 'static,
+    {
+        on_safe_area_change(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever screen orientation changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Callback receiving updated `ScreenOrientation`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_orientation_change<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(ScreenOrientation) + 'static,
+    {
+        on_orientation_change(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever host OS/browser light or dark theme changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Callback receiving updated `ThemeMode`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_theme_change<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(ThemeMode) + 'static,
+    {
+        on_theme_change(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever host OS/browser preferred locale changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Callback receiving the updated BCP-47 locale tag slice.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_locale_change<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(&str) + 'static,
+    {
+        on_locale_change(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever soft keyboard visibility or height changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Callback receiving `(visible, height_dp)`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_keyboard_change<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(bool, f32) + 'static,
+    {
+        on_keyboard_change(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever the OS signals memory pressure.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Callback receiving `MemoryPressure`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_memory_warning<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(MemoryPressure) + 'static,
+    {
+        on_memory_warning(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever OS battery saver / low-power mode toggles.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Callback receiving `true` when low-power mode is enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_low_power_change<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(bool) + 'static,
+    {
+        on_low_power_change(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever host network connectivity status changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Callback receiving updated `NetworkStatus`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_network_change<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(NetworkStatus) + 'static,
+    {
+        on_network_change(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever a system back gesture or key press occurs.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::BackPressed`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_system_back<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut() + 'static,
+    {
+        on_system_back(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever the host OS delivers a deep link URI.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Callback receiving the deep link URI slice.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_deep_link<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(&str) + 'static,
+    {
+        on_deep_link(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever the system clipboard changes.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Zero-argument callback invoked on `SystemEvent::ClipboardChanged`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_clipboard_change<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut() + 'static,
+    {
+        on_clipboard_change(handler)
+    }
+
+    /// Subscribes a scoped handler invoked whenever a 6-DOF gyroscope/accelerometer sample arrives.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Callback receiving the sanitized screen-aligned `DeviceMotionSample`.
+    ///
+    /// # Returns
+    ///
+    /// - `SystemEventSubscription` - Subscription handle auto-cleaned on `Scope` disposal.
+    pub fn on_device_motion<CallbackFn>(handler: CallbackFn) -> SystemEventSubscription
+    where
+        CallbackFn: FnMut(DeviceMotionSample) + 'static,
+    {
+        on_device_motion(handler)
+    }
+}

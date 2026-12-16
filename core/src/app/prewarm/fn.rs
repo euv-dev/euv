@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `(SystemFontInfo, GpuAdapterInfo)` - Cached native font and Metal/host GPU adapter information.
 #[must_use]
-pub fn cached_window_hardware_probe() -> (SystemFontInfo, GpuAdapterInfo) {
+pub(crate) fn cached_window_hardware_probe() -> (SystemFontInfo, GpuAdapterInfo) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         CACHED_HARDWARE_PROBE

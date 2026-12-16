@@ -94,7 +94,7 @@ fn write_panic_ring() -> RwLockWriteGuard<'static, VecDeque<PanicForensicsRecord
 ///
 /// - `String` - UTC timestamp string (`YYYY-MM-DDTHH:MM:SSZ` on native, `"wasm32-runtime"` on wasm32).
 #[must_use]
-pub fn format_utc_timestamp_now() -> String {
+pub(crate) fn format_utc_timestamp_now() -> String {
     #[cfg(target_arch = "wasm32")]
     {
         PANIC_WASM_TIMESTAMP.to_string()
@@ -120,7 +120,7 @@ pub fn format_utc_timestamp_now() -> String {
 /// - `String` - Formatted RFC3339 UTC timestamp.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn format_unix_secs_utc(secs_total: u64) -> String {
+pub(crate) fn format_unix_secs_utc(secs_total: u64) -> String {
     let days_since_epoch: i64 = (secs_total / 86_400) as i64;
     let secs_of_day: u64 = secs_total % 86_400;
     let hour: u64 = secs_of_day / 3_600;
@@ -214,7 +214,7 @@ fn extract_hook_message(info: &PanicHookInfo<'_>) -> String {
 ///
 /// - `&str` - Normalized event kind (`"ui_event"`, `"route"`, `"overlay"`, `"idle"`, etc.).
 /// - `&str` - Concise event detail summary.
-pub fn record_runtime_breadcrumb(kind: &str, detail: &str) {
+pub(crate) fn record_runtime_breadcrumb(kind: &str, detail: &str) {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
         let mut guard: RwLockWriteGuard<'static, InlineRuntimeContextState> =
@@ -237,7 +237,7 @@ pub fn record_runtime_breadcrumb(kind: &str, detail: &str) {
 /// - `Option<&str>` - Optional comma-separated active overlay list.
 /// - `Option<u64>` - Optional latest rendered frame index.
 /// - `Option<bool>` - Optional idle state flag.
-pub fn update_runtime_context(
+pub(crate) fn update_runtime_context(
     active_route: Option<&str>,
     viewport_scale: Option<(f32, f32, f32)>,
     theme: Option<&str>,
@@ -337,7 +337,7 @@ pub(crate) fn record_window_event_breadcrumb(event: &WindowEvent) {
 ///
 /// - `PanicRuntimeContext` - Current runtime context snapshot.
 #[must_use]
-pub fn snapshot_runtime_context() -> PanicRuntimeContext {
+pub(crate) fn snapshot_runtime_context() -> PanicRuntimeContext {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
         read_runtime_context().to_owned_context()
@@ -354,7 +354,7 @@ pub fn snapshot_runtime_context() -> PanicRuntimeContext {
 ///
 /// - `Vec<RuntimeEventBreadcrumb>` - Recent chronological event breadcrumbs.
 #[must_use]
-pub fn snapshot_runtime_breadcrumbs() -> Vec<RuntimeEventBreadcrumb> {
+pub(crate) fn snapshot_runtime_breadcrumbs() -> Vec<RuntimeEventBreadcrumb> {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
         read_runtime_context().snapshot_breadcrumbs()
@@ -366,7 +366,7 @@ pub fn snapshot_runtime_breadcrumbs() -> Vec<RuntimeEventBreadcrumb> {
 }
 
 /// Clears all stored runtime breadcrumbs and resets context fields to defaults (primarily for deterministic tests).
-pub fn reset_runtime_breadcrumbs() {
+pub(crate) fn reset_runtime_breadcrumbs() {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
         let mut guard: RwLockWriteGuard<'static, InlineRuntimeContextState> =
@@ -380,7 +380,7 @@ pub fn reset_runtime_breadcrumbs() {
 /// # Arguments
 ///
 /// - `bool` - `true` while an interactive TUI session holds alternate-screen or raw terminal state.
-pub fn set_terminal_panic_restore_enabled(enabled: bool) {
+pub(crate) fn set_terminal_panic_restore_enabled(enabled: bool) {
     PANIC_TERMINAL_RESTORE_ACTIVE.store(enabled, Ordering::Release);
 }
 
@@ -390,7 +390,7 @@ pub fn set_terminal_panic_restore_enabled(enabled: bool) {
 ///
 /// - `bool` - `true` when TUI panic restore is enabled.
 #[must_use]
-pub fn is_terminal_panic_restore_enabled() -> bool {
+pub(crate) fn is_terminal_panic_restore_enabled() -> bool {
     PANIC_TERMINAL_RESTORE_ACTIVE.load(Ordering::Acquire)
 }
 
@@ -484,7 +484,7 @@ fn capture_panic_forensics_from_hook(info: &PanicHookInfo<'_>) -> PanicForensics
 ///
 /// Guarantees every panic captures an unconditional forced backtrace, exact payload message,
 /// source `file:line:col`, thread name, and live runtime scene/event breadcrumbs.
-pub fn install_panic_forensics_hook() {
+pub(crate) fn install_panic_forensics_hook() {
     if PANIC_FORENSICS_INSTALLED
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
@@ -510,7 +510,7 @@ pub fn install_panic_forensics_hook() {
 ///
 /// - `bool` - `true` once `install_panic_forensics_hook` has run.
 #[must_use]
-pub fn is_panic_forensics_installed() -> bool {
+pub(crate) fn is_panic_forensics_installed() -> bool {
     PANIC_FORENSICS_INSTALLED.load(Ordering::Acquire)
 }
 
@@ -520,7 +520,7 @@ pub fn is_panic_forensics_installed() -> bool {
 ///
 /// - `Option<PanicForensicsRecord>` - Most recent panic forensics record.
 #[must_use]
-pub fn latest_panic_forensics() -> Option<PanicForensicsRecord> {
+pub(crate) fn latest_panic_forensics() -> Option<PanicForensicsRecord> {
     read_panic_ring().back().cloned()
 }
 
@@ -530,7 +530,7 @@ pub fn latest_panic_forensics() -> Option<PanicForensicsRecord> {
 ///
 /// - `Vec<PanicForensicsRecord>` - All retained panic forensics records.
 #[must_use]
-pub fn all_panic_forensics() -> Vec<PanicForensicsRecord> {
+pub(crate) fn all_panic_forensics() -> Vec<PanicForensicsRecord> {
     read_panic_ring().iter().cloned().collect()
 }
 
@@ -540,7 +540,7 @@ pub fn all_panic_forensics() -> Vec<PanicForensicsRecord> {
 ///
 /// - `Vec<PanicForensicsRecord>` - Drained panic forensics records.
 #[must_use]
-pub fn drain_panic_forensics() -> Vec<PanicForensicsRecord> {
+pub(crate) fn drain_panic_forensics() -> Vec<PanicForensicsRecord> {
     write_panic_ring().drain(..).collect()
 }
 
@@ -550,6 +550,6 @@ pub fn drain_panic_forensics() -> Vec<PanicForensicsRecord> {
 ///
 /// - `usize` - Number of retained panic records.
 #[must_use]
-pub fn panic_forensics_count() -> usize {
+pub(crate) fn panic_forensics_count() -> usize {
     read_panic_ring().len()
 }

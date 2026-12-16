@@ -130,7 +130,7 @@ pub(crate) unsafe fn parallel_steal_trampoline<ItemType, WorkFn>(
 /// - `&'static EngineWorkerPool` - Shared process-wide work-stealing worker pool.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-pub fn global_engine_worker_pool() -> &'static EngineWorkerPool {
+pub(crate) fn global_engine_worker_pool() -> &'static EngineWorkerPool {
     let pool: &EngineWorkerPool = ENGINE_WORKER_POOL.get_or_init(EngineWorkerPool::default);
     let current_spin: usize = ENGINE_ACTIVE_SPIN_LIMIT.load(Ordering::Relaxed);
     pool.shared
@@ -148,7 +148,7 @@ pub fn global_engine_worker_pool() -> &'static EngineWorkerPool {
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[must_use]
-pub fn try_get_ready_engine_worker_pool() -> Option<&'static EngineWorkerPool> {
+pub(crate) fn try_get_ready_engine_worker_pool() -> Option<&'static EngineWorkerPool> {
     if ENGINE_POOL_STATE.load(Ordering::Acquire) == ENGINE_POOL_READY {
         ENGINE_WORKER_POOL.get()
     } else {
@@ -162,7 +162,7 @@ pub fn try_get_ready_engine_worker_pool() -> Option<&'static EngineWorkerPool> {
 ///
 /// - `EnginePoolState` - Current initialization state (`Uninitialized`, `Spawning`, or `Ready`).
 #[must_use]
-pub fn engine_worker_pool_state() -> EnginePoolState {
+pub(crate) fn engine_worker_pool_state() -> EnginePoolState {
     #[cfg(not(target_arch = "wasm32"))]
     {
         match ENGINE_POOL_STATE.load(Ordering::Acquire) {
@@ -183,8 +183,8 @@ pub fn engine_worker_pool_state() -> EnginePoolState {
 ///
 /// - `bool` - `true` when background worker threads are ready.
 #[must_use]
-pub fn is_engine_worker_pool_ready() -> bool {
-    engine_worker_pool_state() == EnginePoolState::Ready
+pub(crate) fn is_engine_worker_pool_ready() -> bool {
+    EngineWorkerPool::global_state() == EnginePoolState::Ready
 }
 
 /// Returns the active adaptive worker spin iteration limit (`ENGINE_WORKER_SPIN_LIMIT_ACTIVE` or `0`).
@@ -193,7 +193,7 @@ pub fn is_engine_worker_pool_ready() -> bool {
 ///
 /// - `u32` - Active adaptive spin iteration count.
 #[must_use]
-pub fn engine_worker_active_spin_limit() -> u32 {
+pub(crate) fn engine_worker_active_spin_limit() -> u32 {
     #[cfg(not(target_arch = "wasm32"))]
     {
         ENGINE_ACTIVE_SPIN_LIMIT.load(Ordering::Relaxed) as u32
@@ -209,7 +209,7 @@ pub fn engine_worker_active_spin_limit() -> u32 {
 /// # Arguments
 ///
 /// - `bool` - `true` to enable short hybrid spinning; `false` for immediate idle park.
-pub fn set_engine_worker_spin_active(active: bool) {
+pub(crate) fn set_engine_worker_spin_active(active: bool) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let limit: usize = if active {
@@ -229,7 +229,7 @@ pub fn set_engine_worker_spin_active(active: bool) {
 }
 
 /// Triggers non-blocking asynchronous background initialization of the process-wide `EngineWorkerPool`.
-pub fn warm_engine_worker_pool_async() {
+pub(crate) fn warm_engine_worker_pool_async() {
     #[cfg(not(target_arch = "wasm32"))]
     {
         if ENGINE_POOL_STATE

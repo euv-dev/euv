@@ -39,7 +39,7 @@ fn strip_mermaid_comment(line: &str) -> &str {
 ///
 /// - `MermaidDiagram` - Parsed diagram ready for native vector or SVG rendering.
 #[must_use]
-pub fn parse_mermaid_diagram(source: &str) -> MermaidDiagram {
+pub(crate) fn parse_mermaid_diagram(source: &str) -> MermaidDiagram {
     let raw_lines: Vec<&str> = source
         .lines()
         .map(strip_mermaid_comment)

@@ -45,7 +45,7 @@ impl EuvPageContainer {
             }
         };
         if !children.is_empty() {
-            let mut ctx: Context = current_context();
+            let mut ctx: Context = Context::current();
             ctx.append_many(root, children);
         }
         root
@@ -117,7 +117,7 @@ impl EuvPanel {
             }
         };
         if !children.is_empty() {
-            let mut ctx: Context = current_context();
+            let mut ctx: Context = Context::current();
             ctx.append_many(root, children);
         }
         root
@@ -207,7 +207,7 @@ impl EuvSpace {
             }
         };
         if !children.is_empty() {
-            let mut ctx: Context = current_context();
+            let mut ctx: Context = Context::current();
             ctx.append_many(root, children);
         }
         root
@@ -258,7 +258,7 @@ impl EuvGrid {
             }
         };
         if !children.is_empty() {
-            let mut ctx: Context = current_context();
+            let mut ctx: Context = Context::current();
             ctx.append_many(root, children);
         }
         root
@@ -321,7 +321,7 @@ impl EuvScrollArea {
                 style: area_st
             }
         };
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let scene_clamp: SceneHandle = ctx.get_scene().clone();
         ctx.on_scroll(root, move |_: &Event| {
             scene_clamp.with_write(
@@ -474,7 +474,7 @@ impl EuvNavbar {
             }
         };
         if !actions.is_empty() {
-            let mut ctx: Context = current_context();
+            let mut ctx: Context = Context::current();
             ctx.append_many(actions_row, actions);
         }
         root
@@ -513,7 +513,7 @@ impl EuvFooter {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let geometry: ThemeGeometry = init_tok.get_geometry();
@@ -652,7 +652,7 @@ impl EuvButtonGroup {
             }
         };
         if !children.is_empty() {
-            let mut ctx: Context = current_context();
+            let mut ctx: Context = Context::current();
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     for cid in children.iter().copied() {
@@ -759,7 +759,7 @@ impl EuvToggle {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();

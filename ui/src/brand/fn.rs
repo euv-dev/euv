@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `&'static ImageBuffer` - Process-wide cached RGBA8 brand logo reference.
 #[must_use]
-pub fn euv_brand_logo_image_ref() -> &'static ImageBuffer {
+pub(crate) fn euv_brand_logo_image_ref() -> &'static ImageBuffer {
     EUV_BRAND_LOGO_CACHE.get_or_init(decode_euv_brand_logo)
 }
 
@@ -16,7 +16,7 @@ pub fn euv_brand_logo_image_ref() -> &'static ImageBuffer {
 ///
 /// - `ImageBuffer` - Zero-copy shared handle to the cached RGBA8 brand logo image buffer.
 #[must_use]
-pub fn euv_brand_logo_image() -> ImageBuffer {
+pub(crate) fn euv_brand_logo_image() -> ImageBuffer {
     euv_brand_logo_image_ref().clone()
 }
 
@@ -31,14 +31,15 @@ pub fn euv_brand_logo_image() -> ImageBuffer {
 ///
 /// - `ImageBuffer` - Live-DPI square RGBA8 brand logo image buffer at exact target physical resolution.
 #[must_use]
-pub fn euv_brand_logo_image_for_scale(logical_size: f32, scale_factor: f32) -> ImageBuffer {
+pub(crate) fn euv_brand_logo_image_for_scale(logical_size: f32, scale_factor: f32) -> ImageBuffer {
     let safe_logical: f64 = if logical_size.is_finite() && logical_size > 0.0 {
         f64::from(logical_size).max(1.0)
     } else {
         f64::from(EUV_BRAND_LOGO_SIZE)
     };
-    let target_dim: u32 = compute_lossless_physical_dim(safe_logical, scale_factor)
-        .clamp(16, EUV_BRAND_LOGO_MAX_RASTER_DIM);
+    let target_dim: u32 =
+        ViewportMetrics::compute_lossless_physical_dim(safe_logical, scale_factor)
+            .clamp(16, EUV_BRAND_LOGO_MAX_RASTER_DIM);
     if target_dim == EUV_BRAND_LOGO_SIZE {
         return euv_brand_logo_image();
     }
@@ -58,7 +59,7 @@ pub fn euv_brand_logo_image_for_scale(logical_size: f32, scale_factor: f32) -> I
         return hit;
     }
     let src: &'static ImageBuffer = euv_brand_logo_image_ref();
-    let dst_pixels: Vec<u8> = resize_rgba_lanczos3(
+    let dst_pixels: Vec<u8> = DecodedRgbaImage::resize_rgba_lanczos3(
         src.get_pixels(),
         src.get_width(),
         src.get_height(),
@@ -85,7 +86,7 @@ pub fn euv_brand_logo_image_for_scale(logical_size: f32, scale_factor: f32) -> I
 ///
 /// - `Rect` - Target logical bounds for the brand emblem.
 /// - `&mut DisplayList` - Destination display list receiving analytic vector draw commands.
-pub fn draw_euv_brand_logo(bounds: Rect, display_list: &mut DisplayList) {
+pub(crate) fn draw_euv_brand_logo(bounds: Rect, display_list: &mut DisplayList) {
     let side: f32 = bounds.get_width().min(bounds.get_height()).max(1.0);
     let ox: f32 = bounds.get_x() + (bounds.get_width() - side) * 0.5;
     let oy: f32 = bounds.get_y() + (bounds.get_height() - side) * 0.5;
@@ -151,7 +152,7 @@ pub fn draw_euv_brand_logo(bounds: Rect, display_list: &mut DisplayList) {
 ///
 /// - `ImageBuffer` - Decoded `256x256` RGBA8 pixel buffer.
 fn decode_euv_brand_logo() -> ImageBuffer {
-    if let Ok(decoded) = decode_png_rgba(EUV_BRAND_LOGO_PNG_256) {
+    if let Ok(decoded) = DecodedRgbaImage::decode_png_rgba(EUV_BRAND_LOGO_PNG_256) {
         return ImageBuffer::new(
             decoded.get_width(),
             decoded.get_height(),

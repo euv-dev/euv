@@ -750,3 +750,52 @@ impl PageLifecycleController {
         (active, frozen, evicted, self.get_total_destroyed_pages())
     }
 }
+
+/// Static associated API wrappers on `PageLifecycleEntry`.
+impl PageLifecycleEntry {
+    /// Dispatches `Lifecycle::on_freeze` across all registered observers collected from a subtree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[(NodeId, Rc<dyn Lifecycle>)]` - Collected `(node, lifecycle)` pairs.
+    pub fn dispatch_freeze(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
+        dispatch_lifecycle_freeze(observers)
+    }
+
+    /// Dispatches `Lifecycle::on_resume` across all registered observers collected from a subtree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[(NodeId, Rc<dyn Lifecycle>)]` - Collected `(node, lifecycle)` pairs.
+    pub fn dispatch_resume(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
+        dispatch_lifecycle_resume(observers)
+    }
+
+    /// Dispatches `Lifecycle::on_activate` across all registered observers collected from a subtree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[(NodeId, Rc<dyn Lifecycle>)]` - Collected `(node, lifecycle)` pairs.
+    pub fn dispatch_activate(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
+        dispatch_lifecycle_activate(observers)
+    }
+}
+
+/// Extended static associated API wrappers on `PageLifecycleEntry`.
+impl PageLifecycleEntry {
+    /// Mounts any `Component` into the framework-managed ambient `Context` through its full `Lifecycle`.
+    ///
+    /// # Arguments
+    ///
+    /// - `CodeValue` - Owned component implementing `Component`.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted root scene node handle.
+    pub fn mount_component<CodeValue>(component: CodeValue) -> NodeId
+    where
+        CodeValue: Component,
+    {
+        mount_component(component)
+    }
+}

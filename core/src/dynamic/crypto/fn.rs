@@ -79,7 +79,7 @@ fn sha256_compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
 ///
 /// - `[u8; 32]` - Raw 32-byte SHA-256 digest.
 #[must_use]
-pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+pub(crate) fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     let mut state: [u32; 8] = SHA256_INITIAL_STATE;
     let mut offset: usize = 0;
     while offset + SHA256_BLOCK_BYTES <= data.len() {
@@ -117,7 +117,7 @@ pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
 ///
 /// - `String` - Lowercase 64-character hex string.
 #[must_use]
-pub fn encode_sha256_hex(digest: &[u8; 32]) -> String {
+pub(crate) fn encode_sha256_hex(digest: &[u8; 32]) -> String {
     let mut buf: [u8; SHA256_HEX_LEN] = [0u8; SHA256_HEX_LEN];
     for (idx, byte) in digest.iter().copied().enumerate() {
         buf[idx * 2] = HEX_DIGITS_LOWER[(byte >> 4) as usize];
@@ -136,7 +136,7 @@ pub fn encode_sha256_hex(digest: &[u8; 32]) -> String {
 ///
 /// - `String` - 64-character lowercase SHA-256 hex string.
 #[must_use]
-pub fn sha256_hex(data: &[u8]) -> String {
+pub(crate) fn sha256_hex(data: &[u8]) -> String {
     let digest: [u8; 32] = sha256_bytes(data);
     encode_sha256_hex(&digest)
 }
@@ -151,7 +151,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
 ///
 /// - `bool` - `true` when `candidate` is strictly 64 lowercase hex characters.
 #[must_use]
-pub fn is_valid_sha256_hex(candidate: &str) -> bool {
+pub(crate) fn is_valid_sha256_hex(candidate: &str) -> bool {
     if candidate.len() != SHA256_HEX_LEN {
         return false;
     }
@@ -171,7 +171,7 @@ pub fn is_valid_sha256_hex(candidate: &str) -> bool {
 ///
 /// - `[u8; 32]` - Raw 32-byte HMAC-SHA256 tag.
 #[must_use]
-pub fn hmac_sha256_bytes(key: &[u8], data: &[u8]) -> [u8; 32] {
+pub(crate) fn hmac_sha256_bytes(key: &[u8], data: &[u8]) -> [u8; 32] {
     let mut key_block: [u8; 64] = [0u8; 64];
     if key.len() > SHA256_BLOCK_BYTES {
         let hashed_key: [u8; 32] = sha256_bytes(key);
@@ -204,7 +204,7 @@ pub fn hmac_sha256_bytes(key: &[u8], data: &[u8]) -> [u8; 32] {
 ///
 /// - `String` - 64-character lowercase hexadecimal HMAC-SHA256 digest.
 #[must_use]
-pub fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
+pub(crate) fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
     let tag: [u8; 32] = hmac_sha256_bytes(key, data);
     encode_sha256_hex(&tag)
 }
@@ -220,7 +220,7 @@ pub fn hmac_sha256_hex(key: &[u8], data: &[u8]) -> String {
 ///
 /// - `bool` - `true` only when lengths and every byte match.
 #[must_use]
-pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     let max_len: usize = left.len().max(right.len());
     let mut diff: u8 = if left.len() == right.len() { 0 } else { 1 };
     for idx in 0..max_len {
@@ -242,7 +242,7 @@ pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 ///
 /// - `String` - Formatted signature string.
 #[must_use]
-pub fn sign_release_payload(canonical_payload: &[u8], signing_key: &[u8]) -> String {
+pub(crate) fn sign_release_payload(canonical_payload: &[u8], signing_key: &[u8]) -> String {
     let hex_tag: String = hmac_sha256_hex(signing_key, canonical_payload);
     format!("{RELEASE_SIGNATURE_PREFIX}{hex_tag}")
 }
@@ -259,7 +259,7 @@ pub fn sign_release_payload(canonical_payload: &[u8], signing_key: &[u8]) -> Str
 ///
 /// - `bool` - `true` when the signature matches `canonical_payload` under `verify_key`.
 #[must_use]
-pub fn verify_release_signature(
+pub(crate) fn verify_release_signature(
     canonical_payload: &[u8],
     signature: &str,
     verify_key: &[u8],
