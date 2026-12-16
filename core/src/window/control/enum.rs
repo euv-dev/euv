@@ -17,6 +17,8 @@ pub enum WindowCommand {
     SetAlwaysOnTop(WindowId, bool),
     /// Change fullscreen presentation mode.
     SetFullscreen(WindowId, FullscreenMode),
+    /// Toggle OS desktop window maximization (zoom to screen work area / restore prior frame, without entering fullscreen space).
+    ToggleMaximize(WindowId),
     /// Toggle window visibility.
     SetVisible(WindowId, bool),
     /// Update active pointer cursor icon.

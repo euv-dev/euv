@@ -1518,6 +1518,7 @@ impl EuvTooltip {
         let Self { text, .. } = self;
         let text_owned: String = text.clone();
         let hovered: Signal<bool> = Signal::new(pinned);
+        let cursor_pos: Signal<Option<Point>> = Signal::new(None);
         let mut tip: NodeId = NodeId::default();
         let mut tip_text: NodeId = NodeId::default();
         let column_quaternary_style: Style = style! {
@@ -1560,13 +1561,22 @@ impl EuvTooltip {
             let on_tip_enter = move |_: &Event| {
                 let _: bool = hovered.set_if_changed(true);
             };
+            let on_tip_move = move |ev: &Event| {
+                if let EventKind::PointerMove(pt) = ev.get_kind() {
+                    let _: bool = cursor_pos.set_if_changed(Some(*pt));
+                    let _: bool = hovered.set_if_changed(true);
+                }
+            };
             let on_tip_leave = move |_: &Event| {
                 let _: bool = hovered.set_if_changed(false);
+                let _: bool = cursor_pos.set_if_changed(None);
             };
             ctx.on_pointer_enter(wrap, on_tip_enter);
+            ctx.on_pointer_move(wrap, on_tip_move);
             ctx.on_pointer_leave(wrap, on_tip_leave);
         }
         let handle_tip: SceneHandle = ctx.get_scene().clone();
+        let handle_cursor: SceneHandle = handle_tip.clone();
         let handle_theme: SceneHandle = handle_tip.clone();
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
@@ -1599,22 +1609,116 @@ impl EuvTooltip {
                 handle_theme.with_write(write_theme, ());
             };
             let _: Effect = Effect::new(theme_eff_fn);
-            bind_floating_portal_effect(
-                tip_ctx,
-                handle_tip,
-                hovered,
-                vp_sig,
-                safe_sig,
-                FloatingPortalAnchor {
+            let cursor_eff_fn = move || {
+                let is_open: bool = hovered.get();
+                let pos_opt: Option<Point> = cursor_pos.get();
+                let vp: Size = vp_sig.get();
+                let safe: SafeAreaInsets = safe_sig.get();
+                let anchor: FloatingPortalAnchor = FloatingPortalAnchor {
                     trigger,
                     popup: tip,
                     backdrop: None,
                     match_trigger_width: false,
                     max_height_cap: 0.0,
                     extra_dirty: None,
-                },
-                pinned,
-            )
+                };
+                if !is_open {
+                    handle_cursor.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(node) = tree.get_node_mut(tip) {
+                                node.get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(Display::None);
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(tip, dirty_l | DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
+                    return;
+                }
+                let Some(pt) =
+                    pos_opt.filter(|p: &Point| p.get_x().is_finite() && p.get_y().is_finite())
+                else {
+                    handle_cursor.with_write(
+                        |tree: &mut SceneTree| {
+                            sync_floating_portal_open(tree, anchor, true, vp, safe);
+                        },
+                        (),
+                    );
+                    return;
+                };
+                let min_x: f32 = safe.get_left().max(0.0) + SPACE_XS;
+                let min_y: f32 = safe.get_top().max(0.0) + SPACE_XS;
+                let max_right: f32 =
+                    (vp.get_width() - safe.get_right().max(0.0) - SPACE_XS).max(min_x + 40.0);
+                let max_bottom: f32 =
+                    (vp.get_height() - safe.get_bottom().max(0.0) - SPACE_XS).max(min_y + 24.0);
+                handle_cursor.with_write(
+                    |tree: &mut SceneTree| {
+                        let (tip_w, tip_h): (f32, f32) = tree
+                            .get_node(tip)
+                            .map(|n: &SceneNode| {
+                                let b: Rect = n.get_layout_box().get_bounds();
+                                (
+                                    if b.get_width() > 4.0 && b.get_width() < vp.get_width() * 0.6 {
+                                        b.get_width()
+                                    } else {
+                                        140.0
+                                    },
+                                    if b.get_height() > 4.0 {
+                                        b.get_height()
+                                    } else {
+                                        26.0
+                                    },
+                                )
+                            })
+                            .unwrap_or((140.0, 26.0));
+                        let mut left_x: f32 = pt.get_x() + 12.0;
+                        if left_x + tip_w > max_right {
+                            left_x = (pt.get_x() - tip_w - 10.0).max(min_x);
+                        }
+                        left_x = left_x.clamp(min_x, (max_right - tip_w).max(min_x));
+                        let mut top_y: f32 = pt.get_y() + 16.0;
+                        if top_y + tip_h > max_bottom {
+                            top_y = (pt.get_y() - tip_h - 10.0).max(min_y);
+                        }
+                        top_y = top_y.clamp(min_y, (max_bottom - tip_h).max(min_y));
+                        if let Some(node) = tree.get_node_mut(tip) {
+                            let lay: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
+                            lay.set_display(Display::Flex)
+                                .set_position(Position::Fixed)
+                                .set_left(Some(left_x))
+                                .set_top(Some(top_y))
+                                .set_right(None)
+                                .set_bottom(None);
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree.mark_dirty(tip, dirty_l | DIRTY_PAINT);
+                        }
+                    },
+                    (),
+                );
+            };
+            if pinned {
+                bind_floating_portal_effect(
+                    tip_ctx,
+                    handle_tip,
+                    hovered,
+                    vp_sig,
+                    safe_sig,
+                    FloatingPortalAnchor {
+                        trigger,
+                        popup: tip,
+                        backdrop: None,
+                        match_trigger_width: false,
+                        max_height_cap: 0.0,
+                        extra_dirty: None,
+                    },
+                    pinned,
+                )
+            } else {
+                Effect::new(cursor_eff_fn)
+            }
         };
         let (scope, _): (Scope, Effect) = Scope::run(run_tip_scope);
         let attach_tip_scope = move |tree: &mut SceneTree| {

@@ -1065,6 +1065,7 @@ impl WindowController for HarmonyPlatform {
                 Ok(())
             }
             WindowCommand::SetPosition(id, _, _)
+            | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetResizable(id, _)
             | WindowCommand::SetVisible(id, _)
             | WindowCommand::SetStatusBarStyle(id, _) => {

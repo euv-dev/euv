@@ -727,6 +727,7 @@ impl WindowController for MiniAppPlatform {
             | WindowCommand::SetDecorations(id, _)
             | WindowCommand::SetAlwaysOnTop(id, _)
             | WindowCommand::SetFullscreen(id, _)
+            | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetVisible(id, _)
             | WindowCommand::SetCursor(id, _)
             | WindowCommand::SetStatusBarStyle(id, _) => {

@@ -1263,7 +1263,8 @@ impl LayoutEngine {
                 Some(Size::new(img.get_width() as f32, img.get_height() as f32))
             }
             NodeKind::Input(input_state) => {
-                if skip_leaf_measure {
+                let is_scroll_input: bool = layout_ref.get_overflow() == Overflow::Scroll;
+                if skip_leaf_measure && !is_scroll_input {
                     Some(Size::new(inner_avail_w, inner_avail_h))
                 } else {
                     let sample: &str = if input_state.get_value().is_empty() {
@@ -1271,23 +1272,40 @@ impl LayoutEngine {
                     } else {
                         input_state.get_value().as_str()
                     };
+                    let mut measure_style: TextStyle = *text_ref;
+                    let wrap_bound: Option<f32> = if input_state.get_multiline() {
+                        Some(inner_avail_w.max(1.0))
+                    } else if is_scroll_input {
+                        measure_style.set_overflow(TextOverflow::Clip);
+                        None
+                    } else {
+                        Some(inner_avail_w.max(1.0))
+                    };
                     let measured: TextSizeMeasurement = self.measure_node_text_cached(
                         node_id,
                         sample,
-                        *text_ref,
-                        Some(inner_avail_w.max(1.0)),
+                        measure_style,
+                        wrap_bound,
                         dirty_text,
                     );
-                    if text_ref.get_overflow() != TextOverflow::Clip {
+                    if measure_style.get_overflow() != TextOverflow::Clip {
                         if measured.unwrapped && measured.max_content_w.is_finite() {
                             child_min_aw = measured.max_content_w + 0.5;
                         } else {
                             child_deps |= LAYOUT_DEP_AVAIL_W;
                         }
                     }
+                    let line_h: f32 =
+                        (measure_style.get_font_size() * measure_style.get_line_height()).max(20.0);
+                    let trailing_nl_pad: f32 =
+                        if input_state.get_multiline() && sample.ends_with('\n') {
+                            line_h
+                        } else {
+                            0.0
+                        };
                     Some(Size::new(
                         measured.size.get_width().max(120.0),
-                        measured.size.get_height().max(20.0),
+                        (measured.size.get_height() + trailing_nl_pad).max(20.0),
                     ))
                 }
             }

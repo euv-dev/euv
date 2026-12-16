@@ -262,6 +262,29 @@ pub(crate) fn take_cancel_scroll_inertia_request() -> bool {
         .unwrap_or(false)
 }
 
+/// Requests that the active desktop application toggle window maximization (zoom to screen work area or restore prior bounds, without entering fullscreen space).
+pub(crate) fn request_toggle_window_maximize() {
+    let _: bool = WINDOW_MAXIMIZE_TOGGLE_REQUESTED
+        .try_with(|flag: &Cell<bool>| {
+            flag.set(true);
+            true
+        })
+        .unwrap_or(false);
+    notify_frame_needed();
+}
+
+/// Consumes and clears any pending desktop window maximize-toggle request for the current thread.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `App` should enqueue `WindowCommand::ToggleMaximize`.
+#[must_use]
+pub(crate) fn take_toggle_window_maximize_request() -> bool {
+    WINDOW_MAXIMIZE_TOGGLE_REQUESTED
+        .try_with(|flag: &Cell<bool>| flag.replace(false))
+        .unwrap_or(false)
+}
+
 /// Returns `true` when any `SceneTree` borrow is currently active on the current thread.
 ///
 /// # Returns

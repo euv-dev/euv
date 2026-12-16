@@ -2253,8 +2253,9 @@ impl SceneTree {
     /// - `Point` - New scroll offset clamped to content bounds.
     pub fn set_scroll_offset(&mut self, id: NodeId, offset: Point) {
         let kb_allowance: f32 = self.scroll_keyboard_bottom_allowance(id);
-        let changed: bool = match self.get_node_mut(id) {
+        let (changed, is_input_node): (bool, bool) = match self.get_node_mut(id) {
             Some(node) => {
+                let is_input: bool = matches!(node.get_kind(), NodeKind::Input(_));
                 let layout_box: LayoutBox = node.get_layout_box();
                 let unlaid_out: bool = layout_box.get_content_size().get_width() <= 0.0
                     && layout_box.get_content_size().get_height() <= 0.0
@@ -2276,16 +2277,22 @@ impl SceneTree {
                     )
                 };
                 if layout_box.get_scroll_offset() == clamped {
-                    false
+                    (false, is_input)
                 } else {
                     node.get_mut_layout_box().set_scroll_offset(clamped);
-                    true
+                    (true, is_input)
                 }
             }
-            None => false,
+            None => (false, false),
         };
         if changed {
-            self.mark_dirty_inner(id, DIRTY_SCROLL | DIRTY_COMPOSITE, false, false);
+            let base_bits: u16 = DIRTY_SCROLL | DIRTY_COMPOSITE;
+            let dirty_bits: u16 = if is_input_node {
+                base_bits | DIRTY_PAINT
+            } else {
+                base_bits
+            };
+            self.mark_dirty_inner(id, dirty_bits, false, false);
         }
     }
 
@@ -5806,18 +5813,35 @@ impl SceneTree {
             } else {
                 0.0
             };
+        let input_scroll: Point = node.layout_box_ref().get_scroll_offset();
+        let input_scroll_x: f32 = if input_scroll.get_x().is_finite() {
+            input_scroll.get_x().max(0.0)
+        } else {
+            0.0
+        };
+        let input_scroll_y: f32 = if input_scroll.get_y().is_finite() {
+            input_scroll.get_y().max(0.0)
+        } else {
+            0.0
+        };
         let run_rect: Rect = if input_state.get_multiline() {
+            let content_h: f32 = node
+                .layout_box_ref()
+                .get_content_size()
+                .get_height()
+                .max(screen_content.get_height());
             Rect::new(
-                text_origin_x,
-                screen_content.get_y(),
+                text_origin_x - input_scroll_x,
+                screen_content.get_y() - input_scroll_y,
                 text_avail_w,
-                screen_content.get_height(),
+                content_h,
             )
         } else {
             text_style.set_overflow(TextOverflow::Clip);
+            let eff_pan_x: f32 = single_line_pan_offset.max(input_scroll_x);
             let v_off: f32 = ((screen_content.get_height() - line_h) * 0.5).max(0.0);
             Rect::new(
-                text_origin_x - single_line_pan_offset,
+                text_origin_x - eff_pan_x,
                 screen_content.get_y() + v_off,
                 text_avail_w,
                 line_h,
@@ -8933,6 +8957,21 @@ impl Context {
     /// Requests that the active application immediately cancel ongoing touch-fling inertia and smooth-scroll momentum.
     pub fn request_cancel_scroll_inertia() {
         request_cancel_scroll_inertia()
+    }
+
+    /// Requests that the active desktop application toggle OS window maximization (filling the screen work area or restoring prior size without entering fullscreen space).
+    pub fn request_toggle_window_maximize() {
+        request_toggle_window_maximize()
+    }
+
+    /// Consumes and returns whether a desktop window maximize toggle request is pending.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a maximize toggle request was pending and consumed.
+    #[must_use]
+    pub fn take_toggle_window_maximize_request() -> bool {
+        take_toggle_window_maximize_request()
     }
 
     /// Inserts a decoded RGBA8 `ImageBuffer` into the thread-local network image cache under `url`.

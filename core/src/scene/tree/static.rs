@@ -19,6 +19,8 @@ thread_local! {
     pub(crate) static DEFERRED_EFFECT_FLUSH: Cell<bool> = const { Cell::new(false) };
     /// Thread-local request flag instructing `App` to immediately cancel active scroll inertia and smooth-scroll momentum.
     pub(crate) static SCROLL_INERTIA_CANCEL_REQUESTED: Cell<bool> = const { Cell::new(false) };
+    /// Thread-local request flag instructing `App` to toggle desktop window maximization/restore.
+    pub(crate) static WINDOW_MAXIMIZE_TOGGLE_REQUESTED: Cell<bool> = const { Cell::new(false) };
     /// Thread-local decoded RGBA8 image cache keyed by resolved asset URL.
     pub(crate) static NETWORK_IMAGE_CACHE: RefCell<HashMap<String, ImageBuffer>> =
         RefCell::new(HashMap::new());

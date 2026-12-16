@@ -138,7 +138,7 @@ impl EuvTextarea {
             Paint::Border(Border::new(geometry.get_border_width(), card_surface.get_border()))
             Paint::FocusRing(Border::new(geometry.get_ring_width(), theme_palette.get_ring()))
             Paint::Radius(Length::Number(geometry.get_radius_md()))
-            Layout::Overflow(Overflow::Hidden)
+            Layout::Overflow(Overflow::Scroll)
             Text::Color(card_surface.get_fg())
             Text::Size(Length::Number(geometry.get_font_body()))
             Text::LineHeight(LineHeight::Number(1.45))

@@ -204,7 +204,12 @@ pub(crate) fn create_showcase_app_with_viewport(
         .set_size(init_w, init_h)
         .set_render(render_cfg)
         .set_icon(Some(EuvBrandLogo::image()));
-    let mut app_cfg: AppConfig = AppConfig::default();
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    if !headless {
+        window_cfg.set_min_window_size(800, 600);
+    }
+    let mut app_cfg: AppConfig =
+        AppConfig::default().with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
     app_cfg.set_window(window_cfg);
     let mut app: App = if headless {
         App::headless(app_cfg)?

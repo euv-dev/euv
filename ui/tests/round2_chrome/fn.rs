@@ -441,3 +441,135 @@ fn html_preview_blockquote_uses_muted_surface_tokens_across_all_34_themes() {
         }
     }
 }
+
+#[test]
+fn euv_tooltip_tracks_live_cursor_position_on_pointer_move() {
+    ReactiveRuntime::reset();
+    clear_provided_theme();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(800, 600)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("tooltip app");
+    let wrap_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let wrap_set: Rc<Cell<NodeId>> = Rc::clone(&wrap_slot);
+    let _: NodeId = app.mount(move || {
+        let trig_st: Style = style! {
+            Width::Size(Length::Number(740.0))
+            Height::Size(Length::Number(560.0))
+        };
+        let trigger: NodeId = view! {
+            view {
+                style: trig_st
+                text { "Hover target" }
+            }
+        };
+        let tip: NodeId = EuvTooltip::new("Live cursor tip".to_string(), trigger, tokens).mount();
+        wrap_set.set(tip);
+        let pinned_trig: NodeId = view! { text { "Pinned target" } };
+        let pinned_tip: NodeId = EuvTooltip::new("Pinned tip".to_string(), pinned_trig, tokens)
+            .always_visible(true)
+            .mount();
+        let root_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(20.0))
+        };
+        view! {
+            column {
+                style: root_st
+                { tip }
+                { pinned_tip }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("init tooltip frame");
+    let wrap_id: NodeId = wrap_slot.get();
+    let bounds: Rect = app
+        .get_scene()
+        .node_screen_bounds(wrap_id)
+        .expect("trigger bounds");
+    let wid: WindowId = app.get_window_state().get_id();
+    let find_tip_rect: fn(&App, NodeId) -> Rect = |target_app: &App, parent_id: NodeId| -> Rect {
+        target_app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for cid in tree.children_iter(parent_id) {
+                    if let Some(node) = tree.get_node(cid)
+                        && matches!(node.get_kind(), NodeKind::Portal)
+                    {
+                        return tree.node_screen_bounds(cid).unwrap_or_default();
+                    }
+                }
+                Rect::default()
+            },
+            Rect::default(),
+        )
+    };
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(bounds.get_x() + 24.0, bounds.get_y() + 30.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("first move frame");
+    let rect_a: Rect = find_tip_rect(&app, wrap_id);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(bounds.get_x() + 220.0, bounds.get_y() + 30.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("second move frame");
+    let rect_b: Rect = find_tip_rect(&app, wrap_id);
+    assert!(
+        rect_b.get_x() > rect_a.get_x() + 100.0,
+        "tooltip must follow mouse cursor horizontally (rect_a={rect_a:?}, rect_b={rect_b:?})"
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(bounds.get_x() + 720.0, bounds.get_y() + 550.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("edge clamp move frame");
+    let rect_edge: Rect = find_tip_rect(&app, wrap_id);
+    assert!(
+        rect_edge.get_x() < bounds.get_x() + 720.0 && rect_edge.get_y() < bounds.get_y() + 550.0,
+        "tooltip must flip inside right/bottom viewport edges (rect_edge={rect_edge:?})"
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(0.0, 0.0)));
+    let _: FrameStats = app.step_frame().expect("leave tooltip frame");
+}
+
+#[test]
+fn euv_app_shell_desktop_header_double_click_requests_toggle_maximize() {
+    ReactiveRuntime::reset();
+    clear_provided_theme();
+    let _: bool = Context::take_toggle_window_maximize_request();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(1200, 800)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("shell app");
+    let _: NodeId = app.mount(move || {
+        let nav: NodeId = view! { text { "Nav" } };
+        let content: NodeId = view! { text { "Body" } };
+        EuvAppShell::new("Euv Studio".to_string(), nav, content, tokens).mount()
+    });
+    let _: FrameStats = app.step_frame().expect("init shell frame");
+    let wid: WindowId = app.get_window_state().get_id();
+    let brand_pt: Point = Point::new(40.0, 24.0);
+    let brand_ptr: PointerEvent = PointerEvent::mouse(brand_pt.get_x(), brand_pt.get_y());
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, brand_ptr));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, brand_ptr));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, brand_ptr));
+    let header_pt: Point = Point::new(540.0, 24.0);
+    for _ in 0..2 {
+        let ptr: PointerEvent = PointerEvent::mouse(header_pt.get_x(), header_pt.get_y());
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, ptr));
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
+    }
+    assert!(
+        Context::take_toggle_window_maximize_request(),
+        "double-clicking EuvAppShell desktop header must request window maximize toggle"
+    );
+}

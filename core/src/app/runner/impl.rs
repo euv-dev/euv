@@ -1326,6 +1326,16 @@ impl App {
         notify_frame_needed();
     }
 
+    /// Queues a desktop window maximize/restore toggle (`NSWindow::zoom:` on macOS, `SW_MAXIMIZE`/`SW_RESTORE` on Windows) without entering OS fullscreen space.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application.
+    pub fn toggle_window_maximize(&mut self) {
+        let wid: WindowId = self.get_window_state().get_id();
+        self.queue_window_command(WindowCommand::ToggleMaximize(wid));
+    }
+
     /// Flushes any pending `WindowCommand` entries in FIFO order to the active `PlatformBackend`.
     ///
     /// # Arguments
@@ -2044,6 +2054,7 @@ impl App {
         }
         if schedule_redraw {
             self.set_pending_full_damage(FullRedrawReason::Forced);
+            notify_frame_needed();
         }
     }
 
@@ -2661,12 +2672,27 @@ impl App {
         };
         let text_origin_x: f32 = screen_content.get_x() + clearance;
         let text_avail_w: f32 = (screen_content.get_width() - clearance).max(0.0);
+        let input_scroll: Point = layout_box.get_scroll_offset();
+        let input_scroll_x: f32 = if input_scroll.get_x().is_finite() {
+            input_scroll.get_x().max(0.0)
+        } else {
+            0.0
+        };
+        let input_scroll_y: f32 = if input_scroll.get_y().is_finite() {
+            input_scroll.get_y().max(0.0)
+        } else {
+            0.0
+        };
         let text_rect: Rect = if state.get_multiline() {
+            let content_h: f32 = layout_box
+                .get_content_size()
+                .get_height()
+                .max(screen_content.get_height());
             Rect::new(
-                text_origin_x,
-                screen_content.get_y(),
+                text_origin_x - input_scroll_x,
+                screen_content.get_y() - input_scroll_y,
                 text_avail_w,
-                screen_content.get_height(),
+                content_h,
             )
         } else {
             text_style.set_overflow(TextOverflow::Clip);
@@ -4165,6 +4191,10 @@ impl App {
             let wid: WindowId = self.get_window_state().get_id();
             self.queue_window_command(WindowCommand::Close(wid));
             self.set_running(false);
+        }
+        if take_toggle_window_maximize_request() && self.get_running() {
+            let wid: WindowId = self.get_window_state().get_id();
+            self.queue_window_command(WindowCommand::ToggleMaximize(wid));
         }
         if anim_ticked {
             self.prune_dead_or_hidden_gesture_targets();
@@ -8043,18 +8073,27 @@ impl App {
                     {
                         out.push((span_height, Event::new(pid, EventKind::PointerMove(pos))));
                     }
-                    if !is_touch
-                        && let Some(target_id) = hit
-                        && pressed_opt != Some(target_id)
-                        && let Some(node) = tree.get_node(target_id)
-                        && let Some(half_extent) = node
-                            .get_handlers()
-                            .handler_for(&EventKind::PointerMove(pos))
-                    {
-                        out.push((
-                            half_extent,
-                            Event::new(target_id, EventKind::PointerMove(pos)),
-                        ));
+                    if !is_touch {
+                        let mut move_walk: Option<NodeId> = hit;
+                        let move_event_kind: EventKind = EventKind::PointerMove(pos);
+                        while let Some(curr_id) = move_walk {
+                            let Some(node) = tree.get_node(curr_id) else {
+                                break;
+                            };
+                            if pressed_opt != Some(curr_id)
+                                && let Some(handler) =
+                                    node.get_handlers().handler_for(&move_event_kind)
+                            {
+                                out.push((
+                                    handler,
+                                    Event::new(curr_id, EventKind::PointerMove(pos)),
+                                ));
+                            }
+                            if node.style_ref().paint_ref().get_stop_event_propagation() {
+                                break;
+                            }
+                            move_walk = node.parent_id();
+                        }
                     }
                     resolved_cursor
                 },

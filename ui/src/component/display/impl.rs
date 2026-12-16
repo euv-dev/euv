@@ -1646,6 +1646,7 @@ impl EuvTable {
         let header_surface: SurfaceColors = resolve_toolbar_header_surface(live_p);
         let row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Flex::Shrink(FlexFactor::None)
             Space::Padding(init_fs.get_header_padding())
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Flex::AlignItems(AlignItems::Center)
@@ -1658,6 +1659,7 @@ impl EuvTable {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
             Width::Min(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
             Text::Size(Length::Number(13.0))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(header_surface.get_fg())

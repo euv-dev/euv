@@ -3344,6 +3344,16 @@ pub(crate) fn macos_create_native_window(
         objc_send_void_bool(ns_window, objc_sel(OBJC_SEL_SET_TITLEBAR_TRANSPARENT), true);
         objc_send_void_isize(ns_window, objc_sel(OBJC_SEL_SET_TITLE_VISIBILITY), 1);
     }
+    if let Some((min_w, min_h)) = config.min_size_value() {
+        objc_send_void_size(
+            ns_window,
+            objc_sel(OBJC_SEL_SET_CONTENT_MIN_SIZE),
+            CgSize {
+                width: min_w.max(1) as f64,
+                height: min_h.max(1) as f64,
+            },
+        );
+    }
     let ime_cls: *mut c_void = macos_ime_view_class();
     let ns_view: *mut c_void = if !ime_cls.is_null() {
         let raw_view: *mut c_void = objc_send_ptr0(ime_cls, objc_sel(OBJC_SEL_ALLOC));

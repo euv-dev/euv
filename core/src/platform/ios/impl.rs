@@ -512,6 +512,7 @@ impl WindowController for IosPlatform {
                 Ok(())
             }
             WindowCommand::SetPosition(id, _, _)
+            | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetResizable(id, _)
             | WindowCommand::SetDecorations(id, _)
             | WindowCommand::SetAlwaysOnTop(id, _)

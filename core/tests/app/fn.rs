@@ -6988,3 +6988,36 @@ fn static_associated_core_wrappers_smoke_cover_all_public_entry_points() {
     });
     let _: FrameStats = app.step_frame().unwrap();
 }
+
+#[test]
+fn window_min_size_toggle_maximize_and_resume_frame_needed_work() {
+    ReactiveRuntime::reset();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win
+        .set_size(1024, 720)
+        .set_min_window_size(800, 600)
+        .set_render(RenderConfig::software());
+    assert_eq!(win.min_size_value(), Some((800, 600)));
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let _: NodeId = app.mount(|| -> NodeId {
+        let ctx: Context = Context::current();
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| tree.create_view(Style::default()),
+            NodeId::default(),
+        )
+    });
+    let _: FrameStats = app.step_frame().expect("first frame");
+    assert!(!Context::take_toggle_window_maximize_request());
+    Context::request_toggle_window_maximize();
+    let _: FrameStats = app.step_frame().expect("maximize toggle frame");
+    assert!(!Context::take_toggle_window_maximize_request());
+    app.toggle_window_maximize();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Lifecycle(LifecycleEvent::Paused));
+    let _: bool = Context::take_frame_needed();
+    app.dispatch_window_event(WindowEvent::Lifecycle(LifecycleEvent::Resumed));
+    assert!(Context::is_frame_needed());
+    let _: WindowId = wid;
+}

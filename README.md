@@ -128,37 +128,37 @@ All nine crates inherit their version and Rust edition from the [workspace manif
 
 ## Benchmarks
 
-Local release-profile measurements for the 0.73.18 workspace on **Darwin arm64** (2026-12-16 UTC). These are headless workload timings (`submission_proxy`), not display scanout frame rates or mobile device measurements. See the [full report](./performance/BENCHMARK_REPORT.md) for all 31 benchmarks and 19 stress scenarios. All 31 benchmark budgets, 19 stress-matrix invariants, the observability v1 schema check, and all 68 release automation tests passed.
+Local release-profile measurements for the 0.73.19 workspace on **Darwin arm64** (2026-12-16 UTC). These are headless workload timings (`submission_proxy`), not display scanout frame rates or mobile device measurements. See the [full report](./performance/BENCHMARK_REPORT.md) for all 31 benchmarks and 19 stress scenarios. All 31 benchmark budgets, 19 stress-matrix invariants, the observability v1 schema check, and all 68 release automation tests passed.
 
-**Standard suite.** Each time is the median of five warmed runs, using the mean time per operation from each run. The median wall time for the standard suite was 0.669 s.
+**Standard suite.** Each time is the median of five warmed runs, using the mean time per operation from each run. The median wall time for the standard suite was 0.664 s.
 
 | Operation                     | Iterations per run | Time per operation |
 | ----------------------------- | -----------------: | -----------------: |
-| Diamond signal propagation    |              10000 |            85.7 ns |
-| Switch the selected row       |              10000 |            32.9 ns |
-| Reuse a clean layout subtree  |               1000 |            13.1 ns |
-| Mount a Markdown code block   |                 40 |           83.14 µs |
-| Switch a cached route         |                100 |           56.83 µs |
-| Filter and select a table row |                100 |           76.40 µs |
-| Clipped EChart render         |                120 |            6.50 µs |
-| Dense city, 960 × 540         |                 60 |            2.53 ms |
-| Cinematic ray tracing at 125% |                 60 |            3.79 ms |
+| Diamond signal propagation    |              10000 |            85.8 ns |
+| Switch the selected row       |              10000 |            33.7 ns |
+| Reuse a clean layout subtree  |               1000 |            12.2 ns |
+| Mount a Markdown code block   |                 40 |           81.41 µs |
+| Switch a cached route         |                100 |           57.86 µs |
+| Filter and select a table row |                100 |           78.36 µs |
+| Clipped EChart render         |                120 |            6.79 µs |
+| Dense city, 960 × 540         |                 60 |            2.49 ms |
+| Cinematic ray tracing at 125% |                 60 |            3.78 ms |
 
 **Stress matrix.** These percentiles come from individual samples within one separate stress run. The scrolling test measures steady-state frames, not initial list construction.
 
 | Scenario                             | Samples |      p50 |      p99 |
 | ------------------------------------ | ------: | -------: | -------: |
-| Single-row partial redraw            |      60 |  14.4 µs |  36.8 µs |
-| Scroll a 100,000-row virtual list    |     120 |  53.7 µs |  61.5 µs |
-| Resize and reflow a window           |      60 | 170.8 µs | 367.0 µs |
-| Scroll 80 cards at 1280 × 720        |     240 |  89.1 µs | 135.8 µs |
-| 2D game, 40 entities                 |     240 | 133.3 µs | 191.7 µs |
-| 3D stability at 240 Hz               |     120 |  2.48 ms |  2.67 ms |
-| 3D city with HUD                     |     120 |  2.41 ms |  2.89 ms |
-| Cold start to first frame            |       8 | 864.3 µs |  1.29 ms |
-| Resource pool UI isolation at 240 Hz |     120 |   0.2 µs |   0.2 µs |
+| Single-row partial redraw            |      60 |  12.7 µs |  33.7 µs |
+| Scroll a 100,000-row virtual list    |     120 |  53.3 µs |  66.3 µs |
+| Resize and reflow a window           |      60 | 167.7 µs | 374.1 µs |
+| Scroll 80 cards at 1280 × 720        |     240 |  87.7 µs | 155.0 µs |
+| 2D game, 40 entities                 |     240 | 132.8 µs | 152.3 µs |
+| 3D stability at 240 Hz               |     120 |  2.62 ms |  3.17 ms |
+| 3D city with HUD                     |     120 |  2.41 ms |  2.56 ms |
+| Cold start to first frame            |       8 | 813.2 µs |  1.26 ms |
+| Resource pool UI isolation at 240 Hz |     120 |   0.2 µs |  18.3 µs |
 
-For a single-row update at 1280 × 720, partial redraw reduced the median from 155.4 µs to 14.4 µs (-90.8%, -99.3% dirty ratio) with bit-exact output pixel parity. Both 3D CPU ray-tracing scenes met the 240 Hz (`<= 4.17 ms`) budget across all 120 samples with `0.0` allocations per frame.
+For a single-row update at 1280 × 720, partial redraw reduced the median from 178.0 µs to 12.7 µs (-92.9%, -99.3% dirty ratio) with bit-exact output pixel parity. Both 3D CPU ray-tracing scenes met the 240 Hz (`<= 4.17 ms`) budget across all 120 samples with `0.0` allocations per frame.
 
 ```sh
 python3 -B scripts/bench/run-stress-report.py --runs 5 --write-report

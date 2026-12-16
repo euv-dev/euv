@@ -69,6 +69,8 @@ use euv::{
     js_sys::{Object, Reflect},
     wasm_bindgen::{JsValue, closure::Closure},
 };
+#[cfg(any(test, debug_assertions, feature = "devtools"))]
+use serde_json::from_value;
 #[cfg(test)]
 use serde_json::json;
 use {
@@ -76,5 +78,5 @@ use {
     euv_ui::*,
     lombok_macros::{CustomDebug, Data, New},
     serde::{Deserialize, Serialize},
-    serde_json::{Error, Map, from_str, from_value, to_string, to_string_pretty, to_value},
+    serde_json::{Error, Map, from_str, to_string, to_string_pretty, to_value},
 };
