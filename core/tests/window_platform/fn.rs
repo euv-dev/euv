@@ -360,8 +360,14 @@ fn harmony_strided_copy_and_vsync_refresh_estimation() {
     let stride: usize = 8 * 4 + 16;
     let mut dst: Vec<u8> = vec![0xAA; stride * 8];
     let dirty: Rect = Rect::new(2.0, 2.0, 4.0, 3.0);
-    let copied: usize =
-        harmony_copy_rgba_to_strided_buffer(&framebuffer, &mut dst, 8, 8, stride, Some(dirty));
+    let copied: usize = HarmonyPlatform::copy_rgba_to_strided_buffer(
+        &framebuffer,
+        &mut dst,
+        8,
+        8,
+        stride,
+        Some(dirty),
+    );
     assert_eq!(copied, 4 * 3 * 4);
     assert_eq!(dst[0], 0xAA);
     let row2_col2: usize = 2 * stride + 2 * 4;

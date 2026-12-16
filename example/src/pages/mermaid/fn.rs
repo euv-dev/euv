@@ -96,11 +96,11 @@ fn build_mermaid_family_row(
 /// # Returns
 ///
 /// - `NodeId` - Mounted Mermaid Diagram Studio page node.
-pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let cat_sig: Signal<usize> = Signal::new(0);
     let family_sig: Signal<usize> = Signal::new(0);
     let copy_log: Signal<String> = Signal::new(MERMAID_COPY_READY.to_string());
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let on_prev = move |_: &Event| {
         let cur_cat: usize = cat_sig.get_untracked();
         let list: &'static [usize] = mermaid_category_indices(cur_cat);
@@ -145,8 +145,8 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     };
     let telemetry_text = move || -> String {
         let idx: usize = family_sig.get().min(MERMAID_FAMILY_COUNT - 1);
-        let parsed: MermaidDiagram = parse_mermaid_diagram(MERMAID_FAMILY_SOURCES[idx]);
-        let sz: Size = measure_mermaid_diagram(&parsed);
+        let parsed: MermaidDiagram = EuvMermaid::parse(MERMAID_FAMILY_SOURCES[idx]);
+        let sz: Size = EuvMermaid::measure(&parsed);
         format!(
             "Family: {} | Category: {} | Intrinsic: {:.0}x{:.0}px | {}",
             MERMAID_FAMILY_LABELS[idx],
@@ -157,7 +157,7 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         )
     };
     let summary_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.5))
@@ -165,7 +165,7 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let telemetry_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -175,14 +175,14 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     };
     let build_family_bar = move || -> Vec<NodeId> {
         let char_item: usize = cat_sig.get();
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         vec![build_mermaid_family_row(char_item, family_sig, live_tok)]
     };
     let build_diagram_slot = move || -> Vec<NodeId> {
         let idx: usize = family_sig.get().min(MERMAID_FAMILY_COUNT - 1);
         let src: &'static str = MERMAID_FAMILY_SOURCES[idx];
         let label: &'static str = MERMAID_FAMILY_LABELS[idx];
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let cb_log: Signal<String> = copy_log;
         let diagram_node: NodeId = EuvMermaid::new(src.to_string(), live_tok)
             .style(style! {
@@ -199,7 +199,7 @@ pub fn mount_mermaid_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let src: &'static str = MERMAID_FAMILY_SOURCES[idx];
         let label: &'static str = MERMAID_FAMILY_LABELS[idx];
         let fname: &'static str = MERMAID_FAMILY_FILES[idx];
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let cb_log: Signal<String> = copy_log;
         let code_node: NodeId = EuvCodeBlock::new(src.to_string(), live_tok)
             .language(MERMAID_CODE_LANG)

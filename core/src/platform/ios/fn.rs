@@ -293,7 +293,7 @@ pub(crate) fn uikit_send_f64_0(receiver: *mut c_void, sel: *mut c_void) -> f64 {
 ///
 /// - `PlatformKind` - `PlatformKind::IpadOs` on iPad hardware, `PlatformKind::Ios` on iPhone.
 #[must_use]
-pub fn ios_detect_platform_kind() -> PlatformKind {
+pub(crate) fn ios_detect_platform_kind() -> PlatformKind {
     // SAFETY: Static null-terminated Objective-C class and selector names.
     let (device_cls, sel_current, sel_idiom): (*mut c_void, *mut c_void, *mut c_void) = unsafe {
         (
@@ -317,7 +317,7 @@ pub fn ios_detect_platform_kind() -> PlatformKind {
 ///
 /// - `f32` - Device scale factor (`2.0` or `3.0`).
 #[must_use]
-pub fn ios_screen_scale() -> f32 {
+pub(crate) fn ios_screen_scale() -> f32 {
     // SAFETY: Static null-terminated Objective-C class and selector names.
     let (screen_cls, sel_main, sel_scale): (*mut c_void, *mut c_void, *mut c_void) = unsafe {
         (
@@ -337,7 +337,7 @@ pub fn ios_screen_scale() -> f32 {
 ///
 /// - `ThemeMode` - Active UIKit interface style.
 #[must_use]
-pub fn ios_system_theme() -> ThemeMode {
+pub(crate) fn ios_system_theme() -> ThemeMode {
     // SAFETY: Static null-terminated Objective-C class and selector names.
     let (screen_cls, sel_main, sel_traits, sel_style): (
         *mut c_void,
@@ -368,7 +368,7 @@ pub fn ios_system_theme() -> ThemeMode {
 ///
 /// - `f32` - Active display refresh rate in Hertz (`120.0` on ProMotion iPhones/iPads, `60.0` fallback).
 #[must_use]
-pub fn ios_display_refresh_rate_hz() -> f32 {
+pub(crate) fn ios_display_refresh_rate_hz() -> f32 {
     // SAFETY: Static null-terminated Objective-C class and selector names.
     let (screen_cls, sel_main, sel_max_fps): (*mut c_void, *mut c_void, *mut c_void) = unsafe {
         (
@@ -696,7 +696,7 @@ pub(crate) fn uikit_set_display_link_paused(display_link: usize, paused: bool) {
 ///
 /// - `bool` - `true` on `aarch64-apple-ios-sim` / `x86_64-apple-ios` simulator targets.
 #[must_use]
-pub const fn ios_is_simulator_target() -> bool {
+pub(crate) const fn ios_is_simulator_target() -> bool {
     cfg!(target_abi = "sim")
 }
 
@@ -710,7 +710,7 @@ pub const fn ios_is_simulator_target() -> bool {
 ///
 /// - `Option<u64>` - Nanosecond timestamp, or `None` when unobservable/unset.
 #[must_use]
-pub fn ios_cf_time_secs_to_ns(secs: f64) -> Option<u64> {
+pub(crate) fn ios_cf_time_secs_to_ns(secs: f64) -> Option<u64> {
     if secs.is_finite() && secs > 0.0 {
         Some((secs * 1_000_000_000.0).round() as u64)
     } else {
@@ -728,7 +728,7 @@ pub fn ios_cf_time_secs_to_ns(secs: f64) -> Option<u64> {
 ///
 /// - `Vec<GpuBatch>` - Scissor-ordered GPU batches carrying packed 64-byte `GpuPrimitiveInstance` records.
 #[must_use]
-pub fn ios_direct_gpu_batches_from_frame(batch: &DirectGpuFrameBatch) -> Vec<GpuBatch> {
+pub(crate) fn ios_direct_gpu_batches_from_frame(batch: &DirectGpuFrameBatch) -> Vec<GpuBatch> {
     let mut out: Vec<GpuBatch> = Vec::with_capacity(batch.get_draw_ranges().len());
     let all_prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
     for range in batch.get_draw_ranges().iter() {

@@ -27,13 +27,13 @@ mod themes;
 mod water;
 mod window;
 
-pub use {
-    ai_studio::*, automation::*, blender_studio::*, charts::*, controls::*, data::*, display::*,
-    dynamic::*, forms::*, game::*, game3d::*, kit_gallery::*, lab::*, markdown::*, media::*,
-    mermaid::*, overlays::*, overview::*, reactive::*, render::*, settings::*, shell::*, stress::*,
-    system::*, themes::*, water::*, window::*,
-};
+pub use {blender_studio::*, shell::*, stress::*};
 
-pub(crate) use common::*;
+pub(crate) use {
+    ai_studio::*, automation::*, charts::*, common::*, controls::*, data::*, display::*,
+    dynamic::*, forms::*, game::*, game3d::*, kit_gallery::*, lab::*, markdown::*, media::*,
+    mermaid::*, overlays::*, overview::*, reactive::*, render::*, settings::*, system::*,
+    themes::*, water::*, window::*,
+};
 
 use super::*;

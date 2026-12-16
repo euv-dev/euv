@@ -49,7 +49,7 @@ fn hot_ota_keygen_and_init_create_store_and_config_without_leaking_secret() {
     assert_eq!(key1.get_env_var(), DEFAULT_OTA_SIGNING_KEY_ENV);
     assert!(key1.get_export_hint().contains(key1.get_signing_key()));
     assert_ne!(key1.get_signing_key(), key2.get_signing_key());
-    assert!(is_valid_sha256_hex(key1.get_signing_key()));
+    assert!(DynamicCrypto::is_valid_sha256_hex(key1.get_signing_key()));
     let base: PathBuf = env::temp_dir().join("euv_cli_hot_ota_init_test");
     drop(fs::remove_dir_all(&base));
     let store_dir: PathBuf = base.join(".euv-updates");
@@ -100,11 +100,15 @@ fn hot_ota_keygen_and_init_create_store_and_config_without_leaking_secret() {
 
 #[test]
 fn hot_ota_validate_dynamic_wasm_accepts_valid_and_rejects_invalid_binaries() {
-    let valid_wasm: Vec<u8> = build_partial_widget_wasm("Widget OK", 1, 0x2563EB);
+    let valid_wasm: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm("Widget OK", 1, 0x2563EB);
     let validation: DynamicWasmValidation = validate_dynamic_wasm_bytes(&valid_wasm).unwrap();
     assert_eq!(validation.get_abi_version(), DYNAMIC_HOST_ABI_V1);
     assert_eq!(validation.get_size_bytes(), valid_wasm.len() as u64);
-    assert_eq!(validation.get_sha256(), &sha256_hex(&valid_wasm));
+    assert_eq!(
+        validation.get_sha256(),
+        &DynamicCrypto::sha256_hex(&valid_wasm)
+    );
     assert!(
         validation
             .get_exports()
@@ -158,7 +162,7 @@ fn hot_ota_verify_detects_valid_store_wrong_key_tampered_signature_and_corrupted
         .set_signing_key(Some("wrong-secret-key".to_string()));
     let bad_key_rep: OtaVerifyReport = verify_ota_store(&wrong_key_cfg).unwrap();
     assert!(!bad_key_rep.get_valid());
-    let blob_sha: String = sha256_hex(&spec_bytes);
+    let blob_sha: String = DynamicCrypto::sha256_hex(&spec_bytes);
     let blob_file: PathBuf = store.blob_path(&blob_sha).unwrap();
     let original_blob: Vec<u8> = fs::read(&blob_file).unwrap();
     fs::write(&blob_file, b"{\"tampered\":true}").unwrap();
@@ -197,7 +201,8 @@ fn hot_ota_diff_reports_metadata_track_routes_and_blob_size_deltas() {
             secret.as_bytes(),
         )
         .unwrap();
-    let wasm_v2: Vec<u8> = build_partial_widget_wasm("Diff WASM v2", 2, 0x16A34A);
+    let wasm_v2: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm("Diff WASM v2", 2, 0x16A34A);
     let _: PublishReport = store
         .publish_artifact_direct(
             "demo-diff",
@@ -267,7 +272,7 @@ fn hot_ota_gc_preserves_active_keep_n_and_rollback_targets_while_pruning_orphans
         .unwrap();
     assert_eq!(rb_rep.get_to_release(), 6);
     let orphan_bytes: &[u8] = b"orphan-unreferenced-blob-payload";
-    let orphan_sha: String = sha256_hex(orphan_bytes);
+    let orphan_sha: String = DynamicCrypto::sha256_hex(orphan_bytes);
     let orphan_path: PathBuf = store.blob_path(&orphan_sha).unwrap();
     fs::write(&orphan_path, orphan_bytes).unwrap();
     let stale_stage_dir: PathBuf = store_dir.join(STORE_DIR_STAGING).join("abandoned-stage-01");
@@ -399,7 +404,7 @@ fn hot_ota_hyperlane_server_supports_healthz_if_none_match_304_and_ota_dev_once(
         &[("If-None-Match", manifest_etag.as_str())],
     );
     assert!(manifest_304.contains("304"));
-    let blob_sha: String = sha256_hex(&spec_bytes);
+    let blob_sha: String = DynamicCrypto::sha256_hex(&spec_bytes);
     let blob_path: String = format!("/v1/blobs/{blob_sha}");
     let blob_resp: String = raw_http_exchange(addr, "GET", &blob_path, &[]);
     assert!(blob_resp.contains("200 OK"));
@@ -458,7 +463,7 @@ fn hot_ota_dev_server_mounts_v1_ota_healthz_304_range_sse_replay_and_live_hot_pu
             .iter()
             .any(|pair: &(String, String)| pair.0 == ENV_EUV_UPDATE_CACHE_DIR)
     );
-    let mut handle: DevServerHandle = start_dev_server(cfg).unwrap();
+    let mut handle: DevServerHandle = Cli::start_dev_server(cfg).unwrap();
     let addr: SocketAddr = handle.address();
     let report: DevServerReport = handle.report();
     assert!(
@@ -491,7 +496,7 @@ fn hot_ota_dev_server_mounts_v1_ota_healthz_304_range_sse_replay_and_live_hot_pu
         &[("If-None-Match", etag.as_str())],
     );
     assert!(not_mod.contains("304 Not Modified"));
-    let blob_sha: String = sha256_hex(&spec_v1_bytes);
+    let blob_sha: String = DynamicCrypto::sha256_hex(&spec_v1_bytes);
     let blob_url: String = format!("/v1/blobs/{blob_sha}");
     let range_resp: String = raw_http_exchange(addr, "GET", &blob_url, &[("Range", "bytes=0-7")]);
     assert!(range_resp.contains("206 Partial Content"));

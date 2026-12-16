@@ -7,11 +7,8 @@ mod r#struct;
 mod r#trait;
 mod r#type;
 
-pub use {
-    r#const::*, r#enum::*, r#fn::*, r#struct::*, r#trait::*, r#type::ExternalClusterRasterizerFn,
-};
+pub use {r#const::*, r#enum::*, r#struct::*, r#trait::*, r#type::ExternalClusterRasterizerFn};
 
-pub(crate) use r#static::*;
 #[cfg(target_os = "android")]
 pub(crate) use r#type::{
     AFontCloseFn, AFontGetCollectionIndexFn, AFontGetFilePathFn, AFontMatcherCreateFn,
@@ -24,5 +21,6 @@ pub(crate) use r#type::{
 };
 #[cfg(target_os = "windows")]
 pub(crate) use r#type::{WinComReleaseFn, WinDWriteCreateFactoryFn};
+pub(crate) use {r#fn::*, r#static::*};
 
 use super::*;

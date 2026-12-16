@@ -1,3 +1,5 @@
+use super::*;
+
 /// Minimum directional displacement in logical pixels required to recognize an intentional swipe gesture.
 pub(crate) const SWIPE_MIN_DISTANCE_DP: f32 = 84.0;
 
@@ -57,6 +59,9 @@ pub(crate) const SMOOTH_SCROLL_SETTLE_EPS: f32 = 0.15;
 
 /// Maximum accumulated discrete mouse-wheel smooth-scroll backlog per axis in logical pixels.
 pub(crate) const SMOOTH_SCROLL_MAX_PENDING_DP: f32 = 2400.0;
+
+/// Default dark-mode cold-start clear color (`#09090B`) eliminating blinding white flashes before Frame 1 paints.
+pub(crate) const APP_DARK_CLEAR_COLOR: Color = Color::rgba(9, 9, 11, 255);
 
 /// Fraction of viewport extent smoothly scrolled when clicking a desktop scrollbar track outside the thumb.
 pub(crate) const SCROLLBAR_TRACK_PAGE_RATIO: f32 = 0.85;

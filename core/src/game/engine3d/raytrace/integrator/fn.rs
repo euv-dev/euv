@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `u32` - Scrambled 32-bit hash value.
 #[must_use]
-pub fn wang_hash(seed: u32) -> u32 {
+pub(crate) fn wang_hash(seed: u32) -> u32 {
     let mut x: u32 = (seed ^ 61) ^ (seed >> 16);
     x = x.wrapping_mul(9);
     x ^= x >> 4;
@@ -28,7 +28,7 @@ pub fn wang_hash(seed: u32) -> u32 {
 ///
 /// - `f32` - Scalar luminance.
 #[must_use]
-pub fn rgb_luminance(color: Vec3) -> f32 {
+pub(crate) fn rgb_luminance(color: Vec3) -> f32 {
     0.2126 * color.get_x() + 0.7152 * color.get_y() + 0.0722 * color.get_z()
 }
 
@@ -43,7 +43,7 @@ pub fn rgb_luminance(color: Vec3) -> f32 {
 ///
 /// - `Vec3` - Finite, non-negative, firefly-clamped HDR RGB radiance.
 #[must_use]
-pub fn sanitize_radiance(color: Vec3, max_luminance: f32) -> Vec3 {
+pub(crate) fn sanitize_radiance(color: Vec3, max_luminance: f32) -> Vec3 {
     let r: f32 = if color.get_x().is_finite() {
         color.get_x().max(0.0)
     } else {
@@ -80,7 +80,7 @@ pub fn sanitize_radiance(color: Vec3, max_luminance: f32) -> Vec3 {
 ///
 /// - `Vec3` - Component-wise Fresnel reflectance in `[0.0, 1.0]`.
 #[must_use]
-pub fn fresnel_schlick(cos_theta: f32, f0: Vec3) -> Vec3 {
+pub(crate) fn fresnel_schlick(cos_theta: f32, f0: Vec3) -> Vec3 {
     let m: f32 = (1.0 - cos_theta.clamp(0.0, 1.0)).clamp(0.0, 1.0);
     let m2: f32 = m * m;
     let m5: f32 = m2 * m2 * m;
@@ -103,7 +103,7 @@ pub fn fresnel_schlick(cos_theta: f32, f0: Vec3) -> Vec3 {
 ///
 /// - `f32` - Dielectric reflectance fraction in `[0.0, 1.0]`.
 #[must_use]
-pub fn fresnel_dielectric(cos_theta_i: f32, eta_i: f32, eta_t: f32) -> f32 {
+pub(crate) fn fresnel_dielectric(cos_theta_i: f32, eta_i: f32, eta_t: f32) -> f32 {
     let cos_i: f32 = cos_theta_i.clamp(0.0, 1.0);
     let eta: f32 = eta_i / eta_t.max(1e-4);
     let sin_t_sq: f32 = eta * eta * (1.0 - cos_i * cos_i).max(0.0);
@@ -132,7 +132,7 @@ pub fn fresnel_dielectric(cos_theta_i: f32, eta_i: f32, eta_t: f32) -> f32 {
 ///
 /// - `Option<Vec3>` - Unit refracted direction, or `None` under Total Internal Reflection.
 #[must_use]
-pub fn refract_snell(incident: Vec3, normal: Vec3, eta: f32) -> Option<Vec3> {
+pub(crate) fn refract_snell(incident: Vec3, normal: Vec3, eta: f32) -> Option<Vec3> {
     let cos_i: f32 = (-incident.dot(normal)).clamp(0.0, 1.0);
     let sin_t_sq: f32 = eta * eta * (1.0 - cos_i * cos_i).max(0.0);
     if sin_t_sq >= 1.0 {
@@ -158,7 +158,7 @@ pub fn refract_snell(incident: Vec3, normal: Vec3, eta: f32) -> Option<Vec3> {
 ///
 /// - `f32` - Microfacet NDF density value.
 #[must_use]
-pub fn ggx_d(n_dot_h: f32, alpha: f32) -> f32 {
+pub(crate) fn ggx_d(n_dot_h: f32, alpha: f32) -> f32 {
     let a: f32 = alpha.max(RT_MIN_ALPHA);
     let a2: f32 = a * a;
     let nh: f32 = n_dot_h.clamp(0.0, 1.0);
@@ -177,7 +177,7 @@ pub fn ggx_d(n_dot_h: f32, alpha: f32) -> f32 {
 ///
 /// - `f32` - Non-negative Smith `Lambda` term.
 #[must_use]
-pub fn ggx_lambda(cos_theta: f32, alpha: f32) -> f32 {
+pub(crate) fn ggx_lambda(cos_theta: f32, alpha: f32) -> f32 {
     let c: f32 = cos_theta.abs().clamp(1e-4, 1.0);
     let a: f32 = alpha.max(RT_MIN_ALPHA);
     let tan2: f32 = (1.0 - c * c).max(0.0) / (c * c);
@@ -195,7 +195,7 @@ pub fn ggx_lambda(cos_theta: f32, alpha: f32) -> f32 {
 ///
 /// - `f32` - Masking attenuation in `(0.0, 1.0]`.
 #[must_use]
-pub fn ggx_g1(n_dot_v: f32, alpha: f32) -> f32 {
+pub(crate) fn ggx_g1(n_dot_v: f32, alpha: f32) -> f32 {
     if n_dot_v <= 0.0 {
         return 0.0;
     }
@@ -214,7 +214,7 @@ pub fn ggx_g1(n_dot_v: f32, alpha: f32) -> f32 {
 ///
 /// - `f32` - Height-correlated shadowing-masking factor in `[0.0, 1.0]`.
 #[must_use]
-pub fn ggx_g2(n_dot_v: f32, n_dot_l: f32, alpha: f32) -> f32 {
+pub(crate) fn ggx_g2(n_dot_v: f32, n_dot_l: f32, alpha: f32) -> f32 {
     if n_dot_v <= 0.0 || n_dot_l <= 0.0 {
         return 0.0;
     }
@@ -233,7 +233,7 @@ pub fn ggx_g2(n_dot_v: f32, n_dot_l: f32, alpha: f32) -> f32 {
 ///
 /// - `f32` - Reflected direction solid-angle PDF `p(wi)`.
 #[must_use]
-pub fn ggx_vndf_pdf(n_dot_v: f32, n_dot_h: f32, alpha: f32) -> f32 {
+pub(crate) fn ggx_vndf_pdf(n_dot_v: f32, n_dot_h: f32, alpha: f32) -> f32 {
     if n_dot_v <= RT_MIN_PDF || n_dot_h <= RT_MIN_PDF {
         return 0.0;
     }
@@ -255,7 +255,7 @@ pub fn ggx_vndf_pdf(n_dot_v: f32, n_dot_h: f32, alpha: f32) -> f32 {
 ///
 /// - `Vec3` - Importance-sampled unit world-space microfacet normal `H`.
 #[must_use]
-pub fn sample_ggx_vndf(view_world: Vec3, normal: Vec3, alpha: f32, xi: [f32; 2]) -> Vec3 {
+pub(crate) fn sample_ggx_vndf(view_world: Vec3, normal: Vec3, alpha: f32, xi: [f32; 2]) -> Vec3 {
     let a: f32 = alpha.max(RT_MIN_ALPHA);
     let (tangent, bitangent): (Vec3, Vec3) = build_orthonormal_basis(normal);
     let ve_x: f32 = view_world.dot(tangent);
@@ -297,7 +297,7 @@ pub fn sample_ggx_vndf(view_world: Vec3, normal: Vec3, alpha: f32, xi: [f32; 2])
 ///
 /// - `(Vec3, f32)` - Sampled unit world-space direction and its solid-angle PDF.
 #[must_use]
-pub fn sample_cosine_hemisphere(normal: Vec3, xi: [f32; 2]) -> (Vec3, f32) {
+pub(crate) fn sample_cosine_hemisphere(normal: Vec3, xi: [f32; 2]) -> (Vec3, f32) {
     let disk: [f32; 2] = concentric_sample_disk(xi);
     let z: f32 = (1.0 - disk[0] * disk[0] - disk[1] * disk[1])
         .max(0.0)
@@ -323,7 +323,7 @@ pub fn sample_cosine_hemisphere(normal: Vec3, xi: [f32; 2]) -> (Vec3, f32) {
 ///
 /// - `f32` - Balance heuristic MIS weight in `[0.0, 1.0]`.
 #[must_use]
-pub fn mis_weight_balance(pdf_a: f32, pdf_b: f32) -> f32 {
+pub(crate) fn mis_weight_balance(pdf_a: f32, pdf_b: f32) -> f32 {
     let a: f32 = pdf_a.max(0.0);
     let b: f32 = pdf_b.max(0.0);
     let sum: f32 = a + b;
@@ -345,7 +345,7 @@ pub fn mis_weight_balance(pdf_a: f32, pdf_b: f32) -> f32 {
 ///
 /// - `f32` - Power heuristic MIS weight in `[0.0, 1.0]`.
 #[must_use]
-pub fn mis_weight_power(pdf_a: f32, pdf_b: f32) -> f32 {
+pub(crate) fn mis_weight_power(pdf_a: f32, pdf_b: f32) -> f32 {
     let a: f32 = pdf_a.max(0.0);
     let b: f32 = pdf_b.max(0.0);
     let a2: f32 = a * a;

@@ -513,3 +513,196 @@ impl PlatformStorageHandle {
         }
     }
 }
+
+/// Extended static associated API wrappers on `GpuFrameSubmission`.
+impl GpuFrameSubmission {
+    /// Detects the compile-time target `PlatformKind` for the current binary.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformKind` - Active platform kind (`iPadOS` is refined dynamically on iOS via `UIDevice`).
+    #[must_use]
+    pub fn detect_current_platform() -> PlatformKind {
+        detect_current_platform()
+    }
+
+    /// Instantiates a ready-to-use `PlatformBackend` for any explicit `PlatformKind` uniformly across all hosts.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Target execution platform kind.
+    ///
+    /// # Returns
+    ///
+    /// - `Box<dyn PlatformBackend>` - Concrete native, adaptive, or emulated platform backend.
+    #[must_use]
+    pub fn create_platform_for_kind(kind: PlatformKind) -> Box<dyn PlatformBackend> {
+        create_platform_for_kind(kind)
+    }
+
+    /// Packs a sub-rectangle of an RGBA8 `Framebuffer` into tightly contiguous BGRA8 (or opaque BGRX8) bytes reusing `out`'s buffer capacity.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Framebuffer` - Source RGBA8 framebuffer.
+    /// - `u32` - Inclusive left pixel coordinate.
+    /// - `u32` - Inclusive top pixel coordinate.
+    /// - `u32` - Sub-rectangle width in pixels.
+    /// - `u32` - Sub-rectangle height in pixels.
+    /// - `bool` - When `true`, forces output alpha channel to `0xFF` (`XRGB8888`).
+    /// - `&mut Vec<u8>` - Reusable destination staging buffer filled in place.
+    pub fn pack_rgba_subrect_to_bgra_into(
+        framebuffer: &Framebuffer,
+        x0: u32,
+        y0: u32,
+        width: u32,
+        height: u32,
+        opaque_alpha: bool,
+        out: &mut Vec<u8>,
+    ) {
+        pack_rgba_subrect_to_bgra_into(framebuffer, x0, y0, width, height, opaque_alpha, out)
+    }
+
+    /// Normalizes a `DamageRegion` into clamped non-empty physical pixel rectangles `(x, y, width, height)`, reusing `out`'s allocation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Framebuffer` - Source RGBA8 framebuffer providing physical bounds.
+    /// - `DamageRegion` - Frame damage region (empty, partial multi-rect, or full-frame).
+    /// - `&mut Vec<(u32, u32, u32, u32)>` - Reusable output vector cleared and populated in place.
+    pub fn normalize_damage_rects_into(
+        framebuffer: &Framebuffer,
+        damage: DamageRegion,
+        out: &mut Vec<(u32, u32, u32, u32)>,
+    ) {
+        normalize_damage_rects_into(framebuffer, damage, out)
+    }
+
+    /// Packs PBR morph target `[dx, dy, dz, dn]` deltas into a 256-texel-wide `RGBA32F` staging buffer for GLES3/WebGL2 data textures.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[[f32; 4]]` - Source morph target vertex deltas.
+    /// - `&mut Vec<f32>` - Reusable float staging buffer resized to `rows * 256 * 4`.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of 256-texel texture rows populated (`0` when `morph_deltas` is empty).
+    #[must_use]
+    pub fn pack_pbr_morph_deltas_into(morph_deltas: &[[f32; 4]], out: &mut Vec<f32>) -> usize {
+        pack_pbr_morph_deltas_into(morph_deltas, out)
+    }
+
+    /// Packs PBR skeletal skinning `4x4` bone matrices into a 256-texel-wide `RGBA32F` staging buffer (`64` bones/row) for GLES3/WebGL2 data textures.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[[f32; 16]]` - Source column-major bone matrices.
+    /// - `&mut Vec<f32>` - Reusable float staging buffer resized to `rows * 256 * 4`.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of 256-texel texture rows populated (`0` when `bones` is empty).
+    #[must_use]
+    pub fn pack_pbr_bone_matrices_into(bones: &[[f32; 16]], out: &mut Vec<f32>) -> usize {
+        pack_pbr_bone_matrices_into(bones, out)
+    }
+
+    /// Flattens `GpuBatch` primitive instances and per-batch scissor/scroll/blur metadata into reusable scratch vectors with zero steady-state allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[GpuBatch]` - Ordered direct-GPU draw batches.
+    /// - `&mut Vec<GpuPrimitiveInstance>` - Reusable flattened primitive instance buffer.
+    /// - `&mut Vec<(u32, u32, Rect, [f32; 2], bool)>` - Reusable `(base_instance, count, scissor, scroll_offset, has_blur)` draw-range buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when any batch contains a `PrimKind::BackdropBlur` primitive.
+    #[must_use]
+    pub fn flatten_gpu_batches_into(
+        batches: &[GpuBatch],
+        out_prims: &mut Vec<GpuPrimitiveInstance>,
+        out_ranges: &mut Vec<(u32, u32, Rect, [f32; 2], bool)>,
+    ) -> bool {
+        flatten_gpu_batches_into(batches, out_prims, out_ranges)
+    }
+
+    /// Parses GTK `settings.ini` contents for `gtk-application-prefer-dark-theme`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw UTF-8 contents of `settings.ini`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ThemeMode>` - Parsed dark or light preference when declared.
+    #[must_use]
+    pub fn parse_gtk_settings_ini_theme(contents: &str) -> Option<ThemeMode> {
+        parse_gtk_settings_ini_theme(contents)
+    }
+
+    /// Resolves Linux desktop appearance from fast non-blocking environment and GTK config hints.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - `EUV_SYSTEM_THEME` override value.
+    /// - `Option<&str>` - `GTK_THEME` environment value.
+    /// - `Option<&str>` - Secondary desktop hint (`ADW_DEBUG_COLOR_SCHEME` / `QT_STYLE_OVERRIDE` / `KDE_COLOR_SCHEME`).
+    /// - `Option<&str>` - Optional contents of `gtk-3.0/settings.ini` or `gtk-4.0/settings.ini`.
+    /// - `Option<&str>` - Optional `COLORFGBG` environment value.
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeMode` - Resolved Linux appearance mode (`ThemeMode::Light` fallback).
+    #[must_use]
+    pub fn parse_linux_theme_hints(
+        euv_theme: Option<&str>,
+        gtk_theme: Option<&str>,
+        desktop_hint: Option<&str>,
+        gtk_ini: Option<&str>,
+        colorfgbg: Option<&str>,
+    ) -> ThemeMode {
+        parse_linux_theme_hints(euv_theme, gtk_theme, desktop_hint, gtk_ini, colorfgbg)
+    }
+
+    /// Converts an optional Windows `AppsUseLightTheme` `REG_DWORD` registry value into `ThemeMode` (`Some(0) => Dark`, otherwise `=> Light`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<u32>` - Registry value read from `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`.
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeMode` - Resolved Windows appearance mode.
+    #[must_use]
+    pub fn parse_windows_light_theme_registry(reg_value: Option<u32>) -> ThemeMode {
+        parse_windows_light_theme_registry(reg_value)
+    }
+
+    /// Detects active Linux desktop light/dark appearance via fast non-blocking environment and GTK config inspection.
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeMode` - Detected Linux appearance mode.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn detect_linux_system_theme() -> ThemeMode {
+        detect_linux_system_theme()
+    }
+
+    /// Decodes one Win32 `WM_CHAR` UTF-16 code unit into a Unicode scalar, buffering high surrogates (`0xD800..=0xDBFF`) until the matching low surrogate (`0xDC00..=0xDFFF`) arrives.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Option<u16>` - Pending high surrogate slot carried across consecutive `WM_CHAR` messages.
+    /// - `u16` - Incoming UTF-16 code unit from Win32 `WM_CHAR` `wParam`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<char>` - Decoded non-control Unicode scalar (including supplementary-plane emoji), or `None` when awaiting a trailing surrogate or filtering control codes.
+    #[must_use]
+    pub fn decode_utf16_wm_char(pending_high: &mut Option<u16>, code_unit: u16) -> Option<char> {
+        decode_utf16_wm_char(pending_high, code_unit)
+    }
+}

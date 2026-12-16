@@ -90,7 +90,7 @@ fn build_ai_citations() -> Vec<CitationSource> {
 /// # Returns
 ///
 /// - `NodeId` - Mounted `/ai-studio` showcase scaffold node.
-pub fn mount_ai_studio_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_ai_studio_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let total_chars: usize = AI_STREAM_FULL_MARKDOWN.chars().count();
     let stream_cursor: Signal<usize> = Signal::new(total_chars);
     let stream_content: Signal<String> = Signal::new(AI_STREAM_FULL_MARKDOWN.to_string());

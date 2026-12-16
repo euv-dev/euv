@@ -1935,3 +1935,21 @@ impl RaytraceSceneBuilder {
         scene
     }
 }
+
+/// Extended static associated API wrappers on `RaytraceScene`.
+impl RaytraceScene {
+    /// Evaluates the radical inverse Halton low-discrepancy sequence at `index` in prime `base`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - 1-based or 0-based sample index.
+    /// - `u32` - Prime base (`>= 2`, e.g. `2`, `3`, `5`).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Low-discrepancy scalar in `[0.0, 1.0)`.
+    #[must_use]
+    pub fn halton_sequence(index: u32, base: u32) -> f32 {
+        halton_sequence(index, base)
+    }
+}

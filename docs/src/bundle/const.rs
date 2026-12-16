@@ -61,27 +61,27 @@ const SITE_BODIES_BIN: &[u8] = include_bytes!("site_bodies.euvz");
 
 #[wasm_bindgen]
 pub fn euv_docs_web_start() -> u64 {
-    euv_docs::boot_wasm_docs_compressed_bundle(SITE_SHELL_JSON, SITE_BODIES_BIN)
+    euv_docs::DocsViewerState::wasm_boot_compressed_bundle(SITE_SHELL_JSON, SITE_BODIES_BIN)
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_render_route(route: &str) -> u64 {
-    euv_docs::wasm_docs_render_route(route)
+    euv_docs::DocsViewerState::wasm_render_route(route)
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_pointer_move(x: f32, y: f32) -> u64 {
-    euv_docs::wasm_docs_pointer_move(x, y)
+    euv_docs::DocsViewerState::wasm_pointer_move(x, y)
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_pointer_down(x: f32, y: f32) -> u64 {
-    euv_docs::wasm_docs_pointer_down(x, y)
+    euv_docs::DocsViewerState::wasm_pointer_down(x, y)
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_pointer_up(x: f32, y: f32) -> u64 {
-    euv_docs::wasm_docs_pointer_up(x, y)
+    euv_docs::DocsViewerState::wasm_pointer_up(x, y)
 }
 
 #[wasm_bindgen]
@@ -93,7 +93,7 @@ pub fn euv_docs_pointer_event(
     y: f32,
     pressure: f32,
 ) -> u64 {
-    euv_docs::wasm_docs_pointer_event(kind, pointer_id, is_touch, x, y, pressure)
+    euv_docs::DocsViewerState::wasm_pointer_event(kind, pointer_id, is_touch, x, y, pressure)
 }
 
 #[wasm_bindgen]
@@ -106,82 +106,90 @@ pub fn euv_docs_pointer_event_button(
     pressure: f32,
     button: u8,
 ) -> u64 {
-    euv_docs::wasm_docs_pointer_event_button(kind, pointer_id, is_touch, x, y, pressure, button)
+    euv_docs::DocsViewerState::wasm_pointer_event_button(
+        kind,
+        pointer_id,
+        is_touch,
+        x,
+        y,
+        pressure,
+        button,
+    )
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_scroll(dx: f32, dy: f32) -> u64 {
-    euv_docs::wasm_docs_scroll(dx, dy)
+    euv_docs::DocsViewerState::wasm_scroll(dx, dy)
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_scroll_at(x: f32, y: f32, dx: f32, dy: f32) -> u64 {
-    euv_docs::wasm_docs_scroll_at(x, y, dx, dy)
+    euv_docs::DocsViewerState::wasm_scroll_at(x, y, dx, dy)
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_key_down(key: &str) -> u64 {
-    euv_docs::wasm_docs_key_down(key)
+    euv_docs::DocsViewerState::wasm_key_down(key)
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_key_down_mods(key: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> u64 {
-    euv_docs::wasm_docs_key_down_mods(key, ctrl, shift, alt, meta)
+    euv_docs::DocsViewerState::wasm_key_down_mods(key, ctrl, shift, alt, meta)
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_text_input(text: &str) -> u64 {
-    euv_docs::wasm_docs_text_input(text)
+    euv_docs::DocsViewerState::wasm_text_input(text)
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_has_focused_input() -> bool {
-    euv_docs::wasm_docs_has_focused_input()
+    euv_docs::DocsViewerState::wasm_has_focused_input()
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_copy_selected() -> String {
-    euv_docs::wasm_docs_copy_selected()
+    euv_docs::DocsViewerState::wasm_copy_selected()
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_cut_selected() -> String {
-    euv_docs::wasm_docs_cut_selected()
+    euv_docs::DocsViewerState::wasm_cut_selected()
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_resize(width: u32, height: u32, dpr: f32) -> u64 {
-    euv_docs::wasm_docs_resize(width, height, dpr)
+    euv_docs::DocsViewerState::wasm_resize(width, height, dpr)
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_resize_physical(phys_w: u32, phys_h: u32, dpr: f32) -> u64 {
-    euv_docs::wasm_docs_resize_physical(phys_w, phys_h, dpr)
+    euv_docs::DocsViewerState::wasm_resize_physical(phys_w, phys_h, dpr)
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_sync_safe_area() -> u64 {
-    euv_docs::wasm_docs_sync_safe_area()
+    euv_docs::DocsViewerState::wasm_sync_safe_area()
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_tick(dt_secs: f32) -> u64 {
-    euv_docs::wasm_docs_tick(dt_secs)
+    euv_docs::DocsViewerState::wasm_tick(dt_secs)
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_needs_frame() -> bool {
-    euv_docs::wasm_docs_needs_frame()
+    euv_docs::DocsViewerState::wasm_needs_frame()
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_idle_settle_delay_ms() -> i32 {
-    euv_docs::wasm_docs_idle_settle_delay_ms()
+    euv_docs::DocsViewerState::wasm_idle_settle_delay_ms()
 }
 
 #[wasm_bindgen]
 pub fn euv_docs_transition_to_idle_if_settled() -> bool {
-    euv_docs::wasm_docs_transition_to_idle_if_settled()
+    euv_docs::DocsViewerState::wasm_transition_to_idle_if_settled()
 }
 "#;
 pub(crate) const BUNDLE_HTML_HEAD_MID: &str = "\">\n<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"/>\n<meta name=\"description\" content=\"";
@@ -203,7 +211,7 @@ const __euvErrMsg=document.getElementById('euv-wasm-err-msg');
 const __euvRetry=document.getElementById('euv-wasm-retry');
 const __euvFmtMb=(b)=>(b/1048576).toFixed(2)+' MB';
 const __euvSetProg=(p,msg)=>{const c=Math.max(0,Math.min(100,Math.round(p)));if(__euvBar)__euvBar.style.width=c+'%';if(__euvPct)__euvPct.textContent=c+'%';if(__euvStatus&&msg)__euvStatus.textContent=msg;};
-async function __euvFetchWasm(url){
+async function __euvCompileWasmStreaming(url){
 const resp=await fetch(url);
 if(!resp.ok)throw new Error('HTTP '+resp.status);
 const enc=(resp.headers.get('content-encoding')||'').trim().toLowerCase();
@@ -211,9 +219,37 @@ const headerLen=Number(resp.headers.get('content-length')||0);
 const compressed=!!enc&&enc!=='identity';
 const expectedTotal=__euvWasmBytes>0?((!compressed&&headerLen>=__euvWasmBytes)?headerLen:__euvWasmBytes):((!compressed&&headerLen>0)?headerLen:0);
 if(!resp.body||typeof resp.body.getReader!=='function'){__euvSetProg(50,'Downloading WebAssembly…');const buf=new Uint8Array(await resp.arrayBuffer());const finalTotal=Math.max(expectedTotal,buf.byteLength);if(finalTotal>0){__euvSetProg(90,__euvFmtMb(buf.byteLength)+' / '+__euvFmtMb(finalTotal));}return buf;}
+const canStream=typeof WebAssembly!=='undefined'&&typeof WebAssembly.compileStreaming==='function'&&typeof Response==='function';
+if(canStream){
 const reader=resp.body.getReader();
+let loaded=0;
+const progressStream=new ReadableStream({
+async pull(controller){
+const r=await reader.read();
+if(r.done){
+const finalTotal=Math.max(expectedTotal,loaded);
+if(finalTotal>0){__euvSetProg(94,__euvFmtMb(loaded)+' / '+__euvFmtMb(finalTotal));}
+controller.close();
+return;
+}
+loaded+=r.value.byteLength;
+const displayTotal=expectedTotal>0?Math.max(expectedTotal,loaded):0;
+if(displayTotal>0){__euvSetProg(Math.min(92,(loaded/displayTotal)*92),__euvFmtMb(loaded)+' / '+__euvFmtMb(displayTotal));}
+else{__euvSetProg(Math.min(88,88*(1-Math.exp(-loaded/3145728))),__euvFmtMb(loaded));}
+controller.enqueue(r.value);
+},
+cancel(reason){try{return reader.cancel(reason);}catch(_){}}
+});
+try{
+const headers=new Headers({'Content-Type':'application/wasm'});
+return await WebAssembly.compileStreaming(new Response(progressStream,{status:200,headers}));
+}catch(_){}
+}
+const fallbackResp=canStream?await fetch(url):resp;
+if(!fallbackResp.ok)throw new Error('HTTP '+fallbackResp.status);
+const fbReader=fallbackResp.body.getReader();
 const chunks=[];let loaded=0;
-for(;;){const r=await reader.read();if(r.done)break;chunks.push(r.value);loaded+=r.value.byteLength;const displayTotal=expectedTotal>0?Math.max(expectedTotal,loaded):0;if(displayTotal>0){__euvSetProg(Math.min(90,(loaded/displayTotal)*90),__euvFmtMb(loaded)+' / '+__euvFmtMb(displayTotal));}else{__euvSetProg(Math.min(85,85*(1-Math.exp(-loaded/3145728))),__euvFmtMb(loaded));}}
+for(;;){const r=await fbReader.read();if(r.done)break;chunks.push(r.value);loaded+=r.value.byteLength;const displayTotal=expectedTotal>0?Math.max(expectedTotal,loaded):0;if(displayTotal>0){__euvSetProg(Math.min(90,(loaded/displayTotal)*90),__euvFmtMb(loaded)+' / '+__euvFmtMb(displayTotal));}else{__euvSetProg(Math.min(85,85*(1-Math.exp(-loaded/3145728))),__euvFmtMb(loaded));}}
 const out=new Uint8Array(loaded);let off=0;
 for(const ch of chunks){out.set(ch,off);off+=ch.byteLength;}
 const finalTotal=Math.max(expectedTotal,loaded);
@@ -228,9 +264,9 @@ if(__euvErr)__euvErr.style.display='none';
 __euvSetProg(0,__euvWasmBytes>0?('0.00 MB / '+__euvFmtMb(__euvWasmBytes)):'Downloading WebAssembly…');
 try{
 if(typeof fetch==='function'&&typeof ReadableStream!=='undefined'){
-const bytes=await __euvFetchWasm(__euvWasmUrl);
-__euvSetProg(92,'Compiling WebAssembly…');
-await __wbg_init({ module_or_path: bytes });
+const compiled=await __euvCompileWasmStreaming(__euvWasmUrl);
+__euvSetProg(95,'Starting…');
+await __wbg_init({ module_or_path: compiled });
 }else{
 __euvSetProg(50,'Loading WebAssembly…');
 await __wbg_init({ module_or_path: __euvWasmUrl });

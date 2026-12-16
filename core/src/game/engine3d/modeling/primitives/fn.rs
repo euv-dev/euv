@@ -82,7 +82,7 @@ fn sphere_midpoint(
 ///
 /// - `Mesh3D` - Watertight outward-wound UV sphere mesh.
 #[must_use]
-pub fn uv_sphere(radius: f32, stacks: u32, slices: u32) -> Mesh3D {
+pub(crate) fn uv_sphere(radius: f32, stacks: u32, slices: u32) -> Mesh3D {
     let r: f32 = sanitize_scalar(radius, 1.0).abs().max(PRIM_MIN_RADIUS);
     let st: usize = stacks.max(3) as usize;
     let sl: usize = slices.max(4) as usize;
@@ -139,7 +139,7 @@ pub fn uv_sphere(radius: f32, stacks: u32, slices: u32) -> Mesh3D {
 ///
 /// - `Mesh3D` - Watertight outward-wound icosphere mesh with uniform triangle density.
 #[must_use]
-pub fn icosphere(radius: f32, subdivisions: u32) -> Mesh3D {
+pub(crate) fn icosphere(radius: f32, subdivisions: u32) -> Mesh3D {
     let r: f32 = sanitize_scalar(radius, 1.0).abs().max(PRIM_MIN_RADIUS);
     let levels: u32 = subdivisions.min(PRIM_MAX_SUBDIV);
     let phi: f32 = (1.0 + 5.0_f32.sqrt()) * 0.5;
@@ -232,7 +232,7 @@ pub fn icosphere(radius: f32, subdivisions: u32) -> Mesh3D {
 ///
 /// - `Mesh3D` - Watertight outward-wound capsule mesh with smooth normals and UVs.
 #[must_use]
-pub fn capsule(radius: f32, height: f32, segs: u32) -> Mesh3D {
+pub(crate) fn capsule(radius: f32, height: f32, segs: u32) -> Mesh3D {
     let r: f32 = sanitize_scalar(radius, 0.5).abs().max(PRIM_MIN_RADIUS);
     let h: f32 = sanitize_scalar(height, 1.0).max(0.0);
     let half_h: f32 = h * 0.5;
@@ -306,7 +306,7 @@ pub fn capsule(radius: f32, height: f32, segs: u32) -> Mesh3D {
 ///
 /// - `Mesh3D` - Outward-wound cylinder or frustum mesh.
 #[must_use]
-pub fn cylinder(r_bottom: f32, r_top: f32, height: f32, segs: u32, capped: bool) -> Mesh3D {
+pub(crate) fn cylinder(r_bottom: f32, r_top: f32, height: f32, segs: u32, capped: bool) -> Mesh3D {
     let rb: f32 = sanitize_scalar(r_bottom, 0.5).abs().max(PRIM_MIN_RADIUS);
     let rt: f32 = sanitize_scalar(r_top, 0.5).abs().max(PRIM_MIN_RADIUS);
     let h: f32 = sanitize_scalar(height, 1.0).abs().max(PRIM_MIN_RADIUS);
@@ -410,7 +410,7 @@ pub fn cylinder(r_bottom: f32, r_top: f32, height: f32, segs: u32, capped: bool)
 ///
 /// - `Mesh3D` - Watertight outward-wound cone mesh.
 #[must_use]
-pub fn cone(radius: f32, height: f32, segs: u32) -> Mesh3D {
+pub(crate) fn cone(radius: f32, height: f32, segs: u32) -> Mesh3D {
     let r: f32 = sanitize_scalar(radius, 0.5).abs().max(PRIM_MIN_RADIUS);
     let h: f32 = sanitize_scalar(height, 1.0).abs().max(PRIM_MIN_RADIUS);
     let half_h: f32 = h * 0.5;
@@ -486,7 +486,7 @@ pub fn cone(radius: f32, height: f32, segs: u32) -> Mesh3D {
 ///
 /// - `Mesh3D` - Watertight outward-wound torus mesh.
 #[must_use]
-pub fn torus(major_r: f32, minor_r: f32, segs_u: u32, segs_v: u32) -> Mesh3D {
+pub(crate) fn torus(major_r: f32, minor_r: f32, segs_u: u32, segs_v: u32) -> Mesh3D {
     let maj: f32 = sanitize_scalar(major_r, 1.0)
         .abs()
         .max(PRIM_MIN_RADIUS * 10.0);
@@ -567,7 +567,7 @@ fn rounded_box_axis_sample(idx: usize, segs: usize, inner_half: f32) -> (f32, f3
 ///
 /// - `Mesh3D` - Watertight outward-wound rounded box mesh.
 #[must_use]
-pub fn rounded_box(size: Vec3, bevel_radius: f32, bevel_segs: u32) -> Mesh3D {
+pub(crate) fn rounded_box(size: Vec3, bevel_radius: f32, bevel_segs: u32) -> Mesh3D {
     let clean_size: Vec3 = sanitize_vec3(size, Vec3::splat(1.0));
     let hx: f32 = clean_size.get_x().abs().max(PRIM_MIN_RADIUS * 2.0) * 0.5;
     let hy: f32 = clean_size.get_y().abs().max(PRIM_MIN_RADIUS * 2.0) * 0.5;
@@ -672,7 +672,7 @@ pub fn rounded_box(size: Vec3, bevel_radius: f32, bevel_segs: u32) -> Mesh3D {
 ///
 /// - `Mesh3D` - Watertight outward-wound geodesic dome mesh.
 #[must_use]
-pub fn geodesic_dome(radius: f32, subdivisions: u32) -> Mesh3D {
+pub(crate) fn geodesic_dome(radius: f32, subdivisions: u32) -> Mesh3D {
     let r: f32 = sanitize_scalar(radius, 1.0).abs().max(PRIM_MIN_RADIUS);
     let levels: u32 = subdivisions.min(PRIM_MAX_SUBDIV);
     let mut dirs: Vec<Vec3> = vec![
@@ -753,7 +753,7 @@ pub fn geodesic_dome(radius: f32, subdivisions: u32) -> Mesh3D {
 ///
 /// - `Mesh3D` - Watertight outward-wound regular prism mesh.
 #[must_use]
-pub fn prism(sides: u32, radius: f32, height: f32) -> Mesh3D {
+pub(crate) fn prism(sides: u32, radius: f32, height: f32) -> Mesh3D {
     let n: usize = sides.max(3) as usize;
     let r: f32 = sanitize_scalar(radius, 0.5).abs().max(PRIM_MIN_RADIUS);
     let h: f32 = sanitize_scalar(height, 1.0).abs().max(PRIM_MIN_RADIUS);
@@ -836,7 +836,7 @@ pub fn prism(sides: u32, radius: f32, height: f32) -> Mesh3D {
 ///
 /// - `Mesh3D` - Open subdivided plane grid mesh with clean `[0, 1]^2` UVs.
 #[must_use]
-pub fn plane_grid(width: f32, height: f32, segs_x: u32, segs_z: u32) -> Mesh3D {
+pub(crate) fn plane_grid(width: f32, height: f32, segs_x: u32, segs_z: u32) -> Mesh3D {
     let w: f32 = sanitize_scalar(width, 1.0).abs().max(PRIM_MIN_RADIUS);
     let d: f32 = sanitize_scalar(height, 1.0).abs().max(PRIM_MIN_RADIUS);
     let sx: usize = segs_x.max(1) as usize;

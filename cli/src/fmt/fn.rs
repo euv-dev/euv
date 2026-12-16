@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `(String, usize)` - Tuple of `(formatted_source, formatted_macro_count)`.
 #[must_use]
-pub fn format_euv_macros_in_source(source: &str) -> (String, usize) {
+pub(crate) fn format_euv_macros_in_source(source: &str) -> (String, usize) {
     format_euv_macros_if_needed(source).unwrap_or_else(|| (source.to_string(), 0))
 }
 
@@ -149,7 +149,10 @@ fn may_contain_euv_macro(source: &str) -> bool {
 /// # Returns
 ///
 /// - `io::Result<UnifiedFmtReport>` - Summary of scanned and formatted non-Rust text files.
-pub fn run_unified_base_fmt(target_root: &Path, check: bool) -> io::Result<UnifiedFmtReport> {
+pub(crate) fn run_unified_base_fmt(
+    target_root: &Path,
+    check: bool,
+) -> io::Result<UnifiedFmtReport> {
     let is_non_manifest_file: bool = target_root.is_file()
         && target_root.file_name().and_then(OsStr::to_str) != Some(CARGO_TOML_NAME);
     if is_non_manifest_file {
@@ -169,7 +172,7 @@ pub fn run_unified_base_fmt(target_root: &Path, check: bool) -> io::Result<Unifi
 ///
 /// - `Option<PathBuf>` - Resolved `Cargo.toml` path if present.
 #[must_use]
-pub fn resolve_cargo_fmt_manifest_path(target_root: &Path) -> Option<PathBuf> {
+pub(crate) fn resolve_cargo_fmt_manifest_path(target_root: &Path) -> Option<PathBuf> {
     if target_root.is_dir() {
         let candidate: PathBuf = target_root.join(CARGO_TOML_NAME);
         return candidate.is_file().then_some(candidate);
@@ -193,7 +196,7 @@ pub fn resolve_cargo_fmt_manifest_path(target_root: &Path) -> Option<PathBuf> {
 ///
 /// - `Vec<String>` - Argument vector passed to `cargo`.
 #[must_use]
-pub fn build_cargo_fmt_args(manifest_path: &Path, check: bool) -> Vec<String> {
+pub(crate) fn build_cargo_fmt_args(manifest_path: &Path, check: bool) -> Vec<String> {
     let mut args: Vec<String> = vec![
         ARG_FMT.to_string(),
         ARG_MANIFEST_PATH.to_string(),
@@ -217,7 +220,7 @@ pub fn build_cargo_fmt_args(manifest_path: &Path, check: bool) -> Vec<String> {
 /// # Returns
 ///
 /// - `io::Result<Option<CommandRunMetrics>>` - Execution metrics if `Cargo.toml` was found, or `None`.
-pub fn run_cargo_fmt_for_root(
+pub(crate) fn run_cargo_fmt_for_root(
     target_root: &Path,
     check: bool,
 ) -> io::Result<Option<CommandRunMetrics>> {
@@ -272,7 +275,7 @@ fn format_rs_file_chunk(chunk: &[PathBuf], check: bool) -> io::Result<FmtChunkSu
 /// # Returns
 ///
 /// - `io::Result<FmtReport>` - Structured formatting report or error on I/O / check failure.
-pub fn format_workspace_macros(root: &Path, check: bool) -> io::Result<FmtReport> {
+pub(crate) fn format_workspace_macros(root: &Path, check: bool) -> io::Result<FmtReport> {
     let mut files: Vec<PathBuf> = Vec::new();
     collect_rs_files(root, &mut files)?;
     files.sort();

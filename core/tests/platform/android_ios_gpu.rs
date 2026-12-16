@@ -94,14 +94,14 @@ fn android_ios_direct_gpu_batch_emission_covers_all_primitives_with_zero_cpu_mir
         .iter()
         .any(|param_entry: &GpuPrimitiveInstance| param_entry.prim_kind() == PrimKind::VectorShape);
     assert!(has_glyph && has_image && has_shadow && has_vector);
-    let attribs: [Gles3InstanceAttribSpec; 5] = gles3_ui_instance_attribs();
+    let attribs: [Gles3InstanceAttribSpec; 5] = NativeGpuDriver::gles3_ui_instance_attribs();
     assert_eq!(attribs[0].get_byte_offset(), 0);
     assert_eq!(attribs[1].get_byte_offset(), 16);
     assert_eq!(attribs[2].get_byte_offset(), 32);
     assert_eq!(attribs[3].get_byte_offset(), 40);
     assert_eq!(attribs[4].get_byte_offset(), 56);
     assert_eq!(attribs[4].get_stride(), GPU_PRIMITIVE_INSTANCE_BYTES as i32);
-    let gl_sc: [i32; 4] = gles3_scissor_from_top_down(2532, 30, 100, 200, 400);
+    let gl_sc: [i32; 4] = NativeGpuDriver::gles3_scissor_from_top_down(2532, 30, 100, 200, 400);
     assert_eq!(gl_sc, [30, 2032, 200, 400]);
 }
 
@@ -122,8 +122,13 @@ fn direct_gpu_batch_from_hardware_renderer_batches_has_zero_cpu_mirror() {
         reserved: 0,
     };
     batch.get_mut_instances().push(quad);
-    let frame: DirectGpuFrameBatch =
-        build_direct_gpu_frame_batch_from_batches(1080, 2400, COLOR_WHITE, &[batch], &[]);
+    let frame: DirectGpuFrameBatch = NativeGpuDriver::build_direct_gpu_frame_batch_from_batches(
+        1080,
+        2400,
+        COLOR_WHITE,
+        &[batch],
+        &[],
+    );
     assert!(!frame.get_cpu_mirror_active());
     assert_eq!(frame.get_upload_strategy(), MobileUploadStrategy::DirectGpu);
     assert_eq!(frame.get_primitives().len(), 1);
@@ -141,7 +146,8 @@ fn adaptive_upload_strategy_selects_multi_rect_merged_bbox_full_frame_and_none()
         PixelDirtyRect::new(12, 16, 96, 36),
         PixelDirtyRect::new(960, 2260, 88, 88),
     ];
-    let multi_plan: AdaptiveUploadPlan = select_adaptive_upload_plan(1080, 2400, &distant, false);
+    let multi_plan: AdaptiveUploadPlan =
+        NativeGpuDriver::select_adaptive_upload_plan(1080, 2400, &distant, false);
     assert_eq!(multi_plan.get_strategy(), MobileUploadStrategy::MultiRect);
     assert_eq!(multi_plan.get_rects().len(), 2);
     assert!(multi_plan.get_total_upload_bytes() < multi_plan.get_merged_bbox_bytes());
@@ -149,20 +155,24 @@ fn adaptive_upload_strategy_selects_multi_rect_merged_bbox_full_frame_and_none()
         PixelDirtyRect::new(100, 200, 120, 40),
         PixelDirtyRect::new(100, 248, 120, 40),
     ];
-    let merged_plan: AdaptiveUploadPlan = select_adaptive_upload_plan(1080, 2400, &nearby, false);
+    let merged_plan: AdaptiveUploadPlan =
+        NativeGpuDriver::select_adaptive_upload_plan(1080, 2400, &nearby, false);
     assert_eq!(merged_plan.get_strategy(), MobileUploadStrategy::MergedBbox);
     assert_eq!(merged_plan.get_rects().len(), 1);
     assert!(merged_plan.get_total_upload_bytes() < merged_plan.get_full_frame_bytes());
     let huge: [PixelDirtyRect; 1] = [PixelDirtyRect::new(0, 0, 1080, 2100)];
-    let full_plan: AdaptiveUploadPlan = select_adaptive_upload_plan(1080, 2400, &huge, false);
+    let full_plan: AdaptiveUploadPlan =
+        NativeGpuDriver::select_adaptive_upload_plan(1080, 2400, &huge, false);
     assert_eq!(full_plan.get_strategy(), MobileUploadStrategy::FullFrame);
     assert_eq!(
         full_plan.get_total_upload_bytes(),
         full_plan.get_full_frame_bytes()
     );
-    let forced: AdaptiveUploadPlan = select_adaptive_upload_plan(1080, 2400, &distant, true);
+    let forced: AdaptiveUploadPlan =
+        NativeGpuDriver::select_adaptive_upload_plan(1080, 2400, &distant, true);
     assert_eq!(forced.get_strategy(), MobileUploadStrategy::FullFrame);
-    let empty_plan: AdaptiveUploadPlan = select_adaptive_upload_plan(1080, 2400, &[], false);
+    let empty_plan: AdaptiveUploadPlan =
+        NativeGpuDriver::select_adaptive_upload_plan(1080, 2400, &[], false);
     assert_eq!(empty_plan.get_strategy(), MobileUploadStrategy::None);
     assert_eq!(empty_plan.get_total_upload_bytes(), 0);
 }

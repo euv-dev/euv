@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `NodeId` - Mounted root scene node handle.
-pub fn mount_component<CodeValue>(component: CodeValue) -> NodeId
+pub(crate) fn mount_component<CodeValue>(component: CodeValue) -> NodeId
 where
     CodeValue: Component,
 {
@@ -21,7 +21,7 @@ where
 /// # Arguments
 ///
 /// - `&[(NodeId, Rc<dyn Lifecycle>)]` - Collected `(node, lifecycle)` pairs.
-pub fn dispatch_lifecycle_freeze(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
+pub(crate) fn dispatch_lifecycle_freeze(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
     for (node_id, hook) in observers.iter() {
         hook.on_freeze(*node_id);
     }
@@ -32,7 +32,7 @@ pub fn dispatch_lifecycle_freeze(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
 /// # Arguments
 ///
 /// - `&[(NodeId, Rc<dyn Lifecycle>)]` - Collected `(node, lifecycle)` pairs.
-pub fn dispatch_lifecycle_resume(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
+pub(crate) fn dispatch_lifecycle_resume(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
     for (node_id, hook) in observers.iter() {
         hook.on_resume(*node_id);
     }
@@ -43,7 +43,7 @@ pub fn dispatch_lifecycle_resume(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
 /// # Arguments
 ///
 /// - `&[(NodeId, Rc<dyn Lifecycle>)]` - Collected `(node, lifecycle)` pairs.
-pub fn dispatch_lifecycle_activate(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
+pub(crate) fn dispatch_lifecycle_activate(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
     for (node_id, hook) in observers.iter() {
         hook.on_activate(*node_id);
     }
@@ -54,7 +54,7 @@ pub fn dispatch_lifecycle_activate(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
 /// # Arguments
 ///
 /// - `&[(NodeId, Rc<dyn Lifecycle>)]` - Collected `(node, lifecycle)` pairs.
-pub fn dispatch_lifecycle_update(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
+pub(crate) fn dispatch_lifecycle_update(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
     for (node_id, hook) in observers.iter() {
         hook.on_update(*node_id);
     }
@@ -66,7 +66,10 @@ pub fn dispatch_lifecycle_update(observers: &[(NodeId, Rc<dyn Lifecycle>)]) {
 ///
 /// - `Vec<Scope>` - Scopes collected from a disposed subtree.
 /// - `Vec<(NodeId, Rc<dyn Lifecycle>)>` - Lifecycle observers collected from a disposed subtree.
-pub fn finalize_disposed_subtree(scopes: Vec<Scope>, observers: Vec<(NodeId, Rc<dyn Lifecycle>)>) {
+pub(crate) fn finalize_disposed_subtree(
+    scopes: Vec<Scope>,
+    observers: Vec<(NodeId, Rc<dyn Lifecycle>)>,
+) {
     for (node_id, hook) in observers.iter() {
         hook.on_unmount(*node_id);
     }
@@ -84,7 +87,7 @@ pub fn finalize_disposed_subtree(scopes: Vec<Scope>, observers: Vec<(NodeId, Rc<
 ///
 /// - `&[(NodeId, Rc<dyn Lifecycle>)]` - Collected `(node, lifecycle)` observer pairs.
 /// - `&SystemEvent` - Normalized system event payload.
-pub fn dispatch_lifecycle_system_event(
+pub(crate) fn dispatch_lifecycle_system_event(
     observers: &[(NodeId, Rc<dyn Lifecycle>)],
     event: &SystemEvent,
 ) {

@@ -338,7 +338,10 @@ where
 ///
 /// - `(Vec<DiffWordSpan>, Vec<DiffWordSpan>)` - `(old_line_spans, new_line_spans)`.
 #[must_use]
-pub fn compute_word_diff(old_line: &str, new_line: &str) -> (Vec<DiffWordSpan>, Vec<DiffWordSpan>) {
+pub(crate) fn compute_word_diff(
+    old_line: &str,
+    new_line: &str,
+) -> (Vec<DiffWordSpan>, Vec<DiffWordSpan>) {
     let old_toks: Vec<String> = tokenize_diff_words(old_line);
     let new_toks: Vec<String> = tokenize_diff_words(new_line);
     let old_len: usize = old_toks.len();
@@ -390,7 +393,7 @@ pub fn compute_word_diff(old_line: &str, new_line: &str) -> (Vec<DiffWordSpan>, 
 ///
 /// - `Vec<DiffLine>` - Ordered edit script with dual line numbers and inline word spans.
 #[must_use]
-pub fn compute_line_diff(old_text: &str, new_text: &str) -> Vec<DiffLine> {
+pub(crate) fn compute_line_diff(old_text: &str, new_text: &str) -> Vec<DiffLine> {
     let old_lines: Vec<&str> = if old_text.is_empty() {
         Vec::new()
     } else {
@@ -511,7 +514,7 @@ fn attach_paired_word_diffs(lines: &mut [DiffLine]) {
 ///
 /// - `DiffSummary` - Aggregate line counts.
 #[must_use]
-pub fn summarize_diff(lines: &[DiffLine]) -> DiffSummary {
+pub(crate) fn summarize_diff(lines: &[DiffLine]) -> DiffSummary {
     let mut added: usize = 0;
     let mut removed: usize = 0;
     let mut unchanged: usize = 0;
@@ -536,7 +539,7 @@ pub fn summarize_diff(lines: &[DiffLine]) -> DiffSummary {
 ///
 /// - `Vec<DiffHunk>` - Ordered visible and collapsed diff hunks.
 #[must_use]
-pub fn group_diff_hunks(lines: &[DiffLine], context_lines: usize) -> Vec<DiffHunk> {
+pub(crate) fn group_diff_hunks(lines: &[DiffLine], context_lines: usize) -> Vec<DiffHunk> {
     if lines.is_empty() {
         return Vec::new();
     }
@@ -609,7 +612,10 @@ pub fn group_diff_hunks(lines: &[DiffLine], context_lines: usize) -> Vec<DiffHun
 ///
 /// - `(Color, Color, Color, Color)` - `(row_bg, word_highlight_bg, readable_fg, gutter_sign_color)`.
 #[must_use]
-pub fn diff_line_colors(kind: DiffLineKind, palette: ThemePalette) -> (Color, Color, Color, Color) {
+pub(crate) fn diff_line_colors(
+    kind: DiffLineKind,
+    palette: ThemePalette,
+) -> (Color, Color, Color, Color) {
     let card_bg: Color = palette.get_card();
     match kind {
         DiffLineKind::Context => {
@@ -820,7 +826,10 @@ pub(crate) fn intersect_diff_syntax_and_words_stateful(
 /// - `DiffViewMode` - Concrete `DiffViewMode::SideBySide` or `DiffViewMode::Unified`.
 #[inline(always)]
 #[must_use]
-pub fn resolve_effective_diff_mode(mode: DiffViewMode, available_width: f32) -> DiffViewMode {
+pub(crate) fn resolve_effective_diff_mode(
+    mode: DiffViewMode,
+    available_width: f32,
+) -> DiffViewMode {
     match mode {
         DiffViewMode::Auto => {
             if available_width >= DIFF_SIDE_BY_SIDE_MIN_WIDTH {
@@ -881,7 +890,7 @@ pub(crate) fn resolve_diff_available_width(
 ///
 /// - `Vec<(String, CodeTokenKind, bool)>` - Ordered `(slice, token_kind, word_changed)` triples.
 #[must_use]
-pub fn intersect_diff_syntax_and_words(
+pub(crate) fn intersect_diff_syntax_and_words(
     line_text: &str,
     word_spans: &[DiffWordSpan],
     lang: CodeLang,

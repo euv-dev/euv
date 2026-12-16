@@ -71,7 +71,7 @@ fn terminal_platform_skips_rgba_clone_by_default_and_wakes_poll_on_sigwinch_pipe
     let _: bool = terminal_take_sigwinch_resized();
     let waiter: JoinHandle<bool> = spawn(|| terminal_wait_pty_event(500));
     sleep(Duration::from_millis(15));
-    terminal_signal_sigwinch_wakeup();
+    TerminalPlatform::signal_sigwinch_wakeup();
     let woke: bool = waiter.join().unwrap();
     assert!(woke);
     let events: Vec<WindowEvent> = platform.wait_for_events();

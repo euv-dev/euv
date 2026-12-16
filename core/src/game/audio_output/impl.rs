@@ -1328,3 +1328,15 @@ impl GameAudioSession {
             .unwrap_or_default()
     }
 }
+
+/// Extended static associated API wrappers on `GameAudioSession`.
+impl GameAudioSession {
+    /// Synchronously unlocks and resumes browser Web Audio inside a native DOM user gesture (`pointerdown`, `mousedown`, `touchstart`, `keydown`); harmless `true` no-op on native platforms.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when audio is unlocked/running or running on a native platform.
+    pub fn unlock_web_audio_from_user_gesture() -> bool {
+        unlock_web_audio_from_user_gesture()
+    }
+}

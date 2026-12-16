@@ -337,3 +337,306 @@ impl WebViewNativeLifecycle {
         *last_native_frame
     }
 }
+
+/// Static associated API wrappers on `SystemCapabilities`.
+impl SystemCapabilities {
+    /// Registers a platform-host native OS capability bridge (haptics, notifications, permissions, fullscreen, Dynamic Island).
+    ///
+    /// # Arguments
+    ///
+    /// - `fn(&str, &str, &str) -> bool` - Host callback handling `(kind, arg1, arg2)` and returning whether native OS execution succeeded.
+    pub fn register_native_action_bridge(bridge: fn(&str, &str, &str) -> bool) {
+        register_native_action_bridge(bridge)
+    }
+
+    /// Dispatches a native OS capability action `(kind, arg1, arg2)` to the registered host bridge, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Action category (`"haptic"`, `"notify"`, `"island"`, `"permission"`, `"fullscreen"`, `"protocol"`).
+    /// - `&str` - Primary payload argument (e.g. title or permission key).
+    /// - `&str` - Secondary payload argument (e.g. body or rationale).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when handled by an active native OS host bridge.
+    pub fn dispatch_native_action(kind: &str, arg1: &str, arg2: &str) -> bool {
+        dispatch_native_action(kind, arg1, arg2)
+    }
+
+    /// Copies `text` to the active OS or browser clipboard via direct platform hooks and any registered native action bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - UTF-8 text string to place on the system clipboard.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one native or host clipboard sink accepted `text`.
+    pub fn write_clipboard(text: &str) -> bool {
+        write_system_clipboard(text)
+    }
+
+    /// Updates the process-local clipboard fallback cache without invoking OS or DOM clipboard commands.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - UTF-8 text string to store in the in-process fallback cache.
+    pub fn cache_clipboard_text(text: &str) {
+        cache_clipboard_text(text)
+    }
+
+    /// Clears the process-local clipboard fallback cache for isolated tests.
+    pub fn clear_clipboard_cache() {
+        clear_clipboard_cache()
+    }
+
+    /// Requests UTF-8 plain text from the host OS or browser clipboard asynchronously, invoking `on_ready` immediately on native targets and via `navigator.clipboard.readText()` with cache fallback on WebAssembly.
+    ///
+    /// # Arguments
+    ///
+    /// - `ClipboardReadCallback` - Callback receiving `Some(String)` when clipboard text is available, or `None` otherwise.
+    pub fn request_clipboard(on_ready: ClipboardReadCallback) {
+        request_system_clipboard(on_ready)
+    }
+
+    /// Validates that `url` is a safe external `http://` or `https://` URL without whitespace or control characters.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Candidate external URL string.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `url` has a valid `http://` or `https://` prefix, a non-empty host authority, and no control or whitespace characters.
+    #[must_use]
+    pub fn is_valid_external_url(url: &str) -> bool {
+        is_valid_external_url(url)
+    }
+
+    /// Opens a validated `http://` or `https://` URL externally via the registered host bridge, browser `window.open`, or native desktop launcher.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - External URL to open (`https://...` or `http://...`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the URL passed validation and was accepted by a host bridge or OS/browser launcher.
+    pub fn open_external_url(url: &str) -> bool {
+        open_external_url(url)
+    }
+
+    /// Dispatches an immediate embedded bottom-sheet WebView open/navigate request to any active native host bridge and records telemetry for simulator verification.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Validated `http://` or `https://` target URL.
+    /// - `&str` - Sheet header title.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `url` passed validation and the WebView sheet state updated.
+    pub fn open_webview_sheet_bridge(url: &str, title: &str) -> bool {
+        open_webview_sheet_bridge(url, title)
+    }
+
+    /// Stages an embedded bottom-sheet WebView open request without blocking Frame 0, attaching the native host WebView once the half-sheet slide-up settles.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Validated `http://` or `https://` target URL.
+    /// - `&str` - Sheet header title.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `url` passed validation and the deferred WebView open was staged.
+    pub fn open_webview_sheet_bridge_deferred(url: &str, title: &str) -> bool {
+        open_webview_sheet_bridge_deferred(url, title)
+    }
+
+    /// Cancels any pending deferred native WebView open when the half-sheet closes before settling.
+    pub fn cancel_pending_webview_sheet_open() {
+        cancel_pending_webview_sheet_open()
+    }
+
+    /// Synchronizes the screen-space logical viewport rectangle and opacity of the active embedded WebView sheet with the host overlay.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Screen-space logical viewport rectangle covering the embedded WebView content container.
+    /// - `f32` - Effective composed opacity in `0.0..=1.0`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the geometry or opacity changed and was dispatched to the host overlay.
+    pub fn sync_webview_sheet_frame(bounds: Rect, opacity: f32) -> bool {
+        sync_webview_sheet_frame(bounds, opacity)
+    }
+
+    /// Reloads the active webpage inside any hosted native embedded bottom-sheet WebView.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an active WebView target existed and a reload command was dispatched.
+    pub fn reload_webview_sheet_bridge() -> bool {
+        reload_webview_sheet_bridge()
+    }
+
+    /// Notifies any active native host bridge that the embedded bottom-sheet WebView was dismissed.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when handled by an active native host bridge.
+    pub fn close_webview_sheet_bridge() -> bool {
+        close_webview_sheet_bridge()
+    }
+
+    /// Returns whether the native OS WebView has been attached for the active sheet session.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` once the native WebView has been opened/attached and not yet closed.
+    #[must_use]
+    pub fn is_webview_sheet_native_attached() -> bool {
+        is_webview_sheet_native_attached()
+    }
+
+    /// Returns whether a deferred native WebView open is currently staged awaiting slide-up settle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while a deferred open is pending attachment.
+    #[must_use]
+    pub fn has_pending_webview_sheet_open() -> bool {
+        has_pending_webview_sheet_open()
+    }
+
+    /// Returns cumulative `(native_open_count, native_frame_count, native_close_count)` dispatches emitted on this UI thread since the last history reset.
+    ///
+    /// # Returns
+    ///
+    /// - `(u64, u64, u64)` - Tuple of `(open_dispatches, frame_dispatches, close_dispatches)`.
+    #[must_use]
+    pub fn webview_sheet_native_dispatch_counts() -> (u64, u64, u64) {
+        webview_sheet_native_dispatch_counts()
+    }
+
+    /// Returns the most recently synchronized embedded WebView `(bounds, opacity)` frame, or `None` after close.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Rect, f32)>` - Last dispatched embedded WebView viewport rectangle and opacity.
+    #[must_use]
+    pub fn last_webview_sheet_frame() -> Option<(Rect, f32)> {
+        last_webview_sheet_frame()
+    }
+
+    /// Returns the most recently validated URL passed to `open_external_url` in this process.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Last external browser URL, if any.
+    #[must_use]
+    pub fn last_opened_external_url() -> Option<String> {
+        last_opened_external_url()
+    }
+
+    /// Returns the currently active `(url, title)` pair opened via `open_webview_sheet_bridge`, or `None` after close.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(String, String)>` - Active WebView sheet URL and title, if open.
+    #[must_use]
+    pub fn active_webview_sheet_target() -> Option<(String, String)> {
+        active_webview_sheet_target()
+    }
+
+    /// Clears recorded `open_external_url` and `open_webview_sheet_bridge` telemetry for isolated test runs.
+    pub fn clear_link_action_history() {
+        clear_link_action_history()
+    }
+}
+
+/// Extended static associated API wrappers on `SystemCapabilities`.
+impl SystemCapabilities {
+    /// Registers an optional host callback providing live OS clipboard reads on embedded or mobile runtimes.
+    ///
+    /// # Arguments
+    ///
+    /// - `fn() -> Option<String>` - Host callback returning current UTF-8 clipboard text.
+    pub fn register_clipboard_read_bridge(bridge: fn() -> Option<String>) {
+        register_clipboard_read_bridge(bridge)
+    }
+
+    /// Clears any registered host clipboard read callback.
+    pub fn clear_clipboard_read_bridge() {
+        clear_clipboard_read_bridge()
+    }
+
+    /// Registers an optional host callback providing live OS light/dark theme detection.
+    ///
+    /// # Arguments
+    ///
+    /// - `fn() -> ThemeMode` - Host callback returning the current system appearance mode.
+    pub fn register_theme_query_bridge(bridge: fn() -> ThemeMode) {
+        register_theme_query_bridge(bridge)
+    }
+
+    /// Clears any registered host theme query callback.
+    pub fn clear_theme_query_bridge() {
+        clear_theme_query_bridge()
+    }
+
+    /// Maps the Windows registry `AppsUseLightTheme` DWORD value into `ThemeMode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Registry DWORD value (`0` denotes Dark mode, non-zero denotes Light mode).
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeMode` - Resolved `ThemeMode::Dark` or `ThemeMode::Light`.
+    #[must_use]
+    pub const fn parse_windows_apps_use_light_theme(dword_value: u32) -> ThemeMode {
+        parse_windows_apps_use_light_theme(dword_value)
+    }
+
+    /// Parses a Linux desktop theme string (such as `GTK_THEME`, `gsettings color-scheme`, or `gtk-theme`) into a `ThemeMode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw theme hint string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ThemeMode>` - Detected `Dark` or `Light` preference when recognized.
+    #[must_use]
+    pub fn parse_linux_theme_hint(raw_hint: &str) -> Option<ThemeMode> {
+        parse_linux_theme_hint(raw_hint)
+    }
+
+    /// Parses a `COLORFGBG` (`"fg;bg"`) hint string into `ThemeMode` (`bg < 7` indicates dark background).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw `COLORFGBG` environment string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ThemeMode>` - Detected appearance mode when the background ANSI index parses cleanly.
+    #[must_use]
+    pub fn parse_colorfgbg_theme_hint(raw_value: &str) -> Option<ThemeMode> {
+        parse_colorfgbg_theme_hint(raw_value)
+    }
+
+    /// Queries the active host OS light/dark appearance mode via registered bridge or native platform FFI.
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeMode` - Live OS light or dark appearance preference.
+    #[must_use]
+    pub fn query_system_theme_mode() -> ThemeMode {
+        query_system_theme_mode()
+    }
+}

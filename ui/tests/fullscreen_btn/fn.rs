@@ -73,7 +73,7 @@ fn find_visible_button_by_label(app: &App, label: &str, ordinal: usize) -> Optio
 
 #[test]
 fn fullscreen_button_is_icon_only_with_zero_text_children_and_matches_echart_icons() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -86,8 +86,8 @@ fn fullscreen_button_is_icon_only_with_zero_text_children_and_matches_echart_ico
     let bounds: Rect = Rect::new(0.0, 0.0, FULLSCREEN_BTN_ICON_SIZE, FULLSCREEN_BTN_ICON_SIZE);
     let mut dl_enter: DisplayList = DisplayList::default();
     let mut dl_chart_enter: DisplayList = DisplayList::default();
-    draw_fullscreen_expand_icon(bounds, &mut dl_enter, enter_surface.get_fg());
-    draw_chart_toolbox_icon(
+    EuvFullscreenButton::draw_expand_icon(bounds, &mut dl_enter, enter_surface.get_fg());
+    EuvEChart::draw_toolbox_icon(
         ChartToolboxIcon::Fullscreen,
         bounds,
         &mut dl_chart_enter,
@@ -96,8 +96,8 @@ fn fullscreen_button_is_icon_only_with_zero_text_children_and_matches_echart_ico
     assert_eq!(dl_enter.get_commands(), dl_chart_enter.get_commands());
     let mut dl_exit: DisplayList = DisplayList::default();
     let mut dl_chart_exit: DisplayList = DisplayList::default();
-    draw_fullscreen_collapse_icon(bounds, &mut dl_exit, exit_surface.get_fg());
-    draw_chart_toolbox_icon(
+    EuvFullscreenButton::draw_collapse_icon(bounds, &mut dl_exit, exit_surface.get_fg());
+    EuvEChart::draw_toolbox_icon(
         ChartToolboxIcon::ExitFullscreen,
         bounds,
         &mut dl_chart_exit,
@@ -261,7 +261,7 @@ fn fullscreen_button_colors_are_wcag_compliant_and_hover_invariant_across_all_34
 
 #[test]
 fn fullscreen_button_toggle_updates_mode_a11y_and_exits_on_escape_and_back() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark);
@@ -372,7 +372,7 @@ fn fullscreen_button_toggle_updates_mode_a11y_and_exits_on_escape_and_back() {
 
 #[test]
 fn all_ui_fullscreen_components_share_identical_icon_only_enter_and_exit_buttons() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Stripe, ThemeMode::Light);
@@ -592,7 +592,7 @@ fn all_ui_fullscreen_components_share_identical_icon_only_enter_and_exit_buttons
 
 #[test]
 fn toolbar_surfaces_fullscreen_transitions_and_copy_auto_reset_work_uniformly() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     clear_provided_theme();
     for scheme in DesignScheme::all() {
@@ -614,7 +614,7 @@ fn toolbar_surfaces_fullscreen_transitions_and_copy_auto_reset_work_uniformly() 
             assert_eq!(tb_hover.get_border(), tb_idle.get_border());
             assert_eq!(tb_press.get_border(), tb_idle.get_border());
             assert!(contrast_ratio(tb_idle.get_fg(), tb_idle.get_bg()) >= CONTRAST_MIN_TEXT);
-            let hdr: SurfaceColors = resolve_toolbar_header_surface(palette);
+            let hdr: SurfaceColors = EuvFullscreenButton::resolve_toolbar_header_surface(palette);
             assert!(contrast_ratio(hdr.get_fg(), hdr.get_bg()) >= CONTRAST_MIN_TEXT);
         }
     }
@@ -714,7 +714,7 @@ fn toolbar_surfaces_fullscreen_transitions_and_copy_auto_reset_work_uniformly() 
 
 #[test]
 fn fullscreen_portal_reduced_motion_and_modal_copy_auto_reset_cover_all_paths() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     set_reduced_motion(true);
@@ -820,7 +820,7 @@ fn fullscreen_portal_reduced_motion_and_modal_copy_auto_reset_cover_all_paths() 
 #[test]
 fn code_block_and_mermaid_top_right_buttons_share_radius_colors_icon_size_order_and_live_theme_sync()
  {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     clear_provided_theme();
@@ -1199,7 +1199,8 @@ fn diff_viewer_json_tree_and_success_icon_align_with_code_block_toolbar_spec() {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
             let palette: ThemePalette = tokens.get_palette();
-            let success_icon_fg: Color = resolve_toolbar_success_icon_color(palette);
+            let success_icon_fg: Color =
+                EuvFullscreenButton::resolve_toolbar_success_icon_color(palette);
             for (hovered, pressed) in [(false, false), (true, false), (true, true)] {
                 let surface: SurfaceColors =
                     resolve_toolbar_action_surface(palette, hovered, pressed);
@@ -1214,18 +1215,19 @@ fn diff_viewer_json_tree_and_success_icon_align_with_code_block_toolbar_spec() {
     let mut low_contrast_palette: ThemePalette =
         ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light).get_palette();
     let _: &mut ThemePalette = low_contrast_palette.set_success(low_contrast_palette.get_card());
-    let fallback_fg: Color = resolve_toolbar_success_icon_color(low_contrast_palette);
+    let fallback_fg: Color =
+        EuvFullscreenButton::resolve_toolbar_success_icon_color(low_contrast_palette);
     let fallback_bg: Color =
         resolve_toolbar_action_surface(low_contrast_palette, true, true).get_bg();
     assert!(contrast_ratio(fallback_fg, fallback_bg) >= CONTRAST_MIN_TEXT);
     let mut empty_tree: SceneTree = SceneTree::default();
-    sync_toolbar_header_theme(
+    EuvFullscreenButton::sync_toolbar_header_theme(
         &mut empty_tree,
         ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark),
         (NodeId::default(), NodeId::default(), NodeId::default()),
         &[(NodeId::default(), NodeId::default())],
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let light_tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
@@ -1310,7 +1312,7 @@ fn diff_viewer_json_tree_and_success_icon_align_with_code_block_toolbar_spec() {
         let expected_tok: ThemeTokens = ThemeTokens::resolve(scheme, mode);
         let pal: ThemePalette = expected_tok.get_palette();
         let geo: ThemeGeometry = expected_tok.get_geometry();
-        let hdr_surf: SurfaceColors = resolve_toolbar_header_surface(pal);
+        let hdr_surf: SurfaceColors = EuvFullscreenButton::resolve_toolbar_header_surface(pal);
         let act_surf: SurfaceColors = resolve_toolbar_action_surface(pal, false, false);
         let (diff_add_pill, diff_add_txt): (NodeId, NodeId) =
             find_text_parent(&app, diff_cell.get(), "+1");
@@ -1400,7 +1402,7 @@ fn diff_viewer_json_tree_and_success_icon_align_with_code_block_toolbar_spec() {
 
 #[test]
 fn code_block_fullscreen_long_content_scrolls_vertically_with_gutter_in_sync() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     clear_provided_theme();

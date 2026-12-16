@@ -1316,3 +1316,156 @@ impl MobileSessionLifecycle {
         self.get_mut_touch_tracker()
     }
 }
+
+/// Static associated API wrappers on `PlatformCapabilities`.
+impl PlatformCapabilities {
+    /// Sanitizes browser-reported `env(safe-area-inset-*)` values against live display mode and viewport geometry so normal mobile browser tabs whose toolbar/status bar already sits above the `<canvas>` never create a blank top gap while preserving real notch, Dynamic Island, side-cutout, and home-indicator protection.
+    ///
+    /// # Arguments
+    ///
+    /// - `SafeAreaInsets` - Raw CSS safe-area insets reported by the browser.
+    /// - `bool` - `true` when running in PWA `standalone`/`fullscreen`/`minimal-ui` or DOM Fullscreen mode.
+    /// - `f32` - Effective large/layout CSS viewport height in logical pixels (`max(100lvh, clientHeight, innerHeight)`).
+    /// - `f32` - Orientation-aligned physical `window.screen` CSS axis height (`0.0` when unavailable).
+    /// - `f32` - Active `<canvas>` top offset in CSS pixels (`getBoundingClientRect().top.max(0.0)`).
+    ///
+    /// # Returns
+    ///
+    /// - `SafeAreaInsets` - Effective safe-area insets reflecting actual obstructions over the `<canvas>`.
+    #[must_use]
+    pub fn sanitize_web_safe_area_insets(
+        raw: SafeAreaInsets,
+        is_standalone_or_fullscreen: bool,
+        viewport_height: f32,
+        screen_axis_height: f32,
+        canvas_top_offset: f32,
+    ) -> SafeAreaInsets {
+        sanitize_web_safe_area_insets(
+            raw,
+            is_standalone_or_fullscreen,
+            viewport_height,
+            screen_axis_height,
+            canvas_top_offset,
+        )
+    }
+}
+
+/// Extended static associated API wrappers on `PlatformCapabilities`.
+impl PlatformCapabilities {
+    /// Selects the highest-refresh `DisplayModeInfo` matching `current`'s physical resolution without imposing a 60Hz cap.
+    ///
+    /// # Arguments
+    ///
+    /// - `DisplayModeInfo` - Currently active hardware display mode.
+    /// - `&[DisplayModeInfo]` - All display modes reported by the OS (`Display.getSupportedModes()`).
+    ///
+    /// # Returns
+    ///
+    /// - `DisplayModeInfo` - Preferred mode carrying the highest refresh rate at the native resolution.
+    #[must_use]
+    pub fn select_highest_refresh_mode(
+        current: DisplayModeInfo,
+        supported: &[DisplayModeInfo],
+    ) -> DisplayModeInfo {
+        select_highest_refresh_mode(current, supported)
+    }
+
+    /// Resolves safe-area insets in logical dp, guaranteeing cold-start and Atomic Island / Dynamic Island clearance when not fullscreen.
+    ///
+    /// # Arguments
+    ///
+    /// - `SafeAreaInsets` - Live visible window insets reported by the OS.
+    /// - `SafeAreaInsets` - Visibility-ignoring system bar and cutout insets (`getInsetsIgnoringVisibility`).
+    /// - `f32` - Maximum top cutout / island bounding-rect bottom edge in logical dp.
+    /// - `f32` - Cold-start fallback status-bar height in logical dp (`status_bar_height` dimen or `statusBarFrame`).
+    /// - `bool` - Whether true edge-to-edge immersive fullscreen mode is currently active.
+    ///
+    /// # Returns
+    ///
+    /// - `SafeAreaInsets` - Sanitized safe-area insets (`0` on all edges in fullscreen; cleared top/cutout otherwise).
+    #[must_use]
+    pub fn resolve_mobile_safe_area(
+        visible: SafeAreaInsets,
+        ignoring_visibility: SafeAreaInsets,
+        cutout_bounding_top_dp: f32,
+        fallback_status_bar_dp: f32,
+        immersive_fullscreen: bool,
+    ) -> SafeAreaInsets {
+        resolve_mobile_safe_area(
+            visible,
+            ignoring_visibility,
+            cutout_bounding_top_dp,
+            fallback_status_bar_dp,
+            immersive_fullscreen,
+        )
+    }
+
+    /// Converts raw Android physical-pixel window insets, cutout rects, and status-bar fallback into logical `SafeAreaInsets`.
+    ///
+    /// # Arguments
+    ///
+    /// - `[i32; 4]` - Visible insets `[top, right, bottom, left]` in physical pixels.
+    /// - `[i32; 4]` - Ignoring-visibility insets `[top, right, bottom, left]` in physical pixels.
+    /// - `i32` - Maximum top display-cutout / Atomic Island bounding-rect bottom edge in physical pixels.
+    /// - `i32` - Fallback Android `status_bar_height` system dimen in physical pixels.
+    /// - `f32` - Active display density scale (`displayMetrics.density`).
+    /// - `bool` - Whether immersive fullscreen mode is active.
+    ///
+    /// # Returns
+    ///
+    /// - `SafeAreaInsets` - Resolved logical-dp safe-area insets.
+    #[must_use]
+    pub fn resolve_safe_area_from_px(
+        visible_px: [i32; 4],
+        ignoring_visibility_px: [i32; 4],
+        cutout_max_bottom_px: i32,
+        fallback_status_bar_px: i32,
+        density: f32,
+        immersive_fullscreen: bool,
+    ) -> SafeAreaInsets {
+        resolve_safe_area_from_px(
+            visible_px,
+            ignoring_visibility_px,
+            cutout_max_bottom_px,
+            fallback_status_bar_px,
+            density,
+            immersive_fullscreen,
+        )
+    }
+
+    /// Parses a single browser CSS safe-area pixel length (e.g. `"0px"`, `"47px"`, `"59.5px"`) into logical pixels without ever fabricating a non-zero fallback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw CSS computed property value string from `getComputedStyle`.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Exact finite inset in logical CSS pixels (`0.0` when unset, `"0px"`, unexpanded `env(...)`, negative, or non-finite).
+    #[must_use]
+    pub fn parse_css_safe_area_px(raw: &str) -> f32 {
+        parse_css_safe_area_px(raw)
+    }
+
+    /// Parses four browser CSS `env(safe-area-inset-*)` computed strings into `SafeAreaInsets`, returning strictly `0.0` for any edge without a real inset.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Computed top safe-area inset CSS string.
+    /// - `&str` - Computed right safe-area inset CSS string.
+    /// - `&str` - Computed bottom safe-area inset CSS string.
+    /// - `&str` - Computed left safe-area inset CSS string.
+    ///
+    /// # Returns
+    ///
+    /// - `SafeAreaInsets` - Sanitized browser safe-area insets.
+    #[must_use]
+    pub fn parse_web_safe_area_css(
+        top: &str,
+        right: &str,
+        bottom: &str,
+        left: &str,
+    ) -> SafeAreaInsets {
+        parse_web_safe_area_css(top, right, bottom, left)
+    }
+}

@@ -101,7 +101,7 @@ fn docs_footer_renders_icp_last_repo_links_and_symmetrical_pipe_separators() {
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1200, 800).clone());
     let mut app: App = App::headless(config_spec).expect("headless app");
-    let footer_root: NodeId = app.mount(move || mount_docs_footer(&site, tokens));
+    let footer_root: NodeId = app.mount(move || DocsViewerState::mount_footer(&site, tokens));
     let _: FrameStats = app.step_frame().expect("frame");
     let (row_count, texts, pipe_gaps): (usize, Vec<String>, Vec<(f32, f32)>) =
         app.get_scene().with_read(
@@ -172,9 +172,18 @@ fn docs_asset_base_and_portable_locale_switch_hrefs_work_on_root_and_subpath() {
     assert_eq!(asset_base_for_locale_prefix("/en/"), "../");
     assert_eq!(asset_base_for_locale_prefix("/ja/"), "../");
     assert_eq!(asset_base_for_locale_prefix("/zh/v2/"), "../../");
-    assert_eq!(resolve_locale_switch_href("/", "/en/"), "./en/");
-    assert_eq!(resolve_locale_switch_href("/en/", "/"), "../");
-    assert_eq!(resolve_locale_switch_href("/en/", "/ja/"), "../ja/");
+    assert_eq!(
+        DocsViewerState::resolve_locale_switch_href("/", "/en/"),
+        "./en/"
+    );
+    assert_eq!(
+        DocsViewerState::resolve_locale_switch_href("/en/", "/"),
+        "../"
+    );
+    assert_eq!(
+        DocsViewerState::resolve_locale_switch_href("/en/", "/ja/"),
+        "../ja/"
+    );
 }
 
 #[test]
@@ -194,8 +203,8 @@ fn docs_parse_catalog_artifacts_supports_nested_success_data_envelope() {
             }}
         }}"#
     );
-    let parsed: Vec<DocsCatalogArtifact> =
-        parse_catalog_artifacts_json(&payload).expect("nested data envelope must parse");
+    let parsed: Vec<DocsCatalogArtifact> = DocsViewerState::parse_catalog_artifacts_json(&payload)
+        .expect("nested data envelope must parse");
     assert_eq!(parsed.len(), 4);
     assert_eq!(parsed[0].get_name(), "docs");
     assert_eq!(parsed[1].get_name(), "docs-pages/docs");
@@ -203,7 +212,7 @@ fn docs_parse_catalog_artifacts_supports_nested_success_data_envelope() {
     assert_eq!(parsed[2].get_name(), "euv");
     assert_eq!(parsed[3].get_name(), "euv-dev/euv");
     let err_payload: &str = r#"{"success": false, "data": {"count": 0, "artifacts": []}}"#;
-    assert!(parse_catalog_artifacts_json(err_payload).is_err());
+    assert!(DocsViewerState::parse_catalog_artifacts_json(err_payload).is_err());
 }
 
 fn find_visible_a11y_point(app: &App, label: &str) -> Option<Point> {
@@ -255,9 +264,9 @@ fn click_point_headless(app: &mut App, point_coords: Point) {
 
 #[test]
 fn docs_home_cards_have_zero_open_button_and_click_opens_new_tab() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let home_md: &str = "---\nhome: true\ntitle: 首页\nheroText: vshengbro\nfeatures:\n  - title: euv Framework\n    details: Zero-WebView Rust UI\n    link: https://github.com/euv-dev/euv\n---\n";
-    let home_page: DocPage = parse_markdown_page("/", "General", home_md);
+    let home_page: DocPage = DocPage::parse_markdown("/", "General", home_md);
     let site: DocSite = DocSite::new("vshengbro".to_string(), "docs".to_string(), vec![home_page]);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(
@@ -310,13 +319,13 @@ fn docs_home_cards_have_zero_open_button_and_click_opens_new_tab() {
 
 #[test]
 fn docs_topbar_locale_dropdown_palette_dropdown_brand_home_and_no_sidebar_search() {
-    reset_reactive_runtime();
-    let p_home: DocPage = parse_markdown_page(
+    ReactiveRuntime::reset();
+    let p_home: DocPage = DocPage::parse_markdown(
         "/",
         "General",
         "---\ntitle: Home\n---\n# Home\n\nWelcome.\n",
     );
-    let p_guide: DocPage = parse_markdown_page(
+    let p_guide: DocPage = DocPage::parse_markdown(
         "/guide/intro",
         "Guide",
         "---\ntitle: Intro\n---\n## Overview\n\n### Details\n\nBody text.\n",
@@ -412,7 +421,7 @@ fn docs_topbar_locale_dropdown_palette_dropdown_brand_home_and_no_sidebar_search
 
 #[test]
 fn docs_filesystem_catalog_tree_frontmatter_password_and_right_tree_toc() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let stamp: u128 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|delta_val: Duration| delta_val.as_nanos())
@@ -461,7 +470,7 @@ fn docs_filesystem_catalog_tree_frontmatter_password_and_right_tree_toc() {
         tmp_dir.join("essay/private/2025/11-23.md"),
         "---\ntitle: 2025-11-23\ndate: 2025-11-23\ncategory:\n  - diary\n---\nSecret diary content.\n",
     );
-    let site: DocSite = load_doc_site(&tmp_dir).expect("load nested tree");
+    let site: DocSite = DocSite::load(&tmp_dir).expect("load nested tree");
     let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
     let tree: Vec<DocCatalogNode> = site.catalog_tree();
     assert_eq!(tree[0].try_get_route().as_deref(), Some("/"));
@@ -595,7 +604,7 @@ fn docs_filesystem_catalog_tree_frontmatter_password_and_right_tree_toc() {
 
 #[test]
 fn docs_cohesion_non_bold_sticky_toc_scrollspy_sidebar_scroll_autohide_and_logo() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let stamp: u128 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|delta_val: Duration| delta_val.as_nanos())
@@ -634,13 +643,13 @@ fn docs_cohesion_non_bold_sticky_toc_scrollspy_sidebar_scroll_autohide_and_logo(
         "---\ntitle: 末尾目录\norder: 99\n---\n",
     );
     let _: io::Result<()> = fs::write(tmp_dir.join("z-last/deep/target.md"), deep_md);
-    let site: DocSite = load_doc_site(&tmp_dir).expect("load cohesion site");
+    let site: DocSite = DocSite::load(&tmp_dir).expect("load cohesion site");
     let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
     let (essay_resolved, _): (String, Option<String>) =
-        normalize_docs_history_target(&site, "#/essay/", "/");
+        DocsViewerState::normalize_history_target(&site, "#/essay/", "/");
     assert_eq!(essay_resolved, "/essay/public/hello");
     let (anchor_route, anchor_slug): (String, Option<String>) =
-        normalize_docs_history_target(&site, "#/z-last/deep/target#gamma-section", "/");
+        DocsViewerState::normalize_history_target(&site, "#/z-last/deep/target#gamma-section", "/");
     assert_eq!(anchor_route, "/z-last/deep/target");
     assert_eq!(anchor_slug.as_deref(), Some("gamma-section"));
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -822,7 +831,7 @@ fn docs_cohesion_non_bold_sticky_toc_scrollspy_sidebar_scroll_autohide_and_logo(
         toc_pinned_ok,
         "right TOC must stick inside viewport bounds during article scroll"
     );
-    let html: String = render_wasm_locale_shell_html(
+    let html: String = DocsBuildOptions::render_wasm_locale_shell_html(
         "zh-CN",
         "vshengbro",
         "Docs",
@@ -862,15 +871,15 @@ fn docs_locale_switch_preserves_active_route_and_anchor() {
         "/pages/docs/en/"
     );
     assert_eq!(
-        resolve_site_root_from_pathname("/pages/docs/en", "/en/"),
+        DocsViewerState::resolve_site_root_from_pathname("/pages/docs/en", "/en/"),
         "/pages/docs/"
     );
     assert_eq!(
-        resolve_site_root_from_pathname("/pages/docs/en/index.html", "/en/"),
+        DocsViewerState::resolve_site_root_from_pathname("/pages/docs/en/index.html", "/en/"),
         "/pages/docs/"
     );
     assert_eq!(
-        resolve_site_root_from_pathname("/pages/docs", "/"),
+        DocsViewerState::resolve_site_root_from_pathname("/pages/docs", "/"),
         "/pages/docs/"
     );
     let snap_raw: String = format_docs_scroll_snapshot("/euv/ui/component/button", 312.5, "props");
@@ -904,22 +913,25 @@ fn docs_locale_switch_preserves_active_route_and_anchor() {
         ],
     );
     site.set_locale_prefix("/en/".to_string());
-    let (route, anchor): (String, Option<String>) =
-        normalize_docs_history_target(&site, "#/euv/ui/component/button#props", "/pages/docs/en/");
+    let (route, anchor): (String, Option<String>) = DocsViewerState::normalize_history_target(
+        &site,
+        "#/euv/ui/component/button#props",
+        "/pages/docs/en/",
+    );
     assert_eq!(route, "/euv/ui/component/button");
     assert_eq!(anchor.as_deref(), Some("props"));
     let (fallback_route, fallback_anchor): (String, Option<String>) =
-        normalize_docs_history_target(&site, "#/missing/page#sec", "/pages/docs/en/");
+        DocsViewerState::normalize_history_target(&site, "#/missing/page#sec", "/pages/docs/en/");
     assert_eq!(fallback_route, "/");
     assert_eq!(fallback_anchor, None);
 }
 
 #[test]
 fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_text() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let mut md: String = String::from("# Architecture\n\n");
     let filler: &str = "Paragraph explaining deterministic layout, ScrollSpy coordinate framing, and reactive state persistence.\n\n";
     md.push_str("## Intro Section\n\n");
@@ -1115,10 +1127,10 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
             "clicking right TOC '{toc_label}' must keep '{expected_slug}' active even near page bottom"
         );
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let state_reload: DocsViewerState = DocsViewerState::new(
         site,
         Signal::new("/guide/arch".to_string()),
@@ -1163,10 +1175,10 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
 
 #[test]
 fn docs_sidebar_last_item_bottom_gap_matches_compact_spacer() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let stamp: u128 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|delta_val: Duration| delta_val.as_nanos())
@@ -1186,7 +1198,7 @@ fn docs_sidebar_last_item_bottom_gap_matches_compact_spacer() {
             ),
         );
     }
-    let site: DocSite = load_doc_site(&tmp_dir).expect("load sidebar gap site");
+    let site: DocSite = DocSite::load(&tmp_dir).expect("load sidebar gap site");
     let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(
@@ -1261,8 +1273,8 @@ fn docs_pc_persistent_navbar_sticky_toc_and_ultrawide_centered_layout() {
         "---\ntitle: Ultrawide Layout Spec\norder: 1\n---\n## Overview\n\n{long_para}\n\n{long_para}\n\n## Architecture\n\n{long_para}\n\n{long_para}\n\n## Rendering\n\n{long_para}\n\n{long_para}\n\n## Verification\n\n{long_para}\n\n{long_para}\n"
     );
     let home_page: DocPage =
-        parse_markdown_page("/", "Home", "---\nhome: true\ntitle: Home\n---\nWelcome.\n");
-    let article_page: DocPage = parse_markdown_page("/guide/layout", "Guide", &article_md);
+        DocPage::parse_markdown("/", "Home", "---\nhome: true\ntitle: Home\n---\nWelcome.\n");
+    let article_page: DocPage = DocPage::parse_markdown("/guide/layout", "Guide", &article_md);
     let site: DocSite = DocSite::new(
         "Euv Docs".to_string(),
         "Docs".to_string(),
@@ -1270,10 +1282,10 @@ fn docs_pc_persistent_navbar_sticky_toc_and_ultrawide_centered_layout() {
     );
     let viewports: [(u32, u32); 4] = [(1440, 800), (1920, 1080), (2560, 1440), (3840, 2160)];
     for &(vp_w, vp_h) in viewports.iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         EuvOverlayStack::clear();
-        reset_fullscreen_state();
-        clear_provided_theme();
+        EuvFullscreenContext::reset();
+        UiThemeState::clear_provided();
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
         let state: DocsViewerState = DocsViewerState::new(
             site.clone(),
@@ -1437,7 +1449,7 @@ fn docs_static_html_generator_pc_layout_sticky_toc_logo_and_unified_link_hover()
 
 #[test]
 fn docs_footer_hyperlink_hover_highlights_whole_link_uniformly() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut site: DocSite = DocSite::new("vshengbro".to_string(), "docs".to_string(), Vec::new());
     site.set_footer("MIT 许可".to_string());
     let icp: DocFooterItem = DocFooterItem::new(
@@ -1451,7 +1463,7 @@ fn docs_footer_hyperlink_hover_highlights_whole_link_uniformly() {
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1200, 800).clone());
     let mut app: App = App::headless(config_spec).expect("headless footer hover app");
-    let footer_root: NodeId = app.mount(move || mount_docs_footer(&site, tokens));
+    let footer_root: NodeId = app.mount(move || DocsViewerState::mount_footer(&site, tokens));
     let _: FrameStats = app.step_frame().expect("initial footer frame");
     let (link_node, link_bounds): (NodeId, Rect) = app.get_scene().with_read(
         |tree: &SceneTree| {
@@ -1546,8 +1558,8 @@ fn docs_footer_hyperlink_hover_highlights_whole_link_uniformly() {
 
 #[test]
 fn wasm_docs_route_switch_always_reveals_hidden_top_and_bottom_nav_chrome() {
-    reset_reactive_runtime();
-    set_reduced_motion(true);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
     let stamp: u128 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|delta_val: Duration| delta_val.as_nanos())
@@ -1568,7 +1580,7 @@ fn wasm_docs_route_switch_always_reveals_hidden_top_and_bottom_nav_chrome() {
         tmp_dir.join("api.md"),
         long_md.replacen("title: Guide", "title: API", 1),
     );
-    let site: DocSite = load_doc_site(&tmp_dir).expect("load docs route reveal site");
+    let site: DocSite = DocSite::load(&tmp_dir).expect("load docs route reveal site");
     let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(
@@ -1673,7 +1685,7 @@ fn wasm_docs_route_switch_always_reveals_hidden_top_and_bottom_nav_chrome() {
         let _: FrameStats = app.step_frame().expect("scroll down api");
     }
     assert_eq!(inspect_docs_chrome(&app), (false, false));
-    let _: String = apply_docs_history_navigation(&mut app, &state, "#/", "/");
+    let _: String = DocsViewerState::apply_history_navigation(&mut app, &state, "#/", "/");
     let _: FrameStats = app.step_frame().expect("history nav 1");
     let _: FrameStats = app.step_frame().expect("history nav 2");
     assert_eq!(
@@ -1681,7 +1693,7 @@ fn wasm_docs_route_switch_always_reveals_hidden_top_and_bottom_nav_chrome() {
         (true, false),
         "browser history/hashchange navigation in Docs must reveal top navbar with zero mobile bottom nav"
     );
-    set_reduced_motion(false);
+    ThemeTokens::set_reduced_motion(false);
 }
 
 #[test]
@@ -1704,7 +1716,7 @@ fn docs_hover_invariance_css_and_toc_scroll_chain_consistency() {
         ".copy-btn{display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 8px;border:1px solid var(--border);background:var(--card);color:var(--fg);border-radius:var(--radius-sm);font-size:11px;font-weight:600;box-shadow:var(--shadow);cursor:pointer}"
     ));
     assert!(HTML_STYLES_AND_HEAD_END.contains(".copy-btn:hover{background:var(--toolbar-hover)}"));
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tmp_dir: PathBuf = env::temp_dir().join("euv_docs_hover_toc_consistency_test");
     let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
     let _: io::Result<()> = fs::create_dir_all(&tmp_dir);
@@ -1712,7 +1724,7 @@ fn docs_hover_invariance_css_and_toc_scroll_chain_consistency() {
         tmp_dir.join("index.md"),
         "---\ntitle: Guide\nsite:\n  title: Euv Docs\n---\n\n## Overview\n\nBody paragraph.\n\n## Very Long Heading Title That Wraps Across Two Lines Inside Narrow Right TOC\n\nMore details.\n",
     );
-    let site: DocSite = load_doc_site(&tmp_dir).expect("load docs consistency site");
+    let site: DocSite = DocSite::load(&tmp_dir).expect("load docs consistency site");
     let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(
@@ -1751,15 +1763,15 @@ fn docs_hover_invariance_css_and_toc_scroll_chain_consistency() {
         true,
     );
     assert!(!toc_scroll_traps);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn docs_home_hides_sidebar_projects_scope_sidebar_and_topbar_directory_page_shows_full_tree() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let stamp: u128 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|delta_val: Duration| delta_val.as_nanos())
@@ -1788,7 +1800,7 @@ fn docs_home_hides_sidebar_projects_scope_sidebar_and_topbar_directory_page_show
         src_dir.join("beta/api.md"),
         "---\ntitle: Beta API\norder: 2\n---\n# Beta API\n",
     );
-    let site: DocSite = load_doc_site(&src_dir).expect("load multi-project site");
+    let site: DocSite = DocSite::load(&src_dir).expect("load multi-project site");
     let _: GeneratedSiteReport =
         build_docs_bundle(&src_dir, &out_dir, &DocsBuildOptions::default())
             .expect("build static multi-project docs");
@@ -1873,16 +1885,16 @@ fn docs_home_hides_sidebar_projects_scope_sidebar_and_topbar_directory_page_show
             .contains_key("/beta/api")
     );
     let (norm_dir, _): (String, Option<String>) =
-        normalize_docs_history_target(state.get_site(), "#/directory", "/");
+        DocsViewerState::normalize_history_target(state.get_site(), "#/directory", "/");
     assert_eq!(norm_dir, DOCS_DIRECTORY_ROUTE);
 }
 
 #[test]
 fn docs_catalog_sha_copy_auto_resets_and_topbar_controls_share_outline_surface() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let outline_idle: SurfaceColors = tokens.get_palette().interaction_colors(
         InteractionRole::OutlineSurface,
@@ -1891,7 +1903,7 @@ fn docs_catalog_sha_copy_auto_resets_and_topbar_controls_share_outline_surface()
         false,
     );
     let home_page: DocPage =
-        parse_markdown_page("/", "Home", "---\nhome: true\ntitle: Home\n---\nHi\n");
+        DocPage::parse_markdown("/", "Home", "---\nhome: true\ntitle: Home\n---\nHi\n");
     let site: DocSite = DocSite::new("Euv".to_string(), "Docs".to_string(), vec![home_page]);
     let state: DocsViewerState = DocsViewerState::new(
         site,
@@ -2014,10 +2026,10 @@ fn docs_catalog_sha_copy_auto_resets_and_topbar_controls_share_outline_surface()
 
 #[test]
 fn docs_directory_locales_clean_urls_and_initial_route_cover_all_branches() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let stamp: u128 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed: Duration| elapsed.as_nanos())
@@ -2037,7 +2049,7 @@ fn docs_directory_locales_clean_urls_and_initial_route_cover_all_branches() {
         src_dir.join("gamma/sub/topic.md"),
         "---\ntitle: Gamma Topic\n---\n# Gamma Topic\n",
     );
-    let base_site: DocSite = load_doc_site(&src_dir).expect("load clean url site");
+    let base_site: DocSite = DocSite::load(&src_dir).expect("load clean url site");
     let mut build_opts: DocsBuildOptions = DocsBuildOptions::default();
     let _: &mut DocsBuildOptions = build_opts.set_clean_urls(true);
     let _: GeneratedSiteReport =
@@ -2086,10 +2098,10 @@ fn docs_directory_locales_clean_urls_and_initial_route_cover_all_branches() {
 
 #[test]
 fn docs_no_toc_caps_content_and_blocks_auto_expand_vertically_with_horizontal_scroll() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let long_code_line: String = "pub const HYPERLANE_SERVER_CONFIG_ENDPOINT_DEFAULT: &str = \"https://docs.devhub.vip/hyperlane/configuration/server-runtime-tuning-and-http2-keepalive-pipeline?enable_tls=true&max_concurrent_streams=4096&keepalive_timeout_ms=60000&compression=zstd_brotli_gzip&zero_copy_sendfile=true\";".to_string();
     let mut table_rows: String = String::from(
         "| Option Key | Runtime Subsystem | Default Value | Minimum | Maximum | Hot Reload | Persistence | Notes |\n| :--- | :--- | :--- | ---: | ---: | :--- | :--- | :--- |\n",
@@ -2102,7 +2114,8 @@ fn docs_no_toc_caps_content_and_blocks_auto_expand_vertically_with_horizontal_sc
     let no_toc_md: String = format!(
         "---\ntitle: Hyperlane Runtime Configuration\n---\n\n```rust\n{long_code_line}\nlet workers: usize = 16;\nlet backlog: usize = 4096;\nlet timeout_ms: u64 = 30000;\n```\n\n{table_rows}\n```mermaid\ngraph LR\n    A[Client Ingress Gateway] --> B[TLS Termination Proxy]\n    B --> C[HTTP2 Multiplexer]\n    C --> D[Hyperlane Router Core]\n    D --> E[Middleware Auth Filter]\n    E --> F[Async Worker Pool]\n    F --> G[Upstream Database Pool]\n    G --> H[Observability Metrics Sink]\n```\n\n$$\n\\sum_{{k=1}}^{{N}} \\frac{{\\alpha_k \\cdot \\beta_k + \\gamma_k \\cdot \\delta_k}}{{\\sqrt{{\\lambda_k^2 + \\mu_k^2 + \\nu_k^2 + \\omega_k^2}}}} = \\int_{{0}}^{{\\infty}} e^{{-s t}} \\cdot \\left( \\mathcal{{F}}(t) + \\mathcal{{G}}(t) + \\mathcal{{H}}(t) \\right) dt\n$$\n"
     );
-    let no_toc_page: DocPage = parse_markdown_page("/hyperlane/config", "Hyperlane", &no_toc_md);
+    let no_toc_page: DocPage =
+        DocPage::parse_markdown("/hyperlane/config", "Hyperlane", &no_toc_md);
     assert!(no_toc_page.get_toc().is_empty());
     let site: DocSite = DocSite::new(
         "Docs Hub".to_string(),
@@ -2253,10 +2266,10 @@ fn docs_no_toc_caps_content_and_blocks_auto_expand_vertically_with_horizontal_sc
 
 #[test]
 fn docs_multi_route_sticky_toc_viewport_clamp_section_pagination_home_directory_and_lazy_search() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let stamp: u128 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed: Duration| elapsed.as_nanos())
@@ -2310,7 +2323,7 @@ fn docs_multi_route_sticky_toc_viewport_clamp_section_pagination_home_directory_
             ),
         );
     }
-    let site: DocSite = load_doc_site(&src_dir).expect("load multi-project docs site");
+    let site: DocSite = DocSite::load(&src_dir).expect("load multi-project docs site");
     assert_eq!(site.section_ordered_routes("/"), Vec::<String>::new());
     assert_eq!(
         site.section_ordered_routes(DOCS_DIRECTORY_ROUTE),
@@ -2637,8 +2650,8 @@ fn docs_multi_route_sticky_toc_viewport_clamp_section_pagination_home_directory_
             .iter()
             .any(|t: &String| t.contains("Alpha Guide A"))
     );
-    let report: GeneratedSiteReport =
-        generate_static_docs(&site, &out_dir).expect("generate static site with 28 pages");
+    let report: GeneratedSiteReport = DocsBuildOptions::generate_static_docs(&site, &out_dir)
+        .expect("generate static site with 28 pages");
     assert!(report.get_page_count() >= 25);
     let search_idx_json: String =
         fs::read_to_string(out_dir.join("search-index.json")).expect("lazy search-index.json");
@@ -2667,10 +2680,10 @@ fn docs_multi_route_sticky_toc_viewport_clamp_section_pagination_home_directory_
 
 #[test]
 fn docs_no_toc_long_code_block_page_scrolls_vertically() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let stamp: u128 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed: Duration| elapsed.as_nanos())
@@ -2701,7 +2714,7 @@ fn docs_no_toc_long_code_block_page_scrolls_vertically() {
     }
     yaml_body.push_str("```\n");
     let _: io::Result<()> = fs::write(tmp_dir.join("essay/public/2026/07-12.md"), &yaml_body);
-    let site: DocSite = load_doc_site(&tmp_dir).expect("load no-toc code block site");
+    let site: DocSite = DocSite::load(&tmp_dir).expect("load no-toc code block site");
     let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(
@@ -2848,11 +2861,11 @@ fn docs_no_toc_long_code_block_scrolls_inside_capped_prose_and_mobile() {
         }
         yaml_body.push_str("```\n");
         let _: io::Result<()> = fs::write(tmp_dir.join("essay/public/2026/07-12.md"), &yaml_body);
-        let site: DocSite = load_doc_site(&tmp_dir).expect("load no-toc site");
+        let site: DocSite = DocSite::load(&tmp_dir).expect("load no-toc site");
         let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
         site
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let desktop_site: DocSite = build_no_toc_site("desktop_margins_code");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let desktop_state: DocsViewerState = DocsViewerState::new(
@@ -2957,7 +2970,7 @@ fn docs_no_toc_long_code_block_scrolls_inside_capped_prose_and_mobile() {
         after_up_y < after_right_margin_y - 100.0,
         "desktop upward wheel must scroll back up: before={after_right_margin_y:.2}, after={after_up_y:.2}"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mobile_site: DocSite = build_no_toc_site("mobile_touch_wheel");
     let mobile_state: DocsViewerState = DocsViewerState::new(
         mobile_site,
@@ -3045,9 +3058,9 @@ fn docs_no_toc_long_code_block_scrolls_inside_capped_prose_and_mobile() {
 
 #[test]
 fn docs_right_toc_row_text_is_vertically_centered_in_idle_hover_and_active_states() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let md_body: String = "---\ntitle: 韩国旅行\norder: 3\n---\n\n## 2026.02.16 - 2026.02.19\n\n### 首尔\n\n首尔行程记录。\n\n## 2026.02.19 - 2026.02.22\n\n### 济州岛\n\n济州岛行程记录。\n\n## 2026.04.29 - 2026.05.01\n\n### 釜山\n\n釜山行程记录。\n".to_string();
-    let parsed: DocPage = parse_markdown_page("/essay/public/2026/06-09", "essay", &md_body);
+    let parsed: DocPage = DocPage::parse_markdown("/essay/public/2026/06-09", "essay", &md_body);
     let site: DocSite = DocSite::new("docs".to_string(), "essay".to_string(), vec![parsed]);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(
@@ -3206,8 +3219,8 @@ fn docs_right_toc_row_text_is_vertically_centered_in_idle_hover_and_active_state
 #[test]
 fn docs_multi_image_article_scroll_preserves_all_fourteen_images_without_flicker_or_loading_buttons()
  {
-    reset_reactive_runtime();
-    clear_network_image_cache();
+    ReactiveRuntime::reset();
+    Context::clear_network_image_cache();
     let mut md_lines: Vec<String> = Vec::new();
     let sections: [(&str, &str, usize); 5] = [
         ("2026.02.16 - 2026.02.19", "首尔", 2),
@@ -3239,7 +3252,7 @@ fn docs_multi_image_article_scroll_preserves_all_fourteen_images_without_flicker
         "---\ntitle: 韩国旅行\norder: 3\n---\n\n{}",
         md_lines.join("\n")
     );
-    let parsed: DocPage = parse_markdown_page("/essay/public/2026/06-09", "essay", &md_body);
+    let parsed: DocPage = DocPage::parse_markdown("/essay/public/2026/06-09", "essay", &md_body);
     let site: DocSite = DocSite::new("docs".to_string(), "essay".to_string(), vec![parsed]);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(
@@ -3281,7 +3294,7 @@ fn docs_multi_image_article_scroll_preserves_all_fourteen_images_without_flicker
             px[2] = b_ch;
             px[3] = 255;
         }
-        cache_network_image(url, ImageBuffer::new(640, 480, rgba));
+        Context::cache_network_image(url, ImageBuffer::new(640, 480, rgba));
     }
     let mut cfg_loaded: AppConfig = AppConfig::default();
     cfg_loaded.set_window(WindowConfig::default().set_size(1440, 800).clone());
@@ -3387,31 +3400,31 @@ fn docs_multi_image_article_scroll_preserves_all_fourteen_images_without_flicker
         seen_any_visible_image_steps >= 10,
         "scroll sweep must traverse through visible images across the article, saw {seen_any_visible_image_steps}"
     );
-    clear_network_image_cache();
+    Context::clear_network_image_cache();
 }
 
 #[test]
 fn docs_home_tiles_have_uniform_fixed_height_and_exact_card_hover_bounds() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let home_md: String = "---\nhome: true\ntitle: Hub\nheroText: Hub\ntagline: Docs Hub\nfeatures:\n  - title: Short Card\n    details: One short line.\n    link: /short-tool\n  - title: Medium Card\n    details: Medium summary spanning two lines for realistic card comparison across the grid row.\n    link: /medium-tool\n  - title: Tall Card\n    details: Very long feature description spanning multiple lines with extra context about workspace pipelines, automated verification, deterministic builds, and cross-platform rendering across desktop and mobile viewports.\n    link: /tall-tool\n---\n".to_string();
-    let mut home_page: DocPage = parse_markdown_page("/", "home", &home_md);
+    let mut home_page: DocPage = DocPage::parse_markdown("/", "home", &home_md);
     home_page.set_source_meta("README.md".to_string(), true);
-    let mut p1: DocPage = parse_markdown_page(
+    let mut p1: DocPage = DocPage::parse_markdown(
         "/alpha",
         "alpha",
         "---\ntitle: Alpha\ndescription: Short.\n---\n# Alpha\n",
     );
     p1.set_source_meta("alpha/README.md".to_string(), true);
-    let mut p2: DocPage = parse_markdown_page(
+    let mut p2: DocPage = DocPage::parse_markdown(
         "/beta",
         "beta",
         "---\ntitle: Beta\ndescription: Very long project summary covering multi-platform rendering, reactive signals, layout caching, and deterministic verification protocols across every supported target.\n---\n# Beta\n",
     );
     p2.set_source_meta("beta/README.md".to_string(), true);
-    let mut p3: DocPage = parse_markdown_page(
+    let mut p3: DocPage = DocPage::parse_markdown(
         "/gamma",
         "gamma",
         "---\ntitle: Gamma\ndescription: Mid summary.\n---\n# Gamma\n",
@@ -3556,35 +3569,35 @@ fn docs_home_tiles_have_uniform_fixed_height_and_exact_card_hover_bounds() {
 
 #[test]
 fn docs_home_directory_uses_euv_tree_collapsed_to_level_one_by_default() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
-    let mut home_page: DocPage = parse_markdown_page(
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
+    let mut home_page: DocPage = DocPage::parse_markdown(
         "/",
         "home",
         "---\nhome: true\ntitle: Tree Hub\n---\nWelcome.\n",
     );
     home_page.set_source_meta("README.md".to_string(), true);
-    let mut alpha_idx: DocPage = parse_markdown_page(
+    let mut alpha_idx: DocPage = DocPage::parse_markdown(
         "/alpha",
         "alpha",
         "---\ntitle: Alpha Project\norder: 1\n---\n# Alpha\n",
     );
     alpha_idx.set_source_meta("alpha/README.md".to_string(), true);
-    let mut alpha_guide: DocPage = parse_markdown_page(
+    let mut alpha_guide: DocPage = DocPage::parse_markdown(
         "/alpha/guide",
         "alpha",
         "---\ntitle: Alpha Guide\norder: 2\n---\n# Guide\n",
     );
     alpha_guide.set_source_meta("alpha/guide.md".to_string(), false);
-    let mut beta_idx: DocPage = parse_markdown_page(
+    let mut beta_idx: DocPage = DocPage::parse_markdown(
         "/beta",
         "beta",
         "---\ntitle: Beta Project\norder: 1\n---\n# Beta\n",
     );
     beta_idx.set_source_meta("beta/README.md".to_string(), true);
-    let mut beta_api: DocPage = parse_markdown_page(
+    let mut beta_api: DocPage = DocPage::parse_markdown(
         "/beta/api",
         "beta",
         "---\ntitle: Beta API\norder: 2\n---\n# API\n",
@@ -3639,19 +3652,19 @@ fn docs_home_directory_uses_euv_tree_collapsed_to_level_one_by_default() {
 
 #[test]
 fn docs_directory_large_hub_collapses_cleanly_filters_live_and_avoids_stretched_cards() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let mut pages: Vec<DocPage> = Vec::new();
-    let mut home_page: DocPage = parse_markdown_page(
+    let mut home_page: DocPage = DocPage::parse_markdown(
         "/",
         "home",
         "---\nhome: true\ntitle: Large Hub\n---\nWelcome\n",
     );
     home_page.set_source_meta("README.md".to_string(), true);
     pages.push(home_page);
-    let mut euv_idx: DocPage = parse_markdown_page(
+    let mut euv_idx: DocPage = DocPage::parse_markdown(
         "/euv",
         "euv",
         "---\ntitle: Euv Core\ndescription: Native Rust UI framework.\n---\n# Euv Core\n",
@@ -3662,7 +3675,7 @@ fn docs_directory_large_hub_collapses_cleanly_filters_live_and_avoids_stretched_
         let route: String = format!("/euv/guides/topic-{idx:02}");
         let body: String =
             format!("---\ntitle: Euv Topic {idx:02}\norder: {idx}\n---\n# Euv Topic {idx:02}\n");
-        let mut page: DocPage = parse_markdown_page(&route, "euv", &body);
+        let mut page: DocPage = DocPage::parse_markdown(&route, "euv", &body);
         page.set_source_meta(format!("euv/guides/topic-{idx:02}.md"), false);
         pages.push(page);
     }
@@ -3671,7 +3684,7 @@ fn docs_directory_large_hub_collapses_cleanly_filters_live_and_avoids_stretched_
         let idx_route: String = format!("/{key}");
         let idx_body: String =
             format!("---\ntitle: Project {proj_idx:02}\n---\n# Project {proj_idx:02}\n");
-        let mut p_idx: DocPage = parse_markdown_page(&idx_route, &key, &idx_body);
+        let mut p_idx: DocPage = DocPage::parse_markdown(&idx_route, &key, &idx_body);
         p_idx.set_source_meta(format!("{key}/README.md"), true);
         pages.push(p_idx);
         for sub_idx in 0..3_usize {
@@ -3682,7 +3695,7 @@ fn docs_directory_large_hub_collapses_cleanly_filters_live_and_avoids_stretched_
                 format!("Project {proj_idx:02} Doc {sub_idx}")
             };
             let body: String = format!("---\ntitle: {title}\norder: {sub_idx}\n---\n# {title}\n");
-            let mut sub_p: DocPage = parse_markdown_page(&route, &key, &body);
+            let mut sub_p: DocPage = DocPage::parse_markdown(&route, &key, &body);
             sub_p.set_source_meta(format!("{key}/doc-{sub_idx}.md"), false);
             pages.push(sub_p);
         }
@@ -3791,15 +3804,15 @@ fn docs_directory_large_hub_collapses_cleanly_filters_live_and_avoids_stretched_
 
 #[test]
 fn docs_portable_absolute_path_and_site_origin_navigation_work_without_hardcoded_domains() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let home_md: String = "---\nhome: true\ntitle: Portal\nheroText: Portal\nactions:\n  - text: Start Guide\n    link: /guide/intro\n    type: primary\n  - text: Host Tool\n    link: /once-drop\n    type: secondary\nfeatures:\n  - title: Portable Path\n    details: Opens host absolute path cleanly.\n    link: /templates\n  - title: Same Origin Normalized\n    details: Normalizes configured site url to portable absolute path.\n    link: https://example.invalid/chat\n  - title: In-App Docs Route\n    details: Navigates inside SPA when matching a doc route.\n    link: https://example.invalid/guide/intro\n---\n".to_string();
-    let mut home_page: DocPage = parse_markdown_page("/", "home", &home_md);
+    let mut home_page: DocPage = DocPage::parse_markdown("/", "home", &home_md);
     home_page.set_source_meta("README.md".to_string(), true);
     let mut guide_page: DocPage =
-        parse_markdown_page("/guide/intro", "guide", "---\ntitle: Intro\n---\n# Intro\n");
+        DocPage::parse_markdown("/guide/intro", "guide", "---\ntitle: Intro\n---\n# Intro\n");
     guide_page.set_source_meta("guide/intro.md".to_string(), false);
     let mut site: DocSite = DocSite::new(
         "Portal".to_string(),
@@ -3837,20 +3850,20 @@ fn docs_portable_absolute_path_and_site_origin_navigation_work_without_hardcoded
 
 #[test]
 fn docs_hover_styles_are_consistent_across_home_directory_sidebar_and_toc() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let home_md: String = "---\nhome: true\ntitle: Hub\nheroText: Hub\nfeatures:\n  - title: Feature Alpha\n    details: Fast native rendering.\n    link: /alpha/guide\n---\n".to_string();
-    let mut home_page: DocPage = parse_markdown_page("/", "home", &home_md);
+    let mut home_page: DocPage = DocPage::parse_markdown("/", "home", &home_md);
     home_page.set_source_meta("README.md".to_string(), true);
-    let mut alpha_idx: DocPage = parse_markdown_page(
+    let mut alpha_idx: DocPage = DocPage::parse_markdown(
         "/alpha",
         "alpha",
         "---\ntitle: Alpha Project\n---\n# Alpha Project\n",
     );
     alpha_idx.set_source_meta("alpha/README.md".to_string(), true);
-    let mut alpha_guide: DocPage = parse_markdown_page(
+    let mut alpha_guide: DocPage = DocPage::parse_markdown(
         "/alpha/guide",
         "alpha",
         "---\ntitle: Alpha Guide\norder: 1\n---\n# Alpha Guide\n\n## Overview\n\nBody.\n\n## Details\n\nMore.\n",
@@ -3970,7 +3983,7 @@ fn docs_hover_styles_are_consistent_across_home_directory_sidebar_and_toc() {
 
 #[test]
 fn docs_portable_href_navigation_and_directory_quick_chips_clear_and_toggle_all() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     assert_eq!(
         normalize_docs_portable_href("   ", "https://example.org"),
         ""
@@ -3997,13 +4010,13 @@ fn docs_portable_href_navigation_and_directory_quick_chips_clear_and_toggle_all(
         "https://other.org/a"
     );
     let mut pages: Vec<DocPage> = vec![
-        parse_markdown_page("/", "Home", "---\nhome: true\ntitle: Home\n---\nWelcome\n"),
-        parse_markdown_page("/solo", "Solo", "---\ntitle: Solo Page\n---\nStandalone\n"),
+        DocPage::parse_markdown("/", "Home", "---\nhome: true\ntitle: Home\n---\nWelcome\n"),
+        DocPage::parse_markdown("/solo", "Solo", "---\ntitle: Solo Page\n---\nStandalone\n"),
     ];
     for p_idx in 1..=5_usize {
         let proj: String = format!("proj{p_idx}");
         let idx_route: String = format!("/{proj}");
-        pages.push(parse_markdown_page(
+        pages.push(DocPage::parse_markdown(
             &idx_route,
             &proj,
             &format!("---\ntitle: Project {p_idx}\n---\nSummary {p_idx}\n"),
@@ -4011,7 +4024,7 @@ fn docs_portable_href_navigation_and_directory_quick_chips_clear_and_toggle_all(
         if p_idx < 5 {
             for sub in 1..=2_usize {
                 let r: String = format!("/{proj}/doc{sub}");
-                pages.push(parse_markdown_page(
+                pages.push(DocPage::parse_markdown(
                     &r,
                     &proj,
                     &format!("---\ntitle: Doc {p_idx}-{sub}\n---\nBody\n"),
@@ -4054,7 +4067,7 @@ fn docs_portable_href_navigation_and_directory_quick_chips_clear_and_toggle_all(
     let mount_state: DocsViewerState = state.clone();
     let theme_mount: UiThemeState = theme_state.clone();
     let mount_root: NodeId = app.mount(move || {
-        provide_theme(theme_mount);
+        UiThemeState::provide(theme_mount);
         mount_docs_viewer_with_state(&mount_state)
     });
     let _: FrameStats = app.step_frame().expect("dir frame 1");
@@ -4135,10 +4148,10 @@ fn docs_portable_href_navigation_and_directory_quick_chips_clear_and_toggle_all(
 
 #[test]
 fn docs_viewer_persists_theme_scheme_and_follows_system_color_scheme_across_restart() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let page_home: DocPage = DocPage::new(
         "/".to_string(),
         "Home".to_string(),
@@ -4207,10 +4220,10 @@ fn docs_viewer_persists_theme_scheme_and_follows_system_color_scheme_across_rest
     state1.set_theme_mode_preference(ThemeModePreference::Dark, false);
     let _: FrameStats = app1.step_frame().expect("docs app1 persist linear dark");
     drop(app1);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let mut cfg2: AppConfig = AppConfig::default();
     let _: &mut WindowConfig = cfg2
         .get_mut_window()
@@ -4246,10 +4259,10 @@ fn docs_viewer_persists_theme_scheme_and_follows_system_color_scheme_across_rest
 
 #[test]
 fn docs_viewer_resizes_across_legacy_viewports_without_root_overflow() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let page_home: DocPage = DocPage::new(
         "/".to_string(),
         "Home".to_string(),
@@ -4329,8 +4342,8 @@ fn docs_wide_native_mobile_and_web_chrome_auto_hide_contract() {
         PlatformKind::MiniApp,
         PlatformKind::Headless,
     ] {
-        reset_reactive_runtime();
-        set_reduced_motion(true);
+        ReactiveRuntime::reset();
+        ThemeTokens::set_reduced_motion(true);
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
         let state: DocsViewerState = DocsViewerState::new(
             site.clone(),
@@ -4446,10 +4459,10 @@ fn round2_history_sync_helper_pushes_only_for_route_changes() {
 
 #[test]
 fn mobile_web_docs_top_bar_sits_flush_without_top_obstruction_and_respects_side_and_top_cutouts() {
-    reset_reactive_runtime();
-    set_reduced_motion(true);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
+    EuvFullscreenContext::reset();
     let mut page_home: DocPage = DocPage::new(
         "/".to_string(),
         "Home".to_string(),
@@ -4551,35 +4564,35 @@ fn mobile_web_docs_top_bar_sits_flush_without_top_obstruction_and_respects_side_
         "docs real top safe area must still push controls below obstruction, got {notch_pad:?}"
     );
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    reset_reactive_runtime();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn docs_relative_markdown_links_resolve_readme_sibling_parent_underscore_and_anchors() {
-    reset_reactive_runtime();
-    let mut euv_home: DocPage = parse_markdown_page(
+    ReactiveRuntime::reset();
+    let mut euv_home: DocPage = DocPage::parse_markdown(
         "/euv",
         "Euv",
         "# Euv\n\n## 文档地图\n\n- [Core runtime](./core/README.md)\n- [UI API reference](./ui/api.md)\n- [Workspace conventions](./utils/README.md)\n",
     );
     euv_home.set_source_meta("euv/README.md".to_string(), true);
-    let mut core_readme: DocPage = parse_markdown_page("/euv/core", "Euv", "# Core\n");
+    let mut core_readme: DocPage = DocPage::parse_markdown("/euv/core", "Euv", "# Core\n");
     core_readme.set_source_meta("euv/core/README.md".to_string(), true);
-    let mut macros_readme: DocPage = parse_markdown_page("/euv/macros", "Euv", "# Macros\n");
+    let mut macros_readme: DocPage = DocPage::parse_markdown("/euv/macros", "Euv", "# Macros\n");
     macros_readme.set_source_meta("euv/macros/README.md".to_string(), true);
-    let mut ui_readme: DocPage = parse_markdown_page("/euv/ui", "Euv", "# UI\n");
+    let mut ui_readme: DocPage = DocPage::parse_markdown("/euv/ui", "Euv", "# UI\n");
     ui_readme.set_source_meta("euv/ui/README.md".to_string(), true);
-    let mut ui_api: DocPage = parse_markdown_page("/euv/ui/api", "Euv", "# UI API\n");
+    let mut ui_api: DocPage = DocPage::parse_markdown("/euv/ui/api", "Euv", "# UI API\n");
     ui_api.set_source_meta("euv/ui/api.md".to_string(), false);
-    let mut cli_readme: DocPage = parse_markdown_page("/euv/cli", "Euv", "# CLI\n");
+    let mut cli_readme: DocPage = DocPage::parse_markdown("/euv/cli", "Euv", "# CLI\n");
     cli_readme.set_source_meta("euv/cli/README.md".to_string(), true);
-    let mut cli_update: DocPage = parse_markdown_page("/euv/cli/update", "Euv", "# Updates\n");
+    let mut cli_update: DocPage = DocPage::parse_markdown("/euv/cli/update", "Euv", "# Updates\n");
     cli_update.set_source_meta("euv/cli/update.md".to_string(), false);
-    let mut utils_readme: DocPage = parse_markdown_page("/euv/utils", "Euv", "# Conventions\n");
+    let mut utils_readme: DocPage = DocPage::parse_markdown("/euv/utils", "Euv", "# Conventions\n");
     utils_readme.set_source_meta("euv/utils/README.md".to_string(), true);
     let mut panic_page: DocPage =
-        parse_markdown_page("/euv/core/panic-forensics", "Euv", "# Panic Forensics\n");
+        DocPage::parse_markdown("/euv/core/panic-forensics", "Euv", "# Panic Forensics\n");
     panic_page.set_source_meta("euv/core/panic_forensics.md".to_string(), false);
     let site: DocSite = DocSite::new(
         "EUV Docs".to_string(),
@@ -4648,23 +4661,24 @@ fn docs_relative_markdown_links_resolve_readme_sibling_parent_underscore_and_anc
         state.get_pending_anchor_scroll().get_untracked().as_deref(),
         Some("容量")
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn docs_toc_vertical_centering_and_clickable_topbar_and_article_breadcrumbs() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let mut home: DocPage =
-        parse_markdown_page("/", "Home", "---\nhome: true\ntitle: Docs Hub\n---\n");
+        DocPage::parse_markdown("/", "Home", "---\nhome: true\ntitle: Docs Hub\n---\n");
     home.set_source_meta("README.md".to_string(), true);
-    let mut euv_root: DocPage = parse_markdown_page("/euv", "Euv", "# Euv\n\n## Overview\n");
+    let mut euv_root: DocPage = DocPage::parse_markdown("/euv", "Euv", "# Euv\n\n## Overview\n");
     euv_root.set_source_meta("euv/README.md".to_string(), true);
-    let mut core_root: DocPage = parse_markdown_page("/euv/core", "Euv", "# Core\n\n## Runtime\n");
+    let mut core_root: DocPage =
+        DocPage::parse_markdown("/euv/core", "Euv", "# Core\n\n## Runtime\n");
     core_root.set_source_meta("euv/core/README.md".to_string(), true);
-    let mut reactive: DocPage = parse_markdown_page(
+    let mut reactive: DocPage = DocPage::parse_markdown(
         "/euv/core/reactive",
         "Euv",
         "# Reactive\n\n## Signals\n\n### Derived Memos\n\n## Effects\n",
@@ -4816,24 +4830,24 @@ fn docs_toc_vertical_centering_and_clickable_topbar_and_article_breadcrumbs() {
     click_pt(&mut app, euv_topbar_pt);
     assert_eq!(state.get_active_route().get_untracked(), "/euv");
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    reset_reactive_runtime();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn docs_mobile_directory_button_opens_scoped_sidebar_drawer_and_omits_bottom_nav() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let mut home: DocPage =
-        parse_markdown_page("/", "Home", "---\nhome: true\ntitle: Docs Hub\n---\n");
+        DocPage::parse_markdown("/", "Home", "---\nhome: true\ntitle: Docs Hub\n---\n");
     home.set_source_meta("README.md".to_string(), true);
-    let mut euv_root: DocPage = parse_markdown_page("/euv", "Euv", "# Euv\n");
+    let mut euv_root: DocPage = DocPage::parse_markdown("/euv", "Euv", "# Euv\n");
     euv_root.set_source_meta("euv/README.md".to_string(), true);
-    let mut euv_core: DocPage = parse_markdown_page("/euv/core", "Euv", "# Core\n");
+    let mut euv_core: DocPage = DocPage::parse_markdown("/euv/core", "Euv", "# Core\n");
     euv_core.set_source_meta("euv/core/README.md".to_string(), true);
-    let mut other_proj: DocPage = parse_markdown_page("/other", "Other", "# Other\n");
+    let mut other_proj: DocPage = DocPage::parse_markdown("/other", "Other", "# Other\n");
     other_proj.set_source_meta("other/README.md".to_string(), true);
     let site: DocSite = DocSite::new(
         "Docs Hub".to_string(),
@@ -4890,15 +4904,15 @@ fn docs_mobile_directory_button_opens_scoped_sidebar_drawer_and_omits_bottom_nav
     let _: FrameStats = app.step_frame().expect("mobile drawer close frame");
     assert!(!state.get_catalog_drawer_open().get_untracked());
     let mut home_extra: DocPage =
-        parse_markdown_page("/", "Home", "---\nhome: true\ntitle: Docs Hub\n---\n");
+        DocPage::parse_markdown("/", "Home", "---\nhome: true\ntitle: Docs Hub\n---\n");
     home_extra.set_source_meta("README.md".to_string(), true);
-    let mut guide_leaf: DocPage = parse_markdown_page("/guide", "Guide", "# Guide\n");
+    let mut guide_leaf: DocPage = DocPage::parse_markdown("/guide", "Guide", "# Guide\n");
     guide_leaf.set_source_meta("guide.md".to_string(), false);
-    let mut section_dir: DocPage = parse_markdown_page("/sec", "Section", "# Section\n");
+    let mut section_dir: DocPage = DocPage::parse_markdown("/sec", "Section", "# Section\n");
     section_dir.set_source_meta("sec/README.md".to_string(), true);
-    let mut section_child: DocPage = parse_markdown_page("/sec/sub", "Sub", "# Sub\n");
+    let mut section_child: DocPage = DocPage::parse_markdown("/sec/sub", "Sub", "# Sub\n");
     section_child.set_source_meta("sec/sub.md".to_string(), false);
-    let mut disabled_dir: DocPage = parse_markdown_page("/empty", "Empty", "# Empty\n");
+    let mut disabled_dir: DocPage = DocPage::parse_markdown("/empty", "Empty", "# Empty\n");
     disabled_dir.set_source_meta("empty/README.md".to_string(), true);
     let site_extra: DocSite = DocSite::new(
         "Docs Hub".to_string(),
@@ -4933,6 +4947,6 @@ fn docs_mobile_directory_button_opens_scoped_sidebar_drawer_and_omits_bottom_nav
     let _: NodeId = app_home.mount(mount_home_fn);
     let _: FrameStats = app_home.step_frame().expect("home tree frame");
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    reset_reactive_runtime();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
 }

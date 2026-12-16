@@ -125,7 +125,7 @@ fn first_text_color(tree: &SceneTree, root: NodeId) -> Option<Color> {
 fn inline_controls_use_hover_invariant_outline_surface_across_all_themes() {
     for scheme in DesignScheme::all() {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             let (mut app, state): (App, ShowcaseState) =
                 create_showcase_app(true, RenderMode::Software).unwrap();
             state.get_theme().select_scheme(scheme);
@@ -196,14 +196,14 @@ fn inline_controls_use_hover_invariant_outline_surface_across_all_themes() {
                     (),
                 );
             }
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
         }
     }
 }
 
 #[test]
 fn route_entry_autofocuses_primary_game_viewports_before_pointer_click() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -300,12 +300,12 @@ fn route_entry_autofocuses_primary_game_viewports_before_pointer_click() {
     app.dispatch_window_event(WindowEvent::System(SystemEvent::Foreground));
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     assert!(focused_node_is_canvas(&app));
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn route_entry_preserves_explicit_input_click_focus_opt_out() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -333,12 +333,12 @@ fn route_entry_preserves_explicit_input_click_focus_opt_out() {
             .is_key_down(KeyCode::ArrowRight)
     );
     release_key(&mut app, KeyCode::ArrowRight);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn inline_keyboard_controls_drive_each_route() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -414,12 +414,12 @@ fn inline_keyboard_controls_drive_each_route() {
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     release_key(&mut app, KeyCode::Character('1'));
     assert_eq!(state.get_blender_active_tab().get_untracked(), 0);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn game_pointer_click_and_hold_fire_with_drag_aiming() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -458,7 +458,7 @@ fn game_pointer_click_and_hold_fire_with_drag_aiming() {
     let after_drag: Game2dPlayabilityStats = state.get_game_playability_stats().get();
     assert!(after_drag.get_fire_count() > after_click.get_fire_count());
     assert!((after_drag.get_aim_rad() - after_click.get_aim_rad()).abs() > 0.01);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 fn game_pointer_gesture_metrics(app: &mut App, state: &ShowcaseState) -> (u64, f32) {
@@ -504,7 +504,7 @@ fn game_pointer_gesture_metrics(app: &mut App, state: &ShowcaseState) -> (u64, f
 
 #[test]
 fn game_fullscreen_pointer_drag_and_fire_match_inline() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -535,12 +535,12 @@ fn game_fullscreen_pointer_drag_and_fire_match_inline() {
         fullscreen_aim_delta
     );
     assert_eq!(fullscreen_fire, inline_fire);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn inline_quick_action_buttons_exist_and_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -627,12 +627,12 @@ fn inline_quick_action_buttons_exist_and_work() {
             .get_kinetic_energy_mj()
             > energy_before
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn fullscreen_entry_focuses_portal_and_exit_restores_inline_viewport() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -662,12 +662,12 @@ fn fullscreen_entry_focuses_portal_and_exit_restores_inline_viewport() {
     }
     assert!(!state.get_game_fullscreen_open().get_untracked());
     assert_eq!(focused_node(&app), Some(inline));
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn extreme_viewports_render_without_panics_and_one_visible_fullscreen_enter() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -732,5 +732,5 @@ fn extreme_viewports_render_without_panics_and_one_visible_fullscreen_enter() {
         );
         assert!(!state.focus_primary_game_viewport_with_context(ROUTE_GAME, app.get_context()));
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

@@ -1629,7 +1629,8 @@ fn hub_apply_prepared_release_handles_wasm_and_disk_cache_cold_start_with_previo
     .with_cache_dir(Some(cache_dir.clone()));
 
     let cand1: PreparedReleaseCandidate =
-        prepare_verified_release_from_blobs(&client_cfg, &m1_json, &blobs_v1).unwrap();
+        UpdateClientConfig::prepare_verified_release_from_blobs(&client_cfg, &m1_json, &blobs_v1)
+            .unwrap();
     let hub: DynamicUpdateHub = DynamicUpdateHub::default();
     let applied_v1: usize = hub.apply_prepared_release(&cand1).unwrap();
     assert_eq!(applied_v1, 2);

@@ -1,7 +1,7 @@
 use super::*;
 
 fn mount_plain_virtual_list() -> (App, Signal<f32>) {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let scroll_y: Signal<f32> = Signal::new(0.0);
     let mut window: WindowConfig = WindowConfig::default();
@@ -17,7 +17,7 @@ fn mount_plain_virtual_list() -> (App, Signal<f32>) {
     let _: NodeId = app.mount(move || {
         let list: EuvVirtualList =
             EuvVirtualList::new(100_000, 36.0, scroll_y, tokens).viewport_height(680.0);
-        list.mount_with(move |_: usize| current_context().view(Style::default()))
+        list.mount_with(move |_: usize| Context::current().view(Style::default()))
     });
     for warm in 1..=6usize {
         let _: bool = scroll_y.set_if_changed((warm as f32) * 144.0);
@@ -37,12 +37,12 @@ fn steady_state_plain_row_scroll_amortizes_recycle_allocations() {
         let _: f32 = control_for_effect.get();
     });
     let _: bool = scroll_y.set_if_changed(144.0);
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     let shifts: usize = 64;
     super::virtual_list::begin_allocation_tracking();
     for step in 0..shifts {
         let _: bool = scroll_y.set_if_changed(((step + 2) as f32) * 144.0);
-        flush_effects();
+        ReactiveRuntime::flush_effects();
     }
     let list_allocations: usize = super::virtual_list::end_allocation_tracking();
     let sizes: [usize; 256] = super::virtual_list::tracked_allocation_sizes();
@@ -60,7 +60,7 @@ fn steady_state_plain_row_scroll_amortizes_recycle_allocations() {
 }
 
 fn mount_label_virtual_list() -> (App, Signal<f32>) {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let scroll_y: Signal<f32> = Signal::new(0.0);
     let mut window: WindowConfig = WindowConfig::default();
@@ -110,7 +110,7 @@ fn label_row_scroll_reduces_allocations_without_byte_growth() {
     super::virtual_list::begin_allocation_tracking();
     for step in 0..shifts {
         let _: bool = scroll_y.set_if_changed(((step + 1) as f32) * 144.0);
-        flush_effects();
+        ReactiveRuntime::flush_effects();
     }
     let allocation_count: usize = super::virtual_list::end_allocation_tracking();
     let sizes: [usize; 256] = super::virtual_list::tracked_allocation_sizes();

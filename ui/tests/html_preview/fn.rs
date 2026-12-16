@@ -44,7 +44,7 @@ fn mount_and_step_html(html: &str, mode: ThemeMode, width: u32, height: u32) -> 
     cfg.set_window(WindowConfig::default().set_size(width, height).clone());
     let mut app: App = App::headless(cfg).expect("headless app");
     let root: NodeId = app.mount(move || {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         crate::component::render_html_preview(&ctx, owned_html.as_str(), tokens)
     });
     let _: FrameStats = app.step_frame().expect("step frame");

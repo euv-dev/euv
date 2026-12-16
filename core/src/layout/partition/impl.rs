@@ -144,3 +144,39 @@ impl SubtreePartitionPlanner {
         }
     }
 }
+
+/// Extended static associated API wrappers on `SubtreePartitionPlanner`.
+impl SubtreePartitionPlanner {
+    /// Packs an eligible `SceneTree` subtree into a level-ordered `GpuComputeSceneInput` ready for Pass 0 dispatch.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Source scene tree.
+    /// - `NodeId` - Root node of the GPU-eligible subtree.
+    /// - `f32` - Viewport width in logical pixels.
+    /// - `f32` - Viewport height in logical pixels.
+    /// - `f32` - Horizontal scroll offset in logical pixels.
+    /// - `f32` - Vertical scroll offset in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `GpuComputeSceneInput` - Contiguous BFS level-ordered GPU input buffers.
+    #[must_use]
+    pub fn build_gpu_compute_scene_from_subtree(
+        tree: &SceneTree,
+        root: NodeId,
+        viewport_width: f32,
+        viewport_height: f32,
+        scroll_x: f32,
+        scroll_y: f32,
+    ) -> GpuComputeSceneInput {
+        build_gpu_compute_scene_from_subtree(
+            tree,
+            root,
+            viewport_width,
+            viewport_height,
+            scroll_x,
+            scroll_y,
+        )
+    }
+}

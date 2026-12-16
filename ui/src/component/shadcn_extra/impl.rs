@@ -56,7 +56,7 @@ impl EuvAlertDialog {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -303,7 +303,7 @@ impl EuvCollapsible {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -495,7 +495,7 @@ impl EuvToggleGroup {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -707,7 +707,7 @@ impl EuvInputOtp {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let init_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
@@ -1071,7 +1071,7 @@ impl EuvCommand {
             }
         };
         if !is_frameless {
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             let handle: SceneHandle = ctx.get_scene().clone();
             let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
             let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -1164,7 +1164,7 @@ impl EuvHoverCard {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = tokens.get_palette();
@@ -1272,7 +1272,7 @@ impl EuvHoverCard {
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = handle.clone();
         let prev_theme: Cell<ThemeKey> = Cell::new(tokens.key());
-        let has_live_theme: bool = active_theme_state().is_some();
+        let has_live_theme: bool = UiThemeState::active().is_some();
         let hc_ctx: Context = ctx.clone();
         let run_hc_scope = move |_: Scope| -> Effect {
             let _: Effect = EuvOverlayStack::bind_signal(open, "EuvHoverCard", Z_INDEX_FLOATING);
@@ -1360,7 +1360,7 @@ impl EuvCalendar {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let geometry: ThemeGeometry = init_tok.get_geometry();
@@ -1636,7 +1636,7 @@ impl EuvMenubar {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -1823,7 +1823,7 @@ impl EuvCarousel {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();

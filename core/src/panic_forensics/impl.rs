@@ -1,4 +1,3 @@
-#[cfg(any(debug_assertions, feature = "devtools"))]
 use super::*;
 
 /// Zero-initialized empty breadcrumb slot helpers.
@@ -219,5 +218,114 @@ impl InlineRuntimeContextState {
             is_idle: *is_idle,
             recent_breadcrumbs,
         }
+    }
+}
+
+/// Static associated API wrappers on `PanicForensicsRecord`.
+impl PanicForensicsRecord {
+    /// Formats the current system wall-clock time as an RFC3339 UTC timestamp string without external crates.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - UTC timestamp string (`YYYY-MM-DDTHH:MM:SSZ` on native, `"wasm32-runtime"` on wasm32).
+    #[must_use]
+    pub fn format_utc_timestamp_now() -> String {
+        format_utc_timestamp_now()
+    }
+
+    /// Returns an owned snapshot of the current live runtime context and recent chronological breadcrumbs.
+    ///
+    /// # Returns
+    ///
+    /// - `PanicRuntimeContext` - Current runtime context snapshot.
+    #[must_use]
+    pub fn snapshot_runtime_context() -> PanicRuntimeContext {
+        snapshot_runtime_context()
+    }
+
+    /// Idempotently installs the global `euv` panic forensics hook chaining any previous hook cleanly.
+    ///
+    /// Guarantees every panic captures an unconditional forced backtrace, exact payload message,
+    /// source `file:line:col`, thread name, and live runtime scene/event breadcrumbs.
+    pub fn install_hook() {
+        install_panic_forensics_hook()
+    }
+
+    /// Returns a cloned snapshot of all retained `PanicForensicsRecord` entries in chronological order.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<PanicForensicsRecord>` - All retained panic forensics records.
+    #[must_use]
+    pub fn all() -> Vec<PanicForensicsRecord> {
+        all_panic_forensics()
+    }
+}
+
+/// Extended static associated API wrappers on `PanicForensicsRecord`.
+impl PanicForensicsRecord {
+    /// Returns an owned chronological list of recent runtime event breadcrumbs.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<RuntimeEventBreadcrumb>` - Recent chronological event breadcrumbs.
+    #[must_use]
+    pub fn snapshot_runtime_breadcrumbs() -> Vec<RuntimeEventBreadcrumb> {
+        snapshot_runtime_breadcrumbs()
+    }
+
+    /// Clears all stored runtime breadcrumbs and resets context fields to defaults (primarily for deterministic tests).
+    pub fn reset_runtime_breadcrumbs() {
+        reset_runtime_breadcrumbs()
+    }
+
+    /// Returns whether interactive TUI panic terminal restoration is currently armed.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when TUI panic restore is enabled.
+    #[must_use]
+    pub fn is_terminal_panic_restore_enabled() -> bool {
+        is_terminal_panic_restore_enabled()
+    }
+
+    /// Returns whether the global `euv` panic forensics hook has been installed.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` once `install_panic_forensics_hook` has run.
+    #[must_use]
+    pub fn is_hook_installed() -> bool {
+        is_panic_forensics_installed()
+    }
+
+    /// Returns the most recently captured `PanicForensicsRecord`, if any.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PanicForensicsRecord>` - Most recent panic forensics record.
+    #[must_use]
+    pub fn latest() -> Option<PanicForensicsRecord> {
+        latest_panic_forensics()
+    }
+
+    /// Drains and returns all retained `PanicForensicsRecord` entries in chronological order.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<PanicForensicsRecord>` - Drained panic forensics records.
+    #[must_use]
+    pub fn drain() -> Vec<PanicForensicsRecord> {
+        drain_panic_forensics()
+    }
+
+    /// Returns the current number of retained `PanicForensicsRecord` entries.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of retained panic records.
+    #[must_use]
+    pub fn count() -> usize {
+        panic_forensics_count()
     }
 }

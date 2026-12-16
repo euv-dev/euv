@@ -25,9 +25,11 @@ fn blender_fixtures_parse_offline_with_zero_external_blender() {
     let report: BlendInspectionReport =
         BlendInspector::inspect_bytes(BLENDER_FIXTURE_BLEND_BYTES).unwrap();
     assert!(!report.get_objects().is_empty());
-    let blend_scene: ImportedScene3D = parse_blend_bytes(BLENDER_FIXTURE_BLEND_BYTES).unwrap();
+    let blend_scene: ImportedScene3D =
+        BlendInspector::parse_scene_bytes(BLENDER_FIXTURE_BLEND_BYTES).unwrap();
     assert!(!blend_scene.get_name().is_empty());
-    let glb_scene: ImportedScene3D = parse_glb_bytes(BLENDER_FIXTURE_GLB_BYTES).unwrap();
+    let glb_scene: ImportedScene3D =
+        MemoryGltfResolver::parse_glb_bytes(BLENDER_FIXTURE_GLB_BYTES).unwrap();
     assert_eq!(glb_scene.get_meshes().len(), 2);
     assert_eq!(glb_scene.get_materials().len(), 2);
     assert_eq!(glb_scene.get_cameras().len(), 2);
@@ -43,7 +45,7 @@ fn blender_fixtures_parse_offline_with_zero_external_blender() {
 
 #[test]
 fn blender_route_is_lazy_preserves_home_zero_idle_raf_and_suspends_on_background() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let mut scratch: Vec<Rect> = Vec::new();
@@ -91,7 +93,7 @@ fn blender_route_is_lazy_preserves_home_zero_idle_raf_and_suspends_on_background
 
 #[test]
 fn blender_massive_asset_stress_lab_burst_is_budget_compliant_and_non_zero() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -137,8 +139,8 @@ fn blender_massive_asset_stress_lab_burst_is_budget_compliant_and_non_zero() {
 
 #[test]
 fn blender_route_zero_ui_anomalies_mobile_and_desktop_light_and_dark() {
-    reset_reactive_runtime();
-    set_reduced_motion(false);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(false);
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -208,8 +210,8 @@ fn blender_route_zero_ui_anomalies_mobile_and_desktop_light_and_dark() {
 
 #[test]
 fn blender_tab2_trigger_burst_button_has_clickable_height_and_width() {
-    reset_reactive_runtime();
-    set_reduced_motion(true);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -253,13 +255,13 @@ fn blender_tab2_trigger_burst_button_has_clickable_height_and_width() {
             "Trigger Burst button collapsed horizontally at {viewport_width}x{viewport_height}: {rect:?}"
         );
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn blender_single_object_modeling_presets_turntable_and_material_controls_work_end_to_end() {
-    reset_reactive_runtime();
-    set_reduced_motion(true);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -292,13 +294,13 @@ fn blender_single_object_modeling_presets_turntable_and_material_controls_work_e
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
     assert_eq!(report.get_error_count(), 0);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn blender_studio_uncapped_update_steps_every_sub60hz_frame_and_reports_fps_above_480() {
-    reset_reactive_runtime();
-    set_reduced_motion(false);
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(false);
     let mut runtime: BlenderStudioRuntime = BlenderStudioRuntime::create();
     let deg0: f32 = runtime.current_object_metrics().get_turntable_deg();
     runtime.step_frame(0.0005, true, false, None);
@@ -349,5 +351,5 @@ fn blender_studio_uncapped_update_steps_every_sub60hz_frame_and_reports_fps_abov
         );
         prev_deg = next_deg;
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

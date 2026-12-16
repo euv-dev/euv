@@ -199,7 +199,7 @@ impl EuvSvgView {
         let svg_fit_w: f32 = (svg_h * svg_aspect).round().max(48.0);
         let svg_cache: RefCell<Option<SvgPaintCacheEntry>> = RefCell::new(None);
         let paint_svg = move |bounds: Rect, draw_commands: &mut DisplayList| {
-            let live_scale: f32 = clamp_viewport_scale(draw_commands.get_scale_factor());
+            let live_scale: f32 = ViewportMetrics::clamp_scale(draw_commands.get_scale_factor());
             let (phys_w, phys_h): (u32, u32) = resolve_svg_physical_dimensions(bounds, live_scale);
             let scale_bits: u32 = live_scale.to_bits();
             if let Ok(guard) = svg_cache.try_borrow()
@@ -501,7 +501,7 @@ impl EuvLivePhoto {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
@@ -1290,7 +1290,7 @@ impl EuvPdfViewer {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
@@ -1757,7 +1757,7 @@ impl EuvHtmlView {
                                     {
                                         handler_fn(href_str.clone());
                                     } else {
-                                        let _: bool = open_external_url(&href_str);
+                                        let _: bool = SystemCapabilities::open_external_url(&href_str);
                                     }
                                 }
                             }

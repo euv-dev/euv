@@ -117,7 +117,7 @@ fn embedded_vscode_icons_bundle_decodes_all_1664_icons_and_resolves_without_loca
             let path: Option<&PathBuf> = theme.resolve_file_icon_path(name, mode);
             assert!(path.is_some(), "missing icon path for {name} in {mode:?}");
             let icon: Option<VscodeRasterIcon> =
-                embedded_vscode_file_raster_icon(name, mode, false);
+                VscodeIconTheme::embedded_file_raster_icon(name, mode, false);
             let raster: VscodeRasterIcon = icon.expect("embedded icon should rasterize");
             assert_eq!(raster.get_width(), VSCODE_EXPLORER_ICON_RASTER_PX);
             assert_eq!(raster.get_height(), VSCODE_EXPLORER_ICON_RASTER_PX);
@@ -141,18 +141,18 @@ fn embedded_vscode_icons_bundle_decodes_all_1664_icons_and_resolves_without_loca
             .expect("src expanded icon");
         assert_ne!(closed_src, open_src);
         let open_raster: VscodeRasterIcon =
-            embedded_vscode_folder_raster_icon("src", true, false, mode, false)
+            VscodeIconTheme::embedded_folder_raster_icon("src", true, false, mode, false)
                 .expect("src open raster");
         let closed_raster: VscodeRasterIcon =
-            embedded_vscode_folder_raster_icon("src", false, false, mode, false)
+            VscodeIconTheme::embedded_folder_raster_icon("src", false, false, mode, false)
                 .expect("src closed raster");
         assert_ne!(open_raster.get_pixels(), closed_raster.get_pixels());
     }
     let normal_rs: VscodeRasterIcon =
-        embedded_vscode_file_raster_icon("main.rs", ThemeMode::Dark, false)
+        VscodeIconTheme::embedded_file_raster_icon("main.rs", ThemeMode::Dark, false)
             .expect("normal main.rs icon");
     let dimmed_rs: VscodeRasterIcon =
-        embedded_vscode_file_raster_icon("main.rs", ThemeMode::Dark, true)
+        VscodeIconTheme::embedded_file_raster_icon("main.rs", ThemeMode::Dark, true)
             .expect("dimmed main.rs icon");
     let max_alpha_normal: u8 = normal_rs
         .get_pixels()
@@ -173,11 +173,11 @@ fn embedded_vscode_icons_bundle_decodes_all_1664_icons_and_resolves_without_loca
     assert!(max_alpha_dimmed < max_alpha_normal);
     let nonexistent_virtual: PathBuf = PathBuf::from("/nonexistent/virtual/file_type_rust.svg");
     let fallback_raster: Option<VscodeRasterIcon> =
-        rasterize_vscode_svg_icon(&nonexistent_virtual, 32, false);
+        VscodeIconTheme::rasterize_svg_icon(&nonexistent_virtual, 32, false);
     assert!(fallback_raster.is_some());
     assert!(rasterize_vscode_svg_bytes(&[], 32, false).is_none());
     assert!(rasterize_vscode_svg_bytes(b"<svg></svg>", 0, false).is_none());
-    let active: Arc<VscodeIconTheme> = active_vscode_icon_theme();
+    let active: Arc<VscodeIconTheme> = VscodeIconTheme::active();
     assert!(
         active
             .resolve_file_icon_path("Cargo.toml", ThemeMode::Light)
@@ -263,7 +263,7 @@ fn euv_file_explorer_mounts_headlessly_and_handles_click_expand_collapse_filter_
         (ThemeMode::Light, 1280u32, 820u32),
         (ThemeMode::Dark, 320u32, 700u32),
     ] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
         let nodes: Vec<EuvFileTreeNode> = build_sample_tree();
         let mut init_expanded: BTreeSet<String> = BTreeSet::new();
@@ -376,9 +376,10 @@ fn euv_file_explorer_mounts_headlessly_and_handles_click_expand_collapse_filter_
 
 #[test]
 fn vscode_explorer_git_porcelain_theme_json_and_minimal_chrome_coverage() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let porcelain: &str = "M  src/lib.rs\n M src/main.rs\nA  src/new.rs\nD  src/old.rs\nR  src/a.rs -> src/b.rs\nUU src/conflict.rs\n?? src/untracked.rs\n!! target/out\n";
-    let status_map: BTreeMap<String, VscodeGitStatus> = parse_vscode_git_porcelain(porcelain);
+    let status_map: BTreeMap<String, VscodeGitStatus> =
+        VscodeIconTheme::parse_git_porcelain(porcelain);
     assert_eq!(
         status_map.get("src/lib.rs"),
         Some(&VscodeGitStatus::StagedModified)
@@ -556,10 +557,10 @@ fn vscode_explorer_light_and_dark_icons_align_with_vscode_icons_and_legibility()
             "light icon mismatch for {fname}"
         );
         let dark_icon: VscodeRasterIcon =
-            embedded_vscode_file_raster_icon(fname, ThemeMode::Dark, false)
+            VscodeIconTheme::embedded_file_raster_icon(fname, ThemeMode::Dark, false)
                 .expect("dark raster icon");
         let light_icon: VscodeRasterIcon =
-            embedded_vscode_file_raster_icon(fname, ThemeMode::Light, false)
+            VscodeIconTheme::embedded_file_raster_icon(fname, ThemeMode::Light, false)
                 .expect("light raster icon");
         assert_eq!(dark_icon.get_width(), VSCODE_EXPLORER_ICON_RASTER_PX);
         assert_eq!(light_icon.get_width(), VSCODE_EXPLORER_ICON_RASTER_PX);
@@ -601,10 +602,10 @@ fn vscode_explorer_light_and_dark_icons_align_with_vscode_icons_and_legibility()
         .expect("node_modules light");
     assert_ne!(node_dark, node_light);
     let default_dark: VscodeRasterIcon =
-        embedded_vscode_file_raster_icon("unknown.xyz", ThemeMode::Dark, false)
+        VscodeIconTheme::embedded_file_raster_icon("unknown.xyz", ThemeMode::Dark, false)
             .expect("default dark file icon");
     let default_light: VscodeRasterIcon =
-        embedded_vscode_file_raster_icon("unknown.xyz", ThemeMode::Light, false)
+        VscodeIconTheme::embedded_file_raster_icon("unknown.xyz", ThemeMode::Light, false)
             .expect("default light file icon");
     assert_ne!(default_dark.get_pixels(), default_light.get_pixels());
     fn avg_luma(icon: &VscodeRasterIcon) -> f32 {
@@ -630,7 +631,7 @@ fn vscode_explorer_light_and_dark_icons_align_with_vscode_icons_and_legibility()
 
 #[test]
 fn vscode_explorer_reactive_theme_switch_refreshes_light_and_dark_icons() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Dark);
     provide_theme(theme_state.clone());
     let mut cfg: AppConfig = AppConfig::default();

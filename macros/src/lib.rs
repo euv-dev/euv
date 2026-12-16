@@ -416,7 +416,7 @@ pub fn emit(input: TokenStream) -> TokenStream {
 ///     sequence: u32,
 /// }
 ///
-/// reset_reactive_runtime();
+/// ReactiveRuntime::reset();
 /// let received_sequence: Signal<u32> = Signal::new(0);
 /// let _subscription: Effect = on!(PingEvent => move |event_payload: &PingEvent| {
 ///     let _: bool = received_sequence.set(event_payload.sequence);
@@ -449,7 +449,7 @@ pub fn on(input: TokenStream) -> TokenStream {
 ///     count: u32,
 /// }
 ///
-/// reset_reactive_runtime();
+/// ReactiveRuntime::reset();
 /// let store_signal: Signal<CounterStore> = state!(global CounterStore = CounterStore { count: 2 });
 /// assert_eq!(CounterStore::get_global(), Some(CounterStore { count: 2 }));
 /// let _: bool = CounterStore::set_global(CounterStore { count: 5 });

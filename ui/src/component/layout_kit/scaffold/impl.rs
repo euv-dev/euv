@@ -900,7 +900,7 @@ impl EuvGameViewportFrame {
     ///
     /// - `NodeId` - Mounted viewport frame root node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let viewport_node: NodeId = self.get_viewport();
@@ -1062,7 +1062,7 @@ impl EuvGameViewportFrame {
         let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            on_cleanup(move || {
+            ReactiveRuntime::on_cleanup(move || {
                 if fs_cleanup.replace(false) {
                     exit_fullscreen();
                 }
@@ -1105,7 +1105,7 @@ impl EuvGameViewportFrame {
                             animate_fullscreen_portal_enter(tree, fs_portal);
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                            notify_frame_needed();
+                            Context::notify_frame_needed();
                             true
                         },
                         false,

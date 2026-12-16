@@ -2673,3 +2673,21 @@ impl Euv3dPackage {
         Self::decode_bytes(bytes)
     }
 }
+
+/// Static associated API wrappers on `Euv3dBakeConfig`.
+impl Euv3dBakeConfig {
+    /// Builds a progressive Garland-Heckbert QEM Level-of-Detail chain (`LOD0..LOD3`) with spatial meshlets on every level.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Mesh3D` - Base full-resolution `LOD0` mesh.
+    /// - `usize` - Maximum number of LOD levels to generate (`1..=4`).
+    ///
+    /// # Returns
+    ///
+    /// - `MeshLodChain` - Ordered chain from `LOD0` (highest detail) through progressively simplified LODs.
+    #[must_use]
+    pub fn build_qem_lod_chain(mesh: &Mesh3D, max_levels: usize) -> MeshLodChain {
+        build_qem_lod_chain(mesh, max_levels)
+    }
+}

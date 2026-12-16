@@ -991,4 +991,523 @@ impl DocsViewerState {
     pub fn sync_post_layout_positions(&self, scene: &SceneHandle) {
         sync_docs_post_layout_positions(self, scene);
     }
+
+    /// Resolves the default `RenderConfig` for the documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - When `true`, returns deterministic software rendering configuration.
+    ///
+    /// # Returns
+    ///
+    /// - `RenderConfig` - Selected documentation viewer rendering configuration.
+    #[must_use]
+    pub fn default_render_config(headless: bool) -> RenderConfig {
+        docs_default_render_config(headless)
+    }
+
+    /// Mounts a standalone `DocPage` (meta bar, header, TOC, and Markdown) as native `euv-ui` nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DocPage` - Documentation page to mount.
+    /// - `ThemeTokens` - Active design tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted page container node.
+    pub fn mount_page(page: &DocPage, tokens: ThemeTokens) -> NodeId {
+        mount_doc_page(page, tokens)
+    }
+
+    /// Mounts the centered documentation site footer row.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DocSite` - Loaded documentation site.
+    /// - `ThemeTokens` - Active design tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted footer container handle.
+    pub fn mount_footer(site: &DocSite, tokens: ThemeTokens) -> NodeId {
+        mount_docs_footer(site, tokens)
+    }
+
+    /// Parses `/api/page-artifacts` JSON into validated catalog artifact records.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw JSON response body.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<DocsCatalogArtifact>, String>` - Parsed catalog artifact records or error message.
+    pub fn parse_catalog_artifacts_json(raw: &str) -> Result<Vec<DocsCatalogArtifact>, String> {
+        parse_catalog_artifacts_json(raw)
+    }
+
+    /// Resolves a relative navigation href targeting another locale directory.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active locale route prefix.
+    /// - `&str` - Destination locale route prefix.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Relative locale switch href.
+    #[must_use]
+    pub fn resolve_locale_switch_href(
+        active_locale_prefix: &str,
+        target_locale_prefix: &str,
+    ) -> String {
+        resolve_locale_switch_href(active_locale_prefix, target_locale_prefix)
+    }
+
+    /// Resolves the normalized site-root directory path from a browser pathname and active locale prefix.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Browser location pathname.
+    /// - `&str` - Active locale route prefix.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Normalized site-root directory path ending in `'/'`.
+    #[must_use]
+    pub fn resolve_site_root_from_pathname(pathname: &str, active_locale_prefix: &str) -> String {
+        resolve_site_root_from_pathname(pathname, active_locale_prefix)
+    }
+
+    /// Normalizes a browser hash and pathname pair into a canonical route and optional anchor slug.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DocSite` - Loaded documentation site.
+    /// - `&str` - Browser location hash.
+    /// - `&str` - Browser location pathname.
+    ///
+    /// # Returns
+    ///
+    /// - `(String, Option<String>)` - Canonical route path and optional anchor slug.
+    #[must_use]
+    pub fn normalize_history_target(
+        site: &DocSite,
+        raw_hash: &str,
+        raw_pathname: &str,
+    ) -> (String, Option<String>) {
+        normalize_docs_history_target(site, raw_hash, raw_pathname)
+    }
+
+    /// Applies browser history navigation onto `app` and `state`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Active EUV application runtime.
+    /// - `&Self` - Active documentation viewer state.
+    /// - `&str` - Browser location hash.
+    /// - `&str` - Browser location pathname.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Normalized canonical documentation route applied to `state`.
+    pub fn apply_history_navigation(
+        app: &mut App,
+        state: &Self,
+        raw_hash: &str,
+        raw_pathname: &str,
+    ) -> String {
+        apply_docs_history_navigation(app, state, raw_hash, raw_pathname)
+    }
+
+    /// Mounts the reactive documentation viewer shell for `site`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DocSite` - Loaded documentation site.
+    /// - `Signal<String>` - Active canonical route signal.
+    /// - `Signal<String>` - Search query input signal.
+    /// - `ThemeTokens` - Active design tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Mounted reactive documentation shell node.
+    pub fn mount_viewer(
+        site: &DocSite,
+        active_route: Signal<String>,
+        search_query: Signal<String>,
+        tokens: ThemeTokens,
+    ) -> NodeId {
+        mount_docs_viewer(site, active_route, search_query, tokens)
+    }
+
+    /// Launches the documentation viewer app and steps one headless or native frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DocSite` - Loaded documentation site.
+    /// - `bool` - When `true`, renders headlessly via `HeadlessPlatform`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, PlatformError>` - Frame render telemetry.
+    pub fn render_smoke(site: &DocSite, headless: bool) -> Result<FrameStats, PlatformError> {
+        render_docs_smoke(site, headless)
+    }
+
+    /// Launches the documentation viewer app in single-frame or interactive event-loop mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DocSite` - Loaded documentation site.
+    /// - `bool` - When `true`, renders headlessly via `HeadlessPlatform`.
+    /// - `bool` - When `true` and not headless, runs the interactive frame loop until window close.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, PlatformError>` - Final rendered frame telemetry.
+    pub fn render_app(
+        site: &DocSite,
+        headless: bool,
+        interactive: bool,
+    ) -> Result<FrameStats, PlatformError> {
+        render_docs_app(site, headless, interactive)
+    }
+
+    /// Boots the WebAssembly documentation viewer from a serialized `DocSite` JSON bundle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Compact UTF-8 JSON payload.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic initial frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_boot_bundle(bundle_json: &str) -> u64 {
+        boot_wasm_docs_bundle(bundle_json)
+    }
+
+    /// Boots the WebAssembly documentation viewer from split shell JSON and compressed bodies.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Compact plaintext shell JSON.
+    /// - `&[u8]` - `EUVZ`-compressed body bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic initial frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_boot_compressed_bundle(shell_json: &str, compressed_bodies: &[u8]) -> u64 {
+        boot_wasm_docs_compressed_bundle(shell_json, compressed_bodies)
+    }
+
+    /// Renders the requested route in the WebAssembly documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Target route string.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_render_route(route: &str) -> u64 {
+        wasm_docs_render_route(route)
+    }
+
+    /// Forwards a pointer move event into the WebAssembly documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Pointer X coordinate.
+    /// - `f32` - Pointer Y coordinate.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_pointer_move(pos_x: f32, pos_y: f32) -> u64 {
+        wasm_docs_pointer_move(pos_x, pos_y)
+    }
+
+    /// Forwards a pointer down event into the WebAssembly documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Pointer X coordinate.
+    /// - `f32` - Pointer Y coordinate.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_pointer_down(pos_x: f32, pos_y: f32) -> u64 {
+        wasm_docs_pointer_down(pos_x, pos_y)
+    }
+
+    /// Forwards a pointer up event into the WebAssembly documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Pointer X coordinate.
+    /// - `f32` - Pointer Y coordinate.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_pointer_up(pos_x: f32, pos_y: f32) -> u64 {
+        wasm_docs_pointer_up(pos_x, pos_y)
+    }
+
+    /// Forwards a full pointer event into the WebAssembly documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Event kind code.
+    /// - `u32` - Pointer identifier.
+    /// - `bool` - Whether the pointer is touch.
+    /// - `f32` - Pointer X coordinate.
+    /// - `f32` - Pointer Y coordinate.
+    /// - `f32` - Normalized pressure.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_pointer_event(
+        kind: u8,
+        pointer_id: u32,
+        is_touch: bool,
+        pos_x: f32,
+        pos_y: f32,
+        pressure: f32,
+    ) -> u64 {
+        wasm_docs_pointer_event(kind, pointer_id, is_touch, pos_x, pos_y, pressure)
+    }
+
+    /// Forwards a button-aware pointer event into the WebAssembly documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Event kind code.
+    /// - `u32` - Pointer identifier.
+    /// - `bool` - Whether the pointer is touch.
+    /// - `f32` - Pointer X coordinate.
+    /// - `f32` - Pointer Y coordinate.
+    /// - `f32` - Normalized pressure.
+    /// - `u8` - Mouse button index.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_pointer_event_button(
+        kind: u8,
+        pointer_id: u32,
+        is_touch: bool,
+        pos_x: f32,
+        pos_y: f32,
+        pressure: f32,
+        button: u8,
+    ) -> u64 {
+        wasm_docs_pointer_event_button(kind, pointer_id, is_touch, pos_x, pos_y, pressure, button)
+    }
+
+    /// Forwards a wheel scroll delta into the WebAssembly documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Horizontal delta.
+    /// - `f32` - Vertical delta.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_scroll(dx: f32, dy: f32) -> u64 {
+        wasm_docs_scroll(dx, dy)
+    }
+
+    /// Forwards a positioned wheel scroll delta into the WebAssembly documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Pointer X coordinate.
+    /// - `f32` - Pointer Y coordinate.
+    /// - `f32` - Horizontal delta.
+    /// - `f32` - Vertical delta.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_scroll_at(pos_x: f32, pos_y: f32, dx: f32, dy: f32) -> u64 {
+        wasm_docs_scroll_at(pos_x, pos_y, dx, dy)
+    }
+
+    /// Synchronizes browser CSS safe-area insets into the WebAssembly documentation viewer.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_sync_safe_area() -> u64 {
+        wasm_docs_sync_safe_area()
+    }
+
+    /// Forwards a key-down event with modifier flags into the WebAssembly documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - DOM key string.
+    /// - `bool` - Control modifier state.
+    /// - `bool` - Shift modifier state.
+    /// - `bool` - Alt modifier state.
+    /// - `bool` - Meta modifier state.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_key_down_mods(key: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> u64 {
+        wasm_docs_key_down_mods(key, ctrl, shift, alt, meta)
+    }
+
+    /// Copies the currently selected text from the WebAssembly documentation viewer.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Selected UTF-8 text.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_copy_selected() -> String {
+        wasm_docs_copy_selected()
+    }
+
+    /// Cuts the currently selected text from a focused input in the WebAssembly documentation viewer.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Cut UTF-8 text.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_cut_selected() -> String {
+        wasm_docs_cut_selected()
+    }
+
+    /// Dispatches IME/paste text input into the WebAssembly documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Committed UTF-8 text.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_text_input(text: &str) -> u64 {
+        wasm_docs_text_input(text)
+    }
+
+    /// Reports whether the WebAssembly documentation viewer currently has a focused text input.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an editable text input has focus.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_has_focused_input() -> bool {
+        wasm_docs_has_focused_input()
+    }
+
+    /// Forwards a plain key-down event into the WebAssembly documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - DOM key string.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_key_down(key: &str) -> u64 {
+        wasm_docs_key_down(key)
+    }
+
+    /// Reports whether the WebAssembly documentation viewer needs another animation frame.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when another frame should be scheduled.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_needs_frame() -> bool {
+        wasm_docs_needs_frame()
+    }
+
+    /// Returns the remaining idle settle delay in milliseconds for the WebAssembly viewer.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Remaining milliseconds or `-1` when already idle.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_idle_settle_delay_ms() -> i32 {
+        wasm_docs_idle_settle_delay_ms()
+    }
+
+    /// Transitions the WebAssembly documentation viewer into idle mode once settled.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a redraw is required after transitioning.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_transition_to_idle_if_settled() -> bool {
+        wasm_docs_transition_to_idle_if_settled()
+    }
+
+    /// Advances animations and renders the next frame in the WebAssembly documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Elapsed frame delta in seconds.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_tick(dt_secs: f32) -> u64 {
+        wasm_docs_tick(dt_secs)
+    }
+
+    /// Resizes the WebAssembly documentation viewer using logical CSS dimensions and DPR.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Logical width.
+    /// - `u32` - Logical height.
+    /// - `f32` - Device pixel ratio.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_resize(width: u32, height: u32, dpr: f32) -> u64 {
+        wasm_docs_resize(width, height, dpr)
+    }
+
+    /// Resizes the WebAssembly documentation viewer using exact physical pixel dimensions and DPR.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Physical pixel width.
+    /// - `u32` - Physical pixel height.
+    /// - `f32` - Device pixel ratio.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_resize_physical(phys_w: u32, phys_h: u32, dpr: f32) -> u64 {
+        wasm_docs_resize_physical(phys_w, phys_h, dpr)
+    }
 }

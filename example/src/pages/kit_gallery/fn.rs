@@ -147,7 +147,7 @@ fn build_kit_datagrid_data() -> (Vec<EuvDataGridColumn>, Vec<Vec<String>>) {
 /// # Returns
 ///
 /// - `NodeId` - Mounted `/kit-gallery` showcase page handle.
-pub fn mount_kit_gallery_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_kit_gallery_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let validator: EuvFormValidator = EuvFormValidator::new();
     let email_sig: Signal<String> = Signal::new(KIT_FIELD_EMAIL_INIT.to_string());
     let slug_sig: Signal<String> = Signal::new(KIT_FIELD_SLUG_INIT.to_string());

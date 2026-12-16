@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `bool` - `true` for wrapping `NodeKind::Text` nodes.
 #[must_use]
-pub fn is_wrapping_text_node(node: &SceneNode) -> bool {
+pub(crate) fn is_wrapping_text_node(node: &SceneNode) -> bool {
     match node.get_kind() {
         NodeKind::Text(content) => {
             !content.is_empty() && node.get_style().get_text().get_overflow() == TextOverflow::Wrap
@@ -29,7 +29,7 @@ pub fn is_wrapping_text_node(node: &SceneNode) -> bool {
 ///
 /// - `bool` - `true` when supported by GPU compute layout kernels.
 #[must_use]
-pub fn is_node_gpu_layout_supported(node: &SceneNode) -> bool {
+pub(crate) fn is_node_gpu_layout_supported(node: &SceneNode) -> bool {
     match node.get_kind() {
         NodeKind::Input(_) | NodeKind::Canvas(CanvasCaching::DynamicPerFrame) => return false,
         _ => {}
@@ -60,7 +60,7 @@ pub fn is_node_gpu_layout_supported(node: &SceneNode) -> bool {
 ///
 /// - `SubtreePartitionMetrics` - Measured node counts, depth, and wrapping text ratio.
 #[must_use]
-pub fn measure_subtree_metrics(tree: &SceneTree, root: NodeId) -> SubtreePartitionMetrics {
+pub(crate) fn measure_subtree_metrics(tree: &SceneTree, root: NodeId) -> SubtreePartitionMetrics {
     let mut stack: Vec<(NodeId, usize)> = Vec::with_capacity(64);
     stack.push((root, 0));
     let mut total_nodes: usize = 0;
@@ -115,7 +115,7 @@ pub fn measure_subtree_metrics(tree: &SceneTree, root: NodeId) -> SubtreePartiti
 /// # Returns
 ///
 /// - `Result<SubtreeLane, GpuSubtreeRejectReason>` - `Ok(SubtreeLane::GpuSubtree)` when eligible, or rejection reason.
-pub fn evaluate_subtree_gpu_eligibility(
+pub(crate) fn evaluate_subtree_gpu_eligibility(
     metrics: SubtreePartitionMetrics,
     boundary: Option<LayoutBoundary>,
     config: SubtreePartitionConfig,
@@ -258,7 +258,7 @@ fn map_align_to_gpu(align: AlignItems) -> GpuAlignMode {
 ///
 /// - `GpuComputeSceneInput` - Contiguous BFS level-ordered GPU input buffers.
 #[must_use]
-pub fn build_gpu_compute_scene_from_subtree(
+pub(crate) fn build_gpu_compute_scene_from_subtree(
     tree: &SceneTree,
     root: NodeId,
     viewport_width: f32,

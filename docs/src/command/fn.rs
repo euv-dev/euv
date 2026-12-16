@@ -10,7 +10,9 @@ use super::*;
 ///
 /// - `(Vec<String>, Vec<String>, usize, usize)` - Tuple `(items, routes, toggle_idx, scheme_idx)`.
 #[must_use]
-pub fn build_docs_command_entries(pages: &[DocPage]) -> (Vec<String>, Vec<String>, usize, usize) {
+pub(crate) fn build_docs_command_entries(
+    pages: &[DocPage],
+) -> (Vec<String>, Vec<String>, usize, usize) {
     let mut routes: Vec<String> = Vec::with_capacity(pages.len());
     let mut items: Vec<String> = Vec::with_capacity(pages.len() + 2);
     for page in pages.iter() {
@@ -39,7 +41,7 @@ pub fn build_docs_command_entries(pages: &[DocPage]) -> (Vec<String>, Vec<String
 ///
 /// - `Option<usize>` - Updated selected item index, or `None` when `indices` is empty or `key` is unsupported.
 #[must_use]
-pub fn docs_command_next_selection(
+pub(crate) fn docs_command_next_selection(
     indices: &[usize],
     selected: Option<usize>,
     key: KeyCode,
@@ -81,7 +83,10 @@ pub fn docs_command_next_selection(
 ///
 /// - `Option<usize>` - Active filtered selection or the first matching visible item index.
 #[must_use]
-pub fn docs_command_resolve_enter(indices: &[usize], selected: Option<usize>) -> Option<usize> {
+pub(crate) fn docs_command_resolve_enter(
+    indices: &[usize],
+    selected: Option<usize>,
+) -> Option<usize> {
     selected
         .filter(|index: &usize| indices.contains(index))
         .or_else(|| indices.first().copied())

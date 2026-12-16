@@ -58,3 +58,50 @@ impl BenchMetric {
         self
     }
 }
+
+/// Execution and formatting entrypoints for `BenchReport`.
+impl BenchReport {
+    /// Runs the full benchmark suite across all built-in cases.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Completed benchmark suite report.
+    #[must_use]
+    pub fn run_full() -> Self {
+        run_full_benchmark_suite()
+    }
+
+    /// Runs the filtered benchmark suite and returns the structured report.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional substring filter selecting benchmark cases.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Completed benchmark suite report.
+    #[must_use]
+    pub fn run_filtered(filter: Option<&str>) -> Self {
+        run_filtered_benchmark_suite(filter)
+    }
+
+    /// Formats this benchmark report into a human-readable table.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Multi-line formatted report text.
+    #[must_use]
+    pub fn format_text(&self) -> String {
+        format_bench_report(self)
+    }
+
+    /// Serializes this benchmark report into JSON.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - JSON representation of this report.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        report_to_json(self)
+    }
+}

@@ -426,7 +426,7 @@ fn blender_cli_native_zstd_blend_import_cook_v2_and_pack_euvpak() {
         "--json",
     ])
     .unwrap();
-    let inspect_json: String = execute_cli(&inspect_cli).unwrap();
+    let inspect_json: String = Cli::execute(&inspect_cli).unwrap();
     let inspect_rep: BlenderInspectReport =
         from_str::<BlenderInspectReport>(&inspect_json).unwrap();
     assert_eq!(inspect_rep.get_format(), BlenderAssetFormat::Blend);
@@ -448,7 +448,7 @@ fn blender_cli_native_zstd_blend_import_cook_v2_and_pack_euvpak() {
         "--json",
     ])
     .unwrap();
-    let import_json: String = execute_cli(&import_cli).unwrap();
+    let import_json: String = Cli::execute(&import_cli).unwrap();
     let import_rep: BlenderImportReport = from_str::<BlenderImportReport>(&import_json).unwrap();
     assert_eq!(
         import_rep.get_planned_command().first().map(String::as_str),
@@ -467,7 +467,7 @@ fn blender_cli_native_zstd_blend_import_cook_v2_and_pack_euvpak() {
         "--plan",
     ])
     .unwrap();
-    let fallback_json: String = execute_cli(&fallback_plan_cli).unwrap();
+    let fallback_json: String = Cli::execute(&fallback_plan_cli).unwrap();
     let fallback_rep: BlenderImportReport =
         from_str::<BlenderImportReport>(&fallback_json).unwrap();
     assert!(
@@ -490,7 +490,7 @@ fn blender_cli_native_zstd_blend_import_cook_v2_and_pack_euvpak() {
         "--json",
     ])
     .unwrap();
-    let cook_json: String = execute_cli(&cook_cli).unwrap();
+    let cook_json: String = Cli::execute(&cook_cli).unwrap();
     let cook_rep: BlenderCookReport = from_str::<BlenderCookReport>(&cook_json).unwrap();
     assert!(cooked_path.is_file());
     assert_eq!(cook_rep.get_format_version(), EUV3D_FORMAT_VERSION_V2);
@@ -504,7 +504,7 @@ fn blender_cli_native_zstd_blend_import_cook_v2_and_pack_euvpak() {
         "--json",
     ])
     .unwrap();
-    let inspect_v2_json: String = execute_cli(&inspect_v2_cli).unwrap();
+    let inspect_v2_json: String = Cli::execute(&inspect_v2_cli).unwrap();
     let inspect_v2_rep: BlenderInspectReport =
         from_str::<BlenderInspectReport>(&inspect_v2_json).unwrap();
     let pkg_sum: &BlenderEuv3dSummary = inspect_v2_rep.try_get_euv3d().as_ref().unwrap();
@@ -534,7 +534,7 @@ fn blender_cli_native_zstd_blend_import_cook_v2_and_pack_euvpak() {
         "--json",
     ])
     .unwrap();
-    let pack_json: String = execute_cli(&pack_cli).unwrap();
+    let pack_json: String = Cli::execute(&pack_cli).unwrap();
     let pack_rep: BlenderPackReport = from_str::<BlenderPackReport>(&pack_json).unwrap();
     assert!(pak_path.is_file());
     assert_eq!(pack_rep.get_entries().len(), 2);
@@ -572,7 +572,7 @@ fn blender_cli_cook_plan_and_bake_native_blend_without_external_binary() {
         "--plan",
     ])
     .unwrap();
-    let plan_json: String = execute_cli(&cook_plan_cli).unwrap();
+    let plan_json: String = Cli::execute(&cook_plan_cli).unwrap();
     let plan_rep: BlenderCookReport = from_str::<BlenderCookReport>(&plan_json).unwrap();
     assert_eq!(plan_rep.get_format_version(), EUV3D_FORMAT_VERSION_V2);
     assert_eq!(
@@ -589,7 +589,7 @@ fn blender_cli_cook_plan_and_bake_native_blend_without_external_binary() {
         "--json",
     ])
     .unwrap();
-    let bake_json: String = execute_cli(&bake_cli).unwrap();
+    let bake_json: String = Cli::execute(&bake_cli).unwrap();
     let bake_rep: BlenderBakeReport = from_str::<BlenderBakeReport>(&bake_json).unwrap();
     assert!(baked_path.is_file());
     assert!(bake_rep.get_output_bytes() > 64);

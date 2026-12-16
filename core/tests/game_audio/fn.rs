@@ -1139,7 +1139,7 @@ fn pcm_worker_sample_rate_round_trip_discards_stale_partial_block_and_reopens_de
 
 #[test]
 fn game_audio_session_pre_backend_gesture_unlock_produces_audio_without_mute_toggle() {
-    assert!(unlock_web_audio_from_user_gesture());
+    assert!(GameAudioSession::unlock_web_audio_from_user_gesture());
     let session: GameAudioSession = GameAudioSession::with_headless(true);
     assert!(!session.is_muted());
     session.set_muted(false);

@@ -13,7 +13,7 @@ use super::*;
 ///
 /// - `(f32, f32)` - Usable `(usable_top, usable_bottom)` Y bounds in logical dp.
 #[must_use]
-pub fn compute_side_rail_vertical_bounds(
+pub(crate) fn compute_side_rail_vertical_bounds(
     vp_w: f32,
     vp_h: f32,
     safe: SafeAreaInsets,
@@ -53,8 +53,12 @@ pub fn compute_side_rail_vertical_bounds(
 ///
 /// - `f32` - Top Y clearance in logical dp inside the right safe-area rail.
 #[must_use]
-pub fn compute_side_rail_signal_clearance(vp_w: f32, vp_h: f32, safe: SafeAreaInsets) -> f32 {
-    compute_side_rail_vertical_bounds(vp_w, vp_h, safe, true).0
+pub(crate) fn compute_side_rail_signal_clearance(
+    vp_w: f32,
+    vp_h: f32,
+    safe: SafeAreaInsets,
+) -> f32 {
+    EuvChromeLayoutPolicy::compute_side_rail_vertical_bounds(vp_w, vp_h, safe, true).0
 }
 
 /// Computes the header height and inner padding when hosting the page top bar directly inside a tall top hardware safe-area strip while tightly avoiding the top-right hardware cutout/signal region.
@@ -264,7 +268,7 @@ pub(crate) fn resolve_bottom_floating_dock_box(
 ///
 /// - `NavDockPresentation` - Dock orientation and compact icon-only state.
 #[must_use]
-pub fn resolve_nav_dock_presentation(
+pub(crate) fn resolve_nav_dock_presentation(
     viewport: Size,
     safe_area: SafeAreaInsets,
 ) -> NavDockPresentation {
@@ -298,7 +302,7 @@ pub fn resolve_nav_dock_presentation(
 ///
 /// - `FullscreenSafeLayout` - Header, footer, and body safe padding plus corner clearance.
 #[must_use]
-pub fn resolve_fullscreen_safe_layout(
+pub(crate) fn resolve_fullscreen_safe_layout(
     viewport: Size,
     safe: SafeAreaInsets,
 ) -> FullscreenSafeLayout {

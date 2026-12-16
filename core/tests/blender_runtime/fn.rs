@@ -157,7 +157,8 @@ fn build_runtime_roundtrip_glb() -> Vec<u8> {
             tex_rgba.extend_from_slice(&[80 + col_idx * 40, 120 + row_idx * 30, 210, 255]);
         }
     }
-    let png_bytes: Vec<u8> = encode_png_rgba(4, 4, &tex_rgba).expect("encode runtime fixture png");
+    let png_bytes: Vec<u8> =
+        DecodedRgbaImage::encode_png_rgba(4, 4, &tex_rgba).expect("encode runtime fixture png");
     let (png_off, png_len): (usize, usize) = push_glb_aligned(&mut bin, &png_bytes);
     let doc: Value = json!({
         "asset": { "version": "2.0", "generator": "Blender 4.3 glTF Test" },

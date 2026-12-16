@@ -1121,7 +1121,7 @@ pub(crate) fn blend_qem_vertex(
 ///
 /// - `(Vec<[u32; 3]>, Vec<Meshlet3D>)` - Reordered contiguous triangle indices and spatial meshlet descriptors.
 #[must_use]
-pub fn build_spatial_meshlets(
+pub(crate) fn build_spatial_meshlets(
     vertices: &[Vertex3D],
     indices: &[[u32; 3]],
 ) -> (Vec<[u32; 3]>, Vec<Meshlet3D>) {
@@ -1299,7 +1299,7 @@ pub fn build_spatial_meshlets(
 ///
 /// - `Mesh3D` - Simplified watertight mesh with compacted vertices, updated bounds, and spatial meshlets.
 #[must_use]
-pub fn simplify_mesh_qem(mesh: &Mesh3D, target_triangles: usize) -> Mesh3D {
+pub(crate) fn simplify_mesh_qem(mesh: &Mesh3D, target_triangles: usize) -> Mesh3D {
     let orig_verts: &[Vertex3D] = mesh.get_vertices();
     let orig_indices: &[[u32; 3]] = mesh.get_indices();
     let goal_tris: usize = target_triangles.max(4);
@@ -1541,7 +1541,7 @@ pub fn simplify_mesh_qem(mesh: &Mesh3D, target_triangles: usize) -> Mesh3D {
 ///
 /// - `MeshLodChain` - Ordered chain from `LOD0` (highest detail) through progressively simplified LODs.
 #[must_use]
-pub fn build_qem_lod_chain(mesh: &Mesh3D, max_levels: usize) -> MeshLodChain {
+pub(crate) fn build_qem_lod_chain(mesh: &Mesh3D, max_levels: usize) -> MeshLodChain {
     let clamped_levels: usize = max_levels.clamp(1, EUV3D_DEFAULT_LOD_LEVELS);
     let mut lod0: Mesh3D = mesh.clone();
     let (reordered0, meshlets0): (Vec<[u32; 3]>, Vec<Meshlet3D>) =
@@ -1581,7 +1581,7 @@ pub fn build_qem_lod_chain(mesh: &Mesh3D, max_levels: usize) -> MeshLodChain {
 ///
 /// - `Bvh3D` - Constructed local-space BVH4 tree.
 #[must_use]
-pub fn build_local_mesh_bvh(mesh: &Mesh3D) -> Bvh3D {
+pub(crate) fn build_local_mesh_bvh(mesh: &Mesh3D) -> Bvh3D {
     let verts: &[Vertex3D] = mesh.get_vertices();
     let indices: &[[u32; 3]] = mesh.get_indices();
     let mat: PbrMaterial = mesh.get_material();
@@ -1623,7 +1623,7 @@ pub fn build_local_mesh_bvh(mesh: &Mesh3D) -> Bvh3D {
 ///
 /// - `u16` - Encoded IEEE-754 binary16 bit representation.
 #[must_use]
-pub fn f32_to_f16(val: f32) -> u16 {
+pub(crate) fn f32_to_f16(val: f32) -> u16 {
     let bits: u32 = val.to_bits();
     let sign: u16 = ((bits >> 16) & 0x8000) as u16;
     let exp: i32 = ((bits >> 23) & 0xff) as i32;
@@ -1669,7 +1669,7 @@ pub fn f32_to_f16(val: f32) -> u16 {
 ///
 /// - `f32` - Restored 32-bit floating-point scalar.
 #[must_use]
-pub fn f16_to_f32(bits: u16) -> f32 {
+pub(crate) fn f16_to_f32(bits: u16) -> f32 {
     let sign: u32 = u32::from(bits & 0x8000) << 16;
     let exp: u32 = u32::from((bits >> 10) & 0x1f);
     let mant: u32 = u32::from(bits & 0x03ff);
@@ -1712,7 +1712,7 @@ pub fn f16_to_f32(bits: u16) -> f32 {
 ///
 /// - `[i16; 2]` - Signed 16-bit octahedral coordinates in `-32767..=32767`.
 #[must_use]
-pub fn encode_octahedral_i16(vec_val: Vec3) -> [i16; 2] {
+pub(crate) fn encode_octahedral_i16(vec_val: Vec3) -> [i16; 2] {
     let vx: f64 = f64::from(vec_val.get_x());
     let vy: f64 = f64::from(vec_val.get_y());
     let vz: f64 = f64::from(vec_val.get_z());
@@ -1746,7 +1746,7 @@ pub fn encode_octahedral_i16(vec_val: Vec3) -> [i16; 2] {
 ///
 /// - `Vec3` - Reconstructed unit 3D vector.
 #[must_use]
-pub fn decode_octahedral_i16(oct: [i16; 2]) -> Vec3 {
+pub(crate) fn decode_octahedral_i16(oct: [i16; 2]) -> Vec3 {
     let ox: f64 = (f64::from(oct[0]) / 32_767.0).clamp(-1.0, 1.0);
     let oy: f64 = (f64::from(oct[1]) / 32_767.0).clamp(-1.0, 1.0);
     let nz: f64 = 1.0 - ox.abs() - oy.abs();
@@ -2122,7 +2122,7 @@ pub(crate) fn read_quantized_meshlet_bytes(
 ///
 /// - `(Vec<[u32; 3]>, Vec<Meshlet3D>, Vec<QuantizedMeshlet3D>)` - Reordered indices, runtime `Meshlet3D`s, and 64-byte quantized descriptors.
 #[must_use]
-pub fn build_quantized_meshlets_v2(
+pub(crate) fn build_quantized_meshlets_v2(
     vertices: &[Vertex3D],
     indices: &[[u32; 3]],
 ) -> (Vec<[u32; 3]>, Vec<Meshlet3D>, Vec<QuantizedMeshlet3D>) {

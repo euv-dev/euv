@@ -165,7 +165,7 @@ fn canonical_edge(a: u32, b: u32) -> (u32, u32) {
 ///
 /// - `Mesh3D` - Combined mesh with unified vertex buffer, triangle indices, materials, and meshlets.
 #[must_use]
-pub fn merge_meshes(meshes: &[Mesh3D], name: &str) -> Mesh3D {
+pub(crate) fn merge_meshes(meshes: &[Mesh3D], name: &str) -> Mesh3D {
     let mesh_name: String = if name.is_empty() {
         MESH_OPS_DEFAULT_MERGED_NAME.to_string()
     } else {
@@ -242,7 +242,7 @@ pub fn merge_meshes(meshes: &[Mesh3D], name: &str) -> Mesh3D {
 ///
 /// - `Mesh3D` - Transformed mesh with properly oriented normals and triangle winding.
 #[must_use]
-pub fn transform_mesh(mesh: &Mesh3D, transform: &Mat4) -> Mesh3D {
+pub(crate) fn transform_mesh(mesh: &Mesh3D, transform: &Mat4) -> Mesh3D {
     let elems: [f32; 16] = transform.get_elements();
     let col0: Vec3 = Vec3::new(elems[0], elems[1], elems[2]);
     let col1: Vec3 = Vec3::new(elems[4], elems[5], elems[6]);
@@ -319,7 +319,7 @@ pub fn transform_mesh(mesh: &Mesh3D, transform: &Mat4) -> Mesh3D {
 ///
 /// - `Mesh3D` - Welded mesh with deduplicated vertices and degenerate triangles removed.
 #[must_use]
-pub fn weld_vertices(mesh: &Mesh3D, epsilon: f32) -> Mesh3D {
+pub(crate) fn weld_vertices(mesh: &Mesh3D, epsilon: f32) -> Mesh3D {
     let eps: f32 =
         sanitize_scalar(epsilon, MESH_OPS_MIN_WELD_EPSILON).max(MESH_OPS_MIN_WELD_EPSILON);
     let eps_sq: f32 = eps * eps;
@@ -466,7 +466,7 @@ pub fn weld_vertices(mesh: &Mesh3D, epsilon: f32) -> Mesh3D {
 ///
 /// - `Mesh3D` - Copy of `mesh` with refreshed unit smooth normals and meshlets.
 #[must_use]
-pub fn recompute_smooth_normals(mesh: &Mesh3D) -> Mesh3D {
+pub(crate) fn recompute_smooth_normals(mesh: &Mesh3D) -> Mesh3D {
     let mut out_mesh: Mesh3D = mesh.clone();
     let vert_count: usize = out_mesh.get_vertices().len();
     if vert_count == 0 {
@@ -514,7 +514,7 @@ pub fn recompute_smooth_normals(mesh: &Mesh3D) -> Mesh3D {
 ///
 /// - `Mesh3D` - Faceted mesh with per-triangle flat unit normals.
 #[must_use]
-pub fn recompute_flat_normals(mesh: &Mesh3D) -> Mesh3D {
+pub(crate) fn recompute_flat_normals(mesh: &Mesh3D) -> Mesh3D {
     let src_verts: &[Vertex3D] = mesh.get_vertices();
     let src_tris: &[[u32; 3]] = mesh.get_indices();
     let mut out_verts: Vec<Vertex3D> = Vec::with_capacity(src_tris.len() * 3);
@@ -572,7 +572,7 @@ pub fn recompute_flat_normals(mesh: &Mesh3D) -> Mesh3D {
 ///
 /// - `Mesh3D` - Copy of `mesh` with finite box-projected `uv0` coordinates and `uv0` flags set.
 #[must_use]
-pub fn generate_box_projected_uvs(mesh: &Mesh3D, scale: f32) -> Mesh3D {
+pub(crate) fn generate_box_projected_uvs(mesh: &Mesh3D, scale: f32) -> Mesh3D {
     let uv_scale: f32 = sanitize_scalar(scale, 1.0);
     let effective_scale: f32 = if uv_scale.abs() > 1e-6 { uv_scale } else { 1.0 };
     let mut out_mesh: Mesh3D = mesh.clone();
@@ -605,7 +605,7 @@ pub fn generate_box_projected_uvs(mesh: &Mesh3D, scale: f32) -> Mesh3D {
 ///
 /// - `Mesh3D` - Copy of `mesh` with orthogonal unit tangents, handedness `±1.0`, and tangent flags enabled.
 #[must_use]
-pub fn compute_tangents(mesh: &Mesh3D) -> Mesh3D {
+pub(crate) fn compute_tangents(mesh: &Mesh3D) -> Mesh3D {
     let mut out_mesh: Mesh3D = mesh.clone();
     let vert_count: usize = out_mesh.get_vertices().len();
     if vert_count == 0 {
@@ -801,7 +801,7 @@ fn is_collapse_valid(
 ///
 /// - `Mesh3D` - Decimated mesh preserving topology, materials, normals, bounds, and meshlets.
 #[must_use]
-pub fn decimate_mesh(mesh: &Mesh3D, target_ratio: f32) -> Mesh3D {
+pub(crate) fn decimate_mesh(mesh: &Mesh3D, target_ratio: f32) -> Mesh3D {
     let ratio: f32 = sanitize_scalar(target_ratio, 1.0).clamp(0.01, 1.0);
     let src_verts: &[Vertex3D] = mesh.get_vertices();
     let src_tris: &[[u32; 3]] = mesh.get_indices();
@@ -1119,7 +1119,7 @@ pub fn decimate_mesh(mesh: &Mesh3D, target_ratio: f32) -> Mesh3D {
 ///
 /// - `MeshLodChain` - Ordered detail chain from highest to lowest triangle count.
 #[must_use]
-pub fn build_lod_chain(mesh: &Mesh3D, ratios: &[f32]) -> MeshLodChain {
+pub(crate) fn build_lod_chain(mesh: &Mesh3D, ratios: &[f32]) -> MeshLodChain {
     let mut clean_ratios: Vec<f32> = Vec::with_capacity(ratios.len());
     for &ratio in ratios.iter() {
         if ratio.is_finite() && ratio > 0.0 {

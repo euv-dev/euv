@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `String` - Normalized `Proxy-Authorization` header value.
 #[must_use]
-pub fn encode_proxy_basic_auth(raw: &str) -> String {
+pub(crate) fn encode_proxy_basic_auth(raw: &str) -> String {
     let trimmed: &str = raw.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -63,7 +63,7 @@ pub fn encode_proxy_basic_auth(raw: &str) -> String {
 ///
 /// - `HotUpdateProxyConfig` - Resolved hot-update server and proxy settings.
 #[must_use]
-pub fn resolve_proxy_env_from<CallbackFn>(get_var: CallbackFn) -> HotUpdateProxyConfig
+pub(crate) fn resolve_proxy_env_from<CallbackFn>(get_var: CallbackFn) -> HotUpdateProxyConfig
 where
     CallbackFn: Fn(&str) -> Option<String>,
 {
@@ -113,7 +113,7 @@ where
 ///
 /// - `HotUpdateProxyConfig` - Resolved on-device hot-update configuration.
 #[must_use]
-pub fn resolve_proxy_env() -> HotUpdateProxyConfig {
+pub(crate) fn resolve_proxy_env() -> HotUpdateProxyConfig {
     #[cfg(not(target_arch = "wasm32"))]
     {
         resolve_proxy_env_from(|name: &str| env::var(name).ok())
@@ -135,7 +135,7 @@ pub fn resolve_proxy_env() -> HotUpdateProxyConfig {
 /// # Returns
 ///
 /// - `Result<UpdateWorkerHandle, DynamicReleaseError>` - Running handle with non-blocking candidate mailbox.
-pub fn start_updates(
+pub(crate) fn start_updates(
     config: UpdateClientConfig,
     migrator: Arc<dyn StateMigrator>,
     initial_manifest: Option<ReleaseManifest>,
@@ -696,7 +696,9 @@ pub(crate) fn http_get_once_with_proxy(
 /// # Returns
 ///
 /// - `Result<ReleaseManifest, DynamicReleaseError>` - Parsed `ReleaseManifest` or typed storage error.
-pub fn parse_release_manifest_json(json: &str) -> Result<ReleaseManifest, DynamicReleaseError> {
+pub(crate) fn parse_release_manifest_json(
+    json: &str,
+) -> Result<ReleaseManifest, DynamicReleaseError> {
     from_str::<ReleaseManifest>(json).map_err(|err: serde_json::Error| {
         DynamicReleaseError::StorageError(format!("{ERR_MANIFEST_SERIALIZE}: {err}"))
     })
@@ -713,12 +715,12 @@ pub fn parse_release_manifest_json(json: &str) -> Result<ReleaseManifest, Dynami
 /// # Returns
 ///
 /// - `Result<PreparedReleaseCandidate, DynamicReleaseError>` - Verified, warmed candidate ready for `DynamicUpdateHub::apply_prepared_release`.
-pub fn prepare_verified_release_from_blobs(
+pub(crate) fn prepare_verified_release_from_blobs(
     config: &UpdateClientConfig,
     manifest_json: &str,
     blobs: &BTreeMap<String, Vec<u8>>,
 ) -> Result<PreparedReleaseCandidate, DynamicReleaseError> {
-    let manifest: ReleaseManifest = parse_release_manifest_json(manifest_json)?;
+    let manifest: ReleaseManifest = UpdateClientConfig::parse_release_manifest_json(manifest_json)?;
     manifest.verify_signature(config.get_verify_key())?;
     manifest.validate_for_host(
         config.get_host_abi(),

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn mixed_route_resize_ime_and_memory_pressure_keep_the_showcase_responsive() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app_with_viewport(true, RenderMode::Software, 390, 844, 2.0).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -105,7 +105,7 @@ fn mixed_route_resize_ime_and_memory_pressure_keep_the_showcase_responsive() {
 
 #[test]
 fn water_scene_cell_accessors_never_panic_under_active_borrow() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -128,7 +128,7 @@ fn water_scene_cell_accessors_never_panic_under_active_borrow() {
 
 #[test]
 fn stress_lab_serial_queue_enforces_max_concurrent_one_under_concurrent_triggers() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -153,7 +153,7 @@ fn stress_lab_serial_queue_enforces_max_concurrent_one_under_concurrent_triggers
         let snap: StressQueueSnapshot = stress_queue_snapshot(&state);
         assert!(snap.get_current_running() <= 1);
         assert!(snap.get_max_concurrent_running() <= 1);
-        assert!(stress_active_runners() <= 1);
+        assert!(ShowcaseState::stress_active_runners() <= 1);
         let _: bool = state.poll_async_loads();
         yield_now();
         spins += 1;
@@ -172,7 +172,7 @@ fn stress_lab_serial_queue_enforces_max_concurrent_one_under_concurrent_triggers
             STRESS_ID_TOUCH_HITTEST.to_string(),
         ]
     );
-    assert_eq!(stress_peak_concurrent_runners(), 1);
+    assert_eq!(ShowcaseState::stress_peak_concurrent_runners(), 1);
     let _: usize = enqueue_stress_cases(&state, &first_batch);
     reset_stress_telemetry(&state);
     assert!(!is_stress_queue_busy(&state));
@@ -183,25 +183,31 @@ fn stress_lab_serial_queue_enforces_max_concurrent_one_under_concurrent_triggers
             .all(|row: &StressCaseResult| row.get_runs() == 0)
     );
     let worker_a: JoinHandle<()> = spawn(|| {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let state_a: ShowcaseState =
             ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
-        execute_stress_batch(&state_a, &[STRESS_ID_CJK_ATLAS, STRESS_ID_LAYOUT_2000]);
+        ShowcaseState::execute_stress_batch(
+            &state_a,
+            &[STRESS_ID_CJK_ATLAS, STRESS_ID_LAYOUT_2000],
+        );
     });
     let worker_b: JoinHandle<()> = spawn(|| {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let state_b: ShowcaseState =
             ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
-        execute_stress_batch(&state_b, &[STRESS_ID_MACRO_MOUNT, STRESS_ID_CJK_ATLAS]);
+        ShowcaseState::execute_stress_batch(
+            &state_b,
+            &[STRESS_ID_MACRO_MOUNT, STRESS_ID_CJK_ATLAS],
+        );
     });
     assert!(worker_a.join().is_ok());
     assert!(worker_b.join().is_ok());
-    assert_eq!(stress_peak_concurrent_runners(), 1);
+    assert_eq!(ShowcaseState::stress_peak_concurrent_runners(), 1);
 }
 
 #[test]
 fn stress_lab_run_all_and_individual_buttons_never_corrupt_live_showcase_or_crash() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -225,7 +231,7 @@ fn stress_lab_run_all_and_individual_buttons_never_corrupt_live_showcase_or_cras
     assert_eq!(EuvOverlayStack::active_count(), 0);
     let snap: StressQueueSnapshot = stress_queue_snapshot(&state);
     assert_eq!(snap.get_max_concurrent_running(), 1);
-    assert_eq!(stress_peak_concurrent_runners(), 1);
+    assert_eq!(ShowcaseState::stress_peak_concurrent_runners(), 1);
     let _: FrameStats = scroll_and_click_label(&mut app, STRESS_BTN_RESET);
     let cleared: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
     assert!(
@@ -250,7 +256,7 @@ fn stress_lab_run_all_and_individual_buttons_never_corrupt_live_showcase_or_cras
 
 #[test]
 fn all_twenty_six_showcase_routes_survive_rapid_switching_theme_toggles_and_freeze_resume() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -293,7 +299,7 @@ fn all_twenty_six_showcase_routes_survive_rapid_switching_theme_toggles_and_free
 
 #[test]
 fn dynamic_ai_studio_presets_streaming_chunks_and_host_events_render_cleanly() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
@@ -346,7 +352,7 @@ fn dynamic_ai_studio_presets_streaming_chunks_and_host_events_render_cleanly() {
 
 #[test]
 fn mermaid_prev_next_navigation_wraps_across_all_and_filtered_categories() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -365,7 +371,7 @@ fn mermaid_prev_next_navigation_wraps_across_all_and_filtered_categories() {
 
 #[test]
 fn stress_ui_queued_running_over_badges_stale_reset_and_water_state_fallbacks() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -384,7 +390,7 @@ fn stress_ui_queued_running_over_badges_stale_reset_and_water_state_fallbacks() 
     }
     let _: bool = state.get_route().set_if_changed(ROUTE_STRESS.to_string());
     let _: FrameStats = app.step_frame().unwrap();
-    execute_stress_case(&state, "unknown_stress_case_id");
+    ShowcaseState::execute_stress_case(&state, "unknown_stress_case_id");
     let queued_count: usize = enqueue_stress_cases(
         &state,
         &[
@@ -451,11 +457,12 @@ fn showcase_persisted_settings_encode_decode_handles_valid_partial_and_corrupt_p
 
 #[test]
 fn showcase_theme_and_settings_persist_across_simulated_restart_and_follow_system() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
     {
         let (mut app, state): (App, ShowcaseState) =
-            create_showcase_app_with_storage(storage.clone(), true, RenderMode::Software).unwrap();
+            ShowcaseState::create_app_with_storage(storage.clone(), true, RenderMode::Software)
+                .unwrap();
         let wid: WindowId = app.get_window_state().get_id();
         let _: FrameStats = app.step_frame().unwrap();
         assert_eq!(
@@ -493,10 +500,11 @@ fn showcase_theme_and_settings_persist_across_simulated_restart_and_follow_syste
             ThemeMode::Dark
         );
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     {
         let (mut app, state): (App, ShowcaseState) =
-            create_showcase_app_with_storage(storage.clone(), false, RenderMode::Software).unwrap();
+            ShowcaseState::create_app_with_storage(storage.clone(), false, RenderMode::Software)
+                .unwrap();
         let wid: WindowId = app.get_window_state().get_id();
         let _: FrameStats = app.step_frame().unwrap();
         assert_eq!(
@@ -556,10 +564,11 @@ fn showcase_theme_and_settings_persist_across_simulated_restart_and_follow_syste
         state.reset_preferences_to_defaults();
         let _: FrameStats = app.step_frame().unwrap();
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     {
         let (mut app, state): (App, ShowcaseState) =
-            create_showcase_app_with_storage(storage.clone(), true, RenderMode::Software).unwrap();
+            ShowcaseState::create_app_with_storage(storage.clone(), true, RenderMode::Software)
+                .unwrap();
         let _: FrameStats = app.step_frame().unwrap();
         assert_eq!(
             state.get_theme().get_scheme().get_untracked(),
@@ -579,7 +588,7 @@ fn showcase_theme_and_settings_persist_across_simulated_restart_and_follow_syste
         assert!(!state.get_reduced_motion().get_untracked());
         assert!(!state.get_adaptive_auto_switch().get_untracked());
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     {
         let corrupt_storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
         let _: Result<(), PlatformError> =
@@ -587,7 +596,8 @@ fn showcase_theme_and_settings_persist_across_simulated_restart_and_follow_syste
         let _: Result<(), PlatformError> =
             corrupt_storage.set(SHOWCASE_SETTINGS_PREFS_KEY, "not_valid_settings");
         let (mut app, state): (App, ShowcaseState) =
-            create_showcase_app_with_storage(corrupt_storage, false, RenderMode::Software).unwrap();
+            ShowcaseState::create_app_with_storage(corrupt_storage, false, RenderMode::Software)
+                .unwrap();
         let _: FrameStats = app.step_frame().unwrap();
         assert_eq!(
             state.get_theme().get_scheme().get_untracked(),
@@ -603,5 +613,5 @@ fn showcase_theme_and_settings_persist_across_simulated_restart_and_follow_syste
         );
         assert!(state.get_auto_hide_chrome().get_untracked());
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

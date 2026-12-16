@@ -190,7 +190,7 @@ fn collect_markdown_toc_entries(md_source: &str) -> Vec<(EuvDocTocItem, String)>
         ),
         MD_THEME_CARD_TITLE.to_string(),
     ));
-    let blocks: Vec<EuvMarkdownBlock> = parse_markdown_blocks(md_source);
+    let blocks: Vec<EuvMarkdownBlock> = EuvMarkdown::parse_blocks(md_source);
     for blk in blocks.into_iter() {
         if let EuvMarkdownBlock::Heading { level, text } = blk
             && level <= 3
@@ -335,7 +335,7 @@ fn ensure_markdown_scroll_observer(
 /// # Returns
 ///
 /// - `NodeId` - Mounted Markdown & Code Studio page handle.
-pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let st_toggle: ShowcaseState = state.clone();
     let theme_mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let lang_tab: Signal<usize> = state.get_markdown_lang_tab();
@@ -354,7 +354,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
     let webview_sheet_url_sig: Signal<String> = Signal::new(MD_TEST_WEBVIEW_URL.to_string());
     let disabled_code_ids: Signal<Vec<(NodeId, TextSelectMode)>> = Signal::new(Vec::new());
     let disabled_doc_ids: Signal<Vec<(NodeId, TextSelectMode)>> = Signal::new(Vec::new());
-    let md_ctx: Context = current_context();
+    let md_ctx: Context = Context::current();
     let active_theme_desc = move || -> String {
         match theme_mode_sig.get() {
             ThemeMode::Light => MD_THEME_DESC_LIGHT.to_string(),
@@ -362,7 +362,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let theme_desc_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_eva: CodeThemePalette = CodeThemePalette::resolve(live.get_mode());
         style! {
             Width::Size(Length::Percent(100.0))
@@ -373,7 +373,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let mode_label_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -382,7 +382,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let mode_desc_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -390,7 +390,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         }
     };
     let telemetry_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -406,7 +406,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         .map(|slot: usize| {
             let swatch_style = move || -> Style {
                 let live_eva: CodeThemePalette = CodeThemePalette::resolve(theme_mode_sig.get());
-                let live_g: ThemeGeometry = use_live_tokens(tokens).get_geometry();
+                let live_g: ThemeGeometry = UiThemeState::use_live_tokens(tokens).get_geometry();
                 let col: Color = match slot {
                     0 => live_eva.get_background(),
                     1 => live_eva.get_keyword(),
@@ -445,7 +445,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         let mode_idx: usize = size_mode_sig.get();
         let mode: EuvCodeBlockSizeMode = resolve_code_block_size_mode(mode_idx);
         let is_sel: bool = selectable_sig.get_untracked();
-        let live_tok: ThemeTokens = live_tokens_untracked(tokens);
+        let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let (src, lang, fname): (&str, EuvCodeLanguage, &str) = match tab {
             1 => (MD_SAMPLE_TS, EuvCodeLanguage::TypeScript, MD_FILE_TS),
             2 => (MD_SAMPLE_JSON, EuvCodeLanguage::Json, MD_FILE_JSON),
@@ -518,7 +518,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
             link_log.get()
         )
     };
-    let live_tok_doc: ThemeTokens = live_tokens_untracked(tokens);
+    let live_tok_doc: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let md_doc_node: NodeId = EuvMarkdown::new(MD_FULL_DOCUMENT.to_string(), live_tok_doc)
         .code_selectable(true)
         .on_link(move |url: &str| {
@@ -527,7 +527,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
                 let _: bool = webview_sheet_open_sig.set(true);
                 let _: bool = link_log_doc.set(format!("WebView Sheet: {url}"));
             } else {
-                let launched: bool = open_external_url(url);
+                let launched: bool = SystemCapabilities::open_external_url(url);
                 let _: bool = link_log_doc.set(format!("System Browser ({launched}): {url}"));
             }
         })
@@ -699,7 +699,7 @@ pub fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId
         .unwrap_or_default();
     let active_toc_slug: Signal<String> = Signal::new(initial_slug);
     let scroll_tick_sig: Signal<u64> = Signal::new(0);
-    let vp_sig: Signal<Size> = use_viewport_size();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let init_wide: bool = vp_sig.get_untracked().get_width() >= DESKTOP_WIDE_LAYOUT_BREAKPOINT;
     let init_toc_max_h: f32 =
         (vp_sig.get_untracked().get_height() - SHELL_DESKTOP_HEADER_HEIGHT - SPACE_MD * 2.0)

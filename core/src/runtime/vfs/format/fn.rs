@@ -73,7 +73,7 @@ pub(crate) fn euvpak_crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
 ///
 /// - `u32` - Computed CRC32 digest.
 #[must_use]
-pub fn euvpak_crc32(bytes: &[u8]) -> u32 {
+pub(crate) fn euvpak_crc32(bytes: &[u8]) -> u32 {
     !euvpak_crc32_update(0xFFFF_FFFF, bytes)
 }
 
@@ -87,7 +87,7 @@ pub fn euvpak_crc32(bytes: &[u8]) -> u32 {
 ///
 /// - `u64` - Deterministic 64-bit FNV-1a path hash.
 #[must_use]
-pub fn hash_euvpak_path(path: &str) -> u64 {
+pub(crate) fn hash_euvpak_path(path: &str) -> u64 {
     let trimmed: &str = path.trim_start_matches(['/', '\\']);
     let mut hash: u64 = EUVPAK_FNV1A_OFFSET;
     for byte in trimmed.as_bytes().iter().copied() {
@@ -219,7 +219,7 @@ pub(crate) fn lz4_write_extra_len(out: &mut Vec<u8>, mut extra: usize) {
 ///
 /// - `Vec<u8>` - Standard LZ4 block-compressed bytes.
 #[must_use]
-pub fn lz4_compress_block(input: &[u8]) -> Vec<u8> {
+pub(crate) fn lz4_compress_block(input: &[u8]) -> Vec<u8> {
     let input_len: usize = input.len();
     if input_len == 0 {
         return Vec::new();
@@ -349,7 +349,7 @@ pub(crate) fn lz4_copy_match_fast(output: &mut [u8], op: usize, offset: usize, m
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Decompressed payload or structural validation error.
-pub fn lz4_decompress_block(input: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn lz4_decompress_block(input: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
     if expected_len == 0 {
         if input.is_empty() {
             return Ok(Vec::new());

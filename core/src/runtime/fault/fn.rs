@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `String` - Extracted panic string or a deterministic fallback message.
 #[must_use]
-pub fn extract_panic_message(payload: &(dyn Any + Send)) -> String {
+pub(crate) fn extract_panic_message(payload: &(dyn Any + Send)) -> String {
     if let Some(static_message) = payload.downcast_ref::<&str>() {
         return (*static_message).to_string();
     }
@@ -29,7 +29,9 @@ pub fn extract_panic_message(payload: &(dyn Any + Send)) -> String {
 /// # Returns
 ///
 /// - `Result<ReturnValue, String>` - `Ok(value)` on normal completion or `Err(message)` if `operation` panicked.
-pub fn run_isolated<CallbackFn, ReturnValue>(operation: CallbackFn) -> Result<ReturnValue, String>
+pub(crate) fn run_isolated<CallbackFn, ReturnValue>(
+    operation: CallbackFn,
+) -> Result<ReturnValue, String>
 where
     CallbackFn: FnOnce() -> ReturnValue,
 {

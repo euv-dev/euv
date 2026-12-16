@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `String` - Canonical artifact map key.
 #[must_use]
-pub fn format_artifact_key(module_id: &str, version: &str) -> String {
+pub(crate) fn format_artifact_key(module_id: &str, version: &str) -> String {
     format!("{module_id}@{version}")
 }
 
@@ -26,7 +26,7 @@ pub fn format_artifact_key(module_id: &str, version: &str) -> String {
 ///
 /// - `String` - Deterministic track identifier.
 #[must_use]
-pub fn default_track_for(host_abi: u32, mode: DeliveryChannelMode) -> String {
+pub(crate) fn default_track_for(host_abi: u32, mode: DeliveryChannelMode) -> String {
     match mode {
         DeliveryChannelMode::WasmComponent => format!("abi-v{host_abi}-wasm"),
         DeliveryChannelMode::DeclarativeData => format!("abi-v{host_abi}-data"),
@@ -43,7 +43,7 @@ pub fn default_track_for(host_abi: u32, mode: DeliveryChannelMode) -> String {
 /// # Returns
 ///
 /// - `Result<BTreeSet<String>, DynamicReleaseError>` - Complete set of required SHA-256 digests.
-pub fn compute_route_transitive_hashes(
+pub(crate) fn compute_route_transitive_hashes(
     route: &RouteManifest,
     artifacts: &BTreeMap<String, BlobArtifact>,
 ) -> Result<BTreeSet<String>, DynamicReleaseError> {

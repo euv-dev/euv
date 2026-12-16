@@ -4811,8 +4811,11 @@ fn game_engine3d_sculpted_supercars_and_npc_fleet_geometry_and_smooth_normals() 
         lambo_nose_max_y > 0.25 && lambo_nose_max_y < 0.65,
         "lamborghini pointed nose height ({lambo_nose_max_y}) must stay low aerodynamic wedge"
     );
-    let dispatched: Mesh3D =
-        build_sculpted_vehicle(SculptedVehicleKind::MustangS650, "", PbrMaterial::default());
+    let dispatched: Mesh3D = VehicleWheelLayout3D::build_sculpted_vehicle(
+        SculptedVehicleKind::MustangS650,
+        "",
+        PbrMaterial::default(),
+    );
     assert_eq!(dispatched.get_indices().len(), mustang.get_indices().len());
 }
 

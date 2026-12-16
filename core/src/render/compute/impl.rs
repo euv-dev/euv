@@ -426,3 +426,64 @@ impl Drop for GpuComputeLayoutEngine {
         release_native_gpu_object(*device_handle);
     }
 }
+
+/// Static associated API wrappers on `GpuComputeLayoutEngine`.
+impl GpuComputeLayoutEngine {
+    /// Packs layout mode, justification, alignment, and boolean flags into `GpuLayoutNodeInput::flags_kind`.
+    ///
+    /// # Arguments
+    ///
+    /// - `GpuLayoutMode` - Container or leaf layout solver mode.
+    /// - `GpuJustifyMode` - Main-axis justification mode.
+    /// - `GpuAlignMode` - Cross-axis alignment mode.
+    /// - `bool` - Whether the node is visible.
+    /// - `bool` - Whether the node emits a visual `GpuPrimitiveInstance`.
+    /// - `bool` - Whether the node is dirty for layout computation.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Packed 32-bit `flags_kind` bitfield.
+    #[must_use]
+    pub const fn pack_layout_flags(
+        mode: GpuLayoutMode,
+        justify: GpuJustifyMode,
+        align: GpuAlignMode,
+        visible: bool,
+        emit_visual: bool,
+        dirty: bool,
+    ) -> u32 {
+        pack_gpu_layout_flags(mode, justify, align, visible, emit_visual, dirty)
+    }
+
+    /// Executes the bit-exact CPU reference implementation of all 4 GPU compute layout kernels for headless CI and GPU-vs-CPU parity verification.
+    ///
+    /// # Arguments
+    ///
+    /// - `&GpuComputeSceneInput` - Flat BFS compute scene inputs, visual styles, and level offsets.
+    ///
+    /// # Returns
+    ///
+    /// - `GpuComputeDispatchResult` - Resolved rects, compacted visible primitives, indirect args, and hit-test result.
+    #[must_use]
+    pub fn execute_cpu_reference(scene: &GpuComputeSceneInput) -> GpuComputeDispatchResult {
+        execute_cpu_reference_compute(scene)
+    }
+
+    /// Computes maximum absolute coordinate error in pixels between two `GpuLayoutNodeOutput` arrays.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[GpuLayoutNodeOutput]` - First layout output slice (for example hardware Metal GPU output).
+    /// - `&[GpuLayoutNodeOutput]` - Second layout output slice (for example CPU reference compute parity output).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Maximum absolute difference across all `[x, y, width, height]` rect lanes (`f32::INFINITY` on length mismatch).
+    #[must_use]
+    pub fn max_layout_output_error_px(
+        lhs: &[GpuLayoutNodeOutput],
+        rhs: &[GpuLayoutNodeOutput],
+    ) -> f32 {
+        max_layout_output_error_px(lhs, rhs)
+    }
+}

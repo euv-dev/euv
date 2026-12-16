@@ -32,7 +32,7 @@ fn resolve_git_commit_sha() -> String {
 /// # Returns
 ///
 /// - `io::Result<VerifyBaselineV1>` - Parsed baseline document or I/O/parse error.
-pub fn load_verify_baseline(path: &Path) -> io::Result<VerifyBaselineV1> {
+pub(crate) fn load_verify_baseline(path: &Path) -> io::Result<VerifyBaselineV1> {
     let raw: String = fs::read_to_string(path)?;
     from_str::<VerifyBaselineV1>(&raw).map_err(|err: serde_json::Error| {
         Error::new(
@@ -65,7 +65,7 @@ fn parse_verify_http_url(base_url: &str) -> io::Result<(String, String)> {
 /// # Returns
 ///
 /// - `io::Result<VerifyProtocolReportV1>` - Parsed live protocol report or transport/parse error.
-pub fn fetch_live_verify_report(
+pub(crate) fn fetch_live_verify_report(
     live_url: &str,
     suite: VerifySuiteFilter,
 ) -> io::Result<VerifyProtocolReportV1> {
@@ -84,7 +84,7 @@ pub fn fetch_live_verify_report(
 /// # Returns
 ///
 /// - `io::Result<VerifyProtocolReportV1>` - Parsed live protocol report or transport/parse error.
-pub fn fetch_live_verify_report_with_flags(
+pub(crate) fn fetch_live_verify_report_with_flags(
     live_url: &str,
     suite: VerifySuiteFilter,
     viewports: bool,
@@ -209,7 +209,7 @@ const fn suite_status_tag(status: VerifySuiteStatus) -> &'static str {
 ///
 /// - `String` - Multi-line aligned table summary.
 #[must_use]
-pub fn format_verify_report_table(report: &VerifyProtocolReportV1) -> String {
+pub(crate) fn format_verify_report_table(report: &VerifyProtocolReportV1) -> String {
     let verdict_tag: &str = match report.get_verdict() {
         VerifyVerdict::Pass => VERIFY_STATUS_PASS_TAG,
         VerifyVerdict::Fail => VERIFY_STATUS_FAIL_TAG,
@@ -319,7 +319,7 @@ pub fn format_verify_report_table(report: &VerifyProtocolReportV1) -> String {
 /// # Returns
 ///
 /// - `io::Result<VerifyProtocolReportV1>` - Parsed protocol report or I/O/parse error.
-pub fn load_verify_report(path: &Path) -> io::Result<VerifyProtocolReportV1> {
+pub(crate) fn load_verify_report(path: &Path) -> io::Result<VerifyProtocolReportV1> {
     let raw: String = fs::read_to_string(path)?;
     from_str::<VerifyProtocolReportV1>(&raw).map_err(|err: serde_json::Error| {
         Error::new(
@@ -397,7 +397,7 @@ fn format_f64_diff_row(
 ///
 /// - `String` - Multi-line observable metric delta summary.
 #[must_use]
-pub fn format_verify_comparison_table(
+pub(crate) fn format_verify_comparison_table(
     prev: &VerifyProtocolReportV1,
     curr: &VerifyProtocolReportV1,
 ) -> String {
@@ -486,7 +486,7 @@ pub fn format_verify_comparison_table(
 /// # Returns
 ///
 /// - `io::Result<String>` - Formatted summary or JSON on verified `PASS`, or `Err` with diagnostics on `FAIL`.
-pub fn execute_verify_command(options: &VerifyCliOptions) -> io::Result<String> {
+pub(crate) fn execute_verify_command(options: &VerifyCliOptions) -> io::Result<String> {
     let VerifyCliOptions {
         suite,
         baseline,
@@ -516,14 +516,14 @@ pub fn execute_verify_command(options: &VerifyCliOptions) -> io::Result<String> 
                 .set_commit_sha(resolve_git_commit_sha())
                 .set_multi_viewport(*viewports)
                 .set_fail_fast(*fail_fast);
-            run_headless_verify_protocol(&run_cfg)
+            VerifyProtocolReportV1::run_headless(&run_cfg)
         }
     };
     if let Some(base_doc) = resolved_baseline.as_ref() {
-        apply_baseline_evaluation(&mut report, base_doc);
+        VerifyProtocolReportV1::apply_baseline_evaluation(&mut report, base_doc);
     }
     let validation_errors: Vec<String> =
-        validate_verify_report_structure(&report, resolved_baseline.as_ref());
+        VerifyProtocolReportV1::validate_structure(&report, resolved_baseline.as_ref());
     let pretty_json: String = to_string_pretty(&report)
         .map_err(|err: serde_json::Error| Error::new(ErrorKind::InvalidData, err.to_string()))?;
     if let Some(out_path) = json_out.as_ref() {

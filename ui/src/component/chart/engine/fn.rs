@@ -14,7 +14,7 @@ use super::*;
 ///
 /// - `EuvChartRenderResult` - Resolved plot geometry, axis scales, datum hits, legend boxes, and slider hit rects.
 #[must_use]
-pub fn render_echart_to_display_list(
+pub(crate) fn render_echart_to_display_list(
     option: &EuvChartOption,
     state: &EuvChartState,
     bounds: Rect,
@@ -39,7 +39,7 @@ pub fn render_echart_to_display_list(
 ///
 /// - `EuvChartRenderResult` - Resolved plot geometry, axis scales, datum hits, legend boxes, and slider hit rects.
 #[must_use]
-pub fn render_echart_in_viewport(
+pub(crate) fn render_echart_in_viewport(
     option: &EuvChartOption,
     state: &EuvChartState,
     bounds: Rect,
@@ -86,7 +86,7 @@ pub fn render_echart_in_viewport(
     }
     let palette: Vec<Color> = option.resolved_palette(tokens);
     let effective_series: Vec<EuvChartSeries> =
-        apply_magic_type(option.get_series(), state.get_magic_type());
+        EuvChartState::apply_magic_type(option.get_series(), state.get_magic_type());
     let visible: Vec<bool> = effective_series
         .iter()
         .map(|source_val: &EuvChartSeries| state.is_series_visible(source_val.get_name().as_str()))
@@ -451,7 +451,7 @@ pub(crate) fn render_echart_hover_overlay(
 ///
 /// - `Vec<EuvChartSeries>` - Transformed series list ready for rendering.
 #[must_use]
-pub fn apply_magic_type(
+pub(crate) fn apply_magic_type(
     series: &[EuvChartSeries],
     magic: EuvChartMagicType,
 ) -> Vec<EuvChartSeries> {
@@ -526,7 +526,7 @@ pub fn apply_magic_type(
 ///
 /// - `Vec<EuvChartDatumHit>` - Matched datum hits (single best for `Item`, full category column for `Axis`).
 #[must_use]
-pub fn hit_test_chart(
+pub(crate) fn hit_test_chart(
     hits: &[EuvChartDatumHit],
     pos: Point,
     trigger: EuvChartTooltipTrigger,
@@ -596,7 +596,7 @@ pub fn hit_test_chart(
 ///
 /// - `EuvChartDataViewTable` - Structured headers and rows.
 #[must_use]
-pub fn extract_data_view_table(
+pub(crate) fn extract_data_view_table(
     option: &EuvChartOption,
     state: &EuvChartState,
 ) -> EuvChartDataViewTable {
@@ -618,7 +618,8 @@ pub fn extract_data_view_table(
         }
         return EuvChartDataViewTable { headers, rows };
     }
-    let series: Vec<EuvChartSeries> = apply_magic_type(option.get_series(), state.get_magic_type());
+    let series: Vec<EuvChartSeries> =
+        EuvChartState::apply_magic_type(option.get_series(), state.get_magic_type());
     let mut headers: Vec<String> = vec![ENGINE_COL_CATEGORY.to_string()];
     let mut rows: Vec<Vec<String>> = Vec::new();
     let x_cats: Vec<String> = option
@@ -1868,7 +1869,7 @@ fn paint_visual_map_layout(
 ///
 /// - `Size` - Intrinsic minimum content dimensions `(min_width, min_height)` in logical pixels.
 #[must_use]
-pub fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
+pub(crate) fn compute_chart_min_content_size(option: &EuvChartOption) -> Size {
     let series: &[EuvChartSeries] = option.get_series().as_slice();
     let has_zoom: bool = !option.get_data_zoom().is_empty();
     let has_slider: bool = option

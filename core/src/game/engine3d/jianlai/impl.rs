@@ -1353,3 +1353,50 @@ impl JianlaiSceneController {
         }
     }
 }
+
+/// Extended static associated API wrappers on `JianlaiSceneController`.
+impl JianlaiSceneController {
+    /// Builds the complete sculpted Jianlai Ink-Wash Donghua `World3D` and its live `JianlaiSceneController` (zero simple boxes).
+    ///
+    /// # Returns
+    ///
+    /// - `(World3D, JianlaiSceneController)` - Ready interactive world and rigging/VFX/render-mode controller.
+    #[must_use]
+    pub fn build_hero_scene() -> (World3D, JianlaiSceneController) {
+        build_jianlai_hero_scene()
+    }
+
+    /// Builds Preset 2: Five sculpted Jianlai Spirit Swords resting on carved lotus stone pedestals showcasing Principled BSDF materials (zero cubes).
+    ///
+    /// # Returns
+    ///
+    /// - `World3D` - Populated spirit-sword PBR material gallery world.
+    #[must_use]
+    pub fn build_sword_gallery_world() -> World3D {
+        build_jianlai_sword_gallery_world()
+    }
+
+    /// Builds Tab 2 Massive-Asset Stress Lab world: 256 instanced sculpted floating spirit swords, jade talismans, and sword-tomb monolith spires arranged in a sweeping celestial sword-vortex (ZERO cubes!).
+    ///
+    /// # Returns
+    ///
+    /// - `World3D` - Populated 256-entity sculpted celestial sword-vortex stress world with 4-level QEM LOD chains.
+    #[must_use]
+    pub fn build_stress_vortex_world() -> World3D {
+        build_jianlai_stress_vortex_world()
+    }
+
+    /// Returns the parent bone index for a given Jianlai armature bone index.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Bone index in `0..JIANLAI_BONE_COUNT`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<usize>` - Parent bone index or `None` for root.
+    #[must_use]
+    pub fn bone_parent(bone_idx: usize) -> Option<usize> {
+        jianlai_bone_parent(bone_idx)
+    }
+}

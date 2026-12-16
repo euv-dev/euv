@@ -340,7 +340,7 @@ pub(crate) fn bind_floating_portal_effect(
             cleanup_ctx.cancel_timeout(timer);
         }
     };
-    on_cleanup(cleanup_fn);
+    ReactiveRuntime::on_cleanup(cleanup_fn);
     Effect::new(move || {
         let is_open: bool = open.get();
         let vp: Size = vp_sig.get();

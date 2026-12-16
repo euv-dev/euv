@@ -72,7 +72,7 @@ fn uitc_3_all_34_themes_fresh_mount_radii_and_contrast() {
     let modes: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
     for scheme in schemes.into_iter() {
         for mode in modes.into_iter() {
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             clear_provided_theme();
             let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
             let palette: ThemePalette = tokens.get_palette();
@@ -346,7 +346,7 @@ fn uitc_3_all_34_themes_fresh_mount_radii_and_contrast() {
 
 #[test]
 fn uitc_3_bottom_nav_equal_inset_and_hover_gap_symmetry() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route: Signal<String> = Signal::new("/home".to_string());
@@ -461,7 +461,7 @@ fn uitc_3_bottom_nav_equal_inset_and_hover_gap_symmetry() {
 
 #[test]
 fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let geometry: ThemeGeometry = tokens.get_geometry();
@@ -565,7 +565,7 @@ fn uitc_3_shell_topbar_uniform_32px_and_fluid_page_and_padding() {
 
 #[test]
 fn uitc_3_shell_drawer_animated_close_and_reopen_mid_exit() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route: Signal<String> = Signal::new("/".to_string());
@@ -708,7 +708,7 @@ fn uitc_3_shell_drawer_animated_close_and_reopen_mid_exit() {
 
 #[test]
 fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     provide_theme(theme_state.clone());
@@ -1052,23 +1052,32 @@ fn uitc_3_live_theme_switch_then_interact_no_stale_colors() {
 
 #[test]
 fn uitc_3_unified_motion_tokens_reduced_motion_and_wider_dock_utilization() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     assert!((MOTION_MICRO_SECS - 0.22).abs() <= 1e-6);
     assert!((MOTION_STANDARD_SECS - 0.30).abs() <= 1e-6);
     assert!((MOTION_EMPHASIZED_SECS - 0.36).abs() <= 1e-6);
     assert_eq!(MOTION_EASE_ENTER, Easing::EaseOutQuint);
     assert_eq!(MOTION_EASE_EXIT, Easing::EaseOutCubic);
-    let reduced_sig: Signal<bool> = use_reduced_motion();
+    let reduced_sig: Signal<bool> = ThemeTokens::use_reduced_motion();
     set_reduced_motion(false);
     assert!(!is_reduced_motion());
-    assert!((motion_duration(MOTION_MICRO_SECS) - MOTION_MICRO_SECS).abs() <= 1e-6);
-    assert!((motion_duration(MOTION_STANDARD_SECS) - MOTION_STANDARD_SECS).abs() <= 1e-6);
-    assert!((motion_duration(MOTION_EMPHASIZED_SECS) - MOTION_EMPHASIZED_SECS).abs() <= 1e-6);
+    assert!((ThemeTokens::motion_duration(MOTION_MICRO_SECS) - MOTION_MICRO_SECS).abs() <= 1e-6);
+    assert!(
+        (ThemeTokens::motion_duration(MOTION_STANDARD_SECS) - MOTION_STANDARD_SECS).abs() <= 1e-6
+    );
+    assert!(
+        (ThemeTokens::motion_duration(MOTION_EMPHASIZED_SECS) - MOTION_EMPHASIZED_SECS).abs()
+            <= 1e-6
+    );
     let _: bool = reduced_sig.set_if_changed(true);
     assert!(is_reduced_motion());
-    assert!((motion_duration(MOTION_MICRO_SECS) - MOTION_REDUCED_SECS).abs() <= 1e-6);
-    assert!((motion_duration(MOTION_STANDARD_SECS) - MOTION_REDUCED_SECS).abs() <= 1e-6);
-    assert!((motion_duration(MOTION_EMPHASIZED_SECS) - MOTION_REDUCED_SECS).abs() <= 1e-6);
+    assert!((ThemeTokens::motion_duration(MOTION_MICRO_SECS) - MOTION_REDUCED_SECS).abs() <= 1e-6);
+    assert!(
+        (ThemeTokens::motion_duration(MOTION_STANDARD_SECS) - MOTION_REDUCED_SECS).abs() <= 1e-6
+    );
+    assert!(
+        (ThemeTokens::motion_duration(MOTION_EMPHASIZED_SECS) - MOTION_REDUCED_SECS).abs() <= 1e-6
+    );
     set_reduced_motion(false);
     assert!(!reduced_sig.get_untracked());
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);

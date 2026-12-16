@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `Option<NodeId>` - Topmost matching node handle, if any.
 #[must_use]
-pub fn hit_test(tree: &SceneTree, point: Point) -> Option<NodeId> {
+pub(crate) fn hit_test(tree: &SceneTree, point: Point) -> Option<NodeId> {
     let mut visited: usize = 0;
     hit_test_with_cache(tree, point, None, &mut visited)
 }

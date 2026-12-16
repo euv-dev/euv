@@ -259,7 +259,7 @@ impl UpdateStore {
     ///
     /// - `io::Result<PathBuf>` - Validated blob path inside the store.
     pub fn blob_path(&self, sha256: &str) -> io::Result<PathBuf> {
-        if !is_valid_sha256_hex(sha256) {
+        if !DynamicCrypto::is_valid_sha256_hex(sha256) {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
                 format!("{ERR_BLOB_INTEGRITY}: invalid sha256 `{sha256}`"),
@@ -308,7 +308,7 @@ impl UpdateStore {
             staged_manifest.set_manifest_schema(DYNAMIC_MANIFEST_SCHEMA_V1);
         }
         if staged_manifest.get_track().is_empty() {
-            let track: String = default_track_for(
+            let track: String = ReleaseManifest::default_track_for(
                 staged_manifest.get_min_host_abi().max(DYNAMIC_HOST_ABI_V1),
                 staged_manifest.get_delivery_mode(),
             );
@@ -319,7 +319,7 @@ impl UpdateStore {
         let mut total_bytes: u64 = 0;
         for (art_key, artifact) in staged_manifest.get_artifacts().iter() {
             let sha: &str = artifact.get_sha256().as_str();
-            if !is_valid_sha256_hex(sha) {
+            if !DynamicCrypto::is_valid_sha256_hex(sha) {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
                     format!("{ERR_BLOB_INTEGRITY}: {art_key}"),
@@ -347,8 +347,8 @@ impl UpdateStore {
                     format!("{ERR_BLOB_INTEGRITY}: `{art_key}` exceeds max_artifact_bytes"),
                 ));
             }
-            let computed: String = sha256_hex(&bytes);
-            if !constant_time_eq(computed.as_bytes(), sha.as_bytes()) {
+            let computed: String = DynamicCrypto::sha256_hex(&bytes);
+            if !DynamicCrypto::constant_time_eq(computed.as_bytes(), sha.as_bytes()) {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
                     format!("{ERR_BLOB_INTEGRITY}: expected {sha}, got {computed}"),
@@ -467,7 +467,7 @@ impl UpdateStore {
             manifest.set_manifest_schema(DYNAMIC_MANIFEST_SCHEMA_V1);
         }
         if manifest.get_track().is_empty() {
-            let track: String = default_track_for(
+            let track: String = ReleaseManifest::default_track_for(
                 manifest.get_min_host_abi().max(DYNAMIC_HOST_ABI_V1),
                 manifest.get_delivery_mode(),
             );
@@ -499,8 +499,8 @@ impl UpdateStore {
             let dst: PathBuf = self.blob_path(sha)?;
             if dst.is_file() {
                 let existing: Vec<u8> = fs::read(&dst)?;
-                let actual: String = sha256_hex(&existing);
-                if !constant_time_eq(actual.as_bytes(), sha.as_bytes()) {
+                let actual: String = DynamicCrypto::sha256_hex(&existing);
+                if !DynamicCrypto::constant_time_eq(actual.as_bytes(), sha.as_bytes()) {
                     return Err(Error::new(
                         ErrorKind::InvalidData,
                         format!("{ERR_BLOB_INTEGRITY}: corrupt stored blob {sha}"),
@@ -520,8 +520,8 @@ impl UpdateStore {
                     format!("{ERR_BLOB_INTEGRITY}: `{art_key}` exceeds max_artifact_bytes"),
                 ));
             }
-            let actual: String = sha256_hex(bytes);
-            if !constant_time_eq(actual.as_bytes(), sha.as_bytes()) {
+            let actual: String = DynamicCrypto::sha256_hex(bytes);
+            if !DynamicCrypto::constant_time_eq(actual.as_bytes(), sha.as_bytes()) {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
                     format!("{ERR_BLOB_INTEGRITY}: expected {sha}, got {actual}"),
@@ -669,8 +669,8 @@ impl UpdateStore {
                     String::new(),
                 )
             };
-        let art_sha: String = sha256_hex(artifact_bytes);
-        let short_ver: String = format!("r{}", safe_utf8_prefix(&art_sha, 8));
+        let art_sha: String = DynamicCrypto::sha256_hex(artifact_bytes);
+        let short_ver: String = format!("r{}", SafeSync::utf8_prefix(&art_sha, 8));
         let module_id: String = slot
             .filter(|s: &&str| !s.trim().is_empty())
             .unwrap_or(PUSH_ARTIFACT_MODULE_ID)
@@ -715,7 +715,7 @@ impl UpdateStore {
         let entry_module_key: String = if update_page {
             art_key.clone()
         } else {
-            let marker_sha: String = sha256_hex(SLOT_CONTAINER_MARKER_BYTES);
+            let marker_sha: String = DynamicCrypto::sha256_hex(SLOT_CONTAINER_MARKER_BYTES);
             let marker_key: String = format!("{SLOT_CONTAINER_MODULE_ID}@1");
             let mut marker_art: BlobArtifact = BlobArtifact::new(
                 SLOT_CONTAINER_MODULE_ID.to_string(),
@@ -743,7 +743,7 @@ impl UpdateStore {
         let _: &mut RouteManifest = route_manifest.set_transitive_hashes(transitive_hashes);
         let mut routes: BTreeMap<String, RouteManifest> = BTreeMap::new();
         let _: Option<RouteManifest> = routes.insert(target_route, route_manifest);
-        let track: String = default_track_for(DYNAMIC_HOST_ABI_V1, delivery_mode);
+        let track: String = ReleaseManifest::default_track_for(DYNAMIC_HOST_ABI_V1, delivery_mode);
         let mut manifest: ReleaseManifest = ReleaseManifest::new(
             DYNAMIC_MANIFEST_SCHEMA_V1,
             project.to_string(),
@@ -903,8 +903,10 @@ impl UpdateStore {
         {
             candidate_seqs.push(active_ptr.get_active_release_seq());
         }
-        let inferred_track: String =
-            default_track_for(negotiation.get_host_abi(), negotiation.get_delivery_mode());
+        let inferred_track: String = ReleaseManifest::default_track_for(
+            negotiation.get_host_abi(),
+            negotiation.get_delivery_mode(),
+        );
         let inferred_path: PathBuf = tracks_dir.join(format!("{inferred_track}{EXT_JSON_DOT}"));
         if inferred_path.is_file()
             && let Ok(raw) = fs::read_to_string(&inferred_path)
@@ -1113,7 +1115,7 @@ impl UpdateStore {
                 Ok(Some(active_manifest)) => {
                     let computed_sha: String =
                         active_manifest.manifest_sha256().unwrap_or_default();
-                    if !constant_time_eq(
+                    if !DynamicCrypto::constant_time_eq(
                         computed_sha.as_bytes(),
                         ptr.get_manifest_sha256().as_bytes(),
                     ) {
@@ -1168,7 +1170,7 @@ impl UpdateStore {
                         Ok(Some(track_manifest)) => {
                             let track_sha: String =
                                 track_manifest.manifest_sha256().unwrap_or_default();
-                            if !constant_time_eq(
+                            if !DynamicCrypto::constant_time_eq(
                                 track_sha.as_bytes(),
                                 track_ptr.get_manifest_sha256().as_bytes(),
                             ) {
@@ -1258,7 +1260,7 @@ impl UpdateStore {
                 for (art_key, artifact) in manifest.get_artifacts().iter() {
                     let sha: &str = artifact.get_sha256().as_str();
                     let blob_scope: String = format!("{rel_scope}/{art_key}");
-                    if !is_valid_sha256_hex(sha) {
+                    if !DynamicCrypto::is_valid_sha256_hex(sha) {
                         issues.push(OtaVerifyIssue::new(
                             OTA_VERIFY_SEVERITY_ERROR.to_string(),
                             blob_scope,
@@ -1281,8 +1283,8 @@ impl UpdateStore {
                                     ),
                                 ));
                             }
-                            let actual: String = sha256_hex(&bytes);
-                            if !constant_time_eq(actual.as_bytes(), sha.as_bytes()) {
+                            let actual: String = DynamicCrypto::sha256_hex(&bytes);
+                            if !DynamicCrypto::constant_time_eq(actual.as_bytes(), sha.as_bytes()) {
                                 issues.push(OtaVerifyIssue::new(
                                     OTA_VERIFY_SEVERITY_ERROR.to_string(),
                                     blob_scope,
@@ -1896,7 +1898,7 @@ impl UpdateServerState {
         for ptr in pointers.into_iter() {
             let key: (String, String) = (ptr.get_project().clone(), ptr.get_channel().clone());
             let Some(seq_guard): Option<RwLockReadGuard<'_, HashMap<(String, String), u64>>> =
-                safe_rwlock_read(dispatched_seqs)
+                SafeSync::rwlock_read(dispatched_seqs)
             else {
                 continue;
             };
@@ -1923,7 +1925,7 @@ impl UpdateServerState {
             }
             if max_dispatched > last_sent {
                 let Some(mut guard): Option<RwLockWriteGuard<'_, HashMap<(String, String), u64>>> =
-                    safe_rwlock_write(dispatched_seqs)
+                    SafeSync::rwlock_write(dispatched_seqs)
                 else {
                     continue;
                 };
@@ -2259,7 +2261,7 @@ impl ServerHook for BlobRouteHook {
             )
             .await;
         };
-        if !is_valid_sha256_hex(&sha256) {
+        if !DynamicCrypto::is_valid_sha256_hex(&sha256) {
             return send_hyperlane_bytes(
                 stream,
                 ctx,

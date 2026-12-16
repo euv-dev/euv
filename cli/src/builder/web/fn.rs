@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `String` - Normalized prefix ending with `/` (default `"./"`).
 #[must_use]
-pub fn normalize_web_asset_base(raw: &str) -> String {
+pub(crate) fn normalize_web_asset_base(raw: &str) -> String {
     let trimmed: &str = raw.trim();
     if trimmed.is_empty() || trimmed == "." || trimmed == "./" {
         return WEB_DEFAULT_ASSET_BASE.to_string();
@@ -39,7 +39,7 @@ pub fn normalize_web_asset_base(raw: &str) -> String {
 ///
 /// - `String` - Complete `RUSTFLAGS` string safe against `.cargo/config.toml` override drops.
 #[must_use]
-pub fn build_web_rustflags(existing: Option<&str>) -> String {
+pub(crate) fn build_web_rustflags(existing: Option<&str>) -> String {
     let mut parts: Vec<String> = Vec::new();
     let base: &str = existing.map(str::trim).unwrap_or("");
     if !base.is_empty() {
@@ -69,7 +69,11 @@ pub fn build_web_rustflags(existing: Option<&str>) -> String {
 ///
 /// - `String` - Clean inline JavaScript loader ready to embed inside `<script type="module">`.
 #[must_use]
-pub fn transform_web_bindgen_glue(raw_js: &str, wasm_file: &str, asset_base: &str) -> String {
+pub(crate) fn transform_web_bindgen_glue(
+    raw_js: &str,
+    wasm_file: &str,
+    asset_base: &str,
+) -> String {
     let normalized_base: String = normalize_web_asset_base(asset_base);
     let wasm_href: String = format!("{normalized_base}{wasm_file}");
     let single_url_expr: String = format!("new URL('{wasm_file}', import.meta.url)");
@@ -108,7 +112,7 @@ pub fn transform_web_bindgen_glue(raw_js: &str, wasm_file: &str, asset_base: &st
 ///
 /// - `String` - Complete HTML document string.
 #[must_use]
-pub fn render_zero_js_web_html(
+pub(crate) fn render_zero_js_web_html(
     title: &str,
     asset_base: &str,
     wasm_file: &str,
@@ -166,7 +170,7 @@ pub fn render_zero_js_web_html(
 /// # Returns
 ///
 /// - `io::Result<ReleaseAssetManifest>` - Written (and optionally verified) `euv-release.json` manifest.
-pub fn package_web_bundle_directory(
+pub(crate) fn package_web_bundle_directory(
     out_dir: &Path,
     title: &str,
     asset_base: &str,
@@ -249,7 +253,7 @@ pub fn package_web_bundle_directory(
 /// # Returns
 ///
 /// - `io::Result<ReleaseAssetManifest>` - Verified release manifest or error detailing the failed check.
-pub fn verify_zero_js_web_bundle(
+pub(crate) fn verify_zero_js_web_bundle(
     out_dir: &Path,
     asset_base: &str,
     wasm_file: &str,
@@ -324,7 +328,7 @@ pub fn verify_zero_js_web_bundle(
 ///
 /// - `String` - Formatted JSON `manifest.webmanifest` contents.
 #[must_use]
-pub fn render_web_app_manifest(title: &str, asset_base: &str) -> String {
+pub(crate) fn render_web_app_manifest(title: &str, asset_base: &str) -> String {
     let base: String = normalize_web_asset_base(asset_base);
     let quoted_title: String =
         to_string(title).unwrap_or_else(|_: serde_json::Error| format!("\"{WEB_DEFAULT_TITLE}\""));
@@ -343,7 +347,7 @@ pub fn render_web_app_manifest(title: &str, asset_base: &str) -> String {
 /// # Returns
 ///
 /// - `io::Result<WebPackageMetadata>` - Resolved metadata for WebAssembly builds.
-pub fn resolve_web_package_metadata(
+pub(crate) fn resolve_web_package_metadata(
     repo_root: &Path,
     package: &str,
 ) -> io::Result<WebPackageMetadata> {
@@ -464,7 +468,7 @@ pub fn resolve_web_package_metadata(
 /// # Returns
 ///
 /// - `io::Result<WebBuildReport>` - Structured build report with artifact sizes and timing.
-pub fn build_web_bundle(config: &WebBuildConfig) -> io::Result<WebBuildReport> {
+pub(crate) fn build_web_bundle(config: &WebBuildConfig) -> io::Result<WebBuildReport> {
     let started: SystemTime = SystemTime::now();
     let repo_root: &Path = config.get_repo_root().as_path();
     let out_dir: PathBuf = resolve_output_path(repo_root, config.get_out_dir());
@@ -630,7 +634,9 @@ pub fn build_web_bundle(config: &WebBuildConfig) -> io::Result<WebBuildReport> {
 /// # Returns
 ///
 /// - `io::Result<ThemeVariantBuildReport>` - Summary of freshly built vs cached theme variants.
-pub fn build_web_theme_variants(config: &WebBuildConfig) -> io::Result<ThemeVariantBuildReport> {
+pub(crate) fn build_web_theme_variants(
+    config: &WebBuildConfig,
+) -> io::Result<ThemeVariantBuildReport> {
     let started: SystemTime = SystemTime::now();
     let repo_root: &Path = config.get_repo_root().as_path();
     let out_dir: PathBuf = resolve_output_path(repo_root, config.get_out_dir());
@@ -706,7 +712,7 @@ pub fn build_web_theme_variants(config: &WebBuildConfig) -> io::Result<ThemeVari
 /// # Returns
 ///
 /// - `io::Result<String>` - Lowercase hexadecimal SHA-256 fingerprint.
-pub fn compute_workspace_source_fingerprint(repo_root: &Path) -> io::Result<String> {
+pub(crate) fn compute_workspace_source_fingerprint(repo_root: &Path) -> io::Result<String> {
     let mut files: Vec<PathBuf> = Vec::new();
     for root_file in [WEB_CARGO_TOML, WEB_CARGO_LOCK] {
         let candidate: PathBuf = repo_root.join(root_file);
@@ -731,10 +737,10 @@ pub fn compute_workspace_source_fingerprint(repo_root: &Path) -> io::Result<Stri
             combined.push(0u8);
         }
         let content: Vec<u8> = fs::read(&path)?;
-        combined.extend_from_slice(sha256_hex(&content).as_bytes());
+        combined.extend_from_slice(DynamicCrypto::sha256_hex(&content).as_bytes());
         combined.push(b'\n');
     }
-    Ok(sha256_hex(&combined))
+    Ok(DynamicCrypto::sha256_hex(&combined))
 }
 
 /// Recursively appends regular files under `dir` to `out` when `dir` exists.

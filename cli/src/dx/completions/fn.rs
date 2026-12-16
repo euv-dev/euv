@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `String` - Ready-to-source completion script text.
 #[must_use]
-pub fn generate_completions(shell: ShellKindArg) -> String {
+pub(crate) fn generate_completions(shell: ShellKindArg) -> String {
     match shell {
         ShellKindArg::Bash => generate_bash_completions(),
         ShellKindArg::Zsh => generate_zsh_completions(),

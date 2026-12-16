@@ -76,7 +76,7 @@ impl EuvDocToc {
     ///
     /// - `NodeId` - Mounted outline card node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
@@ -411,7 +411,7 @@ impl EuvDocPager {
         on_navigate: Option<MarkdownStrCallback>,
         base_tokens: ThemeTokens,
     ) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
@@ -647,7 +647,7 @@ impl EuvDocPager {
     ///
     /// - `NodeId` - Mounted pager container handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let tokens: ThemeTokens = self.get_tokens();
         let active_route: Signal<String> = self.get_active_route();
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
@@ -858,7 +858,7 @@ impl EuvDocSectionNav {
     ///
     /// - `NodeId` - Mounted sidebar section column handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();

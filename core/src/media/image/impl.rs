@@ -618,3 +618,173 @@ impl JpegBitWriter {
         }
     }
 }
+
+/// Static associated API wrappers on `DecodedRgbaImage`.
+impl DecodedRgbaImage {
+    /// Decodes a standard or URL-safe Base64 ASCII string into raw bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Base64-encoded ASCII text (whitespace ignored).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<u8>, String>` - Decoded byte vector or validation error.
+    pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+        decode_base64(input)
+    }
+
+    /// Computes the IEEE 802.3 CRC-32 checksum used by PNG chunks and gzip trailers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Input byte slice.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Computed CRC-32 digest.
+    #[must_use]
+    pub fn compute_crc32(data: &[u8]) -> u32 {
+        compute_crc32(data)
+    }
+
+    /// Builds a 256-entry IEC 61966-2-1 sRGB-to-linear lookup table for gamma-correct image resampling.
+    ///
+    /// # Returns
+    ///
+    /// - `[f64; 256]` - Linear-light intensity table for all 8-bit sRGB channel values.
+    #[must_use]
+    pub fn build_srgb_to_linear_lut() -> [f64; 256] {
+        build_srgb_to_linear_lut()
+    }
+
+    /// Encodes a linear-light channel value in `[0.0, 1.0]` back into an 8-bit IEC 61966-2-1 sRGB byte.
+    ///
+    /// # Arguments
+    ///
+    /// - `f64` - Linear-light intensity value.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Quantized sRGB channel byte in `0..=255`.
+    #[must_use]
+    pub fn linear_f64_to_srgb_u8(linear: f64) -> u8 {
+        linear_f64_to_srgb_u8(linear)
+    }
+
+    /// Resizes an RGBA8 pixel buffer using separable 2-pass linear-light premultiplied Lanczos-3 resampling.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Source RGBA8 pixel bytes (`src_w * src_h * 4`).
+    /// - `u32` - Source image width in pixels.
+    /// - `u32` - Source image height in pixels.
+    /// - `u32` - Target image width in pixels.
+    /// - `u32` - Target image height in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<u8>` - Resampled RGBA8 pixel buffer (`dst_w * dst_h * 4`).
+    #[must_use]
+    pub fn resize_rgba_lanczos3(
+        src_pixels: &[u8],
+        src_w: u32,
+        src_h: u32,
+        dst_w: u32,
+        dst_h: u32,
+    ) -> Vec<u8> {
+        resize_rgba_lanczos3(src_pixels, src_w, src_h, dst_w, dst_h)
+    }
+
+    /// Decodes a complete PNG byte stream (IHDR/PLTE/tRNS/IDAT/IEND, filters 0..4, 1/2/4/8/16-bit, Adam7) into RGBA8.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.png` file bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<DecodedRgbaImage, String>` - Decoded RGBA8 image or parse/decompression error.
+    pub fn decode_png_rgba(bytes: &[u8]) -> Result<DecodedRgbaImage, String> {
+        decode_png_rgba(bytes)
+    }
+
+    /// Encodes an RGBA8 image into a spec-compliant PNG byte vector using uncompressed zlib blocks.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Image width in pixels.
+    /// - `u32` - Image height in pixels.
+    /// - `&[u8]` - Packed RGBA8 pixels (`width * height * 4` bytes).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<u8>, String>` - Encoded PNG bytes or validation error.
+    pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+        encode_png_rgba(width, height, rgba)
+    }
+
+    /// Decodes a Baseline Sequential JPEG (`SOF0`) byte stream into packed RGBA8 pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.jpg` / `.jpeg` file bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<DecodedRgbaImage, String>` - Decoded RGBA8 image or parse error.
+    pub fn decode_jpeg_rgba(bytes: &[u8]) -> Result<DecodedRgbaImage, String> {
+        decode_jpeg_rgba(bytes)
+    }
+
+    /// Encodes an RGBA8 image into a spec-compliant 4:4:4 Baseline Sequential JPEG (`SOF0`) byte vector.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Image width in pixels.
+    /// - `u32` - Image height in pixels.
+    /// - `&[u8]` - Packed RGBA8 pixels (`width * height * 4` bytes).
+    /// - `u8` - Quality level (`1..=100`, e.g. `90`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<u8>, String>` - Encoded JPEG bytes or validation error.
+    pub fn encode_jpeg_rgba(
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        quality: u8,
+    ) -> Result<Vec<u8>, String> {
+        encode_jpeg_rgba(width, height, rgba, quality)
+    }
+}
+
+/// Extended static associated API wrappers on `DecodedRgbaImage`.
+impl DecodedRgbaImage {
+    /// Decompresses a raw RFC 1951 DEFLATE byte stream.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw DEFLATE bitstream.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<u8>, String>` - Decompressed bytes or error.
+    pub fn inflate_deflate_raw(input: &[u8]) -> Result<Vec<u8>, String> {
+        inflate_deflate_raw(input)
+    }
+
+    /// Converts a single-precision `f32` into an IEEE 754 binary16 half-float bit pattern.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Source single-precision value.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Rounded 16-bit half-float bit pattern.
+    #[must_use]
+    pub fn f32_to_f16_bits(value: f32) -> u16 {
+        f32_to_f16_bits(value)
+    }
+}

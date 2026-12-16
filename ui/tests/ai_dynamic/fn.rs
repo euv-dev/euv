@@ -203,7 +203,7 @@ fn streaming_partial_json_parser_renders_progressively_mid_stream() {
 
 #[test]
 fn schema_and_prompt_contract_advertise_all_nodes_and_ops() {
-    let schema: Value = ai_dynamic_ui_json_schema();
+    let schema: Value = AiDynamicSpec::json_schema();
     let node_enum: &Vec<Value> = schema["$defs"]["AiDynamicNode"]["properties"]["type"]["enum"]
         .as_array()
         .expect("node type enum array");
@@ -212,7 +212,7 @@ fn schema_and_prompt_contract_advertise_all_nodes_and_ops() {
         .expect("op enum array");
     assert_eq!(node_enum.len(), 34);
     assert_eq!(op_enum.len(), 16);
-    let contract: &str = ai_dynamic_ui_prompt_contract();
+    let contract: &str = AiDynamicSpec::prompt_contract();
     assert!(contract.contains("AiDynamicSpec v1"));
     assert!(contract.contains("conditional"));
     assert!(contract.contains("repeat"));
@@ -240,50 +240,50 @@ fn sandboxed_expression_evaluator_and_template_interpolation() {
         0,
     );
     assert_eq!(
-        eval_ai_dynamic_expr("price * qty + 5", &state, &scope),
+        AiDynamicSpec::eval_expr("price * qty + 5", &state, &scope),
         Value::from(55)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("10 / 0", &state, &scope),
+        AiDynamicSpec::eval_expr("10 / 0", &state, &scope),
         Value::from(0)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("qty >= 4 && price > 10 ? 'bulk' : 'single'", &state, &scope),
+        AiDynamicSpec::eval_expr("qty >= 4 && price > 10 ? 'bulk' : 'single'", &state, &scope),
         Value::String("bulk".to_string())
     );
     assert_eq!(
-        eval_ai_dynamic_expr("upper(trim(state.label))", &state, &scope),
+        AiDynamicSpec::eval_expr("upper(trim(state.label))", &state, &scope),
         Value::String("EUV UI".to_string())
     );
     assert_eq!(
-        eval_ai_dynamic_expr("lower('EUV')", &state, &scope),
+        AiDynamicSpec::eval_expr("lower('EUV')", &state, &scope),
         Value::String("euv".to_string())
     );
     assert_eq!(
-        eval_ai_dynamic_expr("contains(label, 'euv')", &state, &scope),
+        AiDynamicSpec::eval_expr("contains(label, 'euv')", &state, &scope),
         Value::Bool(true)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("len(tasks)", &state, &scope),
+        AiDynamicSpec::eval_expr("len(tasks)", &state, &scope),
         Value::from(2)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("count_where(tasks, 'done', true)", &state, &scope),
+        AiDynamicSpec::eval_expr("count_where(tasks, 'done', true)", &state, &scope),
         Value::from(1)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("round(min(3.76, max(1.2, 2.45)), 1)", &state, &scope),
+        AiDynamicSpec::eval_expr("round(min(3.76, max(1.2, 2.45)), 1)", &state, &scope),
         json!(2.5)
     );
     assert_eq!(
-        eval_ai_dynamic_expr(
+        AiDynamicSpec::eval_expr(
             "{ \"title\": item.title, \"idx\": index + 1 }",
             &state,
             &scope
         ),
         json!({ "title": "Build parser", "idx": 1 })
     );
-    let rendered: String = interpolate_ai_dynamic_template(
+    let rendered: String = AiDynamicSpec::interpolate_template(
         "#{{index + 1}} {{item.title}} ({{count_where(tasks, 'done', true)}}/{{len(tasks)}})",
         &state,
         &scope,
@@ -357,7 +357,7 @@ fn all_sixteen_deterministic_ops_execute_cleanly() {
         },
     ];
     let (toast, events): (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
-        execute_ai_dynamic_ops(&ops, &mut state, &initial, &scope);
+        AiDynamicSpec::execute_ops(&ops, &mut state, &initial, &scope);
     assert_eq!(state.get("tag"), Some(&Value::String("v1".to_string())));
     assert_eq!(state.get("active"), Some(&Value::Bool(true)));
     assert_eq!(state.get("count"), Some(&Value::from(5)));
@@ -386,10 +386,10 @@ fn all_sixteen_deterministic_ops_execute_cleanly() {
         },
     ];
     let _: (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
-        execute_ai_dynamic_ops(&filter_and_remove, &mut state, &initial, &scope);
+        AiDynamicSpec::execute_ops(&filter_and_remove, &mut state, &initial, &scope);
     assert_eq!(state.get("tasks"), Some(&json!([])));
     let _: (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
-        execute_ai_dynamic_ops(&[AiDynamicOp::ResetState], &mut state, &initial, &scope);
+        AiDynamicSpec::execute_ops(&[AiDynamicOp::ResetState], &mut state, &initial, &scope);
     assert_eq!(state, initial);
 }
 
@@ -457,7 +457,7 @@ fn headless_interactive_mount_click_conditional_repeat_and_light_dark_render() {
     }"#;
     let spec: AiDynamicSpec = parse_ai_dynamic_spec(spec_json).expect("valid interactive spec");
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut win: WindowConfig = WindowConfig::default();
         win.set_size(960, 720).set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
@@ -533,13 +533,13 @@ fn headless_interactive_mount_click_conditional_repeat_and_light_dark_render() {
                 payload: Value::from(1),
             }
         );
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
     }
 }
 
 #[test]
 fn headless_streaming_json_signal_upgrades_live_from_partial_to_complete() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -581,12 +581,12 @@ fn headless_streaming_json_signal_upgrades_live_from_partial_to_complete() {
     );
     assert!(!texts_done.iter().any(|t: &String| t == "Streaming Live"));
     assert!(texts_done.iter().any(|t: &String| t == "Final Token"));
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn ai_dynamic_mounts_every_node_variant_interactive_control_and_theme_switch() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let spec_json: &str = r####"{
         "version": 1,
@@ -1043,12 +1043,12 @@ fn ai_dynamic_mounts_every_node_variant_interactive_control_and_theme_switch() {
         Vec::new(),
     );
     assert!(!err_texts.is_empty());
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn ai_dynamic_expr_builtins_normalizer_aliases_and_error_paths_coverage() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let def_spec: AiDynamicSpec = AiDynamicSpec::default();
     assert_eq!(def_spec.get_version(), 1);
     let def_src: AiDynamicSource = AiDynamicSource::default();
@@ -1142,25 +1142,25 @@ fn ai_dynamic_expr_builtins_normalizer_aliases_and_error_paths_coverage() {
         "idx".to_string(),
         3,
     );
-    assert_eq!(eval_ai_dynamic_expr("", &state, &scope), Value::Null);
+    assert_eq!(AiDynamicSpec::eval_expr("", &state, &scope), Value::Null);
     assert_eq!(
-        eval_ai_dynamic_expr("{{n}}", &state, &scope),
+        AiDynamicSpec::eval_expr("{{n}}", &state, &scope),
         Value::from(10.5)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("len(arr) + len(s) + len(obj) + len(null)", &state, &scope),
+        AiDynamicSpec::eval_expr("len(arr) + len(s) + len(obj) + len(null)", &state, &scope),
         Value::from(12)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("round(4.56789, 2)", &state, &scope),
+        AiDynamicSpec::eval_expr("round(4.56789, 2)", &state, &scope),
         Value::from(4.57)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("floor(3.9) + ceil(1.1) + abs(-4)", &state, &scope),
+        AiDynamicSpec::eval_expr("floor(3.9) + ceil(1.1) + abs(-4)", &state, &scope),
         Value::from(9)
     );
     assert_eq!(
-        eval_ai_dynamic_expr(
+        AiDynamicSpec::eval_expr(
             "min() + max() + min(5, 2, 9) + max(1, 8, 3)",
             &state,
             &scope
@@ -1168,11 +1168,11 @@ fn ai_dynamic_expr_builtins_normalizer_aliases_and_error_paths_coverage() {
         Value::from(10)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("upper(trim(s)) + ':' + lower('HI')", &state, &scope),
+        AiDynamicSpec::eval_expr("upper(trim(s)) + ':' + lower('HI')", &state, &scope),
         Value::String("ABC:hi".to_string())
     );
     assert_eq!(
-        eval_ai_dynamic_expr(
+        AiDynamicSpec::eval_expr(
             "contains('hello', 'ell') && contains(arr, 2) && !contains(123, 1)",
             &state,
             &scope
@@ -1180,7 +1180,7 @@ fn ai_dynamic_expr_builtins_normalizer_aliases_and_error_paths_coverage() {
         Value::Bool(true)
     );
     assert_eq!(
-        eval_ai_dynamic_expr(
+        AiDynamicSpec::eval_expr(
             "count_where(recs, 'flag', true) + count_where(123, 'a', 1)",
             &state,
             &scope
@@ -1188,23 +1188,23 @@ fn ai_dynamic_expr_builtins_normalizer_aliases_and_error_paths_coverage() {
         Value::from(1)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("str(obj.score)", &state, &scope),
+        AiDynamicSpec::eval_expr("str(obj.score)", &state, &scope),
         Value::String("7".to_string())
     );
     assert_eq!(
-        eval_ai_dynamic_expr("num('4.5') * 2 / 3 % 2", &state, &scope),
+        AiDynamicSpec::eval_expr("num('4.5') * 2 / 3 % 2", &state, &scope),
         Value::from(1)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("10 / 0 + 10 % 0", &state, &scope),
+        AiDynamicSpec::eval_expr("10 / 0 + 10 % 0", &state, &scope),
         Value::from(0)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("unknown_fn(1)", &state, &scope),
+        AiDynamicSpec::eval_expr("unknown_fn(1)", &state, &scope),
         Value::Null
     );
     assert_eq!(
-        eval_ai_dynamic_expr(
+        AiDynamicSpec::eval_expr(
             "(1 < 2 && 2 <= 2 && 3 > 2 && 3 >= 3 && 1 != 2) ? [1, 2][1] : 0",
             &state,
             &scope
@@ -1212,11 +1212,11 @@ fn ai_dynamic_expr_builtins_normalizer_aliases_and_error_paths_coverage() {
         Value::from(2)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("false || ({'k': 9}.k == 9 && -(-3) == 3)", &state, &scope),
+        AiDynamicSpec::eval_expr("false || ({'k': 9}.k == 9 && -(-3) == 3)", &state, &scope),
         Value::Bool(true)
     );
     assert_eq!(
-        eval_ai_dynamic_expr("item + ':' + str(idx)", &state, &scope),
+        AiDynamicSpec::eval_expr("item + ':' + str(idx)", &state, &scope),
         Value::String("scoped:3".to_string())
     );
     let mut bad_url_ops_spec: String = concat!(
@@ -1235,5 +1235,5 @@ fn ai_dynamic_expr_builtins_normalizer_aliases_and_error_paths_coverage() {
     ))
     .expect("template url allowed");
     assert_eq!(tmpl_url_spec.get_version(), 1);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

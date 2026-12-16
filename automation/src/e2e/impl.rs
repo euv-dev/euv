@@ -4114,7 +4114,7 @@ impl LivePlatformAiSession {
         let cols: u16 = self.get_profile().get_terminal_cols().max(80);
         let rows: u16 = self.get_profile().get_terminal_rows().max(24);
         let plain: String = self.app_ref().get_scene().with_read(
-            |tree: &SceneTree| render_static_plain_text(tree, cols, rows),
+            |tree: &SceneTree| TerminalCellGrid::render_static_plain_text(tree, cols, rows),
             String::new(),
         );
         plain
@@ -4324,7 +4324,7 @@ impl AiCrossPlatformParityVerifier {
         let mut baseline_states: Option<(UiE2ePlatform, Vec<String>)> = None;
         let mut baseline_order: Option<(UiE2ePlatform, Vec<usize>)> = None;
         for &platform in self.get_platforms().iter() {
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             let pre_capture_opt: Option<(Option<u64>, Vec<String>)> = {
                 let mut pre_hooks: Option<AiAppHooks> = None;
                 LivePlatformAiSession::mount_for_platform(platform, None, || {
@@ -4347,7 +4347,7 @@ impl AiCrossPlatformParityVerifier {
                     (pre_cap.rgba_fnv1a_value(), pre_lines)
                 })
             };
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             let mut mount_hooks: Option<AiAppHooks> = None;
             let session_res: Result<LivePlatformAiSession, String> =
                 LivePlatformAiSession::mount_for_platform(platform, None, || {

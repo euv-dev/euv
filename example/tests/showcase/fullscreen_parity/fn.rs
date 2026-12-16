@@ -64,7 +64,7 @@ fn assert_unified_fullscreen_button_nodes(
 ) {
     let geometry: ThemeGeometry = tokens.get_geometry();
     let surface: SurfaceColors =
-        resolve_fullscreen_button_surface(tokens.get_palette(), mode, false, false);
+        EuvFullscreenButton::resolve_surface(tokens.get_palette(), mode, false, false);
     app.get_scene().with_read(
         |tree: &SceneTree| {
             for &nid in nodes.iter() {
@@ -129,8 +129,8 @@ fn assert_unified_fullscreen_button_nodes(
 
 #[test]
 fn all_showcase_fullscreen_pages_share_unified_icon_only_buttons_across_themes_and_viewports() {
-    reset_reactive_runtime();
-    reset_fullscreen_state();
+    ReactiveRuntime::reset();
+    EuvFullscreenContext::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("showcase app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -200,7 +200,7 @@ fn all_showcase_fullscreen_pages_share_unified_icon_only_buttons_across_themes_a
         let enter_pt: Point = find_a11y_center(&app, FULLSCREEN_BTN_ENTER_LABEL);
         let _: FrameStats = click_at(&mut app, enter_pt);
         let _: FrameStats = step_parity_frames(&mut app, 4);
-        assert!(is_fullscreen_active());
+        assert!(EuvFullscreenContext::is_active());
         let exit_btns: Vec<NodeId> =
             collect_visible_fullscreen_buttons(&app, FULLSCREEN_BTN_EXIT_LABEL);
         assert_eq!(exit_btns.len(), 1);
@@ -216,9 +216,9 @@ fn all_showcase_fullscreen_pages_share_unified_icon_only_buttons_across_themes_a
             KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
         ));
         let _: FrameStats = step_parity_frames(&mut app, 4);
-        assert!(!is_fullscreen_active());
+        assert!(!EuvFullscreenContext::is_active());
     }
-    reset_fullscreen_state();
+    EuvFullscreenContext::reset();
 }
 
 fn primary_viewport_bounds(app: &App, state: &ShowcaseState, route: &str) -> Rect {
@@ -291,8 +291,8 @@ fn assert_water_pointer_drag_updates_virtual_stick(
 
 #[test]
 fn water_motion_permission_status_is_visible_and_updates_in_both_viewports() {
-    reset_reactive_runtime();
-    reset_fullscreen_state();
+    ReactiveRuntime::reset();
+    EuvFullscreenContext::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("showcase app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -343,8 +343,8 @@ fn water_motion_permission_status_is_visible_and_updates_in_both_viewports() {
     );
     assert!(visible_text_contains(&app, fullscreen_status.as_str()));
     assert_water_pointer_drag_updates_virtual_stick(&mut app, &state, fullscreen_point);
-    reset_fullscreen_state();
-    reset_reactive_runtime();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
 }
 
 fn scripted_motion_permission(attempts: &Cell<usize>) -> bool {
@@ -355,7 +355,7 @@ fn scripted_motion_permission(attempts: &Cell<usize>) -> bool {
 
 #[test]
 fn water_motion_permission_retries_after_denial_in_both_viewports() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let state: ShowcaseState = ShowcaseState::default();
     let attempts: Rc<Cell<usize>> = Rc::new(Cell::new(0));
     let mount_state: ShowcaseState = state.clone();
@@ -456,12 +456,12 @@ fn water_motion_permission_retries_after_denial_in_both_viewports() {
             .get_untracked()
             .contains("enabled")
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn overview_home_page_exposes_clickable_github_repository_url_opening_browser() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("showcase app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -471,25 +471,25 @@ fn overview_home_page_exposes_clickable_github_repository_url_opening_browser() 
     let link_pt: Point = find_a11y_center(&app, OVERVIEW_GITHUB_LINK_A11Y);
     let _: FrameStats = click_at(&mut app, link_pt);
     assert_eq!(
-        last_opened_external_url().as_deref(),
+        SystemCapabilities::last_opened_external_url().as_deref(),
         Some(PROJECT_GITHUB_URL)
     );
     let btn_pt: Point = find_a11y_center(&app, BTN_OPEN_GITHUB);
     let _: FrameStats = click_at(&mut app, btn_pt);
     assert_eq!(
-        last_opened_external_url().as_deref(),
+        SystemCapabilities::last_opened_external_url().as_deref(),
         Some(PROJECT_GITHUB_URL)
     );
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
     assert_eq!(report.get_error_count(), 0);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn inline_game_routes_anchor_fullscreen_button_inside_viewport_and_clear_stale_input_focus() {
-    reset_reactive_runtime();
-    reset_fullscreen_state();
+    ReactiveRuntime::reset();
+    EuvFullscreenContext::reset();
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).expect("showcase app");
     let wid: WindowId = app.get_window_state().get_id();
@@ -566,5 +566,5 @@ fn inline_game_routes_anchor_fullscreen_button_inside_viewport_and_clear_stale_i
             "route {route} absolute fullscreen enter buttons must be anchored inside a positioned viewport frame"
         );
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

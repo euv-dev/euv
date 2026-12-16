@@ -197,7 +197,7 @@ fn copy_site_public_assets(src_dir: &Path, out_dir: &Path) -> io::Result<()> {
 /// # Returns
 ///
 /// - `String` - Clean inline ES module script ready to embed inside `<script type="module">`.
-pub fn transform_wasm_glue_inline(raw_js: &str, wasm_file: &str) -> String {
+pub(crate) fn transform_wasm_glue_inline(raw_js: &str, wasm_file: &str) -> String {
     let single_pat: String = format!("new URL('{wasm_file}', import.meta.url)");
     let double_pat: String = format!("new URL(\"{wasm_file}\", import.meta.url)");
     let target_ref: String = format!("'./pkg/{wasm_file}'");
@@ -234,7 +234,7 @@ pub fn transform_wasm_glue_inline(raw_js: &str, wasm_file: &str) -> String {
 ///
 /// - `String` - Complete HTML document referencing `./pkg/<wasm_file>` with zero external `.js` or `.css` assets.
 #[must_use]
-pub fn render_wasm_locale_shell_html(
+pub(crate) fn render_wasm_locale_shell_html(
     lang: &str,
     title: &str,
     description: &str,
@@ -259,7 +259,7 @@ pub fn render_wasm_locale_shell_html(
 ///
 /// - `String` - Complete HTML document referencing `./pkg/<wasm_file>` with zero external `.js` or `.css` assets.
 #[must_use]
-pub fn render_wasm_locale_shell_html_with_size(
+pub(crate) fn render_wasm_locale_shell_html_with_size(
     lang: &str,
     title: &str,
     description: &str,
@@ -445,7 +445,7 @@ fn compile_locale_wasm_bundle(
 /// # Returns
 ///
 /// - `io::Result<GeneratedSiteReport>` - Summary of total built pages and output index path.
-pub fn build_multilocale_wasm_site(
+pub(crate) fn build_multilocale_wasm_site(
     src_dir: &Path,
     out_dir: &Path,
     release: bool,

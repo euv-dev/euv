@@ -85,7 +85,7 @@ impl EuvJsonTree {
     ///
     /// - `NodeId` - Mounted JSON tree root node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_pal: ThemePalette = init_tok.get_palette();
@@ -184,7 +184,7 @@ impl EuvJsonTree {
             Layout::Overflow(Overflow::Hidden)
             Text::Overflow(TextOverflow::Ellipsis)
         };
-        let lang_pill_st: Style = toolbar_action_badge_style(init_tok);
+        let lang_pill_st: Style = EuvFullscreenButton::toolbar_action_badge_style(init_tok);
         let lang_txt_st: Style = style! {
             Text::Size(Length::Number(10.5))
             Text::Weight(FontWeight::Bold)
@@ -417,7 +417,7 @@ impl EuvJsonTree {
                     },
                     (),
                 );
-                let built: Vec<NodeId> = with_context(ctx_rows.clone(), || {
+                let built: Vec<NodeId> = Context::with(ctx_rows.clone(), || {
                     match parsed_res.as_ref() {
                         Err(err_msg) => vec![
                             EuvAlert::new(
@@ -642,7 +642,7 @@ impl EuvJsonTree {
                                     let toggle_a11y: String =
                                         format!("{JSON_A11Y_TOGGLE} {}", row.get_key_label());
                                     let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
-                                        draw_disclosure_chevron(
+                                        EuvIcon::draw_disclosure_chevron(
                                             is_expanded_now,
                                             bounds,
                                             dl,
@@ -793,5 +793,73 @@ impl EuvJsonTree {
             (),
         );
         mounted
+    }
+}
+
+/// Static associated API wrappers on `EuvJsonTree`.
+impl EuvJsonTree {
+    /// Parses a complete UTF-8 JSON document into a `JsonNodeValue` without external crate dependencies.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw JSON source text.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<JsonNodeValue, String>` - Parsed root JSON value or human-readable syntax error.
+    pub fn parse_json_value(input: &str) -> Result<JsonNodeValue, String> {
+        parse_json_value(input)
+    }
+
+    /// Formats a child JSONPath segment appended onto `parent`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Parent JSONPath (e.g. `"$"` or `"$.items"`).
+    /// - `&str` - Child property key or decimal array index.
+    /// - `bool` - `true` when `key` is an array index.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted JSONPath string (e.g. `"$.items[0]"` or `"$.user.name"`).
+    #[must_use]
+    pub fn format_json_path(parent: &str, key: &str, is_index: bool) -> String {
+        format_json_path(parent, key, is_index)
+    }
+
+    /// Serializes a `JsonNodeValue` into compact valid JSON text for copy-to-clipboard actions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&JsonNodeValue` - Target JSON value.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Compact RFC 8259 JSON representation.
+    #[must_use]
+    pub fn serialize_json_compact(value: &JsonNodeValue) -> String {
+        serialize_json_compact(value)
+    }
+
+    /// Flattens a parsed `JsonNodeValue` tree into visible interactive rows matching `filter` and `collapsed` state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&JsonNodeValue` - Root JSON AST node.
+    /// - `&HashMap<String, bool>` - Explicit per-JSONPath collapsed overrides.
+    /// - `&str` - Case-insensitive search filter query.
+    /// - `usize` - Default expansion depth when no override exists (`0` defaults to `2`).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<JsonFlatRow>` - Ordered visible rows ready for rendering.
+    #[must_use]
+    pub fn flatten_json_tree(
+        root: &JsonNodeValue,
+        collapsed: &HashMap<String, bool>,
+        filter: &str,
+        default_expand_depth: usize,
+    ) -> Vec<JsonFlatRow> {
+        flatten_json_tree(root, collapsed, filter, default_expand_depth)
     }
 }

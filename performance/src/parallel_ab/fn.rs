@@ -45,7 +45,7 @@ fn build_parallel_ab_compute_scene(
     let total_nodes: usize = child_count.saturating_add(1);
     let mut nodes: Vec<GpuLayoutNodeInput> = Vec::with_capacity(total_nodes);
     let mut visuals: Vec<GpuVisualStyleInput> = Vec::with_capacity(total_nodes);
-    let root_flags: u32 = pack_gpu_layout_flags(
+    let root_flags: u32 = GpuComputeLayoutEngine::pack_layout_flags(
         mode,
         GpuJustifyMode::Start,
         GpuAlignMode::Start,
@@ -84,7 +84,7 @@ fn build_parallel_ab_compute_scene(
         GpuLayoutMode::Spring => GpuLayoutMode::Spring,
         _ => GpuLayoutMode::Block,
     };
-    let child_flags: u32 = pack_gpu_layout_flags(
+    let child_flags: u32 = GpuComputeLayoutEngine::pack_layout_flags(
         child_mode,
         GpuJustifyMode::Start,
         GpuAlignMode::Start,
@@ -246,7 +246,7 @@ fn max_layout_box_slice_error(first: &[LayoutBox], second: &[LayoutBox]) -> f32 
 ///
 /// - `ParallelAbCaseResult` - Measured AB-1 comparison metrics and gate verdict.
 #[must_use]
-pub fn run_parallel_ab1_sparse_reactive(
+pub(crate) fn run_parallel_ab1_sparse_reactive(
     gpu_engine: &mut GpuComputeLayoutEngine,
     worker_threads: usize,
     iterations: usize,
@@ -351,7 +351,7 @@ pub fn run_parallel_ab1_sparse_reactive(
 ///
 /// - `ParallelAbCaseResult` - Measured AB-2 speedup, parity error, and router decision.
 #[must_use]
-pub fn run_parallel_ab2_heavy_text_reflow(
+pub(crate) fn run_parallel_ab2_heavy_text_reflow(
     gpu_ready: bool,
     worker_threads: usize,
     iterations: usize,
@@ -508,7 +508,7 @@ fn rasterize_primitives_into_framebuffer(
 ///
 /// - `ParallelAbCaseResult` - Measured AB-3 timings, GPU hardware proof, parity error, and router verdict.
 #[must_use]
-pub fn run_parallel_ab3_massive_grid_20k(
+pub(crate) fn run_parallel_ab3_massive_grid_20k(
     gpu_engine: &mut GpuComputeLayoutEngine,
     worker_threads: usize,
     iterations: usize,
@@ -528,7 +528,7 @@ pub fn run_parallel_ab3_massive_grid_20k(
         1600.0,
         900.0,
     );
-    let cpu_ref: GpuComputeDispatchResult = execute_cpu_reference_compute(&scene_a);
+    let cpu_ref: GpuComputeDispatchResult = GpuComputeLayoutEngine::execute_cpu_reference(&scene_a);
     let mut cpu_fb: Framebuffer = Framebuffer::allocate(1280, 800);
     let start_cpu: Instant = Instant::now();
     for iter_idx in 0..iters {
@@ -537,12 +537,12 @@ pub fn run_parallel_ab3_massive_grid_20k(
         } else {
             &scene_b
         };
-        let cpu_step: GpuComputeDispatchResult = execute_cpu_reference_compute(cur);
+        let cpu_step: GpuComputeDispatchResult = GpuComputeLayoutEngine::execute_cpu_reference(cur);
         rasterize_primitives_into_framebuffer(&mut cpu_fb, cpu_step.get_primitives().as_slice());
     }
     let cpu_us: f64 = (start_cpu.elapsed().as_secs_f64() * 1_000_000.0) / (iters as f64);
     let warmup_gpu: GpuComputeDispatchResult = gpu_engine.dispatch(&scene_a, true);
-    let max_err: f32 = max_layout_output_error_px(
+    let max_err: f32 = GpuComputeLayoutEngine::max_layout_output_error_px(
         warmup_gpu.get_outputs().as_slice(),
         cpu_ref.get_outputs().as_slice(),
     );
@@ -618,7 +618,7 @@ pub fn run_parallel_ab3_massive_grid_20k(
 ///
 /// - `ParallelAbCaseResult` - Measured AB-4 timings, upload savings, GPU execution proof, and parity error.
 #[must_use]
-pub fn run_parallel_ab4_50k_spring_indirect(
+pub(crate) fn run_parallel_ab4_50k_spring_indirect(
     gpu_engine: &mut GpuComputeLayoutEngine,
     worker_threads: usize,
     iterations: usize,
@@ -631,16 +631,17 @@ pub fn run_parallel_ab4_50k_spring_indirect(
         1280.0,
         800.0,
     );
-    let cpu_ref: GpuComputeDispatchResult = execute_cpu_reference_compute(&scene);
+    let cpu_ref: GpuComputeDispatchResult = GpuComputeLayoutEngine::execute_cpu_reference(&scene);
     let mut cpu_fb: Framebuffer = Framebuffer::allocate(1280, 800);
     let start_cpu: Instant = Instant::now();
     for _ in 0..iters {
-        let cpu_step: GpuComputeDispatchResult = execute_cpu_reference_compute(&scene);
+        let cpu_step: GpuComputeDispatchResult =
+            GpuComputeLayoutEngine::execute_cpu_reference(&scene);
         rasterize_primitives_into_framebuffer(&mut cpu_fb, cpu_step.get_primitives().as_slice());
     }
     let cpu_us: f64 = (start_cpu.elapsed().as_secs_f64() * 1_000_000.0) / (iters as f64);
     let warmup_gpu: GpuComputeDispatchResult = gpu_engine.dispatch(&scene, true);
-    let max_err: f32 = max_layout_output_error_px(
+    let max_err: f32 = GpuComputeLayoutEngine::max_layout_output_error_px(
         warmup_gpu.get_outputs().as_slice(),
         cpu_ref.get_outputs().as_slice(),
     );
@@ -713,7 +714,7 @@ pub fn run_parallel_ab4_50k_spring_indirect(
 ///
 /// - `ParallelAbCaseResult` - Measured AB-5 timings, GPU hardware proof, and `MixedCoExec` router verdict.
 #[must_use]
-pub fn run_parallel_ab5_mixed_dashboard(
+pub(crate) fn run_parallel_ab5_mixed_dashboard(
     gpu_engine: &mut GpuComputeLayoutEngine,
     worker_threads: usize,
     iterations: usize,
@@ -732,19 +733,21 @@ pub fn run_parallel_ab5_mixed_dashboard(
         1280.0,
         800.0,
     );
-    let cpu_body_ref: GpuComputeDispatchResult = execute_cpu_reference_compute(&body_scene);
+    let cpu_body_ref: GpuComputeDispatchResult =
+        GpuComputeLayoutEngine::execute_cpu_reference(&body_scene);
     let mut cpu_fb: Framebuffer = Framebuffer::allocate(1280, 800);
     let start_seq: Instant = Instant::now();
     for iter_idx in 0..iters {
         let width: f32 = if iter_idx % 2 == 0 { 960.0 } else { 1280.0 };
         let _: LayoutStats =
             seq_layout.compute_parallel(&mut chrome_tree_seq, Size::new(width, 800.0));
-        let body_step: GpuComputeDispatchResult = execute_cpu_reference_compute(&body_scene);
+        let body_step: GpuComputeDispatchResult =
+            GpuComputeLayoutEngine::execute_cpu_reference(&body_scene);
         rasterize_primitives_into_framebuffer(&mut cpu_fb, body_step.get_primitives().as_slice());
     }
     let pure_cpu_us: f64 = (start_seq.elapsed().as_secs_f64() * 1_000_000.0) / (iters as f64);
     let warmup_gpu: GpuComputeDispatchResult = gpu_engine.dispatch(&body_scene, true);
-    let max_err: f32 = max_layout_output_error_px(
+    let max_err: f32 = GpuComputeLayoutEngine::max_layout_output_error_px(
         warmup_gpu.get_outputs().as_slice(),
         cpu_body_ref.get_outputs().as_slice(),
     );
@@ -826,7 +829,7 @@ pub fn run_parallel_ab5_mixed_dashboard(
 ///
 /// - `ParallelAbCaseResult` - Measured AB-6 timings, `>= 90%` byte savings, `0` steady-state allocs, and hardware GPU telemetry.
 #[must_use]
-pub fn run_parallel_ab6_pipelined_dirty_span(
+pub(crate) fn run_parallel_ab6_pipelined_dirty_span(
     gpu_engine: &mut GpuComputeLayoutEngine,
     iterations: usize,
 ) -> ParallelAbCaseResult {
@@ -1048,7 +1051,7 @@ fn matches_parallel_ab_filter(case_name: &str, filter: Option<&str>) -> bool {
 ///
 /// - `ParallelAbReport` - Complete measured A/B report with hardware Metal verification flags.
 #[must_use]
-pub fn run_filtered_parallel_ab_suite(filter: Option<&str>) -> ParallelAbReport {
+pub(crate) fn run_filtered_parallel_ab_suite(filter: Option<&str>) -> ParallelAbReport {
     let mut gpu_engine: GpuComputeLayoutEngine = GpuComputeLayoutEngine::probe();
     let gpu_ready: bool = gpu_engine.is_hardware_compute_ready();
     let gpu_backend: String = if gpu_ready {
@@ -1057,7 +1060,7 @@ pub fn run_filtered_parallel_ab_suite(filter: Option<&str>) -> ParallelAbReport 
         AB_BACKEND_CPU_REF.to_string()
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let worker_threads: usize = global_engine_worker_pool().total_threads();
+    let worker_threads: usize = EngineWorkerPool::global().total_threads();
     #[cfg(target_arch = "wasm32")]
     let worker_threads: usize = 1;
     let mut cases: Vec<ParallelAbCaseResult> = Vec::with_capacity(6);
@@ -1122,7 +1125,7 @@ pub fn run_filtered_parallel_ab_suite(filter: Option<&str>) -> ParallelAbReport 
 ///
 /// - `String` - Formatted report text.
 #[must_use]
-pub fn format_parallel_ab_report(report: &ParallelAbReport) -> String {
+pub(crate) fn format_parallel_ab_report(report: &ParallelAbReport) -> String {
     let mut out: String = String::from(AB_REPORT_HEADER);
     let _: fmt::Result = writeln!(
         out,
@@ -1175,6 +1178,6 @@ pub fn format_parallel_ab_report(report: &ParallelAbReport) -> String {
 ///
 /// - `String` - Pretty-printed JSON payload.
 #[must_use]
-pub fn parallel_ab_report_to_json(report: &ParallelAbReport) -> String {
+pub(crate) fn parallel_ab_report_to_json(report: &ParallelAbReport) -> String {
     to_string_pretty(report).unwrap_or_default()
 }

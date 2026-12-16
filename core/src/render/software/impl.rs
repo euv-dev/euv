@@ -10759,3 +10759,102 @@ impl SoftwareRenderer {
         shaded
     }
 }
+
+/// Extended static associated API wrappers on `SoftwareRenderer`.
+impl SoftwareRenderer {
+    /// Evaluates Interleaved Gradient Noise (IGN) in `[-0.5, 0.5]` to dither 8-bit shadows and gradients without visible banding.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Physical pixel X coordinate.
+    /// - `u32` - Physical pixel Y coordinate.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Centered high-frequency dither value in `[-0.5, 0.5]`.
+    #[must_use]
+    pub fn interleaved_gradient_noise(pos_x: u32, pos_y: u32) -> f32 {
+        interleaved_gradient_noise(pos_x, pos_y)
+    }
+
+    /// Evaluates the true 2D analytical Gaussian shadow falloff `0.5 * erfc(dist / (sigma * sqrt(2)))`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Signed distance from the shadow caster box in physical pixels.
+    /// - `f32` - Gaussian standard deviation `sigma` in physical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Smooth $C^\infty$ shadow opacity multiplier in `[0.0, 1.0]`.
+    #[must_use]
+    pub fn gaussian_shadow_falloff(dist: f32, sigma: f32) -> f32 {
+        gaussian_shadow_falloff(dist, sigma)
+    }
+
+    /// Evaluates 4x4 rotated-grid supersampled coverage for a triangle at physical pixel `(px, py)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Pixel center X coordinate.
+    /// - `f32` - Pixel center Y coordinate.
+    /// - `Point` - First triangle vertex.
+    /// - `Point` - Second triangle vertex.
+    /// - `Point` - Third triangle vertex.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Subpixel coverage in `[0.0, 1.0]`.
+    #[must_use]
+    pub fn triangle_supersampled_coverage(
+        px: f32,
+        py: f32,
+        p0: Point,
+        p1: Point,
+        p2: Point,
+    ) -> f32 {
+        triangle_supersampled_coverage(px, py, p0, p1, p2)
+    }
+
+    /// Composites a rounded rectangle's fill and concentric border cleanly into a single RGBA sample with zero seam bleed.
+    ///
+    /// # Arguments
+    ///
+    /// - `Color` - Interior fill color.
+    /// - `Color` - Concentric border stroke color.
+    /// - `f32` - Outer shape smoothstep coverage in `[0.0, 1.0]`.
+    /// - `f32` - Inner fill smoothstep coverage in `[0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Premultiplication-free blended RGBA pixel sample ready for framebuffer alpha blending.
+    #[must_use]
+    pub fn composite_fill_and_border(
+        fill: Color,
+        border: Color,
+        outer_cov: f32,
+        inner_cov: f32,
+    ) -> Color {
+        composite_fill_and_border(fill, border, outer_cov, inner_cov)
+    }
+
+    /// Returns `true` when the unified background `EngineWorkerPool` has completed asynchronous post-Frame-1 warm-up.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when worker threads are ready for lock-free dispatch.
+    #[must_use]
+    pub fn is_band_worker_pool_ready() -> bool {
+        is_band_worker_pool_ready()
+    }
+
+    /// Returns the current adaptive worker spin iteration limit (`~3072` during active motion, `0` when idle).
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Active adaptive spin iteration count.
+    #[must_use]
+    pub fn band_worker_active_spin_limit() -> u32 {
+        band_worker_active_spin_limit()
+    }
+}

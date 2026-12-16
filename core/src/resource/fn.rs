@@ -48,7 +48,7 @@ unsafe extern "system" {
 ///
 /// - `usize` - Safe background worker count in `1..=RESOURCE_ISOLATION_MAX_WORKERS`.
 #[must_use]
-pub fn recommended_background_worker_count(total_cpus: usize) -> usize {
+pub(crate) fn recommended_background_worker_count(total_cpus: usize) -> usize {
     if total_cpus <= 4 {
         1
     } else if total_cpus <= 8 {
@@ -63,7 +63,8 @@ pub fn recommended_background_worker_count(total_cpus: usize) -> usize {
 /// # Arguments
 ///
 /// - `ResourcePriority` - Target background workload priority tier.
-pub fn apply_background_thread_qos(priority: ResourcePriority) {
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn apply_background_thread_qos(priority: ResourcePriority) {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         let qos: u32 = match priority {

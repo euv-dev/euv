@@ -2109,3 +2109,16 @@ impl Component for DynamicPageOutlet {
         host
     }
 }
+
+/// Extended static associated API wrappers on `DynamicUpdateHub`.
+impl DynamicUpdateHub {
+    /// Returns the active ambient `DynamicUpdateHub` attached to the current `Context`.
+    ///
+    /// # Returns
+    ///
+    /// - `DynamicUpdateHub` - Shared dynamic update hub handle.
+    #[must_use]
+    pub fn current() -> DynamicUpdateHub {
+        current_dynamic_hub()
+    }
+}

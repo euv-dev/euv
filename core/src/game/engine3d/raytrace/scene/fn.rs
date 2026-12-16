@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `f32` - Low-discrepancy scalar in `[0.0, 1.0)`.
 #[must_use]
-pub fn halton_sequence(index: u32, base: u32) -> f32 {
+pub(crate) fn halton_sequence(index: u32, base: u32) -> f32 {
     let b: u32 = base.max(2);
     let mut f: f32 = 1.0;
     let mut r: f32 = 0.0;
@@ -35,7 +35,7 @@ pub fn halton_sequence(index: u32, base: u32) -> f32 {
 ///
 /// - `[f32; 2]` - Low-discrepancy sub-pixel jitter `(jx, jy)` in `[0.0, 1.0)^2`.
 #[must_use]
-pub fn r2_subpixel_jitter(sample_index: u32) -> [f32; 2] {
+pub(crate) fn r2_subpixel_jitter(sample_index: u32) -> [f32; 2] {
     let a1: f64 = 1.0 / RT_R2_PLASTIC_G;
     let a2: f64 = 1.0 / (RT_R2_PLASTIC_G * RT_R2_PLASTIC_G);
     let n: f64 = (sample_index as f64) + 1.0;
@@ -57,7 +57,7 @@ pub fn r2_subpixel_jitter(sample_index: u32) -> [f32; 2] {
 ///
 /// - `[f32; 2]` - Uniform unit disk coordinate `(dx, dy)`.
 #[must_use]
-pub fn concentric_sample_disk(xi: [f32; 2]) -> [f32; 2] {
+pub(crate) fn concentric_sample_disk(xi: [f32; 2]) -> [f32; 2] {
     let sx: f32 = 2.0 * xi[0].clamp(0.0, 1.0) - 1.0;
     let sy: f32 = 2.0 * xi[1].clamp(0.0, 1.0) - 1.0;
     if sx.abs() < RT_SCENE_EPSILON && sy.abs() < RT_SCENE_EPSILON {

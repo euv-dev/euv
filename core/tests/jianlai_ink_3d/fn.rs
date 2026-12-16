@@ -92,12 +92,14 @@ fn jianlai_sculpted_hero_and_stage_have_zero_degenerate_triangles_and_rich_mesh_
 fn jianlai_rig_has_27_bones_and_deforms_under_both_lbs_and_dqs() {
     assert_eq!(JIANLAI_BONE_NAMES.len(), JIANLAI_BONE_COUNT);
     assert_eq!(JIANLAI_BONE_PARENTS.len(), JIANLAI_BONE_COUNT);
-    assert!(jianlai_bone_parent(0).is_none());
+    assert!(JianlaiSceneController::bone_parent(0).is_none());
     for idx in 1..JIANLAI_BONE_COUNT {
-        let parent: usize = jianlai_bone_parent(idx).expect("non-root bone has parent");
+        let parent: usize =
+            JianlaiSceneController::bone_parent(idx).expect("non-root bone has parent");
         assert!(parent < idx);
     }
-    let (mut world, mut ctrl): (World3D, JianlaiSceneController) = build_jianlai_hero_scene();
+    let (mut world, mut ctrl): (World3D, JianlaiSceneController) =
+        JianlaiSceneController::build_hero_scene();
     assert_eq!(world.get_skins().len(), 1);
     assert!(world.get_skins()[0].get_joints().len() >= 20);
     assert_eq!(world.get_skins()[0].get_joints().len(), JIANLAI_BONE_COUNT);
@@ -175,14 +177,16 @@ fn jianlai_shape_keys_morph_hero_outward_for_battle_aura() {
         max_delta > 0.05,
         "Battle Aura shape key should noticeably billow robes (max_delta={max_delta})"
     );
-    let (mut world, mut ctrl): (World3D, JianlaiSceneController) = build_jianlai_hero_scene();
+    let (mut world, mut ctrl): (World3D, JianlaiSceneController) =
+        JianlaiSceneController::build_hero_scene();
     ctrl.set_morph_aura(&mut world, 0.95);
     assert!((ctrl.metrics(&world).get_morph_aura_weight() - 0.95).abs() < 1.0e-4);
 }
 
 #[test]
 fn jianlai_sword_tip_ik_and_verlet_cloth_converge_and_simulate() {
-    let (mut world, mut ctrl): (World3D, JianlaiSceneController) = build_jianlai_hero_scene();
+    let (mut world, mut ctrl): (World3D, JianlaiSceneController) =
+        JianlaiSceneController::build_hero_scene();
     ctrl.select_action(&mut world, JianlaiAction::SkyCleavingSwordQi);
     for _ in 0..32usize {
         ctrl.step(&mut world, 1.0 / 60.0);
@@ -201,7 +205,8 @@ fn jianlai_sword_tip_ik_and_verlet_cloth_converge_and_simulate() {
 
 #[test]
 fn jianlai_all_five_nla_actions_and_ultimates_animate_swords_qi_wave_and_niagara() {
-    let (mut world, mut ctrl): (World3D, JianlaiSceneController) = build_jianlai_hero_scene();
+    let (mut world, mut ctrl): (World3D, JianlaiSceneController) =
+        JianlaiSceneController::build_hero_scene();
     let actions: [JianlaiAction; JIANLAI_ACTION_COUNT] = [
         JianlaiAction::InkStance,
         JianlaiAction::FlowingSwordDance,
@@ -259,7 +264,8 @@ fn jianlai_all_five_nla_actions_and_ultimates_animate_swords_qi_wave_and_niagara
 
 #[test]
 fn jianlai_all_six_blender_render_modes_and_debug_channels_render_non_zero_pixels() {
-    let (mut world, mut ctrl): (World3D, JianlaiSceneController) = build_jianlai_hero_scene();
+    let (mut world, mut ctrl): (World3D, JianlaiSceneController) =
+        JianlaiSceneController::build_hero_scene();
     let mut renderer: Renderer3D = Renderer3D::default();
     let quality: RenderQualityConfig = RenderQualityConfig::default();
     let modes: [JianlaiRenderMode; JIANLAI_RENDER_MODE_COUNT] = [
@@ -292,7 +298,7 @@ fn jianlai_all_six_blender_render_modes_and_debug_channels_render_non_zero_pixel
 
 #[test]
 fn jianlai_stress_vortex_has_256_sculpted_non_box_entities_and_blend_report_summary() {
-    let world: World3D = build_jianlai_stress_vortex_world();
+    let world: World3D = JianlaiSceneController::build_stress_vortex_world();
     assert_eq!(world.get_objects().len(), JIANLAI_STRESS_VORTEX_COUNT);
     assert!(world.get_mesh_library().len() >= 3);
     for chain in world.get_mesh_library().iter() {
@@ -304,7 +310,7 @@ fn jianlai_stress_vortex_has_256_sculpted_non_box_entities_and_blend_report_summ
         );
         assert_mesh_has_zero_degenerate_triangles(lod0, 40);
     }
-    let gallery: World3D = build_jianlai_sword_gallery_world();
+    let gallery: World3D = JianlaiSceneController::build_sword_gallery_world();
     assert!(gallery.get_objects().len() >= 11);
     let report: BlendInspectionReport = BlendInspectionReport::default();
     assert!(report.capability_summary().contains("Freestyle"));
@@ -313,7 +319,8 @@ fn jianlai_stress_vortex_has_256_sculpted_non_box_entities_and_blend_report_summ
 
 #[test]
 fn jianlai_step_and_cloth_physics_support_uncapped_sub_millisecond_dt() {
-    let (mut world, mut ctrl): (World3D, JianlaiSceneController) = build_jianlai_hero_scene();
+    let (mut world, mut ctrl): (World3D, JianlaiSceneController) =
+        JianlaiSceneController::build_hero_scene();
     let start_t: f32 = ctrl.get_total_time_secs();
     for _ in 0..10usize {
         ctrl.step(&mut world, 0.0005);

@@ -3,15 +3,14 @@ mod host_config;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::{Mutex, OnceLock};
 use euv::{
-    App, DamageRegion, DeviceMotionSample, DirectGpuBatchRange, DirectGpuFrameBatch, DisplayList,
+    App, Context, DamageRegion, DeviceMotionSample, DirectGpuBatchRange, DirectGpuFrameBatch, DisplayList,
     GLSL_ES3_UI_FRAGMENT_SHADER, GLSL_ES3_UI_VERTEX_SHADER, GpuPrimitiveInstance,
     HarmonyAvoidArea, HarmonyDeviceType, HarmonyFoldState, HarmonyHostCommand,
-    HarmonyLifecycleHook, HarmonyPlatform, HarmonyWindowMode, Modifiers, NativeSystemFont,
-    NetworkStatus, PlatformBackend, PlatformKind, RenderMode, SystemEvent, ThemeMode, WindowConfig,
-    WindowEvent, WindowId, compile_display_list_direct_gpu_batch, harmony_cursor_to_pointer_style,
-    is_frame_needed, register_native_action_bridge, reset_reactive_runtime,
+    HarmonyLifecycleHook, HarmonyPlatform, HarmonyWindowMode, Modifiers, NativeGpuDriver,
+    NativeSystemFont, NetworkStatus, PlatformBackend, PlatformKind, ReactiveRuntime, RenderMode,
+    SystemCapabilities, SystemEvent, ThemeMode, WindowConfig, WindowEvent, WindowId,
 };
-use euv_example::{ShowcaseState, create_showcase_app_for_platform};
+use euv_example::ShowcaseState;
 
 static HARMONY_ACTIONS: OnceLock<Mutex<Vec<(String, String, String)>>> = OnceLock::new();
 
@@ -162,8 +161,8 @@ pub extern "C" fn euv_harmony_host_create(
     phys_height: u32,
     density: f32,
 ) -> *mut EuvHarmonyHost {
-    register_native_action_bridge(harmony_native_action_bridge);
-    reset_reactive_runtime();
+    SystemCapabilities::register_native_action_bridge(harmony_native_action_bridge);
+    ReactiveRuntime::reset();
     let requested: String = cstr_or_empty(device_type);
     let device: HarmonyDeviceType =
         HarmonyDeviceType::from_str_id(&requested).unwrap_or(host_config::HOST_HARMONY_DEVICE);
@@ -178,7 +177,7 @@ pub extern "C" fn euv_harmony_host_create(
     };
     let wid: WindowId = win_state.get_id();
     let Ok((mut app, state)) =
-        create_showcase_app_for_platform(PlatformKind::HarmonyOs, RenderMode::Auto)
+        ShowcaseState::create_app_for_platform(PlatformKind::HarmonyOs, RenderMode::Auto)
     else {
         return std::ptr::null_mut();
     };
@@ -223,7 +222,7 @@ pub unsafe extern "C" fn euv_harmony_host_destroy(ptr: *mut EuvHarmonyHost) {
     let _ = host.platform.handle_lifecycle_hook(HarmonyLifecycleHook::OnDestroy);
     drain_platform_events(&mut host);
     drop(host);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[unsafe(no_mangle)]
@@ -615,7 +614,7 @@ pub unsafe extern "C" fn euv_harmony_host_needs_frame(ptr: *mut EuvHarmonyHost) 
         || host.height == 0
         || host.app.has_pending_work()
         || host.app.has_active_animations()
-        || is_frame_needed()
+        || Context::is_frame_needed()
         || !host.app.is_idle()
     {
         1
@@ -669,7 +668,7 @@ pub unsafe extern "C" fn euv_harmony_host_step_direct_gpu(
         let renderer = host.app.get_mut_renderer();
         let display_list: DisplayList = std::mem::take(renderer.get_mut_display_list());
         let glyph_atlas = renderer.get_mut_font_service().get_mut_glyph_atlas();
-        let batch: DirectGpuFrameBatch = compile_display_list_direct_gpu_batch(
+        let batch: DirectGpuFrameBatch = NativeGpuDriver::compile_display_list_direct_gpu_batch(
             &display_list,
             Some(glyph_atlas),
             Some(&host.font_provider),
@@ -892,7 +891,7 @@ pub unsafe extern "C" fn euv_harmony_host_drain_commands_json(
             }
             HarmonyHostCommand::SetCursor(c) => (
                 "harmony_cursor",
-                harmony_cursor_to_pointer_style(c).to_string(),
+                HarmonyPlatform::cursor_to_pointer_style(c).to_string(),
                 String::new(),
             ),
             HarmonyHostCommand::SetIme { enabled, .. } => (

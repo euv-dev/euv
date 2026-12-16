@@ -95,7 +95,7 @@ impl EuvMultiSelect {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_palette: ThemePalette = init_tok.get_palette();
@@ -368,7 +368,7 @@ impl EuvMultiSelect {
                         }
                     }
                 };
-                current_context().get_scene().with_write(
+                Context::current().get_scene().with_write(
                     |tree: &mut SceneTree| {
                         if let Some(rn) = tree.get_node_mut(row_node) {
                             let mut h_paint: PaintStyle = rn.style_ref().get_paint();
@@ -764,7 +764,7 @@ impl EuvRichSelect {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_palette: ThemePalette = init_tok.get_palette();
@@ -1017,7 +1017,7 @@ impl EuvRichSelect {
                         }
                     }
                 };
-                current_context().get_scene().with_write(
+                Context::current().get_scene().with_write(
                     |tree: &mut SceneTree| {
                         let mut left_children: Vec<NodeId> = Vec::with_capacity(2);
                         if let Some(lead_id) = leading_opt {
@@ -1379,7 +1379,7 @@ impl EuvCascader {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_palette: ThemePalette = init_tok.get_palette();
@@ -1590,7 +1590,7 @@ impl EuvCascader {
                             }
                         }
                     };
-                    current_context().get_scene().with_write(
+                    Context::current().get_scene().with_write(
                         |tree: &mut SceneTree| {
                             if let Some(rn) = tree.get_node_mut(item_node) {
                                 let mut h_paint: PaintStyle = rn.style_ref().get_paint();
@@ -1617,7 +1617,7 @@ impl EuvCascader {
                         role: A11yRole::List
                     }
                 };
-                current_context().get_scene().with_write(
+                Context::current().get_scene().with_write(
                     |tree: &mut SceneTree| {
                         tree.append_children(col_node, &item_nodes);
                     },
@@ -1943,7 +1943,7 @@ impl EuvTransfer {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_palette: ThemePalette = init_tok.get_palette();
@@ -2190,7 +2190,7 @@ impl EuvTransfer {
                     }
                 };
                 if !is_dis {
-                    current_context().get_scene().with_write(
+                    Context::current().get_scene().with_write(
                         |tree: &mut SceneTree| {
                             if let Some(rn) = tree.get_node_mut(row_node) {
                                 let mut h_paint: PaintStyle = rn.style_ref().get_paint();
@@ -2302,7 +2302,7 @@ impl EuvTransfer {
                     }
                 };
                 if !is_dis {
-                    current_context().get_scene().with_write(
+                    Context::current().get_scene().with_write(
                         |tree: &mut SceneTree| {
                             if let Some(rn) = tree.get_node_mut(row_node) {
                                 let mut h_paint: PaintStyle = rn.style_ref().get_paint();

@@ -243,3 +243,19 @@ impl BlendInspectionReport {
         )
     }
 }
+
+/// Static associated API wrappers on `BlendInspector`.
+impl BlendInspector {
+    /// Parses a pure-Rust Blender 3.x/4.x/5.x `.blend` buffer directly into an `ImportedScene3D` without invoking an external Blender binary.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.blend` binary buffer (uncompressed, gzip, or Zstd single/multi-frame archive).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ImportedScene3D, String>` - Imported 3D scene bundle or structured `.blend` parse error.
+    pub fn parse_scene_bytes(bytes: &[u8]) -> Result<ImportedScene3D, String> {
+        parse_blend_bytes(bytes)
+    }
+}

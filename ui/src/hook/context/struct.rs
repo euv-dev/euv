@@ -1,5 +1,9 @@
 use super::*;
 
+/// Zero-sized namespace exposing fullscreen lifecycle and shell-chrome reveal controls.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct EuvFullscreenContext;
+
 /// Reactive UI state bundle shared across all `euv-ui` components.
 #[derive(Clone, Data, Debug)]
 pub struct UiThemeState {

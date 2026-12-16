@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `f32` - Strictly positive normalized phase density in inverse steradians.
 #[must_use]
-pub fn henyey_greenstein_phase(cos_theta: f32, g: f32) -> f32 {
+pub(crate) fn henyey_greenstein_phase(cos_theta: f32, g: f32) -> f32 {
     let mu: f32 = if cos_theta.is_finite() {
         cos_theta.clamp(-1.0, 1.0)
     } else {
@@ -37,7 +37,7 @@ pub fn henyey_greenstein_phase(cos_theta: f32, g: f32) -> f32 {
 ///
 /// - `f32` - Transmittance scalar in `[0.0, 1.0]`.
 #[must_use]
-pub fn beer_lambert_transmittance(optical_depth: f32) -> f32 {
+pub(crate) fn beer_lambert_transmittance(optical_depth: f32) -> f32 {
     if !optical_depth.is_finite() || optical_depth <= 0.0 {
         return 1.0;
     }
@@ -55,7 +55,7 @@ pub fn beer_lambert_transmittance(optical_depth: f32) -> f32 {
 ///
 /// - `f32` - Energy-bounded Beer-Powder transmittance factor in `[0.0, 1.0]`.
 #[must_use]
-pub fn beer_powder_transmittance(optical_depth: f32, powder_strength: f32) -> f32 {
+pub(crate) fn beer_powder_transmittance(optical_depth: f32, powder_strength: f32) -> f32 {
     let tau: f32 = if optical_depth.is_finite() {
         optical_depth.max(0.0)
     } else {

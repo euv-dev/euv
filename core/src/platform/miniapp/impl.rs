@@ -1293,3 +1293,20 @@ impl MiniAppPlatform {
         self.host_channel_capabilities().select_channel(requested)
     }
 }
+
+/// Static associated API wrappers on `MiniAppPlatform`.
+impl MiniAppPlatform {
+    /// Maps a Mini-Program `onMemoryWarning` level integer into canonical `MemoryPressure`.
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - Vendor memory warning level (`>= 10` critical, `> 0` warning, `0` normal).
+    ///
+    /// # Returns
+    ///
+    /// - `MemoryPressure` - Normalized memory pressure severity.
+    #[must_use]
+    pub const fn memory_level_to_pressure(level: i32) -> MemoryPressure {
+        miniapp_memory_level_to_pressure(level)
+    }
+}

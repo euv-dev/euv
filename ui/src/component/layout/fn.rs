@@ -76,7 +76,7 @@ pub(crate) fn apply_balanced_row_basis(
 ///
 /// - `u16` - Next quantized integer FPS bucket (`0` when idle, unchanged when active delta `< 1`).
 #[must_use]
-pub fn resolve_shell_fps_bucket(prev_bucket: u16, raw_fps: f32, is_idle: bool) -> u16 {
+pub(crate) fn resolve_shell_fps_bucket(prev_bucket: u16, raw_fps: f32, is_idle: bool) -> u16 {
     if is_idle || !raw_fps.is_finite() || raw_fps <= SHELL_FPS_ACTIVE_THRESHOLD {
         return 0;
     }
@@ -102,7 +102,7 @@ pub fn resolve_shell_fps_bucket(prev_bucket: u16, raw_fps: f32, is_idle: bool) -
 ///
 /// - `u16` - Quantized integer refresh rate in `30..=480` Hertz.
 #[must_use]
-pub fn resolve_shell_hz_bucket(prev_hz: u16, raw_hz: f32) -> u16 {
+pub(crate) fn resolve_shell_hz_bucket(prev_hz: u16, raw_hz: f32) -> u16 {
     let clamped: f32 = if raw_hz.is_finite() {
         raw_hz.clamp(30.0, 480.0)
     } else {

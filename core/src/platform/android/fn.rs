@@ -132,7 +132,7 @@ fn android_cached_frame_rate_syms() -> (usize, usize) {
 /// # Returns
 ///
 /// - `bool` - `true` when the NDK frame-rate hint symbol was resolved and returned status `0`.
-pub fn android_set_native_window_frame_rate(native_window: usize, refresh_hz: f32) -> bool {
+pub(crate) fn android_set_native_window_frame_rate(native_window: usize, refresh_hz: f32) -> bool {
     if native_window == 0 || !refresh_hz.is_finite() || refresh_hz < MIN_REFRESH_RATE_HZ {
         return false;
     }
@@ -173,7 +173,7 @@ pub fn android_set_native_window_frame_rate(native_window: usize, refresh_hz: f3
 ///
 /// - `Vec<AndroidTouchBatchEntry>` - Decoded touch entries in arrival order.
 #[must_use]
-pub fn android_decode_touch_batch(bytes: &[u8]) -> Vec<AndroidTouchBatchEntry> {
+pub(crate) fn android_decode_touch_batch(bytes: &[u8]) -> Vec<AndroidTouchBatchEntry> {
     let count: usize = bytes.len() / ANDROID_TOUCH_BATCH_RECORD_BYTES;
     let mut out: Vec<AndroidTouchBatchEntry> = Vec::with_capacity(count);
     for idx in 0..count {
@@ -229,7 +229,7 @@ pub fn android_decode_touch_batch(bytes: &[u8]) -> Vec<AndroidTouchBatchEntry> {
 ///
 /// - `Option<(u32, u32)>` - Physical `(width, height)` when the native window is attached.
 #[must_use]
-pub fn android_query_window_size(native_window: usize) -> Option<(u32, u32)> {
+pub(crate) fn android_query_window_size(native_window: usize) -> Option<(u32, u32)> {
     if native_window == 0 {
         return None;
     }

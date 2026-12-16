@@ -25,11 +25,11 @@ fn current_thread_runtime_mutates_update_server_state() {
         let state: UpdateServerState = UpdateServerState::new(store, SseConfig::default());
         let dispatched: Arc<RwLock<HashMap<(String, String), u64>>> =
             Arc::clone(&state.dispatched_seqs);
-        safe_rwlock_write(&dispatched)
+        SafeSync::rwlock_write(&dispatched)
             .unwrap()
             .insert((String::from("app"), String::from("stable")), 7);
         assert_eq!(
-            safe_rwlock_read(&dispatched)
+            SafeSync::rwlock_read(&dispatched)
                 .unwrap()
                 .get(&(String::from("app"), String::from("stable"))),
             Some(&7)
@@ -116,7 +116,7 @@ fn inspect_help_and_summary_report_all_anomaly_rules() {
 fn verify_summary_reports_diagnostic_counts_and_json_schema_stays_stable() {
     let mut config: VerifyRunConfig = VerifyRunConfig::default();
     let _: &mut VerifyRunConfig = config.set_suite_filter(VerifySuiteFilter::Ui);
-    let report: VerifyProtocolReportV1 = run_headless_verify_protocol(&config);
+    let report: VerifyProtocolReportV1 = VerifyProtocolReportV1::run_headless(&config);
     let summary: String = format_verify_report_table(&report);
     assert!(summary.contains("anomalies="));
     assert!(summary.contains("warnings="));
@@ -143,6 +143,6 @@ fn verify_summary_reports_diagnostic_counts_and_json_schema_stays_stable() {
     sorted_expected.sort();
     assert_eq!(actual_keys, sorted_expected);
     let cli_invoc: Cli = Cli::try_parse_from(["euv", "verify", "--suite", "ui", "--json"]).unwrap();
-    let cli_out: String = execute_cli(&cli_invoc).unwrap();
+    let cli_out: String = Cli::execute(&cli_invoc).unwrap();
     assert!(cli_out.contains("euv-verify-protocol/v1"));
 }

@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `[Vec3; 2]` - Local-space `[left_tip, right_tip]` exhaust pipe exit positions (`-Z` forward, `+Y` up).
 #[must_use]
-pub fn lamborghini_exhaust_tips_local() -> [Vec3; 2] {
+pub(crate) fn lamborghini_exhaust_tips_local() -> [Vec3; 2] {
     [
         Vec3::new(
             LAMBORGHINI_EXHAUST_TIPS_XYZ[0][0],
@@ -27,7 +27,7 @@ pub fn lamborghini_exhaust_tips_local() -> [Vec3; 2] {
 ///
 /// - `[Vec3; 4]` - Local-space `[outer_left, inner_left, inner_right, outer_right]` exhaust pipe exit positions (`-Z` forward, `+Y` up).
 #[must_use]
-pub fn mustang_s650_exhaust_tips_local() -> [Vec3; 4] {
+pub(crate) fn mustang_s650_exhaust_tips_local() -> [Vec3; 4] {
     [
         Vec3::new(
             MUSTANG_S650_EXHAUST_TIPS_XYZ[0][0],
@@ -58,7 +58,7 @@ pub fn mustang_s650_exhaust_tips_local() -> [Vec3; 4] {
 ///
 /// - `VehicleWheelLayout3D` - Four local-space wheel hub coordinates and nominal tire radius (`0.35m`).
 #[must_use]
-pub fn lamborghini_wheel_layout() -> VehicleWheelLayout3D {
+pub(crate) fn lamborghini_wheel_layout() -> VehicleWheelLayout3D {
     VehicleWheelLayout3D::new(
         Vec3::new(-0.87, 0.35, -1.39),
         Vec3::new(0.87, 0.35, -1.39),
@@ -74,7 +74,7 @@ pub fn lamborghini_wheel_layout() -> VehicleWheelLayout3D {
 ///
 /// - `VehicleWheelLayout3D` - Four local-space wheel hub coordinates and nominal tire radius (`0.355m`).
 #[must_use]
-pub fn mustang_s650_wheel_layout() -> VehicleWheelLayout3D {
+pub(crate) fn mustang_s650_wheel_layout() -> VehicleWheelLayout3D {
     VehicleWheelLayout3D::new(
         Vec3::new(-0.82, 0.355, -1.36),
         Vec3::new(0.82, 0.355, -1.36),
@@ -94,7 +94,7 @@ pub fn mustang_s650_wheel_layout() -> VehicleWheelLayout3D {
 ///
 /// - `VehicleWheelLayout3D` - Four local-space wheel hub coordinates and nominal tire radius.
 #[must_use]
-pub fn npc_wheel_layout(kind: SculptedVehicleKind) -> VehicleWheelLayout3D {
+pub(crate) fn npc_wheel_layout(kind: SculptedVehicleKind) -> VehicleWheelLayout3D {
     match kind {
         SculptedVehicleKind::LamborghiniRevuelto => lamborghini_wheel_layout(),
         SculptedVehicleKind::MustangS650 => mustang_s650_wheel_layout(),
@@ -134,7 +134,7 @@ pub fn npc_wheel_layout(kind: SculptedVehicleKind) -> VehicleWheelLayout3D {
 ///
 /// - `Mesh3D` - Closed, smooth-shaded, multi-material 3D vehicle mesh oriented along `-Z` forward and resting on `y = 0`.
 #[must_use]
-pub fn build_sculpted_vehicle(
+pub(crate) fn build_sculpted_vehicle(
     kind: SculptedVehicleKind,
     name: &str,
     material: PbrMaterial,
@@ -988,7 +988,7 @@ fn populate_lamborghini_chassis(
 ///
 /// - `Mesh3D` - Closed, smooth-shaded, multi-material Lamborghini supercar mesh.
 #[must_use]
-pub fn build_lamborghini_supercar(name: &str, material: PbrMaterial) -> Mesh3D {
+pub(crate) fn build_lamborghini_supercar(name: &str, material: PbrMaterial) -> Mesh3D {
     let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(2800, 4200);
     populate_lamborghini_chassis(&mut builder, true, true);
     builder.finish(name, material, lamborghini_sub_materials())
@@ -1005,7 +1005,7 @@ pub fn build_lamborghini_supercar(name: &str, material: PbrMaterial) -> Mesh3D {
 ///
 /// - `Mesh3D` - Closed, smooth-shaded, wheel-less Lamborghini chassis mesh.
 #[must_use]
-pub fn build_lamborghini_chassis_mesh(name: &str, material: PbrMaterial) -> Mesh3D {
+pub(crate) fn build_lamborghini_chassis_mesh(name: &str, material: PbrMaterial) -> Mesh3D {
     let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(2000, 2900);
     populate_lamborghini_chassis(&mut builder, false, true);
     builder.finish(name, material, lamborghini_sub_materials())
@@ -1038,7 +1038,7 @@ pub(crate) fn build_lamborghini_cockpit_mesh(name: &str, material: PbrMaterial) 
 ///
 /// - `Mesh3D` - Closed, smooth-shaded, standalone Lamborghini rotating wheel mesh.
 #[must_use]
-pub fn build_lamborghini_wheel_mesh(name: &str) -> Mesh3D {
+pub(crate) fn build_lamborghini_wheel_mesh(name: &str) -> Mesh3D {
     let resolved: &str = if name.is_empty() {
         VEHICLE_DEFAULT_WHEEL_LAMBORGHINI
     } else {
@@ -1592,7 +1592,7 @@ fn populate_mustang_s650_chassis(
 ///
 /// - `Mesh3D` - Closed, smooth-shaded, multi-material 2025/2026 Ford Mustang S650 mesh.
 #[must_use]
-pub fn build_mustang_s650_supercar(name: &str, material: PbrMaterial) -> Mesh3D {
+pub(crate) fn build_mustang_s650_supercar(name: &str, material: PbrMaterial) -> Mesh3D {
     let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(2800, 4200);
     populate_mustang_s650_chassis(&mut builder, true, true);
     builder.finish(name, material, mustang_s650_sub_materials())
@@ -1609,7 +1609,7 @@ pub fn build_mustang_s650_supercar(name: &str, material: PbrMaterial) -> Mesh3D 
 ///
 /// - `Mesh3D` - Closed, smooth-shaded, wheel-less Ford Mustang S650 chassis mesh.
 #[must_use]
-pub fn build_mustang_s650_chassis_mesh(name: &str, material: PbrMaterial) -> Mesh3D {
+pub(crate) fn build_mustang_s650_chassis_mesh(name: &str, material: PbrMaterial) -> Mesh3D {
     let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(2000, 2900);
     populate_mustang_s650_chassis(&mut builder, false, true);
     builder.finish(name, material, mustang_s650_sub_materials())
@@ -1642,7 +1642,7 @@ pub(crate) fn build_mustang_s650_cockpit_mesh(name: &str, material: PbrMaterial)
 ///
 /// - `Mesh3D` - Closed, smooth-shaded, standalone Mustang S650 rotating wheel mesh.
 #[must_use]
-pub fn build_mustang_s650_wheel_mesh(name: &str) -> Mesh3D {
+pub(crate) fn build_mustang_s650_wheel_mesh(name: &str) -> Mesh3D {
     let resolved: &str = if name.is_empty() {
         VEHICLE_DEFAULT_WHEEL_MUSTANG
     } else {
@@ -2287,7 +2287,7 @@ fn populate_npc_suv(builder: &mut VehicleMeshBuilder, include_wheels: bool) {
 ///
 /// - `Mesh3D` - Closed, smooth-shaded, multi-material modern NPC sedan mesh.
 #[must_use]
-pub fn build_npc_sedan(name: &str, material: PbrMaterial) -> Mesh3D {
+pub(crate) fn build_npc_sedan(name: &str, material: PbrMaterial) -> Mesh3D {
     let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(1400, 1900);
     populate_npc_sedan(&mut builder, true);
     builder.finish(name, material, npc_vehicle_sub_materials())
@@ -2304,7 +2304,7 @@ pub fn build_npc_sedan(name: &str, material: PbrMaterial) -> Mesh3D {
 ///
 /// - `Mesh3D` - Closed, smooth-shaded, multi-material modern NPC sport coupe mesh.
 #[must_use]
-pub fn build_npc_coupe(name: &str, material: PbrMaterial) -> Mesh3D {
+pub(crate) fn build_npc_coupe(name: &str, material: PbrMaterial) -> Mesh3D {
     let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(1400, 1900);
     populate_npc_coupe(&mut builder, true);
     builder.finish(name, material, npc_vehicle_sub_materials())
@@ -2321,7 +2321,7 @@ pub fn build_npc_coupe(name: &str, material: PbrMaterial) -> Mesh3D {
 ///
 /// - `Mesh3D` - Closed, smooth-shaded, multi-material modern NPC luxury SUV mesh.
 #[must_use]
-pub fn build_npc_suv(name: &str, material: PbrMaterial) -> Mesh3D {
+pub(crate) fn build_npc_suv(name: &str, material: PbrMaterial) -> Mesh3D {
     let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(1500, 2100);
     populate_npc_suv(&mut builder, true);
     builder.finish(name, material, npc_vehicle_sub_materials())
@@ -2339,7 +2339,7 @@ pub fn build_npc_suv(name: &str, material: PbrMaterial) -> Mesh3D {
 ///
 /// - `Mesh3D` - Closed, smooth-shaded, wheel-less vehicle chassis mesh.
 #[must_use]
-pub fn build_npc_chassis_mesh(
+pub(crate) fn build_npc_chassis_mesh(
     kind: SculptedVehicleKind,
     name: &str,
     material: PbrMaterial,
@@ -2376,7 +2376,7 @@ pub fn build_npc_chassis_mesh(
 ///
 /// - `Mesh3D` - Closed, smooth-shaded, standalone rotating wheel mesh.
 #[must_use]
-pub fn build_npc_wheel_mesh(kind: SculptedVehicleKind, name: &str) -> Mesh3D {
+pub(crate) fn build_npc_wheel_mesh(kind: SculptedVehicleKind, name: &str) -> Mesh3D {
     match kind {
         SculptedVehicleKind::LamborghiniRevuelto => build_lamborghini_wheel_mesh(name),
         SculptedVehicleKind::MustangS650 => build_mustang_s650_wheel_mesh(name),

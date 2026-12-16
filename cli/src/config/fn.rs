@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `u32` - Deterministic positive integer (`major * 10000 + minor * 100 + patch`, minimum `1`).
 #[must_use]
-pub fn semver_to_version_code(version: &str) -> u32 {
+pub(crate) fn semver_to_version_code(version: &str) -> u32 {
     let core: &str = version.trim().split(['-', '+']).next().unwrap_or("");
     let mut parts: Vec<u32> = Vec::with_capacity(3);
     for segment in core.split('.') {
@@ -40,7 +40,7 @@ pub fn semver_to_version_code(version: &str) -> u32 {
 ///
 /// - `Option<PathBuf>` - Path to the nearest `euv.toml`, if found.
 #[must_use]
-pub fn find_euv_config_path(start_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn find_euv_config_path(start_dir: &Path) -> Option<PathBuf> {
     let anchor: &Path = if start_dir.is_file() {
         start_dir.parent().unwrap_or(start_dir)
     } else {
@@ -66,7 +66,7 @@ pub fn find_euv_config_path(start_dir: &Path) -> Option<PathBuf> {
 /// # Returns
 ///
 /// - `io::Result<Option<LoadedEuvConfig>>` - Loaded config, `None` when absent, or parse/I/O error.
-pub fn load_euv_config(start_dir: &Path) -> io::Result<Option<LoadedEuvConfig>> {
+pub(crate) fn load_euv_config(start_dir: &Path) -> io::Result<Option<LoadedEuvConfig>> {
     let Some(config_path) = find_euv_config_path(start_dir) else {
         return Ok(None);
     };
@@ -92,7 +92,7 @@ pub fn load_euv_config(start_dir: &Path) -> io::Result<Option<LoadedEuvConfig>> 
 /// # Returns
 ///
 /// - `io::Result<EuvProjectConfig>` - Parsed project configuration or `InvalidData` syntax error.
-pub fn parse_euv_toml(raw: &str) -> io::Result<EuvProjectConfig> {
+pub(crate) fn parse_euv_toml(raw: &str) -> io::Result<EuvProjectConfig> {
     let entries: Vec<(String, String, String)> = collect_toml_entries(raw)?;
     let mut config: EuvProjectConfig = EuvProjectConfig::default();
     for (section, key, value) in entries.into_iter() {
@@ -110,7 +110,7 @@ pub fn parse_euv_toml(raw: &str) -> io::Result<EuvProjectConfig> {
 /// # Returns
 ///
 /// - `io::Result<WorkspaceMetadata>` - Resolved root, version, `versionCode`, packages, and locked `wasm-bindgen` version.
-pub fn resolve_workspace_metadata(start_dir: &Path) -> io::Result<WorkspaceMetadata> {
+pub(crate) fn resolve_workspace_metadata(start_dir: &Path) -> io::Result<WorkspaceMetadata> {
     let anchor: &Path = if start_dir.is_file() {
         start_dir.parent().unwrap_or(start_dir)
     } else {
@@ -187,7 +187,10 @@ pub fn resolve_workspace_metadata(start_dir: &Path) -> io::Result<WorkspaceMetad
 ///
 /// - `Option<String>` - Locked semantic version string if found.
 #[must_use]
-pub fn resolve_cargo_lock_package_version(lock_path: &Path, package_name: &str) -> Option<String> {
+pub(crate) fn resolve_cargo_lock_package_version(
+    lock_path: &Path,
+    package_name: &str,
+) -> Option<String> {
     let raw: String = fs::read_to_string(lock_path).ok()?;
     let mut in_package: bool = false;
     let mut matched_name: bool = false;
@@ -235,7 +238,7 @@ pub fn resolve_cargo_lock_package_version(lock_path: &Path, package_name: &str) 
 ///
 /// - `String` - Effective semantic version string.
 #[must_use]
-pub fn resolve_effective_version(
+pub(crate) fn resolve_effective_version(
     start_dir: &Path,
     explicit: Option<&str>,
     config: Option<&EuvProjectConfig>,
@@ -350,7 +353,7 @@ pub(crate) fn resolve_release_version(
 ///
 /// - `Option<String>` - Effective Cargo package name, if any.
 #[must_use]
-pub fn resolve_effective_package(
+pub(crate) fn resolve_effective_package(
     workspace: &WorkspaceMetadata,
     config: Option<&EuvProjectConfig>,
     explicit: Option<&str>,

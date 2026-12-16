@@ -541,3 +541,80 @@ impl VerifyRunConfig {
         baseline.as_ref()
     }
 }
+
+/// Verification protocol execution, validation, baseline evaluation, and WASM bridge entrypoints on `VerifyProtocolReportV1`.
+impl VerifyProtocolReportV1 {
+    /// Executes the headless verification protocol across selected suites and returns a complete structured v1 report.
+    ///
+    /// # Arguments
+    ///
+    /// - `&VerifyRunConfig` - Suite filter, commit metadata, fail-fast flag, and optional baseline.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Complete verification protocol report.
+    #[must_use]
+    pub fn run_headless(config: &VerifyRunConfig) -> Self {
+        run_headless_verify_protocol(config)
+    }
+
+    /// Evaluates `report` against `baseline`, appending regression failures and updating the verdict.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Self` - Mutable verification protocol report to evaluate.
+    /// - `&VerifyBaselineV1` - Reference baseline thresholds.
+    pub fn apply_baseline_evaluation(report: &mut Self, baseline: &VerifyBaselineV1) {
+        apply_baseline_evaluation(report, baseline);
+    }
+
+    /// Validates that `report` satisfies all v1 schema, provenance, and baseline consistency contracts.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Verification protocol report to validate.
+    /// - `Option<&VerifyBaselineV1>` - Optional baseline document to cross-check.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Validation error messages (empty when valid).
+    #[must_use]
+    pub fn validate_structure(report: &Self, baseline: Option<&VerifyBaselineV1>) -> Vec<String> {
+        validate_verify_report_structure(report, baseline)
+    }
+
+    /// Runs live verification against `app` with default configuration and `suite_filter`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Live application runtime.
+    /// - `VerifySuiteFilter` - Requested suite filter.
+    /// - `Option<&AiAppHooks>` - Optional host application hooks.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Live protocol report.
+    #[must_use]
+    pub fn run_live(
+        app: &mut App,
+        suite_filter: VerifySuiteFilter,
+        hooks: Option<&AiAppHooks>,
+    ) -> Self {
+        run_live_verify_protocol(app, suite_filter, hooks)
+    }
+
+    /// Renders the live HiDPI visual reference probe and returns `(ssim, psnr_db, passed)`.
+    ///
+    /// # Returns
+    ///
+    /// - `(f64, f64, bool)` - Tuple `(ssim, psnr_db, passed)`.
+    #[must_use]
+    pub fn evaluate_hidpi_visual_reference_probe() -> (f64, f64, bool) {
+        evaluate_hidpi_visual_reference_probe()
+    }
+
+    /// Installs the browser `window.__euvAiProtocol` bridge on `wasm32` when `devtools` or debug assertions are enabled.
+    pub fn install_wasm_ai_protocol_bridge() {
+        install_wasm_ai_protocol_bridge();
+    }
+}

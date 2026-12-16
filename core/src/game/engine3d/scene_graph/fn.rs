@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `(Vec<u32>, Vec<u16>)` - Depth-sorted node indices and computed depth per node.
 #[must_use]
-pub fn compute_scene_topo_order(nodes: &[SceneNode3D]) -> (Vec<u32>, Vec<u16>) {
+pub(crate) fn compute_scene_topo_order(nodes: &[SceneNode3D]) -> (Vec<u32>, Vec<u16>) {
     let count: usize = nodes.len();
     let mut depths: Vec<u16> = vec![0u16; count];
     for node_idx in 0..count {

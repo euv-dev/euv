@@ -49,7 +49,7 @@ fn demo_badge() -> NodeId {
 
 #[test]
 fn view_style_tokens_watch_and_computed_macros_work_end_to_end() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let count: Signal<i32> = Signal::new(3);
     let doubled: Memo<i32> = computed!((count) -> i32 => move |n: i32| n * 2);
     let observed: Rc<Cell<i32>> = Rc::new(Cell::new(0));
@@ -91,7 +91,7 @@ fn view_style_tokens_watch_and_computed_macros_work_end_to_end() {
 
 #[test]
 fn style_macro_supports_full_layout_rules_and_matches_builder_api() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win_a: WindowConfig = WindowConfig::default();
     win_a
         .set_size(280, 160)
@@ -129,7 +129,7 @@ fn style_macro_supports_full_layout_rules_and_matches_builder_api() {
             .background(TEST_BG)
             .border(1.0, TEST_FG)
             .width(Length::Number(240.0));
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let col: NodeId = ctx.view(panel_style);
         let txt: NodeId = ctx.text(
             "Native Macro Parity".to_string(),
@@ -146,7 +146,7 @@ fn style_macro_supports_full_layout_rules_and_matches_builder_api() {
 
 #[test]
 fn view_slot_and_page_slot_macros_support_live_component_and_page_updates() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 260).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -222,7 +222,7 @@ style! {
 
 #[test]
 fn reactive_shorthand_and_extended_view_style_macros_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let count: Signal<i32> = Signal::new(4);
     let tripled: Memo<i32> = computed!(move || count.get() * 3);
     let seen: Rc<Cell<i32>> = Rc::new(Cell::new(0));
@@ -349,7 +349,7 @@ impl Component for MockCard {
 
 #[test]
 fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win_a: WindowConfig = WindowConfig::default();
     win_a
         .set_size(360, 520)
@@ -525,7 +525,7 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
     });
     let mut app_builder: App = App::headless(cfg_b).unwrap();
     let _: NodeId = app_builder.mount(|| {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let row_id: NodeId = ctx.view(
             Style::default()
                 .row()
@@ -610,7 +610,7 @@ impl MacroFreezeCard {
 
 #[test]
 fn inline_style_event_global_local_state_and_component_macros_work_end_to_end() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let inline_st: Style = style! {
         Flex::AlignItems(AlignItems::Center)
         Layout::Overflow(Overflow::Hidden)
@@ -679,7 +679,7 @@ fn inline_style_event_global_local_state_and_component_macros_work_end_to_end() 
 
 #[test]
 fn selectable_and_selection_color_work_in_style_and_view_macros() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tint: Color = Color::rgba(37, 99, 235, 96);
     let styled: Style = style! {
         Text::Selectable(Toggle::On)
@@ -859,7 +859,7 @@ impl MacroSystemLifecycleCard {
 
 #[test]
 fn component_macro_wires_system_lifecycle_hooks_and_subtree_visibility() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let log: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let card: MacroSystemLifecycleCard = MacroSystemLifecycleCard { log: log.clone() };
     let mut win: WindowConfig = WindowConfig::default();
@@ -914,7 +914,7 @@ fn component_macro_wires_system_lifecycle_hooks_and_subtree_visibility() {
 
 #[test]
 fn euv_attr_macro_and_dsl_schemas_work_end_to_end() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let _: fn() = ViewElement::element;
     let _: fn() = ColumnElement::style;
     let _: fn() = RowElement::on_click;
@@ -1003,7 +1003,7 @@ impl PureRenderOnlyBadge {
 
 #[test]
 fn component_needs_lifecycle_fast_path_and_canvas_caching_dsl_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     const {
         assert!(!<PureRenderOnlyBadge as Component>::NEEDS_LIFECYCLE);
         assert!(<MacroFreezeCard as Component>::NEEDS_LIFECYCLE);
@@ -1104,7 +1104,7 @@ impl MacroStyledCard {
 
 #[test]
 fn custom_component_accepts_inline_style_block_and_merges_overrides() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 300).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -1444,7 +1444,7 @@ where
 
 #[test]
 fn struct_component_attr_supports_retention_lifecycle_and_generics() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     const {
         assert!(!<PureRenderOnlyBadge as Component>::NEEDS_LIFECYCLE);
         assert!(<MacroFreezeCard as Component>::NEEDS_LIFECYCLE);
@@ -1463,7 +1463,7 @@ fn struct_component_attr_supports_retention_lifecycle_and_generics() {
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
     let app: App = App::headless(config_spec).unwrap();
-    let mounted_ids: (NodeId, NodeId) = with_context(app.get_context().clone(), || {
+    let mounted_ids: (NodeId, NodeId) = Context::with(app.get_context().clone(), || {
         let id_a: NodeId = destroy_card.mount();
         let id_b: NodeId = alive_card.mount();
         (id_a, id_b)

@@ -1,7 +1,7 @@
 use super::*;
 
 fn mount_orders_app(button_test_id: &str, button_works: bool, duplicate_button: bool) -> App {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let page_title: Signal<String> = Signal::new("Home".to_string());
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(640, 480).set_render(RenderConfig::software());
@@ -12,7 +12,7 @@ fn mount_orders_app(button_test_id: &str, button_works: bool, duplicate_button: 
     let title_click: Signal<String> = page_title;
     let title_text: Signal<String> = page_title;
     let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -406,7 +406,7 @@ fn all_14_platforms_ai_protocol_introspection_actions_uri_and_ui_parity_pass() {
             let status_signal: Signal<String> = Signal::new("Ready".to_string());
             let status_for_click: Signal<String> = status_signal;
             let status_for_text: Signal<String> = status_signal;
-            let mut context: Context = current_context();
+            let mut context: Context = Context::current();
             let root_node: NodeId = context.view(style! {
                 Flex::Direction(FlexDirection::Column)
                 Width::Size(Length::Percent(100.0))
@@ -518,7 +518,7 @@ fn all_14_platforms_ai_protocol_introspection_actions_uri_and_ui_parity_pass() {
     }
     let auto_uri: String = format!("{}://automation/query?test_id=parity.heading", "euv");
     for &platform in UiE2ePlatform::ALL_PLATFORMS.iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut session: LivePlatformAiSession =
             LivePlatformAiSession::mount_for_platform(platform, None, || {
                 let (root_id, _): (NodeId, Option<AiAppHooks>) = build_parity_ui();

@@ -25,7 +25,7 @@ fn wrap_gzip_stored(raw: &[u8]) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::with_capacity(raw.len() + 24);
     out.extend_from_slice(&[0x1f, 0x8b, 0x08, 0x00, 0, 0, 0, 0, 0x00, 0xff]);
     out.extend_from_slice(&wrap_deflate_stored(raw));
-    out.extend_from_slice(&compute_crc32(raw).to_le_bytes());
+    out.extend_from_slice(&DecodedRgbaImage::compute_crc32(raw).to_le_bytes());
     out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
     out
 }
@@ -262,7 +262,7 @@ fn blender_inspect_parses_synthetic_blend_v4_and_v5_gzip_without_blender_binary(
         "--json",
     ])
     .unwrap();
-    let out_v4: String = execute_cli(&cli_v4).unwrap();
+    let out_v4: String = Cli::execute(&cli_v4).unwrap();
     let rep_v4: BlenderInspectReport = from_str::<BlenderInspectReport>(&out_v4).unwrap();
     assert_eq!(rep_v4.get_format(), BlenderAssetFormat::Blend);
     let blend_v4: &BlenderNativeBlendSummary = rep_v4.try_get_blend().as_ref().unwrap();
@@ -285,7 +285,7 @@ fn blender_inspect_parses_synthetic_blend_v4_and_v5_gzip_without_blender_binary(
         "--json",
     ])
     .unwrap();
-    let out_v5: String = execute_cli(&cli_v5).unwrap();
+    let out_v5: String = Cli::execute(&cli_v5).unwrap();
     let rep_v5: BlenderInspectReport = from_str::<BlenderInspectReport>(&out_v5).unwrap();
     let blend_v5: &BlenderNativeBlendSummary = rep_v5.try_get_blend().as_ref().unwrap();
     assert_eq!(blend_v5.get_version(), "5.1");
@@ -315,7 +315,7 @@ fn blender_inspect_import_and_bake_roundtrip_glb_to_euv3d() {
         "--json",
     ])
     .unwrap();
-    let glb_json: String = execute_cli(&inspect_glb_cli).unwrap();
+    let glb_json: String = Cli::execute(&inspect_glb_cli).unwrap();
     let glb_rep: BlenderInspectReport = from_str::<BlenderInspectReport>(&glb_json).unwrap();
     assert_eq!(glb_rep.get_format(), BlenderAssetFormat::Glb);
     let glb_scene: &BlenderSceneSummary = glb_rep.try_get_scene().as_ref().unwrap();
@@ -345,7 +345,7 @@ fn blender_inspect_import_and_bake_roundtrip_glb_to_euv3d() {
         "--json",
     ])
     .unwrap();
-    let bake_json: String = execute_cli(&bake_cli).unwrap();
+    let bake_json: String = Cli::execute(&bake_cli).unwrap();
     let bake_rep: BlenderBakeReport = from_str::<BlenderBakeReport>(&bake_json).unwrap();
     assert!(euv3d_path.is_file());
     assert!(bake_rep.get_output_bytes() > 64);
@@ -361,7 +361,7 @@ fn blender_inspect_import_and_bake_roundtrip_glb_to_euv3d() {
         "--json",
     ])
     .unwrap();
-    let euv3d_json: String = execute_cli(&inspect_euv3d_cli).unwrap();
+    let euv3d_json: String = Cli::execute(&inspect_euv3d_cli).unwrap();
     let euv3d_rep: BlenderInspectReport = from_str::<BlenderInspectReport>(&euv3d_json).unwrap();
     assert_eq!(euv3d_rep.get_format(), BlenderAssetFormat::Euv3d);
     let pkg: &BlenderEuv3dSummary = euv3d_rep.try_get_euv3d().as_ref().unwrap();
@@ -385,7 +385,7 @@ fn blender_inspect_import_and_bake_roundtrip_glb_to_euv3d() {
         "--json",
     ])
     .unwrap();
-    let import_json: String = execute_cli(&import_cli).unwrap();
+    let import_json: String = Cli::execute(&import_cli).unwrap();
     let import_rep: BlenderImportReport = from_str::<BlenderImportReport>(&import_json).unwrap();
     assert!(Path::new(import_rep.try_get_asset_output_path().as_ref().unwrap()).is_file());
     assert!(Path::new(import_rep.try_get_baked_euv3d_path().as_ref().unwrap()).is_file());
@@ -400,7 +400,7 @@ fn blender_inspect_import_and_bake_roundtrip_glb_to_euv3d() {
         "--plan",
     ])
     .unwrap();
-    let plan_json: String = execute_cli(&plan_cli).unwrap();
+    let plan_json: String = Cli::execute(&plan_cli).unwrap();
     let plan_rep: BlenderBakeReport = from_str::<BlenderBakeReport>(&plan_json).unwrap();
     assert_eq!(plan_rep.get_input_format(), BlenderAssetFormat::Blend);
     assert!(!plan_rep.get_planned_command().is_empty());
@@ -411,7 +411,7 @@ fn blender_inspect_import_and_bake_roundtrip_glb_to_euv3d() {
 fn blender_addon_install_print_and_write_produce_valid_python_syntax() {
     let print_cli: Cli =
         Cli::try_parse_from(["euv", "blender", "addon-install", "--print"]).unwrap();
-    let py_source: String = execute_cli(&print_cli).unwrap();
+    let py_source: String = Cli::execute(&print_cli).unwrap();
     assert!(py_source.contains("bl_info"));
     assert!(py_source.contains("depsgraph_update_post"));
     assert!(py_source.contains("9877"));
@@ -430,7 +430,7 @@ fn blender_addon_install_print_and_write_produce_valid_python_syntax() {
         "--json",
     ])
     .unwrap();
-    let rep_json: String = execute_cli(&install_cli).unwrap();
+    let rep_json: String = Cli::execute(&install_cli).unwrap();
     let rep: BlenderAddonInstallReport = from_str::<BlenderAddonInstallReport>(&rep_json).unwrap();
     assert_eq!(rep.get_default_port(), DEFAULT_BLENDER_SYNC_PORT);
     assert_eq!(rep.get_byte_length(), py_source.len());
@@ -475,7 +475,7 @@ fn blender_doctor_probes_mcp_reachability_and_version_parser() {
         "--json",
     ])
     .unwrap();
-    let json_out: String = execute_cli(&cli).unwrap();
+    let json_out: String = Cli::execute(&cli).unwrap();
     let rep: BlenderDoctorReport = from_str::<BlenderDoctorReport>(&json_out).unwrap();
     assert!(rep.get_mcp_reachable());
     assert_eq!(rep.get_mcp_port(), mock_port);
@@ -606,7 +606,7 @@ fn blender_live_sync_receives_delta_and_glb_and_streams_sse_on_ephemeral_port() 
         "--json",
     ])
     .unwrap();
-    let watch_json: String = execute_cli(&watch_cli).unwrap();
+    let watch_json: String = Cli::execute(&watch_cli).unwrap();
     let watch_rep: BlenderWatchReport = from_str::<BlenderWatchReport>(&watch_json).unwrap();
     assert_eq!(watch_rep.get_baked_assets().len(), 1);
     assert!(watch_out.join("watch_cube.euv3d").is_file());

@@ -251,7 +251,7 @@ impl EuvLogViewer {
     ///
     /// - `NodeId` - Mounted log viewer root handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_pal: ThemePalette = init_tok.get_palette();
@@ -494,7 +494,7 @@ impl EuvLogViewer {
         let ctx_cleanup: Context = ctx.clone();
         let timer_cleanup: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            on_cleanup(move || {
+            ReactiveRuntime::on_cleanup(move || {
                 let pending_id: u64 = timer_cleanup.replace(0);
                 if pending_id != 0 {
                     ctx_cleanup.cancel_timeout(pending_id);
@@ -530,7 +530,7 @@ impl EuvLogViewer {
                     LogLevel::Warn,
                     LogLevel::Error,
                 ];
-                let chip_nodes: Vec<NodeId> = with_context(ctx_chips.clone(), || {
+                let chip_nodes: Vec<NodeId> = Context::with(ctx_chips.clone(), || {
                     all_levels
                         .into_iter()
                         .map(|lvl: LogLevel| {
@@ -555,7 +555,7 @@ impl EuvLogViewer {
             let _: Effect = Effect::new(move || {
                 let is_following: bool = follow_sig.get();
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let btn_node: NodeId = with_context(ctx_follow.clone(), || {
+                let btn_node: NodeId = Context::with(ctx_follow.clone(), || {
                     let lbl: &'static str = if is_following {
                         LOG_BTN_FOLLOWING
                     } else {
@@ -709,8 +709,8 @@ impl EuvLogViewer {
                     if let Some(prev_empty) = empty_node.take() {
                         retired_nodes.push(prev_empty);
                     }
-                    let new_empty: NodeId = untracked(|| {
-                        with_context(ctx_rows.clone(), || {
+                    let new_empty: NodeId = ReactiveRuntime::untracked(|| {
+                        Context::with(ctx_rows.clone(), || {
                             let empty_st: Style = style! {
                                 Text::Size(Length::Number(12.5))
                                 Text::Color(pal.get_muted_foreground())
@@ -791,8 +791,8 @@ impl EuvLogViewer {
                 built_prefix.clear();
                 built_suffix.clear();
                 if prefix_end > prefix_start || suffix_end > suffix_start {
-                    untracked(|| {
-                        with_context(ctx_rows.clone(), || {
+                    ReactiveRuntime::untracked(|| {
+                        Context::with(ctx_rows.clone(), || {
                             if let Ok(guard) = cache_for_rows.try_borrow() {
                                 let entries_slice: &[LogEntry] = guard.get_snapshot().as_slice();
                                 let filtered_slice: &[usize] = guard.get_filtered().as_slice();
@@ -866,5 +866,95 @@ impl EuvLogViewer {
             (),
         );
         mounted
+    }
+}
+
+/// Static associated API wrappers on `EuvLogViewer`.
+impl EuvLogViewer {
+    /// Maps a `LogLevel` to its canonical `0..5` bit-mask array index.
+    ///
+    /// # Arguments
+    ///
+    /// - `LogLevel` - Severity level.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Index in `0..5`.
+    #[must_use]
+    pub fn log_level_index(level: LogLevel) -> usize {
+        log_level_index(level)
+    }
+
+    /// Returns `(label, semantic_tone)` for a `LogLevel`.
+    ///
+    /// # Arguments
+    ///
+    /// - `LogLevel` - Severity level.
+    ///
+    /// # Returns
+    ///
+    /// - `(&'static str, EuvTone)` - Short uppercase tag and contrast-safe tone.
+    #[must_use]
+    pub fn log_level_meta(level: LogLevel) -> (&'static str, EuvTone) {
+        log_level_meta(level)
+    }
+
+    /// Filters `entries` by active severity flags and case-insensitive substring query, returning matched row indices with zero entry cloning.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[LogEntry]` - Complete log buffer slice.
+    /// - `[bool; 5]` - Active toggles indexed by `log_level_index`.
+    /// - `&str` - Substring search query matched against message, source, and timestamp.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<usize>` - Indices of matching entries in chronological order.
+    #[must_use]
+    pub fn filter_log_entries(
+        entries: &[LogEntry],
+        enabled_levels: [bool; 5],
+        query: &str,
+    ) -> Vec<usize> {
+        filter_log_entries(entries, enabled_levels, query)
+    }
+
+    /// Computes the half-open `(start, end)` sliding window of virtualized log rows to materialize for a given scroll offset.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Total number of filtered log entries.
+    /// - `f32` - Current vertical scroll offset in logical pixels.
+    /// - `f32` - Viewport height in logical pixels.
+    /// - `f32` - Fixed single-row height in logical pixels.
+    /// - `usize` - Extra overscan rows above and below the viewport.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, usize)` - Half-open range `start..end` clamped to `0..=total`.
+    #[must_use]
+    pub fn compute_log_window(
+        total: usize,
+        scroll_y: f32,
+        viewport_h: f32,
+        row_h: f32,
+        overscan: usize,
+    ) -> (usize, usize) {
+        compute_log_window(total, scroll_y, viewport_h, row_h, overscan)
+    }
+
+    /// Formats selected log entries as plain text lines for clipboard copy actions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[LogEntry]` - Source entry buffer.
+    /// - `&[usize]` - Filtered entry indices to include.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Newline-delimited plain text log transcript.
+    #[must_use]
+    pub fn format_filtered_logs_text(entries: &[LogEntry], indices: &[usize]) -> String {
+        format_filtered_logs_text(entries, indices)
     }
 }

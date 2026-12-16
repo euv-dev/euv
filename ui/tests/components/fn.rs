@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn ui_components_render_deterministically_across_desktop_and_mobile_breakpoints() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let active_route: Signal<String> = Signal::new("/home".to_string());
     let switch_on: Signal<bool> = Signal::new(false);
@@ -112,7 +112,7 @@ fn ui_components_render_deterministically_across_desktop_and_mobile_breakpoints(
 
 #[test]
 fn full_production_component_suite_and_hooks_mount_and_render_cleanly() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = use_theme(DesignScheme::Cupertino, ThemeMode::Dark);
     let tokens: ThemeTokens = theme.get_tokens().get();
     let mut i18n: I18nCatalog = use_i18n("zh-CN".to_string());
@@ -412,7 +412,7 @@ fn full_production_component_suite_and_hooks_mount_and_render_cleanly() {
 
 #[test]
 fn interactive_widgets_and_virtual_scroll_list_respond_to_events_and_update_pixels() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let clicks: Signal<u32> = Signal::new(0);
     let switch_on: Signal<bool> = Signal::new(false);
@@ -572,7 +572,7 @@ fn shadcn_extra_components_and_responsive_shell_adapt_across_mobile_tablet_deskt
         (1440, 900, Breakpoint::Expanded, ThemeMode::Dark),
     ];
     for (vw, vh, expected_bp, mode) in viewports.into_iter() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
         let route: Signal<String> = Signal::new("/home".to_string());
         let alert_open: Signal<bool> = Signal::new(true);
@@ -726,7 +726,7 @@ fn shadcn_extra_components_and_responsive_shell_adapt_across_mobile_tablet_deskt
 
 #[test]
 fn hover_bubbling_and_hover_card_pointer_enter_leave_update_visual_state() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let hover_open: Signal<bool> = Signal::new(false);
     let mut btn_node: NodeId = NodeId::new(0, 0);
@@ -794,7 +794,7 @@ fn hover_bubbling_and_hover_card_pointer_enter_leave_update_visual_state() {
 
 #[test]
 fn full_media_component_suite_renders_image_svg_gif_live_video_audio_pdf_and_html() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let gif_sig: Signal<GifAnimation> = Signal::new(GifAnimation::sample_neon_gif());
     let live_sig: Signal<LivePhotoAsset> = Signal::new(LivePhotoAsset::sample_live_photo());
@@ -855,7 +855,7 @@ fn full_media_component_suite_renders_image_svg_gif_live_video_audio_pdf_and_htm
 
 #[test]
 fn rating_tooltip_context_menu_and_input_external_sync_update_pixels() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let rating: Signal<usize> = Signal::new(1);
     let text_sig: Signal<String> = Signal::new("init".to_string());
@@ -943,7 +943,7 @@ fn rating_tooltip_context_menu_and_input_external_sync_update_pixels() {
 
 #[test]
 fn color_picker_time_picker_tag_input_interactive_tree_and_breadcrumb_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let color_sig: Signal<Color> = Signal::new(Color::hex(0x2563EB));
     let time_sig: Signal<(u8, u8)> = Signal::new((9, 30));
@@ -1020,7 +1020,7 @@ fn color_picker_time_picker_tag_input_interactive_tree_and_breadcrumb_work() {
 
 #[test]
 fn buttons_center_without_overflow_and_dropdowns_match_trigger_width() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let dd_open: Signal<bool> = Signal::new(true);
     let dd_sel: Signal<Option<usize>> = Signal::new(None);
@@ -1162,7 +1162,7 @@ fn buttons_center_without_overflow_and_dropdowns_match_trigger_width() {
 
 #[test]
 fn router_lazy_mounting_freeze_destroy_alive_and_double_back_exit_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let home_builds: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let freeze_builds: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let destroy_builds: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -1348,7 +1348,7 @@ fn router_lazy_mounting_freeze_destroy_alive_and_double_back_exit_work() {
 
 #[test]
 fn eva_code_block_full_markdown_suite_and_fullscreen_swipe_gesture_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let light_eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Light);
     let dark_eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Dark);
     assert_eq!(light_eva.get_background(), Color::hex(0xEBEEF5));
@@ -1430,7 +1430,7 @@ fn eva_code_block_full_markdown_suite_and_fullscreen_swipe_gesture_work() {
 
 #[test]
 fn floating_bottom_nav_is_centered_with_side_margins_and_bottom_lift() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route: Signal<String> = Signal::new("/".to_string());
     let mut win: WindowConfig = WindowConfig::default();
@@ -1537,7 +1537,7 @@ fn compact_desktop_routes_glide_vertically_without_sliding() {
         PlatformKind::Windows,
         PlatformKind::Linux,
     ] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         set_reduced_motion(false);
         let router: EuvRouter = EuvRouter::new("/").with_default_retention(PageRetention::Freeze);
         let mounted: EuvRouter = router.clone();
@@ -1590,9 +1590,9 @@ fn compact_desktop_routes_glide_vertically_without_sliding() {
 
 #[test]
 fn coupled_route_transition_moves_outgoing_and_incoming_edge_to_edge_1_to_1() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
-    let tokens: ThemeTokens = untracked(|| theme.get_tokens().get());
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| theme.get_tokens().get());
     let router: EuvRouter = EuvRouter::new("/").with_default_retention(PageRetention::Freeze);
     let router_c: EuvRouter = router.clone();
     let theme_c: UiThemeState = theme.clone();
@@ -1756,7 +1756,7 @@ fn coupled_route_transition_moves_outgoing_and_incoming_edge_to_edge_1_to_1() {
 
 #[test]
 fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_destroy() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let mounts_a: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let mounts_c: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -1771,7 +1771,8 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
             PageRetention::Destroy,
             move |_: &EuvRouteMatch| {
                 mc.set(mc.get() + 1);
-                let tok: ThemeTokens = untracked(|| theme_route_c.get_tokens().get());
+                let tok: ThemeTokens =
+                    ReactiveRuntime::untracked(|| theme_route_c.get_tokens().get());
                 let rows: Vec<NodeId> = (0usize..36usize)
                     .map(|idx: usize| {
                         let row_sixth_style: Style = style! {
@@ -1819,7 +1820,7 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
                 if matrix_elems.get_path() == "/a" {
                     ma.set(ma.get() + 1);
                 }
-                let tok: ThemeTokens = untracked(|| theme_c.get_tokens().get());
+                let tok: ThemeTokens = ReactiveRuntime::untracked(|| theme_c.get_tokens().get());
                 let rows: Vec<NodeId> = (0usize..36usize)
                     .map(|idx: usize| {
                         let row_fifth_style: Style = style! {
@@ -1965,7 +1966,7 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
 
 #[test]
 fn code_block_supports_hv_scroll_fullscreen_modal_clipboard_and_selectable() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut lines: Vec<String> = Vec::with_capacity(32);
     lines.push(
@@ -2156,8 +2157,8 @@ fn code_block_supports_hv_scroll_fullscreen_modal_clipboard_and_selectable() {
 
 #[test]
 fn full_markdown_and_vector_mermaid_parse_and_render_all_constructs() {
-    reset_reactive_runtime();
-    let inlines: Vec<EuvMarkdownInline> = parse_markdown_inlines(
+    ReactiveRuntime::reset();
+    let inlines: Vec<EuvMarkdownInline> = EuvMarkdown::parse_inlines(
         "**bold** *italic* ***both*** ~~del~~ ==mark== ^2^ ~2~ `code` $x^2 + \\alpha$ [^1] <kbd>K</kbd> :rocket: <https://euv-dev.github.io/euv/>",
     );
     assert!(
@@ -2385,7 +2386,7 @@ fn full_markdown_and_vector_mermaid_parse_and_render_all_constructs() {
 
 #[test]
 fn bottom_nav_uses_disciplined_radii_and_slides_active_indicator() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route: Signal<String> = Signal::new("/".to_string());
     let mut win: WindowConfig = WindowConfig::default();
@@ -2572,10 +2573,10 @@ fn bottom_nav_uses_disciplined_radii_and_slides_active_indicator() {
 
 #[test]
 fn bottom_nav_active_label_stays_contrasting_after_route_switch_and_dark_toggle() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
-    let init_tokens: ThemeTokens = untracked(|| theme.get_tokens().get());
+    let init_tokens: ThemeTokens = ReactiveRuntime::untracked(|| theme.get_tokens().get());
     let route: Signal<String> = Signal::new("/".to_string());
     let theme_shell: UiThemeState = theme.clone();
     let mut win: WindowConfig = WindowConfig::default();
@@ -2632,7 +2633,7 @@ fn bottom_nav_active_label_stays_contrasting_after_route_switch_and_dark_toggle(
     let _: FrameStats = app.step_frame().unwrap();
     let _: bool = theme.get_mode().set_if_changed(ThemeMode::Dark);
     let _: FrameStats = app.step_frame().unwrap();
-    let dark_tokens: ThemeTokens = untracked(|| theme.get_tokens().get());
+    let dark_tokens: ThemeTokens = ReactiveRuntime::untracked(|| theme.get_tokens().get());
     let expected_dark_fg: Color = dark_tokens.get_palette().get_primary_foreground();
     let expected_dark_primary: Color = dark_tokens.get_palette().get_primary();
     let expected_dark_dock_bg: Color = dark_tokens.get_palette().get_card().with_alpha(252);
@@ -2682,7 +2683,7 @@ fn bottom_nav_active_label_stays_contrasting_after_route_switch_and_dark_toggle(
 
 #[test]
 fn mermaid_state_cycle_and_markdown_heading_emoji_and_def_list_render_cleanly() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state_src: &str = "stateDiagram-v2\n    [*] --> Active\n    Active --> Frozen: Leave Route\n    Frozen --> Active: Resume Coalesced\n    Active --> [*]: Destroy\n";
     let md_src: &str = "# Markdown Studio :rocket:\n\n`PageRetention::Freeze`\n: Suspends inactive routes cleanly.\n\n$$x = 1$$\n";
@@ -2844,7 +2845,7 @@ impl AppearTrackedPage {
 
 #[test]
 fn router_outlet_emits_subtree_appear_and_disappear_hooks_on_route_transitions() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let a_appear: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let a_disappear: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -2871,10 +2872,10 @@ fn router_outlet_emits_subtree_appear_and_disappear_hooks_on_route_transitions()
             move |_: &EuvRouteMatch| {
                 let aa_in: Rc<Cell<u32>> = Rc::clone(&aa);
                 let ad_in: Rc<Cell<u32>> = Rc::clone(&ad);
-                let _: SystemEventSubscription = on_appear(move || {
+                let _: SystemEventSubscription = SystemEventSubscription::on_appear(move || {
                     aa_in.set(aa_in.get() + 1);
                 });
-                let _: SystemEventSubscription = on_disappear(move || {
+                let _: SystemEventSubscription = SystemEventSubscription::on_disappear(move || {
                     ad_in.set(ad_in.get() + 1);
                 });
                 view! {
@@ -2891,10 +2892,10 @@ fn router_outlet_emits_subtree_appear_and_disappear_hooks_on_route_transitions()
             move |_: &EuvRouteMatch| {
                 let bha_in: Rc<Cell<u32>> = Rc::clone(&bha);
                 let bhd_in: Rc<Cell<u32>> = Rc::clone(&bhd);
-                let _: SystemEventSubscription = on_appear(move || {
+                let _: SystemEventSubscription = SystemEventSubscription::on_appear(move || {
                     bha_in.set(bha_in.get() + 1);
                 });
-                let _: SystemEventSubscription = on_disappear(move || {
+                let _: SystemEventSubscription = SystemEventSubscription::on_disappear(move || {
                     bhd_in.set(bhd_in.get() + 1);
                 });
                 AppearTrackedPage::new("Page B".to_string(), Rc::clone(&bca), Rc::clone(&bcd))
@@ -2908,10 +2909,10 @@ fn router_outlet_emits_subtree_appear_and_disappear_hooks_on_route_transitions()
             move |_: &EuvRouteMatch| {
                 let ca_in: Rc<Cell<u32>> = Rc::clone(&ca);
                 let cd_in: Rc<Cell<u32>> = Rc::clone(&cd);
-                let _: SystemEventSubscription = on_appear(move || {
+                let _: SystemEventSubscription = SystemEventSubscription::on_appear(move || {
                     ca_in.set(ca_in.get() + 1);
                 });
-                let _: SystemEventSubscription = on_disappear(move || {
+                let _: SystemEventSubscription = SystemEventSubscription::on_disappear(move || {
                     cd_in.set(cd_in.get() + 1);
                 });
                 view! {
@@ -3024,7 +3025,7 @@ fn click_point_in_ui(app: &mut App, point_coords: Point) {
 #[test]
 fn fullscreen_code_and_mermaid_edge_to_edge_hides_app_shell_chrome_and_restores_on_exit_and_dispose()
  {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -3274,7 +3275,7 @@ fn fullscreen_code_and_mermaid_edge_to_edge_hides_app_shell_chrome_and_restores_
         let sig: Signal<bool> = Signal::new(true);
         let _: Effect = EuvOverlayStack::bind_signal(sig, "DisposableFs", Z_INDEX_FULLSCREEN);
         enter_fullscreen();
-        on_cleanup(move || {
+        ReactiveRuntime::on_cleanup(move || {
             exit_fullscreen();
         });
     });
@@ -3287,7 +3288,7 @@ fn fullscreen_code_and_mermaid_edge_to_edge_hides_app_shell_chrome_and_restores_
 
 #[test]
 fn reactive_safe_area_updates_app_shell_header_and_content_on_atomic_island_change() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -3442,7 +3443,7 @@ fn reactive_safe_area_updates_app_shell_header_and_content_on_atomic_island_chan
 
 #[test]
 fn rapid_overlays_and_interrupted_route_swipe_never_leave_ui_unclickable() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -3621,7 +3622,7 @@ fn rapid_overlays_and_interrupted_route_swipe_never_leave_ui_unclickable() {
 
 #[test]
 fn horizontal_scroll_and_route_swipe_isolation_for_code_block_table_and_scroll_area() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     EuvOverlayStack::clear();
     let mut win: WindowConfig = WindowConfig::default();
@@ -3703,7 +3704,7 @@ fn horizontal_scroll_and_route_swipe_isolation_for_code_block_table_and_scroll_a
                 area = area.child(item);
             }
             let scroll_area: NodeId = area.mount();
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().with_read(
                 |tree: &SceneTree| {
                     fn find_innermost_scroll(tree: &SceneTree, root_id: NodeId) -> NodeId {
@@ -3973,7 +3974,7 @@ fn horizontal_scroll_and_route_swipe_isolation_for_code_block_table_and_scroll_a
 
 #[test]
 fn auto_fill_wrapped_button_row_packs_and_fills_every_row_without_trailing_gap() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(720, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -4242,7 +4243,7 @@ fn assert_pill_aligned_to_tab(app: &App, expected_tab_idx: usize, vp_w: f32) {
 
 #[test]
 fn bottom_nav_resize_orientation_dpr_and_safe_area_keep_active_pill_locked_with_zero_drift() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route: Signal<String> = Signal::new("/stress".to_string());
     let mut win: WindowConfig = WindowConfig::default();
@@ -4361,7 +4362,7 @@ fn bottom_nav_resize_orientation_dpr_and_safe_area_keep_active_pill_locked_with_
 
 #[test]
 fn standalone_bottom_nav_tabs_segmented_drawer_and_sheet_resize_without_drift_or_jitter() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route: Signal<String> = Signal::new("/b".to_string());
     let box_w: Signal<f32> = Signal::new(300.0);
@@ -4526,7 +4527,7 @@ fn standalone_bottom_nav_tabs_segmented_drawer_and_sheet_resize_without_drift_or
 
 #[test]
 fn ui_scrollable_widgets_chain_overscroll_and_non_overflow_to_parent_page() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(390, 640).set_render(RenderConfig::software());
@@ -4778,7 +4779,7 @@ fn canonical_euv_brand_logo_image_decodes_valid_rgba_dimensions_and_pixels() {
 
 #[test]
 fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fullscreen() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let md_src: String = [
         "```mermaid",
@@ -4908,7 +4909,7 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
             let vis_b: f32 = sc_b.bottom().min(cv_b.bottom());
             let point_coords: Point = Point::new((vis_l + vis_r) * 0.5, (vis_t + vis_b) * 0.5);
             assert!(cv_b.contains(point_coords));
-            assert_eq!(hit_test(tree, point_coords), Some(cv));
+            assert_eq!(LayoutEngine::hit_test_tree(tree, point_coords), Some(cv));
             (
                 node_id,
                 cv,
@@ -5274,7 +5275,7 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
                 let vis_b: f32 = sc_b.bottom().min(cv_b.bottom());
                 let sample_point: Point = Point::new((vis_l + vis_r) * 0.5, (vis_t + vis_b) * 0.5);
                 assert!(cv_b.contains(sample_point));
-                assert_eq!(hit_test(tree, sample_point), Some(cv));
+                assert_eq!(LayoutEngine::hit_test_tree(tree, sample_point), Some(cv));
                 (
                     target_node_id,
                     cv,
@@ -5452,7 +5453,7 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
 
 #[test]
 fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     assert_eq!(
         EuvCodeBlockSizeMode::default(),
@@ -5487,7 +5488,7 @@ fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
         vp_h: u32,
         mode: Option<EuvCodeBlockSizeMode>,
     ) -> (f32, f32, f32, f32, f32, f32, f32, f32) {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut win: WindowConfig = WindowConfig::default();
         win.set_size(vp_w, vp_h)
             .set_render(RenderConfig::software());
@@ -5758,7 +5759,7 @@ fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
         tokens: ThemeTokens,
         mode: Option<EuvCodeBlockSizeMode>,
     ) -> (f32, f32) {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut win: WindowConfig = WindowConfig::default();
         win.set_size(360, 640).set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
@@ -5820,7 +5821,7 @@ fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
 
 #[test]
 fn doc_kit_toc_pager_section_nav_and_meta_bar_work_reactively() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let active_route: Signal<String> = Signal::new("/guide/intro".to_string());
     let active_slug: Signal<String> = Signal::new("overview".to_string());
@@ -6120,11 +6121,11 @@ fn mermaid_complete_flowchart_and_eleven_diagram_families_parse_and_render() {
         git_diag,
     ];
     for diag in all_diagrams.iter() {
-        let sz: Size = measure_mermaid_diagram(diag);
+        let sz: Size = EuvMermaid::measure(diag);
         assert!(sz.get_width() > 60.0 && sz.get_width().is_finite());
         assert!(sz.get_height() > 60.0 && sz.get_height().is_finite());
         let mut dl_light: DisplayList = DisplayList::default();
-        draw_mermaid_diagram(
+        EuvMermaid::draw(
             diag,
             Rect::new(0.0, 0.0, sz.get_width(), sz.get_height()),
             &mut dl_light,
@@ -6132,7 +6133,7 @@ fn mermaid_complete_flowchart_and_eleven_diagram_families_parse_and_render() {
         );
         assert!(dl_light.get_commands().len() >= 6);
         let mut dl_dark: DisplayList = DisplayList::default();
-        draw_mermaid_diagram(
+        EuvMermaid::draw(
             diag,
             Rect::new(0.0, 0.0, sz.get_width(), sz.get_height()),
             &mut dl_dark,
@@ -6144,14 +6145,14 @@ fn mermaid_complete_flowchart_and_eleven_diagram_families_parse_and_render() {
 
 #[test]
 fn markdown_complete_syntax_code_meta_indented_echart_and_tables_render() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let (lang, title, hl): (String, Option<String>, Vec<usize>) =
         parse_code_fence_info("rust title=\"main.rs\" {1,3-5}");
     assert_eq!(lang, "rust");
     assert_eq!(title.as_deref(), Some("main.rs"));
     assert_eq!(hl, vec![1, 3, 4, 5]);
     assert_eq!(
-        markdown_heading_slug("Hello, World! 2026"),
+        EuvMarkdown::heading_slug("Hello, World! 2026"),
         "hello-world-2026"
     );
     let echart_opt: EuvChartOption = parse_markdown_echart_option(
@@ -6204,7 +6205,7 @@ fn markdown_complete_syntax_code_meta_indented_echart_and_tables_render() {
         EuvMarkdownBlock::Details { open: false, summary, .. } if summary == "Collapsed Block"
     )));
     let inlines: Vec<EuvMarkdownInline> =
-        parse_markdown_inlines("Visit https://devhub.vip and <kbd>Esc</kbd> ==hi==");
+        EuvMarkdown::parse_inlines("Visit https://devhub.vip and <kbd>Esc</kbd> ==hi==");
     assert!(inlines.iter().any(|seg: &EuvMarkdownInline| matches!(
         seg,
         EuvMarkdownInline::Link { url, .. } if url == "https://devhub.vip"
@@ -6238,7 +6239,7 @@ fn markdown_complete_syntax_code_meta_indented_echart_and_tables_render() {
 
 #[test]
 fn euv_table_and_markdown_table_support_fullscreen_2d_scroll_and_zero_ellipsis() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(390, 640).set_render(RenderConfig::software());
@@ -6486,7 +6487,7 @@ fn euv_table_and_markdown_table_support_fullscreen_2d_scroll_and_zero_ellipsis()
 
 #[test]
 fn navigation_menu_active_highlight_uniform_spacing_and_sonner_no_double_gap() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let palette: ThemePalette = tokens.get_palette();
     let mut win: WindowConfig = WindowConfig::default();
@@ -6678,7 +6679,7 @@ fn navigation_menu_active_highlight_uniform_spacing_and_sonner_no_double_gap() {
 #[test]
 fn app_shell_topbar_reacts_to_theme_mode_and_design_scheme_switches() {
     for use_explicit_theme in [true, false] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Dark);
         let init_tokens: ThemeTokens = theme_state.current_tokens();
         let mut win: WindowConfig = WindowConfig::default();
@@ -6811,7 +6812,7 @@ fn app_shell_topbar_reacts_to_theme_mode_and_design_scheme_switches() {
 
 #[test]
 fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/".to_string());
     let mut win: WindowConfig = WindowConfig::default();
@@ -7040,7 +7041,7 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
 
 #[test]
 fn app_shell_sidebar_overflow_scrolls_with_bottom_safe_area_clearance() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/item-0".to_string());
     let footer_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -7230,7 +7231,7 @@ fn app_shell_sidebar_overflow_scrolls_with_bottom_safe_area_clearance() {
 
 #[test]
 fn app_shell_brand_click_opens_sidebar_by_default_and_custom_hook_keeps_menu_button() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/".to_string());
     let mut win: WindowConfig = WindowConfig::default();
@@ -7413,7 +7414,7 @@ fn app_shell_brand_click_opens_sidebar_by_default_and_custom_hook_keeps_menu_but
 
 #[test]
 fn app_shell_reactive_auto_hide_fps_and_swipe_signals_toggle_live() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/".to_string());
     let auto_hide_sig: Signal<bool> = Signal::new(true);
@@ -7532,7 +7533,7 @@ fn app_shell_reactive_auto_hide_fps_and_swipe_signals_toggle_live() {
 
 #[test]
 fn router_page_switch_prewarms_and_preserves_scroll_focus_timeline_and_retained_layers() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mounts_a: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let input_a_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -7544,7 +7545,7 @@ fn router_page_switch_prewarms_and_preserves_scroll_focus_timeline_and_retained_
         .with_default_retention(PageRetention::Freeze)
         .route("/a", "Page A", move |_: &EuvRouteMatch| {
             ma.set(ma.get().saturating_add(1));
-            let mut ctx: Context = current_context();
+            let mut ctx: Context = Context::current();
             let mut inp_state: InputNodeState = InputNodeState::default();
             inp_state.set_value("draft-a".to_string());
             let input_node: NodeId = ctx.input(
@@ -7675,7 +7676,7 @@ fn router_page_switch_prewarms_and_preserves_scroll_focus_timeline_and_retained_
 
 #[test]
 fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/docs".to_string());
@@ -7943,7 +7944,7 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
 
 #[test]
 fn app_shell_fullscreen_exit_immediately_restores_pc_and_mobile_chrome() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -8034,7 +8035,7 @@ fn app_shell_fullscreen_exit_immediately_restores_pc_and_mobile_chrome() {
 
 #[test]
 fn doc_pager_pc_50_50_split_single_slot_and_compact_height() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let active_route: Signal<String> = Signal::new("/guide/mid".to_string());
     let prev_link: EuvDocPagerLink = EuvDocPagerLink::new(
@@ -8178,7 +8179,7 @@ fn app_shell_sidebar_last_item_bottom_gap_is_compact_on_desktop_and_mobile() {
     ];
     let dump_png: bool = var("EUV_DUMP_SIDEBAR_PNG").ok().as_deref() == Some("1");
     for (vp_w, vp_h, bottom_inset, is_mobile, png_path) in cases {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         EuvOverlayStack::clear();
         reset_fullscreen_state();
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -8322,7 +8323,7 @@ fn app_shell_sidebar_last_item_bottom_gap_is_compact_on_desktop_and_mobile() {
 
 #[test]
 fn app_shell_managed_router_outlet_updates_initial_route_page_padding_outside_scene_write() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -8414,7 +8415,7 @@ fn app_shell_managed_router_outlet_updates_initial_route_page_padding_outside_sc
 
 #[test]
 fn bottom_nav_fresh_mount_on_vertical_rail_viewport_preserves_column_direction() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -8443,7 +8444,8 @@ fn bottom_nav_fresh_mount_on_vertical_rail_viewport_preserves_column_direction()
         }
     });
     let _: FrameStats = app.step_frame().unwrap();
-    let pres: NavDockPresentation = resolve_nav_dock_presentation(Size::new(466.0, 678.0), safe);
+    let pres: NavDockPresentation =
+        EuvChromeLayoutPolicy::resolve_nav_dock_presentation(Size::new(466.0, 678.0), safe);
     assert_eq!(pres.get_orientation(), NavDockOrientation::Vertical);
     let tab_ys: Vec<f32> = app.get_scene().with_read(
         |tree: &SceneTree| {
@@ -8477,11 +8479,11 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
     let _bridge_guard: MutexGuard<'_, ()> = WEBVIEW_BRIDGE_TEST_LOCK
         .lock()
         .unwrap_or_else(|err: PoisonError<MutexGuard<'_, ()>>| err.into_inner());
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     set_reduced_motion(false);
-    clear_link_action_history();
+    SystemCapabilities::clear_link_action_history();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(430, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -8526,8 +8528,8 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
         Display::Flex,
     );
     assert_eq!(init_display, Display::None);
-    assert!(active_webview_sheet_target().is_none());
-    assert!(last_webview_sheet_frame().is_none());
+    assert!(SystemCapabilities::active_webview_sheet_target().is_none());
+    assert!(SystemCapabilities::last_webview_sheet_frame().is_none());
 
     let _: bool = open_sig.set(true);
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
@@ -8573,10 +8575,10 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
     );
     assert!(active_wv_node.is_some());
     assert_eq!(
-        active_webview_sheet_target().map(|pair: (String, String)| pair.0),
+        SystemCapabilities::active_webview_sheet_target().map(|pair: (String, String)| pair.0),
         Some("https://euv-dev.github.io/euv/".to_string())
     );
-    let enter_frame_opt: Option<(Rect, f32)> = last_webview_sheet_frame();
+    let enter_frame_opt: Option<(Rect, f32)> = SystemCapabilities::last_webview_sheet_frame();
     assert!(
         enter_frame_opt.is_some(),
         "opening WebView must sync initial viewport frame"
@@ -8607,7 +8609,8 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
     assert!(!settled_trans);
     assert!((settled_op - 1.0).abs() < 0.01);
     assert!(settled_ty.abs() < 0.5);
-    let (settled_rect, settled_alpha): (Rect, f32) = last_webview_sheet_frame().unwrap();
+    let (settled_rect, settled_alpha): (Rect, f32) =
+        SystemCapabilities::last_webview_sheet_frame().unwrap();
     assert!(settled_rect.get_y() < enter_rect.get_y() - 30.0);
     assert!((settled_alpha - 1.0).abs() < 0.01);
 
@@ -8660,7 +8663,8 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
         exit_ty > 10.0,
         "closing panel must slide downward smoothly, got ty={exit_ty:.1}"
     );
-    let (exit_rect, exit_alpha): (Rect, f32) = last_webview_sheet_frame().unwrap();
+    let (exit_rect, exit_alpha): (Rect, f32) =
+        SystemCapabilities::last_webview_sheet_frame().unwrap();
     assert!(exit_rect.get_y() > settled_rect.get_y() + 5.0);
     assert!(exit_alpha < 0.98 && exit_alpha > 0.05);
 
@@ -8714,14 +8718,14 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
     assert_eq!(final_disp, Display::None);
     assert!(final_wv_node.is_none());
     assert!(!final_trans);
-    assert!(active_webview_sheet_target().is_none());
-    assert!(last_webview_sheet_frame().is_none());
+    assert!(SystemCapabilities::active_webview_sheet_target().is_none());
+    assert!(SystemCapabilities::last_webview_sheet_frame().is_none());
 
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     set_reduced_motion(false);
-    clear_link_action_history();
+    SystemCapabilities::clear_link_action_history();
     let mut lazy_win: WindowConfig = WindowConfig::default();
     lazy_win
         .set_size(430, 844)
@@ -8765,12 +8769,12 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
         "mounting WebView sheet already open must still run enter animation"
     );
     assert!(op_now > 0.0 && op_now < 0.95);
-    let _: bool = close_webview_sheet_bridge();
+    let _: bool = SystemCapabilities::close_webview_sheet_bridge();
 }
 
 #[test]
 fn app_shell_chrome_z_index_paints_above_scrolled_content_backdrop_blur() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg
@@ -8843,7 +8847,7 @@ fn app_shell_chrome_z_index_paints_above_scrolled_content_backdrop_blur() {
     assert!(top_slot_z > body_row_z);
     assert!(top_bar_z >= Z_INDEX_CHROME);
     assert!(drawer_portal_z >= Z_INDEX_DRAWER);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
@@ -8851,11 +8855,11 @@ fn webview_sheet_zero_dt_open_survives_and_header_is_single_aligned_row_without_
     let _bridge_guard: MutexGuard<'_, ()> = WEBVIEW_BRIDGE_TEST_LOCK
         .lock()
         .unwrap_or_else(|err: PoisonError<MutexGuard<'_, ()>>| err.into_inner());
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     set_reduced_motion(false);
-    clear_link_action_history();
+    SystemCapabilities::clear_link_action_history();
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg
         .set_size(430, 844)
@@ -8896,7 +8900,7 @@ fn webview_sheet_zero_dt_open_survives_and_header_is_single_aligned_row_without_
     );
     assert!(has_active_node);
     assert!(scrim_op >= 0.02);
-    assert!(active_webview_sheet_target().is_some());
+    assert!(SystemCapabilities::active_webview_sheet_target().is_some());
     let _: bool = open_sig.set(false);
     let _: FrameStats = app.step_game_frame(0.02).expect("mid-close frame");
     let _: bool = open_sig.set(true);
@@ -8944,13 +8948,13 @@ fn webview_sheet_zero_dt_open_survives_and_header_is_single_aligned_row_without_
         assert!((pill_cy - btn_cy).abs() <= 1.0);
         assert!(btn.get_x() >= pill_bounds.right() - 0.5);
     }
-    let _: bool = close_webview_sheet_bridge();
-    reset_reactive_runtime();
+    let _: bool = SystemCapabilities::close_webview_sheet_bridge();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn wrapped_header_h1_accent_bars_stretch_full_height_and_timeline_dot_aligns() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg
         .set_size(240, 800)
@@ -9065,12 +9069,12 @@ fn wrapped_header_h1_accent_bars_stretch_full_height_and_timeline_dot_aligns() {
         assert!(dot_x < col_x);
         assert!((dot_cy - first_line_cy).abs() <= 2.0);
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn ui_consistency_field_reactive_error_hover_card_stack_command_scroll_and_doc_toc_stretch() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(240, 820).set_render(RenderConfig::software());
@@ -9292,12 +9296,12 @@ fn ui_consistency_field_reactive_error_hover_card_stack_command_scroll_and_doc_t
     );
     assert!(sw_hov);
     assert!(chk_hov);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn fill_button_inside_column_never_collapses_below_control_height() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg
         .set_size(390, 844)
@@ -9344,15 +9348,15 @@ fn fill_button_inside_column_never_collapses_below_control_height() {
         btn_bounds.get_width() >= 72.0,
         "EuvButton(fill=true) inside Column must keep readable width: {btn_bounds:?}"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn router_inactive_app_state_preserves_webview_sheet_enter_transitions() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     set_reduced_motion(false);
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
-    let tokens: ThemeTokens = untracked(|| theme.get_tokens().get());
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| theme.get_tokens().get());
     let router: EuvRouter = EuvRouter::new("/").with_default_retention(PageRetention::Freeze);
     let router_mount: EuvRouter = router.clone();
     let theme_mount: UiThemeState = theme.clone();
@@ -9438,12 +9442,12 @@ fn router_inactive_app_state_preserves_webview_sheet_enter_transitions() {
         "EuvWebViewSheet panel must settle on-screen instead of off-screen, got {panel_bounds:?}"
     );
     let _: bool = open_sig.set(false);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn app_shell_route_switch_reveals_hidden_chrome_with_managed_outlet_and_desktop() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -9607,7 +9611,7 @@ fn app_shell_route_switch_reveals_hidden_chrome_with_managed_outlet_and_desktop(
 
 #[test]
 fn setting_row_with_switch_and_segmented_never_collapses_copy_column_or_inflates_height() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let dark_sig: Signal<bool> = Signal::new(false);
     let check_sig: Signal<bool> = Signal::new(true);
@@ -9717,7 +9721,7 @@ fn setting_row_with_switch_and_segmented_never_collapses_copy_column_or_inflates
 
 #[test]
 fn chat_message_thread_and_composer_cover_interactive_actions_auto_height_status_and_keys() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let tokens: ThemeTokens = theme_state.current_tokens();
     let mut win: WindowConfig = WindowConfig::default();
@@ -10119,7 +10123,8 @@ fn vscode_explorer_full_palette_manifest_git_status_and_row_interactions() {
         "C  src.rs -> copied/cp.rs\n",
         " M \"quoted/my file.rs\"\n",
     );
-    let git_map: BTreeMap<String, VscodeGitStatus> = parse_vscode_git_porcelain(porcelain);
+    let git_map: BTreeMap<String, VscodeGitStatus> =
+        VscodeIconTheme::parse_git_porcelain(porcelain);
     assert_eq!(
         git_map.get("untracked/u.rs"),
         Some(&VscodeGitStatus::Untracked)
@@ -10280,12 +10285,12 @@ fn vscode_explorer_full_palette_manifest_git_status_and_row_interactions() {
             .resolve_file_icon_path("unknown.zzz", ThemeMode::Dark)
             .is_some()
     );
-    assert!(rasterize_vscode_svg_icon(&svg_path, 16, false).is_some());
-    assert!(rasterize_vscode_svg_icon(&svg_path, 16, true).is_some());
-    assert!(rasterize_vscode_svg_icon(&tmp_dir.join("missing.svg"), 16, false).is_none());
+    assert!(VscodeIconTheme::rasterize_svg_icon(&svg_path, 16, false).is_some());
+    assert!(VscodeIconTheme::rasterize_svg_icon(&svg_path, 16, true).is_some());
+    assert!(VscodeIconTheme::rasterize_svg_icon(&tmp_dir.join("missing.svg"), 16, false).is_none());
     let mut dl: DisplayList = DisplayList::default();
     let guide_gray: Color = Color::rgb(128, 128, 128);
-    draw_vscode_indent_guides(3, Rect::new(0.0, 0.0, 200.0, 22.0), &mut dl, guide_gray);
+    VscodeIconTheme::draw_indent_guides(3, Rect::new(0.0, 0.0, 200.0, 22.0), &mut dl, guide_gray);
     draw_vscode_fallback_icon(
         true,
         false,
@@ -10309,7 +10314,7 @@ fn vscode_explorer_full_palette_manifest_git_status_and_row_interactions() {
     );
     assert!(!dl.is_empty());
     let empty_theme: VscodeIconTheme = VscodeIconTheme::with_builtin_languages("empty");
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(320, 400).clone());
     let mut app: App = App::headless(cfg).expect("vscode fallback app");
@@ -10355,7 +10360,7 @@ fn vscode_explorer_full_palette_manifest_git_status_and_row_interactions() {
                 VscodeGitStatus::Conflicting,
             ),
         ];
-        let mounted: Vec<NodeId> = mount_vscode_explorer_rows(
+        let mounted: Vec<NodeId> = VscodeIconTheme::mount_explorer_rows(
             &rows,
             Some("src/lib.rs"),
             ThemeMode::Dark,
@@ -10374,7 +10379,7 @@ fn vscode_explorer_full_palette_manifest_git_status_and_row_interactions() {
                 style: col_st
             }
         };
-        current_context().append_many(host, mounted.as_slice());
+        Context::current().append_many(host, mounted.as_slice());
         host
     });
     let _: FrameStats = app.step_frame().expect("fallback explorer frame");
@@ -10414,7 +10419,7 @@ fn vscode_explorer_full_palette_manifest_git_status_and_row_interactions() {
 
 #[test]
 fn floating_dropdowns_zero_layout_shift_zero_close_void_and_escape_card_clip() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     EuvOverlayStack::clear();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -10645,7 +10650,7 @@ fn floating_dropdowns_zero_layout_shift_zero_close_void_and_escape_card_clip() {
                 style: grid_st
             }
         };
-        current_context().append_many(host, cards.as_slice());
+        Context::current().append_many(host, cards.as_slice());
         host
     });
     let _: FrameStats = app.step_frame().expect("initial floating dropdown frame");
@@ -10823,7 +10828,7 @@ fn floating_dropdowns_zero_layout_shift_zero_close_void_and_escape_card_clip() {
 
 #[test]
 fn floating_portal_flip_above_resize_escape_and_form_input_variants_coverage() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     EuvOverlayStack::clear();
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
@@ -10963,7 +10968,7 @@ fn floating_portal_flip_above_resize_escape_and_form_input_variants_coverage() {
 
 #[test]
 fn theme_mode_preference_persistence_across_restart_and_live_system_color_scheme_sync() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     for scheme in DesignScheme::all().into_iter() {
         assert_eq!(DesignScheme::from_str_id(scheme.as_str()), Some(scheme));
@@ -11039,7 +11044,7 @@ fn theme_mode_preference_persistence_across_restart_and_live_system_color_scheme
         UiThemeState::new_with_preference(DesignScheme::Shadcn, ThemeModePreference::System, false);
     let theme1_mount: UiThemeState = theme1.clone();
     let _: NodeId = app1.mount(move || {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let (loaded, persist_fx): (UiPersistedPrefs, Effect) =
             theme1_mount.enable_persistence(&ctx, UI_PREFS_DEFAULT_STORAGE_KEY);
         assert_eq!(loaded.get_scheme(), DesignScheme::Shadcn);
@@ -11103,7 +11108,7 @@ fn theme_mode_preference_persistence_across_restart_and_live_system_color_scheme
         "Explicit Dark override must ignore OS Light change"
     );
     drop(app1);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let mut cfg2: AppConfig = AppConfig::default();
     let _: &mut WindowConfig = cfg2
@@ -11117,7 +11122,7 @@ fn theme_mode_preference_persistence_across_restart_and_live_system_color_scheme
     let theme2: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let theme2_mount: UiThemeState = theme2.clone();
     let _: NodeId = app2.mount(move || {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let (loaded, persist_fx): (UiPersistedPrefs, Effect) =
             theme2_mount.enable_persistence(&ctx, UI_PREFS_DEFAULT_STORAGE_KEY);
         assert_eq!(loaded.get_scheme(), DesignScheme::Cupertino);
@@ -11154,7 +11159,7 @@ fn theme_mode_preference_persistence_across_restart_and_live_system_color_scheme
 
 #[test]
 fn ui_panic_free_nan_zoom_inverted_slider_reentrant_vlist_and_nan_chart_sort() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let zoom_nan: EuvChartZoomSlice = compute_zoom_slice(100, f32::NAN, f32::NAN);
     assert!(zoom_nan.get_start_pct().is_finite() && zoom_nan.get_end_pct().is_finite());
     let dz_nan: EuvChartDataZoom = EuvChartDataZoom::default().range(f32::NAN, f32::NAN);
@@ -11220,7 +11225,7 @@ fn ui_panic_free_nan_zoom_inverted_slider_reentrant_vlist_and_nan_chart_sort() {
         ),
     )]);
     let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root_st: Style = style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -11245,7 +11250,7 @@ fn ui_panic_free_nan_zoom_inverted_slider_reentrant_vlist_and_nan_chart_sort() {
 
 #[test]
 fn round4_tooltip_portal_zero_reflow_hovercard_escape_and_live_theme_hover_styles() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let tokens: ThemeTokens = theme_state.current_tokens();
@@ -11275,7 +11280,7 @@ fn round4_tooltip_portal_zero_reflow_hovercard_escape_and_live_theme_hover_style
     let acc_c: Rc<Cell<NodeId>> = Rc::clone(&acc_root_cell);
     let theme_mount: UiThemeState = theme_state.clone();
     let mount_fn = move || -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         provide_theme(theme_mount.clone());
         let trigger: NodeId = EuvButton::new("Info".to_string(), tokens).mount();
         let tip_wrap: NodeId =
@@ -11434,4 +11439,44 @@ fn round4_tooltip_portal_zero_reflow_hovercard_escape_and_live_theme_hover_style
         Some(dark_card_bg)
     );
     clear_provided_theme();
+}
+
+#[test]
+fn static_associated_ui_wrappers_smoke_cover_all_public_entry_points() {
+    ReactiveRuntime::reset();
+    let clearance: f32 = EuvChromeLayoutPolicy::compute_side_rail_signal_clearance(
+        1280.0,
+        800.0,
+        SafeAreaInsets::default(),
+    );
+    assert!(clearance >= 0.0);
+    let entries: Vec<LogEntry> = vec![LogEntry::new(
+        1,
+        "12:00:00".to_string(),
+        LogLevel::Info,
+        "boot".to_string(),
+        "ready".to_string(),
+    )];
+    let formatted: String = EuvLogViewer::format_filtered_logs_text(&entries, &[0]);
+    assert!(formatted.contains("ready"));
+    let (short_lbl, full_lbl): (&str, &str) =
+        EuvRichTextToolbar::action_labels(RichFormatAction::Bold);
+    assert!(!short_lbl.is_empty() && !full_lbl.is_empty());
+    let mut dl: DisplayList = DisplayList::default();
+    let rect: Rect = Rect::new(0.0, 0.0, 24.0, 24.0);
+    EuvFullscreenButton::draw_icon(EuvFullscreenButtonMode::Enter, rect, &mut dl, COLOR_WHITE);
+    EuvFullscreenButton::draw_icon(EuvFullscreenButtonMode::Exit, rect, &mut dl, COLOR_WHITE);
+    assert!(!dl.get_commands().is_empty());
+    let light_tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let dark_tok: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let remapped: Color = UiThemeState::remap_color(
+        light_tok.get_palette().get_background(),
+        light_tok,
+        dark_tok,
+    );
+    assert_eq!(remapped, dark_tok.get_palette().get_background());
+    let ratio: f32 = ThemeTokens::contrast_ratio_hex(0x000000, 0xFFFFFF);
+    assert!(ratio > 20.0);
+    let mixed: Color = ThemeTokens::mix_rgb_const(COLOR_BLACK, COLOR_WHITE, 128);
+    assert!(mixed.get_red() >= 120 && mixed.get_red() <= 135);
 }

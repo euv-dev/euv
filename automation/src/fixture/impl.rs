@@ -275,7 +275,7 @@ impl GameScene for OrderAsyncTickerScene {
             };
         }
         if became_loaded || completed_save {
-            flush_effects();
+            ReactiveRuntime::flush_effects();
         }
     }
 
@@ -348,7 +348,7 @@ impl OrderWorkspaceFixture {
     ///
     /// - `Result<(App, OrderStoreHandle), PlatformError>` - Mounted headless application and host-side store handle.
     pub fn mount(config: OrderFixtureConfig) -> Result<(App, OrderStoreHandle), PlatformError> {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let initial_loaded: bool = config.get_load_delay_frames() == 0;
         let store: Rc<RefCell<OrderStoreState>> = Rc::new(RefCell::new(OrderStoreState {
             records: Self::seed_records(),
@@ -383,7 +383,7 @@ impl OrderWorkspaceFixture {
         let store_mount: Rc<RefCell<OrderStoreState>> = Rc::clone(&store);
         let cfg_mount: OrderFixtureConfig = config;
         let _: NodeId = app.mount(move || {
-            let mut ctx: Context = current_context();
+            let mut ctx: Context = Context::current();
             let root: NodeId = ctx.view(style! {
                 Flex::Direction(FlexDirection::Column)
                 Width::Size(Length::Percent(100.0))
@@ -440,7 +440,7 @@ impl OrderWorkspaceFixture {
         is_loaded: bool,
         signals: OrderRouteSignals,
     ) -> Vec<NodeId> {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let heading_label: String = if is_loaded {
             ORDER_HEADING_READY.to_string()
         } else {
@@ -702,7 +702,7 @@ impl OrderWorkspaceFixture {
         config: &OrderFixtureConfig,
         signals: OrderRouteSignals,
     ) -> Vec<NodeId> {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let active_id: String = signals.selected_id.get_untracked();
         let initial_draft: String = signals.draft_qty.get_untracked();
         let heading: NodeId = ctx.text(

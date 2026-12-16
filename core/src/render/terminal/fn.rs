@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `bool` - `true` when the scalar occupies zero terminal columns.
 #[must_use]
-pub const fn is_zero_width_combining(ch: char) -> bool {
+pub(crate) const fn is_zero_width_combining(ch: char) -> bool {
     let code: u32 = ch as u32;
     matches!(
         code,
@@ -51,7 +51,7 @@ pub const fn is_zero_width_combining(ch: char) -> bool {
 ///
 /// - `bool` - `true` for regional indicator symbols.
 #[must_use]
-pub const fn is_regional_indicator(ch: char) -> bool {
+pub(crate) const fn is_regional_indicator(ch: char) -> bool {
     let code: u32 = ch as u32;
     code >= 0x1F1E6 && code <= 0x1F1FF
 }
@@ -66,7 +66,7 @@ pub const fn is_regional_indicator(ch: char) -> bool {
 ///
 /// - `bool` - `true` for emoji skin-tone modifiers.
 #[must_use]
-pub const fn is_emoji_modifier(ch: char) -> bool {
+pub(crate) const fn is_emoji_modifier(ch: char) -> bool {
     let code: u32 = ch as u32;
     code >= 0x1F3FB && code <= 0x1F3FF
 }
@@ -81,7 +81,7 @@ pub const fn is_emoji_modifier(ch: char) -> bool {
 ///
 /// - `bool` - `true` for Unicode tag characters.
 #[must_use]
-pub const fn is_tag_extend(ch: char) -> bool {
+pub(crate) const fn is_tag_extend(ch: char) -> bool {
     let code: u32 = ch as u32;
     code >= 0xE0020 && code <= 0xE007F
 }
@@ -96,7 +96,7 @@ pub const fn is_tag_extend(ch: char) -> bool {
 ///
 /// - `bool` - `true` when the scalar renders as double-width in standard terminals.
 #[must_use]
-pub const fn is_wide_char(ch: char) -> bool {
+pub(crate) const fn is_wide_char(ch: char) -> bool {
     let code: u32 = ch as u32;
     matches!(
         code,
@@ -161,7 +161,7 @@ pub const fn is_wide_char(ch: char) -> bool {
 ///
 /// - `u8` - Display column width (`0` for control/combining marks, `2` for wide CJK/fullwidth/emoji, `1` otherwise).
 #[must_use]
-pub const fn terminal_char_width(ch: char) -> u8 {
+pub(crate) const fn terminal_char_width(ch: char) -> u8 {
     let code: u32 = ch as u32;
     if code <= 0x1F || (code >= 0x7F && code <= 0x9F) || is_zero_width_combining(ch) {
         0
@@ -182,7 +182,7 @@ pub const fn terminal_char_width(ch: char) -> u8 {
 ///
 /// - `Option<(&str, &str)>` - `(cluster, rest)` pair, or `None` when `input` is empty.
 #[must_use]
-pub fn next_grapheme_cluster(input: &str) -> Option<(&str, &str)> {
+pub(crate) fn next_grapheme_cluster(input: &str) -> Option<(&str, &str)> {
     let mut iter: Chars<'_> = input.chars();
     let first: char = iter.next()?;
     if first == '\r' {
@@ -242,7 +242,7 @@ pub fn next_grapheme_cluster(input: &str) -> Option<(&str, &str)> {
 ///
 /// - `u8` - Display column width (`0`, `1`, or `2`).
 #[must_use]
-pub fn grapheme_display_width(cluster: &str) -> u8 {
+pub(crate) fn grapheme_display_width(cluster: &str) -> u8 {
     let mut iter: Chars<'_> = cluster.chars();
     let Some(first) = iter.next() else {
         return 0;
@@ -319,7 +319,7 @@ const fn is_cjk_ideograph(ch: char) -> bool {
 ///
 /// - `usize` - Sum of terminal display column widths.
 #[must_use]
-pub fn terminal_str_width(text: &str) -> usize {
+pub(crate) fn terminal_str_width(text: &str) -> usize {
     let mut total: usize = 0;
     let mut rest: &str = text;
     while let Some((cluster, next_rest)) = next_grapheme_cluster(rest) {
@@ -335,7 +335,7 @@ pub fn terminal_str_width(text: &str) -> usize {
 ///
 /// - `bool` - `true` when stdout is an interactive terminal.
 #[must_use]
-pub fn detect_stdout_is_tty() -> bool {
+pub(crate) fn detect_stdout_is_tty() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
         io::stdout().is_terminal()
@@ -350,7 +350,7 @@ pub fn detect_stdout_is_tty() -> bool {
 ///
 /// # Arguments
 ///
-/// - `bool` - Whether stdout is an interactive TTY (`detect_stdout_is_tty()`).
+/// - `bool` - Whether stdout is an interactive TTY (`TerminalCellGrid::detect_stdout_is_tty()`).
 /// - `Option<bool>` - Explicit user override (`Some(true)` forces ANSI TUI, `Some(false)` forces plain text, `None` auto-detects).
 /// - `bool` - Whether `NO_COLOR` is active in the environment.
 /// - `bool` - Whether `TERM` is `"dumb"` or empty.
@@ -359,7 +359,7 @@ pub fn detect_stdout_is_tty() -> bool {
 ///
 /// - `TerminalRenderMode` - Resolved terminal output mode.
 #[must_use]
-pub const fn resolve_cli_render_mode(
+pub(crate) const fn resolve_cli_render_mode(
     is_tty: bool,
     force_ansi: Option<bool>,
     no_color: bool,
@@ -390,7 +390,7 @@ pub const fn resolve_cli_render_mode(
 ///
 /// - `String` - Clean UTF-8 plain text containing zero ANSI escape sequences.
 #[must_use]
-pub fn render_static_plain_text(tree: &SceneTree, cols: u16, rows: u16) -> String {
+pub(crate) fn render_static_plain_text(tree: &SceneTree, cols: u16, rows: u16) -> String {
     let mut renderer: TerminalRenderer = TerminalRenderer::default();
     let (plain, _): (String, TerminalDiffStats) =
         renderer.render_tree(tree, cols, rows, TerminalRenderMode::StaticPlainText);
@@ -412,7 +412,7 @@ pub fn render_static_plain_text(tree: &SceneTree, cols: u16, rows: u16) -> Strin
 ///
 /// - `CliWriteStatus` - `Written`, `BrokenPipe`, or `IoError`.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn write_cli_streams<WOut, WErr>(
+pub(crate) fn write_cli_streams<WOut, WErr>(
     tree: &SceneTree,
     cols: u16,
     rows: u16,
@@ -861,7 +861,7 @@ where
 ///
 /// - `TerminalWriteResult` - Write status and explicit non-GPU, non-Hz telemetry (`flush_latency_ms`, `bytes_written`, `backpressure_events`, `batched_flush_count`).
 #[cfg(not(target_arch = "wasm32"))]
-pub fn write_cli_batched_output<WriterType>(
+pub(crate) fn write_cli_batched_output<WriterType>(
     writer: &mut WriterType,
     chunks: &[&str],
     max_batch_bytes: usize,

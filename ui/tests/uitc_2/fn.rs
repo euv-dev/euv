@@ -117,7 +117,7 @@ fn all_34_themes_fresh_mount_overlay_contrast_radii_and_symmetric_insets() {
     ];
     for scheme in DesignScheme::all().into_iter() {
         for mode in modes.into_iter() {
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             clear_provided_theme();
             EuvOverlayStack::clear();
             let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
@@ -457,7 +457,7 @@ fn all_34_themes_fresh_mount_overlay_contrast_radii_and_symmetric_insets() {
 
 #[test]
 fn live_theme_switch_and_interaction_have_zero_stale_colors() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     EuvOverlayStack::clear();
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
@@ -727,7 +727,7 @@ fn live_theme_switch_and_interaction_have_zero_stale_colors() {
 
 #[test]
 fn overlays_symmetric_animated_close_mid_exit_reopen_and_dismissal() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     EuvOverlayStack::clear();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -968,7 +968,7 @@ fn overlays_symmetric_animated_close_mid_exit_reopen_and_dismissal() {
 
 #[test]
 fn drawer_and_sheet_drag_to_close_animates_from_live_offset_zero_overshoot() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     EuvOverlayStack::clear();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
@@ -1112,7 +1112,7 @@ fn drawer_and_sheet_drag_to_close_animates_from_live_offset_zero_overshoot() {
 #[test]
 fn text_select_mode_defaults_disabled_on_components_and_code_block_supports_partial_multi_line_copy()
  {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let sample_code: String =

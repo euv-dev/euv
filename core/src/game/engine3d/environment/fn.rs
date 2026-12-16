@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `[f32; 2]` - Octahedral UV coordinate in `[0.0, 1.0]^2`.
 #[must_use]
-pub fn octahedral_encode(direction: Vec3) -> [f32; 2] {
+pub(crate) fn octahedral_encode(direction: Vec3) -> [f32; 2] {
     let dir: Vec3 = direction.normalize();
     let l1: f32 = (dir.get_x().abs() + dir.get_y().abs() + dir.get_z().abs()).max(1e-6);
     let mut ox: f32 = dir.get_x() / l1;
@@ -36,7 +36,7 @@ pub fn octahedral_encode(direction: Vec3) -> [f32; 2] {
 ///
 /// - `Vec3` - Reconstructed unit 3D direction vector.
 #[must_use]
-pub fn octahedral_decode(uv: [f32; 2]) -> Vec3 {
+pub(crate) fn octahedral_decode(uv: [f32; 2]) -> Vec3 {
     let fx: f32 = uv[0] * 2.0 - 1.0;
     let fz: f32 = uv[1] * 2.0 - 1.0;
     let fy: f32 = 1.0 - fx.abs() - fz.abs();
@@ -61,7 +61,7 @@ pub fn octahedral_decode(uv: [f32; 2]) -> Vec3 {
 ///
 /// - `[f32; 2]` - Quasi-random unit square sample in `[0.0, 1.0)^2`.
 #[must_use]
-pub fn hammersley_2d(index: u32, count: u32) -> [f32; 2] {
+pub(crate) fn hammersley_2d(index: u32, count: u32) -> [f32; 2] {
     let radical: f32 = (index.reverse_bits() as f32) * 2.328_306_4e-10;
     [(index as f32) / (count.max(1) as f32), radical]
 }
@@ -78,7 +78,7 @@ pub fn hammersley_2d(index: u32, count: u32) -> [f32; 2] {
 ///
 /// - `Vec3` - Importance-sampled unit half-vector.
 #[must_use]
-pub fn importance_sample_ggx(xi: [f32; 2], normal: Vec3, roughness: f32) -> Vec3 {
+pub(crate) fn importance_sample_ggx(xi: [f32; 2], normal: Vec3, roughness: f32) -> Vec3 {
     let alpha: f32 = roughness * roughness;
     let alpha2: f32 = alpha * alpha;
     let phi: f32 = TAU * xi[0];
@@ -132,7 +132,7 @@ fn geometry_smith_ibl(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
 ///
 /// - `Vec<[f32; 2]>` - Row-major `[scale, bias]` pairs (`len == size * size`).
 #[must_use]
-pub fn compute_brdf_lut(size: u32, samples: u32) -> Vec<[f32; 2]> {
+pub(crate) fn compute_brdf_lut(size: u32, samples: u32) -> Vec<[f32; 2]> {
     let dim: usize = size.max(4) as usize;
     let sample_count: u32 = samples.max(16);
     let mut lut: Vec<[f32; 2]> = Vec::with_capacity(dim * dim);
@@ -180,7 +180,7 @@ pub fn compute_brdf_lut(size: u32, samples: u32) -> Vec<[f32; 2]> {
 ///
 /// - `Vec3` - Multi-scattering RGB boost factor (`>= 1.0`).
 #[must_use]
-pub fn kulla_conty_multiscatter_factor(f0: Vec3, single_scatter_albedo: f32) -> Vec3 {
+pub(crate) fn kulla_conty_multiscatter_factor(f0: Vec3, single_scatter_albedo: f32) -> Vec3 {
     let inv_e: f32 = (1.0 / single_scatter_albedo.clamp(0.05, 1.0)) - 1.0;
     Vec3::new(
         1.0 + f0.get_x() * inv_e,
@@ -199,7 +199,7 @@ pub fn kulla_conty_multiscatter_factor(f0: Vec3, single_scatter_albedo: f32) -> 
 ///
 /// - `[f32; 9]` - L2 SH basis values `[Y00, Y1-1, Y10, Y11, Y2-2, Y2-1, Y20, Y21, Y22]`.
 #[must_use]
-pub fn eval_sh_l2_basis(dir: Vec3) -> [f32; 9] {
+pub(crate) fn eval_sh_l2_basis(dir: Vec3) -> [f32; 9] {
     let x: f32 = dir.get_x();
     let y: f32 = dir.get_y();
     let z: f32 = dir.get_z();
@@ -246,7 +246,7 @@ fn agx_default_contrast_approx(x: f32) -> f32 {
 ///
 /// - `Vec3` - Display-referred linear RGB color in `[0.0, 1.0]`.
 #[must_use]
-pub fn agx_tonemap(hdr: Vec3) -> Vec3 {
+pub(crate) fn agx_tonemap(hdr: Vec3) -> Vec3 {
     let r: f32 = hdr.get_x().max(1e-6);
     let g: f32 = hdr.get_y().max(1e-6);
     let b: f32 = hdr.get_z().max(1e-6);
@@ -289,7 +289,7 @@ pub fn agx_tonemap(hdr: Vec3) -> Vec3 {
 ///
 /// - `Vec3` - Display-referred linear RGB color in `[0.0, 1.0]`.
 #[must_use]
-pub fn aces_filmic_tonemap(hdr: Vec3) -> Vec3 {
+pub(crate) fn aces_filmic_tonemap(hdr: Vec3) -> Vec3 {
     let map_ch: fn(f32) -> f32 = |val: f32| -> f32 {
         let v: f32 = val.max(0.0);
         let num: f32 = v * (2.51 * v + 0.03);
@@ -314,7 +314,7 @@ pub fn aces_filmic_tonemap(hdr: Vec3) -> Vec3 {
 ///
 /// - `Vec3` - Bilinearly filtered linear HDR RGB radiance.
 #[must_use]
-pub fn sample_equirectangular_hdr(hdr: &DecodedHdrImage, direction: Vec3) -> Vec3 {
+pub(crate) fn sample_equirectangular_hdr(hdr: &DecodedHdrImage, direction: Vec3) -> Vec3 {
     let w: usize = hdr.get_width().max(1) as usize;
     let h: usize = hdr.get_height().max(1) as usize;
     let px: &[f32] = hdr.get_pixels().as_slice();

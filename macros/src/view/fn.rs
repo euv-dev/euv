@@ -314,7 +314,7 @@ fn parse_lowercase_flag_peek(forked_stream: ParseStream<'_>) -> Result<bool> {
 /// - `proc_macro2::TokenStream` - Generated Rust expression evaluating to `::euv::NodeId`.
 pub(crate) fn expand_view(input: ViewMacroInput) -> proc_macro2::TokenStream {
     if input.roots.is_empty() {
-        return quote! { ::euv::mount_fragment() };
+        return quote! { ::euv::NodeInitPatch::mount_fragment() };
     }
     if input.roots.len() == 1 && is_single_node_expr(&input.roots[0]) {
         return expand_single_node(&input.roots[0]);
@@ -323,13 +323,13 @@ pub(crate) fn expand_view(input: ViewMacroInput) -> proc_macro2::TokenStream {
         let child_exprs: Vec<proc_macro2::TokenStream> =
             input.roots.iter().map(expand_single_node).collect();
         return quote! {
-            ::euv::finish_node_children(::euv::mount_fragment(), &[#(#child_exprs),*])
+            ::euv::NodeInitPatch::finish_node_children(::euv::NodeInitPatch::mount_fragment(), &[#(#child_exprs),*])
         };
     }
     let root_ident: Ident = Ident::new(IDENT_ROOT, Span::call_site());
     let attach_stmts: proc_macro2::TokenStream = expand_children_into(&root_ident, &input.roots);
     quote! {{
-        let #root_ident: ::euv::NodeId = ::euv::mount_fragment();
+        let #root_ident: ::euv::NodeId = ::euv::NodeInitPatch::mount_fragment();
         #attach_stmts
         #root_ident
     }}
@@ -395,13 +395,13 @@ fn expand_single_node(node: &ViewNode) -> proc_macro2::TokenStream {
     match node {
         ViewNode::StaticText(literal_str) => {
             quote_spanned! {literal_str.span()=>
-                ::euv::mount_plain_text_str(#literal_str)
+                ::euv::NodeInitPatch::mount_plain_text_str(#literal_str)
             }
         }
         ViewNode::Expr(expr) => match expr.as_ref() {
             Expr::Closure(_) => {
                 quote_spanned! {expr.span()=>
-                    ::euv::mount_reactive_text(::euv::Style::default(), #expr)
+                    ::euv::Context::mount_reactive_text(::euv::Style::default(), #expr)
                 }
             }
             other_expr => {
@@ -418,7 +418,7 @@ fn expand_single_node(node: &ViewNode) -> proc_macro2::TokenStream {
             let frag_ident: Ident = Ident::new(IDENT_FRAG, Span::call_site());
             let attach_stmts: proc_macro2::TokenStream = expand_node_into(&frag_ident, node);
             quote! {{
-                let #frag_ident: ::euv::NodeId = ::euv::mount_fragment();
+                let #frag_ident: ::euv::NodeId = ::euv::NodeInitPatch::mount_fragment();
                 #attach_stmts
                 #frag_ident
             }}
@@ -459,7 +459,7 @@ fn expand_children_into(parent: &Ident, children: &[ViewNode]) -> proc_macro2::T
         && let ViewNode::Spread(spread_span, spread_expr) = &children[0]
     {
         return quote_spanned! {*spread_span=>
-            ::euv::mount_spread_into(#parent, #spread_expr);
+            ::euv::NodeInitPatch::mount_spread_into(#parent, #spread_expr);
         };
     }
     if has_batched_dynamic_child(children) {
@@ -477,7 +477,7 @@ fn expand_children_into(parent: &Ident, children: &[ViewNode]) -> proc_macro2::T
         return quote! {{
             let mut #batch_ident: ::std::vec::Vec<::euv::NodeId> = #vec_init;
             #push_stmts
-            ::euv::append_view_children(#parent, &#batch_ident);
+            ::euv::NodeInitPatch::append_view_children(#parent, &#batch_ident);
         }};
     }
     let mut output_stmts: Vec<proc_macro2::TokenStream> = Vec::new();
@@ -512,7 +512,7 @@ fn expand_children_into_vec(
         .iter()
         .map(|child: &ViewNode| match child {
             ViewNode::Spread(spread_span, spread_expr) => quote_spanned! {*spread_span=>
-                ::euv::extend_spread_into(&mut #batch_ident, #spread_expr);
+                ::euv::NodeInitPatch::extend_spread_into(&mut #batch_ident, #spread_expr);
             },
             ViewNode::If(if_node) => expand_if_into_vec(batch_ident, if_node),
             ViewNode::For(for_node) => {
@@ -618,12 +618,12 @@ fn flush_child_batch(
     if pending_batch.len() == 1 {
         let single_child: proc_macro2::TokenStream = pending_batch.remove(0);
         output_stmts.push(quote! {
-            ::euv::append_view_child(#parent, #single_child);
+            ::euv::NodeInitPatch::append_view_child(#parent, #single_child);
         });
     } else {
         let batch_items: Vec<proc_macro2::TokenStream> = take(pending_batch);
         output_stmts.push(quote! {
-            ::euv::append_view_children(#parent, &[#(#batch_items),*]);
+            ::euv::NodeInitPatch::append_view_children(#parent, &[#(#batch_items),*]);
         });
     }
 }
@@ -641,7 +641,7 @@ fn flush_child_batch(
 fn expand_node_into(parent: &Ident, node: &ViewNode) -> proc_macro2::TokenStream {
     match node {
         ViewNode::Spread(spread_span, spread_expr) => quote_spanned! {*spread_span=>
-            ::euv::mount_spread_into(#parent, #spread_expr);
+            ::euv::NodeInitPatch::mount_spread_into(#parent, #spread_expr);
         },
         ViewNode::If(if_node) => expand_if_into(parent, if_node),
         ViewNode::For(for_node) => {
@@ -660,7 +660,7 @@ fn expand_node_into(parent: &Ident, node: &ViewNode) -> proc_macro2::TokenStream
                     for #loop_pattern in __euv_iter {
                         #loop_body
                     }
-                    ::euv::append_view_children(#parent, &#batch_ident);
+                    ::euv::NodeInitPatch::append_view_children(#parent, &#batch_ident);
                 }
             }
         }
@@ -689,7 +689,7 @@ fn expand_node_into(parent: &Ident, node: &ViewNode) -> proc_macro2::TokenStream
         other_node => {
             let single_expr: proc_macro2::TokenStream = expand_single_node(other_node);
             quote! {
-                ::euv::append_view_child(#parent, #single_expr);
+                ::euv::NodeInitPatch::append_view_child(#parent, #single_expr);
             }
         }
     }
@@ -977,7 +977,7 @@ fn expand_component_if_into(
 /// - `proc_macro2::TokenStream` - Expanded expression returning `::euv::NodeId`.
 fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
     let Some(tag_ident) = element.path.get_ident() else {
-        return quote! { ::euv::mount_fragment() };
+        return quote! { ::euv::NodeInitPatch::mount_fragment() };
     };
     let tag_name: String = tag_ident.to_string();
     let tag_span: Span = tag_ident.span();
@@ -1212,30 +1212,30 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
     };
     let mut node_expr: proc_macro2::TokenStream = match tag_name.as_str() {
         TAG_VIEW => match style_val {
-            Some(expr) => quote_spanned! {expr.span()=> ::euv::mount_view(#expr) },
-            None => quote! { ::euv::mount_view_default() },
+            Some(expr) => quote_spanned! {expr.span()=> ::euv::NodeInitPatch::mount_view(#expr) },
+            None => quote! { ::euv::NodeInitPatch::mount_view_default() },
         },
         TAG_ROW => match style_val {
-            Some(expr) => quote_spanned! {expr.span()=> ::euv::mount_row(#expr) },
-            None => quote! { ::euv::mount_row_default() },
+            Some(expr) => quote_spanned! {expr.span()=> ::euv::NodeInitPatch::mount_row(#expr) },
+            None => quote! { ::euv::NodeInitPatch::mount_row_default() },
         },
         TAG_COLUMN => match style_val {
-            Some(expr) => quote_spanned! {expr.span()=> ::euv::mount_column(#expr) },
-            None => quote! { ::euv::mount_column_default() },
+            Some(expr) => quote_spanned! {expr.span()=> ::euv::NodeInitPatch::mount_column(#expr) },
+            None => quote! { ::euv::NodeInitPatch::mount_column_default() },
         },
         TAG_GRID => match style_val {
-            Some(expr) => quote_spanned! {expr.span()=> ::euv::mount_grid(#expr) },
-            None => quote! { ::euv::mount_grid_default() },
+            Some(expr) => quote_spanned! {expr.span()=> ::euv::NodeInitPatch::mount_grid(#expr) },
+            None => quote! { ::euv::NodeInitPatch::mount_grid_default() },
         },
         TAG_SCROLL => match style_val {
-            Some(expr) => quote_spanned! {expr.span()=> ::euv::mount_scroll(#expr) },
-            None => quote! { ::euv::mount_scroll_default() },
+            Some(expr) => quote_spanned! {expr.span()=> ::euv::NodeInitPatch::mount_scroll(#expr) },
+            None => quote! { ::euv::NodeInitPatch::mount_scroll_default() },
         },
         TAG_PORTAL => match style_val {
-            Some(expr) => quote_spanned! {expr.span()=> ::euv::mount_portal(#expr) },
-            None => quote! { ::euv::mount_portal_default() },
+            Some(expr) => quote_spanned! {expr.span()=> ::euv::NodeInitPatch::mount_portal(#expr) },
+            None => quote! { ::euv::NodeInitPatch::mount_portal_default() },
         },
-        TAG_FRAGMENT => quote! { ::euv::mount_fragment() },
+        TAG_FRAGMENT => quote! { ::euv::NodeInitPatch::mount_fragment() },
         TAG_TEXT => {
             if element.children.len() > 1 {
                 return Error::new(tag_span, ERR_TEXT_CHILD_INVALID).to_compile_error();
@@ -1244,15 +1244,15 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                 match first_child {
                     ViewNode::StaticText(literal_str) => match style_val {
                         Some(style_expr) => quote_spanned! {literal_str.span()=>
-                            ::euv::mount_text_str(#literal_str, #style_expr)
+                            ::euv::NodeInitPatch::mount_text_str(#literal_str, #style_expr)
                         },
                         None => quote_spanned! {literal_str.span()=>
-                            ::euv::mount_plain_text_str(#literal_str)
+                            ::euv::NodeInitPatch::mount_plain_text_str(#literal_str)
                         },
                     },
                     ViewNode::Expr(expr) => match expr.as_ref() {
                         Expr::Closure(closure_expr) => quote_spanned! {closure_expr.span()=>
-                            ::euv::mount_reactive_text(#style_tokens, #closure_expr)
+                            ::euv::Context::mount_reactive_text(#style_tokens, #closure_expr)
                         },
                         other_expr => quote_spanned! {other_expr.span()=>
                             ::euv::TextNodeContent::mount_text_current(#other_expr, #style_tokens)
@@ -1262,18 +1262,20 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                 }
             } else {
                 match style_val {
-                    Some(style_expr) => quote! { ::euv::mount_text_str("", #style_expr) },
-                    None => quote! { ::euv::mount_plain_text_str("") },
+                    Some(style_expr) => {
+                        quote! { ::euv::NodeInitPatch::mount_text_str("", #style_expr) }
+                    }
+                    None => quote! { ::euv::NodeInitPatch::mount_plain_text_str("") },
                 }
             }
         }
         TAG_INPUT => {
             let val_expr: proc_macro2::TokenStream = match input_value {
-                Some(val_prop) => quote! { ::euv::into_text(#val_prop) },
+                Some(val_prop) => quote! { ::euv::Context::into_text(#val_prop) },
                 None => quote! { ::std::string::String::new() },
             };
             let placeholder_expr: proc_macro2::TokenStream = match input_placeholder {
-                Some(placeholder_prop) => quote! { ::euv::into_text(#placeholder_prop) },
+                Some(placeholder_prop) => quote! { ::euv::Context::into_text(#placeholder_prop) },
                 None => quote! { ::std::string::String::new() },
             };
             let caret_expr: proc_macro2::TokenStream = match input_caret {
@@ -1293,7 +1295,7 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                 None => quote! { false },
             };
             quote! {
-                ::euv::mount_input_node(
+                ::euv::NodeInitPatch::mount_input_node(
                     ::euv::InputNodeState::new(
                         #val_expr,
                         #placeholder_expr,
@@ -1311,7 +1313,7 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                 return Error::new(tag_span, ERR_IMAGE_MISSING_SOURCE).to_compile_error();
             };
             quote_spanned! {source_expr.span()=>
-                ::euv::mount_image_node(#source_expr, #style_tokens)
+                ::euv::NodeInitPatch::mount_image_node(#source_expr, #style_tokens)
             }
         }
         TAG_CANVAS => {
@@ -1323,10 +1325,10 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                 None => quote! { ::euv::CanvasCaching::DynamicPerFrame },
             };
             quote_spanned! {painter_expr.span()=>
-                ::euv::mount_canvas_node(
+                ::euv::NodeInitPatch::mount_canvas_node(
                     #style_tokens,
                     #caching_expr,
-                    ::euv::into_canvas_painter(#painter_expr),
+                    ::euv::NodeInitPatch::into_canvas_painter(#painter_expr),
                 )
             }
         }
@@ -1343,8 +1345,8 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                 None => quote! { ::core::option::Option::None },
             };
             quote! {
-                ::euv::mount_dynamic_slot(
-                    ::euv::into_text(#id_expr),
+                ::euv::NodeInitPatch::mount_dynamic_slot(
+                    ::euv::Context::into_text(#id_expr),
                     #style_tokens,
                     #hub_expr,
                     #fallback_expr,
@@ -1364,15 +1366,15 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                 None => quote! { ::core::option::Option::None },
             };
             quote! {
-                ::euv::mount_dynamic_page_slot(
-                    ::euv::into_text(#route_expr),
+                ::euv::NodeInitPatch::mount_dynamic_page_slot(
+                    ::euv::Context::into_text(#route_expr),
                     #style_tokens,
                     #hub_expr,
                     #fallback_expr,
                 )
             }
         }
-        _ => quote! { ::euv::mount_fragment() },
+        _ => quote! { ::euv::NodeInitPatch::mount_fragment() },
     };
     let mut patch_calls: Vec<proc_macro2::TokenStream> = Vec::new();
     let only_on_click: bool = on_click.is_some()
@@ -1397,52 +1399,52 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
         }
         if let Some(callback) = on_click {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_click(::euv::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .with_on_click(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
             );
         }
         if let Some(callback) = on_change {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_change(::euv::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .with_on_change(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
             );
         }
         if let Some(callback) = on_scroll {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_scroll(::euv::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .with_on_scroll(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
             );
         }
         if let Some(callback) = on_pointer_down {
-            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_down(::euv::into_ui_event_handler(#callback)) });
+            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_down(::euv::NodeInitPatch::into_ui_event_handler(#callback)) });
         }
         if let Some(callback) = on_pointer_move {
-            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_move(::euv::into_ui_event_handler(#callback)) });
+            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_move(::euv::NodeInitPatch::into_ui_event_handler(#callback)) });
         }
         if let Some(callback) = on_pointer_up {
-            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_up(::euv::into_ui_event_handler(#callback)) });
+            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_up(::euv::NodeInitPatch::into_ui_event_handler(#callback)) });
         }
         if let Some(callback) = on_pointer_enter {
-            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_enter(::euv::into_ui_event_handler(#callback)) });
+            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_enter(::euv::NodeInitPatch::into_ui_event_handler(#callback)) });
         }
         if let Some(callback) = on_pointer_leave {
-            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_leave(::euv::into_ui_event_handler(#callback)) });
+            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_leave(::euv::NodeInitPatch::into_ui_event_handler(#callback)) });
         }
         if let Some(callback) = on_hover {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_hover(::euv::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .with_on_hover(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
             );
         }
         if let Some(callback) = on_key {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_key(::euv::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .with_on_key(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
             );
         }
         if let Some(callback) = on_focus {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_focus(::euv::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .with_on_focus(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
             );
         }
         if let Some(callback) = on_blur {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_blur(::euv::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .with_on_blur(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
             );
         }
         if let Some(props_expr) = a11y_full {
@@ -1453,15 +1455,19 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                 None => quote! { ::euv::A11yRole::Group },
             };
             let label_expr: proc_macro2::TokenStream = match a11y_label {
-                Some(label_prop) => quote! { ::euv::into_text(#label_prop) },
+                Some(label_prop) => quote! { ::euv::Context::into_text(#label_prop) },
                 None => quote! { ::std::string::String::new() },
             };
             let hint_stmt: proc_macro2::TokenStream = match a11y_hint {
-                Some(hint_prop) => quote! { __euv_a11y.set_hint(::euv::into_text(#hint_prop)); },
+                Some(hint_prop) => {
+                    quote! { __euv_a11y.set_hint(::euv::Context::into_text(#hint_prop)); }
+                }
                 None => quote! {},
             };
             let val_stmt: proc_macro2::TokenStream = match a11y_value {
-                Some(val_prop) => quote! { __euv_a11y.set_value(::euv::into_text(#val_prop)); },
+                Some(val_prop) => {
+                    quote! { __euv_a11y.set_value(::euv::Context::into_text(#val_prop)); }
+                }
                 None => quote! {},
             };
             let dis_stmt: proc_macro2::TokenStream = match a11y_disabled {
@@ -1486,11 +1492,11 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
     }
     if only_on_click && let Some(callback) = on_click {
         node_expr = quote_spanned! {callback.span()=>
-            ::euv::finish_node_on_click(#node_expr, ::euv::into_ui_event_handler(#callback))
+            ::euv::NodeInitPatch::finish_node_on_click(#node_expr, ::euv::NodeInitPatch::into_ui_event_handler(#callback))
         };
     } else if !patch_calls.is_empty() {
         node_expr = quote! {
-            ::euv::finish_node_patch(
+            ::euv::NodeInitPatch::finish_node_patch(
                 #node_expr,
                 ::euv::NodeInitPatch::default() #(#patch_calls)*,
             )
@@ -1512,13 +1518,13 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                 let single_child: proc_macro2::TokenStream =
                     expand_single_node(&element.children[0]);
                 return quote! {
-                    ::euv::finish_node_child(#node_expr, #single_child)
+                    ::euv::NodeInitPatch::finish_node_child(#node_expr, #single_child)
                 };
             }
             let child_exprs: Vec<proc_macro2::TokenStream> =
                 element.children.iter().map(expand_single_node).collect();
             return quote! {
-                ::euv::finish_node_children(#node_expr, &[#(#child_exprs),*])
+                ::euv::NodeInitPatch::finish_node_children(#node_expr, &[#(#child_exprs),*])
             };
         }
     }
@@ -1531,12 +1537,12 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
     }
     if let Some(callback) = bind_style {
         post_stmts.push(quote_spanned! {callback.span()=>
-            ::euv::bind_style_current(#node_ident, #callback);
+            ::euv::Context::bind_style_current(#node_ident, #callback);
         });
     }
     if let Some(callback) = bind_children {
         post_stmts.push(quote_spanned! {callback.span()=>
-            ::euv::bind_children_current(#node_ident, #callback);
+            ::euv::Context::bind_children_current(#node_ident, #callback);
         });
     }
     let children_stmts: proc_macro2::TokenStream = if has_children {
@@ -1570,7 +1576,7 @@ fn build_slot_fallback(
         return quote_spanned! {fallback_expr.span()=> ::std::rc::Rc::new(#fallback_expr) };
     }
     if children.is_empty() {
-        return quote! { ::euv::empty_slot_fallback() };
+        return quote! { ::euv::NodeInitPatch::empty_slot_fallback() };
     }
     if children.len() == 1 && is_single_node_expr(&children[0]) {
         let single_child: proc_macro2::TokenStream = expand_single_node(&children[0]);
@@ -1582,7 +1588,7 @@ fn build_slot_fallback(
     let attach_stmts: proc_macro2::TokenStream = expand_children_into(&fallback_root, children);
     quote! {
         ::std::rc::Rc::new(move || -> ::euv::NodeId {
-            let #fallback_root: ::euv::NodeId = ::euv::mount_slot_fallback_column();
+            let #fallback_root: ::euv::NodeId = ::euv::NodeInitPatch::mount_slot_fallback_column();
             #attach_stmts
             #fallback_root
         })

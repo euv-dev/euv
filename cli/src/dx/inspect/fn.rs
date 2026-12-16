@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `io::Result<LiveInspectReport>` - Structured live inspection result or URL validation error.
-pub fn inspect_live_bridge(base_url: &str) -> io::Result<LiveInspectReport> {
+pub(crate) fn inspect_live_bridge(base_url: &str) -> io::Result<LiveInspectReport> {
     let (host_port, base_prefix): (String, String) = parse_http_base_url(base_url)?;
     let health_path: String = format!("{base_prefix}{PATH_AI_HEALTH}");
     let health_resp: Result<(u16, String), Error> = http_get_text(&host_port, &health_path);
@@ -107,7 +107,7 @@ pub fn inspect_live_bridge(base_url: &str) -> io::Result<LiveInspectReport> {
 /// # Returns
 ///
 /// - `io::Result<DistInspectReport>` - Detailed artifact audit summary or I/O error.
-pub fn inspect_dist_directory(dist_dir: &Path) -> io::Result<DistInspectReport> {
+pub(crate) fn inspect_dist_directory(dist_dir: &Path) -> io::Result<DistInspectReport> {
     if !dist_dir.is_dir() {
         return Err(Error::new(
             ErrorKind::NotFound,
@@ -172,7 +172,10 @@ pub fn inspect_dist_directory(dist_dir: &Path) -> io::Result<DistInspectReport> 
 ///
 /// - `String` - Multi-line human-readable inspection report.
 #[must_use]
-pub fn format_live_inspect_report(report: &LiveInspectReport, anomalies_only: bool) -> String {
+pub(crate) fn format_live_inspect_report(
+    report: &LiveInspectReport,
+    anomalies_only: bool,
+) -> String {
     let mut out: String = format!(
         "euv inspect — bridge: {} [{}]\n",
         report.get_url(),
@@ -211,7 +214,7 @@ pub fn format_live_inspect_report(report: &LiveInspectReport, anomalies_only: bo
 ///
 /// - `String` - Human-readable artifact audit summary.
 #[must_use]
-pub fn format_dist_inspect_report(report: &DistInspectReport) -> String {
+pub(crate) fn format_dist_inspect_report(report: &DistInspectReport) -> String {
     let zero_js_badge: &str = if report.get_zero_js_compliant() {
         StatusBadge::Pass.as_str()
     } else {
@@ -370,7 +373,7 @@ fn verify_release_manifest_file(
                         bytes.len()
                     ));
                 }
-                let actual_sha: String = sha256_hex(&bytes);
+                let actual_sha: String = DynamicCrypto::sha256_hex(&bytes);
                 if actual_sha != expected_sha {
                     errors.push(format!(
                         "sha256 mismatch for {rel_path}: expected {expected_sha}, got {actual_sha}"

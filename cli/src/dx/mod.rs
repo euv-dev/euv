@@ -5,6 +5,8 @@ mod inspect;
 mod output;
 mod scaffold;
 
-pub use {clean::*, completions::*, doctor::*, inspect::*, output::*, scaffold::*};
+pub use output::*;
+
+pub(crate) use {clean::*, completions::*, doctor::*, inspect::*, scaffold::*};
 
 use super::*;

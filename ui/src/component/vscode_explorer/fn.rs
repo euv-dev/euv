@@ -168,7 +168,7 @@ pub(crate) fn collect_dot_suffixes(lower: &str) -> Vec<&str> {
 ///
 /// - `String` - Strict RFC 8259 JSON string with comments and trailing commas removed.
 #[must_use]
-pub fn strip_jsonc(raw: &str) -> String {
+pub(crate) fn strip_jsonc(raw: &str) -> String {
     let bytes: &[u8] = raw.as_bytes();
     let len: usize = bytes.len();
     let mut no_comments: String = String::with_capacity(len);
@@ -295,7 +295,7 @@ pub fn strip_jsonc(raw: &str) -> String {
 ///
 /// - `Option<Color>` - Parsed RGBA color, or `None` if malformed.
 #[must_use]
-pub fn parse_vscode_hex_color(raw: &str) -> Option<Color> {
+pub(crate) fn parse_vscode_hex_color(raw: &str) -> Option<Color> {
     let trimmed: &str = raw.trim();
     let hex: &str = trimmed.strip_prefix('#').unwrap_or(trimmed);
     match hex.len() {
@@ -340,7 +340,7 @@ pub fn parse_vscode_hex_color(raw: &str) -> Option<Color> {
 ///
 /// - `PathBuf` - Normalized absolute or joined path with `.` and `..` segments resolved.
 #[must_use]
-pub fn normalize_rel_path(base_dir: &Path, rel_path: &str) -> PathBuf {
+pub(crate) fn normalize_rel_path(base_dir: &Path, rel_path: &str) -> PathBuf {
     let mut out: PathBuf = base_dir.to_path_buf();
     for segment in rel_path.split(['/', '\\']) {
         if segment.is_empty() || segment == "." {
@@ -366,7 +366,9 @@ pub fn normalize_rel_path(base_dir: &Path, rel_path: &str) -> PathBuf {
 ///
 /// - `BTreeMap<String, VscodeGitStatus>` - Map from workspace-relative POSIX path to resolved Git status.
 #[must_use]
-pub fn parse_vscode_git_porcelain(porcelain_output: &str) -> BTreeMap<String, VscodeGitStatus> {
+pub(crate) fn parse_vscode_git_porcelain(
+    porcelain_output: &str,
+) -> BTreeMap<String, VscodeGitStatus> {
     let mut statuses: BTreeMap<String, VscodeGitStatus> = BTreeMap::new();
     for raw_line in porcelain_output.lines() {
         let bytes: &[u8] = raw_line.as_bytes();
@@ -512,7 +514,9 @@ pub(crate) fn read_bundle_slice<'a>(
 ///
 /// - `Option<EmbeddedVscodeIconsBundle>` - Decoded theme, manifest JSON, and all 1,664 SVG payloads, or `None` if corrupt.
 #[must_use]
-pub fn decode_embedded_vscode_icons_bundle_into(root: &Path) -> Option<EmbeddedVscodeIconsBundle> {
+pub(crate) fn decode_embedded_vscode_icons_bundle_into(
+    root: &Path,
+) -> Option<EmbeddedVscodeIconsBundle> {
     let header: &[u8] = VSCODE_ICONS_BUNDLE_BYTES.get(..VSCODE_ICONS_BUNDLE_HEADER_LEN)?;
     if header[0..4] != VSCODE_ICONS_BUNDLE_MAGIC {
         return None;
@@ -565,7 +569,7 @@ pub fn decode_embedded_vscode_icons_bundle_into(root: &Path) -> Option<EmbeddedV
 ///
 /// - `&'static EmbeddedVscodeIconsBundle` - Static reference to the decoded 1,664-icon bundle and parsed icon theme.
 #[must_use]
-pub fn embedded_vscode_icons_bundle() -> &'static EmbeddedVscodeIconsBundle {
+pub(crate) fn embedded_vscode_icons_bundle() -> &'static EmbeddedVscodeIconsBundle {
     EMBEDDED_VSCODE_ICONS_BUNDLE.get_or_init(|| {
         let virtual_root: PathBuf = PathBuf::from(VSCODE_ICONS_VIRTUAL_ROOT_DIR);
         decode_embedded_vscode_icons_bundle_into(&virtual_root).unwrap_or_else(|| {
@@ -587,7 +591,7 @@ pub fn embedded_vscode_icons_bundle() -> &'static EmbeddedVscodeIconsBundle {
 ///
 /// - `Arc<VscodeIconTheme>` - Parsed `vscode-icons` theme with full folder, file, extension, light override, and language mappings.
 #[must_use]
-pub fn embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
+pub(crate) fn embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
     Arc::clone(embedded_vscode_icons_bundle().get_theme())
 }
 
@@ -602,7 +606,7 @@ pub fn embedded_vscode_icon_theme() -> Arc<VscodeIconTheme> {
 ///
 /// - `u32` - Clamped physical square pixel dimension in `16..=128`.
 #[must_use]
-pub fn resolve_vscode_icon_raster_px(logical_size: f32, scale_factor: f32) -> u32 {
+pub(crate) fn resolve_vscode_icon_raster_px(logical_size: f32, scale_factor: f32) -> u32 {
     let clamped_scale: f32 = scale_factor.clamp(1.0, 4.0);
     let base_side: f32 = logical_size.max(VSCODE_EXPLORER_ICON_SIZE);
     ((base_side * clamped_scale).round() as u32).clamp(
@@ -661,7 +665,7 @@ pub(crate) fn vscode_linear_to_srgb_u8(linear: f32) -> u8 {
 ///
 /// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon, or `None` on decode or size error.
 #[must_use]
-pub fn rasterize_vscode_svg_bytes(
+pub(crate) fn rasterize_vscode_svg_bytes(
     svg_bytes: &[u8],
     size_px: u32,
     dimmed: bool,
@@ -783,14 +787,19 @@ pub fn rasterize_vscode_svg_bytes(
 ///
 /// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon ready for `DrawCommand::SharedImage`.
 #[must_use]
-pub fn embedded_vscode_file_raster_icon(
+pub(crate) fn embedded_vscode_file_raster_icon(
     filename: &str,
     mode: ThemeMode,
     dimmed: bool,
 ) -> Option<VscodeRasterIcon> {
     let bundle: &EmbeddedVscodeIconsBundle = embedded_vscode_icons_bundle();
     let svg_path: &PathBuf = bundle.get_theme().resolve_file_icon_path(filename, mode)?;
-    rasterize_vscode_svg_icon_for_mode(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, dimmed, mode)
+    VscodeIconTheme::rasterize_svg_icon_for_mode(
+        svg_path,
+        VSCODE_EXPLORER_ICON_RASTER_PX,
+        dimmed,
+        mode,
+    )
 }
 
 /// Resolves and rasterizes an embedded official `vscode-icons` SVG for a directory basename with zero disk I/O across native and WebAssembly targets.
@@ -807,7 +816,7 @@ pub fn embedded_vscode_file_raster_icon(
 ///
 /// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon ready for `DrawCommand::SharedImage`.
 #[must_use]
-pub fn embedded_vscode_folder_raster_icon(
+pub(crate) fn embedded_vscode_folder_raster_icon(
     folder_name: &str,
     expanded: bool,
     is_root: bool,
@@ -819,7 +828,12 @@ pub fn embedded_vscode_folder_raster_icon(
         bundle
             .get_theme()
             .resolve_folder_icon_path(folder_name, expanded, is_root, mode)?;
-    rasterize_vscode_svg_icon_for_mode(svg_path, VSCODE_EXPLORER_ICON_RASTER_PX, dimmed, mode)
+    VscodeIconTheme::rasterize_svg_icon_for_mode(
+        svg_path,
+        VSCODE_EXPLORER_ICON_RASTER_PX,
+        dimmed,
+        mode,
+    )
 }
 
 /// Rasterizes a VS Code `.svg` icon path into a cached straight-RGBA8 `VscodeRasterIcon` via pure-Rust `resvg`, checking local files on native targets and seamlessly falling back to the compiled-in 1,664-icon `vscode-icons` bundle across native and WebAssembly targets.
@@ -834,12 +848,12 @@ pub fn embedded_vscode_folder_raster_icon(
 ///
 /// - `Option<VscodeRasterIcon>` - Cached RGBA8 icon ready for `DrawCommand::SharedImage`, or `None` if unavailable.
 #[must_use]
-pub fn rasterize_vscode_svg_icon(
+pub(crate) fn rasterize_vscode_svg_icon(
     svg_path: &Path,
     size_px: u32,
     dimmed: bool,
 ) -> Option<VscodeRasterIcon> {
-    rasterize_vscode_svg_icon_for_mode(svg_path, size_px, dimmed, ThemeMode::Dark)
+    VscodeIconTheme::rasterize_svg_icon_for_mode(svg_path, size_px, dimmed, ThemeMode::Dark)
 }
 
 /// Rasterizes a VS Code `.svg` icon path for a specific `ThemeMode` into a mode-isolated HD cache entry, adapting neutral un-overridden dark-mode outlines (`default_file.svg`) for crisp Light-theme legibility.
@@ -855,7 +869,7 @@ pub fn rasterize_vscode_svg_icon(
 ///
 /// - `Option<VscodeRasterIcon>` - Cached HD RGBA8 icon ready for `DrawCommand::SharedImage`, or `None` if unavailable.
 #[must_use]
-pub fn rasterize_vscode_svg_icon_for_mode(
+pub(crate) fn rasterize_vscode_svg_icon_for_mode(
     svg_path: &Path,
     size_px: u32,
     dimmed: bool,
@@ -1038,7 +1052,7 @@ pub(crate) fn vscode_user_extension_dirs() -> Vec<PathBuf> {
 ///
 /// - `Arc<VscodeIconTheme>` - Cached icon theme complete with `iconDefinitions`, `light` overrides, and `languageIds`.
 #[must_use]
-pub fn active_vscode_icon_theme() -> Arc<VscodeIconTheme> {
+pub(crate) fn active_vscode_icon_theme() -> Arc<VscodeIconTheme> {
     VSCODE_ACTIVE_ICON_THEME
         .get_or_init(|| Arc::new(discover_active_vscode_icon_theme()))
         .clone()
@@ -1134,7 +1148,7 @@ pub(crate) fn discover_active_vscode_icon_theme() -> VscodeIconTheme {
 ///
 /// - `VscodeExplorerPalette` - Resolved Explorer background, foreground, selection, hover, and Git colors.
 #[must_use]
-pub fn active_vscode_explorer_palette(mode: ThemeMode) -> VscodeExplorerPalette {
+pub(crate) fn active_vscode_explorer_palette(mode: ThemeMode) -> VscodeExplorerPalette {
     match mode {
         ThemeMode::Light => *VSCODE_LIGHT_EXPLORER_PALETTE
             .get_or_init(|| discover_vscode_explorer_palette(ThemeMode::Light)),
@@ -1232,7 +1246,7 @@ pub(crate) fn discover_vscode_explorer_palette(mode: ThemeMode) -> VscodeExplore
 /// - `Rect` - Bounding box of the row's leading indent canvas.
 /// - `&mut DisplayList` - Destination vector draw command list.
 /// - `Color` - Indent guide stroke color (`tree.indentGuidesStroke`).
-pub fn draw_vscode_indent_guides(
+pub(crate) fn draw_vscode_indent_guides(
     depth: usize,
     bounds: Rect,
     display_list: &mut DisplayList,
@@ -1323,7 +1337,7 @@ pub(crate) fn draw_vscode_fallback_icon(
 /// # Returns
 ///
 /// - `Vec<NodeId>` - Mounted `euv` row nodes ready to attach to a scrollable column container.
-pub fn mount_vscode_explorer_rows<OnClick>(
+pub(crate) fn mount_vscode_explorer_rows<OnClick>(
     rows: &[EuvVscodeExplorerRow],
     selected_path: Option<&str>,
     mode: ThemeMode,
@@ -1334,7 +1348,7 @@ pub fn mount_vscode_explorer_rows<OnClick>(
 where
     OnClick: Fn(&str, bool) + Clone + 'static,
 {
-    let scene_handle: SceneHandle = current_context().get_scene().clone();
+    let scene_handle: SceneHandle = Context::current().get_scene().clone();
     let mut out: Vec<NodeId> = Vec::with_capacity(rows.len());
     for row_data in rows {
         let rel_path: String = row_data.get_rel_path().clone();
@@ -1407,7 +1421,7 @@ where
         };
         let chevron_node: NodeId = if is_dir {
             let paint_chevron = move |bounds: Rect, dl: &mut DisplayList| {
-                draw_disclosure_chevron(is_expanded, bounds, dl, chevron_color);
+                EuvIcon::draw_disclosure_chevron(is_expanded, bounds, dl, chevron_color);
             };
             view! {
                 canvas {
@@ -1463,7 +1477,12 @@ where
                 } else {
                     let built: Option<VscodeRasterIcon> =
                         icon_svg_path.as_deref().and_then(|path: &Path| {
-                            rasterize_vscode_svg_icon_for_mode(path, target_px, dimmed_icon, mode)
+                            VscodeIconTheme::rasterize_svg_icon_for_mode(
+                                path,
+                                target_px,
+                                dimmed_icon,
+                                mode,
+                            )
                         });
                     if let Ok(mut guard) = row_icon_cache.try_borrow_mut() {
                         *guard = Some((target_px, built.clone()));
@@ -1676,7 +1695,7 @@ where
 ///
 /// - `BTreeSet<String>` - Sorted set of all directory relative paths.
 #[must_use]
-pub fn collect_file_tree_dir_paths(nodes: &[EuvFileTreeNode]) -> BTreeSet<String> {
+pub(crate) fn collect_file_tree_dir_paths(nodes: &[EuvFileTreeNode]) -> BTreeSet<String> {
     let mut dirs: BTreeSet<String> = BTreeSet::new();
     collect_file_tree_dir_paths_rec(nodes, &mut dirs);
     dirs
@@ -1730,7 +1749,7 @@ pub(crate) fn collect_top_level_dir_paths(nodes: &[EuvFileTreeNode]) -> BTreeSet
 ///
 /// - `(usize, usize)` - Tuple `(directory_count, file_count)`.
 #[must_use]
-pub fn count_file_tree_entries(nodes: &[EuvFileTreeNode]) -> (usize, usize) {
+pub(crate) fn count_file_tree_entries(nodes: &[EuvFileTreeNode]) -> (usize, usize) {
     let mut dir_count: usize = 0;
     let mut file_count: usize = 0;
     for node in nodes {
@@ -1799,7 +1818,7 @@ pub(crate) fn extract_parent_dir_posix(rel_path: &str) -> String {
 ///
 /// - `Vec<EuvVscodeExplorerRow>` - Ordered visible rows ready for `mount_vscode_explorer_rows`.
 #[must_use]
-pub fn flatten_file_tree_nodes(
+pub(crate) fn flatten_file_tree_nodes(
     nodes: &[EuvFileTreeNode],
     expanded_dirs: &BTreeSet<String>,
     filter_query: &str,

@@ -8,12 +8,12 @@ fn panic_forensics_captures_forced_backtrace_location_message_and_runtime_breadc
         .lock()
         .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
     install_panic_forensics_hook();
-    assert!(is_panic_forensics_installed());
+    assert!(PanicForensicsRecord::is_hook_installed());
     let expected_msg: &str = "deliberate panic forensics probe failure";
     let mut captured: Option<PanicForensicsRecord> = None;
     for _ in 0..8_usize {
-        reset_runtime_breadcrumbs();
-        let _: Vec<PanicForensicsRecord> = drain_panic_forensics();
+        PanicForensicsRecord::reset_runtime_breadcrumbs();
+        let _: Vec<PanicForensicsRecord> = PanicForensicsRecord::drain();
         update_runtime_context(
             Some("/charts"),
             Some((1280.0, 800.0, 2.0)),
@@ -28,8 +28,8 @@ fn panic_forensics_captures_forced_backtrace_location_message_and_runtime_breadc
             panic!("{expected_msg}");
         });
         assert_eq!(caught, Err(expected_msg.to_string()));
-        assert!(latest_panic_forensics().is_some());
-        let drained: Vec<PanicForensicsRecord> = drain_panic_forensics();
+        assert!(PanicForensicsRecord::latest().is_some());
+        let drained: Vec<PanicForensicsRecord> = PanicForensicsRecord::drain();
         assert!(!drained.is_empty());
         if let Some(rec) = drained
             .into_iter()
@@ -104,7 +104,7 @@ fn panic_forensics_contended_write_waits_and_retains_the_record() {
         .lock()
         .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
     install_panic_forensics_hook();
-    let _: Vec<PanicForensicsRecord> = drain_panic_forensics();
+    let _: Vec<PanicForensicsRecord> = PanicForensicsRecord::drain();
     let expected_message: &str = "panic forensics contended write retention probe";
     let guard: RwLockWriteGuard<'_, VecDeque<PanicForensicsRecord>> =
         PANIC_FORENSICS_RING.blocking_write();
@@ -139,7 +139,7 @@ fn panic_forensics_contended_write_waits_and_retains_the_record() {
             .any(|record: &PanicForensicsRecord| record.get_message() == expected_message),
         "the panic captured during write-lock contention must remain queryable"
     );
-    let _: Vec<PanicForensicsRecord> = drain_panic_forensics();
+    let _: Vec<PanicForensicsRecord> = PanicForensicsRecord::drain();
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn panic_forensics_contended_reads_never_report_a_false_empty_ring() {
         .lock()
         .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
     install_panic_forensics_hook();
-    let _: Vec<PanicForensicsRecord> = drain_panic_forensics();
+    let _: Vec<PanicForensicsRecord> = PanicForensicsRecord::drain();
     let expected_message: &str = "panic forensics contended read snapshot probe";
     let _: Result<(), String> = run_isolated(|| {
         panic!("{expected_message}");
@@ -179,5 +179,5 @@ fn panic_forensics_contended_reads_never_report_a_false_empty_ring() {
             .iter()
             .any(|record: &PanicForensicsRecord| record.get_message() == expected_message)
     );
-    let _: Vec<PanicForensicsRecord> = drain_panic_forensics();
+    let _: Vec<PanicForensicsRecord> = PanicForensicsRecord::drain();
 }

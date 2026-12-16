@@ -6,9 +6,11 @@ mod r#impl;
 mod r#static;
 mod r#struct;
 
-pub use {r#const::*, r#enum::*, r#fn::*, r#struct::*};
+pub use {r#const::*, r#enum::*, r#struct::*};
 
 #[cfg(any(all(unix, not(target_os = "watchos")), windows))]
 pub(crate) use r#static::*;
+
+pub(crate) use r#fn::*;
 
 use super::*;

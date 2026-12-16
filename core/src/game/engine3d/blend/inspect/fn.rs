@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `BlendCompression` - Detected compression container (`None`, `Gzip`, or `Zstd`).
 #[must_use]
-pub fn detect_blend_compression(bytes: &[u8]) -> BlendCompression {
+pub(crate) fn detect_blend_compression(bytes: &[u8]) -> BlendCompression {
     if bytes.len() >= 2 && bytes[0..2] == BLEND_GZIP_MAGIC {
         BlendCompression::Gzip
     } else if bytes.len() >= 4
@@ -198,7 +198,7 @@ pub(crate) fn classify_blend_code(code: [u8; 4]) -> BlendBlockKind {
 /// # Returns
 ///
 /// - `Result<BlendHeader, String>` - Parsed header metadata or format error.
-pub fn parse_blend_header(bytes: &[u8]) -> Result<BlendHeader, String> {
+pub(crate) fn parse_blend_header(bytes: &[u8]) -> Result<BlendHeader, String> {
     if bytes.len() < BLEND_CLASSIC_HEADER_BYTES {
         return Err(ERR_BLEND_TOO_SHORT.to_string());
     }
@@ -324,7 +324,7 @@ pub(crate) fn sdna_field_byte_size(
 ///
 /// - `Option<BlendDnaSchemaSummary>` - Parsed SDNA table summary or `None` if malformed.
 #[must_use]
-pub fn parse_blend_dna1(
+pub(crate) fn parse_blend_dna1(
     payload: &[u8],
     is_le: bool,
     ptr_size: usize,
@@ -453,17 +453,4 @@ pub(crate) fn extract_blend_id_name(
     } else {
         Some(text.to_string())
     }
-}
-
-/// Inspects raw (uncompressed or gzip-compressed) `.blend` 4.x/5.x bytes without invoking an external Blender binary.
-///
-/// # Arguments
-///
-/// - `&[u8]` - Raw `.blend` file bytes.
-///
-/// # Returns
-///
-/// - `Result<BlendInspectionReport, String>` - Complete `.blend` version, SDNA, and ID block inventory report.
-pub fn inspect_blend_bytes(bytes: &[u8]) -> Result<BlendInspectionReport, String> {
-    BlendInspector::inspect_bytes(bytes)
 }

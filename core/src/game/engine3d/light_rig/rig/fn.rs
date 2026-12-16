@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `Vec3` - Normalized linear RGB color in `[0.0, 1.0]`.
 #[must_use]
-pub fn kelvin_to_linear_rgb(kelvin: f32) -> Vec3 {
+pub(crate) fn kelvin_to_linear_rgb(kelvin: f32) -> Vec3 {
     let clamped_k: f32 = if kelvin.is_finite() {
         kelvin.clamp(KELVIN_MIN, KELVIN_MAX)
     } else {
@@ -65,7 +65,7 @@ pub fn kelvin_to_linear_rgb(kelvin: f32) -> Vec3 {
 ///
 /// - `f32` - Non-negative finite attenuation factor (`0.0` at or beyond `range`).
 #[must_use]
-pub fn lagarde_attenuation(distance_sq: f32, source_radius: f32, range: f32) -> f32 {
+pub(crate) fn lagarde_attenuation(distance_sq: f32, source_radius: f32, range: f32) -> f32 {
     if !distance_sq.is_finite() {
         return 0.0;
     }
@@ -96,7 +96,7 @@ pub fn lagarde_attenuation(distance_sq: f32, source_radius: f32, range: f32) -> 
 ///
 /// - `bool` - `true` when the sphere intersects or touches the bounding box.
 #[must_use]
-pub fn sphere_intersects_aabb(center: Vec3, radius: f32, bounds: AxisAlignedBox3D) -> bool {
+pub(crate) fn sphere_intersects_aabb(center: Vec3, radius: f32, bounds: AxisAlignedBox3D) -> bool {
     if !radius.is_finite() || radius < 0.0 {
         return false;
     }
@@ -124,7 +124,7 @@ pub fn sphere_intersects_aabb(center: Vec3, radius: f32, bounds: AxisAlignedBox3
 ///
 /// - `Vec3` - Reflected RGB BRDF value multiplied by `max(N·L, 0)`.
 #[must_use]
-pub fn evaluate_cook_torrance_brdf(
+pub(crate) fn evaluate_cook_torrance_brdf(
     normal: Vec3,
     view_dir: Vec3,
     light_dir: Vec3,
@@ -180,7 +180,7 @@ pub fn evaluate_cook_torrance_brdf(
 ///
 /// - `Mat4` - Column-major orthographic projection matrix.
 #[must_use]
-pub fn build_ortho_matrix(
+pub(crate) fn build_ortho_matrix(
     left: f32,
     right: f32,
     bottom: f32,
@@ -224,7 +224,7 @@ pub fn build_ortho_matrix(
 ///
 /// - `(Vec3, Vec3, Vec3)` - Orthonormal basis `(right, up, forward)` satisfying `right × up = forward`.
 #[must_use]
-pub fn light_orthonormal_basis(direction: Vec3, up_hint: Vec3) -> (Vec3, Vec3, Vec3) {
+pub(crate) fn light_orthonormal_basis(direction: Vec3, up_hint: Vec3) -> (Vec3, Vec3, Vec3) {
     let fwd: Vec3 = direction.normalize();
     let hint_unit: Vec3 = up_hint.normalize();
     let ref_up: Vec3 = if fwd.dot(hint_unit).abs() > 0.98 {

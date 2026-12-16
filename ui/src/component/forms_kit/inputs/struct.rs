@@ -83,7 +83,7 @@ pub struct EuvSearchBar {
     /// Active UI theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides merged onto the search capsule (`style! { ... }`).
+    /// Optional style overrides merged onto the search MeshPrimitives3D::capsule (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,

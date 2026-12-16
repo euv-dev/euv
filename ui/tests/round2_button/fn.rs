@@ -219,7 +219,7 @@ fn hover_paint_signature(
 
 #[test]
 fn custom_button_paint_overrides_remain_identical_across_states_and_all_themes() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let theme_mount: UiThemeState = theme.clone();
     let button_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -290,7 +290,7 @@ fn custom_button_paint_overrides_remain_identical_across_states_and_all_themes()
 
 #[test]
 fn static_loading_button_renders_status_and_suppresses_activation() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let clicks: Signal<u32> = Signal::new(0);
     let button_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -322,7 +322,7 @@ fn static_loading_button_renders_status_and_suppresses_activation() {
 
 #[test]
 fn reactive_loading_preserves_layout_and_restores_activation() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let loading: Signal<bool> = Signal::new(false);
     let clicks: Signal<u32> = Signal::new(0);
@@ -373,7 +373,7 @@ fn reactive_loading_preserves_layout_and_restores_activation() {
 
 #[test]
 fn reactive_disabled_updates_activation_focus_and_accessibility() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let disabled: Signal<bool> = Signal::new(false);
     let clicks: Signal<u32> = Signal::new(0);
@@ -422,7 +422,7 @@ fn reactive_disabled_updates_activation_focus_and_accessibility() {
 
 #[test]
 fn every_enabled_non_loading_button_is_tab_reachable_without_on_click() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let expected_ref: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
     let excluded_ref: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
@@ -430,7 +430,7 @@ fn every_enabled_non_loading_button_is_tab_reachable_without_on_click() {
     let excluded_capture: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&excluded_ref);
     let mut app: App = headless_app();
     let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
@@ -488,7 +488,7 @@ fn every_enabled_non_loading_button_is_tab_reachable_without_on_click() {
 
 #[test]
 fn reactive_flags_take_precedence_over_static_disabled_and_loading() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let disabled: Signal<bool> = Signal::new(false);
     let loading: Signal<bool> = Signal::new(false);

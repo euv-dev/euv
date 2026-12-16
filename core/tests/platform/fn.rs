@@ -5,7 +5,7 @@ static MACOS_IME_TEST_SERIAL: Mutex<()> = Mutex::new(());
 
 #[test]
 fn cold_start_and_atomic_island_safe_area_never_regresses_to_zero() {
-    let cold: SafeAreaInsets = resolve_mobile_safe_area(
+    let cold: SafeAreaInsets = PlatformCapabilities::resolve_mobile_safe_area(
         SafeAreaInsets::default(),
         SafeAreaInsets::default(),
         0.0,
@@ -13,7 +13,7 @@ fn cold_start_and_atomic_island_safe_area_never_regresses_to_zero() {
         false,
     );
     assert!((cold.get_top() - 28.0).abs() < 0.01);
-    let atomic_island: SafeAreaInsets = resolve_mobile_safe_area(
+    let atomic_island: SafeAreaInsets = PlatformCapabilities::resolve_mobile_safe_area(
         SafeAreaInsets::new(36.0, 0.0, 24.0, 0.0),
         SafeAreaInsets::new(56.0, 0.0, 24.0, 0.0),
         54.0,
@@ -22,7 +22,7 @@ fn cold_start_and_atomic_island_safe_area_never_regresses_to_zero() {
     );
     assert!((atomic_island.get_top() - 56.0).abs() < 0.01);
     assert!((atomic_island.get_bottom() - 24.0).abs() < 0.01);
-    let cutout_dominant: SafeAreaInsets = resolve_mobile_safe_area(
+    let cutout_dominant: SafeAreaInsets = PlatformCapabilities::resolve_mobile_safe_area(
         SafeAreaInsets::new(0.0, 0.0, 20.0, 0.0),
         SafeAreaInsets::new(32.0, 0.0, 20.0, 0.0),
         62.0,
@@ -30,7 +30,7 @@ fn cold_start_and_atomic_island_safe_area_never_regresses_to_zero() {
         false,
     );
     assert!((cutout_dominant.get_top() - 62.0).abs() < 0.01);
-    let fs_insets: SafeAreaInsets = resolve_mobile_safe_area(
+    let fs_insets: SafeAreaInsets = PlatformCapabilities::resolve_mobile_safe_area(
         SafeAreaInsets::new(56.0, 0.0, 24.0, 0.0),
         SafeAreaInsets::new(56.0, 0.0, 24.0, 0.0),
         56.0,
@@ -38,38 +38,64 @@ fn cold_start_and_atomic_island_safe_area_never_regresses_to_zero() {
         true,
     );
     assert_eq!(fs_insets, SafeAreaInsets::default());
-    let px_resolved: SafeAreaInsets =
-        resolve_safe_area_from_px([0, 0, 72, 0], [168, 0, 72, 0], 162, 108, 3.0, false);
+    let px_resolved: SafeAreaInsets = PlatformCapabilities::resolve_safe_area_from_px(
+        [0, 0, 72, 0],
+        [168, 0, 72, 0],
+        162,
+        108,
+        3.0,
+        false,
+    );
     assert!((px_resolved.get_top() - 56.0).abs() < 0.01);
     assert!((px_resolved.get_bottom() - 24.0).abs() < 0.01);
-    let px_cold_start: SafeAreaInsets =
-        resolve_safe_area_from_px([0, 0, 0, 0], [0, 0, 0, 0], 0, 108, 3.0, false);
+    let px_cold_start: SafeAreaInsets = PlatformCapabilities::resolve_safe_area_from_px(
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+        0,
+        108,
+        3.0,
+        false,
+    );
     assert!((px_cold_start.get_top() - 36.0).abs() < 0.01);
 }
 
 #[test]
 fn web_safe_area_css_parser_is_strictly_zero_when_absent_and_exact_when_present() {
-    assert_eq!(parse_css_safe_area_px(""), 0.0);
-    assert_eq!(parse_css_safe_area_px("0"), 0.0);
-    assert_eq!(parse_css_safe_area_px("0px"), 0.0);
-    assert_eq!(parse_css_safe_area_px("  0.0px  "), 0.0);
-    assert_eq!(parse_css_safe_area_px("-12px"), 0.0);
-    assert_eq!(parse_css_safe_area_px("env(safe-area-inset-top, 0px)"), 0.0);
-    assert_eq!(parse_css_safe_area_px("var(--euv-safe-top)"), 0.0);
-    assert_eq!(parse_css_safe_area_px("calc(0px + 10px)"), 0.0);
-    assert_eq!(parse_css_safe_area_px("NaN"), 0.0);
-    assert_eq!(parse_css_safe_area_px("999px"), 0.0);
-    assert!((parse_css_safe_area_px("47px") - 47.0).abs() < 0.01);
-    assert!((parse_css_safe_area_px("59.5px") - 59.5).abs() < 0.01);
-    let zero_browser: SafeAreaInsets = parse_web_safe_area_css("0px", "0px", "0px", "0px");
+    assert_eq!(PlatformCapabilities::parse_css_safe_area_px(""), 0.0);
+    assert_eq!(PlatformCapabilities::parse_css_safe_area_px("0"), 0.0);
+    assert_eq!(PlatformCapabilities::parse_css_safe_area_px("0px"), 0.0);
+    assert_eq!(
+        PlatformCapabilities::parse_css_safe_area_px("  0.0px  "),
+        0.0
+    );
+    assert_eq!(PlatformCapabilities::parse_css_safe_area_px("-12px"), 0.0);
+    assert_eq!(
+        PlatformCapabilities::parse_css_safe_area_px("env(safe-area-inset-top, 0px)"),
+        0.0
+    );
+    assert_eq!(
+        PlatformCapabilities::parse_css_safe_area_px("var(--euv-safe-top)"),
+        0.0
+    );
+    assert_eq!(
+        PlatformCapabilities::parse_css_safe_area_px("calc(0px + 10px)"),
+        0.0
+    );
+    assert_eq!(PlatformCapabilities::parse_css_safe_area_px("NaN"), 0.0);
+    assert_eq!(PlatformCapabilities::parse_css_safe_area_px("999px"), 0.0);
+    assert!((PlatformCapabilities::parse_css_safe_area_px("47px") - 47.0).abs() < 0.01);
+    assert!((PlatformCapabilities::parse_css_safe_area_px("59.5px") - 59.5).abs() < 0.01);
+    let zero_browser: SafeAreaInsets =
+        PlatformCapabilities::parse_web_safe_area_css("0px", "0px", "0px", "0px");
     assert_eq!(zero_browser, SafeAreaInsets::default());
     assert_eq!(zero_browser.get_top(), 0.0);
-    let notched_browser: SafeAreaInsets = parse_web_safe_area_css("59px", "0px", "34px", "0px");
+    let notched_browser: SafeAreaInsets =
+        PlatformCapabilities::parse_web_safe_area_css("59px", "0px", "34px", "0px");
     assert!((notched_browser.get_top() - 59.0).abs() < 0.01);
     assert!((notched_browser.get_bottom() - 34.0).abs() < 0.01);
     assert_eq!(notched_browser.get_left(), 0.0);
     assert_eq!(notched_browser.get_right(), 0.0);
-    let android_tab: SafeAreaInsets = sanitize_web_safe_area_insets(
+    let android_tab: SafeAreaInsets = PlatformCapabilities::sanitize_web_safe_area_insets(
         SafeAreaInsets::new(36.0, 0.0, 24.0, 0.0),
         false,
         755.0,
@@ -77,7 +103,7 @@ fn web_safe_area_css_parser_is_strictly_zero_when_absent_and_exact_when_present(
         0.0,
     );
     assert_eq!(android_tab, SafeAreaInsets::new(0.0, 0.0, 24.0, 0.0));
-    let ios_tab_leaked: SafeAreaInsets = sanitize_web_safe_area_insets(
+    let ios_tab_leaked: SafeAreaInsets = PlatformCapabilities::sanitize_web_safe_area_insets(
         SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
         false,
         793.0,
@@ -85,7 +111,7 @@ fn web_safe_area_css_parser_is_strictly_zero_when_absent_and_exact_when_present(
         0.0,
     );
     assert_eq!(ios_tab_leaked, SafeAreaInsets::new(0.0, 0.0, 34.0, 0.0));
-    let pwa_standalone: SafeAreaInsets = sanitize_web_safe_area_insets(
+    let pwa_standalone: SafeAreaInsets = PlatformCapabilities::sanitize_web_safe_area_insets(
         SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
         true,
         852.0,
@@ -93,7 +119,7 @@ fn web_safe_area_css_parser_is_strictly_zero_when_absent_and_exact_when_present(
         0.0,
     );
     assert_eq!(pwa_standalone, SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
-    let full_bleed_tab: SafeAreaInsets = sanitize_web_safe_area_insets(
+    let full_bleed_tab: SafeAreaInsets = PlatformCapabilities::sanitize_web_safe_area_insets(
         SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
         false,
         852.0,
@@ -101,7 +127,7 @@ fn web_safe_area_css_parser_is_strictly_zero_when_absent_and_exact_when_present(
         0.0,
     );
     assert_eq!(full_bleed_tab, SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
-    let landscape_tab: SafeAreaInsets = sanitize_web_safe_area_insets(
+    let landscape_tab: SafeAreaInsets = PlatformCapabilities::sanitize_web_safe_area_insets(
         SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0),
         false,
         340.0,
@@ -109,7 +135,7 @@ fn web_safe_area_css_parser_is_strictly_zero_when_absent_and_exact_when_present(
         0.0,
     );
     assert_eq!(landscape_tab, SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0));
-    let offset_canvas: SafeAreaInsets = sanitize_web_safe_area_insets(
+    let offset_canvas: SafeAreaInsets = PlatformCapabilities::sanitize_web_safe_area_insets(
         SafeAreaInsets::new(47.0, 0.0, 0.0, 0.0),
         true,
         844.0,
@@ -129,7 +155,8 @@ fn high_refresh_display_mode_selection_and_frame_pacing_have_no_60hz_cap() {
         DisplayModeInfo::new(4, 1440, 3200, 144.0),
         DisplayModeInfo::new(5, 1080, 2400, 240.0),
     ];
-    let best: DisplayModeInfo = select_highest_refresh_mode(current, &supported);
+    let best: DisplayModeInfo =
+        PlatformCapabilities::select_highest_refresh_mode(current, &supported);
     assert_eq!(best.mode_id(), 4);
     assert_eq!(best.physical_size(), (1440, 3200));
     assert!((best.refresh_rate_hz() - 144.0).abs() < 0.01);
@@ -458,7 +485,8 @@ fn ultra_high_refresh_240hz_360hz_480hz_pacing_and_smooth_scroll_have_zero_ceili
         DisplayModeInfo::new(4, 2560, 1440, 360.0),
         DisplayModeInfo::new(5, 2560, 1440, 480.0),
     ];
-    let best: DisplayModeInfo = select_highest_refresh_mode(current, &supported);
+    let best: DisplayModeInfo =
+        PlatformCapabilities::select_highest_refresh_mode(current, &supported);
     assert_eq!(best.mode_id(), 5);
     assert!((best.refresh_rate_hz() - 480.0).abs() < 0.01);
     for &(hz, expected_ns) in &[
@@ -1203,23 +1231,24 @@ fn shared_backend_pixel_scissor_damage_and_pbr_packers_are_exact_and_reusable() 
     let mut fb: Framebuffer = Framebuffer::allocate(4, 4);
     fb.clear(Color::rgba(0x11, 0x22, 0x33, 0x44));
     let mut bgra: Vec<u8> = Vec::with_capacity(64);
-    pack_rgba_subrect_to_bgra_into(&fb, 1, 1, 2, 2, false, &mut bgra);
+    GpuFrameSubmission::pack_rgba_subrect_to_bgra_into(&fb, 1, 1, 2, 2, false, &mut bgra);
     assert_eq!(bgra.len(), 16);
     assert_eq!(&bgra[0..4], &[0x33, 0x22, 0x11, 0x44]);
     let cap_after_first: usize = bgra.capacity();
-    pack_rgba_subrect_to_bgra_into(&fb, 0, 0, 2, 2, true, &mut bgra);
+    GpuFrameSubmission::pack_rgba_subrect_to_bgra_into(&fb, 0, 0, 2, 2, true, &mut bgra);
     assert_eq!(bgra.capacity(), cap_after_first);
     assert_eq!(&bgra[0..4], &[0x33, 0x22, 0x11, 0xFF]);
     let mut rects: Vec<(u32, u32, u32, u32)> = Vec::new();
-    normalize_damage_rects_into(&fb, DamageRegion::full(), &mut rects);
+    GpuFrameSubmission::normalize_damage_rects_into(&fb, DamageRegion::full(), &mut rects);
     assert_eq!(rects, vec![(0, 0, 4, 4)]);
     let mut partial: DamageRegion = DamageRegion::default();
     partial.add_rect(Rect::new(1.0, 1.0, 2.0, 2.0));
-    normalize_damage_rects_into(&fb, partial, &mut rects);
+    GpuFrameSubmission::normalize_damage_rects_into(&fb, partial, &mut rects);
     assert_eq!(rects, vec![(1, 1, 2, 2)]);
     let mut tex_scratch: Vec<f32> = Vec::new();
     let morphs: [[f32; 4]; 2] = [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0]];
-    let morph_rows: usize = pack_pbr_morph_deltas_into(&morphs, &mut tex_scratch);
+    let morph_rows: usize =
+        GpuFrameSubmission::pack_pbr_morph_deltas_into(&morphs, &mut tex_scratch);
     assert_eq!(morph_rows, 1);
     assert_eq!(tex_scratch.len(), 256 * 4);
     assert_eq!(
@@ -1231,7 +1260,8 @@ fn shared_backend_pixel_scissor_damage_and_pbr_packers_are_exact_and_reusable() 
     bone[5] = 1.0;
     bone[10] = 1.0;
     bone[15] = 1.0;
-    let bone_rows: usize = pack_pbr_bone_matrices_into(&[bone], &mut tex_scratch);
+    let bone_rows: usize =
+        GpuFrameSubmission::pack_pbr_bone_matrices_into(&[bone], &mut tex_scratch);
     assert_eq!(bone_rows, 1);
     assert_eq!(tex_scratch.len(), 256 * 4);
     assert_eq!(tex_scratch[0], 1.0);
@@ -1243,7 +1273,11 @@ fn shared_backend_pixel_scissor_damage_and_pbr_packers_are_exact_and_reusable() 
         .push(GpuPrimitiveInstance::default());
     let mut prim_scratch: Vec<GpuPrimitiveInstance> = Vec::new();
     let mut range_scratch: Vec<(u32, u32, Rect, [f32; 2], bool)> = Vec::new();
-    let has_blur: bool = flatten_gpu_batches_into(&[batch], &mut prim_scratch, &mut range_scratch);
+    let has_blur: bool = GpuFrameSubmission::flatten_gpu_batches_into(
+        &[batch],
+        &mut prim_scratch,
+        &mut range_scratch,
+    );
     assert!(!has_blur);
     assert_eq!(prim_scratch.len(), 1);
     assert_eq!(range_scratch.len(), 1);
@@ -1547,7 +1581,7 @@ fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
     assert!(!macos_window_number_is_unoccluded(-5, -5));
     assert!(!macos_window_number_is_unoccluded(10, 11));
     assert!(macos_window_number_is_unoccluded(42, 42));
-    assert!(!macos_pointer_event_targets_unoccluded_window(
+    assert!(!MacOsPlatform::pointer_event_targets_unoccluded_window(
         0,
         100,
         42,
@@ -1555,7 +1589,7 @@ fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
         Point::new(10.0, 10.0),
         Size::new(800.0, 600.0),
     ));
-    assert!(!macos_pointer_event_targets_unoccluded_window(
+    assert!(!MacOsPlatform::pointer_event_targets_unoccluded_window(
         99,
         100,
         42,
@@ -1563,7 +1597,7 @@ fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
         Point::new(10.0, 10.0),
         Size::new(800.0, 600.0),
     ));
-    assert!(!macos_pointer_event_targets_unoccluded_window(
+    assert!(!MacOsPlatform::pointer_event_targets_unoccluded_window(
         100,
         100,
         42,
@@ -1571,7 +1605,7 @@ fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
         Point::new(10.0, 10.0),
         Size::new(800.0, 600.0),
     ));
-    assert!(!macos_pointer_event_targets_unoccluded_window(
+    assert!(!MacOsPlatform::pointer_event_targets_unoccluded_window(
         100,
         100,
         42,
@@ -1579,7 +1613,7 @@ fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
         Point::new(900.0, 10.0),
         Size::new(800.0, 600.0),
     ));
-    assert!(macos_pointer_event_targets_unoccluded_window(
+    assert!(MacOsPlatform::pointer_event_targets_unoccluded_window(
         100,
         100,
         42,
@@ -3033,42 +3067,61 @@ fn cross_platform_prefs_storage_and_os_dark_mode_parsers_cover_all_platforms() {
     assert_eq!(parse_colorfgbg_theme("15;999"), None);
     assert_eq!(parse_colorfgbg_theme("bad"), None);
     assert_eq!(
-        parse_gtk_settings_ini_theme(
+        GpuFrameSubmission::parse_gtk_settings_ini_theme(
             "[Settings]\n# comment\n; alt\ninvalid_line\ngtk-application-prefer-dark-theme = 1\n"
         ),
         Some(ThemeMode::Dark)
     );
     assert_eq!(
-        parse_gtk_settings_ini_theme("gtk-application-prefer-dark-theme=false\n"),
+        GpuFrameSubmission::parse_gtk_settings_ini_theme(
+            "gtk-application-prefer-dark-theme=false\n"
+        ),
         Some(ThemeMode::Light)
     );
     assert_eq!(
-        parse_gtk_settings_ini_theme("gtk-application-prefer-dark-theme=maybe\n"),
+        GpuFrameSubmission::parse_gtk_settings_ini_theme(
+            "gtk-application-prefer-dark-theme=maybe\n"
+        ),
         None
     );
-    assert_eq!(parse_gtk_settings_ini_theme("[Settings]\n"), None);
     assert_eq!(
-        parse_linux_theme_hints(Some("dark"), Some("Adwaita:light"), None, None, None),
+        GpuFrameSubmission::parse_gtk_settings_ini_theme("[Settings]\n"),
+        None
+    );
+    assert_eq!(
+        GpuFrameSubmission::parse_linux_theme_hints(
+            Some("dark"),
+            Some("Adwaita:light"),
+            None,
+            None,
+            None
+        ),
         ThemeMode::Dark
     );
     assert_eq!(
-        parse_linux_theme_hints(None, Some("Adwaita:dark"), None, None, None),
+        GpuFrameSubmission::parse_linux_theme_hints(None, Some("Adwaita:dark"), None, None, None),
         ThemeMode::Dark
     );
     assert_eq!(
-        parse_linux_theme_hints(None, Some("Yaru-light"), None, None, None),
+        GpuFrameSubmission::parse_linux_theme_hints(None, Some("Yaru-light"), None, None, None),
         ThemeMode::Light
     );
     assert_eq!(
-        parse_linux_theme_hints(None, Some("Adwaita"), Some("prefer-dark"), None, None),
+        GpuFrameSubmission::parse_linux_theme_hints(
+            None,
+            Some("Adwaita"),
+            Some("prefer-dark"),
+            None,
+            None
+        ),
         ThemeMode::Dark
     );
     assert_eq!(
-        parse_linux_theme_hints(None, None, Some("breeze-light"), None, None),
+        GpuFrameSubmission::parse_linux_theme_hints(None, None, Some("breeze-light"), None, None),
         ThemeMode::Light
     );
     assert_eq!(
-        parse_linux_theme_hints(
+        GpuFrameSubmission::parse_linux_theme_hints(
             None,
             None,
             None,
@@ -3078,19 +3131,25 @@ fn cross_platform_prefs_storage_and_os_dark_mode_parsers_cover_all_platforms() {
         ThemeMode::Dark
     );
     assert_eq!(
-        parse_linux_theme_hints(None, None, None, None, Some("15;0")),
+        GpuFrameSubmission::parse_linux_theme_hints(None, None, None, None, Some("15;0")),
         ThemeMode::Dark
     );
     assert_eq!(
-        parse_linux_theme_hints(None, None, None, None, None),
+        GpuFrameSubmission::parse_linux_theme_hints(None, None, None, None, None),
         ThemeMode::Light
     );
-    assert_eq!(parse_windows_light_theme_registry(Some(0)), ThemeMode::Dark);
     assert_eq!(
-        parse_windows_light_theme_registry(Some(1)),
+        GpuFrameSubmission::parse_windows_light_theme_registry(Some(0)),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        GpuFrameSubmission::parse_windows_light_theme_registry(Some(1)),
         ThemeMode::Light
     );
-    assert_eq!(parse_windows_light_theme_registry(None), ThemeMode::Light);
+    assert_eq!(
+        GpuFrameSubmission::parse_windows_light_theme_registry(None),
+        ThemeMode::Light
+    );
     assert_eq!(
         parse_macos_appearance_name(Some("NSAppearanceNameDarkAqua"), None),
         ThemeMode::Dark
@@ -3108,7 +3167,7 @@ fn cross_platform_prefs_storage_and_os_dark_mode_parsers_cover_all_platforms() {
         ThemeMode::Light
     );
     assert_eq!(parse_macos_appearance_name(None, None), ThemeMode::Light);
-    let _: ThemeMode = detect_linux_system_theme();
+    let _: ThemeMode = GpuFrameSubmission::detect_linux_system_theme();
     let _: ThemeMode = detect_terminal_system_theme(ThemeMode::Dark);
 }
 
@@ -3759,20 +3818,53 @@ fn linux_platform_live_system_theme_sync_updates_windows_and_throttles() {
 #[test]
 fn decode_utf16_wm_char_handles_bmp_emoji_surrogate_pairs_and_controls() {
     let mut pending: Option<u16> = None;
-    assert_eq!(decode_utf16_wm_char(&mut pending, b'A' as u16), Some('A'));
+    assert_eq!(
+        GpuFrameSubmission::decode_utf16_wm_char(&mut pending, b'A' as u16),
+        Some('A')
+    );
     assert_eq!(pending, None);
-    assert_eq!(decode_utf16_wm_char(&mut pending, 0x4E2D), Some('中'));
-    assert_eq!(decode_utf16_wm_char(&mut pending, 0x000D), None);
-    assert_eq!(decode_utf16_wm_char(&mut pending, 0xDE00), None);
-    assert_eq!(decode_utf16_wm_char(&mut pending, 0xD83D), None);
+    assert_eq!(
+        GpuFrameSubmission::decode_utf16_wm_char(&mut pending, 0x4E2D),
+        Some('中')
+    );
+    assert_eq!(
+        GpuFrameSubmission::decode_utf16_wm_char(&mut pending, 0x000D),
+        None
+    );
+    assert_eq!(
+        GpuFrameSubmission::decode_utf16_wm_char(&mut pending, 0xDE00),
+        None
+    );
+    assert_eq!(
+        GpuFrameSubmission::decode_utf16_wm_char(&mut pending, 0xD83D),
+        None
+    );
     assert_eq!(pending, Some(0xD83D));
-    assert_eq!(decode_utf16_wm_char(&mut pending, 0xDE00), Some('😀'));
+    assert_eq!(
+        GpuFrameSubmission::decode_utf16_wm_char(&mut pending, 0xDE00),
+        Some('😀')
+    );
     assert_eq!(pending, None);
-    assert_eq!(decode_utf16_wm_char(&mut pending, 0xD83D), None);
-    assert_eq!(decode_utf16_wm_char(&mut pending, 0xD83D), None);
-    assert_eq!(decode_utf16_wm_char(&mut pending, 0xDE80), Some('🚀'));
-    assert_eq!(decode_utf16_wm_char(&mut pending, 0xD83D), None);
-    assert_eq!(decode_utf16_wm_char(&mut pending, b'!' as u16), Some('!'));
+    assert_eq!(
+        GpuFrameSubmission::decode_utf16_wm_char(&mut pending, 0xD83D),
+        None
+    );
+    assert_eq!(
+        GpuFrameSubmission::decode_utf16_wm_char(&mut pending, 0xD83D),
+        None
+    );
+    assert_eq!(
+        GpuFrameSubmission::decode_utf16_wm_char(&mut pending, 0xDE80),
+        Some('🚀')
+    );
+    assert_eq!(
+        GpuFrameSubmission::decode_utf16_wm_char(&mut pending, 0xD83D),
+        None
+    );
+    assert_eq!(
+        GpuFrameSubmission::decode_utf16_wm_char(&mut pending, b'!' as u16),
+        Some('!')
+    );
     assert_eq!(pending, None);
 }
 

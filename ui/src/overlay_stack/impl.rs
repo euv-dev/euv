@@ -8,7 +8,7 @@ impl EuvOverlayStack {
         OVERLAY_STACK_COUNT_SIG.with(|slot: &RefCell<Option<Signal<usize>>>| {
             if let Ok(guard) = slot.try_borrow()
                 && let Some(sig) = *guard
-                && untracked(|| sig.try_get().is_some())
+                && ReactiveRuntime::untracked(|| sig.try_get().is_some())
             {
                 let _: bool = sig.set_if_changed(count);
             }
@@ -27,7 +27,9 @@ impl EuvOverlayStack {
                 slot.try_borrow()
                     .ok()
                     .and_then(|guard: Ref<'_, Option<Signal<usize>>>| *guard)
-                    .is_some_and(|sig: Signal<usize>| untracked(|| sig.try_get().is_none()))
+                    .is_some_and(|sig: Signal<usize>| {
+                        ReactiveRuntime::untracked(|| sig.try_get().is_none())
+                    })
             });
         if reset_detected {
             OVERLAY_STACK_ENTRIES.with(|stack: &RefCell<Vec<OverlayStackEntry>>| {
@@ -40,7 +42,7 @@ impl EuvOverlayStack {
         OVERLAY_STACK_COUNT_SIG.with(|slot: &RefCell<Option<Signal<usize>>>| {
             if let Ok(guard) = slot.try_borrow()
                 && let Some(sig) = *guard
-                && untracked(|| sig.try_get().is_some())
+                && ReactiveRuntime::untracked(|| sig.try_get().is_some())
             {
                 let _: bool = sig.set_if_changed(count);
                 return sig;
@@ -282,7 +284,7 @@ impl EuvOverlayStack {
     pub fn bind_signal(open: Signal<bool>, label: &str, z_index: i32) -> Effect {
         let entry_id: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         let cleanup_id: Rc<Cell<u64>> = Rc::clone(&entry_id);
-        on_cleanup(move || {
+        ReactiveRuntime::on_cleanup(move || {
             let stale_id: u64 = cleanup_id.replace(0);
             if stale_id != 0 {
                 Self::remove(stale_id);

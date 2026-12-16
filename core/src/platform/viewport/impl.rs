@@ -561,3 +561,35 @@ impl TiledSurfacePlan {
         )
     }
 }
+
+/// Static associated API wrappers on `ViewportMetrics`.
+impl ViewportMetrics {
+    /// Clamps a raw display DPI scale multiplier into `[VIEWPORT_SCALE_MIN, VIEWPORT_SCALE_MAX]`, defaulting non-finite or non-positive values to `1.0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Raw display scale factor reported by the OS or browser.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Validated scale factor in `[0.25, 16.0]`.
+    #[must_use]
+    pub fn clamp_scale(raw_scale: f32) -> f32 {
+        clamp_viewport_scale(raw_scale)
+    }
+
+    /// Computes an exact uncapped physical pixel extent from a logical dimension and DPI scale factor.
+    ///
+    /// # Arguments
+    ///
+    /// - `f64` - Logical extent in CSS or point coordinates.
+    /// - `f32` - Display DPI scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Lossless physical pixel extent (`>= 1`).
+    #[must_use]
+    pub fn compute_lossless_physical_dim(logical_extent: f64, scale_factor: f32) -> u32 {
+        compute_lossless_physical_dim(logical_extent, scale_factor)
+    }
+}

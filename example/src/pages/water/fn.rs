@@ -12,7 +12,7 @@ fn cache_water_viewport_resume_paint(
     scene_cell: &Rc<RefCell<Option<GyroLiquidGameScene>>>,
     viewport: NodeId,
 ) {
-    let scene: SceneHandle = current_context().get_scene().clone();
+    let scene: SceneHandle = Context::current().get_scene().clone();
     let original_painter: Option<CanvasDrawCallback> = scene.with_read(
         |tree: &SceneTree| {
             tree.get_node(viewport)
@@ -127,7 +127,7 @@ fn cache_water_viewport_resume_paint(
     );
 }
 
-/// Mounts the real-time Gyroscope Liquid Water Studio page with a full-width interactive liquid vessel, single fullscreen toggle button, 6-DOF `use_device_motion()` synchronization, and read-only live telemetry.
+/// Mounts the real-time Gyroscope Liquid Water Studio page with a full-width interactive liquid vessel, single fullscreen toggle button, 6-DOF `SystemEventSubscription::use_device_motion()` synchronization, and read-only live telemetry.
 ///
 /// # Arguments
 ///
@@ -137,13 +137,13 @@ fn cache_water_viewport_resume_paint(
 /// # Returns
 ///
 /// - `NodeId` - Mounted `/water` showcase page handle.
-pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let host: GameEngineHost = state.get_water_host().clone();
     let scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>> =
         Rc::clone(state.get_water_scene_cell());
     let stats_sig: Signal<GyroLiquidStats> = state.get_water_stats();
     let fs_open_sig: Signal<bool> = state.get_water_fullscreen_open();
-    let motion_sig: Signal<DeviceMotionSample> = use_device_motion();
+    let motion_sig: Signal<DeviceMotionSample> = SystemEventSubscription::use_device_motion();
     state.get_water_motion_sig().set(Some(motion_sig));
     let existing_water_scene: Option<GyroLiquidGameScene> =
         if let Ok(guard) = scene_cell.try_borrow() {
@@ -163,11 +163,11 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     state.record_primary_game_viewport(ROUTE_WATER, viewport);
     bind_node_input_focus_handler(state, viewport, false);
     let fs_enter_btn: NodeId = mount_game_fullscreen_enter_button(fs_open_sig, tokens);
-    let vp_sig: Signal<Size> = use_viewport_size();
+    let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let vp_frame_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let height_val: f32 = adaptive_viewport_height(vp_sig.get().get_height());
-        game_viewport_frame_style(live, height_val)
+        EuvFullscreenButton::game_viewport_frame_style(live, height_val)
     };
     let viewport_frame: NodeId = view! {
         column {
@@ -176,7 +176,12 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             { fs_enter_btn }
         }
     };
-    mount_water_motion_permission(state, viewport, viewport, request_web_motion_permission);
+    mount_water_motion_permission(
+        state,
+        viewport,
+        viewport,
+        SystemEventSubscription::request_web_motion_permission,
+    );
     let fs_portal: NodeId = mount_water_fullscreen_portal(state, viewport, tokens);
     let audio_bar: NodeId = mount_game_audio_controls_row(
         state,
@@ -192,7 +197,7 @@ pub fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
         audio_bar,
         tokens,
     );
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let sync_scope: Scope = create_water_sync_scope(state, &scene_cell, motion_sig);
     let page: NodeId = view! {
         EuvPage {
@@ -228,7 +233,7 @@ pub(crate) fn mount_water_motion_permission<F>(
 ) where
     F: Fn() -> bool + 'static,
 {
-    let scene: SceneHandle = current_context().get_scene().clone();
+    let scene: SceneHandle = Context::current().get_scene().clone();
     let perm_status_sig: Signal<String> = state.get_water_sensor_perm_status();
     let cell_perm: Rc<RefCell<Option<GyroLiquidGameScene>>> =
         Rc::clone(state.get_water_scene_cell());
@@ -260,7 +265,7 @@ pub(crate) fn mount_water_motion_permission<F>(
     );
 }
 
-/// Creates the reactive effect scope syncing live `use_device_motion()`, fill ratio, viscosity preset, and buoyant body toggles directly into the lazily hydrated `GyroLiquidGameScene`.
+/// Creates the reactive effect scope syncing live `SystemEventSubscription::use_device_motion()`, fill ratio, viscosity preset, and buoyant body toggles directly into the lazily hydrated `GyroLiquidGameScene`.
 ///
 /// # Arguments
 ///
@@ -391,7 +396,7 @@ fn mount_water_viewport_card(
 ) -> NodeId {
     let permission_text = move || -> String { permission_sig.get() };
     let permission_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(20.0))
@@ -405,7 +410,7 @@ fn mount_water_viewport_card(
         }
     };
     let telemetry_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(20.0))
@@ -479,8 +484,8 @@ fn mount_water_fullscreen_portal(
         Rc::clone(state.get_water_scene_cell());
     let stats_sig: Signal<GyroLiquidStats> = state.get_water_stats();
     let permission_sig: Signal<String> = state.get_water_sensor_perm_status();
-    let mut ctx: Context = current_context();
-    bind_fullscreen_context(&ctx);
+    let mut ctx: Context = Context::current();
+    EuvFullscreenContext::bind(&ctx);
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let fs_viewport: NodeId = host.mount_viewport(style! {
@@ -498,7 +503,7 @@ fn mount_water_fullscreen_portal(
         state,
         fs_viewport,
         fs_viewport,
-        request_web_motion_permission,
+        SystemEventSubscription::request_web_motion_permission,
     );
     let hud_telemetry = move || -> String {
         if !open.get() {
@@ -512,13 +517,13 @@ fn mount_water_fullscreen_portal(
         )
     };
     let hud_chip_style = move || -> Style {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_palette: ThemePalette = live_tok.get_palette();
         let live_geometry: ThemeGeometry = live_tok.get_geometry();
         let chip_surface: SurfaceColors =
-            resolve_toolbar_action_surface(live_palette, false, false);
+            EuvFullscreenButton::resolve_toolbar_action_surface(live_palette, false, false);
         let fs_lay: FullscreenSafeLayout =
-            resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
+            EuvChromeLayoutPolicy::resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
         let hp: Edges = fs_lay.get_header_padding();
         style! {
             Layout::Position(Position::Absolute)
@@ -535,9 +540,9 @@ fn mount_water_fullscreen_portal(
         }
     };
     let hud_chip_text_style = move || -> Style {
-        let live_palette: ThemePalette = use_live_tokens(tokens).get_palette();
+        let live_palette: ThemePalette = UiThemeState::use_live_tokens(tokens).get_palette();
         let chip_surface: SurfaceColors =
-            resolve_toolbar_action_surface(live_palette, false, false);
+            EuvFullscreenButton::resolve_toolbar_action_surface(live_palette, false, false);
         style! {
             Text::Size(Length::Number(12.5))
             Text::Weight(FontWeight::SemiBold)
@@ -547,13 +552,13 @@ fn mount_water_fullscreen_portal(
     };
     let hud_permission = move || -> String { permission_sig.get() };
     let hud_permission_style = move || -> Style {
-        let live_tok: ThemeTokens = use_live_tokens(tokens);
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_palette: ThemePalette = live_tok.get_palette();
         let live_geometry: ThemeGeometry = live_tok.get_geometry();
         let chip_surface: SurfaceColors =
-            resolve_toolbar_action_surface(live_palette, false, false);
+            EuvFullscreenButton::resolve_toolbar_action_surface(live_palette, false, false);
         let fs_lay: FullscreenSafeLayout =
-            resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
+            EuvChromeLayoutPolicy::resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
         let footer: Edges = fs_lay.get_footer_padding();
         let max_width: f32 =
             (vp_sig.get().get_width() - footer.get_left() - footer.get_right()).max(0.0);
@@ -577,7 +582,7 @@ fn mount_water_fullscreen_portal(
         .mount();
     let corner_cluster_style = move || -> Style {
         let (top_inset, right_inset): (f32, f32) =
-            resolve_fullscreen_corner_insets(vp_sig.get(), safe_sig.get());
+            EuvFullscreenButton::resolve_corner_insets(vp_sig.get(), safe_sig.get());
         style! {
             Layout::Position(Position::Absolute)
             Space::Inset(Inset::new(Some(top_inset), Some(right_inset), None, None))
@@ -587,9 +592,11 @@ fn mount_water_fullscreen_portal(
             Layout::ZIndex(ZIndex::Layer(2))
         }
     };
-    let init_dark_p: ThemePalette =
-        ThemeTokens::resolve(live_tokens_untracked(tokens).get_scheme(), ThemeMode::Dark)
-            .get_palette();
+    let init_dark_p: ThemePalette = ThemeTokens::resolve(
+        UiThemeState::live_tokens_untracked(tokens).get_scheme(),
+        ThemeMode::Dark,
+    )
+    .get_palette();
     let portal_style: Style = style! {
         Flex::Direction(FlexDirection::Column)
         Layout::Display(Display::None)
@@ -659,9 +666,9 @@ fn mount_water_fullscreen_portal(
     let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
     let focus_state: ShowcaseState = state.clone();
     let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-        on_cleanup(move || {
+        ReactiveRuntime::on_cleanup(move || {
             if fs_cleanup.replace(false) {
-                exit_fullscreen();
+                EuvFullscreenContext::exit();
             }
         });
         let _: Effect =
@@ -673,7 +680,7 @@ fn mount_water_fullscreen_portal(
             }
             if is_open {
                 if !fs_acquired.replace(true) {
-                    enter_fullscreen();
+                    EuvFullscreenContext::enter();
                 }
                 handle.with_write(
                     |tree: &mut SceneTree| {
@@ -692,10 +699,10 @@ fn mount_water_fullscreen_portal(
                                 .set_pointer_events(PointerEvents::Auto);
                             node_entry.set_style(element_style);
                         }
-                        animate_fullscreen_portal_enter(tree, portal);
+                        EuvFullscreenButton::animate_portal_enter(tree, portal);
                         let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         tree.mark_dirty(portal, dirty_layout | DIRTY_PAINT);
-                        notify_frame_needed();
+                        Context::notify_frame_needed();
                     },
                     (),
                 );
@@ -704,7 +711,7 @@ fn mount_water_fullscreen_portal(
                     focus_state.focus_primary_game_viewport_with_context(ROUTE_WATER, &focus_ctx);
             } else {
                 if fs_acquired.replace(false) {
-                    exit_fullscreen();
+                    EuvFullscreenContext::exit();
                 }
                 handle.with_write(
                     |tree: &mut SceneTree| {
@@ -717,7 +724,7 @@ fn mount_water_fullscreen_portal(
                     },
                     (),
                 );
-                animate_fullscreen_portal_exit(&ctx_portal, portal, false);
+                EuvFullscreenButton::animate_portal_exit(&ctx_portal, portal, false);
                 focus_state.record_primary_game_viewport(ROUTE_WATER, inline_viewport);
                 let _: bool =
                     focus_state.focus_primary_game_viewport_with_context(ROUTE_WATER, &focus_ctx);

@@ -101,7 +101,7 @@ impl EuvRichTextToolbar {
         tokens: ThemeTokens,
         on_action: Option<RichFormatCallback>,
     ) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let (lbl, a11y_lbl): (&'static str, &'static str) = rich_format_action_labels(action);
         let mut btn: EuvButton = EuvButton::new(lbl.to_string(), tokens)
             .small()
@@ -144,7 +144,7 @@ impl EuvRichTextToolbar {
     ///
     /// - `NodeId` - Mounted toolbar container root handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_pal: ThemePalette = init_tok.get_palette();
@@ -215,7 +215,7 @@ impl EuvRichTextToolbar {
                 ];
                 let insert_group: [RichFormatAction; 2] =
                     [RichFormatAction::Link, RichFormatAction::Table];
-                let children: Vec<NodeId> = with_context(ctx_render.clone(), || {
+                let children: Vec<NodeId> = Context::with(ctx_render.clone(), || {
                     let mut out: Vec<NodeId> = Vec::with_capacity(14);
                     for act in inline_group.into_iter() {
                         out.push(Self::mount_action_button(
@@ -274,5 +274,37 @@ impl EuvRichTextToolbar {
             (),
         );
         mounted
+    }
+}
+
+/// Static associated API wrappers on `EuvRichTextToolbar`.
+impl EuvRichTextToolbar {
+    /// Returns `(button_label, a11y_label)` for a `RichFormatAction`.
+    ///
+    /// # Arguments
+    ///
+    /// - `RichFormatAction` - Toolbar action variant.
+    ///
+    /// # Returns
+    ///
+    /// - `(&'static str, &'static str)` - Visible compact label and descriptive accessibility label.
+    #[must_use]
+    pub fn action_labels(action: RichFormatAction) -> (&'static str, &'static str) {
+        rich_format_action_labels(action)
+    }
+
+    /// Applies a Markdown formatting action to `selection` (or inserts a clean template when empty).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Selected text snippet (may be empty).
+    /// - `RichFormatAction` - Formatting transformation to apply.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted Markdown string.
+    #[must_use]
+    pub fn apply_markdown_format(selection: &str, action: RichFormatAction) -> String {
+        apply_markdown_format(selection, action)
     }
 }

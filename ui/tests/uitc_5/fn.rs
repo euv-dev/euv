@@ -81,7 +81,7 @@ fn all_34_themes_display_and_data_display_radii_and_contrast() {
     let modes: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
     for scheme in DesignScheme::all().into_iter() {
         for mode in modes.into_iter() {
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             clear_provided_theme();
             let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
             let palette: ThemePalette = tokens.get_palette();
@@ -239,7 +239,7 @@ fn all_34_themes_display_and_data_display_radii_and_contrast() {
 
 #[test]
 fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     provide_theme(theme_state.clone());
     let init_tokens: ThemeTokens = theme_state.current_tokens();
@@ -407,7 +407,7 @@ fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
 
 #[test]
 fn media_players_live_theme_switch_and_interaction_have_zero_stale_colors() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     provide_theme(theme_state.clone());
     let init_tokens: ThemeTokens = theme_state.current_tokens();
@@ -479,7 +479,7 @@ fn media_players_live_theme_switch_and_interaction_have_zero_stale_colors() {
 
 #[test]
 fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     clear_provided_theme();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark);
@@ -662,7 +662,7 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
 
 #[test]
 fn app_shell_mobile_drawer_scrim_tap_closes_after_grabber_drag() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     reset_fullscreen_state();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win: WindowConfig = WindowConfig::default();
@@ -772,7 +772,7 @@ fn app_shell_mobile_drawer_scrim_tap_closes_after_grabber_drag() {
 
 #[test]
 fn media_pdf_and_live_photo_ignore_hidden_or_out_of_bounds_gestures() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let pdf_sig: Signal<PdfDocument> = Signal::new(PdfDocument::sample_pdf());
     let live_sig: Signal<LivePhotoAsset> = Signal::new(LivePhotoAsset::sample_live_photo());
@@ -938,7 +938,7 @@ fn media_pdf_and_live_photo_ignore_hidden_or_out_of_bounds_gestures() {
 
 #[test]
 fn number_input_time_picker_pagination_and_resizable_boundary_safety() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let num_sig: Signal<i64> = Signal::new(i64::MAX);
     let time_sig: Signal<(u8, u8)> = Signal::new((255, 255));
@@ -1156,7 +1156,7 @@ fn inline_scrollable_wheel_chains_to_page_and_modal_backdrop_blocks() {
 
 #[test]
 fn all_buttons_and_backgrounded_text_components_vertically_center_labels() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     clear_provided_theme();
@@ -1380,7 +1380,7 @@ fn all_euv_and_bottom_nav_vector_icons_render_continuous_in_bounds_geometry() {
             }
         }
         let gpu_batch: DirectGpuFrameBatch =
-            compile_display_list_direct_gpu_batch(&display_list, None, None, 0);
+            NativeGpuDriver::compile_display_list_direct_gpu_batch(&display_list, None, None, 0);
         assert!(
             !gpu_batch.get_primitives().is_empty(),
             "icon {icon:?} must compile into GPU primitives"

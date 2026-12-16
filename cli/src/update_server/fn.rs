@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `io::Result<()>` - `Ok(())` when safe, or `InvalidInput`.
-pub fn validate_store_identifier(ident: &str) -> io::Result<()> {
+pub(crate) fn validate_store_identifier(ident: &str) -> io::Result<()> {
     validate_safe_identifier(ident, ERR_INVALID_STORE_IDENT)
 }
 
@@ -26,7 +26,7 @@ pub fn validate_store_identifier(ident: &str) -> io::Result<()> {
 ///
 /// - `Option<String>` - Normalized proxy base URL or prefix without trailing slash, if any.
 #[must_use]
-pub fn resolve_proxy_base_url(
+pub(crate) fn resolve_proxy_base_url(
     configured_proxy_base: &str,
     fwd_proto: Option<&str>,
     fwd_host: Option<&str>,
@@ -96,7 +96,7 @@ pub(crate) fn apply_update_cors_headers(ctx: &mut Context) {
 ///
 /// - `String` - Canonical SSE topic key.
 #[must_use]
-pub fn sse_topic_for_channel(project: &str, channel: &str) -> String {
+pub(crate) fn sse_topic_for_channel(project: &str, channel: &str) -> String {
     format!("{project}:{channel}")
 }
 
@@ -111,7 +111,7 @@ pub fn sse_topic_for_channel(project: &str, channel: &str) -> String {
 ///
 /// - `ByteRangeSpec` - Full, inclusive byte slice, or invalid range indicator.
 #[must_use]
-pub fn parse_http_byte_range(header: Option<&str>, total_len: usize) -> ByteRangeSpec {
+pub(crate) fn parse_http_byte_range(header: Option<&str>, total_len: usize) -> ByteRangeSpec {
     let Some(raw) = header else {
         return ByteRangeSpec::Full;
     };
@@ -239,10 +239,10 @@ pub(crate) fn parse_delivery_mode_token(raw: Option<&str>) -> DeliveryChannelMod
 /// - `&mut Server` - Hyperlane server instance receiving the routes.
 /// - `Arc<UpdateServerState>` - Shared update store and SSE pub/sub hub state.
 #[cfg(feature = "update-server")]
-pub fn register_update_routes(server: &mut Server, state: Arc<UpdateServerState>) {
+pub(crate) fn register_update_routes(server: &mut Server, state: Arc<UpdateServerState>) {
     let slot: &RwLock<Option<Arc<UpdateServerState>>> =
         DEFAULT_UPDATE_SERVER_STATE.get_or_init(|| RwLock::new(None));
-    if let Some(mut guard) = safe_rwlock_write(slot) {
+    if let Some(mut guard) = SafeSync::rwlock_write(slot) {
         *guard = Some(state);
     }
     let _: &mut Server = server
@@ -262,7 +262,7 @@ pub fn register_update_routes(server: &mut Server, state: Arc<UpdateServerState>
 ///
 /// - `io::Result<UpdateServerHandle>` - Running server handle or startup I/O error.
 #[cfg(feature = "update-server")]
-pub fn start_update_server(config: UpdateServerConfig) -> io::Result<UpdateServerHandle> {
+pub(crate) fn start_update_server(config: UpdateServerConfig) -> io::Result<UpdateServerHandle> {
     let mut store: UpdateStore = UpdateStore::new(config.get_store_root().clone());
     store.set_max_artifact_bytes(config.get_max_artifact_bytes());
     store.init_layout()?;
@@ -328,7 +328,9 @@ pub fn start_update_server(config: UpdateServerConfig) -> io::Result<UpdateServe
 ///
 /// - `io::Result<UpdateServerReport>` - Machine-readable server startup report.
 #[cfg(feature = "update-server")]
-pub fn run_update_server_blocking(config: UpdateServerConfig) -> io::Result<UpdateServerReport> {
+pub(crate) fn run_update_server_blocking(
+    config: UpdateServerConfig,
+) -> io::Result<UpdateServerReport> {
     let once: bool = config.get_once();
     let mut handle: UpdateServerHandle = start_update_server(config)?;
     let report: UpdateServerReport = handle.report(once);
@@ -361,7 +363,9 @@ pub fn run_update_server_blocking(config: UpdateServerConfig) -> io::Result<Upda
 ///
 /// - `io::Result<UpdateServerReport>` - Always returns `ErrorKind::Unsupported`.
 #[cfg(not(feature = "update-server"))]
-pub fn run_update_server_blocking(_config: UpdateServerConfig) -> io::Result<UpdateServerReport> {
+pub(crate) fn run_update_server_blocking(
+    _config: UpdateServerConfig,
+) -> io::Result<UpdateServerReport> {
     Err(Error::new(
         ErrorKind::Unsupported,
         ERR_UPDATE_SERVER_FEATURE_DISABLED,
@@ -403,7 +407,7 @@ pub(crate) fn register_server_state_for_addr(addr: SocketAddr, state: Arc<Update
     let map: &RwLock<HashMap<SocketAddr, Arc<UpdateServerState>>> =
         UPDATE_SERVER_REGISTRY.get_or_init(|| RwLock::new(HashMap::new()));
     let Some(mut guard): Option<RwLockWriteGuard<'_, HashMap<SocketAddr, Arc<UpdateServerState>>>> =
-        safe_rwlock_write(map)
+        SafeSync::rwlock_write(map)
     else {
         return;
     };
@@ -420,7 +424,7 @@ pub(crate) fn unregister_server_state_for_addr(addr: SocketAddr) {
     if let Some(map) = UPDATE_SERVER_REGISTRY.get() {
         let Some(mut guard): Option<
             RwLockWriteGuard<'_, HashMap<SocketAddr, Arc<UpdateServerState>>>,
-        > = safe_rwlock_write(map) else {
+        > = SafeSync::rwlock_write(map) else {
             return;
         };
         let _: Option<Arc<UpdateServerState>> = guard.remove(&addr);
@@ -442,13 +446,13 @@ pub(crate) fn resolve_server_state(stream: &Stream) -> Option<Arc<UpdateServerSt
         && let Some(map) = UPDATE_SERVER_REGISTRY.get()
     {
         let guard: RwLockReadGuard<'_, HashMap<SocketAddr, Arc<UpdateServerState>>> =
-            safe_rwlock_read(map)?;
+            SafeSync::rwlock_read(map)?;
         if let Some(found) = guard.get(&local_addr) {
             return Some(Arc::clone(found));
         }
     }
     let lock: &RwLock<Option<Arc<UpdateServerState>>> = DEFAULT_UPDATE_SERVER_STATE.get()?;
-    let guard: RwLockReadGuard<'_, Option<Arc<UpdateServerState>>> = safe_rwlock_read(lock)?;
+    let guard: RwLockReadGuard<'_, Option<Arc<UpdateServerState>>> = SafeSync::rwlock_read(lock)?;
     guard.clone()
 }
 
@@ -626,7 +630,7 @@ pub(crate) async fn send_hyperlane_bytes(
 ///
 /// - `bool` - `true` when the client already holds a matching entity tag (`304 Not Modified`).
 #[must_use]
-pub fn etag_matches_if_none_match(header: Option<&str>, current_etag: &str) -> bool {
+pub(crate) fn etag_matches_if_none_match(header: Option<&str>, current_etag: &str) -> bool {
     let Some(raw) = header else {
         return false;
     };
@@ -645,7 +649,8 @@ pub fn etag_matches_if_none_match(header: Option<&str>, current_etag: &str) -> b
             .unwrap_or(trimmed)
             .trim();
         let candidate: &str = without_weak.trim_matches('"');
-        if !candidate.is_empty() && constant_time_eq(candidate.as_bytes(), clean_current.as_bytes())
+        if !candidate.is_empty()
+            && DynamicCrypto::constant_time_eq(candidate.as_bytes(), clean_current.as_bytes())
         {
             return true;
         }
@@ -658,7 +663,7 @@ pub fn etag_matches_if_none_match(header: Option<&str>, current_etag: &str) -> b
 /// # Returns
 ///
 /// - `io::Result<String>` - 64-character lowercase hexadecimal signing secret.
-pub fn generate_signing_key_hex() -> io::Result<String> {
+pub(crate) fn generate_signing_key_hex() -> io::Result<String> {
     let mut seed_buf: Vec<u8> = Vec::with_capacity(128);
     #[cfg(unix)]
     {
@@ -683,8 +688,8 @@ pub fn generate_signing_key_hex() -> io::Result<String> {
         hasher.write_u64(seq);
         seed_buf.extend_from_slice(&hasher.finish().to_le_bytes());
     }
-    let digest: [u8; 32] = sha256_bytes(&seed_buf);
-    let hex_key: String = sha256_hex(&digest);
+    let digest: [u8; 32] = DynamicCrypto::sha256_bytes(&seed_buf);
+    let hex_key: String = DynamicCrypto::sha256_hex(&digest);
     Ok(hex_key)
 }
 
@@ -693,7 +698,7 @@ pub fn generate_signing_key_hex() -> io::Result<String> {
 /// # Returns
 ///
 /// - `io::Result<KeygenReport>` - Signing key and environment export snippet.
-pub fn generate_ota_keygen_report() -> io::Result<KeygenReport> {
+pub(crate) fn generate_ota_keygen_report() -> io::Result<KeygenReport> {
     let signing_key: String = generate_signing_key_hex()?;
     let export_hint: String = format!("export {DEFAULT_OTA_SIGNING_KEY_ENV}={signing_key}");
     Ok(KeygenReport::new(
@@ -713,7 +718,7 @@ pub fn generate_ota_keygen_report() -> io::Result<KeygenReport> {
 /// # Returns
 ///
 /// - `io::Result<OtaInitReport>` - Summary of created directories, generated key, and optional config path.
-pub fn init_ota_store(config: &OtaInitConfig) -> io::Result<OtaInitReport> {
+pub(crate) fn init_ota_store(config: &OtaInitConfig) -> io::Result<OtaInitReport> {
     validate_store_identifier(config.get_project())?;
     validate_store_identifier(config.get_channel())?;
     let store: UpdateStore = UpdateStore::new(config.get_store_root().clone());
@@ -772,7 +777,7 @@ pub fn init_ota_store(config: &OtaInitConfig) -> io::Result<OtaInitReport> {
 /// # Returns
 ///
 /// - `io::Result<DynamicWasmValidation>` - Verified ABI version, exports, SHA-256 digest, and byte length.
-pub fn validate_dynamic_wasm_bytes(wasm_bytes: &[u8]) -> io::Result<DynamicWasmValidation> {
+pub(crate) fn validate_dynamic_wasm_bytes(wasm_bytes: &[u8]) -> io::Result<DynamicWasmValidation> {
     if !wasm_bytes.starts_with(WASM_BINARY_MAGIC) {
         return Err(Error::new(
             ErrorKind::InvalidData,
@@ -786,20 +791,23 @@ pub fn validate_dynamic_wasm_bytes(wasm_bytes: &[u8]) -> io::Result<DynamicWasmV
         ));
     }
     let sandbox: WasmSandboxConfig = WasmSandboxConfig::default();
-    let parsed: WasmParsedModule =
-        parse_wasm_binary(wasm_bytes, &sandbox).map_err(|err: WasmDynamicError| {
+    let parsed: WasmParsedModule = WasmSandboxConfig::parse_binary(wasm_bytes, &sandbox).map_err(
+        |err: WasmDynamicError| {
             Error::new(
                 ErrorKind::InvalidData,
                 format!("{ERR_PUSH_INVALID_WASM}: {err}"),
             )
-        })?;
-    let abi_out: WasmExecutionOutput = execute_wasm_export(&parsed, WASM_EXPORT_ABI, &[], &sandbox)
-        .map_err(|err: WasmDynamicError| {
-            Error::new(
-                ErrorKind::InvalidData,
-                format!("{ERR_PUSH_INVALID_WASM}: {err}"),
-            )
-        })?;
+        },
+    )?;
+    let abi_out: WasmExecutionOutput =
+        WasmSandboxConfig::execute_export(&parsed, WASM_EXPORT_ABI, &[], &sandbox).map_err(
+            |err: WasmDynamicError| {
+                Error::new(
+                    ErrorKind::InvalidData,
+                    format!("{ERR_PUSH_INVALID_WASM}: {err}"),
+                )
+            },
+        )?;
     let mod_abi: u32 = abi_out.get_return_value().max(0) as u32;
     if mod_abi != DYNAMIC_HOST_ABI_V1 {
         return Err(Error::new(
@@ -818,7 +826,7 @@ pub fn validate_dynamic_wasm_bytes(wasm_bytes: &[u8]) -> io::Result<DynamicWasmV
     Ok(DynamicWasmValidation::new(
         mod_abi,
         exports,
-        sha256_hex(wasm_bytes),
+        DynamicCrypto::sha256_hex(wasm_bytes),
         wasm_bytes.len() as u64,
     ))
 }
@@ -832,7 +840,7 @@ pub fn validate_dynamic_wasm_bytes(wasm_bytes: &[u8]) -> io::Result<DynamicWasmV
 /// # Returns
 ///
 /// - `io::Result<OtaBuildReport>` - Build, validation, and optional publish summary.
-pub fn build_dynamic_wasm_widget(config: &OtaBuildConfig) -> io::Result<OtaBuildReport> {
+pub(crate) fn build_dynamic_wasm_widget(config: &OtaBuildConfig) -> io::Result<OtaBuildReport> {
     let manifest_dir: &Path = config.get_manifest_dir();
     let mut cargo_args: Vec<String> = vec![
         ARG_BUILD.to_string(),
@@ -980,7 +988,7 @@ fn locate_built_wasm_artifact(
 ///
 /// - `Vec<String>` - Deduplicated, sorted local LAN IPv4 address strings.
 #[must_use]
-pub fn detect_lan_ip_addresses() -> Vec<String> {
+pub(crate) fn detect_lan_ip_addresses() -> Vec<String> {
     let mut detected: BTreeSet<String> = BTreeSet::new();
     for probe in [OTA_LAN_PROBE_PRIMARY, OTA_LAN_PROBE_FALLBACK] {
         if let Ok(socket) = UdpSocket::bind(OTA_LAN_BIND_ANY)
@@ -1006,7 +1014,7 @@ pub fn detect_lan_ip_addresses() -> Vec<String> {
 ///
 /// - `io::Result<OtaDevReport>` - Startup summary with localhost and LAN URLs.
 #[cfg(feature = "update-server")]
-pub fn run_ota_dev_blocking(config: OtaDevConfig) -> io::Result<OtaDevReport> {
+pub(crate) fn run_ota_dev_blocking(config: OtaDevConfig) -> io::Result<OtaDevReport> {
     validate_store_identifier(config.get_project())?;
     validate_store_identifier(config.get_channel())?;
     let signing_key: String = if config.get_signing_key().trim().is_empty() {
@@ -1145,7 +1153,7 @@ pub fn run_ota_dev_blocking(config: OtaDevConfig) -> io::Result<OtaDevReport> {
 ///
 /// - `io::Result<OtaDevReport>` - Always returns `ErrorKind::Unsupported`.
 #[cfg(not(feature = "update-server"))]
-pub fn run_ota_dev_blocking(_config: OtaDevConfig) -> io::Result<OtaDevReport> {
+pub(crate) fn run_ota_dev_blocking(_config: OtaDevConfig) -> io::Result<OtaDevReport> {
     Err(Error::new(
         ErrorKind::Unsupported,
         ERR_UPDATE_SERVER_FEATURE_DISABLED,
@@ -1166,7 +1174,7 @@ pub fn run_ota_dev_blocking(_config: OtaDevConfig) -> io::Result<OtaDevReport> {
 /// # Returns
 ///
 /// - `io::Result<PublishReport>` - Atomic publish summary.
-pub fn push_watched_ota_source(
+pub(crate) fn push_watched_ota_source(
     store: &UpdateStore,
     watch_path: &Path,
     project_channel: (&str, &str),
@@ -1224,7 +1232,7 @@ pub fn push_watched_ota_source(
 fn compute_watch_fingerprint(watch_path: &Path) -> String {
     if watch_path.is_file() {
         return fs::read(watch_path)
-            .map(|bytes: Vec<u8>| sha256_hex(&bytes))
+            .map(|bytes: Vec<u8>| DynamicCrypto::sha256_hex(&bytes))
             .unwrap_or_default();
     }
     let snapshot: WatchSnapshot =
@@ -1238,7 +1246,7 @@ fn compute_watch_fingerprint(watch_path: &Path) -> String {
             stamp.get_size_bytes()
         ));
     }
-    sha256_hex(acc.as_bytes())
+    DynamicCrypto::sha256_hex(acc.as_bytes())
 }
 
 /// Audits an update store offline for signature authenticity, pointer consistency, and SHA-256 blob integrity.
@@ -1250,7 +1258,7 @@ fn compute_watch_fingerprint(watch_path: &Path) -> String {
 /// # Returns
 ///
 /// - `io::Result<OtaVerifyReport>` - Structured integrity audit report.
-pub fn verify_ota_store(config: &OtaVerifyConfig) -> io::Result<OtaVerifyReport> {
+pub(crate) fn verify_ota_store(config: &OtaVerifyConfig) -> io::Result<OtaVerifyReport> {
     let store: UpdateStore = UpdateStore::new(config.get_store_root().clone());
     store.verify_store(config)
 }
@@ -1268,7 +1276,7 @@ pub fn verify_ota_store(config: &OtaVerifyConfig) -> io::Result<OtaVerifyReport>
 /// # Returns
 ///
 /// - `io::Result<OtaReleaseDiff>` - Structured release comparison report.
-pub fn diff_ota_releases(
+pub(crate) fn diff_ota_releases(
     store_root: &Path,
     project: &str,
     channel: &str,
@@ -1288,7 +1296,7 @@ pub fn diff_ota_releases(
 /// # Returns
 ///
 /// - `io::Result<OtaGcReport>` - Summary of kept and reclaimed store artifacts.
-pub fn gc_ota_store(config: &OtaGcConfig) -> io::Result<OtaGcReport> {
+pub(crate) fn gc_ota_store(config: &OtaGcConfig) -> io::Result<OtaGcReport> {
     let store: UpdateStore = UpdateStore::new(config.get_store_root().clone());
     store.gc(config)
 }
@@ -1303,7 +1311,7 @@ pub fn gc_ota_store(config: &OtaGcConfig) -> io::Result<OtaGcReport> {
 /// # Returns
 ///
 /// - `io::Result<UpdateHealthResponse>` - Health payload with blob and channel counts.
-pub fn build_health_response(
+pub(crate) fn build_health_response(
     store: &UpdateStore,
     running: bool,
 ) -> io::Result<UpdateHealthResponse> {
@@ -1332,7 +1340,7 @@ pub fn build_health_response(
 ///
 /// - `Option<(String, String)>` - Validated `(project, channel)` pair if the path matches the v1 SSE route.
 #[must_use]
-pub fn parse_v1_events_path(path: &str) -> Option<(String, String)> {
+pub(crate) fn parse_v1_events_path(path: &str) -> Option<(String, String)> {
     let rest: &str = path.strip_prefix(OTA_PATH_V1_PROJECTS_PREFIX)?;
     let parts: Vec<&str> = rest.split('/').collect();
     if parts.len() != 4 || parts[1] != OTA_PATH_SEG_CHANNELS || parts[3] != OTA_PATH_SEG_EVENTS {
@@ -1360,7 +1368,7 @@ pub fn parse_v1_events_path(path: &str) -> Option<(String, String)> {
 ///
 /// - `Option<EmbeddedOtaResponse>` - `Some(response)` if `raw_target` matches a v1 OTA route, or `None` to fall through to static dev serving.
 #[must_use]
-pub fn handle_embedded_v1_ota_request(
+pub(crate) fn handle_embedded_v1_ota_request(
     store: &UpdateStore,
     method: &str,
     raw_target: &str,
@@ -1429,7 +1437,7 @@ pub fn handle_embedded_v1_ota_request(
                 OTA_HTTP_ERR_METHOD_NOT_ALLOWED.as_bytes().to_vec(),
             ));
         }
-        if !is_valid_sha256_hex(sha_raw) {
+        if !DynamicCrypto::is_valid_sha256_hex(sha_raw) {
             return Some(EmbeddedOtaResponse::new(
                 400,
                 OTA_HTTP_STATUS_BAD_REQUEST,

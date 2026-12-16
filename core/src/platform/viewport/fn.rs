@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `f32` - Validated scale factor in `[0.25, 16.0]`.
 #[must_use]
-pub fn clamp_viewport_scale(raw_scale: f32) -> f32 {
+pub(crate) fn clamp_viewport_scale(raw_scale: f32) -> f32 {
     if raw_scale.is_finite() && raw_scale > 0.0 {
         raw_scale.clamp(VIEWPORT_SCALE_MIN, VIEWPORT_SCALE_MAX)
     } else {
@@ -29,7 +29,7 @@ pub fn clamp_viewport_scale(raw_scale: f32) -> f32 {
 ///
 /// - `u32` - Lossless physical pixel extent (`>= 1`).
 #[must_use]
-pub fn compute_lossless_physical_dim(logical_extent: f64, scale_factor: f32) -> u32 {
+pub(crate) fn compute_lossless_physical_dim(logical_extent: f64, scale_factor: f32) -> u32 {
     let safe_logical: f64 = if logical_extent.is_finite() && logical_extent > 0.0 {
         logical_extent.max(1.0)
     } else {
@@ -58,7 +58,7 @@ pub fn compute_lossless_physical_dim(logical_extent: f64, scale_factor: f32) -> 
 ///
 /// - `(u32, u32)` - Maximum tile `(width, height)` obeying both `<= max_texture_dim` and `width * height <= max_surface_area`.
 #[must_use]
-pub fn compute_effective_tile_dims(
+pub(crate) fn compute_effective_tile_dims(
     physical_width: u32,
     physical_height: u32,
     limits: SurfaceTileLimit,

@@ -527,11 +527,369 @@ impl EuvFullscreenButton {
     ///
     /// - `NodeId` - Mounted icon-only fullscreen button root handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let scene: SceneHandle = ctx.get_scene().clone();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| self.mount_in_tree(tree, scene),
             NodeId::default(),
         )
+    }
+}
+
+/// Static associated API wrappers on `EuvFullscreenButton`.
+impl EuvFullscreenButton {
+    /// Renders the canonical `EuvEChart` outward diagonal expand vector icon inside `bounds` with safe `[3.5..20.5]` inset margins.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Target logical canvas bounding box.
+    /// - `&mut DisplayList` - Destination draw command list.
+    /// - `Color` - Foreground stroke and bracket fill color.
+    pub fn draw_expand_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+        draw_fullscreen_expand_icon(bounds, display_list, color)
+    }
+
+    /// Renders the canonical `EuvEChart` inward diagonal collapse vector icon inside `bounds` with safe `[3.5..20.5]` inset margins.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Target logical canvas bounding box.
+    /// - `&mut DisplayList` - Destination draw command list.
+    /// - `Color` - Foreground stroke and bracket fill color.
+    pub fn draw_collapse_icon(bounds: Rect, display_list: &mut DisplayList, color: Color) {
+        draw_fullscreen_collapse_icon(bounds, display_list, color)
+    }
+
+    /// Renders either the expand or collapse fullscreen vector icon selected by `mode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `EuvFullscreenButtonMode` - Active fullscreen button mode (`Enter` or `Exit`).
+    /// - `Rect` - Target logical canvas bounding box.
+    /// - `&mut DisplayList` - Destination draw command list.
+    /// - `Color` - Foreground icon color.
+    pub fn draw_icon(
+        mode: EuvFullscreenButtonMode,
+        bounds: Rect,
+        display_list: &mut DisplayList,
+        color: Color,
+    ) {
+        draw_fullscreen_icon(mode, bounds, display_list, color)
+    }
+
+    /// Resolves unified hover-invariant surface colors for `EuvFullscreenButton` across all 34 `(DesignScheme, ThemeMode)` pairs.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Live theme palette.
+    /// - `EuvFullscreenButtonMode` - Active fullscreen button mode (`Enter` or `Exit`).
+    /// - `bool` - Whether the pointer is hovering the button.
+    /// - `bool` - Whether the pointer is pressing the button.
+    ///
+    /// # Returns
+    ///
+    /// - `SurfaceColors` - Paired `(bg, fg, border)` with `>= 4.5:1` contrast and strictly hover-invariant `fg` and `border`.
+    #[must_use]
+    pub fn resolve_surface(
+        palette: ThemePalette,
+        mode: EuvFullscreenButtonMode,
+        hovered: bool,
+        pressed: bool,
+    ) -> SurfaceColors {
+        resolve_fullscreen_button_surface(palette, mode, hovered, pressed)
+    }
+
+    /// Resolves the default accessible label for `mode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `EuvFullscreenButtonMode` - Active fullscreen button mode.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - `"Fullscreen"` for `Enter`, `"Exit Fullscreen"` for `Exit`.
+    #[must_use]
+    pub const fn default_label(mode: EuvFullscreenButtonMode) -> &'static str {
+        fullscreen_button_default_label(mode)
+    }
+
+    /// Builds the canonical square icon-only `Style` shared by every fullscreen enter and exit button.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeTokens` - Live theme tokens.
+    /// - `EuvFullscreenButtonMode` - Active fullscreen button mode.
+    /// - `bool` - Whether the pointer is hovering the button.
+    /// - `bool` - Whether the pointer is pressing the button.
+    ///
+    /// # Returns
+    ///
+    /// - `Style` - Canonical `EuvEChart`-aligned square button style.
+    #[must_use]
+    pub fn base_style(
+        tokens: ThemeTokens,
+        mode: EuvFullscreenButtonMode,
+        hovered: bool,
+        pressed: bool,
+    ) -> Style {
+        fullscreen_button_base_style(tokens, mode, hovered, pressed)
+    }
+
+    /// Resolves safe-area-compliant `(top, right)` corner insets for floating fullscreen exit buttons.
+    ///
+    /// # Arguments
+    ///
+    /// - `Size` - Live logical viewport dimensions.
+    /// - `SafeAreaInsets` - Hardware safe-area insets reported by the host OS.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - Tuple `(top_inset, right_inset)` in logical pixels.
+    #[must_use]
+    pub fn resolve_corner_insets(viewport: Size, safe_area: SafeAreaInsets) -> (f32, f32) {
+        resolve_fullscreen_corner_insets(viewport, safe_area)
+    }
+
+    /// Resolves the canonical header/toolbar strip surface shared by CodeBlock, Mermaid, ECharts, Table, and fullscreen modals across all 34 themes.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Live theme palette.
+    ///
+    /// # Returns
+    ///
+    /// - `SurfaceColors` - Paired `(bg, fg, border)` with `>= 4.5:1` contrast.
+    #[must_use]
+    pub fn resolve_toolbar_header_surface(palette: ThemePalette) -> SurfaceColors {
+        resolve_toolbar_header_surface(palette)
+    }
+
+    /// Resolves the canonical hover-invariant surface for any toolbar button sharing a row with `EuvFullscreenButton`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Live theme palette.
+    /// - `bool` - Whether the pointer is hovering the button.
+    /// - `bool` - Whether the pointer is actively pressing the button.
+    ///
+    /// # Returns
+    ///
+    /// - `SurfaceColors` - Paired `(bg, fg, border)` strictly matching `EuvFullscreenButton`.
+    #[must_use]
+    pub fn resolve_toolbar_action_surface(
+        palette: ThemePalette,
+        hovered: bool,
+        pressed: bool,
+    ) -> SurfaceColors {
+        resolve_toolbar_action_surface(palette, hovered, pressed)
+    }
+
+    /// Resolves a WCAG AA contrast-safe success icon foreground color (`Check`) across resting, hovered, and pressed toolbar action surfaces.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemePalette` - Live theme palette.
+    ///
+    /// # Returns
+    ///
+    /// - `Color` - Success icon foreground color achieving `>= CONTRAST_MIN_TEXT` across all toolbar button states.
+    #[must_use]
+    pub fn resolve_toolbar_success_icon_color(palette: ThemePalette) -> Color {
+        resolve_toolbar_success_icon_color(palette)
+    }
+
+    /// Builds a canonical non-interactive metadata pill style (`RUST`, `12 L`, `FLOWCHART`) harmonizing with `EuvFullscreenButton` in the same toolbar row.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeTokens` - Live theme tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `Style` - Height- and border-matched toolbar badge style.
+    #[must_use]
+    pub fn toolbar_action_badge_style(tokens: ThemeTokens) -> Style {
+        toolbar_action_badge_style(tokens)
+    }
+
+    /// Builds a canonical interactive text or pill toolbar button style (`-`, `100%`, `+`) matching `EuvFullscreenButton` pixel-for-pixel across all 34 themes.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeTokens` - Live theme tokens.
+    /// - `bool` - When `true`, enforces square `control_sm x control_sm` dimensions; otherwise sizes to content with horizontal padding.
+    /// - `bool` - Whether the pointer is hovering the button.
+    /// - `bool` - Whether the pointer is pressing the button.
+    ///
+    /// # Returns
+    ///
+    /// - `Style` - Canonical interactive toolbar button style.
+    #[must_use]
+    pub fn toolbar_action_button_style(
+        tokens: ThemeTokens,
+        square: bool,
+        hovered: bool,
+        pressed: bool,
+    ) -> Style {
+        toolbar_action_button_style(tokens, square, hovered, pressed)
+    }
+
+    /// Mounts a reactive hover/press/theme-aware toolbar label button (`-`, `100%`, `+`) strictly matching `EuvFullscreenButton` colors across all 34 themes.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeTokens` - Base theme tokens.
+    /// - `LabelStr` - Initial button text label.
+    /// - `&'static str` - Accessible button label.
+    /// - `(bool, bool)` - Tuple `(monospace_font, square_size)`.
+    /// - `CallbackFn` - Click event callback closure.
+    ///
+    /// # Returns
+    ///
+    /// - `(NodeId, NodeId)` - Mounted `(button_root_node, label_text_node)` handles.
+    pub fn mount_toolbar_label_button<LabelStr, CallbackFn>(
+        tokens: ThemeTokens,
+        label: LabelStr,
+        a11y_label: &'static str,
+        layout_flags: (bool, bool),
+        on_click: CallbackFn,
+    ) -> (NodeId, NodeId)
+    where
+        LabelStr: Into<String>,
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        mount_toolbar_label_button(tokens, label, a11y_label, layout_flags, on_click)
+    }
+
+    /// Mounts a reactive hover/press/theme-aware square icon-only toolbar button directly inside an already-borrowed `SceneTree`, matching `EuvFullscreenButton` geometry, corner radius, shadow, icon box, and `OutlineSurface` colors across all 34 themes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable borrowed scene tree.
+    /// - `SceneHandle` - Scene handle used by reactive hover, press, and live theme updates.
+    /// - `ThemeTokens` - Base theme tokens.
+    /// - `LabelStr` - Initial accessible button label.
+    /// - `EventHandler` - Shared click event handler.
+    /// - `PaintFn` - Vector icon canvas draw callback.
+    ///
+    /// # Returns
+    ///
+    /// - `(NodeId, NodeId)` - Mounted `(button_root_node, icon_canvas_node)` handles.
+    pub fn mount_toolbar_icon_button_in_tree<LabelStr, PaintFn>(
+        tree: &mut SceneTree,
+        scene: SceneHandle,
+        base_tokens: ThemeTokens,
+        a11y_label: LabelStr,
+        on_click: EventHandler,
+        paint_icon: PaintFn,
+    ) -> (NodeId, NodeId)
+    where
+        LabelStr: Into<String>,
+        PaintFn: FnMut(Rect, &mut DisplayList) + 'static,
+    {
+        mount_toolbar_icon_button_in_tree(
+            tree,
+            scene,
+            base_tokens,
+            a11y_label,
+            on_click,
+            paint_icon,
+        )
+    }
+
+    /// Mounts a reactive hover/press/theme-aware square icon-only toolbar button into the ambient `Context`, matching `EuvFullscreenButton` across all 34 themes.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeTokens` - Base theme tokens.
+    /// - `LabelStr` - Initial accessible button label.
+    /// - `ClickFn` - Click event callback closure.
+    /// - `PaintFn` - Vector icon canvas draw callback.
+    ///
+    /// # Returns
+    ///
+    /// - `(NodeId, NodeId)` - Mounted `(button_root_node, icon_canvas_node)` handles.
+    pub fn mount_toolbar_icon_button<LabelStr, ClickFn, PaintFn>(
+        tokens: ThemeTokens,
+        a11y_label: LabelStr,
+        on_click: ClickFn,
+        paint_icon: PaintFn,
+    ) -> (NodeId, NodeId)
+    where
+        LabelStr: Into<String>,
+        ClickFn: FnMut(&Event) + 'static,
+        PaintFn: FnMut(Rect, &mut DisplayList) + 'static,
+    {
+        mount_toolbar_icon_button(tokens, a11y_label, on_click, paint_icon)
+    }
+
+    /// Synchronizes toolbar header chrome (`header`, `title`, `divider`, and `(badge, label)` pills) to `tokens` inside an already-borrowed `SceneTree`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable borrowed scene tree.
+    /// - `ThemeTokens` - Live theme tokens.
+    /// - `(NodeId, NodeId, NodeId)` - Tuple `(header_node, title_text_node, divider_node)`.
+    /// - `&[(NodeId, NodeId)]` - Slice of `(badge_container_node, badge_text_node)` pairs sharing `toolbar_action_badge_style`.
+    pub fn sync_toolbar_header_theme(
+        tree: &mut SceneTree,
+        tokens: ThemeTokens,
+        chrome_nodes: (NodeId, NodeId, NodeId),
+        badge_pairs: &[(NodeId, NodeId)],
+    ) {
+        sync_toolbar_header_theme(tree, tokens, chrome_nodes, badge_pairs)
+    }
+
+    /// Starts the unified smooth monotonic enter transition (`opacity 0 -> 1`, `scale 0.96 -> 1.0`, `MOTION_EASE_ENTER`) on a fullscreen portal without disturbing descendant transitions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut SceneTree` - Mutable scene tree.
+    /// - `NodeId` - Fullscreen portal node handle already set to `Display::Flex`.
+    pub fn animate_portal_enter(tree: &mut SceneTree, portal: NodeId) {
+        animate_fullscreen_portal_enter(tree, portal)
+    }
+
+    /// Starts the unified smooth monotonic exit transition (`opacity cur -> 0`, `scale cur -> 0.96`, `MOTION_EASE_EXIT`, `hide_on_complete = true`) on a fullscreen portal and releases pointer hit-testing immediately.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Context` - Active framework context used for deferred post-exit child cleanup.
+    /// - `NodeId` - Fullscreen portal node handle.
+    /// - `bool` - When `true`, clears portal children after the exit transition finishes if the portal remains hidden.
+    pub fn animate_portal_exit(ctx: &Context, portal: NodeId, clear_children_on_complete: bool) {
+        animate_fullscreen_portal_exit(ctx, portal, clear_children_on_complete)
+    }
+
+    /// Schedules (or reschedules) the unified 1.8s copy-feedback auto-reset timer, cancelling any prior pending reset stored in `timer_slot`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Context` - Active framework context owning the cross-platform timeout queue.
+    /// - `&Rc<Cell<u64>>` - Mutable slot tracking the most recent scheduled timer ID.
+    /// - `ResetFn` - One-shot closure restoring the copy button to its idle icon/label/a11y state.
+    pub fn schedule_copy_feedback_reset<ResetFn>(
+        ctx: &Context,
+        timer_slot: &Rc<Cell<u64>>,
+        on_reset: ResetFn,
+    ) where
+        ResetFn: FnOnce() + 'static,
+    {
+        schedule_copy_feedback_reset(ctx, timer_slot, on_reset)
+    }
+
+    /// Builds a relative-positioned inline game or 3D viewport frame style that anchors overlaid corner `EuvFullscreenButton` controls inside the frame across all 34 themes.
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeTokens` - Active design tokens supplying border and corner radius geometry.
+    /// - `f32` - Desired logical viewport frame height in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Style` - Relative-positioned clipped container style for inline game and 3D viewports.
+    #[must_use]
+    pub fn game_viewport_frame_style(tokens: ThemeTokens, height_px: f32) -> Style {
+        game_viewport_frame_style(tokens, height_px)
     }
 }

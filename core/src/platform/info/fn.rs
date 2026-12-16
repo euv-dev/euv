@@ -29,7 +29,7 @@ fn sanitize_inset_dp(value: f32) -> f32 {
 ///
 /// - `DisplayModeInfo` - Preferred mode carrying the highest refresh rate at the native resolution.
 #[must_use]
-pub fn select_highest_refresh_mode(
+pub(crate) fn select_highest_refresh_mode(
     current: DisplayModeInfo,
     supported: &[DisplayModeInfo],
 ) -> DisplayModeInfo {
@@ -68,7 +68,7 @@ pub fn select_highest_refresh_mode(
 ///
 /// - `FramePacingConfig` - Normalized adaptive refresh range and frame duration math.
 #[must_use]
-pub fn compute_frame_pacing(refresh_rate_hz: f32) -> FramePacingConfig {
+pub(crate) fn compute_frame_pacing(refresh_rate_hz: f32) -> FramePacingConfig {
     let preferred_hz: f32 = if refresh_rate_hz.is_finite() && refresh_rate_hz >= MIN_REFRESH_RATE_HZ
     {
         refresh_rate_hz.clamp(MIN_REFRESH_RATE_HZ, MAX_REFRESH_RATE_HZ)
@@ -105,7 +105,7 @@ pub fn compute_frame_pacing(refresh_rate_hz: f32) -> FramePacingConfig {
 ///
 /// - `SafeAreaInsets` - Sanitized safe-area insets (`0` on all edges in fullscreen; cleared top/cutout otherwise).
 #[must_use]
-pub fn resolve_mobile_safe_area(
+pub(crate) fn resolve_mobile_safe_area(
     visible: SafeAreaInsets,
     ignoring_visibility: SafeAreaInsets,
     cutout_bounding_top_dp: f32,
@@ -158,7 +158,7 @@ fn px_to_dp(px: i32, scale: f32) -> f32 {
 ///
 /// - `SafeAreaInsets` - Resolved logical-dp safe-area insets.
 #[must_use]
-pub fn resolve_safe_area_from_px(
+pub(crate) fn resolve_safe_area_from_px(
     visible_px: [i32; 4],
     ignoring_visibility_px: [i32; 4],
     cutout_max_bottom_px: i32,
@@ -202,7 +202,7 @@ pub fn resolve_safe_area_from_px(
 ///
 /// - `f32` - Exact finite inset in logical CSS pixels (`0.0` when unset, `"0px"`, unexpanded `env(...)`, negative, or non-finite).
 #[must_use]
-pub fn parse_css_safe_area_px(raw: &str) -> f32 {
+pub(crate) fn parse_css_safe_area_px(raw: &str) -> f32 {
     let trimmed: &str = raw.trim();
     if trimmed.is_empty() {
         return 0.0;
@@ -239,7 +239,12 @@ pub fn parse_css_safe_area_px(raw: &str) -> f32 {
 ///
 /// - `SafeAreaInsets` - Sanitized browser safe-area insets.
 #[must_use]
-pub fn parse_web_safe_area_css(top: &str, right: &str, bottom: &str, left: &str) -> SafeAreaInsets {
+pub(crate) fn parse_web_safe_area_css(
+    top: &str,
+    right: &str,
+    bottom: &str,
+    left: &str,
+) -> SafeAreaInsets {
     SafeAreaInsets::new(
         parse_css_safe_area_px(top),
         parse_css_safe_area_px(right),
@@ -262,7 +267,7 @@ pub fn parse_web_safe_area_css(top: &str, right: &str, bottom: &str, left: &str)
 ///
 /// - `SafeAreaInsets` - Effective safe-area insets reflecting actual obstructions over the `<canvas>`.
 #[must_use]
-pub fn sanitize_web_safe_area_insets(
+pub(crate) fn sanitize_web_safe_area_insets(
     raw: SafeAreaInsets,
     is_standalone_or_fullscreen: bool,
     viewport_height: f32,

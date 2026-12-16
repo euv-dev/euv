@@ -58,7 +58,7 @@ impl EuvBadge {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -123,7 +123,7 @@ impl EuvAlert {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -670,7 +670,7 @@ impl EuvVirtualList {
     where
         CallbackFn: FnMut(usize) -> NodeId + 'static,
     {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let live_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = live_tok.get_palette();
         let geometry: ThemeGeometry = live_tok.get_geometry();
@@ -753,7 +753,7 @@ impl EuvVirtualList {
             let window_cleanup: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
             let pending_cleanup: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&pending_retired_nodes);
             let scene_cleanup: SceneHandle = scene_for_rows.clone();
-            on_cleanup(move || {
+            ReactiveRuntime::on_cleanup(move || {
                 if let Ok(mut guard) = window_cleanup.try_borrow_mut() {
                     while let Some((_, row_scope, _)) = guard.pop_front() {
                         row_scope.dispose();
@@ -829,8 +829,8 @@ impl EuvVirtualList {
                 let suffix_len: usize = suffix_end.saturating_sub(suffix_start);
                 built_rows.clear();
                 let build_ok: bool = if prefix_len > 0 || suffix_len > 0 {
-                    untracked(|| {
-                        with_context(ctx_for_rows.clone(), || {
+                    ReactiveRuntime::untracked(|| {
+                        Context::with(ctx_for_rows.clone(), || {
                             match builder_for_effect.try_borrow_mut() {
                                 Ok(mut build_row) => {
                                     for idx in prefix_start..prefix_end {
@@ -1049,7 +1049,7 @@ impl EuvVirtualList {
         Init: FnMut() -> (NodeId, TextValue) + 'static,
         Bind: FnMut(&mut TextValue, usize, &mut SceneTree) + 'static,
     {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let live_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = live_tok.get_palette();
         let geometry: ThemeGeometry = live_tok.get_geometry();
@@ -1101,8 +1101,8 @@ impl EuvVirtualList {
         let max_pool_slots: usize = vis_count.saturating_add(1).min(total_items);
         let spare_pool_rc: Rc<RefCell<Vec<(NodeId, TextValue)>>> =
             Rc::new(RefCell::new(Vec::with_capacity(max_pool_slots)));
-        untracked(|| {
-            with_context(ctx.clone(), || {
+        ReactiveRuntime::untracked(|| {
+            Context::with(ctx.clone(), || {
                 if let Ok(mut pool_guard) = spare_pool_rc.try_borrow_mut() {
                     for _ in 0..max_pool_slots {
                         pool_guard.push(create_row());
@@ -1114,7 +1114,7 @@ impl EuvVirtualList {
         let scene_for_cleanup: SceneHandle = ctx.get_scene().clone();
         let spare_for_cleanup: Rc<RefCell<Vec<(NodeId, TextValue)>>> = Rc::clone(&spare_pool_rc);
         let (vlist_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            on_cleanup(move || {
+            ReactiveRuntime::on_cleanup(move || {
                 let detached: Vec<(NodeId, TextValue)> =
                     if let Ok(mut guard) = spare_for_cleanup.try_borrow_mut() {
                         take(&mut *guard)
@@ -1369,8 +1369,8 @@ impl EuvVirtualListHandle {
         let Some(slot) = slot_opt else {
             return false;
         };
-        let built_opt: Option<(Scope, NodeId)> = untracked(|| {
-            with_context(ctx.clone(), || {
+        let built_opt: Option<(Scope, NodeId)> = ReactiveRuntime::untracked(|| {
+            Context::with(ctx.clone(), || {
                 builder.try_borrow_mut().ok().map(
                     |mut build_row: RefMut<'_, dyn FnMut(usize) -> NodeId + 'static>| {
                         Scope::run(|_: Scope| build_row(index))
@@ -1760,7 +1760,7 @@ impl EuvTable {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = tokens.get_palette();
@@ -1943,7 +1943,7 @@ impl EuvTable {
                         (),
                     );
                     let (ov_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                        on_cleanup(move || {
+                        ReactiveRuntime::on_cleanup(move || {
                             if fs_cleanup.replace(false) {
                                 exit_fullscreen();
                             }
@@ -1971,7 +1971,7 @@ impl EuvTable {
                                             .set_height(Length::Number(vh));
                                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                         tree_ref.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                        notify_frame_needed();
+                                        Context::notify_frame_needed();
                                     }
                                 },
                                 (),
@@ -2028,7 +2028,7 @@ impl EuvTable {
                                 let vp_now: Size = vp_sig.get_untracked();
                                 let vw: f32 = vp_now.get_width().max(1.0);
                                 let vh: f32 = vp_now.get_height().max(1.0);
-                                let modal_card: NodeId = with_context(ctx_build.clone(), || {
+                                let modal_card: NodeId = Context::with(ctx_build.clone(), || {
                                     Self::mount_fullscreen_modal_card(
                                         &ctx_build,
                                         base_tokens,
@@ -2073,7 +2073,7 @@ impl EuvTable {
                                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                             blend_factor
                                                 .mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                            notify_frame_needed();
+                                            Context::notify_frame_needed();
                                             true
                                         },
                                         false,
@@ -2092,7 +2092,7 @@ impl EuvTable {
                                     let _: bool = fs_open.set_if_changed(false);
                                 }
                                 in_enter_guard.set(false);
-                                notify_frame_needed();
+                                Context::notify_frame_needed();
                             } else {
                                 in_enter_guard.set(false);
                                 if fs_acquired.replace(false) {

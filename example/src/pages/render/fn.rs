@@ -75,7 +75,7 @@ pub(crate) fn mount_render_vector_card(
         format!("Demo Preview Pipeline: {mode_name} (Widget-Scoped — Global App Unchanged)")
     };
     let paint_preview = move |bounds: Rect, display_list: &mut DisplayList| {
-        let live: ThemeTokens = live_tokens_untracked(tokens);
+        let live: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let lp: ThemePalette = live.get_palette();
         let mode: usize = mode_idx.get_untracked();
         let border_width: f32 = bounds.get_width().max(120.0);
@@ -256,7 +256,7 @@ pub(crate) fn mount_render_blur_card(
     let geometry: ThemeGeometry = tokens.get_geometry();
     let mut glass_id: NodeId = NodeId::default();
     let paint_backdrop = move |bounds: Rect, display_list: &mut DisplayList| {
-        let live: ThemeTokens = live_tokens_untracked(tokens);
+        let live: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let lp: ThemePalette = live.get_palette();
         let border_width: f32 = bounds.get_width().max(80.0);
         let bh: f32 = bounds.get_height().max(80.0);
@@ -286,7 +286,7 @@ pub(crate) fn mount_render_blur_card(
         });
     };
     let glass_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live.get_palette();
         let lg: ThemeGeometry = live.get_geometry();
         style! {
@@ -302,7 +302,7 @@ pub(crate) fn mount_render_blur_card(
         }
     };
     let glass_title_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(14.0))
@@ -312,7 +312,7 @@ pub(crate) fn mount_render_blur_card(
         }
     };
     let glass_sub_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -386,7 +386,7 @@ pub(crate) fn mount_render_shadow_card(shadow_idx: Signal<usize>, tokens: ThemeT
     let palette: ThemePalette = tokens.get_palette();
     let geometry: ThemeGeometry = tokens.get_geometry();
     let tile_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live.get_palette();
         let lg: ThemeGeometry = live.get_geometry();
         let sh: Shadow = match shadow_idx.get() {
@@ -407,7 +407,7 @@ pub(crate) fn mount_render_shadow_card(shadow_idx: Signal<usize>, tokens: ThemeT
         }
     };
     let tile_title_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(14.0))
@@ -416,7 +416,7 @@ pub(crate) fn mount_render_shadow_card(shadow_idx: Signal<usize>, tokens: ThemeT
         }
     };
     let tile_meta_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -425,7 +425,7 @@ pub(crate) fn mount_render_shadow_card(shadow_idx: Signal<usize>, tokens: ThemeT
         }
     };
     let shadow_meta = move || -> String {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lg: ThemeGeometry = live.get_geometry();
         let (tier, sh): (&str, Shadow) = match shadow_idx.get() {
             0 => (RENDER_SHADOW_OPT_SM, lg.get_shadow_sm()),
@@ -484,7 +484,7 @@ pub(crate) fn mount_render_shadow_card(shadow_idx: Signal<usize>, tokens: ThemeT
 /// - `NodeId` - Mounted card node.
 pub(crate) fn mount_render_gradient_card(angle_idx: Signal<usize>, tokens: ThemeTokens) -> NodeId {
     let grad_box_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live.get_palette();
         let lg: ThemeGeometry = live.get_geometry();
         let angle: f32 = render_gradient_angle(angle_idx.get());
@@ -504,7 +504,7 @@ pub(crate) fn mount_render_gradient_card(angle_idx: Signal<usize>, tokens: Theme
         }
     };
     let grad_caption_box_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live.get_palette();
         let lg: ThemeGeometry = live.get_geometry();
         style! {
@@ -519,7 +519,7 @@ pub(crate) fn mount_render_gradient_card(angle_idx: Signal<usize>, tokens: Theme
         }
     };
     let grad_title_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(14.0))
@@ -528,7 +528,7 @@ pub(crate) fn mount_render_gradient_card(angle_idx: Signal<usize>, tokens: Theme
         }
     };
     let grad_meta_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
@@ -581,7 +581,7 @@ pub(crate) fn mount_render_damage_card(
     let geometry: ThemeGeometry = tokens.get_geometry();
     let mut damage_canvas_id: NodeId = NodeId::default();
     let paint_damage = move |bounds: Rect, display_list: &mut DisplayList| {
-        let live: ThemeTokens = live_tokens_untracked(tokens);
+        let live: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
         let lp: ThemePalette = live.get_palette();
         let pulse: u32 = pulse_sig.get_untracked();
         let cols: usize = 4;
@@ -688,12 +688,13 @@ pub(crate) fn mount_render_damage_card(
 ///
 /// - `NodeId` - Mounted shader precompilation card node.
 pub(crate) fn mount_render_shader_cache_card(tokens: ThemeTokens) -> NodeId {
-    let initial_report: Option<ShaderPrecompileReport> = shader_precompile_status();
+    let initial_report: Option<ShaderPrecompileReport> =
+        NativeGpuDriver::shader_precompile_status();
     let report_sig: Signal<Option<ShaderPrecompileReport>> = Signal::new(initial_report);
     let summary_text = move || -> String {
         if let Some(report) = report_sig.get() {
             report.summary_line()
-        } else if is_shader_precompile_in_flight() {
+        } else if NativeGpuDriver::is_shader_precompile_in_flight() {
             "Compiling GPU shader pipelines on background worker thread...".to_string()
         } else {
             RENDER_SHADER_STATUS_PENDING.to_string()
@@ -717,7 +718,7 @@ pub(crate) fn mount_render_shader_cache_card(tokens: ThemeTokens) -> NodeId {
         } else {
             format!(
                 "Target Backend: {:?} · Registered Shaders: {} (UI, Blur, 3D PBR, Ocean)",
-                default_native_gpu_backend(),
+                NativeGpuDriver::default_native_backend(),
                 ShaderProgramId::all().len(),
             )
         }
@@ -745,18 +746,19 @@ pub(crate) fn mount_render_shader_cache_card(tokens: ThemeTokens) -> NodeId {
         }
     };
     let on_precompile_now = move |_: &Event| {
-        let report: ShaderPrecompileReport = precompile_shaders(default_native_gpu_backend());
+        let report: ShaderPrecompileReport =
+            NativeGpuDriver::precompile_shaders(NativeGpuDriver::default_native_backend());
         let _: bool = report_sig.set(Some(report));
     };
     let on_warmup_async = move |_: &Event| {
-        precompile_shaders_async(default_native_gpu_backend());
-        let status: Option<ShaderPrecompileReport> = shader_precompile_status();
+        NativeGpuDriver::precompile_shaders_async(NativeGpuDriver::default_native_backend());
+        let status: Option<ShaderPrecompileReport> = NativeGpuDriver::shader_precompile_status();
         if status.is_some() {
             let _: bool = report_sig.set(status);
         }
     };
     let primary_mono_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.5))
@@ -766,7 +768,7 @@ pub(crate) fn mount_render_shader_cache_card(tokens: ThemeTokens) -> NodeId {
         }
     };
     let muted_mono_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(11.5))
@@ -827,9 +829,9 @@ pub(crate) fn mount_render_shader_cache_card(tokens: ThemeTokens) -> NodeId {
 /// # Returns
 ///
 /// - `NodeId` - Mounted rendering page node.
-pub fn mount_render_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_render_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let mode_idx: Signal<usize> = state.get_render_mode_index();
     let blur_idx: Signal<usize> = Signal::new(2);
     let shadow_idx: Signal<usize> = Signal::new(2);

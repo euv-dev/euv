@@ -272,7 +272,7 @@ extern "C" fn terminal_sigwinch_handler(_sig: i32) {
 }
 
 /// Signals a `SIGWINCH` resize wakeup across both the atomic flag and the Unix self-pipe.
-pub fn terminal_signal_sigwinch_wakeup() {
+pub(crate) fn terminal_signal_sigwinch_wakeup() {
     #[cfg(unix)]
     {
         let (_, write_fd): (i32, i32) = terminal_ensure_sigwinch_pipe();
@@ -292,7 +292,7 @@ pub fn terminal_signal_sigwinch_wakeup() {
 }
 
 /// Installs the Unix `SIGWINCH` signal handler and wakeup self-pipe once per process (no-op on non-Unix targets).
-pub fn terminal_install_sigwinch_handler() {
+pub(crate) fn terminal_install_sigwinch_handler() {
     #[cfg(unix)]
     {
         let _: (i32, i32) = terminal_ensure_sigwinch_pipe();
@@ -311,7 +311,7 @@ pub fn terminal_install_sigwinch_handler() {
 ///
 /// - `bool` - `true` if a `SIGWINCH` signal arrived since the last check.
 #[must_use]
-pub fn terminal_take_sigwinch_resized() -> bool {
+pub(crate) fn terminal_take_sigwinch_resized() -> bool {
     #[cfg(unix)]
     {
         let read_fd: i32 = TERMINAL_SIGWINCH_PIPE_READ.load(Ordering::Acquire);
@@ -330,7 +330,7 @@ pub fn terminal_take_sigwinch_resized() -> bool {
 ///
 /// - `bool` - `true` when input or a `SIGWINCH` wakeup became ready before timeout.
 #[must_use]
-pub fn terminal_wait_pty_event(timeout_ms: i32) -> bool {
+pub(crate) fn terminal_wait_pty_event(timeout_ms: i32) -> bool {
     #[cfg(unix)]
     {
         let (pipe_read_fd, _): (i32, i32) = terminal_ensure_sigwinch_pipe();
@@ -399,7 +399,7 @@ pub fn terminal_wait_pty_event(timeout_ms: i32) -> bool {
 ///
 /// - `bool` - `true` when connected to a live terminal device.
 #[must_use]
-pub fn terminal_fd_is_tty(fd: i32) -> bool {
+pub(crate) fn terminal_fd_is_tty(fd: i32) -> bool {
     #[cfg(unix)]
     {
         // SAFETY: `isatty` is safe for any integer file descriptor.
@@ -438,7 +438,7 @@ pub fn terminal_fd_is_tty(fd: i32) -> bool {
 ///
 /// - `(u16, u16)` - Clamped `(cols, rows)` with at least `(1, 1)`.
 #[must_use]
-pub fn terminal_query_pty_size() -> (u16, u16) {
+pub(crate) fn terminal_query_pty_size() -> (u16, u16) {
     #[cfg(unix)]
     {
         // SAFETY: Zero-initialized `UnixWinsize` populated by standard POSIX `TIOCGWINSZ` ioctl.
@@ -502,7 +502,7 @@ pub fn terminal_query_pty_size() -> (u16, u16) {
 ///
 /// - `TerminalTtyProbe` - Normalized terminal environment probe.
 #[must_use]
-pub fn terminal_probe_tty() -> TerminalTtyProbe {
+pub(crate) fn terminal_probe_tty() -> TerminalTtyProbe {
     let stdin_tty: bool = terminal_fd_is_tty(UNIX_STDIN_FD);
     let stdout_tty: bool = terminal_fd_is_tty(UNIX_STDOUT_FD);
     let stderr_tty: bool = terminal_fd_is_tty(UNIX_STDERR_FD);
@@ -639,7 +639,7 @@ pub(crate) fn terminal_win32_restore_vt_mode(modes: (u32, u32)) {
 ///
 /// - `Vec<u8>` - Raw bytes read from the terminal input stream (empty when no input ready).
 #[must_use]
-pub fn terminal_read_pty_bytes(timeout_ms: i32) -> Vec<u8> {
+pub(crate) fn terminal_read_pty_bytes(timeout_ms: i32) -> Vec<u8> {
     #[cfg(unix)]
     {
         if !terminal_fd_is_tty(UNIX_STDIN_FD) {

@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `Vec3` - Transformed 3D vector.
 #[must_use]
-pub fn mul_mat3_vec3(matrix: [[f32; 3]; 3], vector: Vec3) -> Vec3 {
+pub(crate) fn mul_mat3_vec3(matrix: [[f32; 3]; 3], vector: Vec3) -> Vec3 {
     let vx: f32 = vector.get_x();
     let vy: f32 = vector.get_y();
     let vz: f32 = vector.get_z();
@@ -33,7 +33,7 @@ pub fn mul_mat3_vec3(matrix: [[f32; 3]; 3], vector: Vec3) -> Vec3 {
 ///
 /// - `(Vec3, Vec3, Vec3)` - Right-handed orthonormal basis `(t1, t2, n)`.
 #[must_use]
-pub fn ltc_tangent_frame(normal: Vec3, view_dir: Vec3) -> (Vec3, Vec3, Vec3) {
+pub(crate) fn ltc_tangent_frame(normal: Vec3, view_dir: Vec3) -> (Vec3, Vec3, Vec3) {
     let unit_n: Vec3 = normal.normalize();
     let unit_v: Vec3 = view_dir.normalize();
     let proj: Vec3 = unit_v.sub(unit_n.scale(unit_v.dot(unit_n)));
@@ -62,7 +62,7 @@ pub fn ltc_tangent_frame(normal: Vec3, view_dir: Vec3) -> (Vec3, Vec3, Vec3) {
 ///
 /// - `usize` - Number of valid vertices written to `output` (`0` when completely below horizon).
 #[must_use]
-pub fn clip_polygon_to_horizon(input: &[Vec3], output: &mut [Vec3]) -> usize {
+pub(crate) fn clip_polygon_to_horizon(input: &[Vec3], output: &mut [Vec3]) -> usize {
     let count: usize = input.len();
     if count < 3 || output.is_empty() {
         return 0;
@@ -107,7 +107,7 @@ pub fn clip_polygon_to_horizon(input: &[Vec3], output: &mut [Vec3]) -> usize {
 ///
 /// - `([Vec3; 5], usize)` - Clipped vertex array and active vertex count (`0`, `3`, `4`, or `5`).
 #[must_use]
-pub fn clip_quad_to_horizon(vertices: [Vec3; 4]) -> ([Vec3; 5], usize) {
+pub(crate) fn clip_quad_to_horizon(vertices: [Vec3; 4]) -> ([Vec3; 5], usize) {
     let mut out: [Vec3; 5] = [Vec3::zero(); 5];
     let count: usize = clip_polygon_to_horizon(&vertices, &mut out);
     (out, count)
@@ -124,7 +124,7 @@ pub fn clip_quad_to_horizon(vertices: [Vec3; 4]) -> ([Vec3; 5], usize) {
 ///
 /// - `Vec3` - Vector irradiance edge contribution `acos(a·b) * (a × b) / |a × b|`.
 #[must_use]
-pub fn integrate_edge_vector(vertex_a: Vec3, vertex_b: Vec3) -> Vec3 {
+pub(crate) fn integrate_edge_vector(vertex_a: Vec3, vertex_b: Vec3) -> Vec3 {
     let cos_theta: f32 = vertex_a.dot(vertex_b).clamp(-1.0, 1.0);
     let cross_ab: Vec3 = vertex_a.cross(vertex_b);
     let sin_theta: f32 = cross_ab.length();
@@ -152,7 +152,11 @@ pub fn integrate_edge_vector(vertex_a: Vec3, vertex_b: Vec3) -> Vec3 {
 ///
 /// - `f32` - Normalized cosine-weighted solid-angle integral in `[0.0, 1.0]`.
 #[must_use]
-pub fn integrate_ltc_polygon(vertices: &[Vec3], inv_matrix: [[f32; 3]; 3], two_sided: bool) -> f32 {
+pub(crate) fn integrate_ltc_polygon(
+    vertices: &[Vec3],
+    inv_matrix: [[f32; 3]; 3],
+    two_sided: bool,
+) -> f32 {
     if vertices.len() < 3 {
         return 0.0;
     }
@@ -209,7 +213,7 @@ pub fn integrate_ltc_polygon(vertices: &[Vec3], inv_matrix: [[f32; 3]; 3], two_s
 ///
 /// - `f32` - Normalized tube irradiance form factor in `[0.0, 1.0]`.
 #[must_use]
-pub fn evaluate_ltc_segment_line_integral(
+pub(crate) fn evaluate_ltc_segment_line_integral(
     point_a: Vec3,
     point_b: Vec3,
     tube_radius: f32,

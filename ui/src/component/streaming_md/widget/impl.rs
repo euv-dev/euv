@@ -136,7 +136,7 @@ impl EuvStreamingMarkdown {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let content_sig: Signal<String> = self.get_content();
@@ -389,7 +389,7 @@ impl EuvStreamingMarkdown {
                     let found: Option<CitationSource> = list_snapshot
                         .into_iter()
                         .find(|item: &CitationSource| item.get_index() == idx);
-                    let card_node: NodeId = with_context(ctx_pop.clone(), || {
+                    let card_node: NodeId = Context::with(ctx_pop.clone(), || {
                         mount_citation_popover_card(
                             idx,
                             found,
@@ -541,7 +541,7 @@ impl EuvStreamingMarkdown {
                 };
                 mounted_committed.set(next_committed_total);
                 if full_reset {
-                    let rebuilt_nodes: Vec<NodeId> = with_context(ctx_stream.clone(), || {
+                    let rebuilt_nodes: Vec<NodeId> = Context::with(ctx_stream.clone(), || {
                         new_committed_blocks
                             .iter()
                             .map(|blk: &StreamingMdBlock| {
@@ -558,7 +558,7 @@ impl EuvStreamingMarkdown {
                     });
                     handle_stream.replace_children_safe(committed_host, rebuilt_nodes);
                 } else if !new_committed_blocks.is_empty() {
-                    let added_nodes: Vec<NodeId> = with_context(ctx_stream.clone(), || {
+                    let added_nodes: Vec<NodeId> = Context::with(ctx_stream.clone(), || {
                         new_committed_blocks
                             .iter()
                             .map(|blk: &StreamingMdBlock| {
@@ -733,7 +733,7 @@ impl EuvStreamingMarkdown {
                     }
                     TailUpdatePlan::Remount { blocks } => {
                         let mut next_slot: LiveTailSlot = LiveTailSlot::None;
-                        let tail_nodes: Vec<NodeId> = with_context(ctx_stream.clone(), || {
+                        let tail_nodes: Vec<NodeId> = Context::with(ctx_stream.clone(), || {
                             let mut out: Vec<NodeId> = Vec::with_capacity(blocks.len() + 1);
                             if blocks.len() == 1 {
                                 match blocks[0].get_kind() {
@@ -904,7 +904,7 @@ impl EuvStreamingMarkdown {
                         .ok()
                         .map(|guard: Ref<'_, (Vec<StreamingMdBlock>, bool)>| guard.0.clone())
                         .unwrap_or_default();
-                    let tail_nodes: Vec<NodeId> = with_context(ctx_stream.clone(), || {
+                    let tail_nodes: Vec<NodeId> = Context::with(ctx_stream.clone(), || {
                         let mut out: Vec<NodeId> = fallback_blocks
                             .iter()
                             .map(|blk: &StreamingMdBlock| {

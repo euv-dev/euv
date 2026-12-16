@@ -459,7 +459,7 @@ impl HmrHub {
         let next_rev: u64 = revision.fetch_add(1, Ordering::AcqRel) + 1;
         let ui_event: HmrEvent = HmrEvent::new(next_rev, kind, message, changed_files);
         let Some(mut guard): Option<RwLockWriteGuard<'_, Option<HmrEvent>>> =
-            safe_rwlock_write(last_event)
+            SafeSync::rwlock_write(last_event)
         else {
             return next_rev;
         };
@@ -476,7 +476,7 @@ impl HmrHub {
     pub fn set_ota_state(&self, next_state: OtaBundleState) {
         let Self { ota_state, .. } = self;
         let Some(mut guard): Option<RwLockWriteGuard<'_, OtaBundleState>> =
-            safe_rwlock_write(ota_state)
+            SafeSync::rwlock_write(ota_state)
         else {
             return;
         };
@@ -495,7 +495,7 @@ impl HmrHub {
     #[must_use]
     pub fn current_event(&self) -> Option<HmrEvent> {
         let Self { last_event, .. } = self;
-        let guard: RwLockReadGuard<'_, Option<HmrEvent>> = safe_rwlock_read(last_event)?;
+        let guard: RwLockReadGuard<'_, Option<HmrEvent>> = SafeSync::rwlock_read(last_event)?;
         guard.clone()
     }
 
@@ -511,7 +511,7 @@ impl HmrHub {
     #[must_use]
     pub fn ota_snapshot(&self) -> Option<OtaBundleState> {
         let Self { ota_state, .. } = self;
-        let guard: RwLockReadGuard<'_, OtaBundleState> = safe_rwlock_read(ota_state)?;
+        let guard: RwLockReadGuard<'_, OtaBundleState> = SafeSync::rwlock_read(ota_state)?;
         Some(guard.clone())
     }
 

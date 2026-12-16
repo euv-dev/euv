@@ -396,7 +396,7 @@ fn apple_ios_and_watchos_host_generation_preserves_plist_and_dynamic_version() {
 fn harmony_all_form_factors_and_atomic_service_generation() {
     let root: PathBuf = create_temp_workspace("harmony-gen", "1.4.2");
     assert_eq!(
-        parse_harmony_device_kind("pc").unwrap(),
+        Cli::parse_harmony_device_kind("pc").unwrap(),
         HarmonyDeviceKind::Pc2In1
     );
     assert_eq!(
@@ -417,7 +417,7 @@ fn harmony_all_form_factors_and_atomic_service_generation() {
         "tv",
         "car",
     ] {
-        let kind: HarmonyDeviceKind = parse_harmony_device_kind(raw_device).unwrap();
+        let kind: HarmonyDeviceKind = Cli::parse_harmony_device_kind(raw_device).unwrap();
         let mut cfg: HarmonyBuildConfig = HarmonyBuildConfig::default();
         let _: &mut HarmonyBuildConfig = cfg
             .set_workspace_root(root.clone())
@@ -511,17 +511,17 @@ fn shared_wasm_host_glue_patches_vendor_wasm_and_omits_simd_opt() {
 #[test]
 fn miniapp_quickapp_and_wearable_projects_generate_all_ecosystems() {
     let root: PathBuf = create_temp_workspace("ecosystems", "3.1.4");
-    assert_eq!(parse_miniapp_vendors("all").unwrap().len(), 13);
+    assert_eq!(Cli::parse_miniapp_vendors("all").unwrap().len(), 13);
     assert_eq!(
-        parse_miniapp_vendors("wx").unwrap(),
+        Cli::parse_miniapp_vendors("wx").unwrap(),
         vec![MiniAppVendor::Wechat]
     );
     assert_eq!(
-        parse_miniapp_vendors("lark").unwrap(),
+        Cli::parse_miniapp_vendors("lark").unwrap(),
         vec![MiniAppVendor::Feishu]
     );
     assert_eq!(
-        parse_miniapp_vendors("atomic").unwrap(),
+        Cli::parse_miniapp_vendors("atomic").unwrap(),
         vec![MiniAppVendor::HarmonyAtomic]
     );
     let mut mini_cfg: MiniAppBuildConfig = MiniAppBuildConfig::default();
@@ -545,7 +545,7 @@ fn miniapp_quickapp_and_wearable_projects_generate_all_ecosystems() {
         fs::read_to_string(alipay_dir.join("pages/index/index.axml")).unwrap();
     assert!(alipay_axml.contains("onTouchStart=\"onTouchStart\""));
     assert!(alipay_dir.join("mini.project.json").is_file());
-    assert_eq!(parse_quickapp_vendors("all").unwrap().len(), 2);
+    assert_eq!(Cli::parse_quickapp_vendors("all").unwrap().len(), 2);
     let mut qa_cfg: QuickAppBuildConfig = QuickAppBuildConfig::default();
     let _: &mut QuickAppBuildConfig = qa_cfg.set_workspace_root(root.clone()).set_shell_only(true);
     let qa_report: QuickAppBuildReport = build_quickapp_targets(&qa_cfg, None).unwrap();
@@ -565,9 +565,9 @@ fn miniapp_quickapp_and_wearable_projects_generate_all_ecosystems() {
         fs::read_to_string(root.join("dist/quickapp/alliance/src/Index/index.ux")).unwrap();
     assert!(alliance_ux.contains("this.$element('euv-canvas')"));
     assert!(!alliance_ux.contains("\\$element"));
-    assert_eq!(parse_wearable_vendors("all").unwrap().len(), 8);
+    assert_eq!(Cli::parse_wearable_vendors("all").unwrap().len(), 8);
     assert_eq!(
-        parse_wearable_vendors("blueos").unwrap(),
+        Cli::parse_wearable_vendors("blueos").unwrap(),
         vec![WearableVendor::VivoWatch]
     );
     let mut wear_cfg: WearableBuildConfig = WearableBuildConfig::default();

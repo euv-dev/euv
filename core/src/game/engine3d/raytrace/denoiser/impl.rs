@@ -578,3 +578,46 @@ impl SvgfDenoiser {
         }
     }
 }
+
+/// Extended static associated API wrappers on `SvgfDenoiser`.
+impl SvgfDenoiser {
+    /// Computes the combined SVGF edge-stopping weight across normal, linear depth, and luminance variance.
+    ///
+    /// # Arguments
+    ///
+    /// - `[Vec3; 2]` - Pair of unit world-space normals `[normal_p, normal_q]`.
+    /// - `[f32; 2]` - Pair of linear depths `[depth_p, depth_q]`.
+    /// - `[f32; 2]` - Pair of pixel luminances `[luma_p, luma_q]`.
+    /// - `f32` - Effective depth tolerance scale for the current à-trous step.
+    /// - `f32` - Filtered local standard deviation `sqrt(variance)` at pixel `p`.
+    /// - `SvgfConfig` - Edge-stopping tuning parameters.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Non-negative edge-stopping weight in `[0.0, 1.0]`.
+    #[must_use]
+    pub fn edge_stopping_weight(
+        normals: [Vec3; 2],
+        depths: [f32; 2],
+        luminances: [f32; 2],
+        depth_scale: f32,
+        luma_sigma: f32,
+        config: SvgfConfig,
+    ) -> f32 {
+        svgf_edge_stopping_weight(normals, depths, luminances, depth_scale, luma_sigma, config)
+    }
+
+    /// Computes the scalar population luminance variance across an HDR RGB image buffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Vec3]` - Linear HDR RGB pixel slice.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Non-negative luminance variance across all pixels.
+    #[must_use]
+    pub fn compute_image_luminance_variance(pixels: &[Vec3]) -> f32 {
+        compute_image_luminance_variance(pixels)
+    }
+}

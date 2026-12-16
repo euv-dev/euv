@@ -11,7 +11,7 @@ use super::*;
 ///
 /// - `f32` - Nice human-readable step magnitude.
 #[must_use]
-pub fn compute_nice_step(span: f32, split_number: usize) -> f32 {
+pub(crate) fn compute_nice_step(span: f32, split_number: usize) -> f32 {
     let safe_span: f32 = if span.is_finite() && span > 1e-6 {
         span
     } else {
@@ -47,7 +47,7 @@ pub fn compute_nice_step(span: f32, split_number: usize) -> f32 {
 ///
 /// - `String` - Formatted human-readable number string.
 #[must_use]
-pub fn format_chart_number(value: f32, unit_suffix: &str) -> String {
+pub(crate) fn format_chart_number(value: f32, unit_suffix: &str) -> String {
     if !value.is_finite() {
         return String::new();
     }
@@ -86,7 +86,7 @@ pub fn format_chart_number(value: f32, unit_suffix: &str) -> String {
 ///
 /// - `String` - Formatted time tick label.
 #[must_use]
-pub fn format_chart_time(value: f32, span: f32) -> String {
+pub(crate) fn format_chart_time(value: f32, span: f32) -> String {
     if !value.is_finite() {
         return String::new();
     }
@@ -129,7 +129,7 @@ pub fn format_chart_time(value: f32, span: f32) -> String {
 ///
 /// - `EuvChartAxisScale` - Fully resolved axis scale with formatted tick labels.
 #[must_use]
-pub fn build_axis_scale(
+pub(crate) fn build_axis_scale(
     axis: &EuvChartAxis,
     data_min: f32,
     data_max: f32,
@@ -404,7 +404,11 @@ pub(crate) fn build_smooth_value_axis_scale(
 ///
 /// - `EuvChartZoomSlice` - Clamped continuous and discrete slice window.
 #[must_use]
-pub fn compute_zoom_slice(total_len: usize, start_pct: f32, end_pct: f32) -> EuvChartZoomSlice {
+pub(crate) fn compute_zoom_slice(
+    total_len: usize,
+    start_pct: f32,
+    end_pct: f32,
+) -> EuvChartZoomSlice {
     let safe_start: f32 = if start_pct.is_finite() {
         start_pct
     } else {
@@ -453,7 +457,7 @@ pub fn compute_zoom_slice(total_len: usize, start_pct: f32, end_pct: f32) -> Euv
 ///
 /// - `EuvChartVisualEvaluator` - Ready color evaluator.
 #[must_use]
-pub fn build_visual_evaluator(
+pub(crate) fn build_visual_evaluator(
     visual_map: Option<&EuvChartVisualMap>,
     data_min: f32,
     data_max: f32,
@@ -514,7 +518,7 @@ pub fn build_visual_evaluator(
 ///
 /// - `Vec<String>` - Extracted category strings per row.
 #[must_use]
-pub fn dataset_extract_labels(dataset: &EuvChartDataset, dim: &str) -> Vec<String> {
+pub(crate) fn dataset_extract_labels(dataset: &EuvChartDataset, dim: &str) -> Vec<String> {
     let Some(col) = dataset.column_index(dim) else {
         return Vec::new();
     };
@@ -541,7 +545,7 @@ pub fn dataset_extract_labels(dataset: &EuvChartDataset, dim: &str) -> Vec<Strin
 ///
 /// - `Vec<Option<f32>>` - Extracted scalar values per row.
 #[must_use]
-pub fn dataset_extract_numbers(dataset: &EuvChartDataset, dim: &str) -> Vec<Option<f32>> {
+pub(crate) fn dataset_extract_numbers(dataset: &EuvChartDataset, dim: &str) -> Vec<Option<f32>> {
     let Some(col) = dataset.column_index(dim) else {
         return Vec::new();
     };
@@ -568,7 +572,7 @@ pub fn dataset_extract_numbers(dataset: &EuvChartDataset, dim: &str) -> Vec<Opti
 ///
 /// - `Vec<EuvChartScatterPoint>` - Extracted scatter points.
 #[must_use]
-pub fn dataset_extract_scatter(
+pub(crate) fn dataset_extract_scatter(
     dataset: &EuvChartDataset,
     encode: &EuvChartEncode,
     default_size: f32,

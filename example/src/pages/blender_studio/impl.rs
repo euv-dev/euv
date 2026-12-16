@@ -877,7 +877,7 @@ impl GameScene for LazyBlenderStudioScene {
             self.sync_telemetry(snap, immediate);
         }
         if need_redraw {
-            notify_frame_needed();
+            Context::notify_frame_needed();
         }
     }
 

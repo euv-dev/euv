@@ -5,12 +5,6 @@ use euv_performance::{
     BENCH_FLAG_PARALLEL_AB, BENCH_FLAG_STRESS_MATRIX, BENCH_FLAG_TTFF, BenchReport,
     ColdStartTtffReport, HotspotStressReport, OBSERVABILITY_DEFAULT_COMMIT,
     OBSERVABILITY_DEFAULT_PROFILE, ObservabilityReportV1, ParallelAbReport, StressMatrixReport,
-    cold_start_ttff_to_json, emit_stress_observability_report, format_bench_report,
-    format_cold_start_ttff_report, format_hotspot_stress_report, format_parallel_ab_report,
-    format_stress_matrix_report, hotspot_stress_to_json, observability_report_to_json,
-    parallel_ab_report_to_json, report_to_json, run_cold_start_ttff_report,
-    run_filtered_benchmark_suite, run_filtered_hotspot_stress_suite,
-    run_filtered_parallel_ab_suite, run_filtered_stress_matrix, stress_matrix_to_json,
 };
 
 /// CLI entrypoint for running the euv benchmark suite, parallel CPU+GPU A/B suite, stress matrix, TTFF stages, or observability JSON export.
@@ -65,13 +59,13 @@ fn main() {
         idx += 1;
     }
     if emit_observability {
-        let report: StressMatrixReport = run_filtered_stress_matrix(filter.as_deref());
-        let obs: ObservabilityReportV1 = emit_stress_observability_report(
+        let report: StressMatrixReport = StressMatrixReport::run_filtered(filter.as_deref());
+        let obs: ObservabilityReportV1 = ObservabilityReportV1::from_stress_matrix(
             &report,
             OBSERVABILITY_DEFAULT_COMMIT,
             OBSERVABILITY_DEFAULT_PROFILE,
         );
-        let payload: String = observability_report_to_json(&obs);
+        let payload: String = obs.to_json();
         if let Some(out_path) = observability_out_path {
             if let Err(err) = fs::write(&out_path, format!("{payload}\n")) {
                 eprintln!("Failed to write observability JSON to {out_path}: {err}");
@@ -81,42 +75,42 @@ fn main() {
             println!("{payload}");
         }
     } else if parallel_ab {
-        let report: ParallelAbReport = run_filtered_parallel_ab_suite(filter.as_deref());
+        let report: ParallelAbReport = ParallelAbReport::run_filtered(filter.as_deref());
         if emit_json {
-            println!("{}", parallel_ab_report_to_json(&report));
+            println!("{}", report.to_json());
         } else {
-            print!("{}", format_parallel_ab_report(&report));
+            print!("{}", report.format_text());
         }
         if !report.get_all_passed() {
             process::exit(1);
         }
     } else if emit_ttff {
-        let report: ColdStartTtffReport = run_cold_start_ttff_report(8);
+        let report: ColdStartTtffReport = ColdStartTtffReport::run(8);
         if emit_json {
-            println!("{}", cold_start_ttff_to_json(&report));
+            println!("{}", report.to_json());
         } else {
-            print!("{}", format_cold_start_ttff_report(&report));
+            print!("{}", report.format_text());
         }
     } else if hotspot_stress {
-        let report: HotspotStressReport = run_filtered_hotspot_stress_suite(filter.as_deref());
+        let report: HotspotStressReport = HotspotStressReport::run_filtered(filter.as_deref());
         if emit_json {
-            println!("{}", hotspot_stress_to_json(&report));
+            println!("{}", report.to_json());
         } else {
-            print!("{}", format_hotspot_stress_report(&report));
+            print!("{}", report.format_text());
         }
     } else if stress_matrix {
-        let report: StressMatrixReport = run_filtered_stress_matrix(filter.as_deref());
+        let report: StressMatrixReport = StressMatrixReport::run_filtered(filter.as_deref());
         if emit_json {
-            println!("{}", stress_matrix_to_json(&report));
+            println!("{}", report.to_json());
         } else {
-            print!("{}", format_stress_matrix_report(&report));
+            print!("{}", report.format_text());
         }
     } else {
-        let report: BenchReport = run_filtered_benchmark_suite(filter.as_deref());
+        let report: BenchReport = BenchReport::run_filtered(filter.as_deref());
         if emit_json {
-            println!("{}", report_to_json(&report));
+            println!("{}", report.to_json());
         } else {
-            print!("{}", format_bench_report(&report));
+            print!("{}", report.format_text());
         }
     }
 }

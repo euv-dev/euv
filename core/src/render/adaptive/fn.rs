@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `u32` - Quantized millihertz value (`0` when non-positive or non-finite).
 #[must_use]
-pub fn hz_to_millihz(hz: f64) -> u32 {
+pub(crate) fn hz_to_millihz(hz: f64) -> u32 {
     if !hz.is_finite() || hz <= 0.0 {
         return 0;
     }
@@ -48,7 +48,7 @@ pub(crate) fn sorted_percentile_f64(sorted: &[f64], percentile: f64) -> f64 {
 ///
 /// - `f64` - Lower-is-better composite score in millisecond equivalents.
 #[must_use]
-pub fn compute_candidate_composite_cost_ms(score: &CandidateScore) -> f64 {
+pub(crate) fn compute_candidate_composite_cost_ms(score: &CandidateScore) -> f64 {
     let missed_penalty: f64 = score.get_missed_frame_ratio().max(0.0) * SCORE_MISSED_WEIGHT_MS;
     let p95_term: f64 = score.get_p95_frame_ms().max(0.0) * SCORE_P95_WEIGHT;
     let p99_term: f64 = score.get_p99_frame_ms().max(0.0) * SCORE_P99_WEIGHT;

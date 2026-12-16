@@ -6,8 +6,10 @@ mod r#static;
 mod r#struct;
 mod r#type;
 
-pub use {r#const::*, r#enum::*, r#fn::*, r#struct::*};
+pub use {r#const::*, r#enum::*, r#struct::*};
 
 pub(crate) use {r#static::*, r#type::*};
+
+pub(crate) use r#fn::*;
 
 use super::*;

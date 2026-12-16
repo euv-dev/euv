@@ -32,6 +32,25 @@ impl AppConfig {
         let _: &mut Self = self.set_retain_data_on_uninstall(retain);
         self
     }
+
+    /// Sets the initial cold-start clear color to match `mode` (`#09090B` for dark, white for light).
+    ///
+    /// # Arguments
+    ///
+    /// - `ThemeMode` - Active or expected startup appearance mode.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated application configuration.
+    #[must_use]
+    pub fn with_theme_clear_color(mut self, mode: ThemeMode) -> Self {
+        let color: Color = match mode {
+            ThemeMode::Dark => APP_DARK_CLEAR_COLOR,
+            ThemeMode::Light => COLOR_WHITE,
+        };
+        let _: &mut Self = self.set_clear_color(color);
+        self
+    }
 }
 
 /// Helper aggregation methods for `FramePhaseMetrics`.
@@ -236,7 +255,7 @@ impl App {
     ///
     /// - `Result<Self, PlatformError>` - Initialized application runtime.
     pub fn with_platform(
-        config: AppConfig,
+        mut config: AppConfig,
         mut platform: Box<dyn PlatformBackend>,
     ) -> Result<Self, PlatformError> {
         install_panic_forensics_hook();
@@ -280,6 +299,9 @@ impl App {
         } else {
             ThemeMode::Light
         };
+        if initial_system_dark && config.get_clear_color() == COLOR_WHITE {
+            let _: &mut AppConfig = config.set_clear_color(APP_DARK_CLEAR_COLOR);
+        }
         window_state.set_system_theme(initial_system_theme);
         let _: bool = context.get_theme_mode().set(initial_system_theme);
         let _: bool = context.get_system_prefers_dark().set(initial_system_dark);
@@ -2537,7 +2559,7 @@ impl App {
             (None, Vec::new()),
         );
         if let Some(removed) = cut_text {
-            cache_clipboard_text(removed.as_str());
+            SystemCapabilities::cache_clipboard_text(removed.as_str());
             self.sync_ime_focus();
             Self::invoke_callbacks(cut_cbs);
             return Some(removed);
@@ -8577,10 +8599,20 @@ impl App {
                         if is_interactive_canvas {
                             has_canvas = true;
                         }
+                        let has_click: bool = node
+                            .get_handlers()
+                            .handler_for(&EventKind::Click(pos))
+                            .is_some();
+                        let is_slider_role: bool = node
+                            .a11y_props_ref()
+                            .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Slider);
+                        let permits_direct_drag: bool =
+                            stops_scroll || (is_slider_role || !has_click);
+                        let is_direct_drag_handler: bool =
+                            has_ptr_down && has_ptr_move && permits_direct_drag;
                         if direct_drag_target.is_none()
                             && (is_interactive_canvas
-                                || (has_ptr_down
-                                    && has_ptr_move
+                                || (is_direct_drag_handler
                                     && (!saw_scroll_box || hit == Some(aid))))
                         {
                             direct_drag_target = Some(aid);

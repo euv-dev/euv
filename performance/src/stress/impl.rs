@@ -36,6 +36,50 @@ impl StressMatrixReport {
         cold_start_ttff.as_ref()
     }
 
+    /// Runs the full stress matrix suite across all scenarios.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Completed stress-matrix report.
+    #[must_use]
+    pub fn run_all() -> Self {
+        run_stress_matrix()
+    }
+
+    /// Runs the filtered stress matrix suite and returns the structured report.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional substring filter selecting stress scenarios.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Completed stress-matrix report.
+    #[must_use]
+    pub fn run_filtered(filter: Option<&str>) -> Self {
+        run_filtered_stress_matrix(filter)
+    }
+
+    /// Formats this stress-matrix report into a human-readable summary.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Multi-line formatted report text.
+    #[must_use]
+    pub fn format_text(&self) -> String {
+        format_stress_matrix_report(self)
+    }
+
+    /// Serializes this stress-matrix report into JSON.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - JSON representation of this report.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        stress_matrix_to_json(self)
+    }
+
     /// Attaches a completed `ColdStartTtffReport` to this stress-matrix report.
     ///
     /// # Arguments

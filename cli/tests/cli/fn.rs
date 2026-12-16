@@ -13,7 +13,7 @@ fn cli_parses_all_subcommands_and_resolves_seven_platform_plans() {
         "--plan",
     ])
     .unwrap();
-    let json: String = execute_cli(&parsed_build).unwrap();
+    let json: String = Cli::execute(&parsed_build).unwrap();
     assert!(json.contains(TRIPLE_WEB));
     assert!(json.contains(TRIPLE_ANDROID));
     assert!(json.contains(TRIPLE_IOS));
@@ -22,7 +22,7 @@ fn cli_parses_all_subcommands_and_resolves_seven_platform_plans() {
     assert!(json.contains(target_triple_for_host(TargetArg::Linux)));
     let plans: Vec<BuildPlan> = resolve_build_plans(TargetArg::All, RenderArg::Hybrid, true);
     assert_eq!(plans.len(), 36);
-    let check_steps: Vec<BuildStep> = resolve_check_steps(TargetArg::All, Some("euv-core"));
+    let check_steps: Vec<BuildStep> = Cli::resolve_check_steps(TargetArg::All, Some("euv-core"));
     assert_eq!(check_steps.len(), 9);
     let run_step: BuildStep = resolve_run_step(
         TargetArg::Macos,
@@ -40,10 +40,10 @@ fn cli_parses_all_subcommands_and_resolves_seven_platform_plans() {
 
 #[test]
 fn cli_doctor_and_project_scaffolding_work_end_to_end() {
-    let report: DoctorReport = collect_doctor_report();
+    let report: DoctorReport = Cli::collect_doctor_report();
     assert_eq!(report.get_targets().len(), 36);
     assert!(report.get_rustc_version().contains("rustc"));
-    let formatted: String = format_doctor_report(&report);
+    let formatted: String = Cli::format_doctor_report(&report);
     assert!(formatted.contains("macos"));
     assert!(formatted.contains("harmony"));
     assert!(formatted.contains("wearos"));
@@ -58,7 +58,7 @@ fn cli_doctor_and_project_scaffolding_work_end_to_end() {
     let temp_root: PathBuf = env::temp_dir().join("euv_cli_scaffold_test");
     drop(fs::remove_dir_all(&temp_root));
     fs::create_dir_all(&temp_root).unwrap();
-    let scaffold: ScaffoldReport = scaffold_project(&temp_root, "demo-app").unwrap();
+    let scaffold: ScaffoldReport = Cli::scaffold_project(&temp_root, "demo-app").unwrap();
     assert_eq!(scaffold.get_files().len(), 3);
     for file in scaffold.get_files().iter() {
         assert!(Path::new(file).exists());
@@ -160,7 +160,7 @@ fn cli_docs_command_builds_all_project_markdown_and_skips_ignored_dirs() {
         out.to_str().unwrap(),
     ])
     .unwrap();
-    let json: String = execute_cli(&parsed).unwrap();
+    let json: String = Cli::execute(&parsed).unwrap();
     assert!(json.contains("\"page_count\": 3"));
     assert!(out.join("index.html").exists());
     assert!(out.join("guide/getting-started/index.html").exists());
@@ -192,7 +192,7 @@ fn cli_docs_command_builds_all_project_markdown_and_skips_ignored_dirs() {
         "--once",
     ])
     .unwrap();
-    let direct_once_json: String = execute_cli(&direct_once_cli).unwrap();
+    let direct_once_json: String = Cli::execute(&direct_once_cli).unwrap();
     assert!(direct_once_json.contains("\"mode\": \"docs\""));
     assert!(direct_once_json.contains("\"page_count\": 3"));
     drop(fs::remove_dir_all(&base));
@@ -210,12 +210,12 @@ fn cli_dev_server_supports_live_file_watch_sse_hot_reload_and_dynamic_wasm_ota()
     fs::write(&hot_md, "# Hot Reload\n\nVERSION_ALPHA_MARKER\n").unwrap();
     let dev_plan_cli: Cli =
         Cli::try_parse_from(["euv", "dev", "--target", "web", "--port", "9090", "--plan"]).unwrap();
-    let dev_plan_json: String = execute_cli(&dev_plan_cli).unwrap();
+    let dev_plan_json: String = Cli::execute(&dev_plan_cli).unwrap();
     assert!(dev_plan_json.contains("\"port\": 9090"));
     assert!(dev_plan_json.contains("\"enable_ota\": true"));
     let dev_no_ota_cli: Cli =
         Cli::try_parse_from(["euv", "dev", "--target", "web", "--ota=false", "--plan"]).unwrap();
-    let dev_no_ota_json: String = execute_cli(&dev_no_ota_cli).unwrap();
+    let dev_no_ota_json: String = Cli::execute(&dev_no_ota_cli).unwrap();
     assert!(dev_no_ota_json.contains("\"enable_ota\": false"));
     let run_watch_cli: Cli = Cli::try_parse_from([
         "euv",
@@ -227,7 +227,7 @@ fn cli_dev_server_supports_live_file_watch_sse_hot_reload_and_dynamic_wasm_ota()
         "--plan",
     ])
     .unwrap();
-    let run_watch_json: String = execute_cli(&run_watch_cli).unwrap();
+    let run_watch_json: String = Cli::execute(&run_watch_cli).unwrap();
     assert!(run_watch_json.contains("\"port\": 9091"));
     assert!(run_watch_json.contains("\"release\": true"));
     let mut config_spec: DevServerConfig = DevServerConfig::default();
@@ -240,7 +240,7 @@ fn cli_dev_server_supports_live_file_watch_sse_hot_reload_and_dynamic_wasm_ota()
         .set_port(0)
         .set_poll_ms(60)
         .set_enable_ota(true);
-    let mut handle: DevServerHandle = start_dev_server(config_spec).unwrap();
+    let mut handle: DevServerHandle = Cli::start_dev_server(config_spec).unwrap();
     let addr: SocketAddr = handle.address();
     let options_resp: String = http_request_string(addr, "OPTIONS", "/docs/guide/hot/");
     assert!(options_resp.contains("204 No Content"));
@@ -308,10 +308,10 @@ fn cli_dev_server_supports_live_file_watch_sse_hot_reload_and_dynamic_wasm_ota()
 #[test]
 fn cli_fmt_normalizes_euv_macros_and_is_double_idempotent() {
     let messy: &str = "fn demo() -> NodeId {\n    view! {\ncolumn {\nwidth: Length::Percent(100.0)\ntext {\n\"Hi\"\n}\n}\n    }\n}\n";
-    let (once, hits1): (String, usize) = format_euv_macros_in_source(messy);
+    let (once, hits1): (String, usize) = Cli::format_euv_macros_in_source(messy);
     assert_eq!(hits1, 1);
     assert!(once.contains("        column {\n            width: Length::Percent(100.0)\n"));
-    let (twice, hits2): (String, usize) = format_euv_macros_in_source(&once);
+    let (twice, hits2): (String, usize) = Cli::format_euv_macros_in_source(&once);
     assert_eq!(hits2, 0);
     assert_eq!(once, twice);
     let tmp: PathBuf = env::temp_dir().join("euv_cli_fmt_test_dir");
@@ -327,7 +327,7 @@ fn cli_fmt_normalizes_euv_macros_and_is_double_idempotent() {
         tmp.to_str().unwrap(),
     ])
     .unwrap();
-    let out1: String = execute_cli(&parsed_write).unwrap();
+    let out1: String = Cli::execute(&parsed_write).unwrap();
     assert!(out1.contains("\"files_formatted\": 1"));
     let parsed_check: Cli = Cli::try_parse_from([
         "euv",
@@ -338,15 +338,16 @@ fn cli_fmt_normalizes_euv_macros_and_is_double_idempotent() {
         tmp.to_str().unwrap(),
     ])
     .unwrap();
-    let out2: String = execute_cli(&parsed_check).unwrap();
+    let out2: String = Cli::execute(&parsed_check).unwrap();
     assert!(out2.contains("\"files_formatted\": 0"));
     drop(fs::remove_dir_all(&tmp));
     let compound_src: &str = "fn demo() -> NodeId {\n    view! {\n        column {\n            text {\n                { move || {\n                        let entries: Vec<EuvRouteLifecycleEntry> = entries_sig.get();\n                        if entries.is_empty() {\n                            LIFECYCLE_ACTIVE_DEFAULT.to_string()\n                        } else {\n                            format!(\"Cached Routes: {}\", entries.len())\n                        }\n                } }\n            }\n        }\n    }\n}\n";
     let expected_compound: &str = "fn demo() -> NodeId {\n    view! {\n        column {\n            text {\n                { move || {\n                    let entries: Vec<EuvRouteLifecycleEntry> = entries_sig.get();\n                    if entries.is_empty() {\n                        LIFECYCLE_ACTIVE_DEFAULT.to_string()\n                    } else {\n                        format!(\"Cached Routes: {}\", entries.len())\n                    }\n                } }\n            }\n        }\n    }\n}\n";
-    let (fmt_compound, hits_c1): (String, usize) = format_euv_macros_in_source(compound_src);
+    let (fmt_compound, hits_c1): (String, usize) = Cli::format_euv_macros_in_source(compound_src);
     assert_eq!(hits_c1, 1);
     assert_eq!(fmt_compound, expected_compound);
-    let (fmt_compound_2, hits_c2): (String, usize) = format_euv_macros_in_source(&fmt_compound);
+    let (fmt_compound_2, hits_c2): (String, usize) =
+        Cli::format_euv_macros_in_source(&fmt_compound);
     assert_eq!(hits_c2, 0);
     assert_eq!(fmt_compound_2, expected_compound);
     let unified_tmp: PathBuf = env::temp_dir().join("euv_cli_unified_fmt_test_dir");
@@ -360,7 +361,7 @@ fn cli_fmt_normalizes_euv_macros_and_is_double_idempotent() {
     fs::write(&sample_rs2, messy).unwrap();
     let unified_write: Cli =
         Cli::try_parse_from(["euv", "fmt", "--path", unified_tmp.to_str().unwrap()]).unwrap();
-    let unified_out: String = execute_cli(&unified_write).unwrap();
+    let unified_out: String = Cli::execute(&unified_write).unwrap();
     assert!(unified_out.contains("\"text_files_formatted\": 2"));
     assert!(unified_out.contains("\"files_formatted\": 1"));
     let formatted_md: String = fs::read_to_string(&sample_md).unwrap();
@@ -376,7 +377,7 @@ fn cli_fmt_normalizes_euv_macros_and_is_double_idempotent() {
         unified_tmp.to_str().unwrap(),
     ])
     .unwrap();
-    let check_out: String = execute_cli(&unified_check).unwrap();
+    let check_out: String = Cli::execute(&unified_check).unwrap();
     assert!(check_out.contains("\"text_files_formatted\": 0"));
     assert!(check_out.contains("\"files_formatted\": 0"));
     drop(fs::remove_dir_all(&unified_tmp));
@@ -444,15 +445,15 @@ fn cli_parses_and_plans_all_extended_multi_platform_targets() {
             "--plan",
         ])
         .unwrap();
-        let build_json: String = execute_cli(&build_cli).unwrap();
+        let build_json: String = Cli::execute(&build_cli).unwrap();
         assert!(build_json.contains(target_name));
         let run_cli: Cli =
             Cli::try_parse_from(["euv", "run", "--target", target_name, "--plan"]).unwrap();
-        let run_json: String = execute_cli(&run_cli).unwrap();
+        let run_json: String = Cli::execute(&run_cli).unwrap();
         assert!(!run_json.is_empty());
         let check_cli: Cli =
             Cli::try_parse_from(["euv", "check", "--target", target_name, "--plan"]).unwrap();
-        let check_json: String = execute_cli(&check_cli).unwrap();
+        let check_json: String = Cli::execute(&check_cli).unwrap();
         assert!(check_json.contains("check"));
     }
     let harmony_car_cli: Cli = Cli::try_parse_from([
@@ -465,21 +466,21 @@ fn cli_parses_and_plans_all_extended_multi_platform_targets() {
         "--plan",
     ])
     .unwrap();
-    let harmony_car_json: String = execute_cli(&harmony_car_cli).unwrap();
+    let harmony_car_json: String = Cli::execute(&harmony_car_cli).unwrap();
     assert!(harmony_car_json.contains("scripts/build/build-harmony.sh"));
     assert!(harmony_car_json.contains("\"car\""));
     let wechat_cli: Cli =
         Cli::try_parse_from(["euv", "build", "--target", "wechat", "--plan"]).unwrap();
-    let wechat_json: String = execute_cli(&wechat_cli).unwrap();
+    let wechat_json: String = Cli::execute(&wechat_cli).unwrap();
     assert!(wechat_json.contains("scripts/build/build-miniapp.sh"));
     assert!(wechat_json.contains("\"wechat\""));
     let quickapp_cli: Cli =
         Cli::try_parse_from(["euv", "build", "--target", "quickapp", "--plan"]).unwrap();
-    let quickapp_json: String = execute_cli(&quickapp_cli).unwrap();
+    let quickapp_json: String = Cli::execute(&quickapp_cli).unwrap();
     assert!(quickapp_json.contains("scripts/build/build-quickapp.sh"));
     let wearos_cli: Cli =
         Cli::try_parse_from(["euv", "build", "--target", "wearos", "--plan"]).unwrap();
-    let wearos_json: String = execute_cli(&wearos_cli).unwrap();
+    let wearos_json: String = Cli::execute(&wearos_cli).unwrap();
     assert!(wearos_json.contains("scripts/build/build-wearable.sh"));
     for (alias, expected_name) in [
         ("blueos", "vivo-watch"),
@@ -490,19 +491,19 @@ fn cli_parses_and_plans_all_extended_multi_platform_targets() {
         let alias_cli: Cli =
             Cli::try_parse_from(["euv", "build", "--target", alias, "--release", "--plan"])
                 .unwrap();
-        let alias_json: String = execute_cli(&alias_cli).unwrap();
+        let alias_json: String = Cli::execute(&alias_cli).unwrap();
         assert!(alias_json.contains(expected_name));
         assert!(alias_json.contains("scripts/build/build-wearable.sh"));
         assert!(alias_json.contains("--release"));
     }
     let blueos_watch_cli: Cli =
         Cli::try_parse_from(["euv", "run", "--target", "blueos", "--watch", "--plan"]).unwrap();
-    let blueos_watch_json: String = execute_cli(&blueos_watch_cli).unwrap();
+    let blueos_watch_json: String = Cli::execute(&blueos_watch_cli).unwrap();
     assert!(blueos_watch_json.contains("\"target\": \"Wearable\""));
     for dev_target in ["tui", "cli", "harmony", "wearable", "miniapp", "quickapp"] {
         let dev_cli: Cli =
             Cli::try_parse_from(["euv", "dev", "--target", dev_target, "--plan"]).unwrap();
-        let dev_json: String = execute_cli(&dev_cli).unwrap();
+        let dev_json: String = Cli::execute(&dev_cli).unwrap();
         assert!(dev_json.contains("\"enable_ota\": true"));
     }
     let tui_run: BuildStep = resolve_run_step(TargetArg::Tui, RenderArg::Auto, false, None);
@@ -534,10 +535,10 @@ fn build_cli_release_manifest(
     let (card_a_ver, card_a_bytes): (&str, &[u8]) = card_a;
     let (card_b_ver, card_b_bytes): (&str, &[u8]) = card_b;
     let (page_a_bytes, page_b_bytes): (&[u8], &[u8]) = pages;
-    let page_a_sha: String = sha256_hex(page_a_bytes);
-    let page_b_sha: String = sha256_hex(page_b_bytes);
-    let card_a_sha: String = sha256_hex(card_a_bytes);
-    let card_b_sha: String = sha256_hex(card_b_bytes);
+    let page_a_sha: String = DynamicCrypto::sha256_hex(page_a_bytes);
+    let page_b_sha: String = DynamicCrypto::sha256_hex(page_b_bytes);
+    let card_a_sha: String = DynamicCrypto::sha256_hex(card_a_bytes);
+    let card_b_sha: String = DynamicCrypto::sha256_hex(card_b_bytes);
     let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let _: Option<Vec<u8>> = blobs.insert(page_a_sha.clone(), page_a_bytes.to_vec());
     let _: Option<Vec<u8>> = blobs.insert(page_b_sha.clone(), page_b_bytes.to_vec());
@@ -547,7 +548,7 @@ fn build_cli_release_manifest(
         DYNAMIC_MANIFEST_SCHEMA_V1,
         project.to_string(),
         channel.to_string(),
-        default_track_for(host_abi, DeliveryChannelMode::WasmComponent),
+        ReleaseManifest::default_track_for(host_abi, DeliveryChannelMode::WasmComponent),
         release_seq,
         DeliveryChannelMode::WasmComponent,
     );
@@ -644,7 +645,7 @@ fn stage_and_publish_via_cli(
         stage_blobs.to_str().unwrap(),
     ])
     .unwrap();
-    let stage_out: String = execute_cli(&stage_cli).unwrap();
+    let stage_out: String = Cli::execute(&stage_cli).unwrap();
     assert!(stage_out.contains(stage_id));
     let publish_cli: Cli = Cli::try_parse_from([
         "euv",
@@ -662,7 +663,7 @@ fn stage_and_publish_via_cli(
         signing_key,
     ])
     .unwrap();
-    let publish_out: String = execute_cli(&publish_cli).unwrap();
+    let publish_out: String = Cli::execute(&publish_cli).unwrap();
     from_str::<PublishReport>(&publish_out).unwrap()
 }
 
@@ -687,18 +688,23 @@ fn wait_for_activation(
 #[cfg(feature = "update-server")]
 #[test]
 fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_catches_up() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let base: PathBuf = env::temp_dir().join(format!("euv_hyperlane_ota_e2e_{}", process::id()));
     drop(fs::remove_dir_all(&base));
     let store_root: PathBuf = base.join("store");
     let work_blobs: PathBuf = base.join("work_blobs");
     fs::create_dir_all(&work_blobs).unwrap();
     let signing_key: &str = "prod-hyperlane-ota-secret";
-    let page_a_wasm: Vec<u8> = build_partial_widget_wasm("Route A Entry", 1, 0x1D4ED8);
-    let page_b_wasm: Vec<u8> = build_partial_widget_wasm("Route B Entry", 1, 0x0F766E);
-    let card_v1_wasm: Vec<u8> = build_partial_widget_wasm("Shared Card v1", 1, 0x2563EB);
-    let card_v2_wasm: Vec<u8> = build_partial_widget_wasm("Shared Card v2", 2, 0x7C3AED);
-    let card_v3_wasm: Vec<u8> = build_partial_widget_wasm("Shared Card v3", 3, 0xDC2626);
+    let page_a_wasm: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm("Route A Entry", 1, 0x1D4ED8);
+    let page_b_wasm: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm("Route B Entry", 1, 0x0F766E);
+    let card_v1_wasm: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm("Shared Card v1", 1, 0x2563EB);
+    let card_v2_wasm: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm("Shared Card v2", 2, 0x7C3AED);
+    let card_v3_wasm: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm("Shared Card v3", 3, 0xDC2626);
     let (m101_draft, blobs101): (ReleaseManifest, BTreeMap<String, Vec<u8>>) =
         build_cli_release_manifest(
             ("shop", "prod"),
@@ -729,7 +735,7 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
         "prod",
     ])
     .unwrap();
-    let status_json: String = execute_cli(&status_cli).unwrap();
+    let status_json: String = Cli::execute(&status_cli).unwrap();
     assert!(status_json.contains("\"active_release_seq\": 101"));
     let serve_once_cli: Cli = Cli::try_parse_from([
         "euv",
@@ -742,7 +748,7 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
         "--once",
     ])
     .unwrap();
-    let serve_once_json: String = execute_cli(&serve_once_cli).unwrap();
+    let serve_once_json: String = Cli::execute(&serve_once_cli).unwrap();
     assert!(serve_once_json.contains(UPDATE_ROUTE_EVENTS));
     let mut server_cfg: UpdateServerConfig = UpdateServerConfig::default();
     server_cfg
@@ -779,7 +785,7 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
         101
     );
     let _: NodeId = app.mount(move || {
-        let mut cx: Context = current_context();
+        let mut cx: Context = Context::current();
         let root: NodeId = cx.view(Style::default().column().width(Length::Percent(100.0)));
         let slot_a: NodeId = cx.mount_dynamic::<ProductCardContract, _>(
             SlotKey::new(SlotKey::from_str_key("product-card").scoped_for_route("/route-a")),
@@ -805,7 +811,7 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
         signing_key.as_bytes().to_vec(),
     );
     client_cfg.set_reconnect_backoff_ms(40);
-    let mut worker: UpdateWorkerHandle = start_updates(
+    let mut worker: UpdateWorkerHandle = UpdateClientConfig::start_updates(
         client_cfg.clone(),
         Arc::new(DefaultStateMigrator::default()),
         Some(signed_101.clone()),
@@ -859,7 +865,7 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
     );
     assert_eq!(
         worker.fetched_blob_hashes(),
-        vec![sha256_hex(&card_v2_wasm)]
+        vec![DynamicCrypto::sha256_hex(&card_v2_wasm)]
     );
     let f_102: FrameStats = app.step_frame().unwrap();
     assert_ne!(f_102.get_frame_hash(), f_101.get_frame_hash());
@@ -896,7 +902,7 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
         signing_key,
     ])
     .unwrap();
-    let rb_out: String = execute_cli(&rb_cli).unwrap();
+    let rb_out: String = Cli::execute(&rb_cli).unwrap();
     let rb_pub: PublishReport = from_str::<PublishReport>(&rb_out).unwrap();
     assert_eq!(rb_pub.get_to_release(), 103);
     assert_eq!(rb_pub.rollback_of_seq(), Some(101));
@@ -961,7 +967,7 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
         }
     }
     assert!(saw_103 && saw_104);
-    let mut reconnecting_worker: UpdateWorkerHandle = start_updates(
+    let mut reconnecting_worker: UpdateWorkerHandle = UpdateClientConfig::start_updates(
         client_cfg,
         Arc::new(DefaultStateMigrator::default()),
         Some(signed_101),
@@ -974,10 +980,10 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
     assert_eq!(act104.get_release_seq(), 104);
     assert_eq!(
         reconnecting_worker.fetched_blob_hashes(),
-        vec![sha256_hex(&card_v3_wasm)]
+        vec![DynamicCrypto::sha256_hex(&card_v3_wasm)]
     );
     reconnecting_worker.stop();
-    let card_v3_sha: String = sha256_hex(&card_v3_wasm);
+    let card_v3_sha: String = DynamicCrypto::sha256_hex(&card_v3_wasm);
     let mut range_stream: TcpStream = TcpStream::connect(addr).unwrap();
     range_stream
         .set_read_timeout(Some(Duration::from_secs(3)))
@@ -1050,7 +1056,7 @@ fn proxy_hot_update_server_forward_proxy_sse_pull_verify_swap_and_rollback() {
         .set_watch_poll_ms(25);
     let mut server: UpdateServerHandle = start_update_server(srv_cfg).unwrap();
     let upstream_addr: SocketAddr = server.address();
-    let expected_auth_hdr: String = encode_proxy_basic_auth("dev:secret");
+    let expected_auth_hdr: String = UpdateClientConfig::encode_proxy_basic_auth("dev:secret");
     let proxy_listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
     let proxy_addr: SocketAddr = proxy_listener.local_addr().unwrap();
     proxy_listener.set_nonblocking(true).unwrap();
@@ -1233,8 +1239,12 @@ fn proxy_hot_update_server_forward_proxy_sse_pull_verify_swap_and_rollback() {
         .set_delivery_mode(DeliveryChannelMode::DeclarativeData)
         .set_reconnect_backoff_ms(30)
         .set_http_timeout_ms(2_000);
-    let mut worker: UpdateWorkerHandle =
-        start_updates(client_cfg, Arc::new(DefaultStateMigrator::default()), None).unwrap();
+    let mut worker: UpdateWorkerHandle = UpdateClientConfig::start_updates(
+        client_cfg,
+        Arc::new(DefaultStateMigrator::default()),
+        None,
+    )
+    .unwrap();
     let hub: DynamicUpdateHub = DynamicUpdateHub::default();
 
     let mut applied_v1: bool = false;
@@ -1331,7 +1341,7 @@ fn cli_resolves_harmony_pc_13_miniapps_and_quickapp_targets() {
         let cli: Cli =
             Cli::try_parse_from(["euv", "build", "--target", target, "--release", "--plan"])
                 .unwrap();
-        let out: String = execute_cli(&cli).unwrap();
+        let out: String = Cli::execute(&cli).unwrap();
         assert!(out.contains("--release"));
     }
     let pc_plans: Vec<BuildPlan> = resolve_build_plans(TargetArg::HarmonyPc, RenderArg::Auto, true);
@@ -1355,7 +1365,7 @@ fn cli_resolves_harmony_pc_13_miniapps_and_quickapp_targets() {
 #[cfg(feature = "update-server")]
 #[test]
 fn multi_platform_proxy_hot_update_across_all_13_hosts_and_headless_chrome_passes() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let scheme_http: &str = "http";
     let base_dir: PathBuf =
         env::temp_dir().join(format!("euv_multi_platform_proxy_ota_{}", process::id()));
@@ -1373,7 +1383,8 @@ fn multi_platform_proxy_hot_update_across_all_13_hosts_and_headless_chrome_passe
         .set_watch_poll_ms(20);
     let mut server: UpdateServerHandle = start_update_server(server_config).unwrap();
     let upstream_addr: SocketAddr = server.address();
-    let expected_auth_header: String = encode_proxy_basic_auth("edge-user:edge-pass");
+    let expected_auth_header: String =
+        UpdateClientConfig::encode_proxy_basic_auth("edge-user:edge-pass");
     let forward_listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
     let forward_addr: SocketAddr = forward_listener.local_addr().unwrap();
     forward_listener.set_nonblocking(true).unwrap();
@@ -1625,7 +1636,7 @@ fn multi_platform_proxy_hot_update_across_all_13_hosts_and_headless_chrome_passe
         signing_key.to_vec(),
     );
     unauth_client_cfg.set_http_timeout_ms(1_500);
-    let mut unauth_worker: UpdateWorkerHandle = start_updates(
+    let mut unauth_worker: UpdateWorkerHandle = UpdateClientConfig::start_updates(
         unauth_client_cfg,
         Arc::new(DefaultStateMigrator::default()),
         None,
@@ -1674,8 +1685,12 @@ fn multi_platform_proxy_hot_update_across_all_13_hosts_and_headless_chrome_passe
         client_cfg
             .set_reconnect_backoff_ms(25)
             .set_http_timeout_ms(2_000);
-        let worker: UpdateWorkerHandle =
-            start_updates(client_cfg, Arc::new(DefaultStateMigrator::default()), None).unwrap();
+        let worker: UpdateWorkerHandle = UpdateClientConfig::start_updates(
+            client_cfg,
+            Arc::new(DefaultStateMigrator::default()),
+            None,
+        )
+        .unwrap();
         let backend: Box<dyn PlatformBackend> = match target_kind {
             PlatformKind::HarmonyOs => {
                 let mut harmony_host: HarmonyPlatform = HarmonyPlatform::default();
@@ -1716,19 +1731,19 @@ fn multi_platform_proxy_hot_update_across_all_13_hosts_and_headless_chrome_passe
         let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
         let mount_hub: DynamicUpdateHub = hub.clone();
         let _: NodeId = app.mount(move || {
-            let mut cx: Context = current_context();
+            let mut cx: Context = Context::current();
             let root: NodeId = cx.view(Style::default().column().width(Length::Percent(100.0)));
-            let dyn_page: NodeId = mount_dynamic_page_slot(
+            let dyn_page: NodeId = NodeInitPatch::mount_dynamic_page_slot(
                 "/multi-ota".to_string(),
                 Style::default(),
                 Some(mount_hub.clone()),
-                Rc::new(|| mount_plain_text_str("Fallback v0")),
+                Rc::new(|| NodeInitPatch::mount_plain_text_str("Fallback v0")),
             );
-            let dyn_badge: NodeId = mount_dynamic_slot(
+            let dyn_badge: NodeId = NodeInitPatch::mount_dynamic_slot(
                 "ota_badge".to_string(),
                 Style::default(),
                 Some(mount_hub.clone()),
-                Rc::new(|| mount_plain_text_str("Badge v0")),
+                Rc::new(|| NodeInitPatch::mount_plain_text_str("Badge v0")),
             );
             cx.append(root, dyn_page);
             cx.append(root, dyn_badge);
@@ -1750,7 +1765,7 @@ fn multi_platform_proxy_hot_update_across_all_13_hosts_and_headless_chrome_passe
         );
         let stats_v1: FrameStats = app.step_frame().unwrap();
         let text_v1: String = app.get_scene().with_read(
-            |tree: &SceneTree| render_static_plain_text(tree, 100, 24),
+            |tree: &SceneTree| TerminalCellGrid::render_static_plain_text(tree, 100, 24),
             String::new(),
         );
         assert!(
@@ -1808,7 +1823,7 @@ fn multi_platform_proxy_hot_update_across_all_13_hosts_and_headless_chrome_passe
         );
         let stats_v2: FrameStats = slot.app.step_frame().unwrap();
         let text_v2: String = slot.app.get_scene().with_read(
-            |tree: &SceneTree| render_static_plain_text(tree, 100, 24),
+            |tree: &SceneTree| TerminalCellGrid::render_static_plain_text(tree, 100, 24),
             String::new(),
         );
         assert!(
@@ -1850,7 +1865,7 @@ fn multi_platform_proxy_hot_update_across_all_13_hosts_and_headless_chrome_passe
         );
         let _: FrameStats = slot.app.step_frame().unwrap();
         let text_v3: String = slot.app.get_scene().with_read(
-            |tree: &SceneTree| render_static_plain_text(tree, 100, 24),
+            |tree: &SceneTree| TerminalCellGrid::render_static_plain_text(tree, 100, 24),
             String::new(),
         );
         assert!(
@@ -1905,10 +1920,10 @@ fn multi_platform_proxy_hot_update_across_all_13_hosts_and_headless_chrome_passe
 fn build_decl_release(seq: u64, title: &str) -> (ReleaseManifest, BTreeMap<String, Vec<u8>>) {
     let page_spec: DynamicNodeSpec = DynamicNodeSpec::text(title.to_string());
     let page_bytes: Vec<u8> = serde_json::to_vec(&page_spec).unwrap();
-    let page_sha: String = sha256_hex(&page_bytes);
+    let page_sha: String = DynamicCrypto::sha256_hex(&page_bytes);
     let banner_spec: DynamicNodeSpec = DynamicNodeSpec::text(format!("Banner {title}"));
     let banner_bytes: Vec<u8> = serde_json::to_vec(&banner_spec).unwrap();
-    let banner_sha: String = sha256_hex(&banner_bytes);
+    let banner_sha: String = DynamicCrypto::sha256_hex(&banner_bytes);
     let page_key: String = format!("page-live@{seq}.0.0");
     let banner_key: String = format!("banner@{seq}.0.0");
     let mut page_art: BlobArtifact = BlobArtifact::new(
@@ -1940,7 +1955,10 @@ fn build_decl_release(seq: u64, title: &str) -> (ReleaseManifest, BTreeMap<Strin
         DYNAMIC_MANIFEST_SCHEMA_V1,
         "showcase".to_string(),
         "prod".to_string(),
-        default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::DeclarativeData),
+        ReleaseManifest::default_track_for(
+            DYNAMIC_HOST_ABI_V1,
+            DeliveryChannelMode::DeclarativeData,
+        ),
         seq,
         DeliveryChannelMode::DeclarativeData,
     );
@@ -1961,11 +1979,15 @@ fn build_wasm_track_release(
     release_seq: u64,
     label: &str,
 ) -> (ReleaseManifest, BTreeMap<String, Vec<u8>>) {
-    let page_wasm: Vec<u8> = build_partial_widget_wasm(label, release_seq, 0x1D4ED8);
-    let page_sha: String = sha256_hex(&page_wasm);
-    let badge_wasm: Vec<u8> =
-        build_partial_widget_wasm(&format!("Badge {label}"), release_seq, 0x0F766E);
-    let badge_sha: String = sha256_hex(&badge_wasm);
+    let page_wasm: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm(label, release_seq, 0x1D4ED8);
+    let page_sha: String = DynamicCrypto::sha256_hex(&page_wasm);
+    let badge_wasm: Vec<u8> = WasmSandboxConfig::build_partial_widget_wasm(
+        &format!("Badge {label}"),
+        release_seq,
+        0x0F766E,
+    );
+    let badge_sha: String = DynamicCrypto::sha256_hex(&badge_wasm);
     let page_key: String = format!("multi-page@{release_seq}.0.0");
     let badge_key: String = format!("multi-badge@{release_seq}.0.0");
     let page_artifact: BlobArtifact = BlobArtifact::new(
@@ -2002,7 +2024,7 @@ fn build_wasm_track_release(
         DYNAMIC_MANIFEST_SCHEMA_V1,
         "multi-app".to_string(),
         "prod-wasm".to_string(),
-        default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::WasmComponent),
+        ReleaseManifest::default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::WasmComponent),
         release_seq,
         DeliveryChannelMode::WasmComponent,
     );
@@ -2027,10 +2049,10 @@ fn build_decl_track_release(
 ) -> (ReleaseManifest, BTreeMap<String, Vec<u8>>) {
     let page_spec: DynamicNodeSpec = DynamicNodeSpec::text(label.to_string());
     let page_bytes: Vec<u8> = serde_json::to_vec(&page_spec).unwrap();
-    let page_sha: String = sha256_hex(&page_bytes);
+    let page_sha: String = DynamicCrypto::sha256_hex(&page_bytes);
     let badge_spec: DynamicNodeSpec = DynamicNodeSpec::text(format!("Badge {label}"));
     let badge_bytes: Vec<u8> = serde_json::to_vec(&badge_spec).unwrap();
-    let badge_sha: String = sha256_hex(&badge_bytes);
+    let badge_sha: String = DynamicCrypto::sha256_hex(&badge_bytes);
     let page_key: String = format!("multi-page@{release_seq}.0.0");
     let badge_key: String = format!("multi-badge@{release_seq}.0.0");
     let mut page_artifact: BlobArtifact = BlobArtifact::new(
@@ -2060,7 +2082,10 @@ fn build_decl_track_release(
         DYNAMIC_MANIFEST_SCHEMA_V1,
         "multi-app".to_string(),
         "prod-decl".to_string(),
-        default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::DeclarativeData),
+        ReleaseManifest::default_track_for(
+            DYNAMIC_HOST_ABI_V1,
+            DeliveryChannelMode::DeclarativeData,
+        ),
         release_seq,
         DeliveryChannelMode::DeclarativeData,
     );
@@ -2081,7 +2106,7 @@ fn build_decl_track_release(
 #[cfg(feature = "update-server")]
 #[test]
 fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_e2e() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let base: PathBuf = env::temp_dir().join("euv_cli_live_push_watch_auto_sync_e2e");
     let store_dir: PathBuf = base.join("store");
     let cache_dir: PathBuf = base.join("client-cache");
@@ -2129,7 +2154,7 @@ fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_
         secret,
     ])
     .unwrap();
-    let out_v1: String = execute_cli(&push_v1_cli).unwrap();
+    let out_v1: String = Cli::execute(&push_v1_cli).unwrap();
     assert!(out_v1.contains("\"to_release\": 1"));
 
     let mut reached_v1: bool = false;
@@ -2159,7 +2184,7 @@ fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_
         secret,
     ])
     .unwrap();
-    let out_v2: String = execute_cli(&push_v2_cli).unwrap();
+    let out_v2: String = Cli::execute(&push_v2_cli).unwrap();
     assert!(out_v2.contains("\"to_release\": 2"));
 
     let mut reached_v2: bool = false;
@@ -2193,7 +2218,7 @@ fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_
         secret,
     ])
     .unwrap();
-    let out_v3: String = execute_cli(&watch_cli).unwrap();
+    let out_v3: String = Cli::execute(&watch_cli).unwrap();
     assert!(out_v3.contains("\"to_release\": 3"));
 
     let mut reached_v3: bool = false;
@@ -2264,7 +2289,7 @@ fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_
         secret,
     ])
     .unwrap();
-    let out_rb: String = execute_cli(&rb_cli).unwrap();
+    let out_rb: String = Cli::execute(&rb_cli).unwrap();
     assert!(out_rb.contains("\"to_release\": 4"));
 
     let mut reached_rb: bool = false;

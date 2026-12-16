@@ -509,3 +509,82 @@ impl ChromeLayoutStrategy for BottomFloatingDockStrategy {
         }
     }
 }
+
+/// Static associated API wrappers on `EuvChromeLayoutPolicy`.
+impl EuvChromeLayoutPolicy {
+    /// Computes the usable vertical `(top, bottom)` span inside a left or right hardware safe-area strip after excluding OS signal clusters and the physical camera punch hole.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Logical viewport width in dp.
+    /// - `f32` - Logical viewport height in dp.
+    /// - `SafeAreaInsets` - Hardware safe-area insets.
+    /// - `bool` - `true` when docking on the right safe-area strip, `false` for the left strip.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - Usable `(usable_top, usable_bottom)` Y bounds in logical dp.
+    #[must_use]
+    pub fn compute_side_rail_vertical_bounds(
+        vp_w: f32,
+        vp_h: f32,
+        safe: SafeAreaInsets,
+        is_right: bool,
+    ) -> (f32, f32) {
+        compute_side_rail_vertical_bounds(vp_w, vp_h, safe, is_right)
+    }
+
+    /// Computes the top vertical clearance inside a right hardware safe-area strip so vertical navigation never overlaps OS camera, clock, or signal indicators.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Logical viewport width in dp.
+    /// - `f32` - Logical viewport height in dp.
+    /// - `SafeAreaInsets` - Hardware safe-area insets.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Top Y clearance in logical dp inside the right safe-area rail.
+    #[must_use]
+    pub fn compute_side_rail_signal_clearance(vp_w: f32, vp_h: f32, safe: SafeAreaInsets) -> f32 {
+        compute_side_rail_signal_clearance(vp_w, vp_h, safe)
+    }
+
+    /// Resolves the canonical `NavDockPresentation` (`placement`, `orientation`, `icon_only`) shared by `EuvAppShell` and `EuvBottomNav`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Size` - Active logical viewport size.
+    /// - `SafeAreaInsets` - Active hardware safe-area insets.
+    ///
+    /// # Returns
+    ///
+    /// - `NavDockPresentation` - Dock orientation and compact icon-only state.
+    #[must_use]
+    pub fn resolve_nav_dock_presentation(
+        viewport: Size,
+        safe_area: SafeAreaInsets,
+    ) -> NavDockPresentation {
+        resolve_nav_dock_presentation(viewport, safe_area)
+    }
+
+    /// Resolves unified fullscreen safe-area and display corner-radius padding for all fullscreen portals and rich components.
+    ///
+    /// Keeps immersive canvases edge-to-edge while guaranteeing every close button, toolbar action, and interactive corner stays cleanly inside large curved display corners (`55..59dp`), notches, Dynamic Islands, and side signal rails.
+    ///
+    /// # Arguments
+    ///
+    /// - `Size` - Active logical viewport size.
+    /// - `SafeAreaInsets` - Hardware safe-area insets reported by the host OS.
+    ///
+    /// # Returns
+    ///
+    /// - `FullscreenSafeLayout` - Header, footer, and body safe padding plus corner clearance.
+    #[must_use]
+    pub fn resolve_fullscreen_safe_layout(
+        viewport: Size,
+        safe: SafeAreaInsets,
+    ) -> FullscreenSafeLayout {
+        resolve_fullscreen_safe_layout(viewport, safe)
+    }
+}

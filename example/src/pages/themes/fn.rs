@@ -60,7 +60,7 @@ pub(crate) fn themes_radius_value(geometry: &ThemeGeometry, idx: usize) -> f32 {
 pub(crate) fn mount_theme_swatch(idx: usize, tokens: ThemeTokens) -> NodeId {
     let label: &'static str = THEMES_ROLE_LABELS[idx];
     let swatch_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let (bg, _): (Color, Color) = themes_role_colors(&live.get_palette(), idx);
         style! {
             Flex::Direction(FlexDirection::Column)
@@ -76,7 +76,7 @@ pub(crate) fn mount_theme_swatch(idx: usize, tokens: ThemeTokens) -> NodeId {
         }
     };
     let name_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let (_, fg): (Color, Color) = themes_role_colors(&live.get_palette(), idx);
         let mut computed_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -88,7 +88,7 @@ pub(crate) fn mount_theme_swatch(idx: usize, tokens: ThemeTokens) -> NodeId {
         computed_style
     };
     let hex_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let (_, fg): (Color, Color) = themes_role_colors(&live.get_palette(), idx);
         let mut element_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -100,7 +100,7 @@ pub(crate) fn mount_theme_swatch(idx: usize, tokens: ThemeTokens) -> NodeId {
         element_style
     };
     let hex_text = move || -> String {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let (bg, _): (Color, Color) = themes_role_colors(&live.get_palette(), idx);
         format!(
             "#{:02X}{:02X}{:02X}",
@@ -126,10 +126,10 @@ pub(crate) fn mount_theme_swatch(idx: usize, tokens: ThemeTokens) -> NodeId {
             }
         }
     };
-    current_context()
+    Context::current()
         .get_scene()
         .mutate(move |tree: &mut SceneTree| {
-            mark_theme_owned(tree, &[swatch_node, name_node, hex_node]);
+            UiThemeState::mark_owned(tree, &[swatch_node, name_node, hex_node]);
         });
     swatch_node
 }
@@ -148,7 +148,7 @@ pub(crate) fn mount_radius_tile(idx: usize, tokens: ThemeTokens) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
     let caption: String = THEMES_RADIUS_LABELS[idx].to_string();
     let tile_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_p: ThemePalette = live.get_palette();
         style! {
             Width::Size(Length::Number(THEMES_RADIUS_TILE))
@@ -181,10 +181,10 @@ pub(crate) fn mount_radius_tile(idx: usize, tokens: ThemeTokens) -> NodeId {
             }
         }
     };
-    current_context()
+    Context::current()
         .get_scene()
         .mutate(move |tree: &mut SceneTree| {
-            mark_theme_owned(tree, &[tile_node]);
+            UiThemeState::mark_owned(tree, &[tile_node]);
         });
     col_node
 }
@@ -266,7 +266,7 @@ pub(crate) fn mount_token_row(
 /// - `NodeId` - Mounted bar node.
 pub(crate) fn mount_scale_bar(width: f32, height: f32, tokens: ThemeTokens) -> NodeId {
     let bar_style = move || -> Style {
-        let live: ThemeTokens = use_live_tokens(tokens);
+        let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Number(width))
             Height::Size(Length::Number(height))
@@ -280,10 +280,10 @@ pub(crate) fn mount_scale_bar(width: f32, height: f32, tokens: ThemeTokens) -> N
             bind_style: bar_style
         }
     };
-    current_context()
+    Context::current()
         .get_scene()
         .mutate(move |tree: &mut SceneTree| {
-            mark_theme_owned(tree, &[bar_node]);
+            UiThemeState::mark_owned(tree, &[bar_node]);
         });
     bar_node
 }
@@ -298,13 +298,13 @@ pub(crate) fn mount_scale_bar(width: f32, height: f32, tokens: ThemeTokens) -> N
 /// # Returns
 ///
 /// - `NodeId` - Mounted themes page node.
-pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
     let geometry: ThemeGeometry = tokens.get_geometry();
     let scheme_sig: Signal<DesignScheme> = state.get_theme().get_scheme();
     let mode_sig: Signal<ThemeMode> = state.get_theme().get_mode();
     let pref_sig: Signal<ThemeModePreference> = state.get_theme().get_mode_preference();
-    let sys_dark_sig: Signal<bool> = current_context().get_system_prefers_dark();
+    let sys_dark_sig: Signal<bool> = Context::current().get_system_prefers_dark();
     let state_for_cycle: ShowcaseState = state.clone();
     let state_for_mode: ShowcaseState = state.clone();
     let state_for_pref: ShowcaseState = state.clone();
@@ -358,7 +358,7 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 let _: bool = scheme_sig.set_if_changed(scheme);
             };
             let btn_style = move || -> Style {
-                let live: ThemeTokens = use_live_tokens(tokens);
+                let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 let live_p: ThemePalette = live.get_palette();
                 let live_g: ThemeGeometry = live.get_geometry();
                 let active: bool = scheme_sig.get() == scheme;
@@ -386,7 +386,7 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             let dot_style = move || -> Style {
                 let mode: ThemeMode = mode_sig.get();
                 let preview: ThemePalette = ThemeTokens::resolve(scheme, mode).get_palette();
-                let live_tok: ThemeTokens = use_live_tokens(tokens);
+                let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 let live_p: ThemePalette = live_tok.get_palette();
                 let live_g: ThemeGeometry = live_tok.get_geometry();
                 let active: bool = scheme_sig.get() == scheme;
@@ -408,7 +408,7 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                 }
             };
             let lbl_style = move || -> Style {
-                let live: ThemeTokens = use_live_tokens(tokens);
+                let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
                 let live_p: ThemePalette = live.get_palette();
                 let active: bool = scheme_sig.get() == scheme;
                 let role: InteractionRole = if active {
@@ -456,7 +456,7 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
                     }
                 }
             };
-            let mut ctx_tile: Context = current_context();
+            let mut ctx_tile: Context = Context::current();
             ctx_tile.on_pointer_cancel(row_node, move |_: &Event| {
                 let _: bool = hovered_sig.set_if_changed(false);
                 let _: bool = pressed_sig.set_if_changed(false);
@@ -711,9 +711,9 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             { studio }
         }
     };
-    let init_tok: ThemeTokens = live_tokens_untracked(tokens);
+    let init_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
     let prev_page_theme_key: Cell<ThemeKey> = Cell::new(init_tok.key());
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     let sc_a11y: SceneHandle = ctx.get_scene().clone();
     let sc_anim: SceneHandle = sc_a11y.clone();
     let shared_rows: Rc<[(DesignScheme, NodeId)]> = Rc::from(scheme_row_handles);
@@ -750,19 +750,19 @@ pub fn mount_themes_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
             });
         });
         Effect::new(move || {
-            let live_tok: ThemeTokens = use_live_tokens(tokens);
+            let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
             let old_key: ThemeKey = prev_page_theme_key.replace(live_tok.key());
             if old_key == live_tok.key() {
                 return;
             }
             sc_anim.mutate(move |tree: &mut SceneTree| {
-                start_theme_surface_transition(tree, page_node);
+                ThemeTokens::start_surface_transition(tree, page_node);
             });
         })
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
-            mark_theme_owned(tree, owned_scheme_nodes.as_slice());
+            UiThemeState::mark_owned(tree, owned_scheme_nodes.as_slice());
             tree.attach_scope(page_node, page_theme_scope);
         },
         (),

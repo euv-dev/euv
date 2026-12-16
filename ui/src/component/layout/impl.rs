@@ -1321,7 +1321,7 @@ impl ShellChromePreRevealTargets {
     /// - `&Self` - Shell chrome pre-reveal targets handle.
     /// - `bool` - Whether an open mobile drawer should be closed as part of this route switch.
     pub(crate) fn pre_reveal_for_route_switch(&self, close_drawer: bool) {
-        request_cancel_scroll_inertia();
+        Context::request_cancel_scroll_inertia();
         if close_drawer {
             let _: bool = self.get_menu_open().set_if_changed(false);
         }
@@ -1509,7 +1509,7 @@ impl ShellChromePreRevealTargets {
         );
         let _: bool = self.get_chrome_hidden().set_if_changed(false);
         if revealed_any {
-            notify_frame_needed();
+            Context::notify_frame_needed();
         }
     }
 
@@ -1570,7 +1570,7 @@ impl EuvAppShell {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         bind_fullscreen_context(&ctx);
         let tokens: ThemeTokens = self.get_tokens();
         let bp_sig: Signal<Breakpoint> = ctx.get_breakpoint();
@@ -1583,7 +1583,7 @@ impl EuvAppShell {
         let idle_sig: Signal<bool> = ctx.get_is_idle();
         let app_state_sig: Signal<AppState> = ctx.get_app_state();
         let keyboard_vis_sig: Signal<bool> = ctx.get_keyboard_visible();
-        let fs_active_sig: Signal<bool> = use_fullscreen_active();
+        let fs_active_sig: Signal<bool> = EuvFullscreenContext::use_active();
         let ctx_fs_sig: Signal<bool> = ctx.immersive_fullscreen_signal();
         let overlay_count_sig: Signal<usize> = EuvOverlayStack::active_count_signal();
         let show_fps: bool = self.get_show_fps();
@@ -1905,7 +1905,11 @@ impl EuvAppShell {
             if let Some(callback_fn) = top_brand_cb.as_ref() {
                 callback_fn(ui_event);
             } else if let Some(url) = top_brand_url.as_ref() {
-                let _: bool = dispatch_native_action(SHELL_OPEN_URL_ACTION, url.as_str(), "");
+                let _: bool = SystemCapabilities::dispatch_native_action(
+                    SHELL_OPEN_URL_ACTION,
+                    url.as_str(),
+                    "",
+                );
             } else {
                 let _: bool = menu_open.set(!menu_open.get_untracked());
             }
@@ -1916,7 +1920,11 @@ impl EuvAppShell {
             if let Some(handler_cb) = drawer_brand_cb.as_ref() {
                 handler_cb(interaction_event);
             } else if let Some(url) = drawer_brand_url.as_ref() {
-                let _: bool = dispatch_native_action(SHELL_OPEN_URL_ACTION, url.as_str(), "");
+                let _: bool = SystemCapabilities::dispatch_native_action(
+                    SHELL_OPEN_URL_ACTION,
+                    url.as_str(),
+                    "",
+                );
             } else {
                 let _: bool = menu_open.set_if_changed(false);
             }
@@ -2439,7 +2447,11 @@ impl EuvAppShell {
                 if let Some(callback_fn_primary) = desktop_brand_cb.as_ref() {
                     callback_fn_primary(event_payload);
                 } else if let Some(url) = desktop_brand_url.as_ref() {
-                    let _: bool = dispatch_native_action(SHELL_OPEN_URL_ACTION, url.as_str(), "");
+                    let _: bool = SystemCapabilities::dispatch_native_action(
+                        SHELL_OPEN_URL_ACTION,
+                        url.as_str(),
+                        "",
+                    );
                 }
             });
         } else if !show_menu_btn {
@@ -2745,7 +2757,7 @@ impl EuvAppShell {
                     scroll_sync_hook.sync_outlet_scroll_observers();
                 },
             );
-            on_cleanup(move || {
+            ReactiveRuntime::on_cleanup(move || {
                 unregister_shell_chrome_hooks(chrome_hook_id);
             });
             let _: Effect =
@@ -2994,7 +3006,7 @@ impl EuvAppShell {
                         let seg_radius: f32 = live_g.get_radius_sm();
                         for (idx, (label, target_route)) in segments.into_iter().enumerate() {
                             if idx > 0 {
-                                let sep_node: NodeId = with_context(trail_ctx.clone(), || {
+                                let sep_node: NodeId = Context::with(trail_ctx.clone(), || {
                                     let sep_st: Style = style! {
                                         Flex::Shrink(FlexFactor::None)
                                         Space::Padding(Edges::symmetric(0.0, 2.0))
@@ -3021,7 +3033,7 @@ impl EuvAppShell {
                                     cb(route_owned.as_str());
                                 }
                             };
-                            let seg_row: NodeId = with_context(trail_ctx.clone(), || {
+                            let seg_row: NodeId = Context::with(trail_ctx.clone(), || {
                                 let row_st: Style = style! {
                                     Flex::Direction(FlexDirection::Row)
                                     Height::Size(Length::Number(26.0))
@@ -3856,7 +3868,7 @@ impl EuvAppShell {
                     let _: bool = pad_sig.set_if_changed(edges);
                 }
                 if is_fullscreen != was_fullscreen {
-                    notify_frame_needed();
+                    Context::notify_frame_needed();
                 }
             });
             let last_g_seq: Rc<Cell<u64>> = Rc::new(Cell::new(
@@ -4372,7 +4384,8 @@ impl EuvAppShell {
                     (),
                 );
             });
-            let reveal_epoch_sig: Signal<u64> = use_shell_chrome_reveal_epoch();
+            let reveal_epoch_sig: Signal<u64> =
+                EuvFullscreenContext::use_shell_chrome_reveal_epoch();
             let last_reveal_epoch: Cell<u64> = Cell::new(reveal_epoch_sig.get_untracked());
             let pre_reveal_epoch: ShellChromePreRevealTargets = pre_reveal_targets.clone();
             let _: Effect = Effect::new(move || {
@@ -4444,7 +4457,7 @@ impl EuvAppShell {
                                 suppress_ticks,
                             );
                             hide_state_for_route.set(next_tracker);
-                            notify_frame_needed();
+                            Context::notify_frame_needed();
                         } else {
                             pre_reveal_route.sync_outlet_scroll_observers();
                         }
@@ -4871,7 +4884,7 @@ impl EuvPage {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let opt_style: Option<Style> = self.get_style();
         let Self {
@@ -4981,7 +4994,7 @@ impl EuvActionRow {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let bp_sig: Signal<Breakpoint> = ctx.get_breakpoint();
         let Self { children } = self;
         let row_style: Style = style! {

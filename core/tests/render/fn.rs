@@ -623,10 +623,10 @@ fn lossless_multi_dpi_viewport_gaussian_shadow_and_supersampled_edges() {
         assert_eq!(target_framebuffer.get_width(), phys_w);
         assert_eq!(target_framebuffer.get_height(), phys_h);
     }
-    let f_neg: f32 = gaussian_shadow_falloff(-12.0, 4.0);
-    let f_zero: f32 = gaussian_shadow_falloff(0.0, 4.0);
-    let f_mid: f32 = gaussian_shadow_falloff(4.0, 4.0);
-    let f_far: f32 = gaussian_shadow_falloff(12.0, 4.0);
+    let f_neg: f32 = SoftwareRenderer::gaussian_shadow_falloff(-12.0, 4.0);
+    let f_zero: f32 = SoftwareRenderer::gaussian_shadow_falloff(0.0, 4.0);
+    let f_mid: f32 = SoftwareRenderer::gaussian_shadow_falloff(4.0, 4.0);
+    let f_far: f32 = SoftwareRenderer::gaussian_shadow_falloff(12.0, 4.0);
     assert!(f_neg > 0.99);
     assert!((f_zero - 0.5).abs() < 0.01);
     assert!(f_mid > 0.10 && f_mid < 0.25);
@@ -634,7 +634,7 @@ fn lossless_multi_dpi_viewport_gaussian_shadow_and_supersampled_edges() {
     assert!(f_neg > f_zero && f_zero > f_mid && f_mid > f_far);
     for sample_idx in -30_i32..=30_i32 {
         let dist: f32 = (sample_idx as f32) * 0.4;
-        let exact: f32 = gaussian_shadow_falloff(dist, 4.0);
+        let exact: f32 = SoftwareRenderer::gaussian_shadow_falloff(dist, 4.0);
         let fast: f32 = fast_gaussian_shadow_falloff(dist, 0.25);
         assert!((exact - fast).abs() < 0.002);
     }
@@ -645,7 +645,7 @@ fn lossless_multi_dpi_viewport_gaussian_shadow_and_supersampled_edges() {
     assert!((oc_tl - oc_br).abs() < 0.001);
     assert!((ic_tl - ic_br).abs() < 0.001);
     assert!(oc_tl >= ic_tl);
-    let tri_cov: f32 = triangle_supersampled_coverage(
+    let tri_cov: f32 = SoftwareRenderer::triangle_supersampled_coverage(
         50.5,
         10.5,
         Point::new(0.0, 10.0),
@@ -4147,19 +4147,19 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
     let cap_after_f1: usize = stroke_width.blur_scratch_capacity();
     assert!(cap_after_f1 >= sw_u * sh_u);
     for _ in 0..500u32 {
-        if is_band_worker_pool_ready() {
+        if SoftwareRenderer::is_band_worker_pool_ready() {
             break;
         }
         thread::sleep(Duration::from_millis(1));
     }
-    assert!(is_band_worker_pool_ready());
+    assert!(SoftwareRenderer::is_band_worker_pool_ready());
     stroke_width.set_high_frequency_active(true);
     assert_eq!(
-        band_worker_active_spin_limit(),
+        SoftwareRenderer::band_worker_active_spin_limit(),
         BAND_WORKER_SPIN_LIMIT_ACTIVE
     );
     stroke_width.set_high_frequency_active(false);
-    assert_eq!(band_worker_active_spin_limit(), 0);
+    assert_eq!(SoftwareRenderer::band_worker_active_spin_limit(), 0);
     let _: (usize, usize) = stroke_width.render(&blur_dl, DamageRegion::full());
     assert_eq!(
         stroke_width.get_framebuffer().get_pixels().as_slice(),
@@ -9275,31 +9275,31 @@ fn input_scene_software_and_hardware_emoji_complex_paths_coverage() {
 #[test]
 fn gles3_scissor_from_top_down_clamps_out_of_bounds_and_height_shrink() {
     assert_eq!(
-        gles3_scissor_from_top_down(1080, 10, 100, 400, 200),
+        NativeGpuDriver::gles3_scissor_from_top_down(1080, 10, 100, 400, 200),
         [10, 780, 400, 200]
     );
     assert_eq!(
-        gles3_scissor_from_top_down(1080, 10, 900, 400, 400),
+        NativeGpuDriver::gles3_scissor_from_top_down(1080, 10, 900, 400, 400),
         [10, 0, 400, 180]
     );
     assert_eq!(
-        gles3_scissor_from_top_down(1080, 10, 1200, 400, 300),
+        NativeGpuDriver::gles3_scissor_from_top_down(1080, 10, 1200, 400, 300),
         [10, 0, 0, 0]
     );
     assert_eq!(
-        gles3_scissor_from_top_down(1080, 10, 1080, 400, 1),
+        NativeGpuDriver::gles3_scissor_from_top_down(1080, 10, 1080, 400, 1),
         [10, 0, 0, 0]
     );
     assert_eq!(
-        gles3_scissor_from_top_down(0, 10, 0, 400, 300),
+        NativeGpuDriver::gles3_scissor_from_top_down(0, 10, 0, 400, 300),
         [10, 0, 0, 0]
     );
     assert_eq!(
-        gles3_scissor_from_top_down(1080, 10, 50, 0, 100),
+        NativeGpuDriver::gles3_scissor_from_top_down(1080, 10, 50, 0, 100),
         [10, 0, 0, 0]
     );
     assert_eq!(
-        gles3_scissor_from_top_down(1080, 10, 50, 100, 0),
+        NativeGpuDriver::gles3_scissor_from_top_down(1080, 10, 50, 100, 0),
         [10, 0, 0, 0]
     );
 }

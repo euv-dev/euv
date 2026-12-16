@@ -30,7 +30,7 @@ cargo add euv euv-ui
 
 ## Usage
 
-This headless example mounts a primary button, then switches to dark mode without remounting the component. Call `provide_theme` inside the mount context so the scene shares the active theme.
+This headless example mounts a primary button, then switches to dark mode without remounting the component. Call `UiThemeState::provide` inside the mount context so the scene shares the active theme.
 
 ```rust
 use {euv::*, euv_ui::*};
@@ -40,7 +40,7 @@ fn main() -> Result<(), PlatformError> {
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let theme_mount: UiThemeState = theme.clone();
     let build_root = move || -> NodeId {
-        provide_theme(theme_mount.clone());
+        UiThemeState::provide(theme_mount.clone());
         let tokens: ThemeTokens = theme_mount.current_tokens();
         view! {
             EuvButton {

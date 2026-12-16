@@ -339,12 +339,13 @@ fn structured_latex_math_layout_measures_and_paints_without_overlap() {
         "x_{i}^{2} + \\alpha \\le \\beta",
     ];
     for expr in samples.into_iter() {
-        let ast: MathNode = parse_latex_math(expr);
-        let metrics: MathBoxMetrics = measure_math_node(&ast, 16.0);
+        let ast: MathNode = EuvMathCanvas::parse_latex(expr);
+        let metrics: MathBoxMetrics = EuvMathCanvas::measure_node(&ast, 16.0);
         assert!(metrics.get_width() > 0.0 && metrics.get_width().is_finite());
         assert!(metrics.get_ascent() > 0.0 && metrics.get_ascent().is_finite());
         assert!(metrics.get_descent() > 0.0 && metrics.get_descent().is_finite());
-        let boxes: Vec<MathPaintBox> = layout_math_boxes(&ast, Point::new(10.0, 50.0), 16.0);
+        let boxes: Vec<MathPaintBox> =
+            EuvMathCanvas::layout_boxes(&ast, Point::new(10.0, 50.0), 16.0);
         let text_boxes: Vec<Rect> = boxes
             .iter()
             .filter(|item: &&MathPaintBox| !item.get_is_rule())
@@ -367,13 +368,13 @@ fn structured_latex_math_layout_measures_and_paints_without_overlap() {
         }
         let mut dl: DisplayList = DisplayList::default();
         let _: MathBoxMetrics =
-            paint_math_node(&ast, Point::new(10.0, 50.0), 16.0, COLOR_WHITE, &mut dl);
+            EuvMathCanvas::paint_node(&ast, Point::new(10.0, 50.0), 16.0, COLOR_WHITE, &mut dl);
         assert!(!dl.is_empty());
     }
-    let frac_ast: MathNode = parse_latex_math("\\frac{1}{2}");
+    let frac_ast: MathNode = EuvMathCanvas::parse_latex("\\frac{1}{2}");
     assert!(matches!(frac_ast, MathNode::Fraction { .. }));
     let mut frac_dl: DisplayList = DisplayList::default();
-    let _: MathBoxMetrics = paint_math_node(
+    let _: MathBoxMetrics = EuvMathCanvas::paint_node(
         &frac_ast,
         Point::new(0.0, 30.0),
         16.0,
@@ -392,9 +393,9 @@ fn structured_latex_math_layout_measures_and_paints_without_overlap() {
             .iter()
             .any(|cmd: &DrawCommand| matches!(cmd, DrawCommand::TextRun { .. }))
     );
-    let sqrt_ast: MathNode = parse_latex_math("\\sqrt{x}");
+    let sqrt_ast: MathNode = EuvMathCanvas::parse_latex("\\sqrt{x}");
     assert!(matches!(sqrt_ast, MathNode::Sqrt { .. }));
-    let sum_ast: MathNode = parse_latex_math("\\sum_{i=1}^{n}");
+    let sum_ast: MathNode = EuvMathCanvas::parse_latex("\\sum_{i=1}^{n}");
     assert!(matches!(
         sum_ast,
         MathNode::Operator {
@@ -403,7 +404,8 @@ fn structured_latex_math_layout_measures_and_paints_without_overlap() {
             upper: Some(_)
         }
     ));
-    let mat_ast: MathNode = parse_latex_math("\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix}");
+    let mat_ast: MathNode =
+        EuvMathCanvas::parse_latex("\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix}");
     assert!(matches!(
         mat_ast,
         MathNode::Matrix {
@@ -415,7 +417,7 @@ fn structured_latex_math_layout_measures_and_paints_without_overlap() {
 
 #[test]
 fn streaming_markdown_widget_mounts_incrementally_handles_citations_and_sticky_scroll() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 700).clone());
@@ -525,7 +527,7 @@ fn streaming_markdown_widget_mounts_incrementally_handles_citations_and_sticky_s
 
 #[test]
 fn ai_chat_thread_message_and_composer_mount_and_interact_cleanly() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     assert!(compute_composer_height("single") >= 52.0);
     assert!(compute_composer_height("a\nb\nc\nd\ne") > compute_composer_height("a"));
     assert_eq!(
@@ -647,7 +649,7 @@ fn ai_chat_thread_message_and_composer_mount_and_interact_cleanly() {
 
 #[test]
 fn ai_chat_composer_ime_preedit_commit_and_window_enter_clear_cleanly() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(960, 720).clone());
@@ -770,13 +772,13 @@ fn diff_viewer_computes_word_diffs_passes_34_theme_wcag_and_mounts_modes() {
     let old_src: &str =
         "line 1\nline 2\nline 3\nline 4\nlet count = 10;\nline 6\nline 7\nline 8\nline 9\n";
     let new_src: &str = "line 1\nline 2\nline 3\nline 4\nlet count = 42;\nline 6\nline 7\nline 8\nline 9\nadded tail\n";
-    let diff: Vec<DiffLine> = compute_line_diff(old_src, new_src);
-    let summary: DiffSummary = summarize_diff(diff.as_slice());
+    let diff: Vec<DiffLine> = EuvDiffViewer::compute_line_diff(old_src, new_src);
+    let summary: DiffSummary = EuvDiffViewer::summarize_diff(diff.as_slice());
     assert_eq!(summary.get_added(), 2);
     assert_eq!(summary.get_removed(), 1);
     assert_eq!(summary.get_unchanged(), 8);
     let (old_words, new_words): (Vec<DiffWordSpan>, Vec<DiffWordSpan>) =
-        compute_word_diff("let count = 10;", "let count = 42;");
+        EuvDiffViewer::compute_word_diff("let count = 10;", "let count = 42;");
     assert!(
         old_words
             .iter()
@@ -787,7 +789,7 @@ fn diff_viewer_computes_word_diffs_passes_34_theme_wcag_and_mounts_modes() {
             .iter()
             .any(|sp: &DiffWordSpan| sp.get_changed() && sp.get_text() == "42")
     );
-    let hunks: Vec<DiffHunk> = group_diff_hunks(diff.as_slice(), 1);
+    let hunks: Vec<DiffHunk> = EuvDiffViewer::group_diff_hunks(diff.as_slice(), 1);
     assert!(
         hunks
             .iter()
@@ -803,7 +805,7 @@ fn diff_viewer_computes_word_diffs_passes_34_theme_wcag_and_mounts_modes() {
                 DiffLineKind::Removed,
             ] {
                 let (row_bg, word_bg, fg, sign_fg): (Color, Color, Color, Color) =
-                    diff_line_colors(kind, pal);
+                    EuvDiffViewer::diff_line_colors(kind, pal);
                 assert!(
                     contrast_ratio(fg, row_bg) >= CONTRAST_MIN_TEXT,
                     "{scheme:?} {mode:?} {kind:?} row contrast"
@@ -821,7 +823,7 @@ fn diff_viewer_computes_word_diffs_passes_34_theme_wcag_and_mounts_modes() {
             }
         }
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, mode);
         let mut config: AppConfig = AppConfig::default();
@@ -854,9 +856,9 @@ fn diff_viewer_computes_word_diffs_passes_34_theme_wcag_and_mounts_modes() {
 #[test]
 fn json_tree_parses_filters_and_mounts_across_themes() {
     let raw: &str = r#"{"service":"euv-ai","version":56,"active":true,"empty":null,"models":["pro","flash"],"meta":{"latency_ms":12.5,"note":"hello\nworld\u0021"}}"#;
-    let parsed: JsonNodeValue = parse_json_value(raw).expect("valid json");
+    let parsed: JsonNodeValue = EuvJsonTree::parse_json_value(raw).expect("valid json");
     let collapsed: HashMap<String, bool> = HashMap::new();
-    let rows_all: Vec<JsonFlatRow> = flatten_json_tree(&parsed, &collapsed, "", 3);
+    let rows_all: Vec<JsonFlatRow> = EuvJsonTree::flatten_json_tree(&parsed, &collapsed, "", 3);
     assert!(rows_all.len() >= 9);
     assert!(
         rows_all
@@ -868,7 +870,8 @@ fn json_tree_parses_filters_and_mounts_across_themes() {
             .iter()
             .any(|r: &JsonFlatRow| r.get_path() == "$.models[0]")
     );
-    let filtered: Vec<JsonFlatRow> = flatten_json_tree(&parsed, &collapsed, "latency", 3);
+    let filtered: Vec<JsonFlatRow> =
+        EuvJsonTree::flatten_json_tree(&parsed, &collapsed, "latency", 3);
     assert!(
         filtered
             .iter()
@@ -879,9 +882,12 @@ fn json_tree_parses_filters_and_mounts_across_themes() {
             .iter()
             .any(|r: &JsonFlatRow| r.get_key_label() == "active")
     );
-    assert!(parse_json_value("{invalid").is_err());
-    assert_eq!(format_json_path("$", "a b", false), "$[\"a b\"]");
-    reset_reactive_runtime();
+    assert!(EuvJsonTree::parse_json_value("{invalid").is_err());
+    assert_eq!(
+        EuvJsonTree::format_json_path("$", "a b", false),
+        "$[\"a b\"]"
+    );
+    ReactiveRuntime::reset();
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Geist, mode);
         let mut config: AppConfig = AppConfig::default();
@@ -937,16 +943,20 @@ fn log_viewer_virtualizes_ten_thousand_entries_and_filters_levels() {
         ));
         idx += 1;
     }
-    let only_err: Vec<usize> =
-        filter_log_entries(entries.as_slice(), [false, false, false, false, true], "");
+    let only_err: Vec<usize> = EuvLogViewer::filter_log_entries(
+        entries.as_slice(),
+        [false, false, false, false, true],
+        "",
+    );
     assert_eq!(only_err.len(), 2000);
     let search_hits: Vec<usize> =
-        filter_log_entries(entries.as_slice(), [true; 5], "payload #9999");
+        EuvLogViewer::filter_log_entries(entries.as_slice(), [true; 5], "payload #9999");
     assert_eq!(search_hits, vec![9999]);
-    let (win_s, win_e): (usize, usize) = compute_log_window(10_000, 0.0, 260.0, 26.0, 4);
+    let (win_s, win_e): (usize, usize) =
+        EuvLogViewer::compute_log_window(10_000, 0.0, 260.0, 26.0, 4);
     assert_eq!(win_s, 0);
     assert_eq!(win_e, 14);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Supabase, mode);
         let mut config: AppConfig = AppConfig::default();
@@ -995,32 +1005,41 @@ fn log_viewer_virtualizes_ten_thousand_entries_and_filters_levels() {
 #[test]
 fn rich_text_toolbar_formats_markdown_and_keeps_hover_invariant_buttons_across_34_themes() {
     assert_eq!(
-        apply_markdown_format("hi", RichFormatAction::Bold),
+        EuvRichTextToolbar::apply_markdown_format("hi", RichFormatAction::Bold),
         "**hi**"
     );
     assert_eq!(
-        apply_markdown_format("hi", RichFormatAction::Italic),
+        EuvRichTextToolbar::apply_markdown_format("hi", RichFormatAction::Italic),
         "*hi*"
     );
     assert_eq!(
-        apply_markdown_format("hi", RichFormatAction::Strike),
+        EuvRichTextToolbar::apply_markdown_format("hi", RichFormatAction::Strike),
         "~~hi~~"
     );
-    assert_eq!(apply_markdown_format("x", RichFormatAction::Code), "`x`");
     assert_eq!(
-        apply_markdown_format("Title", RichFormatAction::Heading),
+        EuvRichTextToolbar::apply_markdown_format("x", RichFormatAction::Code),
+        "`x`"
+    );
+    assert_eq!(
+        EuvRichTextToolbar::apply_markdown_format("Title", RichFormatAction::Heading),
         "## Title"
     );
     assert_eq!(
-        apply_markdown_format("Note", RichFormatAction::Quote),
+        EuvRichTextToolbar::apply_markdown_format("Note", RichFormatAction::Quote),
         "> Note"
     );
     assert_eq!(
-        apply_markdown_format("Item", RichFormatAction::List),
+        EuvRichTextToolbar::apply_markdown_format("Item", RichFormatAction::List),
         "- Item"
     );
-    assert!(apply_markdown_format("Docs", RichFormatAction::Link).starts_with("[Docs]("));
-    assert!(apply_markdown_format("", RichFormatAction::Table).contains("| --- | --- |"));
+    assert!(
+        EuvRichTextToolbar::apply_markdown_format("Docs", RichFormatAction::Link)
+            .starts_with("[Docs](")
+    );
+    assert!(
+        EuvRichTextToolbar::apply_markdown_format("", RichFormatAction::Table)
+            .contains("| --- | --- |")
+    );
     for scheme in DesignScheme::all().into_iter() {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let tok: ThemeTokens = ThemeTokens::resolve(scheme, mode);
@@ -1046,7 +1065,7 @@ fn rich_text_toolbar_formats_markdown_and_keeps_hover_invariant_buttons_across_3
             }
         }
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Radix, mode);
         let mut config: AppConfig = AppConfig::default();
@@ -1096,12 +1115,13 @@ fn diff_viewer_uses_eva_code_theme_and_vscode_syntax_word_intersection() {
     assert_eq!(badge, "RUST");
     assert_eq!(lang, CodeLang::Rust);
     let (_, new_words): (Vec<DiffWordSpan>, Vec<DiffWordSpan>) =
-        compute_word_diff("let count: u32 = 10;", "let count: u32 = 42;");
-    let intersected: Vec<(String, CodeTokenKind, bool)> = intersect_diff_syntax_and_words(
-        "let count: u32 = 42;",
-        new_words.as_slice(),
-        CodeLang::Rust,
-    );
+        EuvDiffViewer::compute_word_diff("let count: u32 = 10;", "let count: u32 = 42;");
+    let intersected: Vec<(String, CodeTokenKind, bool)> =
+        EuvDiffViewer::intersect_diff_syntax_and_words(
+            "let count: u32 = 42;",
+            new_words.as_slice(),
+            CodeLang::Rust,
+        );
     let joined: String = intersected
         .iter()
         .map(|(txt, _, _): &(String, CodeTokenKind, bool)| txt.as_str())
@@ -1151,7 +1171,7 @@ fn diff_viewer_uses_eva_code_theme_and_vscode_syntax_word_intersection() {
                 assert_eq!(bar_col, eva.get_diff_del());
             }
         }
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let mut config: AppConfig = AppConfig::default();
         config.set_window(WindowConfig::default().set_size(960, 640).clone());
         let mut app: App = App::headless(config).expect("headless app");
@@ -1175,7 +1195,7 @@ fn diff_viewer_uses_eva_code_theme_and_vscode_syntax_word_intersection() {
 
 #[test]
 fn tree_and_json_tree_vertically_center_disclosure_chevron_with_text_and_row() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 640).clone());
@@ -1292,7 +1312,7 @@ fn tree_and_json_tree_vertically_center_disclosure_chevron_with_text_and_row() {
 
 #[test]
 fn log_viewer_smooth_subpixel_scroll_avoids_rebuilds_on_ten_thousand_rows() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut entries: Vec<LogEntry> = Vec::with_capacity(10_000);
     for idx in 0u64..10_000u64 {
         entries.push(LogEntry::new(
@@ -1392,7 +1412,7 @@ fn log_viewer_smooth_subpixel_scroll_avoids_rebuilds_on_ten_thousand_rows() {
 
 #[test]
 fn diff_viewer_preserves_leading_and_inline_whitespace_in_layout() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let old_src: &str = "    pub fn compute(alpha: i32) -> i32 {\n\tlet sum: i32 = alpha + 1;\n}";
     let new_src: &str = "    pub fn compute(alpha: i64) -> i64 {\n\tlet sum: i64 = alpha + 2;\n}";
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -1497,7 +1517,8 @@ fn vscode_explorer_parses_jsonc_colors_porcelain_and_resolves_icons_and_svg_pixe
         Some(Color::rgb(0xAA, 0xBB, 0xCC))
     );
     let porcelain: &str = "!! target/\n!! dist/\nM  scripts/test/e2e-all.sh\nA  scripts/test/test-githooks.py\n M ui/src/component/ai_dev/diff/impl.rs\n?? notes.txt\n";
-    let statuses: BTreeMap<String, VscodeGitStatus> = parse_vscode_git_porcelain(porcelain);
+    let statuses: BTreeMap<String, VscodeGitStatus> =
+        VscodeIconTheme::parse_git_porcelain(porcelain);
     assert_eq!(statuses.get("target"), Some(&VscodeGitStatus::Ignored));
     assert_eq!(statuses.get("dist"), Some(&VscodeGitStatus::Ignored));
     assert_eq!(
@@ -1522,14 +1543,15 @@ fn vscode_explorer_parses_jsonc_colors_porcelain_and_resolves_icons_and_svg_pixe
     );
     assert_eq!(statuses.get("ui"), Some(&VscodeGitStatus::Modified));
     assert_eq!(statuses.get("notes.txt"), Some(&VscodeGitStatus::Untracked));
-    let light_pal: VscodeExplorerPalette = active_vscode_explorer_palette(ThemeMode::Light);
-    let dark_pal: VscodeExplorerPalette = active_vscode_explorer_palette(ThemeMode::Dark);
+    let light_pal: VscodeExplorerPalette =
+        VscodeIconTheme::active_explorer_palette(ThemeMode::Light);
+    let dark_pal: VscodeExplorerPalette = VscodeIconTheme::active_explorer_palette(ThemeMode::Dark);
     assert_ne!(light_pal.get_sidebar_bg(), dark_pal.get_sidebar_bg());
     assert_eq!(
         light_pal.color_for_git_status(VscodeGitStatus::StagedModified),
         light_pal.get_git_stage_modified()
     );
-    let icon_theme: Arc<VscodeIconTheme> = active_vscode_icon_theme();
+    let icon_theme: Arc<VscodeIconTheme> = VscodeIconTheme::active();
     if !icon_theme.get_icon_definitions().is_empty() {
         let rust_light: &PathBuf = icon_theme
             .resolve_file_icon_path("impl.rs", ThemeMode::Light)
@@ -1597,10 +1619,10 @@ fn vscode_explorer_parses_jsonc_colors_porcelain_and_resolves_icons_and_svg_pixe
             );
         }
         let normal_px: VscodeRasterIcon =
-            rasterize_vscode_svg_icon(rust_light, VSCODE_EXPLORER_ICON_RASTER_PX, false)
+            VscodeIconTheme::rasterize_svg_icon(rust_light, VSCODE_EXPLORER_ICON_RASTER_PX, false)
                 .expect("rasterized rust svg");
         let dimmed_px: VscodeRasterIcon =
-            rasterize_vscode_svg_icon(rust_light, VSCODE_EXPLORER_ICON_RASTER_PX, true)
+            VscodeIconTheme::rasterize_svg_icon(rust_light, VSCODE_EXPLORER_ICON_RASTER_PX, true)
                 .expect("rasterized dimmed rust svg");
         assert_eq!(normal_px.get_width(), VSCODE_EXPLORER_ICON_RASTER_PX);
         assert_eq!(
@@ -1630,10 +1652,10 @@ fn vscode_explorer_parses_jsonc_colors_porcelain_and_resolves_icons_and_svg_pixe
 
 #[test]
 fn vscode_explorer_mounts_rows_and_dispatches_clicks_in_light_and_dark() {
-    let icon_theme: Arc<VscodeIconTheme> = active_vscode_icon_theme();
+    let icon_theme: Arc<VscodeIconTheme> = VscodeIconTheme::active();
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
-        reset_reactive_runtime();
-        let palette: VscodeExplorerPalette = active_vscode_explorer_palette(mode);
+        ReactiveRuntime::reset();
+        let palette: VscodeExplorerPalette = VscodeIconTheme::active_explorer_palette(mode);
         let mut config: AppConfig = AppConfig::default();
         config.set_window(WindowConfig::default().set_size(320, 480).clone());
         let mut app: App = App::headless(config).expect("headless app");
@@ -1679,7 +1701,7 @@ fn vscode_explorer_mounts_rows_and_dispatches_clicks_in_light_and_dark() {
                     VscodeGitStatus::Clean,
                 ),
             ];
-            let mounted: Vec<NodeId> = mount_vscode_explorer_rows(
+            let mounted: Vec<NodeId> = VscodeIconTheme::mount_explorer_rows(
                 &sample_rows,
                 Some("scripts/e2e-all.sh"),
                 mode,
@@ -1700,7 +1722,7 @@ fn vscode_explorer_mounts_rows_and_dispatches_clicks_in_light_and_dark() {
                     style: col_style
                 }
             };
-            let scene: SceneHandle = current_context().get_scene().clone();
+            let scene: SceneHandle = Context::current().get_scene().clone();
             scene.with_write(
                 |tree: &mut SceneTree| {
                     for child in mounted {
@@ -1738,7 +1760,7 @@ fn vscode_explorer_mounts_rows_and_dispatches_clicks_in_light_and_dark() {
 
 #[test]
 fn ai_chat_message_containers_auto_fit_text_width_height_and_streaming_growth() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 960).clone());
@@ -1953,7 +1975,7 @@ fn streaming_markdown_supports_rich_inline_html_highlight_details_live_html_fenc
                 matches!(blk.get_kind(), StreamingMdBlockKind::Html { .. })
             })
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 720).clone());
@@ -2262,7 +2284,7 @@ fn healer_closes_details_inside_fences_and_math_and_ignores_broken_tag_prefixes(
 
 #[test]
 fn streaming_widget_renders_rich_headings_and_toggles_details_and_links() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let primary: Color = tokens.get_palette().get_primary();
     let mut config: AppConfig = AppConfig::default();
@@ -2422,7 +2444,7 @@ fn streaming_widget_renders_rich_headings_and_toggles_details_and_links() {
 
 #[test]
 fn streaming_markdown_in_place_code_block_and_formatted_paragraph_avoid_teardown() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 720).clone());
@@ -2550,12 +2572,12 @@ fn streaming_markdown_in_place_code_block_and_formatted_paragraph_avoid_teardown
     let committed_joined: String = committed_texts.join(" ");
     assert!(committed_joined.contains("let"));
     assert!(committed_joined.contains("b"));
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn streaming_markdown_thinking_timer_ticks_only_mutate_header_leaf() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 720).clone());
@@ -2672,12 +2694,12 @@ fn streaming_markdown_thinking_timer_ticks_only_mutate_header_leaf() {
     assert!(joined.contains("Thought for 3.1s"));
     assert!(!joined.contains("9.9s"));
     assert!(joined.contains("Final answer."));
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn streaming_markdown_incremental_append_long_prefix_and_truncation_reset() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 720).clone());
@@ -2735,12 +2757,12 @@ fn streaming_markdown_incremental_append_long_prefix_and_truncation_reset() {
         Vec::new(),
     );
     assert!(after_empty.is_empty());
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn chat_message_expands_symmetrically_with_equal_margins_and_zero_text_truncation() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let vp_w: u32 = 360;
     let lane_pad: f32 = 12.0;
@@ -2844,12 +2866,12 @@ fn chat_message_expands_symmetrically_with_equal_margins_and_zero_text_truncatio
             "bubble[{idx}] text nodes overflowed or clipped bubble bounds {bubble_bounds:?}: {overflow_nodes:?}"
         );
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn ai_chat_composer_allows_sending_via_enter_and_button_while_streaming() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut WindowConfig = cfg
@@ -2929,5 +2951,5 @@ fn ai_chat_composer_allows_sending_via_enter_and_button_while_streaming() {
         Event::new(stop_btn_live, EventKind::Click(Point::default())),
     );
     assert_eq!(stopped.get(), 1);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

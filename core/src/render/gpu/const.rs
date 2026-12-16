@@ -2241,6 +2241,7 @@ fragment float4 euv_scene_3d_mesh_frag(
 }
 "#;
 /// Lowercase device-name token identifying Apple Metal simulator drivers where `MTLBinaryArchive` serialization aborts.
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
 pub(crate) const MTL_SIMULATOR_TOKEN: &str = "simulator";
 
 /// Transient Metal surface failure returned when no drawable is available for presentation.
@@ -2249,6 +2250,7 @@ pub(crate) const ERR_METAL_DRAWABLE_UNAVAILABLE: &str =
     "Metal drawable unavailable; frame was not presented";
 
 /// Lowercase device-name token identifying virtualized GPUs where `MTLBinaryArchive` serialization is unsafe.
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
 pub(crate) const MTL_VIRTUAL_TOKEN: &str = "virtual";
 
 /// Maximum safe single-axis dimension for DirectGPU image atlas uploads (`8192 px`, compatible across Metal, GLES3, Vulkan, and WebGL2).

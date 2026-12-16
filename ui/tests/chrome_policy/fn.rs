@@ -1420,7 +1420,7 @@ fn command_palette_modal_has_compact_height_and_zero_bottom_void() {
 
 #[test]
 fn standard_mobile_immersive_scroll_renders_behind_top_status_and_bottom_system_bars() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     set_reduced_motion(true);
@@ -1610,7 +1610,7 @@ fn standard_mobile_immersive_scroll_renders_behind_top_status_and_bottom_system_
 
 #[test]
 fn brand_logo_targets_have_symmetric_padding_centering_and_pc_topbar_never_auto_hides_on_scroll() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     set_reduced_motion(true);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let geometry: ThemeGeometry = tokens.get_geometry();
@@ -1761,7 +1761,7 @@ fn brand_logo_targets_have_symmetric_padding_centering_and_pc_topbar_never_auto_
 
 #[test]
 fn pc_wide_and_ultrawide_euv_page_centers_within_max_width() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/".to_string());
     let page_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1823,7 +1823,7 @@ fn pc_wide_and_ultrawide_euv_page_centers_within_max_width() {
 
 #[test]
 fn pc_docs_right_toc_stays_sticky_below_persistent_navbar_on_scroll() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/markdown".to_string());
     let active_slug: Signal<String> = Signal::new("intro".to_string());
@@ -1841,7 +1841,7 @@ fn pc_docs_right_toc_stays_sticky_below_persistent_navbar_on_scroll() {
     let mut app: App = App::headless(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let sb: NodeId = EuvSidebarNav::new(
             vec![EuvNavItem::new("/markdown".to_string(), "Docs".to_string())],
             route_sig,
@@ -2047,7 +2047,7 @@ fn pc_docs_right_toc_stays_sticky_below_persistent_navbar_on_scroll() {
 
 #[test]
 fn brand_target_hover_and_press_apply_symmetric_padding_across_logo_and_text_in_all_postures() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     set_reduced_motion(true);
     let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let tokens: ThemeTokens = theme_state.get_tokens().get();
@@ -2260,7 +2260,7 @@ fn brand_target_hover_and_press_apply_symmetric_padding_across_logo_and_text_in_
 
 #[test]
 fn route_switch_always_reveals_hidden_top_and_bottom_chrome_across_all_triggers() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     set_reduced_motion(true);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/a".to_string());
@@ -2314,7 +2314,7 @@ fn route_switch_always_reveals_hidden_top_and_bottom_chrome_across_all_triggers(
             })
             .with_page_padding(page_pad)
             .mount();
-        current_context().get_scene().with_write(
+        Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(outlet, sync_scope);
             },
@@ -2435,7 +2435,7 @@ fn route_switch_always_reveals_hidden_top_and_bottom_chrome_across_all_triggers(
 
 #[test]
 fn active_touch_fling_route_switch_cancels_inertia_and_keeps_chrome_revealed() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     set_reduced_motion(false);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/".to_string());
@@ -2488,7 +2488,7 @@ fn active_touch_fling_route_switch_cancels_inertia_and_keeps_chrome_revealed() {
             })
             .with_page_padding(page_pad)
             .mount();
-        current_context().get_scene().with_write(
+        Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(outlet, sync_scope);
             },
@@ -2601,12 +2601,12 @@ fn active_touch_fling_route_switch_cancels_inertia_and_keeps_chrome_revealed() {
         top_vis && bot_vis,
         "both top and bottom navbars must remain permanently visible after mid-fling route switch: top={top_vis} bot={bot_vis}"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn route_switch_chrome_reveal_preserves_bottom_nav_indicator_transition() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     set_reduced_motion(false);
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/".to_string());
@@ -2667,7 +2667,7 @@ fn route_switch_chrome_reveal_preserves_bottom_nav_indicator_transition() {
             })
             .with_page_padding(page_pad)
             .mount();
-        current_context().get_scene().with_write(
+        Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(outlet, sync_scope);
             },
@@ -2798,12 +2798,12 @@ fn route_switch_chrome_reveal_preserves_bottom_nav_indicator_transition() {
         (ind_y - home_y).abs() <= 6.0 && (ind_y - docs_y).abs() > 20.0,
         "indicator pill must align over Home ({home_y}) and never stay stranded on Docs ({docs_y}): ind_y={ind_y}"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn app_shell_hides_mobile_bottom_nav_while_soft_keyboard_visible_and_restores_on_hide() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     set_reduced_motion(true);
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg
@@ -2902,7 +2902,7 @@ fn app_shell_hides_mobile_bottom_nav_while_soft_keyboard_visible_and_restores_on
     assert_eq!(restored_disp, Display::Flex);
     assert_eq!(restored_pe, PointerEvents::Auto);
     assert!(restored_h >= 40.0);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 fn empty_chrome_snapshot() -> ChromeNodeSnapshot {
@@ -3083,7 +3083,7 @@ fn assert_latest_builder_record(
 
 #[test]
 fn route_switch_pre_reveals_top_and_bottom_chrome_before_destination_builder_executes() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     set_reduced_motion(false);
@@ -3144,7 +3144,7 @@ fn route_switch_pre_reveals_top_and_bottom_chrome_before_destination_builder_exe
                 let bot_id: NodeId = bot_host_read.get();
                 let portal_id: NodeId = top_portal_read.get();
                 if top_id != NodeId::default() && bot_id != NodeId::default() {
-                    let record: BuilderChromeRecord = current_context().get_scene().with_read(
+                    let record: BuilderChromeRecord = Context::current().get_scene().with_read(
                         |tree: &SceneTree| {
                             let (p_disp, p_pe): (Display, PointerEvents) = tree
                                 .get_node(portal_id)
@@ -3189,7 +3189,7 @@ fn route_switch_pre_reveals_top_and_bottom_chrome_before_destination_builder_exe
             })
             .with_page_padding(page_pad)
             .mount();
-        current_context().get_scene().with_write(
+        Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(outlet, sync_scope);
             },
@@ -3259,12 +3259,12 @@ fn route_switch_pre_reveals_top_and_bottom_chrome_before_destination_builder_exe
     assert!(sys_backed);
     assert_latest_builder_record(&builder_snapshots, "/d", "router.handle_system_back()");
     assert_eq!(page_pad.get_untracked(), baseline_pad);
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn horizontal_swipe_drag_pre_reveals_chrome_before_route_commits_and_ignores_invalid_boundary() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     set_reduced_motion(false);
@@ -3323,7 +3323,7 @@ fn horizontal_swipe_drag_pre_reveals_chrome_before_route_commits_and_ignores_inv
                 let top_id: NodeId = top_bar_read.get();
                 let bot_id: NodeId = bot_host_read.get();
                 if top_id != NodeId::default() && bot_id != NodeId::default() {
-                    let record: BuilderChromeRecord = current_context().get_scene().with_read(
+                    let record: BuilderChromeRecord = Context::current().get_scene().with_read(
                         |tree: &SceneTree| BuilderChromeRecord {
                             path: matched.get_path().clone(),
                             portal_display: Display::Flex,
@@ -3358,7 +3358,7 @@ fn horizontal_swipe_drag_pre_reveals_chrome_before_route_commits_and_ignores_inv
             .with_route_order(order_for_outlet)
             .with_page_padding(page_pad)
             .mount();
-        current_context().get_scene().with_write(
+        Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(outlet, sync_scope);
             },
@@ -3442,12 +3442,12 @@ fn horizontal_swipe_drag_pre_reveals_chrome_before_route_commits_and_ignores_inv
         read_chrome_pair(&app, top_bar_id, bot_host_id);
     assert_chrome_settled_visible(back_drag_top, "swipe_drag_sig(+16.0) on /c top");
     assert_chrome_settled_visible(back_drag_bot, "swipe_drag_sig(+16.0) on /c bot");
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn standalone_shell_swipe_drag_and_swipe_gesture_pre_reveal_chrome_without_router() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     set_reduced_motion(false);
@@ -3523,12 +3523,12 @@ fn standalone_shell_swipe_drag_and_swipe_gesture_pre_reveal_chrome_without_route
         read_chrome_pair(&app, top_bar_id, bot_host_id);
     assert_chrome_settled_visible(gest_top, "standalone SwipeLeft top");
     assert_chrome_settled_visible(gest_bot, "standalone SwipeLeft bot");
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn chrome_pre_reveal_respects_fullscreen_soft_keyboard_and_keeps_same_page_scroll_animation() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     set_reduced_motion(false);
@@ -3591,7 +3591,7 @@ fn chrome_pre_reveal_respects_fullscreen_soft_keyboard_and_keeps_same_page_scrol
             .with_route_order(order_for_outlet)
             .with_page_padding(page_pad)
             .mount();
-        current_context().get_scene().with_write(
+        Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(outlet, sync_scope);
             },
@@ -3715,7 +3715,7 @@ fn chrome_pre_reveal_respects_fullscreen_soft_keyboard_and_keeps_same_page_scrol
         read_chrome_pair(&app, top_bar_id, bot_host_id);
     assert_chrome_settled_visible(restored_sup_top, "frozen scrolled-page restore top");
     assert_chrome_settled_visible(restored_sup_bot, "frozen scrolled-page restore bot");
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 fn begin_ime_capture() {
@@ -3732,7 +3732,7 @@ fn begin_ime_capture() {
         })
     }
     IME_CALLS.set(Some(Vec::new()));
-    register_native_action_bridge(capture);
+    SystemCapabilities::register_native_action_bridge(capture);
 }
 
 fn finish_ime_capture() -> Vec<(String, String)> {
@@ -3741,7 +3741,7 @@ fn finish_ime_capture() -> Vec<(String, String)> {
 
 #[test]
 fn router_route_switch_clears_text_input_focus_and_hides_ime() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     begin_ime_capture();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let router: EuvRouter = EuvRouter::new("/forms")
@@ -3751,7 +3751,7 @@ fn router_route_switch_clears_text_input_focus_and_hides_ime() {
             EuvInput::new(input_sig, "Type query".to_string(), tokens).mount()
         })
         .route("/charts", "Charts", move |_: &EuvRouteMatch| {
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| tree.create_text("Charts".to_string(), Style::default()),
                 NodeId::default(),
@@ -3768,7 +3768,7 @@ fn router_route_switch_clears_text_input_focus_and_hides_ime() {
     let _: NodeId = app.mount(move || {
         router_mount
             .outlet(|_: &EuvRouteMatch| {
-                let ctx: Context = current_context();
+                let ctx: Context = Context::current();
                 ctx.get_scene().with_write(
                     |tree: &mut SceneTree| tree.create_view(Style::default()),
                     NodeId::default(),
@@ -3822,12 +3822,12 @@ fn router_route_switch_clears_text_input_focus_and_hides_ime() {
         saw_ime_hide,
         "route change must dispatch native ime hide action when leaving focused text input"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn outside_tap_dispatches_ime_hide_even_after_hardware_kb_hide() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     begin_ime_capture();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut win_cfg: WindowConfig = WindowConfig::default();
@@ -3838,7 +3838,7 @@ fn outside_tap_dispatches_ime_hide_even_after_hardware_kb_hide() {
     app_cfg.set_window(win_cfg);
     let mut app: App = App::headless(app_cfg).expect("headless outside-tap ime app");
     let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(
             Style::default()
                 .direction(FlexDirection::Column)
@@ -3905,16 +3905,20 @@ fn outside_tap_dispatches_ime_hide_even_after_hardware_kb_hide() {
         saw_hide,
         "tapping outside focused input after ImeEvent::Disabled must still dispatch native ime hide"
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
 fn frozen_route_reentry_does_not_restore_input_focus_or_pop_ime() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     begin_ime_capture();
-    assert!(dispatch_native_action(NATIVE_ACTION_IME, "hide", ""));
+    assert!(SystemCapabilities::dispatch_native_action(
+        NATIVE_ACTION_IME,
+        "hide",
+        ""
+    ));
     assert!(
-        !spawn(|| dispatch_native_action(NATIVE_ACTION_IME, "show", ""))
+        !spawn(|| SystemCapabilities::dispatch_native_action(NATIVE_ACTION_IME, "show", ""))
             .join()
             .unwrap(),
         "an unrelated UI thread must not dispatch into the current IME observer"
@@ -3927,7 +3931,7 @@ fn frozen_route_reentry_does_not_restore_input_focus_or_pop_ime() {
             EuvInput::new(input_sig, "Frozen input".to_string(), tokens).mount()
         })
         .route("/settings", "Settings", move |_: &EuvRouteMatch| {
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| tree.create_text("Settings".to_string(), Style::default()),
                 NodeId::default(),
@@ -3944,7 +3948,7 @@ fn frozen_route_reentry_does_not_restore_input_focus_or_pop_ime() {
     let _: NodeId = app.mount(move || {
         router_mount
             .outlet(|_: &EuvRouteMatch| {
-                let ctx: Context = current_context();
+                let ctx: Context = Context::current();
                 ctx.get_scene().with_write(
                     |tree: &mut SceneTree| tree.create_view(Style::default()),
                     NodeId::default(),
@@ -4007,7 +4011,7 @@ fn frozen_route_reentry_does_not_restore_input_focus_or_pop_ime() {
         "re-entering frozen /forms route without tap must not pop IME"
     );
     assert!(!app.is_ime_active());
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
@@ -4340,7 +4344,7 @@ fn mobile_web_app_shell_top_bar_sits_flush_at_canvas_top_with_bottom_safe_area()
         "real top safe-area inset must still push top_bar controls below notch, got {:?}",
         notch_bar_pad
     );
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }
 
 #[test]
@@ -4459,7 +4463,7 @@ fn mobile_web_landscape_and_side_safe_area_keep_top_bar_flush_without_losing_cut
             "{label}: web top_bar must preserve side cutout clearance, got {:?}",
             bar_pad
         );
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         EuvOverlayStack::clear();
         reset_fullscreen_state();
     }

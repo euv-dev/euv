@@ -1047,12 +1047,13 @@ impl EuvCodeBlock {
                 draw_euv_icon(EuvIconName::Copy, bounds, display_list, icon_fg);
             }
         };
-        let (modal_copy_btn, modal_copy_icon): (NodeId, NodeId) = mount_toolbar_icon_button(
-            tokens,
-            init_copy_label,
-            on_modal_copy,
-            paint_modal_copy_icon,
-        );
+        let (modal_copy_btn, modal_copy_icon): (NodeId, NodeId) =
+            EuvFullscreenButton::mount_toolbar_icon_button(
+                tokens,
+                init_copy_label,
+                on_modal_copy,
+                paint_modal_copy_icon,
+            );
         let on_close_btn = move |_: &Event| {
             let _: bool = fs_open.set_if_changed(false);
         };
@@ -1537,7 +1538,7 @@ impl EuvCodeBlock {
                 };
                 draw_euv_icon(icon_name, bounds, draw_commands, icon_fg);
             };
-            Some(mount_toolbar_icon_button_in_tree(
+            Some(EuvFullscreenButton::mount_toolbar_icon_button_in_tree(
                 tree,
                 ctx.get_scene().clone(),
                 base_tokens,
@@ -1568,14 +1569,15 @@ impl EuvCodeBlock {
                             .get_fg();
                     draw_euv_icon(icon_name, bounds, draw_commands, icon_fg);
                 };
-                let (btn_id, _): (NodeId, NodeId) = mount_toolbar_icon_button_in_tree(
-                    tree,
-                    ctx.get_scene().clone(),
-                    base_tokens,
-                    action_label,
-                    on_action_click,
-                    paint_custom_icon,
-                );
+                let (btn_id, _): (NodeId, NodeId) =
+                    EuvFullscreenButton::mount_toolbar_icon_button_in_tree(
+                        tree,
+                        ctx.get_scene().clone(),
+                        base_tokens,
+                        action_label,
+                        on_action_click,
+                        paint_custom_icon,
+                    );
                 custom_action_nodes.push(btn_id);
             } else {
                 let mut act_btn_st: Style =
@@ -1909,14 +1911,15 @@ impl EuvCodeBlock {
                 draw_euv_icon(EuvIconName::Copy, bounds, draw_commands, icon_fg);
             }
         };
-        let (copy_btn, copy_txt_node): (NodeId, NodeId) = mount_toolbar_icon_button_in_tree(
-            tree,
-            ctx.get_scene().clone(),
-            base_tokens,
-            CODE_BUTTON_COPY,
-            on_copy_handler,
-            paint_copy_icon,
-        );
+        let (copy_btn, copy_txt_node): (NodeId, NodeId) =
+            EuvFullscreenButton::mount_toolbar_icon_button_in_tree(
+                tree,
+                ctx.get_scene().clone(),
+                base_tokens,
+                CODE_BUTTON_COPY,
+                on_copy_handler,
+                paint_copy_icon,
+            );
         inline_copy_slot.set((copy_btn, copy_txt_node));
         let header_scene: SceneHandle = ctx.get_scene().clone();
         let header_first_run: Cell<bool> = Cell::new(true);
@@ -2097,7 +2100,7 @@ impl EuvCodeBlock {
                 (),
             );
             let (ov_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                on_cleanup(move || {
+                ReactiveRuntime::on_cleanup(move || {
                     if fs_cleanup.replace(false) {
                         exit_fullscreen();
                     }
@@ -2125,13 +2128,13 @@ impl EuvCodeBlock {
                                     .set_height(Length::Number(vh));
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 blend_factor.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                notify_frame_needed();
+                                Context::notify_frame_needed();
                             }
                         },
                         (),
                     );
                 });
-                let global_fs_sig: Signal<bool> = use_fullscreen_active();
+                let global_fs_sig: Signal<bool> = EuvFullscreenContext::use_active();
                 let ctx_fs_sig: Signal<bool> = ctx_build.immersive_fullscreen_signal();
                 let saw_global_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
                 let saw_ctx_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -2183,7 +2186,7 @@ impl EuvCodeBlock {
                         let vp_now: Size = vp_sig.get_untracked();
                         let vw: f32 = vp_now.get_width().max(1.0);
                         let vh: f32 = vp_now.get_height().max(1.0);
-                        let modal_card: NodeId = with_context(ctx_build.clone(), || {
+                        let modal_card: NodeId = Context::with(ctx_build.clone(), || {
                             Self::mount_fullscreen_modal_card(
                                 &ctx_build,
                                 base_tokens,
@@ -2231,7 +2234,7 @@ impl EuvCodeBlock {
                                         time_step.update_focus(Some(fs_portal));
                                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                     time_step.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                    notify_frame_needed();
+                                    Context::notify_frame_needed();
                                     true
                                 },
                                 false,
@@ -2250,7 +2253,7 @@ impl EuvCodeBlock {
                             let _: bool = fs_open.set_if_changed(false);
                         }
                         in_enter_guard.set(false);
-                        notify_frame_needed();
+                        Context::notify_frame_needed();
                     } else {
                         in_enter_guard.set(false);
                         if fs_acquired.replace(false) {
@@ -2286,7 +2289,7 @@ impl EuvCodeBlock {
                     && !preview_mounted.get()
                     && let Some(pk) = preview_kind
                 {
-                    let mounted_node: NodeId = with_context(ctx_preview.clone(), || match pk {
+                    let mounted_node: NodeId = Context::with(ctx_preview.clone(), || match pk {
                         CodePreviewKind::Markdown => {
                             EuvMarkdown::new(code_for_preview.to_string(), base_tokens)
                                 .allow_code_preview(false)
@@ -2416,7 +2419,7 @@ impl EuvCodeBlock {
                     },
                     (),
                 );
-                notify_frame_needed();
+                Context::notify_frame_needed();
             })
         });
         tree.attach_scope(root, collapse_scope);
@@ -2461,7 +2464,7 @@ impl EuvCodeBlock {
     ///
     /// - `NodeId` - Mounted code block container handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let Self {
             code,
             language,
@@ -2947,7 +2950,7 @@ impl EuvMarkdownHeading {
     ///
     /// - `NodeId` - Mounted heading node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| self.mount_in_tree(tree),
             NodeId::default(),
@@ -3024,7 +3027,7 @@ impl EuvMarkdownInlineCode {
     ///
     /// - `NodeId` - Mounted inline code pill handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         bind_fullscreen_context(&ctx);
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
@@ -3381,7 +3384,7 @@ impl EuvMarkdownParagraph {
         let (tokens, _): (ThemeTokens, CodeThemePalette) = theme;
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let resolved: String = resolve_markdown_asset_url(raw_url, asset_base);
         let is_badge_hint: bool = force_badge || Self::is_badge_image_url(&resolved);
         let mut host_st: Style = Style::default();
@@ -3403,7 +3406,7 @@ impl EuvMarkdownParagraph {
         } else {
             None
         };
-        if let Some(buf) = cached_network_image(&resolved) {
+        if let Some(buf) = Context::cached_network_image(&resolved) {
             let (dw, dh): (f32, f32) = Self::fit_inline_image_dims(
                 buf.get_width(),
                 buf.get_height(),
@@ -3479,7 +3482,7 @@ impl EuvMarkdownParagraph {
         let resolved_cb: String = resolved.clone();
         let radius_sm: f32 = geometry.get_radius_sm();
         let ctx_cb: Context = ctx;
-        request_network_image(
+        Context::request_network_image(
             &resolved,
             Rc::new(move |loaded: Option<ImageBuffer>| {
                 if let Some(buf) = loaded {
@@ -3534,7 +3537,7 @@ impl EuvMarkdownParagraph {
                             } else {
                                 scene_tree.replace_children(host_id, vec![img_node]);
                             }
-                            notify_frame_needed();
+                            Context::notify_frame_needed();
                         },
                         (),
                     );
@@ -3595,7 +3598,7 @@ impl EuvMarkdownParagraph {
         palette: ThemePalette,
         text_select: Option<TextSelectMode>,
     ) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| Self::mount_plain_in_tree(tree, text, palette, text_select),
             NodeId::default(),
@@ -3871,7 +3874,7 @@ impl EuvMarkdownParagraph {
                     if let Some(callback_fn) = cb_opt.as_ref() {
                         callback_fn(&url_owned);
                     } else {
-                        let _: bool = open_external_url(&url_owned);
+                        let _: bool = SystemCapabilities::open_external_url(&url_owned);
                     }
                 }));
                 let mut row_st: Style = Style::default();
@@ -3946,7 +3949,7 @@ impl EuvMarkdownParagraph {
                     if let Some(handler_cb) = cb_opt.as_ref() {
                         handler_cb(&url_owned);
                     } else {
-                        let _: bool = open_external_url(&url_owned);
+                        let _: bool = SystemCapabilities::open_external_url(&url_owned);
                     }
                 }));
                 let mut row_st: Style = Style::default();
@@ -4137,7 +4140,7 @@ impl EuvMarkdownParagraph {
             if let Some(handler_cb) = cb_opt.as_ref() {
                 handler_cb(&url_owned);
             } else {
-                let _: bool = open_external_url(&url_owned);
+                let _: bool = SystemCapabilities::open_external_url(&url_owned);
             }
         }));
         let base_sel_st: Style = match text_select {
@@ -4208,7 +4211,7 @@ impl EuvMarkdownParagraph {
             group_ids.push(seg_id);
         }
         if group_ids.len() > 1 {
-            let scene_handle: SceneHandle = current_context().get_scene().clone();
+            let scene_handle: SceneHandle = Context::current().get_scene().clone();
             let shared_ids: Rc<Vec<NodeId>> = Rc::new(group_ids.clone());
             let hover_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
             for &seg_id in shared_ids.iter() {
@@ -4580,7 +4583,7 @@ impl EuvMarkdownParagraph {
     ///
     /// - `NodeId` - Mounted paragraph container handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| self.mount_in_tree(tree),
             NodeId::default(),
@@ -4831,7 +4834,7 @@ impl EuvMarkdownQuote {
     ///
     /// - `NodeId` - Mounted callout node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -5292,7 +5295,7 @@ impl EuvMarkdownList {
     ///
     /// - `NodeId` - Mounted list column handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let scene: SceneHandle = ctx.get_scene().clone();
         let has_children: bool = self
             .get_items()
@@ -5993,7 +5996,7 @@ impl EuvMarkdownTable {
                 (),
             );
             let (ov_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                on_cleanup(move || {
+                ReactiveRuntime::on_cleanup(move || {
                     if fs_cleanup.replace(false) {
                         exit_fullscreen();
                     }
@@ -6021,13 +6024,13 @@ impl EuvMarkdownTable {
                                     .set_height(Length::Number(vh));
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree_ref.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                notify_frame_needed();
+                                Context::notify_frame_needed();
                             }
                         },
                         (),
                     );
                 });
-                let global_fs_sig: Signal<bool> = use_fullscreen_active();
+                let global_fs_sig: Signal<bool> = EuvFullscreenContext::use_active();
                 let ctx_fs_sig: Signal<bool> = ctx_build.immersive_fullscreen_signal();
                 let saw_global_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
                 let saw_ctx_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -6078,7 +6081,7 @@ impl EuvMarkdownTable {
                         let vp_now: Size = vp_sig.get_untracked();
                         let vw: f32 = vp_now.get_width().max(1.0);
                         let vh: f32 = vp_now.get_height().max(1.0);
-                        let modal_card: NodeId = with_context(ctx_build.clone(), || {
+                        let modal_card: NodeId = Context::with(ctx_build.clone(), || {
                             Self::mount_fullscreen_modal_card(
                                 &ctx_build,
                                 base_tokens,
@@ -6115,7 +6118,7 @@ impl EuvMarkdownTable {
                                         blend_factor.update_focus(Some(fs_portal));
                                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                     blend_factor.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                    notify_frame_needed();
+                                    Context::notify_frame_needed();
                                     true
                                 },
                                 false,
@@ -6134,7 +6137,7 @@ impl EuvMarkdownTable {
                             let _: bool = fs_open.set_if_changed(false);
                         }
                         in_enter_guard.set(false);
-                        notify_frame_needed();
+                        Context::notify_frame_needed();
                     } else {
                         in_enter_guard.set(false);
                         if fs_acquired.replace(false) {
@@ -6173,7 +6176,7 @@ impl EuvMarkdownTable {
     ///
     /// - `NodeId` - Mounted table container handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| self.mount_in_tree(tree, &ctx),
             NodeId::default(),
@@ -6591,7 +6594,7 @@ impl EuvMarkdownDivider {
     ///
     /// - `NodeId` - Mounted divider handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| self.mount_in_tree(tree),
             NodeId::default(),
@@ -6721,7 +6724,7 @@ impl EuvMarkdownImage {
         tree.replace_children(root, kids);
         let dirty_mask: u16 = DIRTY_LAYOUT + DIRTY_SUBTREE_LAYOUT + DIRTY_PAINT;
         tree.mark_dirty(root, dirty_mask);
-        notify_frame_needed();
+        Context::notify_frame_needed();
     }
 }
 
@@ -6737,7 +6740,7 @@ impl EuvMarkdownImage {
     ///
     /// - `NodeId` - Mounted image figure container handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -6755,7 +6758,7 @@ impl EuvMarkdownImage {
             .set_column_gap(SPACE_XS)
             .set_overflow(Overflow::Hidden);
         let scene: SceneHandle = ctx.get_scene().clone();
-        if let Some(buf) = cached_network_image(&resolved) {
+        if let Some(buf) = Context::cached_network_image(&resolved) {
             let ctx_cached: Context = ctx;
             return scene.with_write(
                 |tree: &mut SceneTree| {
@@ -6823,7 +6826,7 @@ impl EuvMarkdownImage {
             };
             scene_cb.with_write(apply_cb, ());
         };
-        request_network_image(&resolved, Rc::new(on_loaded));
+        Context::request_network_image(&resolved, Rc::new(on_loaded));
         root
     }
 }
@@ -7263,7 +7266,7 @@ impl EuvMarkdown {
     ///
     /// - `NodeId` - Mounted Markdown document column handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         bind_fullscreen_context(&ctx);
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let Self {
@@ -7692,5 +7695,171 @@ impl EuvMarkdown {
                 }
             })
             .collect()
+    }
+}
+
+/// Static associated API wrappers on `EuvMarkdown`.
+impl EuvMarkdown {
+    /// Tokenizes a single source-code line using caller-supplied cross-line `CodeTokenizerState` for multi-line block comments and independent per-bracket-type colorization.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source line to tokenize.
+    /// - `CodeLang` - Pre-resolved language hint.
+    /// - `&mut CodeTokenizerState` - Mutable cross-line tokenizer state.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<CodeSpan>` - Contiguous coalesced syntax-classified spans covering the full line.
+    #[must_use]
+    pub fn tokenize_code_line_stateful(
+        line: &str,
+        lang: CodeLang,
+        state: &mut CodeTokenizerState,
+    ) -> Vec<CodeSpan> {
+        tokenize_code_line_stateful(line, lang, state)
+    }
+
+    /// Tokenizes a single source-code line into coalesced syntax-highlighted `CodeSpan` runs using a pre-resolved `CodeLang`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source line to tokenize.
+    /// - `CodeLang` - Pre-resolved language hint.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<CodeSpan>` - Contiguous coalesced syntax-classified spans covering the full line.
+    #[must_use]
+    pub fn tokenize_code_line_with_lang(line: &str, lang: CodeLang) -> Vec<CodeSpan> {
+        tokenize_code_line_with_lang(line, lang)
+    }
+
+    /// Tokenizes a single source-code line into syntax-highlighted `CodeSpan` runs for VS Code Eva theming.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source line to tokenize.
+    /// - `&str` - Language hint (`"rust"`, `"ts"`, `"json"`, `"toml"`, `"bash"`, `"diff"`, etc.).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<CodeSpan>` - Contiguous syntax-classified spans covering the full line.
+    #[must_use]
+    pub fn tokenize_code_line(line: &str, language: &str) -> Vec<CodeSpan> {
+        tokenize_code_line(line, language)
+    }
+
+    /// Resolves an emoji shortcode (without surrounding `:`) into its Unicode emoji glyph.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Shortcode identifier (e.g. `"rocket"`, `"sparkles"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&'static str>` - Matching emoji glyph when recognized.
+    #[must_use]
+    pub fn resolve_emoji_shortcode(code: &str) -> Option<&'static str> {
+        resolve_emoji_shortcode(code)
+    }
+
+    /// Formats a LaTeX math expression into rich Unicode mathematical typography.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw LaTeX expression (without surrounding `$` or `$$`).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted Unicode mathematical string.
+    #[must_use]
+    pub fn format_latex_math(raw: &str) -> String {
+        format_latex_math(raw)
+    }
+
+    /// Resolves a Markdown image or static asset URL against `asset_base` while leaving absolute remote/data/blob URLs untouched.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw Markdown image or asset URI (for example `"/img/wechatpay.webp"`, `"markdown-images/image.png"`, or `"https://..."`).
+    /// - `&str` - Optional site root relative prefix (`"./"` for root locale, `"../"` for `/en/`, `""` for unchanged).
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Resolved fetchable asset URL working under both root (`/`) and subpath (`/pages/docs/`) deployments.
+    #[must_use]
+    pub fn resolve_asset_url(raw_url: &str, asset_base: &str) -> String {
+        resolve_markdown_asset_url(raw_url, asset_base)
+    }
+
+    /// Parses rich inline Markdown formatting (`**bold**`, `*italic*`, `***bold italic***`, `~~strike~~`, `==highlight==`, `^sup^`, `~sub~`, `` `code` ``, `$math$`, `[^fn]`, `[links](url)`, `<url>`, `![img](url)`, `<kbd>Key</kbd>`, and `:emoji:` shortcodes).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw single-line or paragraph Markdown string.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<EuvMarkdownInline>` - Ordered inline spans.
+    #[must_use]
+    pub fn parse_inlines(text: &str) -> Vec<EuvMarkdownInline> {
+        parse_markdown_inlines(text)
+    }
+
+    /// Parses a fenced code info string into language, optional title/filename, and sorted 1-based highlighted line numbers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Trimmed code fence info string (e.g. `rust title="src/main.rs" {1,3-5}`).
+    ///
+    /// # Returns
+    ///
+    /// - `(String, Option<String>, Vec<usize>)` - Resolved language tag, optional title/filename, and sorted highlight lines.
+    #[must_use]
+    pub fn parse_code_fence_info(info: &str) -> (String, Option<String>, Vec<usize>) {
+        parse_code_fence_info(info)
+    }
+
+    /// Converts a Markdown heading title into a lowercase Unicode-safe URL anchor slug.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Heading title text.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Hyphenated URL anchor slug.
+    #[must_use]
+    pub fn heading_slug(text: &str) -> String {
+        markdown_heading_slug(text)
+    }
+
+    /// Parses an embedded Markdown `` ```echart `` / `` ```echarts `` JSON or key-value spec into an `EuvChartOption`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw Markdown chart fence source text.
+    ///
+    /// # Returns
+    ///
+    /// - `EuvChartOption` - Ready-to-render native vector chart option.
+    #[must_use]
+    pub fn parse_echart_option(source: &str) -> EuvChartOption {
+        parse_markdown_echart_option(source)
+    }
+
+    /// Parses a complete GitHub-Flavored & Extended Markdown document into structured `EuvMarkdownBlock` nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw Markdown source text.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<EuvMarkdownBlock>` - Ordered block-level Markdown AST.
+    #[must_use]
+    pub fn parse_blocks(source: &str) -> Vec<EuvMarkdownBlock> {
+        parse_markdown_blocks(source)
     }
 }

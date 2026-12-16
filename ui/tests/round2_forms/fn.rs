@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn password_input_initial_a11y_snapshot_contains_zero_plaintext_bytes() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let secret: String = "S3cr3t-Password".to_string();
     let value: Signal<String> = Signal::new(secret.clone());
@@ -48,7 +48,7 @@ fn password_input_initial_a11y_snapshot_contains_zero_plaintext_bytes() {
 fn focused_input_has_visible_semantic_ring_with_three_to_one_contrast_in_light_and_dark() {
     for scheme in DesignScheme::all() {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
             let palette: ThemePalette = tokens.get_palette();
             let geometry: ThemeGeometry = tokens.get_geometry();
@@ -113,7 +113,7 @@ fn focused_input_has_visible_semantic_ring_with_three_to_one_contrast_in_light_a
 fn focused_textarea_has_visible_semantic_ring_with_three_to_one_contrast_in_light_and_dark() {
     for scheme in DesignScheme::all() {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             let tokens: ThemeTokens = ThemeTokens::resolve(scheme, mode);
             let palette: ThemePalette = tokens.get_palette();
             let geometry: ThemeGeometry = tokens.get_geometry();
@@ -176,7 +176,7 @@ fn focused_textarea_has_visible_semantic_ring_with_three_to_one_contrast_in_ligh
 
 #[test]
 fn password_input_reactive_value_and_theme_updates_keep_a11y_plaintext_free() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = use_theme(DesignScheme::Shadcn, ThemeMode::Light);
     let tokens: ThemeTokens = theme.get_tokens().get();
     let initial_secret: String = "Initial-Password".to_string();
@@ -248,7 +248,7 @@ fn password_input_reactive_value_and_theme_updates_keep_a11y_plaintext_free() {
 
 #[test]
 fn non_password_controls_keep_a11y_values_visible() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let input_value: Signal<String> = Signal::new("visible input".to_string());
     let area_value: Signal<String> = Signal::new("visible notes".to_string());
@@ -313,7 +313,7 @@ fn non_password_controls_keep_a11y_values_visible() {
 #[test]
 fn focused_control_rings_track_theme_updates_across_all_schemes() {
     for scheme in DesignScheme::all() {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let theme: UiThemeState = use_theme(scheme, ThemeMode::Light);
         let tokens: ThemeTokens = theme.get_tokens().get();
         let input_value: Signal<String> = Signal::new(String::new());
@@ -430,7 +430,7 @@ fn focused_control_rings_track_theme_updates_across_all_schemes() {
 
 #[test]
 fn password_input_clears_placeholder_initial_value_and_toggles_plaintext_without_overlap() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let placeholder_text: String = "Secret token...".to_string();
     let value: Signal<String> = Signal::new(placeholder_text.clone());
@@ -534,7 +534,7 @@ fn password_input_clears_placeholder_initial_value_and_toggles_plaintext_without
 
 #[test]
 fn input_trailing_slot_renders_inline_without_text_overlap_or_wrap() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let value: Signal<String> = Signal::new("https://devhub.vip".to_string());
     let clicked: Rc<Cell<bool>> = Rc::new(Cell::new(false));

@@ -32,7 +32,7 @@ fn all_seventeen_schemes_resolve_distinct_light_and_dark_tokens() {
 
 #[test]
 fn reactive_ui_theme_state_and_i18n_and_gesture_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     assert_eq!(state.current_tokens().get_mode(), ThemeMode::Light);
     state.toggle_mode();
@@ -280,7 +280,7 @@ fn assert_subtree_text_contrast(tree: &SceneTree, root: NodeId, canvas_bg: Color
 
 #[test]
 fn multi_hop_theme_switch_preserves_radii_layout_contrast_and_live_form_controls() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     provide_theme(theme.clone());
     let init_tok: ThemeTokens = theme.current_tokens();
@@ -597,7 +597,7 @@ fn multi_hop_theme_switch_preserves_radii_layout_contrast_and_live_form_controls
 
 #[test]
 fn hard_contrast_safety_net_repairs_clashing_text_and_hover_backgrounds() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let light: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let dark: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut win: WindowConfig = WindowConfig::default();
@@ -669,7 +669,7 @@ fn hard_contrast_safety_net_repairs_clashing_text_and_hover_backgrounds() {
 
 #[test]
 fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_triggers() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     provide_theme(theme.clone());
     let init_tok: ThemeTokens = theme.current_tokens();
@@ -1205,7 +1205,7 @@ fn interaction_roles_unify_hover_press_active_across_all_34_themes_without_borde
 
 #[test]
 fn segmented_pill_dark_mode_elevated_contrast_and_external_signal_transition_sync() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     set_reduced_motion(false);
     for scheme in DesignScheme::all().into_iter() {
         let dark_p: ThemePalette = ThemeTokens::resolve(scheme, ThemeMode::Dark).get_palette();
@@ -1217,7 +1217,8 @@ fn segmented_pill_dark_mode_elevated_contrast_and_external_signal_transition_syn
             "dark active segmented pill must separate from muted track in {scheme:?}"
         );
         assert!(
-            relative_luminance(dark_pill.get_bg()) > relative_luminance(dark_p.get_muted()),
+            ThemeTokens::relative_luminance(dark_pill.get_bg())
+                > ThemeTokens::relative_luminance(dark_p.get_muted()),
             "dark active segmented pill must elevate above muted track in {scheme:?}"
         );
         assert!(
@@ -1281,7 +1282,7 @@ fn segmented_pill_dark_mode_elevated_contrast_and_external_signal_transition_syn
         },
         (),
     );
-    batch(|| {
+    ReactiveRuntime::batch(|| {
         let _: bool = theme.get_mode().set_if_changed(ThemeMode::Dark);
         let _: bool = sel_sig.set_if_changed(1);
     });
@@ -1340,12 +1341,15 @@ fn segmented_pill_dark_mode_elevated_contrast_and_external_signal_transition_syn
         (),
     );
     set_reduced_motion(true);
-    assert_eq!(motion_duration(MOTION_STANDARD_SECS), MOTION_REDUCED_SECS);
-    assert!(theme_surface_transition(seg_root).get_duration() <= 0.02);
-    assert!(theme_icon_transition(seg_root).get_duration() <= 0.02);
-    assert!(segmented_pill_transition(tab_ids[0], 10.0).get_duration() <= 0.02);
-    assert!(theme_dropdown_enter_transition(seg_root).get_duration() <= 0.02);
+    assert_eq!(
+        ThemeTokens::motion_duration(MOTION_STANDARD_SECS),
+        MOTION_REDUCED_SECS
+    );
+    assert!(ThemeTokens::surface_transition(seg_root).get_duration() <= 0.02);
+    assert!(ThemeTokens::icon_transition(seg_root).get_duration() <= 0.02);
+    assert!(ThemeTokens::segmented_pill_transition(tab_ids[0], 10.0).get_duration() <= 0.02);
+    assert!(ThemeTokens::dropdown_enter_transition(seg_root).get_duration() <= 0.02);
     set_reduced_motion(false);
     clear_provided_theme();
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
 }

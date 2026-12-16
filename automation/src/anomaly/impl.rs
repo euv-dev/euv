@@ -601,7 +601,7 @@ impl UiAnomalyAuditor {
         let use_native: bool = app.platform_kind() != PlatformKind::Headless;
         let window_scale: f32 = ws.get_scale_factor();
         let (scene_rev, nodes_scanned, mut findings): (u64, usize, Vec<UiAnomalyFinding>) =
-            with_native_text_metrics(use_native, window_scale, || {
+            SystemFontInfo::with_native_text_metrics(use_native, window_scale, || {
                 app.get_scene().with_read(
                     |tree: &SceneTree| {
                         let mut scanned: usize = 0;
@@ -625,7 +625,7 @@ impl UiAnomalyAuditor {
             if !draw_commands.is_empty() {
                 let dl_scale: f32 = draw_commands.get_scale_factor();
                 let region: Rect = Rect::new(0.0, 0.0, viewport.get_width(), viewport.get_height());
-                with_native_text_metrics(use_native, dl_scale, || {
+                SystemFontInfo::with_native_text_metrics(use_native, dl_scale, || {
                     if config.get_check_display_list_z_order() {
                         let z_findings: Vec<UiAnomalyFinding> =
                             Self::audit_text_not_occluded_by_later_fills(draw_commands, region);
@@ -896,7 +896,7 @@ impl UiAnomalyAuditor {
             .with_read(SceneTree::get_revision, app.get_last_rendered_revision());
         let hit_info: (Option<u32>, AiRect) = app.get_scene().with_read(
             |tree: &SceneTree| {
-                if let Some(hit_id) = hit_test(tree, click_pt) {
+                if let Some(hit_id) = LayoutEngine::hit_test_tree(tree, click_pt) {
                     let rect: Rect = tree
                         .node_screen_bounds(hit_id)
                         .unwrap_or_else(|| Rect::new(click_pt.get_x(), click_pt.get_y(), 1.0, 1.0));
@@ -1063,7 +1063,7 @@ impl UiAnomalyAuditor {
                         TextOverflow::Clip => None,
                     };
                     let layout: TextLayoutResult =
-                        with_native_text_metrics(use_native, safe_scale, || {
+                        SystemFontInfo::with_native_text_metrics(use_native, safe_scale, || {
                             DeterministicTextMeasurer.measure(text, *style, max_w)
                         });
                     let line_h: f32 = layout.get_line_height_px().max(1.0);
@@ -1271,7 +1271,7 @@ impl UiAnomalyAuditor {
                         TextOverflow::Clip => None,
                     };
                     let layout: TextLayoutResult =
-                        with_native_text_metrics(true, safe_scale, || {
+                        SystemFontInfo::with_native_text_metrics(true, safe_scale, || {
                             DeterministicTextMeasurer.measure(text, *style, max_w)
                         });
                     let mut worst_native_w: f32 = 0.0;
@@ -1343,17 +1343,17 @@ impl UiAnomalyAuditor {
         let monospace: bool = style.get_family() == FontFamily::Monospace;
         let italic: bool = style.get_italic();
         let letter_sp: f32 = style.get_letter_spacing() * scale;
-        let space_step: f32 = with_native_text_metrics(use_native, scale, || {
-            measure_effective_glyph_advance_phys(' ', style, scale)
+        let space_step: f32 = SystemFontInfo::with_native_text_metrics(use_native, scale, || {
+            SystemFontInfo::measure_effective_glyph_advance_phys(' ', style, scale)
         });
-        let tab_step: f32 = with_native_text_metrics(use_native, scale, || {
-            measure_effective_glyph_advance_phys('\t', style, scale)
+        let tab_step: f32 = SystemFontInfo::with_native_text_metrics(use_native, scale, || {
+            SystemFontInfo::measure_effective_glyph_advance_phys('\t', style, scale)
         });
         let mut line_w_phys: f32 = 0.0;
         let mut byte_idx: usize = 0;
         let total_len: usize = line_text.len();
         while byte_idx < total_len {
-            let next_idx: usize = next_grapheme_boundary(line_text, byte_idx);
+            let next_idx: usize = GlyphKey::next_grapheme_boundary(line_text, byte_idx);
             let cluster: &str = &line_text[byte_idx..next_idx];
             byte_idx = next_idx;
             if cluster == " " || cluster == "\t" {
@@ -1369,7 +1369,7 @@ impl UiAnomalyAuditor {
                 continue;
             };
             let is_single: bool = cluster.len() == first_ch.len_utf8();
-            if is_single && is_zero_width_or_combining(first_ch) {
+            if is_single && GlyphKey::is_zero_width_or_combining(first_ch) {
                 continue;
             }
             let adv_phys: f32 = if is_single {
@@ -1383,7 +1383,7 @@ impl UiAnomalyAuditor {
                         .rasterize(glyph_key)
                         .map(|glyph: RasterizedGlyph| glyph.advance_px().max(1.0))
                         .unwrap_or_else(|| {
-                            (measure_char_advance(first_ch, style) * scale).max(1.0)
+                            (GlyphKey::measure_char_advance(first_ch, style) * scale).max(1.0)
                         });
                     let _: Option<f32> = advance_cache.insert(cache_key, measured);
                     measured
@@ -1392,7 +1392,9 @@ impl UiAnomalyAuditor {
                 font_provider
                     .rasterize_cluster(cluster, phys_fs, style)
                     .map(|glyph: RasterizedGlyph| glyph.advance_px().max(1.0))
-                    .unwrap_or_else(|| (measure_grapheme_advance(cluster, style) * scale).max(1.0))
+                    .unwrap_or_else(|| {
+                        (GlyphKey::measure_grapheme_advance(cluster, style) * scale).max(1.0)
+                    })
             };
             line_w_phys += adv_phys + letter_sp;
         }
@@ -3001,7 +3003,7 @@ impl UiAnomalyAuditor {
             None
         };
         let measured: Size = DeterministicTextMeasurer.measure_size(text, style, max_w);
-        let ink_w: f32 = safe_clamp_f32(measured.get_width(), 1.0, rect.get_width());
+        let ink_w: f32 = SafeSync::clamp_f32(measured.get_width(), 1.0, rect.get_width());
         let ink_h: f32 = if style.get_overflow() == TextOverflow::Wrap {
             measured.get_height().max(rect.get_height())
         } else {

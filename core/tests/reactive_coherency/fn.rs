@@ -588,13 +588,13 @@ fn idle_signal_mutation_triggers_registered_frame_wakeup_hook() {
         root
     });
     let _: FrameStats = app.step_frame().unwrap();
-    register_frame_wakeup(on_test_frame_wakeup);
+    Context::register_frame_wakeup(on_test_frame_wakeup);
     let calls_before: usize = WAKEUP_TEST_CALLS.load(Ordering::SeqCst);
     let _: bool = take_frame_needed();
     let _: bool = sig.set(42);
     let calls_after: usize = WAKEUP_TEST_CALLS.load(Ordering::SeqCst);
     let needed: bool = is_frame_needed();
-    clear_frame_wakeup();
+    Context::clear_frame_wakeup();
     assert!(
         calls_after > calls_before,
         "expected frame wakeup hook to fire on idle signal mutation"

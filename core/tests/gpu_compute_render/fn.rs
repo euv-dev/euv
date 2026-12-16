@@ -319,7 +319,9 @@ fn subtree_partition_planner_mixed_cpu_and_gpu_predicates() {
         Some(GpuSubtreeRejectReason::TextWrapRatioExceeded)
     );
     let gpu_scene: GpuComputeSceneInput =
-        build_gpu_compute_scene_from_subtree(&tree, grid_root, 1280.0, 720.0, 0.0, 0.0);
+        SubtreePartitionPlanner::build_gpu_compute_scene_from_subtree(
+            &tree, grid_root, 1280.0, 720.0, 0.0, 0.0,
+        );
     assert_eq!(gpu_scene.get_nodes().len(), 561);
     let cpu_res: GpuComputeDispatchResult = execute_cpu_reference_compute(&gpu_scene);
     assert_eq!(cpu_res.get_outputs().len(), 561);

@@ -70,17 +70,20 @@ fn viewport3d_camera_orbit_pan_zoom_keyboard_and_presets_are_deterministic() {
     assert!((cam.get_yaw_rad()).abs() < 1e-4);
     let cam3d: Camera3D = cam.to_camera3d();
     let vp: Mat4 = cam3d.view_projection(16.0 / 9.0);
-    let projected: Option<Point> =
-        project_world_point_to_viewport(cam.get_target(), &vp, Rect::new(0.0, 0.0, 800.0, 450.0));
+    let projected: Option<Point> = EuvViewport3DCameraState::project_world_point(
+        cam.get_target(),
+        &vp,
+        Rect::new(0.0, 0.0, 800.0, 450.0),
+    );
     assert!(projected.is_some());
-    let readout: String = format_viewport3d_camera_readout(cam);
+    let readout: String = EuvViewport3DCameraState::format_camera_readout(cam);
     assert!(readout.contains("Eye:"));
     assert!(readout.contains("FOV:"));
 }
 
 #[test]
 fn viewport3d_game_mode_exposes_only_single_fullscreen_button_without_inspector() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let camera_sig: Signal<EuvViewport3DCameraState> =
         Signal::new(EuvViewport3DCameraState::default());
@@ -181,7 +184,7 @@ fn viewport3d_game_mode_exposes_only_single_fullscreen_button_without_inspector(
 
 #[test]
 fn viewport3d_studio_mode_renders_collapsible_inspector_and_scene_summary() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Light);
     let mut graph: SceneGraph3D = SceneGraph3D::default();
     let _: u64 = graph
@@ -251,18 +254,18 @@ fn viewport3d_studio_mode_renders_collapsible_inspector_and_scene_summary() {
     let _: FrameStats = app.step_frame().unwrap();
     assert!(!inspector_open.get_untracked());
     assert_eq!(
-        viewport3d_status_tone(EuvViewport3DLiveLinkStatus::Connected),
+        EuvViewport3DCameraState::status_tone(EuvViewport3DLiveLinkStatus::Connected),
         EuvTone::Success
     );
     assert_eq!(
-        viewport3d_status_label(EuvViewport3DLiveLinkStatus::Syncing),
+        EuvViewport3DCameraState::status_label(EuvViewport3DLiveLinkStatus::Syncing),
         "Syncing"
     );
 }
 
 #[test]
 fn viewport3d_emits_hardware_pbr_scene_pass_and_falls_back_to_cpu_on_software() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut world: World3D = World3D::default();
     let mesh: Mesh3D = Mesh3D::box_mesh("TestCube", 1.5, 1.5, 1.5, false, PbrMaterial::default());
@@ -282,7 +285,7 @@ fn viewport3d_emits_hardware_pbr_scene_pass_and_falls_back_to_cpu_on_software() 
     let mut gpu_list: DisplayList = DisplayList::default();
     gpu_list.set_direct_gpu_scene_enabled(true);
     gpu_list.set_scale_factor(2.0);
-    render_viewport3d_world_frame(
+    EuvViewport3DCameraState::render_world_frame(
         &world_rc,
         &renderer_rc,
         &belt_rc,
@@ -313,7 +316,7 @@ fn viewport3d_emits_hardware_pbr_scene_pass_and_falls_back_to_cpu_on_software() 
 
     let mut cpu_list: DisplayList = DisplayList::default();
     cpu_list.set_direct_gpu_scene_enabled(false);
-    render_viewport3d_world_frame(
+    EuvViewport3DCameraState::render_world_frame(
         &world_rc,
         &renderer_rc,
         &belt_rc,
@@ -337,7 +340,7 @@ fn viewport3d_emits_hardware_pbr_scene_pass_and_falls_back_to_cpu_on_software() 
 
 #[test]
 fn viewport3d_raycast_click_to_pick_debug_views_and_theme_switch_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let mut world: World3D = World3D::default();
     let mesh: Mesh3D = Mesh3D::box_mesh("PickCube", 2.2, 2.2, 2.2, false, PbrMaterial::default());
     let mesh_id: usize = world.register_mesh(MeshLodChain::from_mesh(mesh));
@@ -353,7 +356,7 @@ fn viewport3d_raycast_click_to_pick_debug_views_and_theme_switch_work() {
     let pick_events: Rc<RefCell<Vec<Option<ScenePickHit3D>>>> = Rc::new(RefCell::new(Vec::new()));
     let pick_hook: Rc<RefCell<Vec<Option<ScenePickHit3D>>>> = Rc::clone(&pick_events);
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
-    let tokens: ThemeTokens = untracked(|| theme.get_tokens().get());
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| theme.get_tokens().get());
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(1024, 680).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
@@ -447,7 +450,7 @@ fn viewport3d_defer_host_reuses_cached_cpu_frame_across_deferred_resume() {
             ctx.clear(Color::hex(0x000000));
         }
     }
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut world: World3D = World3D::default();
     let mesh: Mesh3D =

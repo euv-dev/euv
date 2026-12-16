@@ -411,7 +411,7 @@ fn catmull_clark_step(
 ///
 /// - `Mesh3D` - Smoothly subdivided mesh with recomputed unit normals, tangents, and meshlets.
 #[must_use]
-pub fn subdivide_catmull_clark(mesh: &Mesh3D, levels: u32) -> Mesh3D {
+pub(crate) fn subdivide_catmull_clark(mesh: &Mesh3D, levels: u32) -> Mesh3D {
     let iters: u32 = levels.min(SUBDIV_MAX_LEVELS);
     if iters == 0 || mesh.get_indices().is_empty() {
         return mesh.clone();
@@ -617,7 +617,7 @@ fn loop_subdiv_step(
 ///
 /// - `Mesh3D` - Smoothly subdivided triangle mesh with recomputed unit normals, tangents, and meshlets.
 #[must_use]
-pub fn subdivide_loop(mesh: &Mesh3D, levels: u32) -> Mesh3D {
+pub(crate) fn subdivide_loop(mesh: &Mesh3D, levels: u32) -> Mesh3D {
     let iters: u32 = levels.min(SUBDIV_MAX_LEVELS);
     if iters == 0 || mesh.get_indices().is_empty() {
         return mesh.clone();

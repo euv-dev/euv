@@ -411,7 +411,7 @@ impl BlenderLiveSyncState {
     pub fn asset_ids(&self) -> Vec<String> {
         let Self { assets, .. } = self;
         let Some(guard): Option<RwLockReadGuard<'_, BTreeMap<String, BlenderStoredAsset>>> =
-            safe_rwlock_read(assets)
+            SafeSync::rwlock_read(assets)
         else {
             return Vec::new();
         };
@@ -431,7 +431,7 @@ impl BlenderLiveSyncState {
     pub fn get_asset(&self, asset_id: &str) -> Option<BlenderStoredAsset> {
         let Self { assets, .. } = self;
         let guard: RwLockReadGuard<'_, BTreeMap<String, BlenderStoredAsset>> =
-            safe_rwlock_read(assets)?;
+            SafeSync::rwlock_read(assets)?;
         guard.get(asset_id).cloned()
     }
 
@@ -444,7 +444,7 @@ impl BlenderLiveSyncState {
     pub fn latest_delta(&self) -> Option<BlenderLiveDeltaPayload> {
         let Self { latest_delta, .. } = self;
         let guard: RwLockReadGuard<'_, Option<BlenderLiveDeltaPayload>> =
-            safe_rwlock_read(latest_delta)?;
+            SafeSync::rwlock_read(latest_delta)?;
         guard.clone()
     }
 
@@ -461,7 +461,7 @@ impl BlenderLiveSyncState {
     pub fn events_after(&self, cursor: u64) -> Vec<BlenderLiveEventRecord> {
         let Self { event_log, .. } = self;
         let Some(guard): Option<RwLockReadGuard<'_, Vec<BlenderLiveEventRecord>>> =
-            safe_rwlock_read(event_log)
+            SafeSync::rwlock_read(event_log)
         else {
             return Vec::new();
         };
@@ -497,7 +497,7 @@ impl BlenderLiveSyncState {
         let seq: u64 = next_seq.fetch_add(1, Ordering::AcqRel) + 1;
         let _: u64 = delta_count.fetch_add(1, Ordering::AcqRel);
         let Some(mut delta_guard): Option<RwLockWriteGuard<'_, Option<BlenderLiveDeltaPayload>>> =
-            safe_rwlock_write(latest_delta)
+            SafeSync::rwlock_write(latest_delta)
         else {
             return Err(Error::from(ErrorKind::WouldBlock));
         };
@@ -514,7 +514,7 @@ impl BlenderLiveSyncState {
             wrapped_json.clone(),
         );
         let Some(mut log_guard): Option<RwLockWriteGuard<'_, Vec<BlenderLiveEventRecord>>> =
-            safe_rwlock_write(event_log)
+            SafeSync::rwlock_write(event_log)
         else {
             return Err(Error::from(ErrorKind::WouldBlock));
         };
@@ -579,7 +579,7 @@ impl BlenderLiveSyncState {
         };
         let seq: u64 = next_seq.fetch_add(1, Ordering::AcqRel) + 1;
         let _: u64 = asset_count.fetch_add(1, Ordering::AcqRel);
-        let sha256: String = sha256_hex(&bytes);
+        let sha256: String = DynamicCrypto::sha256_hex(&bytes);
         let notice: BlenderLiveAssetNotice = BlenderLiveAssetNotice {
             seq,
             asset_id: asset_id.to_string(),
@@ -593,7 +593,7 @@ impl BlenderLiveSyncState {
         };
         let Some(mut map_guard): Option<
             RwLockWriteGuard<'_, BTreeMap<String, BlenderStoredAsset>>,
-        > = safe_rwlock_write(assets) else {
+        > = SafeSync::rwlock_write(assets) else {
             return Err(Error::from(ErrorKind::WouldBlock));
         };
         let _: Option<BlenderStoredAsset> = map_guard.insert(
@@ -613,7 +613,7 @@ impl BlenderLiveSyncState {
             notice_json.clone(),
         );
         let Some(mut log_guard): Option<RwLockWriteGuard<'_, Vec<BlenderLiveEventRecord>>> =
-            safe_rwlock_write(event_log)
+            SafeSync::rwlock_write(event_log)
         else {
             return Err(Error::from(ErrorKind::WouldBlock));
         };

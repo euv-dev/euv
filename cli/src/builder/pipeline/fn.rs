@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `Option<TargetArg>` - Parsed target enum variant when valid.
 #[must_use]
-pub fn parse_target_name_from_config(raw: &str) -> Option<TargetArg> {
+pub(crate) fn parse_target_name_from_config(raw: &str) -> Option<TargetArg> {
     let trimmed: &str = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -29,7 +29,7 @@ pub fn parse_target_name_from_config(raw: &str) -> Option<TargetArg> {
 ///
 /// - `Vec<TargetArg>` - Deduplicated concrete targets in deterministic execution order.
 #[must_use]
-pub fn resolve_pipeline_targets(
+pub(crate) fn resolve_pipeline_targets(
     config: &BuildPipelineConfig,
     euv_cfg: Option<&EuvProjectConfig>,
 ) -> Vec<TargetArg> {
@@ -65,7 +65,7 @@ pub fn resolve_pipeline_targets(
 ///
 /// - `usize` - Bounded worker thread count in `1..=target_count.max(1)`.
 #[must_use]
-pub fn resolve_effective_pipeline_jobs(
+pub(crate) fn resolve_effective_pipeline_jobs(
     config: &BuildPipelineConfig,
     euv_cfg: Option<&EuvProjectConfig>,
     target_count: usize,
@@ -95,7 +95,9 @@ pub fn resolve_effective_pipeline_jobs(
 /// # Returns
 ///
 /// - `io::Result<BuildPipelineReport>` - Structured per-target and aggregate build summary.
-pub fn execute_build_pipeline(config: &BuildPipelineConfig) -> io::Result<BuildPipelineReport> {
+pub(crate) fn execute_build_pipeline(
+    config: &BuildPipelineConfig,
+) -> io::Result<BuildPipelineReport> {
     let probe: HostCapabilityProbe = HostCapabilityProbe::detect();
     execute_build_pipeline_with_probe(config, &probe)
 }
@@ -110,7 +112,7 @@ pub fn execute_build_pipeline(config: &BuildPipelineConfig) -> io::Result<BuildP
 /// # Returns
 ///
 /// - `io::Result<BuildPipelineReport>` - Structured per-target and aggregate build summary.
-pub fn execute_build_pipeline_with_probe(
+pub(crate) fn execute_build_pipeline_with_probe(
     config: &BuildPipelineConfig,
     probe: &HostCapabilityProbe,
 ) -> io::Result<BuildPipelineReport> {
@@ -203,7 +205,7 @@ pub fn execute_build_pipeline_with_probe(
 ///
 /// - `String` - Human-readable terminal summary table and totals footer.
 #[must_use]
-pub fn format_build_pipeline_report(report: &BuildPipelineReport) -> String {
+pub(crate) fn format_build_pipeline_report(report: &BuildPipelineReport) -> String {
     let mut table: TerminalTable = TerminalTable::with_headers(vec![
         PIPELINE_HEADER_TARGET.to_string(),
         PIPELINE_HEADER_STATUS.to_string(),
@@ -264,7 +266,7 @@ pub fn format_build_pipeline_report(report: &BuildPipelineReport) -> String {
 ///
 /// - `DevRebuildHook` - Thread-safe rebuild callback wired into `start_dev_server_with_hook`.
 #[must_use]
-pub fn create_builder_dev_rebuild_hook() -> DevRebuildHook {
+pub(crate) fn create_builder_dev_rebuild_hook() -> DevRebuildHook {
     Arc::new(
         |config: &DevServerConfig, _changed: &[String]| -> io::Result<String> {
             run_dev_builder_hook(config)
@@ -593,7 +595,7 @@ fn execute_targets_in_parallel(
                 loop {
                     let next_pos: usize = {
                         let Some(mut guard): Option<RwLockWriteGuard<'_, usize>> =
-                            safe_rwlock_write(cursor_ref)
+                            SafeSync::rwlock_write(cursor_ref)
                         else {
                             break;
                         };
@@ -609,7 +611,7 @@ fn execute_targets_in_parallel(
                         execute_single_pipeline_target(target, config, ctx);
                     let Some(mut out_guard): Option<
                         RwLockWriteGuard<'_, Vec<(usize, TargetBuildOutcome)>>,
-                    > = safe_rwlock_write(results_ref) else {
+                    > = SafeSync::rwlock_write(results_ref) else {
                         break;
                     };
                     out_guard.push((slot_idx, outcome));
@@ -627,7 +629,7 @@ fn execute_targets_in_parallel(
         return Err(Error::other(PIPELINE_ERR_WORKER_PANIC));
     }
     let Some(results_guard): Option<RwLockReadGuard<'_, Vec<(usize, TargetBuildOutcome)>>> =
-        safe_rwlock_read(&results)
+        SafeSync::rwlock_read(&results)
     else {
         return Err(Error::from(ErrorKind::WouldBlock));
     };

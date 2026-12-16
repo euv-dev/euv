@@ -284,8 +284,8 @@ fn compute_buffer_ssim_psnr(candidate: &[u8], reference: &[u8]) -> (f64, f64) {
 ///
 /// - `HotspotStressEntry` - Measured latency distribution, allocations, and computed/skipped counts.
 #[must_use]
-pub fn hotspot_layout_dirty_subtree_10k(iterations: usize) -> HotspotStressEntry {
-    reset_reactive_runtime();
+pub(crate) fn hotspot_layout_dirty_subtree_10k(iterations: usize) -> HotspotStressEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
@@ -355,8 +355,8 @@ pub fn hotspot_layout_dirty_subtree_10k(iterations: usize) -> HotspotStressEntry
 ///
 /// - `HotspotStressEntry` - Measured latency distribution, allocations, and node computation telemetry.
 #[must_use]
-pub fn hotspot_layout_deep_flex_tree(iterations: usize) -> HotspotStressEntry {
-    reset_reactive_runtime();
+pub(crate) fn hotspot_layout_deep_flex_tree(iterations: usize) -> HotspotStressEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
@@ -445,8 +445,8 @@ pub fn hotspot_layout_deep_flex_tree(iterations: usize) -> HotspotStressEntry {
 ///
 /// - `HotspotStressEntry` - Measured parallel SoA latency, serial comparison, and allocations.
 #[must_use]
-pub fn hotspot_layout_parallel_soa_10k(iterations: usize) -> HotspotStressEntry {
-    reset_reactive_runtime();
+pub(crate) fn hotspot_layout_parallel_soa_10k(iterations: usize) -> HotspotStressEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
@@ -522,7 +522,7 @@ pub fn hotspot_layout_parallel_soa_10k(iterations: usize) -> HotspotStressEntry 
 ///
 /// - `HotspotStressEntry` - Measured latency distribution, allocations, and deterministic width checksum.
 #[must_use]
-pub fn hotspot_layout_text_measure_cache(iterations: usize) -> HotspotStressEntry {
+pub(crate) fn hotspot_layout_text_measure_cache(iterations: usize) -> HotspotStressEntry {
     let count: usize = iterations.max(1);
     let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
     let mut style: TextStyle = TextStyle::default();
@@ -566,8 +566,8 @@ pub fn hotspot_layout_text_measure_cache(iterations: usize) -> HotspotStressEntr
 ///
 /// - `HotspotStressEntry` - Measured latency distribution, visited-node count, and hit count.
 #[must_use]
-pub fn hotspot_scene_hittest_10k_scroll_top(iterations: usize) -> HotspotStressEntry {
-    reset_reactive_runtime();
+pub(crate) fn hotspot_scene_hittest_10k_scroll_top(iterations: usize) -> HotspotStressEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
@@ -604,7 +604,7 @@ pub fn hotspot_scene_hittest_10k_scroll_top(iterations: usize) -> HotspotStressE
         let start: Instant = Instant::now();
         let (hit_opt, visited): (Option<NodeId>, usize) =
             engine.hit_test_with_visited(&tree, query_pt);
-        let raw_hit: Option<NodeId> = hit_test(&tree, query_pt);
+        let raw_hit: Option<NodeId> = LayoutEngine::hit_test_tree(&tree, query_pt);
         samples_us.push(start.elapsed().as_secs_f64() * 1_000_000.0);
         total_visited += visited;
         if hit_opt.is_some() && raw_hit.is_some() {
@@ -635,8 +635,8 @@ pub fn hotspot_scene_hittest_10k_scroll_top(iterations: usize) -> HotspotStressE
 ///
 /// - `HotspotStressEntry` - Measured pointer routing latency, allocations, and hover transitions.
 #[must_use]
-pub fn hotspot_scene_pointer_move_5k(iterations: usize) -> HotspotStressEntry {
-    reset_reactive_runtime();
+pub(crate) fn hotspot_scene_pointer_move_5k(iterations: usize) -> HotspotStressEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(RenderConfig::hardware());
@@ -709,8 +709,8 @@ pub fn hotspot_scene_pointer_move_5k(iterations: usize) -> HotspotStressEntry {
 ///
 /// - `HotspotStressEntry` - Measured scroll dispatch latency, allocations, and final scroll offset.
 #[must_use]
-pub fn hotspot_scene_scroll_dispatch_10k(iterations: usize) -> HotspotStressEntry {
-    reset_reactive_runtime();
+pub(crate) fn hotspot_scene_scroll_dispatch_10k(iterations: usize) -> HotspotStressEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(800, 600).set_render(RenderConfig::hardware());
@@ -796,8 +796,8 @@ pub fn hotspot_scene_scroll_dispatch_10k(iterations: usize) -> HotspotStressEntr
 ///
 /// - `HotspotStressEntry` - Measured dirty-flag propagation latency, allocations, and final revision.
 #[must_use]
-pub fn hotspot_scene_dirty_propagation_10k(iterations: usize) -> HotspotStressEntry {
-    reset_reactive_runtime();
+pub(crate) fn hotspot_scene_dirty_propagation_10k(iterations: usize) -> HotspotStressEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
@@ -855,8 +855,8 @@ pub fn hotspot_scene_dirty_propagation_10k(iterations: usize) -> HotspotStressEn
 ///
 /// - `HotspotStressEntry` - Measured paint-pass latency, allocations, and emitted command count.
 #[must_use]
-pub fn hotspot_render_display_list_10k_scroll(iterations: usize) -> HotspotStressEntry {
-    reset_reactive_runtime();
+pub(crate) fn hotspot_render_display_list_10k_scroll(iterations: usize) -> HotspotStressEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
@@ -938,7 +938,7 @@ pub fn hotspot_render_display_list_10k_scroll(iterations: usize) -> HotspotStres
 ///
 /// - `HotspotStressEntry` - Measured latency distribution, allocations, pixels shaded, and full-redraw comparison.
 #[must_use]
-pub fn hotspot_render_software_1080p_multi_rect(iterations: usize) -> HotspotStressEntry {
+pub(crate) fn hotspot_render_software_1080p_multi_rect(iterations: usize) -> HotspotStressEntry {
     let count: usize = iterations.max(1);
     let viewport: Size = Size::new(1920.0, 1080.0);
     let mut display_list: DisplayList = DisplayList::default();
@@ -1012,7 +1012,7 @@ pub fn hotspot_render_software_1080p_multi_rect(iterations: usize) -> HotspotStr
 ///
 /// - `HotspotStressEntry` - Measured latency distribution, allocations, culled count, and uploaded instances.
 #[must_use]
-pub fn hotspot_render_hardware_5k_cull_text(iterations: usize) -> HotspotStressEntry {
+pub(crate) fn hotspot_render_hardware_5k_cull_text(iterations: usize) -> HotspotStressEntry {
     let count: usize = iterations.max(1);
     let viewport: Size = Size::new(1280.0, 720.0);
     let mut display_list: DisplayList = DisplayList::default();
@@ -1089,7 +1089,7 @@ pub fn hotspot_render_hardware_5k_cull_text(iterations: usize) -> HotspotStressE
 ///
 /// - `HotspotStressEntry` - Measured latency distribution, allocations, and packed glyph count.
 #[must_use]
-pub fn hotspot_render_glyph_atlas_shaping_500(iterations: usize) -> HotspotStressEntry {
+pub(crate) fn hotspot_render_glyph_atlas_shaping_500(iterations: usize) -> HotspotStressEntry {
     let count: usize = iterations.max(1);
     let provider: NativeSystemFont = NativeSystemFont::deterministic();
     let chars: Vec<char> = HOTSPOT_GLYPH_CORPUS.chars().collect();
@@ -1156,8 +1156,8 @@ pub fn hotspot_render_glyph_atlas_shaping_500(iterations: usize) -> HotspotStres
 ///
 /// - `HotspotStressEntry` - Measured latency distribution, allocations, and total effect executions.
 #[must_use]
-pub fn hotspot_reactive_fanout_1000(iterations: usize) -> HotspotStressEntry {
-    reset_reactive_runtime();
+pub(crate) fn hotspot_reactive_fanout_1000(iterations: usize) -> HotspotStressEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let root_sig: Signal<u64> = Signal::new(0);
     let fired: Rc<Cell<u64>> = Rc::new(Cell::new(0));
@@ -1173,18 +1173,18 @@ pub fn hotspot_reactive_fanout_1000(iterations: usize) -> HotspotStressEntry {
         memos.push(derived);
         effects.push(eff);
     }
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     let _: usize = memos.len() + effects.len();
     let mut samples_us: Vec<f64> = Vec::with_capacity(count);
     let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     for step in 1..=(count as u64) {
         let start: Instant = Instant::now();
-        batch(|| {
+        ReactiveRuntime::batch(|| {
             for inner in 0..16u64 {
                 let _: bool = root_sig.set(step.wrapping_mul(32).wrapping_add(inner));
             }
         });
-        flush_effects();
+        ReactiveRuntime::flush_effects();
         samples_us.push(start.elapsed().as_secs_f64() * 1_000_000.0);
     }
     let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
@@ -1208,8 +1208,8 @@ pub fn hotspot_reactive_fanout_1000(iterations: usize) -> HotspotStressEntry {
 ///
 /// - `HotspotStressEntry` - Measured latency distribution, allocations, and exact sink evaluation count.
 #[must_use]
-pub fn hotspot_reactive_deep_diamond_32(iterations: usize) -> HotspotStressEntry {
-    reset_reactive_runtime();
+pub(crate) fn hotspot_reactive_deep_diamond_32(iterations: usize) -> HotspotStressEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let root_sig: Signal<u64> = Signal::new(0);
     let mut left: Memo<u64> = Memo::new(move || root_sig.get().wrapping_add(1));
@@ -1229,14 +1229,14 @@ pub fn hotspot_reactive_deep_diamond_32(iterations: usize) -> HotspotStressEntry
         runs_clone.set(runs_clone.get() + 1);
         val_clone.set(combined);
     });
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     sink_runs.set(0);
     let mut samples_us: Vec<f64> = Vec::with_capacity(count);
     let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     for step in 1..=(count as u64) {
         let start: Instant = Instant::now();
         let _: bool = root_sig.set(step);
-        flush_effects();
+        ReactiveRuntime::flush_effects();
         samples_us.push(start.elapsed().as_secs_f64() * 1_000_000.0);
     }
     let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
@@ -1319,7 +1319,7 @@ fn build_visual_quality_scene_dl(viewport: Size, scale: f32) -> DisplayList {
 ///
 /// - `(HotspotStressEntry, VisualQualityMetrics)` - Timing/allocation entry paired with computed framebuffer quality metrics.
 #[must_use]
-pub fn hotspot_visual_hidpi_quality(
+pub(crate) fn hotspot_visual_hidpi_quality(
     iterations: usize,
 ) -> (HotspotStressEntry, VisualQualityMetrics) {
     let count: usize = iterations.max(1);
@@ -1384,8 +1384,8 @@ pub fn hotspot_visual_hidpi_quality(
 ///
 /// - `HotspotStressEntry` - Measured combined latency distribution and per-backend microsecond breakdown.
 #[must_use]
-pub fn hotspot_visual_backend_dispatch_overhead(iterations: usize) -> HotspotStressEntry {
-    reset_reactive_runtime();
+pub(crate) fn hotspot_visual_backend_dispatch_overhead(iterations: usize) -> HotspotStressEntry {
+    ReactiveRuntime::reset();
     let count: usize = iterations.max(1);
     let mut tree: SceneTree = SceneTree::default();
     let root: NodeId = tree.get_root();
@@ -1625,7 +1625,7 @@ fn analyze_tilted_water_horizon(
 ///
 /// - `(HotspotStressEntry, Water3dHorizonMetrics)` - Timing/allocation entry paired with quantitative horizon aliasing and quality metrics.
 #[must_use]
-pub fn hotspot_visual_water3d_horizon(
+pub(crate) fn hotspot_visual_water3d_horizon(
     iterations: usize,
 ) -> (HotspotStressEntry, Water3dHorizonMetrics) {
     let count: usize = iterations.max(1);
@@ -1835,7 +1835,7 @@ fn matches_hotspot_filter(name: &str, filter: Option<&str>) -> bool {
 ///
 /// - `HotspotStressReport` - Completed report with latency percentiles, throughput, allocations, and quality metadata.
 #[must_use]
-pub fn run_filtered_hotspot_stress_suite(filter: Option<&str>) -> HotspotStressReport {
+pub(crate) fn run_filtered_hotspot_stress_suite(filter: Option<&str>) -> HotspotStressReport {
     let mut entries: Vec<HotspotStressEntry> = Vec::with_capacity(17);
     if matches_hotspot_filter(HOTSPOT_LAYOUT_DIRTY_10K, filter) {
         entries.push(hotspot_layout_dirty_subtree_10k(
@@ -1935,7 +1935,7 @@ pub fn run_filtered_hotspot_stress_suite(filter: Option<&str>) -> HotspotStressR
 ///
 /// - `String` - Aligned summary table.
 #[must_use]
-pub fn format_hotspot_stress_report(report: &HotspotStressReport) -> String {
+pub(crate) fn format_hotspot_stress_report(report: &HotspotStressReport) -> String {
     let mut out: String = String::from(HOTSPOT_REPORT_HEADER);
     for entry in report.get_entries().iter() {
         let _: fmt::Result = writeln!(
@@ -1968,6 +1968,6 @@ pub fn format_hotspot_stress_report(report: &HotspotStressReport) -> String {
 ///
 /// - `String` - Pretty-printed JSON payload.
 #[must_use]
-pub fn hotspot_stress_to_json(report: &HotspotStressReport) -> String {
+pub(crate) fn hotspot_stress_to_json(report: &HotspotStressReport) -> String {
     to_string_pretty(report).unwrap_or_default()
 }

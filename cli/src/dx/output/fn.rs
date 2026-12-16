@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `String` - Formatted duration text.
 #[must_use]
-pub fn format_duration_ms(elapsed_ms: u128) -> String {
+pub(crate) fn format_duration_ms(elapsed_ms: u128) -> String {
     if elapsed_ms < 1_000 {
         return format!("{elapsed_ms}ms");
     }
@@ -35,7 +35,7 @@ pub fn format_duration_ms(elapsed_ms: u128) -> String {
 ///
 /// - `String` - Formatted size string.
 #[must_use]
-pub fn format_bytes_human(bytes: u64) -> String {
+pub(crate) fn format_bytes_human(bytes: u64) -> String {
     const KIB: u64 = 1024;
     const MIB: u64 = 1024 * 1024;
     const GIB: u64 = 1024 * 1024 * 1024;
@@ -60,7 +60,7 @@ pub fn format_bytes_human(bytes: u64) -> String {
 ///
 /// - `String` - Human-readable summary table and aggregate pass/skip/fail counters.
 #[must_use]
-pub fn format_step_summary(steps: &[StepTiming]) -> String {
+pub(crate) fn format_step_summary(steps: &[StepTiming]) -> String {
     let mut table: TerminalTable = TerminalTable::with_headers(vec![
         HEADER_STATUS.to_string(),
         HEADER_STEP.to_string(),
@@ -110,7 +110,7 @@ pub fn format_step_summary(steps: &[StepTiming]) -> String {
 /// # Returns
 ///
 /// - `io::Result<CommandRunMetrics>` - Execution metrics or non-zero exit error.
-pub fn run_command_streaming(
+pub(crate) fn run_command_streaming(
     program: &str,
     args: &[String],
     cwd: Option<&Path>,

@@ -4641,3 +4641,75 @@ impl ParallelLayoutSolver {
         (Size::new(inner_avail.get_width(), y_cursor), grid_deps, 0.0)
     }
 }
+
+/// Extended static associated API wrappers on `ParallelLayoutSolver`.
+impl ParallelLayoutSolver {
+    /// Translates `LayoutBox` bounds and content bounds for all arena slots listed in `arena_indices` using SIMD 4-lane vector ops.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [LayoutBox]` - Arena-indexed layout box slice.
+    /// - `&[u32]` - Arena indices belonging to the shifted subtree.
+    /// - `f32` - Horizontal translation delta in logical pixels.
+    /// - `f32` - Vertical translation delta in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of layout boxes translated.
+    pub fn simd_translate_subtree_4x(
+        boxes: &mut [LayoutBox],
+        arena_indices: &[u32],
+        delta_x: f32,
+        delta_y: f32,
+    ) -> usize {
+        simd_translate_subtree_4x(boxes, arena_indices, delta_x, delta_y)
+    }
+
+    /// Translates a contiguous slice of `[x, y, width, height]` rectangles by `(delta_x, delta_y)` in SIMD 4-rect unrolled batches.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [[f32; 4]]` - Contiguous rectangle array (`[x, y, width, height]`).
+    /// - `f32` - Horizontal translation delta.
+    /// - `f32` - Vertical translation delta.
+    pub fn simd_translate_rects_contiguous_4x(rects: &mut [[f32; 4]], delta_x: f32, delta_y: f32) {
+        simd_translate_rects_contiguous_4x(rects, delta_x, delta_y)
+    }
+
+    /// Evaluates 4 candidate `[x, y, width, height]` rectangles against `clip_rect` (`[x0, y0, x1, y1]`) and returns a 4-bit culled mask.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[[f32; 4]; 4]` - Four physical bounding rectangles `[x, y, width, height]`.
+    /// - `[f32; 4]` - Active scissor bounds `[clip_x0, clip_y0, clip_x1, clip_y1]`.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Bitmask where bit `lane` (`0..4`) is `1` when rectangle `lane` is completely culled.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    pub fn simd_cull_mask_4x(rects: &[[f32; 4]; 4], clip_rect: [f32; 4]) -> u8 {
+        simd_cull_mask_4x(rects, clip_rect)
+    }
+
+    /// Performs 4-wide SIMD frustum culling against `clip_rect` and packs surviving entries directly into 64-byte `GpuPrimitiveInstance`s.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[[f32; 4]]` - Physical bounding rectangles `[x, y, width, height]`.
+    /// - `&[GpuVisualStyleInput]` - Matching visual descriptors parallel to `rects`.
+    /// - `[f32; 4]` - Active scissor bounds `[clip_x0, clip_y0, clip_x1, clip_y1]`.
+    /// - `&mut Vec<GpuPrimitiveInstance>` - Destination packed 64-byte GPU primitive buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of visible primitives emitted into `out_instances`.
+    pub fn simd_cull_pack_primitives_4x(
+        rects: &[[f32; 4]],
+        visuals: &[GpuVisualStyleInput],
+        clip_rect: [f32; 4],
+        out_instances: &mut Vec<GpuPrimitiveInstance>,
+    ) -> usize {
+        simd_cull_pack_primitives_4x(rects, visuals, clip_rect, out_instances)
+    }
+}

@@ -147,9 +147,9 @@ fn build_synthetic_openexr_half(use_zips: bool) -> Vec<u8> {
     let chunk_start: u64 = out.len() as u64;
     out[offset_pos..offset_pos + 8].copy_from_slice(&chunk_start.to_le_bytes());
     let mut raw_scanline: Vec<u8> = Vec::with_capacity(12);
-    let b_bits: u16 = f32_to_f16_bits(0.5);
-    let g_bits: u16 = f32_to_f16_bits(1.25);
-    let r_bits: u16 = f32_to_f16_bits(2.5);
+    let b_bits: u16 = DecodedRgbaImage::f32_to_f16_bits(0.5);
+    let g_bits: u16 = DecodedRgbaImage::f32_to_f16_bits(1.25);
+    let r_bits: u16 = DecodedRgbaImage::f32_to_f16_bits(2.5);
     for bits in [b_bits, b_bits, g_bits, g_bits, r_bits, r_bits] {
         raw_scanline.extend_from_slice(&bits.to_le_bytes());
     }
@@ -310,7 +310,8 @@ fn build_spec_glb_fixture() -> Vec<u8> {
             png_rgba.extend_from_slice(&[px * 32, py * 32, 200, 255]);
         }
     }
-    let png_bytes: Vec<u8> = encode_png_rgba(8, 8, &png_rgba).expect("encode png fixture");
+    let png_bytes: Vec<u8> =
+        DecodedRgbaImage::encode_png_rgba(8, 8, &png_rgba).expect("encode png fixture");
     let (png_off, png_len): (usize, usize) = push_aligned_bin(&mut bin, &png_bytes);
 
     let mut jpg_rgba: Vec<u8> = Vec::with_capacity(8 * 8 * 4);
@@ -319,7 +320,8 @@ fn build_spec_glb_fixture() -> Vec<u8> {
             jpg_rgba.extend_from_slice(&[128, 128 + px * 8, 220 - py * 8, 255]);
         }
     }
-    let jpg_bytes: Vec<u8> = encode_jpeg_rgba(8, 8, &jpg_rgba, 90).expect("encode jpg fixture");
+    let jpg_bytes: Vec<u8> =
+        DecodedRgbaImage::encode_jpeg_rgba(8, 8, &jpg_rgba, 90).expect("encode jpg fixture");
     let (jpg_off, jpg_len): (usize, usize) = push_aligned_bin(&mut bin, &jpg_bytes);
 
     let doc: Value = json!({
@@ -667,13 +669,14 @@ fn build_curved_dome_mesh(grid: usize) -> Mesh3D {
 
 #[test]
 fn test_deflate_zlib_gzip_and_base64_roundtrip() {
-    let decoded_b64: Vec<u8> = decode_base64("SGVsbG8gQmxlaWRlciAzRCE=").expect("valid base64");
+    let decoded_b64: Vec<u8> =
+        DecodedRgbaImage::decode_base64("SGVsbG8gQmxlaWRlciAzRCE=").expect("valid base64");
     assert_eq!(decoded_b64, b"Hello Bleider 3D!");
 
     let sample: Vec<u8> = b"Blender-EUV-DEFLATE-Payload-0123456789-".repeat(16);
     let raw_deflate: Vec<u8> = wrap_deflate_stored(&sample);
     assert_eq!(
-        inflate_deflate_raw(&raw_deflate).expect("raw deflate"),
+        DecodedRgbaImage::inflate_deflate_raw(&raw_deflate).expect("raw deflate"),
         sample
     );
 
@@ -684,7 +687,8 @@ fn test_deflate_zlib_gzip_and_base64_roundtrip() {
     assert_eq!(inflate_gzip(&gzip_bytes).expect("gzip inflate"), sample);
 
     let fixed_huff_hello: [u8; 7] = [0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00];
-    let inflated_fixed: Vec<u8> = inflate_deflate_raw(&fixed_huff_hello).expect("fixed huffman");
+    let inflated_fixed: Vec<u8> =
+        DecodedRgbaImage::inflate_deflate_raw(&fixed_huff_hello).expect("fixed huffman");
     assert_eq!(inflated_fixed, b"Hello");
 }
 
@@ -706,7 +710,8 @@ fn test_png_and_jpeg_real_codecs_and_registry_wiring() {
             rgba.extend_from_slice(&[r, g, b, a]);
         }
     }
-    let png_bytes: Vec<u8> = encode_png_rgba(width, height, &rgba).expect("encode png");
+    let png_bytes: Vec<u8> =
+        DecodedRgbaImage::encode_png_rgba(width, height, &rgba).expect("encode png");
     let png_decoded: DecodedRgbaImage = decode_png_rgba(&png_bytes).expect("decode png");
     assert_eq!(png_decoded.get_width(), width);
     assert_eq!(png_decoded.get_height(), height);
@@ -746,8 +751,9 @@ fn test_png_and_jpeg_real_codecs_and_registry_wiring() {
         }
     }
     let jpg_bytes: Vec<u8> =
-        encode_jpeg_rgba(width, height, &opaque_rgba, 95).expect("encode jpeg");
-    let jpg_decoded: DecodedRgbaImage = decode_jpeg_rgba(&jpg_bytes).expect("decode jpeg");
+        DecodedRgbaImage::encode_jpeg_rgba(width, height, &opaque_rgba, 95).expect("encode jpeg");
+    let jpg_decoded: DecodedRgbaImage =
+        DecodedRgbaImage::decode_jpeg_rgba(&jpg_bytes).expect("decode jpeg");
     assert_eq!(jpg_decoded.get_width(), width);
     assert_eq!(jpg_decoded.get_height(), height);
     let mut abs_err_sum: u64 = 0;
@@ -772,7 +778,7 @@ fn test_png_and_jpeg_real_codecs_and_registry_wiring() {
 #[test]
 fn test_radiance_hdr_and_openexr_hdri_decoders() {
     for sample in [0.0f32, 0.5, 1.0, 1.25, 2.5, -3.75, 42.0] {
-        let bits: u16 = f32_to_f16_bits(sample);
+        let bits: u16 = DecodedRgbaImage::f32_to_f16_bits(sample);
         let restored: f32 = f16_bits_to_f32(bits);
         assert!((restored - sample).abs() < 1e-3);
     }
@@ -1128,7 +1134,8 @@ fn test_euv3d_qem_lod_meshlets_and_zero_rebuild_bvh4_roundtrip() {
 #[test]
 fn test_blend_4x_and_5x_uncompressed_and_gzip_inspector() {
     let blend4: Vec<u8> = build_synthetic_blend(false);
-    let rep4: BlendInspectionReport = inspect_blend_bytes(&blend4).expect("inspect blend 4.2");
+    let rep4: BlendInspectionReport =
+        BlendInspector::inspect_bytes(&blend4).expect("inspect blend 4.2");
     assert_eq!(rep4.get_blender_version_major(), 4);
     assert_eq!(rep4.get_blender_version_minor(), 2);
     assert_eq!(rep4.get_version_string(), "4.2");
@@ -1149,13 +1156,14 @@ fn test_blend_4x_and_5x_uncompressed_and_gzip_inspector() {
 
     let blend4_gz: Vec<u8> = wrap_gzip_stored(&blend4);
     let rep4_gz: BlendInspectionReport =
-        inspect_blend_bytes(&blend4_gz).expect("inspect gzip blend 4.2");
+        BlendInspector::inspect_bytes(&blend4_gz).expect("inspect gzip blend 4.2");
     assert_eq!(rep4_gz.get_compression(), BlendCompression::Gzip);
     assert_eq!(rep4_gz.get_objects(), rep4.get_objects());
     assert_eq!(rep4_gz.get_meshes(), rep4.get_meshes());
 
     let blend5: Vec<u8> = build_synthetic_blend(true);
-    let rep5: BlendInspectionReport = inspect_blend_bytes(&blend5).expect("inspect blend 5.1");
+    let rep5: BlendInspectionReport =
+        BlendInspector::inspect_bytes(&blend5).expect("inspect blend 5.1");
     assert_eq!(rep5.get_blender_version_major(), 5);
     assert_eq!(rep5.get_blender_version_minor(), 1);
     assert_eq!(rep5.get_version_string(), "5.1");
@@ -1165,8 +1173,8 @@ fn test_blend_4x_and_5x_uncompressed_and_gzip_inspector() {
     assert!(rep5.get_warnings().is_empty());
 
     let zstd_stub: [u8; 8] = [0x28, 0xb5, 0x2f, 0xfd, 0, 0, 0, 0];
-    assert!(inspect_blend_bytes(&zstd_stub).is_err());
-    assert!(inspect_blend_bytes(b"SHORT").is_err());
+    assert!(BlendInspector::inspect_bytes(&zstd_stub).is_err());
+    assert!(BlendInspector::inspect_bytes(b"SHORT").is_err());
 }
 
 #[test]

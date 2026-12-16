@@ -1,7 +1,7 @@
 use super::*;
 
 fn mount_list(total_items: usize, initial_scroll: f32) -> VirtualListHarness {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let scroll_y: Signal<f32> = Signal::new(initial_scroll);
     let builds: Rc<Cell<usize>> = Rc::new(Cell::new(0));
@@ -76,14 +76,14 @@ fn unchanged_visible_range_rebuilds_zero_rows_without_slot_growth() {
     let _: Effect = Effect::new(move || {
         let _: f32 = control_scroll.get();
     });
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     begin_allocation_tracking();
     let _: bool = control_scroll.set(20.5);
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     let control_allocations: usize = end_allocation_tracking();
     begin_allocation_tracking();
     let _: bool = scroll_y.set(20.5);
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     let unchanged_allocations: usize = end_allocation_tracking();
     assert_eq!(
         unchanged_allocations, control_allocations,
@@ -102,7 +102,7 @@ fn shifted_visible_range_retains_overlapping_row_nodes() {
     let initial_builds: usize = builds.get();
     let initial_nodes: HashMap<usize, NodeId> = nodes.borrow().clone();
     let _: bool = scroll_y.set(30.0);
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     assert_eq!(builds.get(), initial_builds + 1);
     assert!(handle.row_node(0).is_none());
     assert!(handle.row_node(1).is_none());
@@ -115,14 +115,14 @@ fn shifted_visible_range_retains_overlapping_row_nodes() {
 #[test]
 fn reentrant_window_borrow_retries_without_missing_or_duplicate_rows() {
     let (app, scroll_y, handle, builds, _nodes): VirtualListHarness = mount_list(100, 20.0);
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     let initial_builds: usize = builds.get();
     let initial_capacity: usize = handle.window.borrow().capacity();
     let reentrant: RefMut<'_, VecDeque<(usize, Scope, NodeId)>> = handle.window.borrow_mut();
     assert!(handle.row_node(1).is_none());
     assert!(!handle.patch_row(1, |_: &mut SceneTree, _: NodeId| {}));
     let _: bool = scroll_y.set(30.0);
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     sleep(Duration::from_millis(2));
     let first_retry: usize = app.get_context().drain_due_timeouts();
     assert_eq!(first_retry, 1);
@@ -130,7 +130,7 @@ fn reentrant_window_borrow_retries_without_missing_or_duplicate_rows() {
     sleep(Duration::from_millis(2));
     let second_retry: usize = app.get_context().drain_due_timeouts();
     assert_eq!(second_retry, 1);
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     assert!(builds.get() > initial_builds);
     assert_eq!(handle.window.borrow().capacity(), initial_capacity);
     for index in 0..100 {
@@ -150,16 +150,16 @@ fn reentrant_window_borrow_retries_without_missing_or_duplicate_rows() {
 #[test]
 fn repeated_shift_reuses_scratch_buffers_after_warmup() {
     let (_app, scroll_y, _handle, _builds, _nodes): VirtualListHarness = mount_list(100, 0.0);
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     let _: bool = scroll_y.set(10.0);
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     let _: bool = scroll_y.set(20.0);
     begin_allocation_tracking();
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     let first_shift_allocations: usize = end_allocation_tracking();
     let _: bool = scroll_y.set(30.0);
     begin_allocation_tracking();
-    flush_effects();
+    ReactiveRuntime::flush_effects();
     let repeated_shift_allocations: usize = end_allocation_tracking();
     assert_eq!(
         repeated_shift_allocations, first_shift_allocations,

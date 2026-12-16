@@ -1,32 +1,32 @@
 use super::*;
 
 fn responsive_site() -> DocSite {
-    let home: DocPage = parse_markdown_page(
+    let home: DocPage = DocPage::parse_markdown(
         "/",
         "Home",
         "---\nhome: true\ntitle: Home\n---\nWelcome to the responsive documentation hub.\n",
     );
-    let previous: DocPage = parse_markdown_page(
+    let previous: DocPage = DocPage::parse_markdown(
         "/guide/previous",
         "Guide",
         "---\ntitle: Previous Unique\norder: 1\n---\n## Overview\n\nPrevious article.\n",
     );
-    let active: DocPage = parse_markdown_page(
+    let active: DocPage = DocPage::parse_markdown(
         "/guide/layout",
         "Guide",
         "---\ntitle: Responsive Article\norder: 2\n---\n## Overview\n\nResponsive article body with a long unbroken token ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.\n\n```rust\nlet very_long_identifier_that_must_scroll_inside_the_code_card = \"abcdefghijklmnopqrstuvwxyz\";\n```\n\n| Column | Value |\n| --- | --- |\n| Wide | ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 |\n\n## Details\n\nMore details.\n",
     );
-    let next: DocPage = parse_markdown_page(
+    let next: DocPage = DocPage::parse_markdown(
         "/guide/next",
         "Guide",
         "---\ntitle: Next Unique\norder: 3\n---\n## Overview\n\nNext article.\n",
     );
-    let sentinel: DocPage = parse_markdown_page(
+    let sentinel: DocPage = DocPage::parse_markdown(
         "/guide/sentinel",
         "Guide",
         "---\ntitle: Sidebar Sentinel Unique\norder: 4\n---\n## Overview\n\nSidebar sentinel article.\n",
     );
-    let cjk: DocPage = parse_markdown_page(
+    let cjk: DocPage = DocPage::parse_markdown(
         "/guide/cjk",
         "Guide",
         "---\ntitle: 文档\norder: 5\n---\n## Overview\n\nUnicode search article.\n",
@@ -51,10 +51,10 @@ fn mount_responsive_app(
     width: u32,
     height: u32,
 ) -> (App, DocsViewerState, NodeId) {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let state: DocsViewerState = DocsViewerState::new(
         site,
@@ -854,18 +854,18 @@ fn docs_extreme_viewports_open_overlays_without_panics() {
 
 #[test]
 fn docs_numeric_and_utf8_helpers_survive_extreme_inputs() {
-    assert_eq!(safe_clamp_f32(f32::NAN, 10.0, -10.0), -10.0);
-    assert_eq!(safe_clamp_f32(5.0, 10.0, -10.0), 5.0);
-    assert_eq!(safe_clamp_f64(f32::INFINITY as f64, 10.0, -10.0), 10.0);
-    assert_eq!(safe_utf8_prefix("文档🙂", 4), "文");
-    assert_eq!(safe_utf8_prefix("文档🙂", 7), "文档");
-    assert_eq!(safe_utf8_prefix("文档🙂", 0), "");
-    assert_eq!(safe_utf8_prefix("文档🙂", 32), "文档🙂");
+    assert_eq!(SafeSync::clamp_f32(f32::NAN, 10.0, -10.0), -10.0);
+    assert_eq!(SafeSync::clamp_f32(5.0, 10.0, -10.0), 5.0);
+    assert_eq!(SafeSync::clamp_f64(f32::INFINITY as f64, 10.0, -10.0), 10.0);
+    assert_eq!(SafeSync::utf8_prefix("文档🙂", 4), "文");
+    assert_eq!(SafeSync::utf8_prefix("文档🙂", 7), "文档");
+    assert_eq!(SafeSync::utf8_prefix("文档🙂", 0), "");
+    assert_eq!(SafeSync::utf8_prefix("文档🙂", 32), "文档🙂");
 }
 
 #[test]
 fn docs_static_html_responsive_media_rules_match_native_breakpoints() {
-    let page: DocPage = parse_markdown_page(
+    let page: DocPage = DocPage::parse_markdown(
         "/",
         "Home",
         "---\ntitle: Static Responsive\n---\n## Overview\n\nBody.\n",
@@ -875,7 +875,7 @@ fn docs_static_html_responsive_media_rules_match_native_breakpoints() {
         "Docs".to_string(),
         vec![page.clone()],
     );
-    let html: String = render_page_html(&site, &page, "2026-12-10T00:00:00Z");
+    let html: String = DocsBuildOptions::render_page_html(&site, &page, "2026-12-10T00:00:00Z");
     assert!(html.contains("grid-template-columns:256px minmax(0,1fr) 228px"));
     assert!(html.contains(".shell.no-toc{grid-template-columns:256px minmax(0,1fr)}"));
     assert!(html.contains(".shell.no-sidebar.has-toc{grid-template-columns:minmax(0,1fr) 228px}"));
@@ -981,7 +981,7 @@ fn docs_headingless_article_and_helper_fallbacks_cover_all_responsive_branches()
     assert_eq!(docs_command_result_indices(&cmd_items, "  "), vec![0, 1]);
     assert_eq!(docs_command_result_indices(&cmd_items, "按钮"), vec![1]);
     let mut site: DocSite = responsive_site();
-    let plain_page: DocPage = parse_markdown_page(
+    let plain_page: DocPage = DocPage::parse_markdown(
         "/guide/plain",
         "Guide",
         "---\ntitle: Plain Article\nsummary: Short summary\nupdated: 2026-12-10\norder: 6\n---\nBody paragraph without markdown subheadings.\n",
@@ -1018,7 +1018,7 @@ fn docs_headingless_article_and_helper_fallbacks_cover_all_responsive_branches()
         .get_pending_scroll_restore()
         .set_if_changed(Some((24.0, Some(String::from("overview")))));
     let _: FrameStats = app.step_frame().unwrap();
-    let sec_page: DocPage = parse_markdown_page(
+    let sec_page: DocPage = DocPage::parse_markdown(
         "/guide/security",
         "Guide",
         "---\ntitle: Security\n---\n<div onclick=\"evil()\">blocked</div>\n<div online>allowed</div>\n\n```mermaid\nsequenceDiagram\n    participant A\n    participant B\n    Note over A,B: Sequence note\n    Note left of A: Left note\n    Note right of B: Right note\n    A->>B: Ping\n```\n",
@@ -1027,7 +1027,8 @@ fn docs_headingless_article_and_helper_fallbacks_cover_all_responsive_branches()
     let mut gen_pages: Vec<DocPage> = gen_site.get_pages().clone();
     gen_pages.push(sec_page.clone());
     gen_site.set_pages(gen_pages);
-    let html_sec: String = render_page_html(&gen_site, &sec_page, "2026-12-10T00:00:00Z");
+    let html_sec: String =
+        DocsBuildOptions::render_page_html(&gen_site, &sec_page, "2026-12-10T00:00:00Z");
     assert!(!html_sec.contains("onclick=\"evil()\""));
     assert!(html_sec.contains("Sequence note"));
 }

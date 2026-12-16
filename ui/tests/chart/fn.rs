@@ -57,8 +57,13 @@ fn verify_option_across_viewports_and_themes(option: &EuvChartOption, min_comman
     for bounds in viewports.into_iter() {
         for tokens in themes.into_iter() {
             let mut display_list: DisplayList = DisplayList::default();
-            let res: EuvChartRenderResult =
-                render_echart_to_display_list(option, &state, bounds, tokens, &mut display_list);
+            let res: EuvChartRenderResult = EuvChartState::render_to_display_list(
+                option,
+                &state,
+                bounds,
+                tokens,
+                &mut display_list,
+            );
             assert!(display_list.get_commands().len() >= min_commands);
             assert_all_commands_finite(&display_list);
             assert!(res.get_plot_rect().get_width() > 0.0);
@@ -630,7 +635,7 @@ fn all_four_axis_types_dual_axis_and_nice_ticks_behave_deterministically() {
         ));
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut display_list: DisplayList = DisplayList::default();
-    let res: EuvChartRenderResult = render_echart_to_display_list(
+    let res: EuvChartRenderResult = EuvChartState::render_to_display_list(
         &dual_opt,
         &EuvChartState::from_option(&dual_opt),
         Rect::new(0.0, 0.0, 720.0, 380.0),
@@ -665,7 +670,7 @@ fn interactive_legend_toggle_removes_series_and_rescales_y_axis() {
     let mut state: EuvChartState = EuvChartState::from_option(&opt);
     let mut dl_before: DisplayList = DisplayList::default();
     let res_before: EuvChartRenderResult =
-        render_echart_to_display_list(&opt, &state, bounds, tokens, &mut dl_before);
+        EuvChartState::render_to_display_list(&opt, &state, bounds, tokens, &mut dl_before);
     assert_eq!(res_before.get_legend_hits().len(), 2);
     assert_eq!(res_before.get_hits().len(), 6);
     let y_max_before: f32 = res_before.get_y_scales()[0].get_max();
@@ -674,7 +679,7 @@ fn interactive_legend_toggle_removes_series_and_rescales_y_axis() {
     assert!(!now_vis);
     let mut dl_after: DisplayList = DisplayList::default();
     let res_after: EuvChartRenderResult =
-        render_echart_to_display_list(&opt, &state, bounds, tokens, &mut dl_after);
+        EuvChartState::render_to_display_list(&opt, &state, bounds, tokens, &mut dl_after);
     assert_eq!(res_after.get_hits().len(), 3);
     assert!(
         res_after
@@ -763,7 +768,7 @@ fn data_zoom_slicing_visual_map_tooltip_annotations_dataset_and_toolbox_work() {
     let mut state: EuvChartState = EuvChartState::from_option(&opt);
     let mut dl_full: DisplayList = DisplayList::default();
     let res_full: EuvChartRenderResult =
-        render_echart_to_display_list(&opt, &state, bounds, tokens, &mut dl_full);
+        EuvChartState::render_to_display_list(&opt, &state, bounds, tokens, &mut dl_full);
     assert!(res_full.slider_rects_opt().is_some());
     assert_eq!(res_full.get_x_scales()[0].get_categories().len(), 6);
     assert!(
@@ -776,13 +781,13 @@ fn data_zoom_slicing_visual_map_tooltip_annotations_dataset_and_toolbox_work() {
             ))
     );
     let sample_anchor: Point = res_full.get_hits()[2].get_anchor();
-    let item_hits: Vec<EuvChartDatumHit> = hit_test_chart(
+    let item_hits: Vec<EuvChartDatumHit> = EuvChartState::hit_test(
         res_full.get_hits(),
         sample_anchor,
         EuvChartTooltipTrigger::Item,
     );
     assert_eq!(item_hits.len(), 1);
-    let axis_hits: Vec<EuvChartDatumHit> = hit_test_chart(
+    let axis_hits: Vec<EuvChartDatumHit> = EuvChartState::hit_test(
         res_full.get_hits(),
         sample_anchor,
         EuvChartTooltipTrigger::Axis,
@@ -791,21 +796,21 @@ fn data_zoom_slicing_visual_map_tooltip_annotations_dataset_and_toolbox_work() {
     state.set_hover_pos(Some(sample_anchor));
     let mut dl_tip: DisplayList = DisplayList::default();
     let res_tip: EuvChartRenderResult =
-        render_echart_to_display_list(&opt, &state, bounds, tokens, &mut dl_tip);
+        EuvChartState::render_to_display_list(&opt, &state, bounds, tokens, &mut dl_tip);
     assert_eq!(res_tip.get_active_tooltip_hits().len(), 2);
     assert!(dl_tip.get_commands().len() > dl_full.get_commands().len());
     assert!(state.zoom_by_wheel(-1.0, 0.5, 10.0));
     state.set_zoom(25.0, 75.0, 10.0);
     let mut dl_zoom: DisplayList = DisplayList::default();
     let res_zoom: EuvChartRenderResult =
-        render_echart_to_display_list(&opt, &state, bounds, tokens, &mut dl_zoom);
+        EuvChartState::render_to_display_list(&opt, &state, bounds, tokens, &mut dl_zoom);
     assert!(res_zoom.get_x_scales()[0].get_categories().len() < 6);
     assert!(state.pan_by_pct(15.0));
     assert_eq!(state.cycle_magic_type(), EuvChartMagicType::Line);
     assert_eq!(state.cycle_magic_type(), EuvChartMagicType::Bar);
     assert_eq!(state.cycle_magic_type(), EuvChartMagicType::Stack);
     assert!(state.toggle_data_view());
-    let dv: EuvChartDataViewTable = extract_data_view_table(&opt, &state);
+    let dv: EuvChartDataViewTable = EuvChartState::extract_data_view_table(&opt, &state);
     assert_eq!(dv.get_headers().len(), 3);
     assert_eq!(dv.get_rows().len(), 6);
     state.restore(&opt);
@@ -837,7 +842,7 @@ fn data_zoom_slicing_visual_map_tooltip_annotations_dataset_and_toolbox_work() {
 
 #[test]
 fn euv_echart_widget_mounts_reactively_in_headless_app() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let initial_option: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Live Telemetry"))
@@ -944,7 +949,7 @@ fn click_chart_point(app: &mut App, point_coords: Point) {
 
 #[test]
 fn euv_echart_fullscreen_edge_to_edge_hides_app_shell_chrome_and_restores_on_exit_and_dispose() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -1169,7 +1174,7 @@ fn euv_echart_fullscreen_edge_to_edge_hides_app_shell_chrome_and_restores_on_exi
 
 #[test]
 fn echart_inline_chains_and_fullscreen_scrolls_over_canvas_center_with_zoom() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Throughput Telemetry"))
@@ -1254,7 +1259,7 @@ fn echart_inline_chains_and_fullscreen_scrolls_over_canvas_center_with_zoom() {
                         blue_val.get_y() + blue_val.get_height() * 0.5,
                     );
                     assert!(blue_val.contains(point_coords));
-                    assert_eq!(hit_test(tree, point_coords), Some(nid));
+                    assert_eq!(LayoutEngine::hit_test_tree(tree, point_coords), Some(nid));
                     found = Some((nid, point_coords));
                     break;
                 }
@@ -1371,7 +1376,7 @@ fn echart_inline_chains_and_fullscreen_scrolls_over_canvas_center_with_zoom() {
                 let vis_b: f32 = sc_b.bottom().min(cv_b.bottom());
                 let cursor_point: Point = Point::new((vis_l + vis_r) * 0.5, (vis_t + vis_b) * 0.5);
                 assert!(cv_b.contains(cursor_point));
-                assert_eq!(hit_test(tree, cursor_point), Some(cv));
+                assert_eq!(LayoutEngine::hit_test_tree(tree, cursor_point), Some(cv));
                 (node_id, cv, cursor_point)
             },
             (NodeId::default(), NodeId::default(), Point::default()),
@@ -1567,7 +1572,7 @@ fn find_inline_chart_canvas_bounds(app: &App) -> (NodeId, Rect) {
 
 #[test]
 fn data_zoom_slider_handles_window_brush_track_click_and_pixel_repaint_work() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("DataZoom Interactive"))
@@ -1666,7 +1671,7 @@ fn data_zoom_slider_handles_window_brush_track_click_and_pixel_repaint_work() {
 
 #[test]
 fn data_zoom_full_span_brush_drag_and_out_of_bounds_continuation_after_page_scroll() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Full Span Brush"))
@@ -1800,7 +1805,7 @@ fn data_zoom_full_span_brush_drag_and_out_of_bounds_continuation_after_page_scro
 
 #[test]
 fn dense_chart_overflows_inner_scroll_dataview_is_inset_and_fullscreen_scrolls_with_data_zoom() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -1818,7 +1823,7 @@ fn dense_chart_overflows_inner_scroll_dataview_is_inset_and_fullscreen_scrolls_w
             "SeriesAlpha",
             EuvChartSeriesData::Bar(EuvChartBarSeries::from_values(vals.clone())),
         ));
-    assert!(compute_chart_min_content_size(&slider_probe_opt).get_width() <= 260.0);
+    assert!(EuvChartState::compute_min_content_size(&slider_probe_opt).get_width() <= 260.0);
     let opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Dense Categories"))
         .toolbox(EuvChartToolbox::default())
@@ -2115,7 +2120,7 @@ fn axis_labels_highest_z_order_pinned_on_scroll_x_and_exact_radial_circles() {
         ),
     ));
     let mut dl_donut: DisplayList = DisplayList::default();
-    let _: EuvChartRenderResult = render_echart_to_display_list(
+    let _: EuvChartRenderResult = EuvChartState::render_to_display_list(
         &donut_opt,
         &EuvChartState::default(),
         Rect::new(0.0, 0.0, 480.0, 260.0),
@@ -2139,7 +2144,7 @@ fn axis_labels_highest_z_order_pinned_on_scroll_x_and_exact_radial_circles() {
         ])),
     ));
     let mut dl_sun: DisplayList = DisplayList::default();
-    let _: EuvChartRenderResult = render_echart_to_display_list(
+    let _: EuvChartRenderResult = EuvChartState::render_to_display_list(
         &sun_opt,
         &EuvChartState::default(),
         Rect::new(0.0, 0.0, 480.0, 260.0),
@@ -2161,7 +2166,7 @@ fn axis_labels_highest_z_order_pinned_on_scroll_x_and_exact_radial_circles() {
         EuvChartSeriesData::Gauge(EuvChartGaugeSeries::new(72.0, 0.0, 100.0)),
     ));
     let mut dl_gauge: DisplayList = DisplayList::default();
-    let _: EuvChartRenderResult = render_echart_to_display_list(
+    let _: EuvChartRenderResult = EuvChartState::render_to_display_list(
         &gauge_opt,
         &EuvChartState::default(),
         Rect::new(0.0, 0.0, 480.0, 260.0),
@@ -2206,7 +2211,7 @@ fn cartesian_mark_point_and_mark_line_pills_stay_within_narrow_mobile_bounds() {
         .add_series(series);
     let bounds: Rect = Rect::new(0.0, 0.0, 326.0, 260.0);
     let mut display_list: DisplayList = DisplayList::default();
-    let _: EuvChartRenderResult = render_echart_to_display_list(
+    let _: EuvChartRenderResult = EuvChartState::render_to_display_list(
         &opt,
         &EuvChartState::default(),
         bounds,
@@ -2284,7 +2289,7 @@ fn echart_candlestick_and_line_pan_continuously_with_smooth_y_bounds_and_zero_ju
             "MA5",
             EuvChartSeriesData::Line(EuvChartLineSeries::from_values(ma5)),
         ));
-    let min_sz: Size = compute_chart_min_content_size(&opt);
+    let min_sz: Size = EuvChartState::compute_min_content_size(&opt);
     assert!(
         min_sz.get_width() <= 340.0,
         "DataZoom candlestick must not force wide conflicting horizontal ScrollView, got {}",
@@ -2300,8 +2305,13 @@ fn echart_candlestick_and_line_pan_continuously_with_smooth_y_bounds_and_zero_ju
         let mut node_style: EuvChartState = EuvChartState::from_option(&opt);
         node_style.set_zoom(start_pct, end_pct, 10.0);
         let mut display_list: DisplayList = DisplayList::default();
-        let res: EuvChartRenderResult =
-            render_echart_to_display_list(&opt, &node_style, bounds, tokens, &mut display_list);
+        let res: EuvChartRenderResult = EuvChartState::render_to_display_list(
+            &opt,
+            &node_style,
+            bounds,
+            tokens,
+            &mut display_list,
+        );
         let c6_x: f32 = res
             .get_hits()
             .iter()
@@ -2356,7 +2366,7 @@ fn echart_toolbox_icons_draw_complete_in_bounds_24x24_vector_geometry() {
     let mut signatures: Vec<usize> = Vec::new();
     for icon in icons {
         let mut display_list: DisplayList = DisplayList::default();
-        draw_chart_toolbox_icon(icon, bounds, &mut display_list, fg);
+        EuvEChart::draw_toolbox_icon(icon, bounds, &mut display_list, fg);
         let cmds: &[DrawCommand] = display_list.get_commands();
         assert!(
             cmds.len() >= 4,
@@ -2395,7 +2405,7 @@ fn echart_toolbox_icons_draw_complete_in_bounds_24x24_vector_geometry() {
 
 #[test]
 fn echart_horizontal_scroll_and_inside_pan_follow_canonical_non_inverted_direction() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let cats: Vec<String> = (1..=16)
         .map(|item_index: usize| format!("T{item_index:02}"))
@@ -2482,7 +2492,7 @@ fn echart_horizontal_scroll_and_inside_pan_follow_canonical_non_inverted_directi
 #[test]
 fn scrollable_components_virtual_list_scroll_area_mermaid_and_dataview_follow_canonical_direction()
 {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let vlist_sig: Signal<f32> = Signal::new(0.0);
     let vlist_probe: EuvVirtualList =
@@ -2500,7 +2510,7 @@ fn scrollable_components_virtual_list_scroll_area_mermaid_and_dataview_follow_ca
     let sa_ref: Rc<Cell<NodeId>> = Rc::clone(&scroll_area_slot);
     let vlist_mounted_sig: Signal<f32> = Signal::new(0.0);
     let _: NodeId = app.mount(move || {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let area: NodeId = EuvScrollArea::new(tokens)
             .style(style! {
                 Width::Size(Length::Number(380.0))
@@ -2520,7 +2530,7 @@ fn scrollable_components_virtual_list_scroll_area_mermaid_and_dataview_follow_ca
         let vlist: NodeId = EuvVirtualList::new(80, 30.0, vlist_mounted_sig, tokens)
             .viewport_height(150.0)
             .mount_with(move |idx: usize| -> NodeId {
-                let mut rctx: Context = current_context();
+                let mut rctx: Context = Context::current();
                 rctx.text(
                     format!("VList Row {idx}"),
                     style! {
@@ -2610,7 +2620,7 @@ fn scrollable_components_virtual_list_scroll_area_mermaid_and_dataview_follow_ca
 
 #[test]
 fn euv_echart_header_aligns_title_with_toolbox_on_single_row_and_exits_fullscreen_in_one_frame() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -2762,7 +2772,7 @@ fn euv_echart_header_aligns_title_with_toolbox_on_single_row_and_exits_fullscree
 
 #[test]
 fn stacked_bar_seams_background_radius_single_scroll_and_hover_split_cache() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
     reset_fullscreen_state();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
@@ -2800,7 +2810,7 @@ fn stacked_bar_seams_background_radius_single_scroll_and_hover_split_cache() {
         );
     let mut display_list: DisplayList = DisplayList::default();
     let node_style: EuvChartState = EuvChartState::from_option(&opt);
-    let res: EuvChartRenderResult = render_echart_to_display_list(
+    let res: EuvChartRenderResult = EuvChartState::render_to_display_list(
         &opt,
         &node_style,
         Rect::new(0.0, 0.0, 480.0, 300.0),
@@ -3314,7 +3324,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
                 let mut dl: DisplayList = DisplayList::default();
                 dl.reset(Size::new(w, h), 2.0);
                 let _: EuvChartRenderResult =
-                    render_echart_to_display_list(&test_opt, &st, bounds, tokens, &mut dl);
+                    EuvChartState::render_to_display_list(&test_opt, &st, bounds, tokens, &mut dl);
                 let mut clips: Vec<Rect> = vec![bounds];
                 for cmd in dl.get_commands().iter() {
                     match cmd {
@@ -3559,7 +3569,7 @@ fn top_peak_cartesian_nodes_circles_ripples_labels_and_mark_badges_never_clip() 
         let state: EuvChartState = EuvChartState::from_option(&line_peak_opt);
         let mut dl: DisplayList = DisplayList::default();
         let res: EuvChartRenderResult =
-            render_echart_to_display_list(&line_peak_opt, &state, bounds, tokens, &mut dl);
+            EuvChartState::render_to_display_list(&line_peak_opt, &state, bounds, tokens, &mut dl);
         let legend_bot: f32 = res
             .get_legend_hits()
             .iter()
@@ -3665,7 +3675,7 @@ fn top_peak_cartesian_nodes_circles_ripples_labels_and_mark_badges_never_clip() 
             let state: EuvChartState = EuvChartState::from_option(opt);
             let mut dl: DisplayList = DisplayList::default();
             let res: EuvChartRenderResult =
-                render_echart_to_display_list(opt, &state, bounds, tokens, &mut dl);
+                EuvChartState::render_to_display_list(opt, &state, bounds, tokens, &mut dl);
             let legend_bot: f32 = res
                 .get_legend_hits()
                 .iter()
@@ -3675,7 +3685,7 @@ fn top_peak_cartesian_nodes_circles_ripples_labels_and_mark_badges_never_clip() 
         }
     }
     let mut dl_vbar: DisplayList = DisplayList::default();
-    let res_vbar: EuvChartRenderResult = render_echart_to_display_list(
+    let res_vbar: EuvChartRenderResult = EuvChartState::render_to_display_list(
         &vbar_opt,
         &EuvChartState::from_option(&vbar_opt),
         viewports[0],
@@ -3911,7 +3921,7 @@ fn radial_and_topology_top_nodes_circles_and_labels_stay_in_bounds() {
             let state: EuvChartState = EuvChartState::from_option(opt);
             let mut dl: DisplayList = DisplayList::default();
             let res: EuvChartRenderResult =
-                render_echart_to_display_list(opt, &state, bounds, tokens, &mut dl);
+                EuvChartState::render_to_display_list(opt, &state, bounds, tokens, &mut dl);
             let legend_bot: f32 = res
                 .get_legend_hits()
                 .iter()
@@ -3924,7 +3934,7 @@ fn radial_and_topology_top_nodes_circles_and_labels_stay_in_bounds() {
 
 #[test]
 fn echart_viewport_clip_and_narrow_card_containment_never_overflow() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let opt: EuvChartOption = EuvChartOption::default()
         .title(EuvChartTitle::new("Compact Card Metric"))

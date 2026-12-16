@@ -223,7 +223,7 @@ fn node_display(app: &App, node: NodeId) -> Display {
 
 #[test]
 fn disabled_text_inputs_are_skipped_by_tab_and_reject_pointer_text_and_keys() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let input_value: Signal<String> = Signal::new("input".to_string());
     let autocomplete_value: Signal<String> = Signal::new("auto".to_string());
@@ -309,7 +309,7 @@ fn disabled_text_inputs_are_skipped_by_tab_and_reject_pointer_text_and_keys() {
 
 #[test]
 fn field_labels_and_static_errors_follow_live_theme_without_geometry_drift() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let mounted_theme: UiThemeState = theme.clone();
     let tokens: ThemeTokens = theme.current_tokens();
@@ -353,7 +353,7 @@ fn field_labels_and_static_errors_follow_live_theme_without_geometry_drift() {
 
 #[test]
 fn input_group_chrome_and_addons_follow_live_theme_without_geometry_drift() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let mounted_theme: UiThemeState = theme.clone();
     let tokens: ThemeTokens = theme.current_tokens();
@@ -408,7 +408,7 @@ fn input_group_chrome_and_addons_follow_live_theme_without_geometry_drift() {
 
 #[test]
 fn combobox_trigger_and_popup_follow_live_theme_without_geometry_drift() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let mounted_theme: UiThemeState = theme.clone();
     let tokens: ThemeTokens = theme.current_tokens();
@@ -490,7 +490,7 @@ fn combobox_trigger_and_popup_follow_live_theme_without_geometry_drift() {
 
 #[test]
 fn date_picker_trigger_and_calendar_follow_live_theme_without_geometry_drift() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let mounted_theme: UiThemeState = theme.clone();
     let tokens: ThemeTokens = theme.current_tokens();
@@ -577,7 +577,7 @@ fn date_picker_trigger_and_calendar_follow_live_theme_without_geometry_drift() {
 
 #[test]
 fn select_keyboard_open_navigate_select_and_escape_match_pointer_state() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let selected: Signal<usize> = Signal::new(0);
     let open: Signal<bool> = Signal::new(false);
@@ -615,7 +615,7 @@ fn select_keyboard_open_navigate_select_and_escape_match_pointer_state() {
 
 #[test]
 fn select_and_combobox_triggers_expose_consistent_button_semantics() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let selected: Signal<usize> = Signal::new(0);
     let select_open: Signal<bool> = Signal::new(false);
@@ -645,7 +645,7 @@ fn select_and_combobox_triggers_expose_consistent_button_semantics() {
 
 #[test]
 fn floating_menus_keep_logical_geometry_across_narrow_resize_and_hidpi() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let selected: Signal<usize> = Signal::new(0);
     let select_open: Signal<bool> = Signal::new(true);
@@ -731,7 +731,7 @@ fn floating_menus_keep_logical_geometry_across_narrow_resize_and_hidpi() {
 #[test]
 fn modal_and_sheet_keep_live_theme_and_geometry_across_hidpi_resize() {
     for sheet in [false, true] {
-        reset_reactive_runtime();
+        ReactiveRuntime::reset();
         let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
         let mounted_theme: UiThemeState = theme.clone();
         let tokens: ThemeTokens = theme.current_tokens();
@@ -791,7 +791,7 @@ fn modal_and_sheet_keep_live_theme_and_geometry_across_hidpi_resize() {
 
 #[test]
 fn dropdown_keyboard_open_navigate_select_and_escape_match_pointer_state() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let selected: Signal<Option<usize>> = Signal::new(None);
     let open: Signal<bool> = Signal::new(false);
@@ -834,7 +834,7 @@ fn dropdown_keyboard_open_navigate_select_and_escape_match_pointer_state() {
 
 #[test]
 fn combobox_mixed_pointer_and_keyboard_filter_navigation_selects_visible_option() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let query: Signal<String> = Signal::new(String::new());
     let selected: Signal<usize> = Signal::new(0);
@@ -890,7 +890,7 @@ fn combobox_mixed_pointer_and_keyboard_filter_navigation_selects_visible_option(
 
 #[test]
 fn combobox_external_selection_updates_active_visible_option() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let selected: Signal<usize> = Signal::new(0);
     let open: Signal<bool> = Signal::new(true);
@@ -914,7 +914,7 @@ fn combobox_external_selection_updates_active_visible_option() {
 
 #[test]
 fn combobox_trigger_pointer_activation_from_focused_input_closes_without_reopening() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let selected: Signal<usize> = Signal::new(0);
     let open: Signal<bool> = Signal::new(true);
@@ -966,7 +966,7 @@ fn combobox_trigger_pointer_activation_from_focused_input_closes_without_reopeni
 
 #[test]
 fn combobox_option_hover_does_not_keep_popup_open_after_tab_blur() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let selected: Signal<usize> = Signal::new(0);
     let open: Signal<bool> = Signal::new(true);
@@ -1012,7 +1012,7 @@ fn combobox_option_hover_does_not_keep_popup_open_after_tab_blur() {
 
 #[test]
 fn combobox_option_pointer_release_selects_after_input_blur() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let selected: Signal<usize> = Signal::new(0);
     let open: Signal<bool> = Signal::new(true);
@@ -1042,7 +1042,7 @@ fn combobox_option_pointer_release_selects_after_input_blur() {
 
 #[test]
 fn combobox_pointer_cancel_does_not_select_and_later_tab_blur_closes() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let selected: Signal<usize> = Signal::new(0);
     let open: Signal<bool> = Signal::new(true);
@@ -1087,7 +1087,7 @@ fn combobox_pointer_cancel_does_not_select_and_later_tab_blur_closes() {
 
 #[test]
 fn combobox_escape_from_pointer_focused_option_closes_without_selecting() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let tokens: ThemeTokens = ThemeTokens::default();
     let selected: Signal<usize> = Signal::new(0);
     let open: Signal<bool> = Signal::new(true);
@@ -1124,7 +1124,7 @@ fn round10_cross_viewport_light_dark_trailing_input_chart_and_chat_e2e() {
     ];
     for (vw, vh) in viewports {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
-            reset_reactive_runtime();
+            ReactiveRuntime::reset();
             let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, mode);
             let mounted_theme: UiThemeState = theme.clone();
             let tokens: ThemeTokens = theme.current_tokens();
@@ -1218,7 +1218,7 @@ fn round10_cross_viewport_light_dark_trailing_input_chart_and_chat_e2e() {
 
 #[test]
 fn responsive_grid_equalizes_same_row_card_heights_and_widths() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let mounted_theme: UiThemeState = theme.clone();
     let tokens: ThemeTokens = theme.current_tokens();
@@ -1312,7 +1312,7 @@ fn responsive_grid_equalizes_same_row_card_heights_and_widths() {
 
 #[test]
 fn euv_chart_and_mermaid_never_overflow_narrow_card() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let mounted_theme: UiThemeState = theme.clone();
     let tokens: ThemeTokens = theme.current_tokens();
@@ -1417,7 +1417,7 @@ fn euv_chart_and_mermaid_never_overflow_narrow_card() {
 
 #[test]
 fn euv_input_trailing_actions_concentric_fit_and_zero_text_overlap() {
-    reset_reactive_runtime();
+    ReactiveRuntime::reset();
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let mounted_theme: UiThemeState = theme.clone();
     let tokens: ThemeTokens = theme.current_tokens();

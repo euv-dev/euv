@@ -11,7 +11,10 @@ use super::*;
 ///
 /// - `RenderConfig` - Maximum-performance rendering configuration.
 #[must_use]
-pub fn default_showcase_render_config(mode: RenderMode, prefer_direct_gpu: bool) -> RenderConfig {
+pub(crate) fn default_showcase_render_config(
+    mode: RenderMode,
+    prefer_direct_gpu: bool,
+) -> RenderConfig {
     let mut config_spec: RenderConfig = match mode {
         RenderMode::Software => RenderConfig::software(),
         RenderMode::Hardware => {
@@ -49,7 +52,7 @@ pub fn default_showcase_render_config(mode: RenderMode, prefer_direct_gpu: bool)
 /// # Returns
 ///
 /// - `bool` - `true` when telemetry changed and signals were updated; `false` when skipped cleanly.
-pub fn sync_showcase_adaptive_if_changed(
+pub(crate) fn sync_showcase_adaptive_if_changed(
     state: &ShowcaseState,
     app: &mut App,
     last_key: &mut Option<ShowcaseAdaptiveSyncKey>,
@@ -83,7 +86,7 @@ pub fn sync_showcase_adaptive_if_changed(
 /// # Returns
 ///
 /// - `bool` - `true` when at least one unpaused game viewport requires continuous frames.
-pub fn showcase_has_active_game_viewport(
+pub(crate) fn showcase_has_active_game_viewport(
     app: &App,
     state: &ShowcaseState,
     scratch: &mut Vec<Rect>,
@@ -129,7 +132,9 @@ pub fn showcase_has_active_game_viewport(
 /// # Returns
 ///
 /// - `Result<(App, ShowcaseState), PlatformError>` - Initialized showcase app and state.
-pub fn create_showcase_app_default(headless: bool) -> Result<(App, ShowcaseState), PlatformError> {
+pub(crate) fn create_showcase_app_default(
+    headless: bool,
+) -> Result<(App, ShowcaseState), PlatformError> {
     create_showcase_app(headless, RenderMode::Auto)
 }
 
@@ -170,7 +175,7 @@ fn host_platform_matrix_index(platform: PlatformKind) -> usize {
 /// # Returns
 ///
 /// - `Result<(App, ShowcaseState), PlatformError>` - Initialized showcase app and state.
-pub fn create_showcase_app_with_viewport(
+pub(crate) fn create_showcase_app_with_viewport(
     headless: bool,
     mode: RenderMode,
     logical_width: u32,
@@ -178,8 +183,8 @@ pub fn create_showcase_app_with_viewport(
     initial_scale: f32,
 ) -> Result<(App, ShowcaseState), PlatformError> {
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let init_w: u32 = logical_width.max(320);
     let init_h: u32 = logical_height.max(320);
     let init_scale: f32 = if initial_scale.is_finite() && initial_scale > 0.0 {
@@ -198,7 +203,7 @@ pub fn create_showcase_app_with_viewport(
         .set_title(SHOWCASE_WINDOW_TITLE.to_string())
         .set_size(init_w, init_h)
         .set_render(render_cfg)
-        .set_icon(Some(euv_brand_logo_image()));
+        .set_icon(Some(EuvBrandLogo::image()));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
     let mut app: App = if headless {
@@ -213,7 +218,7 @@ pub fn create_showcase_app_with_viewport(
     }
     let enable_bg_workers: bool = !headless && cfg!(not(target_arch = "wasm32"));
     if enable_bg_workers {
-        precompile_shaders_async(default_native_gpu_backend());
+        NativeGpuDriver::precompile_shaders_async(NativeGpuDriver::default_native_backend());
         World3D::prewarm_open_world_city_template_async();
     }
     let state: ShowcaseState = ShowcaseState::with_game_audio(
@@ -245,7 +250,7 @@ pub fn create_showcase_app_with_viewport(
 /// # Returns
 ///
 /// - `Result<(App, ShowcaseState), PlatformError>` - Initialized showcase app and state.
-pub fn create_showcase_app(
+pub(crate) fn create_showcase_app(
     headless: bool,
     mode: RenderMode,
 ) -> Result<(App, ShowcaseState), PlatformError> {
@@ -269,21 +274,21 @@ pub fn create_showcase_app(
 /// # Returns
 ///
 /// - `Result<(App, ShowcaseState), PlatformError>` - Initialized showcase app and state.
-pub fn create_showcase_app_with_storage(
+pub(crate) fn create_showcase_app_with_storage(
     storage: PlatformStorageHandle,
     system_prefers_dark: bool,
     mode: RenderMode,
 ) -> Result<(App, ShowcaseState), PlatformError> {
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let render_cfg: RenderConfig = default_showcase_render_config(mode, true);
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg
         .set_title(SHOWCASE_WINDOW_TITLE.to_string())
         .set_size(SHOWCASE_WINDOW_WIDTH, SHOWCASE_WINDOW_HEIGHT)
         .set_render(render_cfg)
-        .set_icon(Some(euv_brand_logo_image()));
+        .set_icon(Some(EuvBrandLogo::image()));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
     let backend: Box<dyn PlatformBackend> = Box::new(
@@ -318,7 +323,7 @@ pub fn create_showcase_app_with_storage(
 /// # Returns
 ///
 /// - `Result<(App, ShowcaseState), PlatformError>` - Initialized showcase app and state.
-pub fn create_showcase_app_for_platform(
+pub(crate) fn create_showcase_app_for_platform(
     platform: PlatformKind,
     mode: RenderMode,
 ) -> Result<(App, ShowcaseState), PlatformError> {
@@ -348,7 +353,7 @@ pub fn create_showcase_app_for_platform(
 /// # Returns
 ///
 /// - `Result<(App, ShowcaseState), PlatformError>` - Initialized showcase app and state.
-pub fn create_showcase_app_for_platform_with_viewport(
+pub(crate) fn create_showcase_app_for_platform_with_viewport(
     platform: PlatformKind,
     mode: RenderMode,
     logical_width: u32,
@@ -357,8 +362,8 @@ pub fn create_showcase_app_for_platform_with_viewport(
     safe_area: SafeAreaInsets,
 ) -> Result<(App, ShowcaseState), PlatformError> {
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     let init_w: u32 = logical_width.max(HOST_MIN_VIEWPORT_DIM);
     let init_h: u32 = logical_height.max(HOST_MIN_VIEWPORT_DIM);
     let init_scale: f32 = if initial_scale.is_finite() && initial_scale > 0.0 {
@@ -372,7 +377,7 @@ pub fn create_showcase_app_for_platform_with_viewport(
         .set_title(SHOWCASE_WINDOW_TITLE.to_string())
         .set_size(init_w, init_h)
         .set_render(render_cfg)
-        .set_icon(Some(euv_brand_logo_image()));
+        .set_icon(Some(EuvBrandLogo::image()));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
     let backend: Box<dyn PlatformBackend> =
@@ -428,7 +433,7 @@ pub fn create_showcase_app_for_platform_with_viewport(
 /// # Returns
 ///
 /// - `Result<FrameStats, PlatformError>` - Rendered frame statistics and deterministic pixel hash.
-pub fn run_headless_smoke(mode: RenderMode) -> Result<FrameStats, PlatformError> {
+pub(crate) fn run_headless_smoke(mode: RenderMode) -> Result<FrameStats, PlatformError> {
     let (mut app, _): (App, ShowcaseState) = create_showcase_app(true, mode)?;
     app.step_frame()
 }
@@ -486,11 +491,11 @@ fn dump_rgba_frame(
 ///
 /// - `Result<usize, PlatformError>` - Total number of captured frames.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn capture_showcase_screenshots(out_dir: &Path) -> Result<usize, PlatformError> {
-    reset_reactive_runtime();
+pub(crate) fn capture_showcase_screenshots(out_dir: &Path) -> Result<usize, PlatformError> {
+    ReactiveRuntime::reset();
     EuvOverlayStack::clear();
-    reset_fullscreen_state();
-    clear_provided_theme();
+    EuvFullscreenContext::reset();
+    UiThemeState::clear_provided();
     fs::create_dir_all(out_dir)
         .map_err(|err: Error| PlatformError::InitializationFailed(err.to_string()))?;
     let mut window_cfg: WindowConfig = WindowConfig::default();
@@ -498,7 +503,7 @@ pub fn capture_showcase_screenshots(out_dir: &Path) -> Result<usize, PlatformErr
         .set_title(SHOWCASE_WINDOW_TITLE.to_string())
         .set_size(1200, 800)
         .set_render(RenderConfig::software())
-        .set_icon(Some(euv_brand_logo_image()));
+        .set_icon(Some(EuvBrandLogo::image()));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
     let backend: Box<dyn PlatformBackend> = Box::new(HeadlessPlatform::emulating(
@@ -703,7 +708,7 @@ pub fn capture_showcase_screenshots(out_dir: &Path) -> Result<usize, PlatformErr
 ///
 /// - `String` - Canonical known showcase route path.
 #[must_use]
-pub fn normalize_web_hash_route(raw_hash: &str) -> String {
+pub(crate) fn normalize_web_hash_route(raw_hash: &str) -> String {
     resolve_web_hash_route(raw_hash, None)
 }
 
@@ -718,7 +723,7 @@ pub fn normalize_web_hash_route(raw_hash: &str) -> String {
 ///
 /// - `String` - Canonical known route path, or `"/"` when the target is empty or unknown.
 #[must_use]
-pub fn resolve_web_hash_route(raw_hash: &str, hub: Option<&DynamicUpdateHub>) -> String {
+pub(crate) fn resolve_web_hash_route(raw_hash: &str, hub: Option<&DynamicUpdateHub>) -> String {
     let trimmed: &str = raw_hash.trim().trim_start_matches('#');
     let without_query: &str = trimmed.split(['?', '#']).next().unwrap_or("").trim();
     let segments: Vec<&str> = without_query
@@ -753,7 +758,7 @@ pub fn resolve_web_hash_route(raw_hash: &str, hub: Option<&DynamicUpdateHub>) ->
 /// # Returns
 ///
 /// - `String` - Normalized route path applied to `state`.
-pub fn apply_showcase_history_route(
+pub(crate) fn apply_showcase_history_route(
     app: &mut App,
     state: &ShowcaseState,
     raw_hash: &str,
@@ -761,9 +766,11 @@ pub fn apply_showcase_history_route(
     let next: String = resolve_web_hash_route(raw_hash, Some(state.get_dynamic_hub()));
     let _: usize = EuvOverlayStack::dismiss_all();
     let _: bool = state.get_cmd_palette_open().set_if_changed(false);
-    if app.is_immersive_fullscreen() || is_fullscreen_active() || EuvOverlayStack::has_fullscreen()
+    if app.is_immersive_fullscreen()
+        || EuvFullscreenContext::is_active()
+        || EuvOverlayStack::has_fullscreen()
     {
-        let _: usize = sync_external_fullscreen_exit();
+        let _: usize = EuvFullscreenContext::sync_external_exit();
         app.set_immersive_fullscreen(false);
     }
     let _: bool = state.get_route().set_if_changed(next.clone());
@@ -782,7 +789,7 @@ pub fn apply_showcase_history_route(
 ///
 /// - `bool` - `true` when the keystroke is being consumed by an active OS/browser IME.
 #[must_use]
-pub fn web_is_ime_composition_key(is_composing: bool, key: &str, key_code: u32) -> bool {
+pub(crate) fn web_is_ime_composition_key(is_composing: bool, key: &str, key_code: u32) -> bool {
     is_composing || key == WEB_KEY_PROCESS || key_code == WEB_KEY_CODE_IME_PROCESS
 }
 
@@ -798,7 +805,7 @@ pub fn web_is_ime_composition_key(is_composing: bool, key: &str, key_code: u32) 
 ///
 /// - `bool` - `true` only for unmodified printable single-character keys while IME proxy is inactive.
 #[must_use]
-pub fn web_should_dispatch_text_input(ime_active: bool, mods: Modifiers, key: &str) -> bool {
+pub(crate) fn web_should_dispatch_text_input(ime_active: bool, mods: Modifiers, key: &str) -> bool {
     !ime_active && !mods.get_ctrl() && !mods.get_meta() && key.chars().count() == 1
 }
 
@@ -806,8 +813,8 @@ pub fn web_should_dispatch_text_input(ime_active: bool, mods: Modifiers, key: &s
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(start)]
 pub fn euv_web_boot() {
-    install_panic_forensics_hook();
-    install_wasm_ai_protocol_bridge();
+    PanicForensicsRecord::install_hook();
+    VerifyProtocolReportV1::install_wasm_ai_protocol_bridge();
     let external_host_mode: bool =
         Reflect::get(&global(), &JsValue::from_str(HOST_GLOBAL_MODE_KEY))
             .ok()
@@ -833,8 +840,8 @@ pub fn euv_web_boot() {
     canvas.set_tab_index(0);
     web_attach_dev_automation_bridge(&win);
     web_attach_ime_proxy(&doc);
-    register_native_action_bridge(web_native_action_bridge);
-    register_frame_wakeup(web_mark_needs_frame);
+    SystemCapabilities::register_native_action_bridge(web_native_action_bridge);
+    Context::register_frame_wakeup(web_mark_needs_frame);
     let refreshed_boot: bool = web_refresh_cached_viewport(&win, &canvas);
     let safe_boot: bool = web_sync_safe_area();
     let applied_boot: bool = web_apply_cached_viewport(&canvas);
@@ -1195,7 +1202,8 @@ pub fn euv_web_boot() {
                 }
                 let live_dpr_raw: f64 = win_raf.device_pixel_ratio();
                 let live_dpr: f32 = if live_dpr_raw.is_finite() && live_dpr_raw > 0.0 {
-                    clamp_viewport_scale(live_dpr_raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
+                    ViewportMetrics::clamp_scale(live_dpr_raw as f32)
+                        .clamp(WEB_DPR_MIN, WEB_DPR_MAX)
                 } else {
                     1.0
                 };
@@ -1231,7 +1239,7 @@ pub fn euv_web_boot() {
                 let on_game: bool = web_has_active_game_viewport();
                 let render_work: bool = web_has_render_work();
                 let dirty: bool = WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.replace(false))
-                    || is_frame_needed();
+                    || Context::is_frame_needed();
                 let needs_continuous: bool = resized_or_scaled || on_game;
                 let needs_redraw: bool = (render_work || dirty) || input_changed;
                 if needs_continuous || needs_redraw {
@@ -1266,7 +1274,7 @@ pub fn euv_web_boot() {
                         .with(|cell: &Cell<Option<PointerEvent>>| cell.get().is_some())
                     || WEB_PENDING_SCROLL
                         .with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.get().is_some())
-                    || is_frame_needed();
+                    || Context::is_frame_needed();
                 if still_active && web_should_pump_frames() {
                     web_start_raf_pump(&win_raf);
                 } else {
@@ -1330,7 +1338,7 @@ fn web_record_raf_submission_proxy_tick(canvas: &HtmlCanvasElement) {
 /// - `bool` - `true` when an independent hidden standby `<canvas>` was allocated for pre-warming.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn web_begin_independent_canvas_switch(
+pub(crate) fn web_begin_independent_canvas_switch(
     target: ShowcaseWebPresentationPath,
     width: u32,
     height: u32,
@@ -1357,7 +1365,7 @@ pub fn web_begin_independent_canvas_switch(
 /// - `bool` - `true` when the atomic visibility/z-index swap committed cleanly.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn web_commit_independent_canvas_switch(
+pub(crate) fn web_commit_independent_canvas_switch(
     expected_width: u32,
     expected_height: u32,
     expected_scene_version: u64,
@@ -1382,7 +1390,7 @@ pub fn web_commit_independent_canvas_switch(
 /// - `ShowcaseWebDualCanvasCoordinator` - Current coordinator snapshot.
 #[cfg(target_arch = "wasm32")]
 #[must_use]
-pub fn web_dual_canvas_snapshot() -> ShowcaseWebDualCanvasCoordinator {
+pub(crate) fn web_dual_canvas_snapshot() -> ShowcaseWebDualCanvasCoordinator {
     WEB_DUAL_CANVAS_COORDINATOR.with(|cell: &RefCell<ShowcaseWebDualCanvasCoordinator>| {
         if let Ok(guard) = cell.try_borrow() {
             guard.clone()
@@ -1559,7 +1567,7 @@ fn web_schedule_idle_settle_timer(win: &Window, delay_ms: u64) {
                         let has_raf: bool =
                             WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.get().is_some());
                         if !has_raf {
-                            if web_has_render_work() || is_frame_needed() {
+                            if web_has_render_work() || Context::is_frame_needed() {
                                 WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
                                 web_start_raf_pump(&win_cb);
                             } else if let Some(next_ms) =
@@ -1694,7 +1702,7 @@ fn web_attach_canvas_resize_observer(win: &Window, canvas: &HtmlCanvasElement) {
         if css_w.is_finite() && css_h.is_finite() && css_w >= 64.0 && css_h >= 64.0 {
             let dpr_raw: f64 = win_ro.device_pixel_ratio();
             let dpr: f32 = if dpr_raw.is_finite() && dpr_raw > 0.0 {
-                clamp_viewport_scale(dpr_raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
+                ViewportMetrics::clamp_scale(dpr_raw as f32).clamp(WEB_DPR_MIN, WEB_DPR_MAX)
             } else {
                 1.0
             };
@@ -1874,7 +1882,7 @@ fn web_dispatch_system_event(event: SystemEvent) {
         web_stop_raf_pump();
     } else if was_paused
         || has_work
-        || is_frame_needed()
+        || Context::is_frame_needed()
         || WEB_NEEDS_FRAME.with(Cell::get)
         || WEB_VIEWPORT_DIRTY.with(Cell::get)
     {
@@ -1962,7 +1970,7 @@ fn web_selected_text_snapshot() -> Option<String> {
             .get_selected_text()
             .filter(|text_value: &String| !text_value.is_empty());
         if let Some(ref text) = selected {
-            cache_clipboard_text(text.as_str());
+            SystemCapabilities::cache_clipboard_text(text.as_str());
         }
         selected
     })
@@ -2157,10 +2165,10 @@ fn web_sync_fullscreen_from_dom(win: &Window, doc: &Document, canvas: &HtmlCanva
                 && let Some((app, _)) = borrow.as_mut()
             {
                 if app.is_immersive_fullscreen()
-                    || is_fullscreen_active()
+                    || EuvFullscreenContext::is_active()
                     || EuvOverlayStack::has_fullscreen()
                 {
-                    let _: usize = sync_external_fullscreen_exit();
+                    let _: usize = EuvFullscreenContext::sync_external_exit();
                     app.set_immersive_fullscreen(false);
                 }
                 reconciled = true;
@@ -2194,7 +2202,7 @@ fn web_dispatch_theme_changed(mode: ThemeMode) {
         {
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::ThemeChanged(wid, mode));
-            needs_redraw = app.has_pending_work() || is_frame_needed();
+            needs_redraw = app.has_pending_work() || Context::is_frame_needed();
             handled = true;
         }
     });
@@ -2445,7 +2453,7 @@ fn web_attach_system_event_listeners(win: &Window, doc: &Document, canvas: &Html
 ///
 /// - `KeyCode` - Normalized `euv` key code.
 #[must_use]
-pub fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
+pub(crate) fn map_web_dom_key(key: &str, code_str: &str) -> KeyCode {
     match code_str {
         WEB_CODE_SHIFT_LEFT
         | WEB_CODE_SHIFT_RIGHT
@@ -2698,10 +2706,10 @@ fn web_flush_pending_inputs(app: &mut App) -> bool {
                 }
                 WebDeferredEvent::FullscreenExited => {
                     if app.is_immersive_fullscreen()
-                        || is_fullscreen_active()
+                        || EuvFullscreenContext::is_active()
                         || EuvOverlayStack::has_fullscreen()
                     {
-                        let _: usize = sync_external_fullscreen_exit();
+                        let _: usize = EuvFullscreenContext::sync_external_exit();
                         app.set_immersive_fullscreen(false);
                     }
                 }
@@ -2738,7 +2746,7 @@ fn web_flush_pending_inputs(app: &mut App) -> bool {
             || cursor_after != cursor_before
             || active_drag
             || has_anim
-            || is_frame_needed();
+            || Context::is_frame_needed();
     }
     let pending_scroll: Option<(f32, f32, f32, f32)> =
         WEB_PENDING_SCROLL.with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.take());
@@ -2839,10 +2847,10 @@ fn web_queue_pointer_up_event(ptr: PointerEvent) {
             && let Some((app, _)) = borrow.as_mut()
         {
             let _: bool = web_flush_pending_inputs(app);
-            let was_fs: bool = app.is_immersive_fullscreen() || is_fullscreen_active();
+            let was_fs: bool = app.is_immersive_fullscreen() || EuvFullscreenContext::is_active();
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
-            let now_fs: bool = app.is_immersive_fullscreen() || is_fullscreen_active();
+            let now_fs: bool = app.is_immersive_fullscreen() || EuvFullscreenContext::is_active();
             fs_exited = was_fs && !now_fs;
             queued = true;
         }
@@ -3144,17 +3152,17 @@ fn web_attach_ime_proxy(doc: &Document) {
 fn web_native_action_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
     if kind == NATIVE_ACTION_FULLSCREEN {
         if arg1 == WEB_FS_ACTION_ON {
-            web_set_fullscreen(true);
+            WebPlatform::set_fullscreen(true);
             return true;
         }
         if arg1 == WEB_FS_ACTION_OFF {
-            web_set_fullscreen(false);
+            WebPlatform::set_fullscreen(false);
             return true;
         }
         return false;
     }
     if kind == NATIVE_ACTION_OPEN_URL {
-        if !is_valid_external_url(arg1) {
+        if !SystemCapabilities::is_valid_external_url(arg1) {
             return false;
         }
         let Some(win) = window() else {
@@ -3393,9 +3401,9 @@ fn web_refresh_cached_viewport(win: &Window, canvas: &HtmlCanvasElement) -> bool
 #[cfg(target_arch = "wasm32")]
 fn web_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
     let (_, _, css_w, css_h, dpr): (f64, f64, f64, f64, f32) = WEB_CACHED_VIEWPORT.with(Cell::get);
-    let safe_dpr: f32 = clamp_viewport_scale(dpr).clamp(WEB_DPR_MIN, WEB_DPR_MAX);
-    let est_w: u32 = compute_lossless_physical_dim(css_w, safe_dpr);
-    let est_h: u32 = compute_lossless_physical_dim(css_h, safe_dpr);
+    let safe_dpr: f32 = ViewportMetrics::clamp_scale(dpr).clamp(WEB_DPR_MIN, WEB_DPR_MAX);
+    let est_w: u32 = ViewportMetrics::compute_lossless_physical_dim(css_w, safe_dpr);
+    let est_h: u32 = ViewportMetrics::compute_lossless_physical_dim(css_h, safe_dpr);
     let (obs_w, obs_h): (u32, u32) = WEB_OBSERVED_PHYS_SIZE.with(Cell::get);
     let has_obs: bool =
         obs_w >= 64 && obs_h >= 64 && obs_w.abs_diff(est_w) <= 2 && obs_h.abs_diff(est_h) <= 2;
@@ -3463,7 +3471,7 @@ fn web_unlock_game_audio_from_dom_gesture() {
 /// - `bool` - `true` when effective safe-area insets changed and require a relayout frame.
 #[cfg(target_arch = "wasm32")]
 fn web_sync_safe_area() -> bool {
-    let measured: SafeAreaInsets = web_query_safe_area_insets();
+    let measured: SafeAreaInsets = WebPlatform::query_safe_area_insets();
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         let Ok(mut borrow) = slot.try_borrow_mut() else {
             return false;
@@ -3501,7 +3509,10 @@ fn web_report_host_refresh_rate(measured_hz: f32) {
             let prev_fps: f32 = app.get_context().get_live_fps().get_untracked();
             app.report_host_refresh_rate(measured_hz);
             let next_fps: f32 = app.get_context().get_live_fps().get_untracked();
-            if (next_fps - prev_fps).abs() >= 1.0 || app.has_pending_work() || is_frame_needed() {
+            if (next_fps - prev_fps).abs() >= 1.0
+                || app.has_pending_work()
+                || Context::is_frame_needed()
+            {
                 needs_redraw = true;
             }
         }
@@ -3522,7 +3533,7 @@ fn web_report_host_refresh_rate(measured_hz: f32) {
 ///
 /// - `Option<ShowcaseWebPresentationPath>` - Updated active presentation path for rendered frames, or `None` to keep the previous path on skipped/idle ticks.
 #[must_use]
-pub fn resolve_web_live_presentation_path(
+pub(crate) fn resolve_web_live_presentation_path(
     stats: &FrameStats,
     is_idle: bool,
 ) -> Option<ShowcaseWebPresentationPath> {
@@ -3610,8 +3621,8 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub fn euv_example_web_start() -> u64 {
-    reset_reactive_runtime();
-    register_frame_wakeup(web_mark_needs_frame);
+    ReactiveRuntime::reset();
+    Context::register_frame_wakeup(web_mark_needs_frame);
     let (left, top, css_w, css_h, dpr): (f64, f64, f64, f64, f32) = web_query_initial_viewport();
     WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
         cell.set((left, top, css_w, css_h, dpr));
@@ -3991,7 +4002,7 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
         };
         let width_val: u32 = width.max(64);
         let height_val: u32 = height.max(64);
-        let scale: f32 = clamp_viewport_scale(dpr).clamp(WEB_DPR_MIN, WEB_DPR_MAX);
+        let scale: f32 = ViewportMetrics::clamp_scale(dpr).clamp(WEB_DPR_MIN, WEB_DPR_MAX);
         let metrics: ViewportMetrics =
             ViewportMetrics::from_logical(f64::from(width_val), f64::from(height_val), scale);
         let phys_w: u32 = metrics.get_physical_width();
@@ -4041,7 +4052,11 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
 /// - `Option<String>` - Serialized `AiSchemaResponse` JSON if `uri` is a valid automation URI.
 #[cfg(any(debug_assertions, feature = "devtools", test))]
 #[must_use]
-pub fn dispatch_automation_uri(app: &mut App, state: &ShowcaseState, uri: &str) -> Option<String> {
+pub(crate) fn dispatch_automation_uri(
+    app: &mut App,
+    state: &ShowcaseState,
+    uri: &str,
+) -> Option<String> {
     let hooks: AiAppHooks = state.build_ai_hooks();
     AiSchemaProtocol::handle_uri_with_hooks(app, uri, Some(&hooks))
 }
@@ -4227,7 +4242,7 @@ fn host_native_action_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
         return true;
     }
     if kind == NATIVE_ACTION_OPEN_URL {
-        if !is_valid_external_url(arg1) {
+        if !SystemCapabilities::is_valid_external_url(arg1) {
             return false;
         }
         let escaped: String = host_json_escape(arg1.trim());
@@ -4315,7 +4330,8 @@ fn host_sync_dirty_rect(runtime_ref: &mut HostCanvasRuntime, force_full: bool) {
             .set_dirty_h(phys_h);
         return;
     }
-    let rects: Vec<PixelDirtyRect> = damage_region_to_pixel_dirty_rects(damage, phys_w, phys_h);
+    let rects: Vec<PixelDirtyRect> =
+        NativeGpuDriver::damage_region_to_pixel_dirty_rects(damage, phys_w, phys_h);
     if rects.is_empty() {
         runtime_ref
             .set_dirty_x(0)
@@ -4418,8 +4434,8 @@ pub fn euv_host_init(
             borrow.clear();
         }
     });
-    register_native_action_bridge(host_native_action_bridge);
-    register_frame_wakeup(host_mark_dirty);
+    SystemCapabilities::register_native_action_bridge(host_native_action_bridge);
+    Context::register_frame_wakeup(host_mark_dirty);
     match create_showcase_app_for_platform_with_viewport(
         platform_kind,
         RenderMode::Software,
@@ -4512,7 +4528,7 @@ pub fn euv_host_step(dt_secs: f32, force_render: bool) -> u32 {
             || runtime_ref.get_dirty()
             || runtime_ref.get_app().has_pending_work()
             || !runtime_ref.get_app().is_idle()
-            || is_frame_needed();
+            || Context::is_frame_needed();
         let active_motion: bool = on_game || animating;
         let needs_frame: bool = host_needs_frame || active_motion;
         if !needs_frame {
@@ -4981,10 +4997,10 @@ pub fn euv_host_lifecycle(tag: i32, payload: &str) -> bool {
             5 => {
                 let dismissed_overlay: bool = EuvOverlayStack::dismiss_all() > 0;
                 let exited_fs: bool = if runtime_ref.get_app().is_immersive_fullscreen()
-                    || is_fullscreen_active()
+                    || EuvFullscreenContext::is_active()
                     || EuvOverlayStack::has_fullscreen()
                 {
-                    let _: usize = sync_external_fullscreen_exit();
+                    let _: usize = EuvFullscreenContext::sync_external_exit();
                     runtime_ref.get_mut_app().set_immersive_fullscreen(false);
                     true
                 } else {
@@ -5179,7 +5195,7 @@ pub fn euv_host_memory_warning(level: i32) -> bool {
         let Some(runtime_ref) = borrow.as_mut() else {
             return false;
         };
-        let pressure: MemoryPressure = miniapp_memory_level_to_pressure(level);
+        let pressure: MemoryPressure = MiniAppPlatform::memory_level_to_pressure(level);
         runtime_ref
             .get_mut_app()
             .dispatch_window_event(WindowEvent::System(SystemEvent::MemoryWarning(pressure)));
@@ -5647,7 +5663,7 @@ pub fn euv_host_needs_frame() -> bool {
                         || runtime_ref.get_app().has_pending_work()
                         || runtime_ref.get_app().has_active_animations()
                         || !runtime_ref.get_app().is_idle()
-                        || is_frame_needed()
+                        || Context::is_frame_needed()
                         || has_game
                 })
             })

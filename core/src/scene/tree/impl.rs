@@ -8783,3 +8783,212 @@ where
         mount_reactive_text(style, move || self().into())
     }
 }
+
+/// Static associated API wrappers on `Context`.
+impl Context {
+    /// Runs `operation` with `ctx` bound as the active ambient `Context`, restoring any previous context on exit.
+    ///
+    /// # Arguments
+    ///
+    /// - `Context` - Framework context to bind during `operation`.
+    /// - `CallbackFn` - Closure executing declarative UI construction (`view!` or components).
+    ///
+    /// # Returns
+    ///
+    /// - `ReturnValue` - Value returned by `operation`.
+    pub fn with<CallbackFn, ReturnValue>(ctx: Context, operation: CallbackFn) -> ReturnValue
+    where
+        CallbackFn: FnOnce() -> ReturnValue,
+    {
+        with_context(ctx, operation)
+    }
+
+    /// Returns a cloned handle to the active ambient `Context`.
+    ///
+    /// # Returns
+    ///
+    /// - `Context` - Currently bound ambient framework context.
+    #[must_use]
+    pub fn current() -> Context {
+        current_context()
+    }
+
+    /// Returns `true` when an ambient `Context` is currently bound on this thread.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `with_context` or `App::mount` is active.
+    #[must_use]
+    pub fn has() -> bool {
+        has_context()
+    }
+
+    /// Returns the active `PlatformKind` from the ambient `Context`.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformKind` - Execution platform kind.
+    #[must_use]
+    pub fn current_platform() -> PlatformKind {
+        current_platform()
+    }
+
+    /// Mounts a reactive `Text` node in the ambient `Context` without cloning the full `Context` struct.
+    ///
+    /// # Arguments
+    ///
+    /// - `Style` - Initial text style.
+    /// - `CallbackFn` - Reactive text producer closure.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Created reactive text node handle.
+    pub fn mount_reactive_text<CallbackFn>(style: Style, producer: CallbackFn) -> NodeId
+    where
+        CallbackFn: FnMut() -> String + 'static,
+    {
+        mount_reactive_text(style, producer)
+    }
+
+    /// Binds a reactive `Style` closure onto `node_id` in the ambient `Context` without cloning `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target scene node handle.
+    /// - `CallbackFn` - Reactive `Style` producer closure.
+    pub fn bind_style_current<CallbackFn>(node_id: NodeId, producer: CallbackFn)
+    where
+        CallbackFn: FnMut() -> Style + 'static,
+    {
+        bind_style_current(node_id, producer)
+    }
+
+    /// Mounts a reactive child builder onto `host` using the ambient `Context`.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Host container node handle.
+    /// - `CallbackFn` - Reactive child builder returning ordered `NodeId` values.
+    pub fn bind_children_current<CallbackFn>(host: NodeId, builder: CallbackFn)
+    where
+        CallbackFn: FnMut() -> Vec<NodeId> + 'static,
+    {
+        bind_children_current(host, builder)
+    }
+
+    /// Converts any string-like value into an owned `String` for declarative `view!` macro expansion.
+    ///
+    /// # Arguments
+    ///
+    /// - `ValueType` - String-like text value implementing `Into<String>`.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Owned UTF-8 text string.
+    #[must_use]
+    pub fn into_text<ValueType>(value: ValueType) -> String
+    where
+        ValueType: Into<String>,
+    {
+        into_text(value)
+    }
+
+    /// Registers a zero-allocation platform frame-wakeup callback invoked whenever reactive or scene state dirties an idle frame loop.
+    ///
+    /// # Arguments
+    ///
+    /// - `fn()` - Wakeup callback requesting the next host VSync or `requestAnimationFrame` presentation.
+    pub fn register_frame_wakeup(hook: fn()) {
+        register_frame_wakeup(hook)
+    }
+
+    /// Marks that pending reactive or scene updates require presentation and invokes the registered wakeup hook on idle-to-dirty edges.
+    #[inline(always)]
+    pub fn notify_frame_needed() {
+        notify_frame_needed()
+    }
+
+    /// Atomically consumes and clears the pending frame-wakeup flag before rendering a frame.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one reactive or scene invalidation occurred since the previous take.
+    #[must_use]
+    #[inline(always)]
+    pub fn take_frame_needed() -> bool {
+        take_frame_needed()
+    }
+
+    /// Returns whether a reactive or scene invalidation has marked a new frame as needed without consuming the flag.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a new frame presentation has been requested.
+    #[must_use]
+    #[inline(always)]
+    pub fn is_frame_needed() -> bool {
+        is_frame_needed()
+    }
+
+    /// Requests that the active application immediately cancel ongoing touch-fling inertia and smooth-scroll momentum.
+    pub fn request_cancel_scroll_inertia() {
+        request_cancel_scroll_inertia()
+    }
+
+    /// Inserts a decoded RGBA8 `ImageBuffer` into the thread-local network image cache under `url`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Canonical resolved image URL or asset path.
+    /// - `ImageBuffer` - Decoded RGBA8 image buffer.
+    pub fn cache_network_image(url: &str, buffer: ImageBuffer) {
+        cache_network_image(url, buffer)
+    }
+
+    /// Looks up a previously decoded `ImageBuffer` for `url` in O(1) without triggering network I/O.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Canonical resolved image URL or asset path.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ImageBuffer>` - Cached RGBA8 image buffer when available.
+    #[must_use]
+    pub fn cached_network_image(url: &str) -> Option<ImageBuffer> {
+        cached_network_image(url)
+    }
+
+    /// Clears all entries from the thread-local decoded network image cache and pending waiter registry.
+    pub fn clear_network_image_cache() {
+        clear_network_image_cache()
+    }
+
+    /// Requests a decoded RGBA8 `ImageBuffer` for `url`, invoking `on_ready` immediately on cache hit or asynchronously once decoded on WebAssembly.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Resolved asset URL or path to load.
+    /// - `NetworkImageCallback` - Callback receiving `Some(ImageBuffer)` on success or `None` on failure.
+    pub fn request_network_image(url: &str, on_ready: NetworkImageCallback) {
+        request_network_image(url, on_ready)
+    }
+}
+
+/// Extended static associated API wrappers on `Context`.
+impl Context {
+    /// Unregisters any active platform frame-wakeup callback.
+    pub fn clear_frame_wakeup() {
+        clear_frame_wakeup()
+    }
+
+    /// Finalizes an in-flight network image fetch for `url`, caching successful buffers and notifying all waiting callbacks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Resolved image URL key.
+    /// - `Option<ImageBuffer>` - Decoded RGBA8 buffer on success, or `None` on load failure.
+    pub fn complete_network_image_load(url: &str, result: Option<ImageBuffer>) {
+        complete_network_image_load(url, result)
+    }
+}

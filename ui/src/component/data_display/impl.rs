@@ -12,7 +12,7 @@ impl EuvTag {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -75,7 +75,7 @@ impl EuvAvatar {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let theme_palette: ThemePalette = live_tokens_untracked(self.get_tokens()).get_palette();
         let primary_surface: SurfaceColors = theme_palette.surface(SurfaceRole::Primary);
         let sz: f32 = self.get_size();
@@ -150,7 +150,7 @@ impl EuvIcon {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let sz: f32 = self.get_size();
         let fallback_tokens: ThemeTokens = ThemeTokens::resolve(
             DesignScheme::default(),
@@ -249,7 +249,7 @@ impl EuvKbd {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
@@ -749,7 +749,7 @@ impl EuvTree {
         init_expanded: bool,
         bound_rows: &mut Vec<(NodeId, NodeId, Option<NodeId>, String)>,
     ) -> Vec<NodeId> {
-        let ctx: Context = current_context();
+        let ctx: Context = Context::current();
         let scene_for_branch: SceneHandle = ctx.get_scene().clone();
         let (base_tokens, palette, geom): (ThemeTokens, ThemePalette, ThemeGeometry) = theme;
         let row_radius: f32 = geom.get_radius_sm().min(4.0);
@@ -1021,7 +1021,7 @@ impl EuvTree {
         if let Some(sel_sig) = *selected
             && !bound_rows.is_empty()
         {
-            let ctx: Context = current_context();
+            let ctx: Context = Context::current();
             let scene: SceneHandle = ctx.get_scene().clone();
             let mut owned_nodes: Vec<NodeId> = Vec::with_capacity(bound_rows.len() * 3);
             for &(row_id, lbl_id, chev_opt, _) in bound_rows.iter() {
@@ -1036,7 +1036,7 @@ impl EuvTree {
                 let sel: Rc<Selector<Option<String>>> =
                     Rc::new(Selector::new(move || sel_sig.get()));
                 let sel_cleanup: Rc<Selector<Option<String>>> = Rc::clone(&sel);
-                on_cleanup(move || {
+                ReactiveRuntime::on_cleanup(move || {
                     sel_cleanup.dispose();
                 });
                 for (row_node, label_node, chev_opt, lbl_cmp) in bound_rows.into_iter() {
@@ -1098,5 +1098,37 @@ impl EuvTree {
             );
         }
         root
+    }
+}
+
+/// Static associated API wrappers on `EuvIcon`.
+impl EuvIcon {
+    /// Draws a crisp native vector icon glyph for `name` directly into `dl` inside `bounds` with zero font-rasterization overhead.
+    ///
+    /// # Arguments
+    ///
+    /// - `EuvIconName` - Built-in vector icon variant to render.
+    /// - `Rect` - Target logical bounding box.
+    /// - `&mut DisplayList` - Destination vector draw command list.
+    /// - `Color` - Foreground stroke and accent fill color.
+    pub fn draw(name: EuvIconName, bounds: Rect, display_list: &mut DisplayList, color: Color) {
+        draw_euv_icon(name, bounds, display_list, color)
+    }
+
+    /// Draws a crisp VS Code Codicon-style disclosure chevron (`›` collapsed, `⌄` expanded) mathematically centered at the exact vertical and horizontal midpoint of `bounds`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` for expanded down-pointing chevron, `false` for collapsed right-pointing chevron.
+    /// - `Rect` - Target logical bounding box.
+    /// - `&mut DisplayList` - Destination vector draw command list.
+    /// - `Color` - Foreground stroke color.
+    pub fn draw_disclosure_chevron(
+        expanded: bool,
+        bounds: Rect,
+        display_list: &mut DisplayList,
+        color: Color,
+    ) {
+        draw_disclosure_chevron(expanded, bounds, display_list, color)
     }
 }

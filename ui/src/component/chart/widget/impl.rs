@@ -314,7 +314,7 @@ impl EuvEChart {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         bind_fullscreen_context(&ctx);
         let base_tokens: ThemeTokens = self.get_tokens();
         let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
@@ -1026,27 +1026,30 @@ impl EuvEChart {
                 .get_mut_layout()
                 .set_flex_direction(FlexDirection::Column)
                 .set_align_items(AlignItems::Start);
-            let (zoom_out_btn, _): (NodeId, NodeId) = mount_toolbar_label_button(
-                base_tokens,
-                ECHART_ZOOM_MINUS,
-                ECHART_BUTTON_ZOOM_OUT,
-                (false, true),
-                on_zoom_out,
-            );
-            let (zoom_reset_btn, zoom_reset_txt): (NodeId, NodeId) = mount_toolbar_label_button(
-                base_tokens,
-                ECHART_ZOOM_INIT_LABEL,
-                ECHART_BUTTON_ZOOM_RESET,
-                (true, false),
-                on_zoom_reset,
-            );
-            let (zoom_in_btn, _): (NodeId, NodeId) = mount_toolbar_label_button(
-                base_tokens,
-                ECHART_ZOOM_PLUS,
-                ECHART_BUTTON_ZOOM_IN,
-                (false, true),
-                on_zoom_in,
-            );
+            let (zoom_out_btn, _): (NodeId, NodeId) =
+                EuvFullscreenButton::mount_toolbar_label_button(
+                    base_tokens,
+                    ECHART_ZOOM_MINUS,
+                    ECHART_BUTTON_ZOOM_OUT,
+                    (false, true),
+                    on_zoom_out,
+                );
+            let (zoom_reset_btn, zoom_reset_txt): (NodeId, NodeId) =
+                EuvFullscreenButton::mount_toolbar_label_button(
+                    base_tokens,
+                    ECHART_ZOOM_INIT_LABEL,
+                    ECHART_BUTTON_ZOOM_RESET,
+                    (true, false),
+                    on_zoom_reset,
+                );
+            let (zoom_in_btn, _): (NodeId, NodeId) =
+                EuvFullscreenButton::mount_toolbar_label_button(
+                    base_tokens,
+                    ECHART_ZOOM_PLUS,
+                    ECHART_BUTTON_ZOOM_IN,
+                    (false, true),
+                    on_zoom_in,
+                );
             let mut top_bar_node: NodeId = NodeId::default();
             let mut body_host_node: NodeId = NodeId::default();
             let mut modal_canvas: NodeId = NodeId::default();
@@ -1529,7 +1532,7 @@ impl EuvEChart {
         let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
         let rev_watch: Rc<Cell<u64>> = Rc::clone(&opt_rev);
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            on_cleanup(move || {
+            ReactiveRuntime::on_cleanup(move || {
                 if fs_cleanup.replace(false) {
                     exit_fullscreen();
                 }
@@ -1732,14 +1735,14 @@ impl EuvEChart {
                                 .set_height(Length::Number(vh));
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             scene_tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                            notify_frame_needed();
+                            Context::notify_frame_needed();
                         }
                     },
                     (),
                 );
             });
             let in_enter_guard: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-            let global_fs_sig: Signal<bool> = use_fullscreen_active();
+            let global_fs_sig: Signal<bool> = EuvFullscreenContext::use_active();
             let ctx_fs_sig: Signal<bool> = ctx_build.immersive_fullscreen_signal();
             let saw_global_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
             let saw_ctx_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -1790,7 +1793,7 @@ impl EuvEChart {
                     let vp_now: Size = vp_sig.get_untracked();
                     let vw: f32 = vp_now.get_width().max(1.0);
                     let vh: f32 = vp_now.get_height().max(1.0);
-                    let panel: NodeId = with_context(ctx_build.clone(), &build_fs_panel);
+                    let panel: NodeId = Context::with(ctx_build.clone(), &build_fs_panel);
                     let portal_shown: bool = panel != NodeId::default()
                         && scene_fs.with_write(
                             |tree: &mut SceneTree| {
@@ -1817,7 +1820,7 @@ impl EuvEChart {
                                 animate_fullscreen_portal_enter(tree, fs_portal);
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                notify_frame_needed();
+                                Context::notify_frame_needed();
                                 true
                             },
                             false,
@@ -1836,7 +1839,7 @@ impl EuvEChart {
                         let _: bool = fs_open.set_if_changed(false);
                     }
                     in_enter_guard.set(false);
-                    notify_frame_needed();
+                    Context::notify_frame_needed();
                 } else {
                     in_enter_guard.set(false);
                     if fs_acquired.replace(false) {
@@ -1853,5 +1856,55 @@ impl EuvEChart {
             (),
         );
         root
+    }
+}
+
+/// Static associated API wrappers on `EuvEChart`.
+impl EuvEChart {
+    /// Renders a crisp, optically centered 24x24 normalized vector icon for `EuvEChart` toolbox buttons with safe `[3.5..20.5]` inset margins.
+    ///
+    /// # Arguments
+    ///
+    /// - `ChartToolboxIcon` - Semantic toolbox icon variant.
+    /// - `Rect` - Target logical canvas bounding box.
+    /// - `&mut DisplayList` - Destination draw command list.
+    /// - `Color` - Foreground stroke and bar fill color.
+    pub fn draw_toolbox_icon(
+        icon: ChartToolboxIcon,
+        bounds: Rect,
+        display_list: &mut DisplayList,
+        color: Color,
+    ) {
+        draw_chart_toolbox_icon(icon, bounds, display_list, color)
+    }
+
+    /// Returns the cumulative number of `EuvEChart` DataView subtree builds on the current thread.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Total DataView build count observed since thread start.
+    #[must_use]
+    pub fn data_view_build_count() -> u64 {
+        euv_chart_data_view_build_count()
+    }
+
+    /// Returns the cumulative number of lazy `EuvEChart` `option_loader` materializations on the current thread.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Total lazy option materializations observed since thread start.
+    #[must_use]
+    pub fn lazy_materialize_count() -> u64 {
+        euv_chart_lazy_materialize_count()
+    }
+
+    /// Returns the cumulative number of `EuvEChart` base paint-cache tessellations on the current thread.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Total chart base paint builds observed since thread start.
+    #[must_use]
+    pub fn paint_build_count() -> u64 {
+        euv_chart_paint_build_count()
     }
 }

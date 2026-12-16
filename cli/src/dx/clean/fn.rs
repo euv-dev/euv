@@ -9,7 +9,7 @@ use super::*;
 /// # Returns
 ///
 /// - `io::Result<CleanReport>` - Reclaimed entries and byte totals, or I/O error.
-pub fn execute_clean(options: &CleanOptions) -> io::Result<CleanReport> {
+pub(crate) fn execute_clean(options: &CleanOptions) -> io::Result<CleanReport> {
     let root: &Path = options.get_root_dir();
     let dry_run: bool = options.get_dry_run();
     let ota_store_dir: PathBuf = load_euv_config(root)
@@ -105,7 +105,7 @@ pub fn execute_clean(options: &CleanOptions) -> io::Result<CleanReport> {
 ///
 /// - `String` - Formatted terminal output.
 #[must_use]
-pub fn format_clean_report(report: &CleanReport) -> String {
+pub(crate) fn format_clean_report(report: &CleanReport) -> String {
     if report.get_entries().is_empty() {
         return CLEAN_EMPTY_MSG.to_string();
     }

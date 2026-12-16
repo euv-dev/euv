@@ -91,7 +91,7 @@ impl EuvAutocomplete {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_palette: ThemePalette = init_tok.get_palette();
@@ -285,7 +285,7 @@ impl EuvAutocomplete {
                         }
                     }
                 };
-                current_context().get_scene().with_write(
+                Context::current().get_scene().with_write(
                     |tree: &mut SceneTree| {
                         if let Some(rn) = tree.get_node_mut(row_node) {
                             let mut h_paint: PaintStyle = rn.style_ref().get_paint();
@@ -529,7 +529,7 @@ impl EuvSearchBar {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_palette: ThemePalette = init_tok.get_palette();
@@ -1026,7 +1026,7 @@ impl EuvMentionInput {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = current_context();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_palette: ThemePalette = init_tok.get_palette();
@@ -1237,7 +1237,7 @@ impl EuvMentionInput {
                         }
                     }
                 };
-                current_context().get_scene().with_write(
+                Context::current().get_scene().with_write(
                     |tree: &mut SceneTree| {
                         if let Some(rn) = tree.get_node_mut(row_node) {
                             let mut h_paint: PaintStyle = rn.style_ref().get_paint();

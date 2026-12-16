@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `(GpuAdapterInfo, usize, usize, usize)` - Adapter info plus `(device, queue, library)` raw handles.
 #[must_use]
-pub fn probe_native_gpu(backend: GraphicsBackend) -> (GpuAdapterInfo, usize, usize, usize) {
+pub(crate) fn probe_native_gpu(backend: GraphicsBackend) -> (GpuAdapterInfo, usize, usize, usize) {
     let probed: NativeGpuProbeOutput = probe_native_gpu_full(backend);
     (
         probed.adapter,
@@ -212,7 +212,7 @@ pub(crate) fn probe_native_gpu_full(backend: GraphicsBackend) -> NativeGpuProbeO
 /// # Returns
 ///
 /// - `usize` - Total GPU instances uploaded and submitted.
-pub fn submit_native_gpu_batches(
+pub(crate) fn submit_native_gpu_batches(
     device_handle: usize,
     queue_handle: usize,
     batches: &[GpuBatch],
@@ -461,7 +461,7 @@ pub(crate) fn release_native_gpu_object(handle: usize) {
 /// - `usize` - Raw device handle.
 /// - `usize` - Raw command queue handle.
 /// - `usize` - Raw shader library handle.
-pub fn release_native_gpu_handles(
+pub(crate) fn release_native_gpu_handles(
     device_handle: usize,
     queue_handle: usize,
     library_handle: usize,
@@ -482,7 +482,7 @@ pub fn release_native_gpu_handles(
 ///
 /// - `u64` - Presentation timestamp in nanoseconds (`0` before first hardware present).
 #[must_use]
-pub fn native_gpu_last_presented_ns() -> u64 {
+pub(crate) fn native_gpu_last_presented_ns() -> u64 {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         METAL_LAST_PRESENTED_NS.load(Ordering::Relaxed)
@@ -499,7 +499,7 @@ pub fn native_gpu_last_presented_ns() -> u64 {
 ///
 /// - `u64` - GPU execution duration in nanoseconds (`0` before first completed GPU command buffer).
 #[must_use]
-pub fn native_gpu_last_exec_ns() -> u64 {
+pub(crate) fn native_gpu_last_exec_ns() -> u64 {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         METAL_LAST_GPU_EXEC_NS.load(Ordering::Relaxed)
@@ -1831,8 +1831,9 @@ fn metal_ensure_and_upload_shared_buffer(
 /// # Returns
 ///
 /// - `bool` - `true` on real physical Apple GPUs; `false` on simulator or virtualized drivers where `serializeToURL:error:` aborts inside `MTLSimDriver`.
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
 #[must_use]
-pub fn metal_binary_archive_allowed(device_name: &str, is_simulator: bool) -> bool {
+pub(crate) fn metal_binary_archive_allowed(device_name: &str, is_simulator: bool) -> bool {
     if is_simulator {
         return false;
     }
@@ -2371,7 +2372,7 @@ pub(crate) fn cached_metal_selectors() -> &'static MetalSelectors {
 /// - `bool` - `true` for hardware display VSync; `false` for uncapped non-blocking presentation.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[must_use]
-pub fn metal_preferred_display_sync_enabled_for_mode(mode: PresentMode) -> bool {
+pub(crate) fn metal_preferred_display_sync_enabled_for_mode(mode: PresentMode) -> bool {
     if let Ok(val) = env::var(ENV_UNCAPPED_PRESENT) {
         let trimmed: &str = val.trim();
         if trimmed == MTL_ENV_VALUE_ON || trimmed.eq_ignore_ascii_case(MTL_ENV_VALUE_TRUE) {
@@ -5026,7 +5027,7 @@ fn probe_vulkan_runtime(backend: GraphicsBackend) -> (GpuAdapterInfo, usize, usi
 ///
 /// - `Option<WebGlProgram>` - Linked shader program when compilation succeeds.
 #[cfg(target_arch = "wasm32")]
-pub fn webgl2_compile_ui_program(gl: &WebGl2RenderingContext) -> Option<WebGlProgram> {
+pub(crate) fn webgl2_compile_ui_program(gl: &WebGl2RenderingContext) -> Option<WebGlProgram> {
     let vs: WebGlShader = gl.create_shader(WebGl2RenderingContext::VERTEX_SHADER)?;
     gl.shader_source(&vs, GLSL_ES3_UI_VERTEX_SHADER);
     gl.compile_shader(&vs);
@@ -5046,7 +5047,7 @@ pub fn webgl2_compile_ui_program(gl: &WebGl2RenderingContext) -> Option<WebGlPro
 ///
 /// - `[Gles3InstanceAttribSpec; 5]` - Ordered instanced vertex attribute bindings (`locations 1..=5`, stride `64`).
 #[must_use]
-pub const fn gles3_ui_instance_attribs() -> [Gles3InstanceAttribSpec; 5] {
+pub(crate) const fn gles3_ui_instance_attribs() -> [Gles3InstanceAttribSpec; 5] {
     let stride: i32 = GPU_PRIMITIVE_INSTANCE_BYTES as i32;
     [
         Gles3InstanceAttribSpec {
@@ -5101,7 +5102,7 @@ pub const fn gles3_ui_instance_attribs() -> [Gles3InstanceAttribSpec; 5] {
 ///
 /// - `[i32; 4]` - OpenGL ES `[x, y_bottom_up, width, height]` scissor rectangle.
 #[must_use]
-pub fn gles3_scissor_from_top_down(
+pub(crate) fn gles3_scissor_from_top_down(
     surface_h: u32,
     sx: u32,
     sy: u32,
@@ -5136,7 +5137,7 @@ pub fn gles3_scissor_from_top_down(
 ///
 /// - `AdaptiveUploadPlan` - Selected strategy, coalesced rectangle list, and byte/cost metrics.
 #[must_use]
-pub fn select_adaptive_upload_plan(
+pub(crate) fn select_adaptive_upload_plan(
     fb_w: u32,
     fb_h: u32,
     dirty_rects: &[PixelDirtyRect],
@@ -5258,7 +5259,7 @@ pub fn select_adaptive_upload_plan(
 ///
 /// - `Vec<PixelDirtyRect>` - Clamped physical dirty rectangles (`empty` when no damage).
 #[must_use]
-pub fn damage_region_to_pixel_dirty_rects(
+pub(crate) fn damage_region_to_pixel_dirty_rects(
     damage: DamageRegion,
     fb_w: u32,
     fb_h: u32,
@@ -5297,7 +5298,7 @@ pub fn damage_region_to_pixel_dirty_rects(
 ///
 /// - `DirectGpuFrameBatch` - Flat 64-byte primitive stream and scissor draw ranges with `cpu_mirror_active = false`.
 #[must_use]
-pub fn build_direct_gpu_frame_batch_from_batches(
+pub(crate) fn build_direct_gpu_frame_batch_from_batches(
     viewport_width: u32,
     viewport_height: u32,
     clear_color: Color,
@@ -5686,7 +5687,7 @@ fn pack_frame_image_atlas(
 ///
 /// - `DirectGpuFrameBatch` - Self-contained direct-GPU primitive, range, blur, and atlas payload (`cpu_mirror_active = false`).
 #[must_use]
-pub fn compile_display_list_direct_gpu_batch(
+pub(crate) fn compile_display_list_direct_gpu_batch(
     display_list: &DisplayList,
     mut glyph_atlas: Option<&mut GlyphAtlas>,
     font_provider: Option<&NativeSystemFont>,
@@ -6474,7 +6475,7 @@ pub fn compile_display_list_direct_gpu_batch(
 ///
 /// - `GraphicsBackend` - Host-native GPU graphics backend (`Metal`, `Direct3D12`, `Vulkan`, `WebGl2`, or `Headless`).
 #[must_use]
-pub const fn default_native_gpu_backend() -> GraphicsBackend {
+pub(crate) const fn default_native_gpu_backend() -> GraphicsBackend {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         GraphicsBackend::Metal
@@ -6510,7 +6511,11 @@ pub const fn default_native_gpu_backend() -> GraphicsBackend {
 ///
 /// - `u64` - Deterministic 64-bit FNV-1a content key.
 #[must_use]
-pub fn shader_program_cache_hash(device_name: &str, primary_src: &str, secondary_src: &str) -> u64 {
+pub(crate) fn shader_program_cache_hash(
+    device_name: &str,
+    primary_src: &str,
+    secondary_src: &str,
+) -> u64 {
     let mut hash: u64 = FNV1A_OFFSET_BASIS;
     for chunk in [
         device_name.as_bytes(),
@@ -6710,7 +6715,7 @@ fn run_shader_precompile_uncached(backend: GraphicsBackend) -> ShaderPrecompileR
 ///
 /// - `ShaderPrecompileReport` - Detailed precompilation status, cache-hit flag, and cold vs warm timing telemetry.
 #[must_use]
-pub fn precompile_shaders(backend: GraphicsBackend) -> ShaderPrecompileReport {
+pub(crate) fn precompile_shaders(backend: GraphicsBackend) -> ShaderPrecompileReport {
     #[cfg(any(all(unix, not(target_os = "watchos")), windows))]
     {
         let call_start: Instant = Instant::now();
@@ -6741,7 +6746,7 @@ pub fn precompile_shaders(backend: GraphicsBackend) -> ShaderPrecompileReport {
 /// # Arguments
 ///
 /// - `GraphicsBackend` - Target graphics backend to warm on a background worker thread.
-pub fn precompile_shaders_async(backend: GraphicsBackend) {
+pub(crate) fn precompile_shaders_async(backend: GraphicsBackend) {
     #[cfg(any(all(unix, not(target_os = "watchos")), windows))]
     {
         let cache_lock: &RwLock<BTreeMap<GraphicsBackend, ShaderPrecompileReport>> =
@@ -6780,7 +6785,7 @@ pub fn precompile_shaders_async(backend: GraphicsBackend) {
 ///
 /// - `Option<ShaderPrecompileReport>` - Cached precompile report prioritizing the active native GPU backend, or `None`.
 #[must_use]
-pub fn shader_precompile_status() -> Option<ShaderPrecompileReport> {
+pub(crate) fn shader_precompile_status() -> Option<ShaderPrecompileReport> {
     #[cfg(any(all(unix, not(target_os = "watchos")), windows))]
     {
         let cache_lock: &RwLock<BTreeMap<GraphicsBackend, ShaderPrecompileReport>> =
@@ -6805,7 +6810,7 @@ pub fn shader_precompile_status() -> Option<ShaderPrecompileReport> {
 ///
 /// - `bool` - `true` when background precompilation is currently in flight.
 #[must_use]
-pub fn is_shader_precompile_in_flight() -> bool {
+pub(crate) fn is_shader_precompile_in_flight() -> bool {
     #[cfg(any(all(unix, not(target_os = "watchos")), windows))]
     {
         SHADER_PRECOMPILE_IN_FLIGHT.load(Ordering::Acquire)

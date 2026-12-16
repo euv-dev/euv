@@ -73,9 +73,10 @@ fn device_motion_sample_orientation_transforms_and_system_event_signal_pipeline(
     let _: NodeId = app.mount(move || {
         let sig: Signal<DeviceMotionSample> = use_device_motion();
         *sig_clone.borrow_mut() = Some(sig);
-        let _: SystemEventSubscription = on_device_motion(move |_: DeviceMotionSample| {
-            obs_clone.set(obs_clone.get() + 1);
-        });
+        let _: SystemEventSubscription =
+            SystemEventSubscription::on_device_motion(move |_: DeviceMotionSample| {
+                obs_clone.set(obs_clone.get() + 1);
+            });
         current_context().view(Style::default())
     });
     let tilt_right: DeviceMotionSample = DeviceMotionSample::from_vectors(

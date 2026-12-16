@@ -1639,7 +1639,7 @@ fn test_blend_3x_mvert_mpoly_mloop_full_extraction() {
 fn test_blend_4x_5x_customdata_large_bhead_zstd_shapekeys_and_layered_action() {
     let raw_v5: Vec<u8> = build_synthetic_blend_5x_customdata_complete();
     let zstd_v5: Vec<u8> = wrap_zstd_seekable_multiframe(&raw_v5, 256);
-    let insp: BlendInspectionReport = inspect_blend_bytes(&zstd_v5).unwrap();
+    let insp: BlendInspectionReport = BlendInspector::inspect_bytes(&zstd_v5).unwrap();
     assert_eq!(insp.get_compression(), BlendCompression::Zstd);
     assert!(insp.get_is_large_header_v5());
     assert_eq!(insp.get_version_string(), "5.1");
@@ -2049,7 +2049,7 @@ fn test_gltf_ext_meshopt_compression_extensions_and_multi_primitive_splitting() 
         0
     );
     let ext_records: Vec<GltfMaterialExtensionData> =
-        parse_gltf_material_extensions(&gltf_json.to_string()).unwrap();
+        MemoryGltfResolver::parse_gltf_material_extensions(&gltf_json.to_string()).unwrap();
     assert_eq!(ext_records.len(), 2);
     assert!((ext_records[0].get_anisotropy_strength() - 0.8).abs() < 1e-4);
     assert!((ext_records[0].get_anisotropy_rotation() - 0.625).abs() < 1e-4);

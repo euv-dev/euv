@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `f32` - Winding river centerline X coordinate in meters.
 #[must_use]
-pub fn river_center_x(world_z: f32) -> f32 {
+pub(crate) fn river_center_x(world_z: f32) -> f32 {
     RIVER_MAIN_BASE_X
         + RIVER_MEANDER_AMP_A * (world_z * RIVER_MEANDER_FREQ_A).sin()
         + RIVER_MEANDER_AMP_B * (world_z * RIVER_MEANDER_FREQ_B).cos()
@@ -27,7 +27,7 @@ pub fn river_center_x(world_z: f32) -> f32 {
 ///
 /// - `f32` - Unsigned distance in meters to the nearest river centerline (`999.0` far outside).
 #[must_use]
-pub fn river_channel_distance(world_east: f32, world_north: f32) -> f32 {
+pub(crate) fn river_channel_distance(world_east: f32, world_north: f32) -> f32 {
     let main_z: f32 = world_north.clamp(RIVER_JUNCTION_NORTH_Z, RIVER_JUNCTION_SOUTH_Z);
     let main_cx: f32 = river_center_x(main_z);
     let dist_main: f32 = (world_east - main_cx).hypot(world_north - main_z);
@@ -62,7 +62,7 @@ pub fn river_channel_distance(world_east: f32, world_north: f32) -> f32 {
 ///
 /// - `bool` - `true` on any road bridge deck span.
 #[must_use]
-pub fn is_on_river_bridge_deck(world_east: f32, world_north: f32) -> bool {
+pub(crate) fn is_on_river_bridge_deck(world_east: f32, world_north: f32) -> bool {
     if world_north.abs() >= 274.0 {
         return false;
     }
@@ -86,7 +86,7 @@ pub fn is_on_river_bridge_deck(world_east: f32, world_north: f32) -> bool {
 ///
 /// - `f32` - Terrain elevation in meters (`<= 0.0`).
 #[must_use]
-pub fn river_bed_height(world_east: f32, world_north: f32) -> f32 {
+pub(crate) fn river_bed_height(world_east: f32, world_north: f32) -> f32 {
     let dist_river: f32 = river_channel_distance(world_east, world_north);
     let mut river_elev: f32 = if dist_river >= RIVER_BANK_TOP_HALF_WIDTH_METERS {
         0.0
@@ -130,7 +130,7 @@ pub fn river_bed_height(world_east: f32, world_north: f32) -> f32 {
 ///
 /// - `Option<(f32, f32, f32)>` - Water surface elevation and analytical wave pitch/roll in radians when over water.
 #[must_use]
-pub fn sample_water_surface_at(
+pub(crate) fn sample_water_surface_at(
     world_east: f32,
     world_north: f32,
     current_elev: f32,
@@ -183,7 +183,7 @@ pub fn sample_water_surface_at(
 ///
 /// - `f32` - Mountain elevation in meters (`>= 0.0`).
 #[must_use]
-pub fn mountain_terrain_height(world_east: f32, world_north: f32) -> f32 {
+pub(crate) fn mountain_terrain_height(world_east: f32, world_north: f32) -> f32 {
     if world_east >= 136.0 || (world_east >= -148.0 && world_north.abs() <= 304.0) {
         return 0.0;
     }
@@ -227,7 +227,7 @@ pub fn mountain_terrain_height(world_east: f32, world_north: f32) -> f32 {
 ///
 /// - `f32` - Exact piecewise-linear terrain mesh surface elevation in meters.
 #[must_use]
-pub fn city_ground_mesh_surface_height(world_east: f32, world_north: f32) -> f32 {
+pub(crate) fn city_ground_mesh_surface_height(world_east: f32, world_north: f32) -> f32 {
     CITY_GROUND_SURFACE_GRID
         .get_or_init(CityGroundSurfaceGrid3D::build_default)
         .sample_surface_height(world_east, world_north)
@@ -244,7 +244,7 @@ pub fn city_ground_mesh_surface_height(world_east: f32, world_north: f32) -> f32
 ///
 /// - `f32` - Surface elevation in meters.
 #[must_use]
-pub fn city_terrain_height(world_east: f32, world_north: f32) -> f32 {
+pub(crate) fn city_terrain_height(world_east: f32, world_north: f32) -> f32 {
     if is_on_river_bridge_deck(world_east, world_north) {
         return 0.0;
     }
@@ -263,7 +263,11 @@ pub fn city_terrain_height(world_east: f32, world_north: f32) -> f32 {
 ///
 /// - `f32` - Continuous wheel support elevation in meters.
 #[must_use]
-pub fn city_vehicle_ground_height(world_east: f32, world_north: f32, current_elev: f32) -> f32 {
+pub(crate) fn city_vehicle_ground_height(
+    world_east: f32,
+    world_north: f32,
+    current_elev: f32,
+) -> f32 {
     if current_elev > -0.65 && is_on_river_bridge_deck(world_east, world_north) {
         return 0.0;
     }
@@ -355,7 +359,7 @@ pub(crate) fn city_ground_grid_axes(
 ///
 /// - `Mesh3D` - Carved 3D city ground terrain mesh with real riverbed depth and zero-seam mountain slopes.
 #[must_use]
-pub fn build_carved_city_ground_mesh(
+pub(crate) fn build_carved_city_ground_mesh(
     name: &str,
     east_bounds: (f32, f32),
     north_bounds: (f32, f32),
@@ -426,7 +430,7 @@ pub fn build_carved_city_ground_mesh(
 ///
 /// - `f32` - Signed horizontal distance in meters to the river water edge.
 #[must_use]
-pub fn river_signed_distance(world_x: f32, world_z: f32) -> f32 {
+pub(crate) fn river_signed_distance(world_x: f32, world_z: f32) -> f32 {
     river_channel_distance(world_x, world_z) - RIVER_WATER_HALF_WIDTH_M
 }
 
@@ -7038,7 +7042,7 @@ fn populate_sky_clouds_and_birds(
 /// # Arguments
 ///
 /// - `&mut World3D` - Target open-world city to enrich in place (idempotent).
-pub fn populate_city_ecosystem_and_furniture(world: &mut World3D) {
+pub(crate) fn populate_city_ecosystem_and_furniture(world: &mut World3D) {
     if world.get_city_ecosystem().get_populated() {
         return;
     }
@@ -8172,7 +8176,7 @@ fn apply_dynamic_transform_in_place(
 /// - `&mut World3D` - Active 3D city world.
 /// - `f32` - Simulation step delta in seconds.
 /// - `f32` - Continuous elapsed world time in seconds.
-pub fn step_city_ecosystem(world: &mut World3D, dt_secs: f32, time_secs: f32) {
+pub(crate) fn step_city_ecosystem(world: &mut World3D, dt_secs: f32, time_secs: f32) {
     if !world.get_city_ecosystem().get_populated() {
         return;
     }

@@ -209,3 +209,44 @@ impl ProceduralTreeConfig {
         }
     }
 }
+
+/// Extended static associated API wrappers on `ProceduralTreeConfig`.
+impl ProceduralTreeConfig {
+    /// Generates a deterministic 3D procedural tree from a custom `LSystemGrammar` and `ProceduralTreeConfig`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&LSystemGrammar` - Rewriting grammar defining branch and leaf tokens.
+    /// - `&ProceduralTreeConfig` - Geometric taper, branching angles, species styling, and canopy scale.
+    /// - `u64` - Deterministic seed for stochastic rewriting and subtle organic variation.
+    ///
+    /// # Returns
+    ///
+    /// - `ProceduralTreeResult` - Generated branch mesh, foliage mesh, combined multi-material mesh, and counts.
+    #[must_use]
+    pub fn generate_tree_from_grammar(
+        grammar: &LSystemGrammar,
+        config: &ProceduralTreeConfig,
+        seed: u64,
+    ) -> ProceduralTreeResult {
+        generate_tree_from_grammar(grammar, config, seed)
+    }
+
+    /// Generates a deterministic 3D procedural tree using the built-in species grammar for `config.species`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ProceduralTreeConfig` - Tree species, branching, taper, and foliage parameters.
+    /// - `u64` - Deterministic random seed.
+    ///
+    /// # Returns
+    ///
+    /// - `ProceduralTreeResult` - Generated multi-material tree asset bundle.
+    #[must_use]
+    pub fn generate_procedural_tree(
+        config: &ProceduralTreeConfig,
+        seed: u64,
+    ) -> ProceduralTreeResult {
+        generate_procedural_tree(config, seed)
+    }
+}

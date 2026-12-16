@@ -10,7 +10,7 @@ use super::*;
 ///
 /// - `f32` - Clamped height in `[CHAT_COMPOSER_MIN_HEIGHT, CHAT_COMPOSER_MAX_HEIGHT]`.
 #[must_use]
-pub fn compute_composer_height(draft: &str) -> f32 {
+pub(crate) fn compute_composer_height(draft: &str) -> f32 {
     let lines: usize = draft.split('\n').count().max(1);
     let raw: f32 = 30.0 + (lines as f32) * CHAT_COMPOSER_LINE_HEIGHT;
     raw.clamp(CHAT_COMPOSER_MIN_HEIGHT, CHAT_COMPOSER_MAX_HEIGHT)
@@ -287,7 +287,7 @@ where
         }
     };
     let hover_paint: PaintStyle = hover_st.get_paint();
-    let ctx: Context = current_context();
+    let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             if let Some(node) = tree.get_node_mut(btn_node) {
