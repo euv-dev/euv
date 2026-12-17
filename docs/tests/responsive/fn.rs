@@ -1157,4 +1157,11 @@ fn round5_right_toc_stays_within_viewport_before_sticky_and_scrolls_internally_o
         max_internal_scroll > 0.0,
         "overflowing right TOC must scroll internally when wheeled over it"
     );
+    let below_pin: f32 = compute_right_toc_avail_height(620.0, 84.0, Some(220.0), 0.0);
+    let above_pin: f32 = compute_right_toc_avail_height(620.0, 84.0, Some(40.0), 0.0);
+    let fallback_none: f32 = compute_right_toc_avail_height(620.0, 84.0, None, 0.0);
+    let clamped_min: f32 = compute_right_toc_avail_height(240.0, 84.0, Some(200.0), 0.0);
+    assert!(below_pin < above_pin);
+    assert!((above_pin - fallback_none).abs() < 0.01);
+    assert!((clamped_min - 160.0).abs() < 0.01);
 }
