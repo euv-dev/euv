@@ -1,5 +1,31 @@
 use super::*;
 
+/// Computes the clamped viewport height available to the desktop right-rail TOC before sticky pinning engages.
+///
+/// # Arguments
+///
+/// - `f32` - Bottom Y coordinate of the article scroll viewport.
+/// - `f32` - Sticky pin Y coordinate below the top navigation bar.
+/// - `Option<f32>` - Current screen Y coordinate of the wide content row, if laid out.
+/// - `f32` - Safe-area bottom inset in logical pixels.
+///
+/// # Returns
+///
+/// - `f32` - Available right-rail TOC height clamped to a minimum of `160.0` logical pixels.
+#[must_use]
+pub(crate) fn compute_right_toc_avail_height(
+    scroll_bottom: f32,
+    pin_screen_y: f32,
+    wide_top: Option<f32>,
+    safe_bottom: f32,
+) -> f32 {
+    let toc_top_screen_y: f32 = match wide_top {
+        Some(top) => top.max(pin_screen_y),
+        None => pin_screen_y,
+    };
+    (scroll_bottom - toc_top_screen_y - safe_bottom - SPACE_LG).max(160.0)
+}
+
 /// Returns whether a catalog artifact name segment contains only lowercase ASCII letters, digits, or interior hyphens.
 ///
 /// # Arguments
@@ -4361,7 +4387,9 @@ fn mount_unlocked_doc_article(
     let scroll_secondary_style: Style = style! {
         Flex::Direction(FlexDirection::Column)
         Width::Size(Length::Percent(100.0))
+        Height::Min(Length::Number(0.0))
         Height::Max(Length::Number(init_toc_max_h))
+        Flex::Shrink(FlexFactor::One)
         Layout::Overflow(Overflow::Scroll)
     };
     let layout_root: NodeId = view! {
@@ -4598,11 +4626,15 @@ fn mount_unlocked_doc_article(
                             .get_y()
                             .max(SHELL_DESKTOP_HEADER_HEIGHT + 1.0 + safe_top);
                         let pin_screen_y: f32 = navbar_bottom + DOCS_STICKY_TOC_TOP_GAP;
-                        let avail_h: f32 = ((scroll_rect.get_y() + scroll_rect.get_height())
-                            - pin_screen_y
-                            - safe_bottom
-                            - SPACE_LG)
-                            .max(0.0);
+                        let wide_top: Option<f32> = tree
+                            .node_screen_bounds(wide_row_node)
+                            .map(|wr: Rect| wr.get_y());
+                        let avail_h: f32 = compute_right_toc_avail_height(
+                            scroll_rect.get_y() + scroll_rect.get_height(),
+                            pin_screen_y,
+                            wide_top,
+                            safe_bottom,
+                        );
                         if let Some(sn) = tree.get_node_mut(right_toc_scroll) {
                             let cur_max: Length = sn.style_ref().get_layout().get_max_height();
                             let needs_max_update: bool = match cur_max {

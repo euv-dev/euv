@@ -313,12 +313,15 @@ fn qa_round1_ultrawide_camera_fov_and_gpu_scene_pass_builders() {
     assert!(horiz_half_tan <= 1.66);
     #[cfg(target_os = "macos")]
     {
-        let cache: &MetalSharedPipelineCache =
+        let ui_cache: &MetalSharedPipelineCache =
             init_apple_metal_shared_cache(GraphicsBackend::Metal);
-        assert_ne!(cache.scene_ocean_pipeline, 0);
-        assert_ne!(cache.scene_boat_pipeline, 0);
-        assert_ne!(cache.scene_3d_sky_pipeline, 0);
-        assert_ne!(cache.scene_3d_mesh_pipeline, 0);
+        assert_ne!(ui_cache.pipeline, 0);
+        let scene_cache: &MetalScene3dPipelineCache =
+            init_apple_metal_scene_3d_cache(GraphicsBackend::Metal);
+        assert_ne!(scene_cache.scene_ocean_pipeline, 0);
+        assert_ne!(scene_cache.scene_boat_pipeline, 0);
+        assert_ne!(scene_cache.scene_3d_sky_pipeline, 0);
+        assert_ne!(scene_cache.scene_3d_mesh_pipeline, 0);
     }
     let solver: LiquidFluidSolver = LiquidFluidSolver::with_config(GyroLiquidConfig::default());
     let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();

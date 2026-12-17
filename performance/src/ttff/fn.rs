@@ -176,6 +176,18 @@ pub(crate) fn measure_single_cold_start_ttff() -> ColdStartTtffStages {
     let t6: Instant = Instant::now();
     let alloc_snap: AllocationSnapshot = guard.elapsed_snapshot();
     drop(guard);
+    let non_blank_pixels: usize = app
+        .get_renderer()
+        .framebuffer()
+        .map(|fb: &Framebuffer| {
+            fb.get_pixels()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px: &&[u8; 4]| [px[0], px[1], px[2]] != [255, 255, 255])
+                .count()
+        })
+        .unwrap_or(0);
     let app_renderer_init_ms: f64 = duration_ms(t1.saturating_duration_since(t0));
     let font_ready_ms: f64 = duration_ms(t2.saturating_duration_since(t1));
     let initial_mount_ms: f64 = duration_ms(t3.saturating_duration_since(t2));
@@ -196,6 +208,7 @@ pub(crate) fn measure_single_cold_start_ttff() -> ColdStartTtffStages {
         layout_nodes: layout_stats.get_nodes_computed(),
         paint_commands,
         draw_batches: frame_stats.get_draw_batches(),
+        non_blank_pixels,
         alloc_count: alloc_snap.get_alloc_count(),
         bytes_allocated: alloc_snap.get_bytes_allocated(),
     }
@@ -272,6 +285,7 @@ pub(crate) fn run_cold_start_ttff_report(iterations: usize) -> ColdStartTtffRepo
         layout_nodes: rep.get_layout_nodes(),
         paint_commands: rep.get_paint_commands(),
         draw_batches: rep.get_draw_batches(),
+        non_blank_pixels: rep.get_non_blank_pixels(),
         alloc_count: ttff_quantile(&alloc_vals, 0.50).round() as u64,
         bytes_allocated: ttff_quantile(&byte_vals, 0.50).round() as u64,
     };
@@ -310,7 +324,7 @@ pub(crate) fn bench_cold_start_ttff(iterations: usize) -> BenchMetric {
         .map(|run: &ColdStartTtffStages| run.get_bytes_allocated())
         .sum();
     let detail: String = format!(
-        "init={:.2}ms font={:.2}ms mount={:.2}ms layout={:.2}ms paint={:.2}ms present={:.2}ms total={:.2}ms p95={:.2}ms nodes={} cmds={} batches={} allocs={} bytes={}",
+        "init={:.2}ms font={:.2}ms mount={:.2}ms layout={:.2}ms paint={:.2}ms present={:.2}ms total={:.2}ms p95={:.2}ms nodes={} cmds={} batches={} non_blank_px={} allocs={} bytes={}",
         med.get_app_renderer_init_ms(),
         med.get_font_ready_ms(),
         med.get_initial_mount_ms(),
@@ -322,6 +336,7 @@ pub(crate) fn bench_cold_start_ttff(iterations: usize) -> BenchMetric {
         med.get_layout_nodes(),
         med.get_paint_commands(),
         med.get_draw_batches(),
+        med.get_non_blank_pixels(),
         med.get_alloc_count(),
         med.get_bytes_allocated(),
     );
@@ -351,7 +366,7 @@ pub(crate) fn bench_cold_start_ttff(iterations: usize) -> BenchMetric {
 pub(crate) fn format_cold_start_ttff_report(report: &ColdStartTtffReport) -> String {
     let med: ColdStartTtffStages = report.get_median();
     format!(
-        "{}runs={} total_p50={:.3}ms total_p95={:.3}ms total_max={:.3}ms ready_p50={:.3}ms\n  t0->t1 app+renderer_init : {:.3}ms\n  t1->t2 font_ready        : {:.3}ms\n  t2->t3 initial_mount     : {:.3}ms\n  t3->t4 first_layout      : {:.3}ms (nodes={})\n  t4->t5 first_paint       : {:.3}ms (commands={})\n  t5->t6 first_present     : {:.3}ms (batches={})\n  cold_boot_heap           : allocs={} bytes={}\n",
+        "{}runs={} total_p50={:.3}ms total_p95={:.3}ms total_max={:.3}ms ready_p50={:.3}ms\n  t0->t1 app+renderer_init : {:.3}ms\n  t1->t2 font_ready        : {:.3}ms\n  t2->t3 initial_mount     : {:.3}ms\n  t3->t4 first_layout      : {:.3}ms (nodes={})\n  t4->t5 first_paint       : {:.3}ms (commands={})\n  t5->t6 first_present     : {:.3}ms (batches={}, non_blank_px={})\n  cold_boot_heap           : allocs={} bytes={}\n",
         TTFF_REPORT_HEADER,
         report.get_iterations(),
         med.get_total_ttff_ms(),
@@ -367,6 +382,7 @@ pub(crate) fn format_cold_start_ttff_report(report: &ColdStartTtffReport) -> Str
         med.get_paint_commands(),
         med.get_first_present_ms(),
         med.get_draw_batches(),
+        med.get_non_blank_pixels(),
         med.get_alloc_count(),
         med.get_bytes_allocated(),
     )

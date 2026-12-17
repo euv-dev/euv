@@ -50,7 +50,14 @@ BENCH_BUDGETS_MS: dict[str, float] = {
     "ui_datatable_filter_select": 5.0,
     "font_text_wrap_measure_cache": 0.1,
     "game3d_cinematic_max_rt_125pct": 4.167,
+    "cold_start_ttff_stages": 15.0,
 }
+
+# Hard cold-start white-screen latency budgets (t0 boot -> first non-blank presented frame).
+WHITE_SCREEN_TTFF_P50_BUDGET_MS: float = 15.0
+WHITE_SCREEN_TTFF_P95_BUDGET_MS: float = 30.0
+WHITE_SCREEN_TTFF_SMALL_HOST_P50_BUDGET_MS: float = 25.0
+WHITE_SCREEN_TTFF_SMALL_HOST_P95_BUDGET_MS: float = 45.0
 
 
 def run_cmd(cmd: list[str], cwd: Path = REPO_ROOT) -> subprocess.CompletedProcess[str]:
@@ -475,9 +482,34 @@ def verify_all_gates(
         failures.append("MISSING cold_start_ttff breakdown in stress matrix output")
     else:
         med = ttff.get("median", {})
+        non_blank_px = int(med.get("non_blank_pixels", 0))
+        total_p50_ms = float(med.get("total_ttff_ms", 0.0))
+        total_p95_ms = float(ttff.get("p95_total_ttff_ms", total_p50_ms))
+        p50_limit_ms = (
+            WHITE_SCREEN_TTFF_SMALL_HOST_P50_BUDGET_MS
+            if small_host
+            else WHITE_SCREEN_TTFF_P50_BUDGET_MS
+        )
+        p95_limit_ms = (
+            WHITE_SCREEN_TTFF_SMALL_HOST_P95_BUDGET_MS
+            if small_host
+            else WHITE_SCREEN_TTFF_P95_BUDGET_MS
+        )
         if int(med.get("layout_nodes", 0)) <= 0 or int(med.get("draw_batches", 0)) <= 0:
             failures.append(
                 f"stress_cold_start_ttff: invalid cold-start stage counts ({med})"
+            )
+        if non_blank_px <= 0:
+            failures.append(
+                f"stress_cold_start_ttff: Frame 1 produced zero non-blank pixels (white screen detected: {med})"
+            )
+        if total_p50_ms <= 0.0 or total_p50_ms > p50_limit_ms:
+            failures.append(
+                f"stress_cold_start_ttff: white-screen p50 {total_p50_ms:.3f}ms exceeds {p50_limit_ms:.1f}ms gate"
+            )
+        if total_p95_ms <= 0.0 or total_p95_ms > p95_limit_ms:
+            failures.append(
+                f"stress_cold_start_ttff: white-screen p95 {total_p95_ms:.3f}ms exceeds {p95_limit_ms:.1f}ms gate"
             )
 
     resize_entry = entries.get("stress_window_resize_reflow")
@@ -721,7 +753,7 @@ def build_canonical_markdown_report(
         lines.extend(
             [
                 "",
-                "### Cold-Start TTFF Stage Breakdown (`stress_cold_start_ttff`)",
+                "### Cold-Start White-Screen TTFF Gate & Stage Breakdown (`stress_cold_start_ttff`)",
                 "",
             ]
         )
@@ -738,15 +770,16 @@ def build_canonical_markdown_report(
                 f"{float(med.get('first_paint_ms', 0.0)):.3f} ms ({int(med.get('paint_commands', 0))} cmds)",
             ],
             [
-                "`t5 -> t6` First frame present",
-                f"{float(med.get('first_present_ms', 0.0)):.3f} ms ({int(med.get('draw_batches', 0))} batches)",
+                "`t5 -> t6` First non-blank frame present",
+                f"{float(med.get('first_present_ms', 0.0)):.3f} ms ({int(med.get('draw_batches', 0))} batches, {int(med.get('non_blank_pixels', 0)):,} non-blank px)",
             ],
             [
-                "**Total Cold-Start TTFF (p50 / p95 / max)**",
+                "**White-Screen Duration (t0 -> First Non-Blank Frame, p50 / p95 / max)**",
                 f"**{float(med.get('total_ttff_ms', 0.0)):.3f} ms** / "
                 f"{float(ttff.get('p95_total_ttff_ms', 0.0)):.3f} ms / "
                 f"{float(ttff.get('max_total_ttff_ms', 0.0)):.3f} ms "
-                f"({int(med.get('alloc_count', 0))} allocs, {fmt_bytes(float(med.get('bytes_allocated', 0)))})",
+                f"(gate: `<= {WHITE_SCREEN_TTFF_P50_BUDGET_MS:.0f} ms` p50 / `<= {WHITE_SCREEN_TTFF_P95_BUDGET_MS:.0f} ms` p95, "
+                f"{int(med.get('alloc_count', 0))} allocs, {fmt_bytes(float(med.get('bytes_allocated', 0)))})",
             ],
         ]
         lines.extend(format_gfm_table(["Stage", "Median Latency / Detail"], ["left", "left"], ttff_rows))

@@ -22,7 +22,7 @@ jobs:
   build-native:
     name: build-${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: true
       matrix:
@@ -176,7 +176,7 @@ jobs:
 
   build-ios-sim:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: checkout
         uses: actions/checkout@v4
@@ -224,7 +224,7 @@ jobs:
   build-ios-targets:
     name: build-${{ matrix.label }}
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: true
       matrix:

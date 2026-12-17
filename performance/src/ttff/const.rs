@@ -1,5 +1,9 @@
 /// CLI flag to execute the standalone cold-start TTFF stage benchmark.
 pub const BENCH_FLAG_TTFF: &str = "--ttff";
+/// Hard median cold-start white-screen latency ceiling in milliseconds (t0 to first non-blank frame).
+pub const TTFF_WHITE_SCREEN_BUDGET_P50_MS: f64 = 15.0;
+/// Hard p95 cold-start white-screen latency ceiling in milliseconds (t0 to first non-blank frame).
+pub const TTFF_WHITE_SCREEN_BUDGET_P95_MS: f64 = 30.0;
 
 pub(crate) const TTFF_BENCH_NAME: &str = "cold_start_ttff_stages";
 pub(crate) const TTFF_DEFAULT_ITERS: usize = 8;

@@ -509,6 +509,26 @@ pub(crate) struct MetalSharedPipelineCache {
     pub(crate) blur_pipeline: usize,
     /// Retained `id<MTLRenderPipelineState>` handle for the Dual-Kawase blur upsample shader.
     pub(crate) blur_up_pipeline: usize,
+    /// Whether persistent disk-backed `MTLBinaryArchive` caching was enabled on this physical GPU.
+    pub(crate) binary_archive_enabled: bool,
+    /// Whether the disk-backed `MTLBinaryArchive` already existed on disk and accelerated PSO load.
+    pub(crate) binary_archive_hit: bool,
+    /// Measured UI uber-shader compilation time in microseconds.
+    pub(crate) ui_compile_us: u64,
+    /// Measured Dual-Kawase blur shader compilation time in microseconds.
+    pub(crate) blur_compile_us: u64,
+    /// Total cold UI + blur pipeline compilation time in microseconds.
+    pub(crate) total_compile_us: u64,
+    /// Retained 1x1 fallback R8Unorm `MTLTexture` bound when glyph atlas is empty.
+    pub(crate) dummy_r8_tex: usize,
+    /// Retained 1x1 fallback RGBA8Unorm `MTLTexture` bound when color/image textures are unbound.
+    pub(crate) dummy_rgba8_tex: usize,
+}
+
+/// Lazily initialized Metal 3D Engine PBR, Fluid Ocean, GPU Scene, and Blender PBR pipeline cache compiled off the UI critical path.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MetalScene3dPipelineCache {
     /// Retained `id<MTLRenderPipelineState>` handle for the 3D Engine PBR shader.
     pub(crate) engine3d_pipeline: usize,
     /// Retained `id<MTLRenderPipelineState>` handle for the Fluid Ocean optical shader.
@@ -531,24 +551,14 @@ pub(crate) struct MetalSharedPipelineCache {
     pub(crate) scene_pbr_pipelines: [usize; 5],
     /// Negotiated Metal MSAA sample count (`4` or `1`) used by `World3d` and `PbrScene` PSOs.
     pub(crate) scene_msaa_samples: usize,
-    /// Whether persistent disk-backed `MTLBinaryArchive` caching was enabled on this physical GPU.
-    pub(crate) binary_archive_enabled: bool,
-    /// Whether the disk-backed `MTLBinaryArchive` already existed on disk and accelerated PSO load.
+    /// Whether the 3D/scene disk-backed `MTLBinaryArchive` already existed on disk.
     pub(crate) binary_archive_hit: bool,
-    /// Measured UI uber-shader compilation time in microseconds.
-    pub(crate) ui_compile_us: u64,
-    /// Measured Dual-Kawase blur shader compilation time in microseconds.
-    pub(crate) blur_compile_us: u64,
     /// Measured 3D Engine PBR shader compilation time in microseconds.
     pub(crate) engine3d_compile_us: u64,
     /// Measured Fluid Ocean optical shader compilation time in microseconds.
     pub(crate) ocean_compile_us: u64,
-    /// Total cold pipeline precompilation time in microseconds.
+    /// Total cold 3D/scene pipeline compilation time in microseconds.
     pub(crate) total_compile_us: u64,
-    /// Retained 1x1 fallback R8Unorm `MTLTexture` bound when glyph atlas is empty.
-    pub(crate) dummy_r8_tex: usize,
-    /// Retained 1x1 fallback RGBA8Unorm `MTLTexture` bound when color/image textures are unbound.
-    pub(crate) dummy_rgba8_tex: usize,
 }
 
 /// CoreGraphics `CGSize` 2D extent ABI struct passed to `CAMetalLayer.setDrawableSize:`.

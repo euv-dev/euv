@@ -36,6 +36,9 @@ pub struct ColdStartTtffStages {
     /// Number of render draw batches executed for the first presented frame.
     #[get(type(copy))]
     pub(crate) draw_batches: usize,
+    /// Number of non-blank RGBA pixels differing from the initial white clear color on Frame 1.
+    #[get(type(copy))]
+    pub(crate) non_blank_pixels: usize,
     /// Total heap allocation count executed across the full cold-start boot sequence.
     #[get(type(copy))]
     pub(crate) alloc_count: u64,
