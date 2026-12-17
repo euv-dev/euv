@@ -184,7 +184,7 @@ pub(crate) fn measure_single_cold_start_ttff() -> ColdStartTtffStages {
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .filter(|px: &&[u8; 4]| px[0] != 255 || px[1] != 255 || px[2] != 255)
+                .filter(|px: &&[u8; 4]| [px[0], px[1], px[2]] != [255, 255, 255])
                 .count()
         })
         .unwrap_or(0);
