@@ -1352,3 +1352,105 @@ fn linux_freetype_color_emoji_and_cluster_rasterization_smoke() {
         rasterize_native_cluster("👨‍👩‍👧‍👦", 24.0, style).expect("linux zwj cluster");
     assert!(zwj.is_color_rgba());
 }
+
+#[test]
+fn with_effective_ascii_advances_zero_copy_matches_copy_across_native_and_deterministic_modes() {
+    let style: TextStyle = *TextStyle::default().set_font_size(15.0);
+    let spaced_style: TextStyle = *style.clone().set_letter_spacing(1.5);
+    let nan_spaced_style: TextStyle = *style.clone().set_letter_spacing(f32::NAN);
+    let zero_size_style: TextStyle = *TextStyle::default().set_font_size(0.0);
+    with_native_text_metrics(false, 1.0, || {
+        let det_is_none: bool =
+            with_effective_ascii_advances(style, true, |tbl: Option<&[f32; 128]>| tbl.is_none());
+        assert!(det_is_none);
+    });
+    with_native_text_metrics(true, 1.5, || {
+        let cold_borrowed: Option<[f32; 128]> =
+            with_effective_ascii_advances(style, true, |tbl: Option<&[f32; 128]>| tbl.copied());
+        let warm_borrowed: Option<[f32; 128]> =
+            with_effective_ascii_advances(style, true, |tbl: Option<&[f32; 128]>| tbl.copied());
+        let copied_ref: Option<[f32; 128]> = copy_effective_ascii_advances(style);
+        assert!(cold_borrowed.is_some());
+        assert_eq!(cold_borrowed, warm_borrowed);
+        assert_eq!(warm_borrowed, copied_ref);
+        let non_ascii_fallback: Option<[f32; 128]> =
+            with_effective_ascii_advances(style, false, |tbl: Option<&[f32; 128]>| tbl.copied());
+        assert_eq!(non_ascii_fallback, copied_ref);
+        let spaced_fallback: Option<[f32; 128]> =
+            with_effective_ascii_advances(spaced_style, true, |tbl: Option<&[f32; 128]>| {
+                tbl.copied()
+            });
+        assert_eq!(spaced_fallback, copy_effective_ascii_advances(spaced_style));
+        let nan_fallback: Option<[f32; 128]> =
+            with_effective_ascii_advances(nan_spaced_style, true, |tbl: Option<&[f32; 128]>| {
+                tbl.copied()
+            });
+        assert_eq!(nan_fallback, copied_ref);
+        let zero_fallback: Option<[f32; 128]> =
+            with_effective_ascii_advances(zero_size_style, true, |tbl: Option<&[f32; 128]>| {
+                tbl.copied()
+            });
+        assert_eq!(
+            zero_fallback,
+            copy_effective_ascii_advances(zero_size_style)
+        );
+        let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+        let ellipsis_style: TextStyle = *style.clone().set_overflow(TextOverflow::Ellipsis);
+        let clip_style: TextStyle = *style.clone().set_overflow(TextOverflow::Clip);
+        let wrap_style: TextStyle = *style.clone().set_overflow(TextOverflow::Wrap);
+        let ascii_short: &str = "ZeroCopyFastPath";
+        let ascii_multi: &str =
+            "First wrapped line of ASCII text\nSecond wrapped line of ASCII text";
+        let mixed_text: &str = "ASCII + 中文混合文本\nSecond 混合 line";
+        let ell_fit: TextLayoutResult = measurer.measure(ascii_short, ellipsis_style, Some(400.0));
+        let ell_fit_sz: Size = measurer.measure_size(ascii_short, ellipsis_style, Some(400.0));
+        assert_eq!(ell_fit.get_size(), ell_fit_sz);
+        let ell_cut: TextLayoutResult = measurer.measure(ascii_short, ellipsis_style, Some(36.0));
+        let ell_cut_sz: Size = measurer.measure_size(ascii_short, ellipsis_style, Some(36.0));
+        assert_eq!(ell_cut.get_size(), ell_cut_sz);
+        let clip_res: TextLayoutResult = measurer.measure(ascii_multi, clip_style, Some(120.0));
+        let clip_sz: Size = measurer.measure_size(ascii_multi, clip_style, Some(120.0));
+        assert_eq!(clip_res.get_size(), clip_sz);
+        let wrap_single: TextLayoutResult = measurer.measure(ascii_short, wrap_style, Some(400.0));
+        let wrap_single_sz: Size = measurer.measure_size(ascii_short, wrap_style, Some(400.0));
+        assert_eq!(wrap_single.get_size(), wrap_single_sz);
+        let wrap_multi: TextLayoutResult = measurer.measure(ascii_multi, wrap_style, Some(90.0));
+        let wrap_multi_sz: Size = measurer.measure_size(ascii_multi, wrap_style, Some(90.0));
+        assert_eq!(wrap_multi.get_size(), wrap_multi_sz);
+        let mixed_res: TextLayoutResult = measurer.measure(mixed_text, wrap_style, Some(100.0));
+        let mixed_sz: Size = measurer.measure_size(mixed_text, wrap_style, Some(100.0));
+        assert_eq!(mixed_res.get_size(), mixed_sz);
+        let mut visited_single: usize = 0;
+        let _: f32 = measurer.for_each_wrapped_line(
+            ascii_short,
+            ellipsis_style,
+            Some(400.0),
+            |_line: &str| {
+                visited_single += 1;
+            },
+        );
+        assert_eq!(visited_single, 1);
+        let mut visited_wrap: usize = 0;
+        let _: f32 =
+            measurer.for_each_wrapped_line(ascii_multi, wrap_style, Some(90.0), |_line: &str| {
+                visited_wrap += 1;
+            });
+        assert_eq!(visited_wrap, wrap_multi.get_lines().len());
+        let mut visited_clip: usize = 0;
+        let _: f32 =
+            measurer.for_each_wrapped_line(ascii_multi, clip_style, Some(90.0), |_line: &str| {
+                visited_clip += 1;
+            });
+        assert_eq!(visited_clip, 2);
+        let mut visited_wrap_single: usize = 0;
+        let _: f32 = measurer.for_each_wrapped_line(
+            "One long single ASCII paragraph without explicit newlines for wrapping",
+            wrap_style,
+            Some(90.0),
+            |_line: &str| {
+                visited_wrap_single += 1;
+            },
+        );
+        assert!(visited_wrap_single >= 2);
+    });
+}

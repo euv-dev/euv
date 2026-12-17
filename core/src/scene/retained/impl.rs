@@ -84,7 +84,7 @@ impl RetainedLayerRegistry {
             if let Some(node) = tree.get_node(cur) {
                 if cur != wrapper
                     && nested_scrolls.len() < RETAINED_NESTED_SCROLL_CAP
-                    && node.get_style().get_layout().get_overflow() == Overflow::Scroll
+                    && node.layout_ref().get_overflow() == Overflow::Scroll
                 {
                     let off: Point = node.get_layout_box().get_scroll_offset();
                     nested_scrolls.push((cur, off));
@@ -273,7 +273,7 @@ impl RetainedLayerRegistry {
             }
             if let Some(node) = tree.get_node(cur) {
                 nodes_warmed += 1;
-                if node.get_style().get_layout().get_overflow() == Overflow::Scroll {
+                if node.layout_ref().get_overflow() == Overflow::Scroll {
                     scroll_layers += 1;
                 }
                 if let NodeKind::Text(content) = node.get_kind()

@@ -1060,9 +1060,13 @@ impl DeterministicTextMeasurer {
                 {
                     let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) =
                         Self::style_metrics(style);
-                    let native_table: Option<[f32; 128]> = copy_effective_ascii_advances(style);
-                    let (width, char_count): (f32, usize) =
-                        Self::measure_raw_line_width(text, metrics, style, native_table.as_ref());
+                    let (width, char_count): (f32, usize) = with_effective_ascii_advances(
+                        style,
+                        text.is_ascii(),
+                        |native_ref: Option<&[f32; 128]>| {
+                            Self::measure_raw_line_width(text, metrics, style, native_ref)
+                        },
+                    );
                     if width > limit + 0.5 && char_count > 2 {
                         return None;
                     }
@@ -1076,9 +1080,13 @@ impl DeterministicTextMeasurer {
                     }
                     let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) =
                         Self::style_metrics(style);
-                    let native_table: Option<[f32; 128]> = copy_effective_ascii_advances(style);
-                    let (width, _): (f32, usize) =
-                        Self::measure_raw_line_width(text, metrics, style, native_table.as_ref());
+                    let (width, _): (f32, usize) = with_effective_ascii_advances(
+                        style,
+                        text.is_ascii(),
+                        |native_ref: Option<&[f32; 128]>| {
+                            Self::measure_raw_line_width(text, metrics, style, native_ref)
+                        },
+                    );
                     let limit: f32 = raw_limit.max(1.0) + WRAP_WIDTH_EPSILON;
                     if width + 1e-3 > limit {
                         return None;
@@ -1494,35 +1502,35 @@ impl DeterministicTextMeasurer {
             return line_height_px;
         }
         let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) = Self::style_metrics(style);
-        let native_table: Option<[f32; 128]> = copy_effective_ascii_advances(style);
-        let native_ref: Option<&[f32; 128]> = native_table.as_ref();
         let wrap_limit: Option<f32> = match style.get_overflow() {
             TextOverflow::Wrap => max_width.filter(|width_val: &f32| *width_val > 0.0),
             TextOverflow::Clip | TextOverflow::Ellipsis => None,
         };
         let single_raw_line: bool = !text.as_bytes().contains(&b'\n');
-        if single_raw_line && wrap_limit.is_none() {
-            Self::visit_unwrapped_line(text, style, max_width, metrics, native_ref, &mut visit);
-            return line_height_px;
-        }
-        if let Some(raw_limit) = wrap_limit {
-            let limit: f32 = raw_limit.max(1.0) + WRAP_WIDTH_EPSILON;
-            if single_raw_line {
-                Self::wrap_raw_line_visit(text, limit, metrics, style, native_ref, &mut visit);
+        with_effective_ascii_advances(style, text.is_ascii(), |native_ref: Option<&[f32; 128]>| {
+            if single_raw_line && wrap_limit.is_none() {
+                Self::visit_unwrapped_line(text, style, max_width, metrics, native_ref, &mut visit);
+                return;
+            }
+            if let Some(raw_limit) = wrap_limit {
+                let limit: f32 = raw_limit.max(1.0) + WRAP_WIDTH_EPSILON;
+                if single_raw_line {
+                    Self::wrap_raw_line_visit(text, limit, metrics, style, native_ref, &mut visit);
+                } else {
+                    for raw_line in text.split('\n') {
+                        Self::wrap_raw_line_visit(
+                            raw_line, limit, metrics, style, native_ref, &mut visit,
+                        );
+                    }
+                }
             } else {
                 for raw_line in text.split('\n') {
-                    Self::wrap_raw_line_visit(
-                        raw_line, limit, metrics, style, native_ref, &mut visit,
+                    Self::visit_unwrapped_line(
+                        raw_line, style, max_width, metrics, native_ref, &mut visit,
                     );
                 }
             }
-        } else {
-            for raw_line in text.split('\n') {
-                Self::visit_unwrapped_line(
-                    raw_line, style, max_width, metrics, native_ref, &mut visit,
-                );
-            }
-        }
+        });
         line_height_px
     }
 }
@@ -1551,43 +1559,47 @@ impl TextMeasurer for DeterministicTextMeasurer {
             );
         }
         let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) = Self::style_metrics(style);
-        let native_table: Option<[f32; 128]> = copy_effective_ascii_advances(style);
-        let native_ref: Option<&[f32; 128]> = native_table.as_ref();
         let wrap_limit: Option<f32> = match style.get_overflow() {
             TextOverflow::Wrap => max_width.filter(|width_val: &f32| *width_val > 0.0),
             TextOverflow::Clip | TextOverflow::Ellipsis => None,
         };
         let single_raw_line: bool = !text.as_bytes().contains(&b'\n');
-        if single_raw_line && wrap_limit.is_none() {
-            let mut lines: Vec<TextLine> = Vec::with_capacity(1);
-            Self::push_unwrapped_line(text, style, max_width, metrics, native_ref, &mut lines);
-            let line_w: f32 = lines[0].get_width();
-            return TextLayoutResult::new(lines, Size::new(line_w, line_height_px), line_height_px);
-        }
-        let mut lines: Vec<TextLine> = Vec::with_capacity(if single_raw_line { 1 } else { 4 });
-        if let Some(raw_limit) = wrap_limit {
-            let limit: f32 = raw_limit.max(1.0) + WRAP_WIDTH_EPSILON;
-            if single_raw_line {
-                Self::wrap_raw_line_into(text, limit, metrics, style, native_ref, &mut lines);
+        with_effective_ascii_advances(style, text.is_ascii(), |native_ref: Option<&[f32; 128]>| {
+            if single_raw_line && wrap_limit.is_none() {
+                let mut lines: Vec<TextLine> = Vec::with_capacity(1);
+                Self::push_unwrapped_line(text, style, max_width, metrics, native_ref, &mut lines);
+                let line_w: f32 = lines[0].get_width();
+                return TextLayoutResult::new(
+                    lines,
+                    Size::new(line_w, line_height_px),
+                    line_height_px,
+                );
+            }
+            let mut lines: Vec<TextLine> = Vec::with_capacity(if single_raw_line { 1 } else { 4 });
+            if let Some(raw_limit) = wrap_limit {
+                let limit: f32 = raw_limit.max(1.0) + WRAP_WIDTH_EPSILON;
+                if single_raw_line {
+                    Self::wrap_raw_line_into(text, limit, metrics, style, native_ref, &mut lines);
+                } else {
+                    for raw_line in text.split('\n') {
+                        Self::wrap_raw_line_into(
+                            raw_line, limit, metrics, style, native_ref, &mut lines,
+                        );
+                    }
+                }
             } else {
                 for raw_line in text.split('\n') {
-                    Self::wrap_raw_line_into(
-                        raw_line, limit, metrics, style, native_ref, &mut lines,
+                    Self::push_unwrapped_line(
+                        raw_line, style, max_width, metrics, native_ref, &mut lines,
                     );
                 }
             }
-        } else {
-            for raw_line in text.split('\n') {
-                Self::push_unwrapped_line(
-                    raw_line, style, max_width, metrics, native_ref, &mut lines,
-                );
-            }
-        }
-        let max_line_w: f32 = lines.iter().fold(0.0_f32, |acc: f32, line: &TextLine| {
-            acc.max(line.get_width())
-        });
-        let total_h: f32 = (lines.len().max(1) as f32) * line_height_px;
-        TextLayoutResult::new(lines, Size::new(max_line_w, total_h), line_height_px)
+            let max_line_w: f32 = lines.iter().fold(0.0_f32, |acc: f32, line: &TextLine| {
+                acc.max(line.get_width())
+            });
+            let total_h: f32 = (lines.len().max(1) as f32) * line_height_px;
+            TextLayoutResult::new(lines, Size::new(max_line_w, total_h), line_height_px)
+        })
     }
 
     /// Measures only the aggregate bounding box of `text` under `style` with zero heap allocations.
@@ -1608,39 +1620,27 @@ impl TextMeasurer for DeterministicTextMeasurer {
             return Size::new(0.0, line_height_px);
         }
         let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) = Self::style_metrics(style);
-        let native_table: Option<[f32; 128]> = copy_effective_ascii_advances(style);
-        let native_ref: Option<&[f32; 128]> = native_table.as_ref();
         let wrap_limit: Option<f32> = match style.get_overflow() {
             TextOverflow::Wrap => max_width.filter(|width_val: &f32| *width_val > 0.0),
             TextOverflow::Clip | TextOverflow::Ellipsis => None,
         };
         let single_raw_line: bool = !text.as_bytes().contains(&b'\n');
-        if single_raw_line && wrap_limit.is_none() {
-            let (width, char_count): (f32, usize) =
-                Self::measure_raw_line_width(text, metrics, style, native_ref);
-            let final_w: f32 = Self::ellipsis_line_width(
-                text, width, char_count, style, max_width, metrics, native_ref,
-            );
-            return Size::new(final_w, line_height_px);
-        }
-        let mut line_count: usize = 0;
-        let mut max_line_w: f32 = 0.0;
-        if let Some(raw_limit) = wrap_limit {
-            let limit: f32 = raw_limit.max(1.0) + WRAP_WIDTH_EPSILON;
-            if single_raw_line {
-                Self::measure_wrapped_line_size(
-                    text,
-                    limit,
-                    metrics,
-                    style,
-                    native_ref,
-                    &mut line_count,
-                    &mut max_line_w,
+        with_effective_ascii_advances(style, text.is_ascii(), |native_ref: Option<&[f32; 128]>| {
+            if single_raw_line && wrap_limit.is_none() {
+                let (width, char_count): (f32, usize) =
+                    Self::measure_raw_line_width(text, metrics, style, native_ref);
+                let final_w: f32 = Self::ellipsis_line_width(
+                    text, width, char_count, style, max_width, metrics, native_ref,
                 );
-            } else {
-                for raw_line in text.split('\n') {
+                return Size::new(final_w, line_height_px);
+            }
+            let mut line_count: usize = 0;
+            let mut max_line_w: f32 = 0.0;
+            if let Some(raw_limit) = wrap_limit {
+                let limit: f32 = raw_limit.max(1.0) + WRAP_WIDTH_EPSILON;
+                if single_raw_line {
                     Self::measure_wrapped_line_size(
-                        raw_line,
+                        text,
                         limit,
                         metrics,
                         style,
@@ -1648,22 +1648,34 @@ impl TextMeasurer for DeterministicTextMeasurer {
                         &mut line_count,
                         &mut max_line_w,
                     );
+                } else {
+                    for raw_line in text.split('\n') {
+                        Self::measure_wrapped_line_size(
+                            raw_line,
+                            limit,
+                            metrics,
+                            style,
+                            native_ref,
+                            &mut line_count,
+                            &mut max_line_w,
+                        );
+                    }
+                }
+            } else {
+                for raw_line in text.split('\n') {
+                    let (width, char_count): (f32, usize) =
+                        Self::measure_raw_line_width(raw_line, metrics, style, native_ref);
+                    let final_w: f32 = Self::ellipsis_line_width(
+                        raw_line, width, char_count, style, max_width, metrics, native_ref,
+                    );
+                    if final_w > max_line_w {
+                        max_line_w = final_w;
+                    }
+                    line_count += 1;
                 }
             }
-        } else {
-            for raw_line in text.split('\n') {
-                let (width, char_count): (f32, usize) =
-                    Self::measure_raw_line_width(raw_line, metrics, style, native_ref);
-                let final_w: f32 = Self::ellipsis_line_width(
-                    raw_line, width, char_count, style, max_width, metrics, native_ref,
-                );
-                if final_w > max_line_w {
-                    max_line_w = final_w;
-                }
-                line_count += 1;
-            }
-        }
-        let total_h: f32 = (line_count.max(1) as f32) * line_height_px;
-        Size::new(max_line_w, total_h)
+            let total_h: f32 = (line_count.max(1) as f32) * line_height_px;
+            Size::new(max_line_w, total_h)
+        })
     }
 }

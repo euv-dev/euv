@@ -112,6 +112,52 @@ impl EventHandlers {
             EventKind::Blur => on_blur.clone(),
         }
     }
+
+    /// Returns `true` when a callback is registered for `kind` without cloning the underlying `Rc`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Event handler collection.
+    /// - `&EventKind` - Event kind being queried.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether a matching handler slot is populated.
+    #[must_use]
+    #[inline(always)]
+    pub fn has_handler_for(&self, kind: &EventKind) -> bool {
+        let Self {
+            on_click,
+            on_context_menu,
+            on_pointer_down,
+            on_pointer_move,
+            on_pointer_up,
+            on_pointer_cancel,
+            on_pointer_enter,
+            on_pointer_leave,
+            on_scroll,
+            on_key_down,
+            on_change,
+            on_focus,
+            on_blur,
+        } = self;
+        match kind {
+            EventKind::Click(_) => on_click.is_some(),
+            EventKind::ContextMenu(_) => on_context_menu.is_some(),
+            EventKind::PointerDown(_) => on_pointer_down.is_some(),
+            EventKind::PointerMove(_) => on_pointer_move.is_some(),
+            EventKind::PointerUp(_) => on_pointer_up.is_some(),
+            EventKind::PointerCancel => on_pointer_cancel.is_some(),
+            EventKind::PointerEnter => on_pointer_enter.is_some(),
+            EventKind::PointerLeave => on_pointer_leave.is_some(),
+            EventKind::Scroll(_) => on_scroll.is_some(),
+            EventKind::KeyDown(_, _) => on_key_down.is_some(),
+            EventKind::KeyUp(_, _) | EventKind::TextInput(_) => false,
+            EventKind::Change(_) => on_change.is_some(),
+            EventKind::Focus => on_focus.is_some(),
+            EventKind::Blur => on_blur.is_some(),
+        }
+    }
 }
 
 /// Accessor helper for `ScrollDispatchOutcome`.

@@ -3324,7 +3324,7 @@ impl SceneTree {
         self.get_mut_transitions()
             .retain(|object_transform: &NodeTransition| object_transform.get_node() != target);
         if had_active && let Some(node) = self.get_node(target) {
-            let paint: PaintStyle = node.get_style().get_paint();
+            let paint: PaintStyle = node.style_ref().get_paint();
             let transform_val_primary: Transform2D = paint.get_transform();
             let cur_op: f32 = paint.get_opacity();
             let cur_tx: f32 = transform_val_primary.get_translate_x();
@@ -5781,7 +5781,7 @@ impl SceneTree {
             return None;
         }
         let screen_content: Rect = self.text_node_screen_content_rect(node_id)?;
-        let mut text_style: TextStyle = node.get_style().get_text();
+        let mut text_style: TextStyle = node.style_ref().get_text();
         let line_h: f32 = (text_style.get_font_size() * text_style.get_line_height()).max(1.0);
         let rendered_text: String = if input_state.get_password() {
             "*".repeat(input_state.get_value().chars().count())
@@ -5942,7 +5942,7 @@ impl SceneTree {
             let Some(screen_rect) = self.text_node_screen_content_rect(nid) else {
                 continue;
             };
-            let tstyle: TextStyle = node.get_style().get_text();
+            let tstyle: TextStyle = node.style_ref().get_text();
             let rects: Vec<Rect> =
                 compute_text_selection_rects(content.as_str(), tstyle, screen_rect, (s, e));
             if let Some(&first_r) = rects.first() {
@@ -6024,7 +6024,7 @@ impl SceneTree {
             let Some(screen_rect) = self.text_node_screen_content_rect(nid) else {
                 continue;
             };
-            let tstyle: TextStyle = node.get_style().get_text();
+            let tstyle: TextStyle = node.style_ref().get_text();
             let rects: Vec<Rect> =
                 compute_text_selection_rects(content.as_str(), tstyle, screen_rect, (s, e));
             for rect in rects.iter() {
@@ -6279,7 +6279,7 @@ impl SceneTree {
             let Some(rect) = self.text_node_screen_content_rect(nid) else {
                 continue;
             };
-            let tstyle: TextStyle = node.get_style().get_text();
+            let tstyle: TextStyle = node.style_ref().get_text();
             if pos.get_x() >= rect.get_x()
                 && pos.get_x() <= rect.right()
                 && pos.get_y() >= rect.get_y()

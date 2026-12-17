@@ -5161,6 +5161,57 @@ pub(crate) fn copy_effective_ascii_advances(style: TextStyle) -> Option<[f32; 12
         .flatten()
 }
 
+/// Invokes `visit` with the effective logical ASCII advance table for `style`, borrowing the cached `[f32; 128]` table zero-copy whenever `text_is_ascii` holds and `letter_spacing` is zero.
+///
+/// # Arguments
+///
+/// - `TextStyle` - Active typography style.
+/// - `bool` - `true` when the text being measured contains only ASCII bytes (`< 0x80`), guaranteeing no nested native non-ASCII cache borrows occur inside `visit`.
+/// - `F` - Closure receiving `Option<&[f32; 128]>` (`None` in deterministic mode).
+///
+/// # Returns
+///
+/// - `R` - Value returned by `visit`.
+pub(crate) fn with_effective_ascii_advances<R, F>(
+    style: TextStyle,
+    text_is_ascii: bool,
+    visit: F,
+) -> R
+where
+    F: FnOnce(Option<&[f32; 128]>) -> R,
+{
+    if !native_text_metrics_enabled() {
+        return visit(None);
+    }
+    let raw_fs: f32 = style.get_font_size();
+    let raw_ls: f32 = style.get_letter_spacing();
+    let letter_spacing: f32 = if raw_ls.is_finite() { raw_ls } else { 0.0 };
+    if text_is_ascii && letter_spacing == 0.0 && raw_fs.is_finite() && raw_fs > 0.0 {
+        let scale: f32 = native_text_metrics_scale();
+        let phys_size: f32 =
+            (raw_fs * scale).clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+        let size_tenths: u16 = (phys_size * 10.0 + 0.5) as u16;
+        let style_sig: u32 = pack_native_metric_style_sig(
+            size_tenths,
+            style.get_weight().is_bold(),
+            style.get_family() == FontFamily::Monospace,
+            style.get_italic(),
+        );
+        let scale_bits: u32 = scale.to_bits();
+        return NATIVE_ADVANCE_CACHE.with(|cell: &RefCell<NativeAdvanceCache>| {
+            let mut cache: RefMut<'_, NativeAdvanceCache> = cell.borrow_mut();
+            let slot_idx: usize = cache.get_or_alloc_slot(style_sig, scale_bits);
+            let slot: &mut NativeAdvanceFaceSlot = &mut cache.slots[slot_idx];
+            if !slot.ascii_ready {
+                populate_native_ascii_slot(slot, style, scale, size_tenths);
+            }
+            visit(Some(&slot.ascii_adv))
+        });
+    }
+    let native_table: Option<[f32; 128]> = copy_effective_ascii_advances(style);
+    visit(native_table.as_ref())
+}
+
 /// Computes the exact logical horizontal advance width of `ch` under `style` using the active single-source-of-truth metric provider (native OS font when enabled, deterministic fallback otherwise).
 ///
 /// # Arguments

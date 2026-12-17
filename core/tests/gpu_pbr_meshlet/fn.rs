@@ -633,8 +633,9 @@ fn pbr_shaders_all_four_dialects_and_metal_hardware_pso_compilation() {
     assert!(WGSL_PBR_SCENE_SHADER.contains("dpdx"));
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
-        let driver: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+        let mut driver: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
         if driver.get_adapter().get_hardware_verified() {
+            hydrate_metal_scene_3d_pipelines_if_needed(&mut driver);
             assert_eq!(driver.pbr_scene_pipeline_ready_count(), 4);
         }
     }
