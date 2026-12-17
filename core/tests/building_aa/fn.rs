@@ -693,3 +693,36 @@ fn city_perimeter_buildings_seawalls_and_dense_city_have_zero_xz_overlaps() {
         }
     }
 }
+
+#[test]
+fn metal_and_d3d11_world3d_backends_enforce_ccw_front_winding_and_webgl2_shader_parity() {
+    let metal_fn_src: &str = include_str!("../../src/render/gpu/fn.rs");
+    let metal_const_src: &str = include_str!("../../src/render/gpu/const.rs");
+    let d3d11_fn_src: &str = include_str!("../../src/platform/windows/fn.rs");
+    let glsl_shared: &str = include_str!("../../src/platform/backend/const.rs");
+    assert!(
+        metal_const_src.contains("MTL_SEL_SET_FRONT_FACING_WINDING")
+            && metal_const_src.contains("setFrontFacingWinding:"),
+        "Metal backend must define setFrontFacingWinding: selector"
+    );
+    assert!(
+        metal_fn_src.contains("MTL_WINDING_COUNTER_CLOCKWISE"),
+        "Metal World3d/PbrScene pass must bind MTLWindingCounterClockwise to match GL_CCW"
+    );
+    assert!(
+        d3d11_fn_src.contains("front_counter_clockwise: 1"),
+        "Windows D3D11 rasterizer must enable front_counter_clockwise so SV_IsFrontFace matches GL_CCW"
+    );
+    assert!(
+        MSL_GPU_SCENE_SHADER.contains("float env_boost = 0.92;")
+            && glsl_shared.contains("float env_boost = 0.92;"),
+        "Metal and WebGL2 World3d fragment shaders must share identical baseline env_boost"
+    );
+    assert!(
+        MSL_GPU_SCENE_SHADER
+            .contains("surface_ao = mix(0.62, 1.0, smoothstep(0.05, 0.72, in.world_pos.y));")
+            && glsl_shared
+                .contains("contact_ao = mix(0.62, 1.0, smoothstep(0.05, 0.72, v_world_pos.y));"),
+        "Metal and WebGL2 vehicle contact AO ramps must match 1:1"
+    );
+}

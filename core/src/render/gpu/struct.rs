@@ -402,6 +402,8 @@ pub(crate) struct MetalSelectors {
     pub(crate) set_scissor_rect: usize,
     /// Cached `setViewport:` selector address.
     pub(crate) set_viewport: usize,
+    /// Cached `setFrontFacingWinding:` selector address.
+    pub(crate) set_front_facing_winding: usize,
     /// Cached `drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:` selector address.
     pub(crate) draw_primitives_instanced: usize,
     /// Cached `endEncoding` selector address.

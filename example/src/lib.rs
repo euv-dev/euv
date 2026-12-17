@@ -44,7 +44,9 @@ use std::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     io::{Error, Read, Write},
     net::{SocketAddr, TcpListener},
     thread::{Builder, JoinHandle, spawn},

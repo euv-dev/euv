@@ -172,6 +172,7 @@ impl RenderWindowSignals {
                 DEFAULT_SYS_NOTIF_BODY.to_string(),
             )]),
             permission_statuses: Signal::new(vec![PermissionStatus::NotDetermined; 14]),
+            permission_info_snapshots: Signal::new(vec![String::new(); 14]),
         }
     }
 }
@@ -2449,6 +2450,20 @@ impl ShowcaseState {
     #[must_use]
     pub fn get_permission_statuses(&self) -> Signal<Vec<PermissionStatus>> {
         self.render_window_group().get_permission_statuses()
+    }
+
+    /// Returns the per-permission acquired capability info vector signal on `/window`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<Vec<String>>` - Acquired permission info snapshots signal handle.
+    #[must_use]
+    pub fn get_permission_info_snapshots(&self) -> Signal<Vec<String>> {
+        self.render_window_group().get_permission_info_snapshots()
     }
 
     /// Returns the controlled username input signal.
@@ -6205,11 +6220,7 @@ impl GameScene for DemoPhysicsScene {
         let keyboard_fire: bool = self.get_actions().is_active(GameAction::Fire, input)
             || self.get_actions().is_just_pressed(GameAction::Fire, input);
         let fire_pressed: bool = keyboard_fire || pointer_fire;
-        let move_vec: Point = if pointer_state.get_active() {
-            Point::default()
-        } else {
-            self.get_actions().movement_vector(input)
-        };
+        let action_move: Point = self.get_actions().movement_vector(input);
         let dash_pressed: bool = self.get_actions().is_just_pressed(GameAction::Dash, input)
             || input.get_modifiers().get_shift();
         let fire_cd: f32 = (self.get_fire_cooldown() - dt).max(0.0);
@@ -6224,6 +6235,23 @@ impl GameScene for DemoPhysicsScene {
         let aim_viewport: Size = self.get_viewport_size();
         if let Some(player) = self.get_mut_world().get_entity_mut(player_id) {
             player_pos = player.get_transform().get_position();
+            let move_vec: Point = if action_move.get_x().hypot(action_move.get_y()) > 0.08 {
+                action_move
+            } else if pointer_state.get_active() && pointer_state.get_valid() {
+                let pointer_world: Point =
+                    aim_camera.screen_to_world(pointer_state.get_position(), aim_viewport);
+                let dx: f32 = pointer_world.get_x() - player_pos.get_x();
+                let dy: f32 = pointer_world.get_y() - player_pos.get_y();
+                let dist: f32 = dx.hypot(dy);
+                if dist > 14.0 {
+                    let throttle: f32 = ((dist - 14.0) / 56.0).clamp(0.2, 1.0);
+                    Point::new((dx / dist) * throttle, (dy / dist) * throttle)
+                } else {
+                    Point::default()
+                }
+            } else {
+                action_move
+            };
             let accel: f32 = 1650.0;
             let mut vel: Velocity2D = player.get_velocity();
             vel.set_vx(vel.get_vx() + move_vec.get_x() * accel * dt);

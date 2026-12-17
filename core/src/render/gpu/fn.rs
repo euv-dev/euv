@@ -2320,6 +2320,7 @@ pub(crate) fn cached_metal_selectors() -> &'static MetalSelectors {
         set_fragment_bytes: mtl_sel_cstr(MTL_SEL_SET_FRAGMENT_BYTES) as usize,
         set_scissor_rect: mtl_sel_cstr(MTL_SEL_SET_SCISSOR_RECT) as usize,
         set_viewport: mtl_sel_cstr(MTL_SEL_SET_VIEWPORT) as usize,
+        set_front_facing_winding: mtl_sel_cstr(MTL_SEL_SET_FRONT_FACING_WINDING) as usize,
         draw_primitives_instanced: mtl_sel_cstr(MTL_SEL_DRAW_PRIMITIVES_INSTANCED) as usize,
         end_encoding: mtl_sel_cstr(MTL_SEL_END_ENCODING) as usize,
         present_drawable: mtl_sel_cstr(MTL_SEL_PRESENT_DRAWABLE) as usize,
@@ -3724,6 +3725,16 @@ fn metal_encode_gpu_scene_pass(
         let send_vp: unsafe extern "C" fn(*mut c_void, *mut c_void, MtlViewport) =
             transmute(objc_msgSend as *const c_void);
         send_vp(encoder, sel.set_viewport as *mut c_void, viewport);
+    }
+    if matches!(
+        scene_pass,
+        DirectGpuScenePass::World3d(_) | DirectGpuScenePass::PbrScene(_)
+    ) {
+        mtl_send_void_usize(
+            encoder,
+            sel.set_front_facing_winding as *mut c_void,
+            MTL_WINDING_COUNTER_CLOCKWISE,
+        );
     }
     match scene_pass {
         DirectGpuScenePass::OceanFluid(ocean) => {

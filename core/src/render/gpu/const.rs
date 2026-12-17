@@ -1422,9 +1422,9 @@ fragment float4 euv_scene_3d_mesh_frag(
     float metallic = clamp(in.base_metallic.w, 0.0, 1.0);
     float roughness = clamp(in.emissive_rough.w, 0.05, 1.0);
     float3 emissive = (in.submat_mode > 1.5 && in.submat_mode < 2.5) ? base_col * 1.65 : in.emissive_rough.rgb;
-    float env_boost = 0.95;
-    float clearcoat = (in.detail_mode < 0.5 && in.submat_mode < 1.5 && (metallic > 0.22 || roughness < 0.36)) ? 0.85 : 0.0;
-    float surface_ao = mix(0.56, 1.0, smoothstep(0.0, 1.85, max(in.world_pos.y, 0.0)));
+    float env_boost = 0.92;
+    float clearcoat = 0.0;
+    float surface_ao = 1.0;
     float3 local_lamp_light = float3(0.0);
     float water_surface = 0.0;
     float water_is_ocean = 0.0;
@@ -1846,13 +1846,13 @@ fragment float4 euv_scene_3d_mesh_frag(
                 float fw_fy_s = max(fw_y_w / 3.45, 0.0005);
                 float pane_w = euv_box_pulse(su_s, 0.11, 0.89, fw_su_s) * euv_box_band(fy_s, 0.18, 0.89, fw_fy_s) * dist_fade;
                 float sh = euv_scene_hash(float2(floor(su_s), 7.0));
-                float3 shop_glow = (sh < 0.40) ? float3(1.24, 0.82, 0.38) : ((sh < 0.62) ? float3(0.30, 0.92, 1.24) : ((sh < 0.80) ? float3(1.18, 0.34, 0.72) : float3(0.0)));
+                float3 shop_glow = (sh < 0.40) ? float3(1.18, 0.78, 0.36) : ((sh < 0.62) ? float3(0.28, 0.88, 1.18) : ((sh < 0.80) ? float3(1.12, 0.32, 0.68) : float3(0.0)));
                 float shop_coh = 1.0 - smoothstep(0.08, 0.22, max(fw_su_s, fw_fy_s));
-                float3 shop_eff = mix(float3(0.77, 0.59, 0.55), shop_glow, shop_coh);
+                float3 shop_eff = mix(float3(0.74, 0.56, 0.52), shop_glow, shop_coh);
                 base_col = mix(arch_wall_col * 0.72, base_col * 0.40, pane_w);
-                emissive += shop_eff * (pane_w * mix(0.84, 0.58 + 0.56 * (1.0 - fy_s), shop_coh) * 0.96);
+                emissive += shop_eff * (pane_w * mix(0.82, 0.55 + 0.55 * (1.0 - fy_s), shop_coh) * 0.96);
                 roughness = mix(arch_wall_rough, mix(0.24, 0.12, shop_coh), pane_w);
-                env_boost = mix(0.95, 1.55, pane_w);
+                env_boost = mix(0.92, 1.50, pane_w);
             } else {
                 float su = u_coord * 0.48;
                 float sy = world_y * 0.33;
@@ -1871,30 +1871,30 @@ fragment float4 euv_scene_3d_mesh_frag(
                 float spandrel = mix(0.70, 0.88, euv_box_pulse(sy, 0.14, 0.88, fw_sy));
                 float3 wall_base = mix(arch_wall_col, base_col * spandrel, is_glass_tower);
                 float ch = euv_scene_hash(float2(floor(su), floor(sy)));
-                float room_lvl = 0.70 + fract(ch * 17.3) * 0.46;
+                float room_lvl = 0.68 + fract(ch * 17.3) * 0.45;
                 float blind_grad = clamp(0.48 + 0.66 * (1.0 - fy_win), 0.38, 1.14);
                 float cell_detail = 1.0 - smoothstep(0.10, 0.28, max(fw_su, fw_sy));
                 float eff_blind = mix(0.81, blind_grad, cell_detail);
                 float3 cell_em = float3(0.0);
-                float cell_glass_mul = clamp(0.34 + 0.22 * fy_win, 0.30, 0.60);
+                float cell_glass_mul = clamp(0.36 + 0.22 * fy_win, 0.32, 0.62);
                 if (ch < 0.22) {
                     cell_glass_mul = 0.86;
-                    cell_em = float3(1.28, 0.88, 0.44) * (room_lvl * eff_blind);
+                    cell_em = float3(1.24, 0.86, 0.42) * (room_lvl * eff_blind);
                 } else if (ch < 0.33) {
                     cell_glass_mul = 0.84;
-                    cell_em = float3(0.30, 0.90, 1.28) * (room_lvl * eff_blind);
+                    cell_em = float3(0.28, 0.86, 1.24) * (room_lvl * eff_blind);
                 } else if (ch < 0.42) {
                     cell_glass_mul = 0.88;
-                    cell_em = float3(0.98, 0.96, 0.90) * (room_lvl * eff_blind * 0.84);
+                    cell_em = float3(0.96, 0.94, 0.88) * (room_lvl * eff_blind * 0.82);
                 } else if (ch < 0.50) {
                     cell_glass_mul = 0.84;
-                    cell_em = float3(1.10, 0.36, 0.74) * (room_lvl * eff_blind * 0.88);
+                    cell_em = float3(1.06, 0.34, 0.72) * (room_lvl * eff_blind * 0.86);
                 }
-                float3 mean_em = float3(0.36, 0.29, 0.26);
+                float3 mean_em = float3(0.35, 0.28, 0.25);
                 base_col = mix(wall_base, base_col * mix(0.65, cell_glass_mul, cell_detail), pane_w);
                 emissive += mix(mean_em, cell_em, cell_detail) * pane_w;
                 roughness = mix(arch_wall_rough, mix(0.26, 0.10, cell_detail), pane_w);
-                env_boost = mix(mix(0.72, 1.05, is_glass_tower), 1.65, pane_w);
+                env_boost = mix(mix(0.72, 1.05, is_glass_tower), 1.60, pane_w);
             }
         }
         float toksvig_r = sqrt(clamp(fw_n_len * 0.5, 0.0, 0.35));
@@ -2121,6 +2121,12 @@ fragment float4 euv_scene_3d_mesh_frag(
         float om_r = 1.0 - ndv_r;
         float fres_r = 0.02 + 0.98 * (om_r * om_r * om_r * om_r * om_r);
         out_alpha = clamp(max(depth_t * 0.88 + 0.14, fres_r * 0.92 + water_foam * 0.90), 0.16, 0.95) * mouth_fade;
+    } else if (in.detail_mode < 0.5 && in.submat_mode < 1.5) {
+        surface_ao = mix(0.62, 1.0, smoothstep(0.05, 0.72, in.world_pos.y));
+        if (metallic > 0.22 || roughness < 0.36) {
+            clearcoat = 0.85;
+            env_boost = 0.95;
+        }
     }
     float3 dndx = dfdx(norm);
     float3 dndy = dfdy(norm);
@@ -2451,6 +2457,11 @@ pub(crate) const MTL_INDEX_TYPE_UINT32: usize = 1;
 pub(crate) const MTL_TEXTURE_TYPE_2D: usize = 2;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_SEL_SET_VIEWPORT: &str = "setViewport:\0";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_SEL_SET_FRONT_FACING_WINDING: &str = "setFrontFacingWinding:\0";
+/// Metal `MTLWindingCounterClockwise` (`1`) aligning `[[front_facing]]` with OpenGL/WebGL2 `GL_CCW`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_WINDING_COUNTER_CLOCKWISE: usize = 1;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_SEL_COMMIT: &str = "commit\0";
 #[cfg(any(target_os = "macos", target_os = "ios"))]

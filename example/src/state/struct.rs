@@ -89,6 +89,9 @@ pub struct RenderWindowSignals {
     /// Per-permission status map across all 14 `SystemPermission` categories.
     #[get(type(copy))]
     pub(crate) permission_statuses: Signal<Vec<PermissionStatus>>,
+    /// Per-permission acquired capability telemetry snapshots across all 14 `SystemPermission` categories.
+    #[get(type(copy))]
+    pub(crate) permission_info_snapshots: Signal<Vec<String>>,
 }
 
 /// Lazily initialized signals powering the `/forms` showcase page.

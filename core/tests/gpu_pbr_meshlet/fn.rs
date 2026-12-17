@@ -1031,7 +1031,7 @@ fn gpu_ocean_and_racing_shaders_enforce_nyquist_toksvig_and_realistic_palette_pa
             MSL_GPU_SCENE_SHADER,
             "in.detail_mode < 0.5 && in.submat_mode < 1.5",
             "cc_ndf * cc_f * 0.25 * clearcoat",
-            "? 0.85 : 0.0",
+            "clearcoat = 0.85",
         ),
         (
             GLSL_ES3_SCENE_3D_MESH_FRAG,

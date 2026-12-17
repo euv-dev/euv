@@ -932,6 +932,16 @@ fn update_game_pointer_aim(
             active,
             valid: true,
         });
+    } else if active && current.get_active() {
+        let clamped: Point = Point::new(
+            local.get_x().clamp(0.0, bounds.get_width().max(1.0)),
+            local.get_y().clamp(0.0, bounds.get_height().max(1.0)),
+        );
+        state.get_game_pointer_state().set(Game2dPointerState {
+            position: clamped,
+            active: true,
+            valid: true,
+        });
     } else if current.get_active() {
         let mut next: Game2dPointerState = current;
         next.set_active(false);

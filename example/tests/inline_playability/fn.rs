@@ -734,3 +734,254 @@ fn extreme_viewports_render_without_panics_and_one_visible_fullscreen_enter() {
     }
     ReactiveRuntime::reset();
 }
+
+fn measure_game2d_touch_travel(app_ref: &mut App, st: &ShowcaseState) -> f32 {
+    dispatch_key(app_ref, KeyCode::Character('r'));
+    let _: FrameStats = app_ref.step_game_frame(1.0 / 60.0).unwrap();
+    release_key(app_ref, KeyCode::Character('r'));
+    let bounds: Rect = primary_viewport_bounds(app_ref, st, ROUTE_GAME);
+    let start_stats: Game2dPlayabilityStats = st.get_game_playability_stats().get();
+    let touch_start: Point = Point::new(
+        bounds.get_x() + bounds.get_width() * 0.35,
+        bounds.get_y() + bounds.get_height() * 0.50,
+    );
+    let touch_drag: Point = Point::new(
+        bounds.get_x() + bounds.get_width() * 0.80,
+        bounds.get_y() + bounds.get_height() * 0.25,
+    );
+    let touch_center: Point = Point::new(
+        bounds.get_x() + bounds.get_width() * 0.50,
+        bounds.get_y() + bounds.get_height() * 0.50,
+    );
+    let touch_oob: Point = Point::new(
+        bounds.get_x() + bounds.get_width() + 40.0,
+        bounds.get_y() + bounds.get_height() * 0.25,
+    );
+    let window_id: WindowId = app_ref.get_window_state().get_id();
+    app_ref.dispatch_window_event(WindowEvent::PointerDown(
+        window_id,
+        PointerEvent::touch(1, touch_center.get_x(), touch_center.get_y()),
+    ));
+    let _: FrameStats = app_ref.step_game_frame(1.0 / 60.0).unwrap();
+    app_ref.dispatch_window_event(WindowEvent::PointerUp(
+        window_id,
+        PointerEvent::touch(1, touch_center.get_x(), touch_center.get_y()),
+    ));
+    let _: FrameStats = app_ref.step_game_frame(1.0 / 60.0).unwrap();
+    app_ref.dispatch_window_event(WindowEvent::PointerDown(
+        window_id,
+        PointerEvent::touch(1, touch_start.get_x(), touch_start.get_y()),
+    ));
+    let _: FrameStats = app_ref.step_game_frame(1.0 / 60.0).unwrap();
+    app_ref.dispatch_window_event(WindowEvent::PointerMove(
+        window_id,
+        PointerEvent::touch(1, touch_drag.get_x(), touch_drag.get_y()),
+    ));
+    for _ in 0..14 {
+        let _: FrameStats = app_ref.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app_ref.dispatch_window_event(WindowEvent::PointerMove(
+        window_id,
+        PointerEvent::touch(1, touch_oob.get_x(), touch_oob.get_y()),
+    ));
+    for _ in 0..4 {
+        let _: FrameStats = app_ref.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app_ref.dispatch_window_event(WindowEvent::PointerUp(
+        window_id,
+        PointerEvent::touch(1, touch_oob.get_x(), touch_oob.get_y()),
+    ));
+    let _: FrameStats = app_ref.step_game_frame(1.0 / 60.0).unwrap();
+    let end_stats: Game2dPlayabilityStats = st.get_game_playability_stats().get();
+    (end_stats.get_player_x() - start_stats.get_player_x())
+        .hypot(end_stats.get_player_y() - start_stats.get_player_y())
+}
+
+fn invoke_permission_button_click(app_ref: &mut App, nid: NodeId) {
+    let handler_opt: Option<EventHandler> = app_ref.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(nid).and_then(|node_entry: &SceneNode| {
+                node_entry
+                    .get_handlers()
+                    .handler_for(&EventKind::Click(Point::default()))
+            })
+        },
+        None,
+    );
+    if let Some(handler) = handler_opt
+        && let Ok(mut cb) = handler.try_borrow_mut()
+    {
+        cb(&Event::new(nid, EventKind::Click(Point::default())));
+    }
+    let _: FrameStats = app_ref.step_frame().unwrap();
+}
+
+#[test]
+fn game_touch_drag_moves_player_in_inline_and_fullscreen() {
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    enter_route(&mut app, &state, ROUTE_GAME, 5);
+    let inline_travel: f32 = measure_game2d_touch_travel(&mut app, &state);
+    assert!(
+        inline_travel > 25.0,
+        "expected inline 2D touch drag to move player >25px, moved {inline_travel:.2}px"
+    );
+    let enter_point: Point = find_a11y_center(&app, "Fullscreen");
+    let _: FrameStats = click_at(&mut app, enter_point);
+    for _ in 0..6 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(state.get_game_fullscreen_open().get_untracked());
+    let fs_travel: f32 = measure_game2d_touch_travel(&mut app, &state);
+    assert!(
+        fs_travel > 25.0,
+        "expected fullscreen 2D touch drag to move player >25px, moved {fs_travel:.2}px"
+    );
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn window_permissions_request_and_deny_display_acquired_info() {
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 900, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    enter_route(&mut app, &state, ROUTE_WINDOW, 4);
+    assert_eq!(
+        state.get_permission_info_snapshots().get_untracked().len(),
+        14
+    );
+    let _: FrameStats = click_label(&mut app, "Request Camera Permission");
+    let cam_line: String = state.get_camera_perm_status().get_untracked();
+    assert!(
+        cam_line.contains("Acquired:"),
+        "expected Camera permission card to show acquired capability info, got: {cam_line}"
+    );
+    let cam_slot: String = state.get_permission_info_snapshots().get_untracked()[0].clone();
+    assert!(
+        cam_slot.contains("Acquired:") && cam_slot.contains("1080p@30"),
+        "expected Camera matrix slot to sync acquired info, got: {cam_slot}"
+    );
+    SystemCapabilities::cache_clipboard_text("euv-round3-clipboard-probe");
+    let mut request_nodes: Vec<NodeId> = Vec::new();
+    let mut deny_nodes: Vec<NodeId> = Vec::new();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if let Some(a11y) = node.a11y_props_ref() {
+                    if a11y.get_label() == "Request" {
+                        request_nodes.push(nid);
+                    } else if a11y.get_label() == "Deny" {
+                        deny_nodes.push(nid);
+                    }
+                }
+            }
+        },
+        (),
+    );
+    assert_eq!(request_nodes.len(), 14);
+    assert_eq!(deny_nodes.len(), 14);
+    for &req_nid in request_nodes.iter() {
+        invoke_permission_button_click(&mut app, req_nid);
+    }
+    let after_req_infos: Vec<String> = state.get_permission_info_snapshots().get_untracked();
+    for (idx, info) in after_req_infos.iter().enumerate() {
+        assert!(
+            info.contains("Acquired:") || info.contains("Unsupported on"),
+            "permission slot {idx} missing acquired capability readout: {info}"
+        );
+    }
+    assert!(
+        after_req_infos[11].contains("Acquired:")
+            && (after_req_infos[11].contains("clipboard")
+                || after_req_infos[11].contains("Clipboard")),
+        "expected ClipboardRead acquired readout, got: {}",
+        after_req_infos[11]
+    );
+    invoke_permission_button_click(&mut app, deny_nodes[1]);
+    let after_deny_mic: String = state.get_permission_info_snapshots().get_untracked()[1].clone();
+    assert!(
+        after_deny_mic.contains("Access Denied"),
+        "expected Denied readout for Microphone, got: {after_deny_mic}"
+    );
+    assert_eq!(
+        state.get_permission_statuses().get_untracked()[1],
+        PermissionStatus::Denied
+    );
+    assert!(format_clipboard_acquired_info(None, "clipboard-read").contains("clipboard empty"));
+    assert!(
+        format_clipboard_acquired_info(Some(String::new()), "clipboard-read")
+            .contains("clipboard empty")
+    );
+    assert!(
+        format_clipboard_acquired_info(Some("short\ntext".to_string()), "clipboard-read")
+            .contains("short text")
+    );
+    assert!(format_clipboard_acquired_info(Some("x".repeat(64)), "clipboard-read").contains("..."));
+    let ctx_ref: &Context = app.get_context();
+    let unsup_desc: PermissionDescriptor = PermissionDescriptor::new(
+        SystemPermission::Bluetooth,
+        PlatformKind::Web,
+        "bluetooth".to_string(),
+        "test".to_string(),
+        PermissionStatus::Unsupported,
+    );
+    assert!(
+        collect_acquired_permission_info(
+            SystemPermission::Bluetooth,
+            &unsup_desc,
+            PlatformKind::Web,
+            ctx_ref
+        )
+        .contains("Unsupported on")
+    );
+    let denied_desc: PermissionDescriptor = PermissionDescriptor::new(
+        SystemPermission::Camera,
+        PlatformKind::MacOs,
+        "camera".to_string(),
+        "test".to_string(),
+        PermissionStatus::Denied,
+    );
+    assert!(
+        collect_acquired_permission_info(
+            SystemPermission::Camera,
+            &denied_desc,
+            PlatformKind::MacOs,
+            ctx_ref
+        )
+        .contains("Access Denied")
+    );
+    let restricted_desc: PermissionDescriptor = PermissionDescriptor::new(
+        SystemPermission::Camera,
+        PlatformKind::MacOs,
+        "camera".to_string(),
+        "test".to_string(),
+        PermissionStatus::Restricted,
+    );
+    assert!(
+        collect_acquired_permission_info(
+            SystemPermission::Camera,
+            &restricted_desc,
+            PlatformKind::MacOs,
+            ctx_ref
+        )
+        .contains("Access Restricted")
+    );
+    assert!(!update_permission_vec_slot(
+        state.get_permission_info_snapshots(),
+        99,
+        "oob".to_string()
+    ));
+    SystemCapabilities::clear_clipboard_cache();
+    ReactiveRuntime::reset();
+}

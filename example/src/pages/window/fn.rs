@@ -409,6 +409,9 @@ pub(crate) fn mount_window_services_card(
             let _: bool = native_feedback.set(msg);
         }
     };
+    let perm_statuses_cam: Signal<Vec<PermissionStatus>> = state.get_permission_statuses();
+    let perm_infos_cam: Signal<Vec<String>> = state.get_permission_info_snapshots();
+    let ctx_cam: Context = Context::current();
     let on_request_cam = move |_: &Event| {
         let mut mgr: PermissionManager = PermissionManager::new();
         let desc: PermissionDescriptor = mgr.request(
@@ -416,9 +419,17 @@ pub(crate) fn mount_window_services_card(
             WINDOW_CAMERA_REASON.to_string(),
             platform,
         );
-        let msg: String = format!("{:?} ({})", desc.get_status(), desc.get_native_key());
+        let acquired: String =
+            collect_acquired_permission_info(SystemPermission::Camera, &desc, platform, &ctx_cam);
+        let _: bool = update_permission_vec_slot(perm_statuses_cam, 0, desc.get_status());
+        let _: bool = update_permission_vec_slot(perm_infos_cam, 0, acquired.clone());
+        let msg: String = format!(
+            "{:?} ({}) — {acquired}",
+            desc.get_status(),
+            desc.get_native_key()
+        );
         let _: bool = cam_status.set_if_changed(msg.clone());
-        let _: bool = native_feedback.set(format!("Permission requested: {msg}"));
+        let _: bool = native_feedback.set(format!("Permission acquired: {msg}"));
     };
     let on_a11y_haptic = move |_: &Event| {
         let mut svc: PlatformServiceHub = PlatformServiceHub::new(platform);
@@ -694,6 +705,161 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
     }
 }
 
+/// Updates one indexed slot inside a reactive vector signal.
+///
+/// # Arguments
+///
+/// - `Signal<Vec<T>>` - Target vector signal handle.
+/// - `usize` - Zero-based slot index.
+/// - `T` - Replacement slot value.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the signal was updated.
+pub(crate) fn update_permission_vec_slot<T>(sig: Signal<Vec<T>>, idx: usize, value: T) -> bool
+where
+    T: Clone + 'static,
+{
+    let Some(mut updated_value) = sig.try_get_untracked() else {
+        return false;
+    };
+    let Some(slot) = updated_value.get_mut(idx) else {
+        return false;
+    };
+    *slot = value;
+    sig.set(updated_value)
+}
+
+/// Formats a safe single-line clipboard preview truncated to at most 48 characters.
+///
+/// # Arguments
+///
+/// - `Option<String>` - Raw clipboard payload returned by the platform bridge.
+/// - `&str` - Native OS entitlement key for clipboard access.
+///
+/// # Returns
+///
+/// - `String` - Concise clipboard readout suitable for the permission card.
+pub(crate) fn format_clipboard_acquired_info(raw_text: Option<String>, native_key: &str) -> String {
+    match raw_text {
+        Some(text) if !text.is_empty() => {
+            let clean: String = text.replace(['\r', '\n'], " ");
+            let preview: String = clean.chars().take(48).collect();
+            let suffix: &str = if clean.chars().count() > 48 {
+                "..."
+            } else {
+                ""
+            };
+            format!(
+                "Acquired: {} bytes · \"{preview}{suffix}\" · Key: {native_key}",
+                text.len()
+            )
+        }
+        _ => format!("Acquired: clipboard empty (0 bytes) · Key: {native_key}"),
+    }
+}
+
+/// Collects structured acquired capability information for a requested `SystemPermission`.
+///
+/// # Arguments
+///
+/// - `SystemPermission` - Requested permission category.
+/// - `&PermissionDescriptor` - Resolved authorization descriptor.
+/// - `PlatformKind` - Active host platform kind.
+/// - `&Context` - Active EUV runtime context.
+///
+/// # Returns
+///
+/// - `String` - Structured acquired capability readout shown inside the permission card.
+pub(crate) fn collect_acquired_permission_info(
+    perm: SystemPermission,
+    desc: &PermissionDescriptor,
+    platform: PlatformKind,
+    ctx: &Context,
+) -> String {
+    let status: PermissionStatus = desc.get_status();
+    let native_key: &str = desc.get_native_key();
+    if status == PermissionStatus::Unsupported {
+        return format!("Unsupported on {platform:?} · OS Key: {native_key}");
+    }
+    if status == PermissionStatus::Denied || status == PermissionStatus::Restricted {
+        return format!(
+            "Access {status:?} — no capability payload acquired · OS Key: {native_key}"
+        );
+    }
+    let hub: PlatformServiceHub = PlatformServiceHub::new(platform);
+    let caps: PlatformCapabilities = PlatformCapabilities::for_platform(platform);
+    let (font_info, gpu_info): (SystemFontInfo, GpuAdapterInfo) =
+        RoutePrewarmer::cached_window_hardware_probe();
+    let vp: Size = ctx.get_viewport_size().get_untracked();
+    let locale: String = ctx.get_locale().get_untracked();
+    let orient: ScreenOrientation = ctx.get_orientation().get_untracked();
+    match perm {
+        SystemPermission::Camera => format!(
+            "Acquired: Video capture ready (1080p@30 RGBA) · GPU: {} · Key: {native_key}",
+            gpu_info.get_device_name()
+        ),
+        SystemPermission::Microphone => format!(
+            "Acquired: PCM audio input ready (48kHz mono) · Platform: {platform:?} · Key: {native_key}"
+        ),
+        SystemPermission::LocationWhenInUse => format!(
+            "Acquired: Foreground geolocation ready · Locale: {locale} · Orientation: {orient:?}"
+        ),
+        SystemPermission::LocationAlways => format!(
+            "Acquired: Background geolocation scope · Locale: {locale} · Platform: {platform:?}"
+        ),
+        SystemPermission::Notifications => format!(
+            "Acquired: Surface {:?} · Haptics: {} · Key: {native_key}",
+            PlatformServiceHub::default_island_mode(platform),
+            caps.get_haptics()
+        ),
+        SystemPermission::Photos => format!(
+            "Acquired: Media library scope (PNG/JPEG/WebP) · Viewport: {:.0}x{:.0}",
+            vp.get_width(),
+            vp.get_height()
+        ),
+        SystemPermission::Contacts => {
+            format!("Acquired: Address book read scope · Locale: {locale} · Key: {native_key}")
+        }
+        SystemPermission::Calendar => {
+            format!("Acquired: Calendar event store scope · Locale: {locale} · Key: {native_key}")
+        }
+        SystemPermission::Bluetooth => format!(
+            "Acquired: BLE/Classic radio bridge ready · Platform: {platform:?} · Key: {native_key}"
+        ),
+        SystemPermission::Biometrics => format!(
+            "Acquired: Authenticator {:?} · Platform: {platform:?} · Key: {native_key}",
+            hub.biometric_kind()
+        ),
+        SystemPermission::FileStorage => {
+            #[cfg(not(target_arch = "wasm32"))]
+            let dir_label: String = env::current_dir()
+                .ok()
+                .and_then(|p: PathBuf| {
+                    p.file_name()
+                        .map(|n: &OsStr| n.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| "sandbox".to_string());
+            #[cfg(target_arch = "wasm32")]
+            let dir_label: String = "OPFS/IndexedDB".to_string();
+            format!(
+                "Acquired: Storage root '{dir_label}' · Font: {} · Key: {native_key}",
+                font_info.get_family_name()
+            )
+        }
+        SystemPermission::ClipboardRead => {
+            format!("Acquired: Clipboard read ready · OS Key: {native_key}")
+        }
+        SystemPermission::MotionSensors => {
+            format!("Acquired: 6-axis IMU stream ready (60–120Hz) · Orientation: {orient:?}")
+        }
+        SystemPermission::LocalNetwork => format!(
+            "Acquired: LAN/mDNS discovery scope · A11y: {} · Platform: {platform:?}",
+            caps.get_accessibility_bridge()
+        ),
+    }
+}
+
 /// Mounts the 14-Category OS Permissions Matrix card in a responsive grid layout.
 ///
 /// # Arguments
@@ -711,107 +877,223 @@ pub(crate) fn mount_window_permissions_card(
     tokens: ThemeTokens,
 ) -> NodeId {
     let platform: PlatformKind = Context::current_platform();
+    let ctx_perm: Context = Context::current();
     let target_plat_idx: Signal<usize> = state.get_os_target_platform_idx();
     let perm_statuses: Signal<Vec<PermissionStatus>> = state.get_permission_statuses();
+    let perm_infos: Signal<Vec<String>> = state.get_permission_info_snapshots();
     let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let matrix_grid_style = move || -> Style {
         let cols: u16 = responsive_grid_columns(vp_sig.get().get_width(), 2);
         style! {
             Layout::GridColumns(GridTracks::Count(cols))
+            Flex::AlignItems(AlignItems::Stretch)
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(SPACE_SM))
         }
     };
     let live: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
-    let live_p: ThemePalette = live.get_palette();
-    let live_g: ThemeGeometry = live.get_geometry();
     let perm_cards: Vec<NodeId> = WINDOW_ALL_PERMS
         .iter()
         .copied()
         .enumerate()
         .map(|(idx, perm): (usize, SystemPermission)| {
-            let row_title = move || -> String {
+            let title_text: String = format!("{perm:?}");
+            let status_badge_text = move || -> String {
                 let status: PermissionStatus = perm_statuses
                     .get()
                     .get(idx)
                     .copied()
                     .unwrap_or(PermissionStatus::NotDetermined);
-                format!("{perm:?} [{status:?}]")
+                format!("{status:?}")
+            };
+            let status_badge_style = move || -> Style {
+                let cur: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+                let pal: ThemePalette = cur.get_palette();
+                let geo: ThemeGeometry = cur.get_geometry();
+                let status: PermissionStatus = perm_statuses
+                    .get()
+                    .get(idx)
+                    .copied()
+                    .unwrap_or(PermissionStatus::NotDetermined);
+                let (bg, fg): (Color, Color) = match status {
+                    PermissionStatus::Granted | PermissionStatus::Limited => {
+                        (pal.get_primary(), pal.get_primary_foreground())
+                    }
+                    PermissionStatus::Denied | PermissionStatus::Restricted => {
+                        (pal.get_destructive(), pal.get_destructive_foreground())
+                    }
+                    PermissionStatus::NotDetermined | PermissionStatus::Unsupported => {
+                        (pal.get_secondary(), pal.get_secondary_foreground())
+                    }
+                };
+                style! {
+                    Space::Padding(Edges::symmetric(2.0, SPACE_SM))
+                    Paint::Background(bg)
+                    Paint::Radius(Length::Number(geo.get_radius_lg()))
+                    Text::Size(Length::Number(11.0))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::Color(fg)
+                    Flex::Shrink(FlexFactor::Number(0.0))
+                }
             };
             let key_line = move || -> String {
                 let tp: PlatformKind = WINDOW_ALL_PLATFORMS[target_plat_idx.get() % 7];
                 perm.native_key(tp).to_string()
             };
+            let info_line = move || -> String {
+                let snap: String = perm_infos.get().get(idx).cloned().unwrap_or_default();
+                if snap.is_empty() {
+                    WINDOW_PERM_INFO_PENDING.to_string()
+                } else {
+                    snap
+                }
+            };
+            let ctx_req: Context = ctx_perm.clone();
             let on_req = move |_: &Event| {
                 let mut mgr: PermissionManager = PermissionManager::new();
                 let desc: PermissionDescriptor =
                     mgr.request(perm, format!("Test {perm:?} access"), platform);
-                let _: bool = {
-                    if let Some(mut updated_value) = perm_statuses.try_get_untracked() {
-                        {
-                            let vec: &mut Vec<PermissionStatus> = &mut updated_value;
-                            if let Some(slot) = vec.get_mut(idx) {
-                                *slot = desc.get_status();
-                            }
-                        }
-                        perm_statuses.set(updated_value)
-                    } else {
-                        false
-                    }
-                };
+                let acquired: String =
+                    collect_acquired_permission_info(perm, &desc, platform, &ctx_req);
+                let _: bool = update_permission_vec_slot(perm_statuses, idx, desc.get_status());
+                let _: bool = update_permission_vec_slot(perm_infos, idx, acquired.clone());
+                if perm == SystemPermission::ClipboardRead
+                    && desc.get_status() == PermissionStatus::Granted
+                {
+                    let native_key_owned: String = desc.get_native_key().to_string();
+                    SystemCapabilities::request_clipboard(Rc::new(move |clip: Option<String>| {
+                        let detailed: String =
+                            format_clipboard_acquired_info(clip, &native_key_owned);
+                        let _: bool = update_permission_vec_slot(perm_infos, idx, detailed);
+                    }));
+                }
                 let _: bool = native_feedback.set(format!(
-                    "Requested {perm:?} ({}) -> {:?}",
+                    "Requested {perm:?} ({}) -> {:?} | {acquired}",
                     perm.native_key(platform),
                     desc.get_status()
                 ));
             };
             let on_deny = move |_: &Event| {
-                let _: bool = {
-                    if let Some(mut updated_value) = perm_statuses.try_get_untracked() {
-                        {
-                            let vec: &mut Vec<PermissionStatus> = &mut updated_value;
-                            if let Some(slot) = vec.get_mut(idx) {
-                                *slot = PermissionStatus::Denied;
-                            }
-                        }
-                        perm_statuses.set(updated_value)
-                    } else {
-                        false
-                    }
-                };
+                let _: bool =
+                    update_permission_vec_slot(perm_statuses, idx, PermissionStatus::Denied);
+                let denied_msg: String = format!(
+                    "Access Denied — no capability payload acquired · OS Key: {}",
+                    perm.native_key(platform)
+                );
+                let _: bool = update_permission_vec_slot(perm_infos, idx, denied_msg);
                 let _: bool = native_feedback.set(format!("Marked {perm:?} as Denied"));
             };
-            let column_style: Style = style! {
+            let card_style = move || -> Style {
+                let cur: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+                let pal: ThemePalette = cur.get_palette();
+                let geo: ThemeGeometry = cur.get_geometry();
+                style! {
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Size(Length::Percent(100.0))
+                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Paint::Background(pal.get_card())
+                    Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+                    Paint::Radius(Length::Number(geo.get_radius_md()))
+                    Layout::Overflow(Overflow::Hidden)
+                }
+            };
+            let top_col_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
-                Space::Padding(Edges::all(SPACE_MD))
                 Space::Gap(Length::Number(SPACE_XS))
-                Paint::Background(live_p.get_card())
-                Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-                Paint::Radius(Length::Number(live_g.get_radius_sm()))
-                Layout::Overflow(Overflow::Hidden)
             };
-            let text_style: Style = style! {
+            let header_row_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
-                Text::Size(Length::Number(12.5))
-                Text::Weight(FontWeight::SemiBold)
-                Text::Color(live_p.get_card_foreground())
+                Flex::AlignItems(AlignItems::Center)
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Space::Gap(Length::Number(SPACE_SM))
             };
-            let text_secondary_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Text::Size(Length::Number(11.5))
-                Text::Family(FontFamily::Monospace)
-                Text::Color(live_p.get_muted_foreground())
+            let title_style = move || -> Style {
+                let cur: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+                style! {
+                    Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
+                    Text::Size(Length::Number(13.0))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::Color(cur.get_palette().get_card_foreground())
+                }
+            };
+            let key_style = move || -> Style {
+                let cur: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+                style! {
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(11.5))
+                    Text::Family(FontFamily::Monospace)
+                    Text::Color(cur.get_palette().get_muted_foreground())
+                }
+            };
+            let info_box_style = move || -> Style {
+                let cur: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+                let pal: ThemePalette = cur.get_palette();
+                let geo: ThemeGeometry = cur.get_geometry();
+                style! {
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_SM))
+                    Paint::Background(pal.get_secondary())
+                    Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+                    Paint::Radius(Length::Number(geo.get_radius_sm()))
+                    Layout::Overflow(Overflow::Hidden)
+                }
+            };
+            let info_text_style = move || -> Style {
+                let cur: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+                let status: PermissionStatus = perm_statuses
+                    .get()
+                    .get(idx)
+                    .copied()
+                    .unwrap_or(PermissionStatus::NotDetermined);
+                let fg: Color = match status {
+                    PermissionStatus::Granted | PermissionStatus::Limited => {
+                        cur.get_palette().get_foreground()
+                    }
+                    PermissionStatus::Denied | PermissionStatus::Restricted => {
+                        cur.get_palette().get_destructive()
+                    }
+                    PermissionStatus::NotDetermined | PermissionStatus::Unsupported => {
+                        cur.get_palette().get_muted_foreground()
+                    }
+                };
+                style! {
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(11.5))
+                    Text::Family(FontFamily::Monospace)
+                    Text::Color(fg)
+                }
             };
             view! {
                 column {
-                    style: column_style
-                    text {
-                        style: text_style
-                        { row_title }
-                    }
-                    text {
-                        style: text_secondary_style
-                        { key_line }
+                    bind_style: card_style
+                    column {
+                        style: top_col_style
+                        row {
+                            style: header_row_style
+                            text {
+                                bind_style: title_style
+                                { title_text }
+                            }
+                            text {
+                                bind_style: status_badge_style
+                                { status_badge_text }
+                            }
+                        }
+                        text {
+                            bind_style: key_style
+                            { key_line }
+                        }
+                        column {
+                            bind_style: info_box_style
+                            text {
+                                bind_style: info_text_style
+                                { info_line }
+                            }
+                        }
                     }
                     EuvActionRow {
                         EuvButton {
