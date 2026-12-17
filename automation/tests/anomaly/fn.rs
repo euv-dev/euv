@@ -1440,3 +1440,247 @@ fn anomaly_auditor_handles_zero_and_subpixel_viewports_without_panicking() {
         dispatch_ai_protocol_json(None, None, "{\"op\":\"verify_protocol\",\"suite\":\"ui\"}");
     assert!(resp_plain.contains("euv-verify-protocol/v1"));
 }
+
+#[test]
+fn round4_viewport_horizontal_overflow_row_alignment_and_excessive_blank_void_rules() {
+    assert_eq!(UI_ANOMALY_RULE_COUNT, 16);
+    assert_eq!(
+        UiAnomalyRule::ViewportHorizontalOverflow.code(),
+        "viewport_horizontal_overflow"
+    );
+    assert_eq!(
+        UiAnomalyRule::RowControlAlignmentDrift.code(),
+        "row_control_alignment_drift"
+    );
+    assert_eq!(
+        UiAnomalyRule::TextNativeBoxOverflow.code(),
+        "text_native_box_overflow"
+    );
+    assert_eq!(UiAnomalyRule::IdleLayoutJitter.code(), "idle_layout_jitter");
+    assert_eq!(
+        UiAnomalyRule::ExcessiveBlankVoid.code(),
+        "excessive_blank_void"
+    );
+    let viewport: Size = Size::new(360.0, 480.0);
+    let mut overflow_tree: SceneTree = SceneTree::default();
+    let root: NodeId = overflow_tree.get_root();
+    let root_style: Style = Style::default()
+        .column()
+        .width(Length::Number(360.0))
+        .height(Length::Number(480.0));
+    overflow_tree.set_style(root, root_style);
+    let wide_style: Style = Style::default()
+        .width(Length::Number(440.0))
+        .height(Length::Number(48.0))
+        .background(Color::rgb(37, 99, 235));
+    let wide_node: NodeId = overflow_tree.create_node(NodeKind::View, wide_style);
+    overflow_tree.append_child(root, wide_node);
+    let mut offscreen_abs_style: Style = Style::default()
+        .width(Length::Number(120.0))
+        .height(Length::Number(40.0))
+        .background(Color::rgb(37, 99, 235));
+    let _: &mut LayoutStyle = offscreen_abs_style
+        .get_mut_layout()
+        .set_position(Position::Absolute)
+        .set_left(Some(-200.0))
+        .set_top(Some(10.0));
+    let offscreen_abs: NodeId = overflow_tree.create_node(NodeKind::View, offscreen_abs_style);
+    overflow_tree.append_child(root, offscreen_abs);
+    let mut layout_engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = layout_engine.compute(&mut overflow_tree, viewport);
+    let default_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let overflow_report: UiAnomalyReport = UiAnomalyAuditor::audit_scene_tree(
+        &overflow_tree,
+        viewport,
+        SafeAreaInsets::default(),
+        COLOR_WHITE,
+        &default_cfg,
+    );
+    assert!(overflow_report.has_rule(UiAnomalyRule::ViewportHorizontalOverflow));
+    let disabled_cfg: UiAnomalyAuditConfig = default_cfg
+        .clone()
+        .with_viewport_horizontal_overflow(false)
+        .with_row_control_alignment_drift(false)
+        .with_text_native_box_overflow(false)
+        .with_excessive_blank_void(false);
+    assert!(!disabled_cfg.get_check_viewport_horizontal_overflow());
+    assert!(!disabled_cfg.get_check_row_control_alignment_drift());
+    assert!(!disabled_cfg.get_check_text_native_box_overflow());
+    assert!(!disabled_cfg.get_check_excessive_blank_void());
+    let suppressed_report: UiAnomalyReport = UiAnomalyAuditor::audit_scene_tree(
+        &overflow_tree,
+        viewport,
+        SafeAreaInsets::default(),
+        COLOR_WHITE,
+        &disabled_cfg,
+    );
+    assert!(!suppressed_report.has_rule(UiAnomalyRule::ViewportHorizontalOverflow));
+    let mut row_tree: SceneTree = SceneTree::default();
+    let row_root: NodeId = row_tree.get_root();
+    let mut row_style: Style = Style::default()
+        .row()
+        .width(Length::Number(360.0))
+        .height(Length::Number(80.0));
+    let _: &mut LayoutStyle = row_style
+        .get_mut_layout()
+        .set_align_items(AlignItems::Start)
+        .set_flex_wrap(FlexWrap::NoWrap);
+    row_tree.set_style(row_root, row_style);
+    let btn_a_style: Style = Style::default()
+        .width(Length::Number(80.0))
+        .height(Length::Number(32.0))
+        .background(Color::rgb(24, 24, 27));
+    let mut btn_b_style: Style = Style::default()
+        .width(Length::Number(80.0))
+        .height(Length::Number(32.0))
+        .background(Color::rgb(24, 24, 27));
+    let _: &mut LayoutStyle = btn_b_style
+        .get_mut_layout()
+        .set_margin(Edges::new(14.0, 0.0, 0.0, 8.0));
+    let btn_a: NodeId = row_tree.create_node(NodeKind::View, btn_a_style);
+    let btn_b: NodeId = row_tree.create_node(NodeKind::View, btn_b_style);
+    let _: Option<&mut SceneNode> = row_tree.get_node_mut(btn_a).map(|node: &mut SceneNode| {
+        node.set_a11y(Some(A11yProps::new(A11yRole::Button, "Alpha".to_string())))
+    });
+    let _: Option<&mut SceneNode> = row_tree.get_node_mut(btn_b).map(|node: &mut SceneNode| {
+        node.set_a11y(Some(A11yProps::new(A11yRole::Button, "Beta".to_string())))
+    });
+    row_tree.append_child(row_root, btn_a);
+    row_tree.append_child(row_root, btn_b);
+    let _: LayoutStats = layout_engine.compute(&mut row_tree, viewport);
+    let drift_cfg: UiAnomalyAuditConfig =
+        UiAnomalyAuditConfig::default().with_max_row_alignment_drift(4.0);
+    let drift_report: UiAnomalyReport = UiAnomalyAuditor::audit_scene_tree(
+        &row_tree,
+        viewport,
+        SafeAreaInsets::default(),
+        COLOR_WHITE,
+        &drift_cfg,
+    );
+    assert!(drift_report.has_rule(UiAnomalyRule::RowControlAlignmentDrift));
+    let mut void_tree: SceneTree = SceneTree::default();
+    let void_root: NodeId = void_tree.get_root();
+    let mut void_root_style: Style = Style::default()
+        .column()
+        .width(Length::Number(360.0))
+        .height(Length::Number(480.0));
+    let _: &mut LayoutStyle = void_root_style
+        .get_mut_layout()
+        .set_padding(Edges::new(200.0, 12.0, 12.0, 12.0));
+    void_tree.set_style(void_root, void_root_style);
+    let mut header_style: Style = Style::default()
+        .width(Length::Number(360.0))
+        .height(Length::Number(44.0))
+        .background(Color::rgb(245, 245, 245));
+    let _: &mut LayoutStyle = header_style
+        .get_mut_layout()
+        .set_position(Position::Fixed)
+        .set_left(Some(0.0))
+        .set_top(Some(0.0));
+    let header_node: NodeId = void_tree.create_node(NodeKind::View, header_style);
+    void_tree.append_child(void_root, header_node);
+    let mut body_text_style: Style = Style::default()
+        .width(Length::Number(240.0))
+        .height(Length::Number(24.0));
+    let _: &mut TextStyle = body_text_style
+        .get_mut_text()
+        .set_font_size(14.0)
+        .set_color(Color::rgb(24, 24, 27));
+    let body_text: NodeId = void_tree.create_node(
+        NodeKind::Text("Main body heading".to_string()),
+        body_text_style,
+    );
+    void_tree.append_child(void_root, body_text);
+    let _: LayoutStats = layout_engine.compute(&mut void_tree, viewport);
+    let strict_cfg: UiAnomalyAuditConfig =
+        UiAnomalyAuditConfig::strict().with_max_top_blank_void(120.0);
+    let void_report: UiAnomalyReport = UiAnomalyAuditor::audit_scene_tree(
+        &void_tree,
+        viewport,
+        SafeAreaInsets::default(),
+        COLOR_WHITE,
+        &strict_cfg,
+    );
+    assert!(void_report.has_rule(UiAnomalyRule::ExcessiveBlankVoid));
+    let zero_void: Vec<UiAnomalyFinding> = UiAnomalyAuditor::audit_excessive_blank_void(
+        &void_tree,
+        Size::new(0.0, 0.0),
+        SafeAreaInsets::default(),
+        120.0,
+    );
+    assert!(zero_void.is_empty());
+}
+
+#[test]
+fn round4_idle_layout_stability_detects_oscillation_and_accepts_steady_ui() {
+    let mut steady_app: App = headless_app(360, 240);
+    let _: NodeId = steady_app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(360.0))
+            Height::Size(Length::Number(240.0))
+            Paint::Background(COLOR_WHITE)
+        });
+        let child: NodeId = ctx.view(style! {
+            Width::Size(Length::Number(180.0))
+            Height::Size(Length::Number(36.0))
+            Paint::Background(Color::rgb(37, 99, 235))
+        });
+        ctx.append(root, child);
+        root
+    });
+    let mut steady_auto: UiAutomator<'_> = UiAutomator::new(&mut steady_app);
+    let steady_report: UiAnomalyReport = steady_auto
+        .audit_idle_layout_stability(4, ANOMALY_DEFAULT_IDLE_JITTER_TOLERANCE)
+        .expect("steady idle stability check must succeed");
+    assert!(steady_report.is_clean());
+    let void_empty: Vec<UiAnomalyFinding> = steady_auto.audit_excessive_blank_void(120.0);
+    assert!(void_empty.is_empty());
+    let nan_report: UiAnomalyReport = steady_auto
+        .audit_idle_layout_stability(2, f32::NAN)
+        .expect("nan tol fallback succeeds");
+    assert!(nan_report.is_clean());
+    let mut oscillating_app: App = headless_app(360, 240);
+    let osc_sig: Signal<u32> = Signal::new(0);
+    let osc_for_mount: Signal<u32> = osc_sig;
+    let _: NodeId = oscillating_app.mount(move || {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(360.0))
+            Height::Size(Length::Number(240.0))
+            Paint::Background(COLOR_WHITE)
+        });
+        let box_node: NodeId = ctx.view(Style::default());
+        ctx.append(root, box_node);
+        let osc_for_style: Signal<u32> = osc_for_mount;
+        ctx.bind_style(box_node, move || {
+            let phase: u32 = osc_for_style.get();
+            let top_gap: f32 = if phase.is_multiple_of(2) { 4.0 } else { 26.0 };
+            style! {
+                Width::Size(Length::Number(100.0))
+                Height::Size(Length::Number(28.0))
+                Space::Margin(Edges::new(top_gap, 0.0, 0.0, 4.0))
+                Paint::Background(Color::rgb(220, 38, 38))
+            }
+        });
+        let osc_for_canvas: Signal<u32> = osc_for_mount;
+        let canvas_node: NodeId = ctx.canvas(
+            style! {
+                Width::Size(Length::Number(20.0))
+                Height::Size(Length::Number(20.0))
+            },
+            move |_rect: Rect, _dl: &mut DisplayList| {
+                let next: u32 = osc_for_canvas.get_untracked().wrapping_add(1);
+                osc_for_canvas.set(next);
+            },
+        );
+        ctx.append(root, canvas_node);
+        root
+    });
+    let osc_report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_idle_layout_stability(&mut oscillating_app, 3, 0.5)
+            .expect("oscillating stability audit must execute");
+    assert!(osc_report.has_rule(UiAnomalyRule::IdleLayoutJitter));
+}

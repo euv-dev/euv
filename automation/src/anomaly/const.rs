@@ -20,6 +20,12 @@ pub const ANOMALY_DEFAULT_SIBLING_OVERLAP_TOLERANCE: f32 = 1.0;
 pub const ANOMALY_DEFAULT_EDGE_PROTRUSION_TOLERANCE: f32 = 1.0;
 /// Default tolerance in logical pixels for painted display-list `TextRun` overlap checks.
 pub const ANOMALY_DEFAULT_PAINTED_TEXT_OVERLAP_TOLERANCE: f32 = 2.0;
+/// Default maximum vertical center drift in logical pixels among sibling toolbar controls in a single horizontal row.
+pub const ANOMALY_DEFAULT_MAX_ROW_ALIGNMENT_DRIFT: f32 = 4.0;
+/// Default maximum unexpected top blank void in logical pixels before content begins below top chrome.
+pub const ANOMALY_DEFAULT_MAX_TOP_BLANK_VOID: f32 = 140.0;
+/// Default maximum bounds drift in logical pixels tolerated across consecutive idle frames.
+pub const ANOMALY_DEFAULT_IDLE_JITTER_TOLERANCE: f32 = 0.5;
 
 pub(crate) const RULE_CODE_CONTRAST_FLOOR: &str = "contrast_floor";
 pub(crate) const RULE_CODE_SIBLING_OVERLAP: &str = "sibling_overlap";
@@ -32,6 +38,11 @@ pub(crate) const RULE_CODE_REACTIVE_RENDER_COHERENCY: &str = "reactive_render_co
 pub(crate) const RULE_CODE_SCROLL_TRAP_WITHOUT_CHAINING: &str = "scroll_trap_without_chaining";
 pub(crate) const RULE_CODE_CLIPPED_OR_OVERFLOWING_CONTENT: &str = "clipped_or_overflowing_content";
 pub(crate) const RULE_CODE_SIBLING_CONTROL_HEIGHT_PARITY: &str = "sibling_control_height_parity";
+pub(crate) const RULE_CODE_VIEWPORT_HORIZONTAL_OVERFLOW: &str = "viewport_horizontal_overflow";
+pub(crate) const RULE_CODE_ROW_CONTROL_ALIGNMENT_DRIFT: &str = "row_control_alignment_drift";
+pub(crate) const RULE_CODE_TEXT_NATIVE_BOX_OVERFLOW: &str = "text_native_box_overflow";
+pub(crate) const RULE_CODE_IDLE_LAYOUT_JITTER: &str = "idle_layout_jitter";
+pub(crate) const RULE_CODE_EXCESSIVE_BLANK_VOID: &str = "excessive_blank_void";
 pub(crate) const CMD_LABEL_IMAGE: &str = "Image";
 pub(crate) const CMD_LABEL_LINE: &str = "Line";
 pub(crate) const CMD_LABEL_CIRCLE: &str = "Circle";

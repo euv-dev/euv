@@ -3,7 +3,7 @@ use super::*;
 /// Machine-readable rule codes for `UiAnomalyRule`.
 impl UiAnomalyRule {
     /// Complete ordered catalog of all UI anomaly rules.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 16] = [
         Self::EdgeFlushInset,
         Self::ClippedOrOverflowingContent,
         Self::SafeAreaCollision,
@@ -15,6 +15,11 @@ impl UiAnomalyRule {
         Self::DisplayListZOrder,
         Self::DualScrollRegion,
         Self::PaintedTextOverlap,
+        Self::ViewportHorizontalOverflow,
+        Self::RowControlAlignmentDrift,
+        Self::TextNativeBoxOverflow,
+        Self::IdleLayoutJitter,
+        Self::ExcessiveBlankVoid,
     ];
     /// Returns the stable snake_case machine code for this anomaly rule.
     ///
@@ -39,6 +44,11 @@ impl UiAnomalyRule {
             Self::DisplayListZOrder => RULE_CODE_DISPLAY_LIST_Z_ORDER,
             Self::DualScrollRegion => RULE_CODE_DUAL_SCROLL_REGION,
             Self::PaintedTextOverlap => RULE_CODE_PAINTED_TEXT_OVERLAP,
+            Self::ViewportHorizontalOverflow => RULE_CODE_VIEWPORT_HORIZONTAL_OVERFLOW,
+            Self::RowControlAlignmentDrift => RULE_CODE_ROW_CONTROL_ALIGNMENT_DRIFT,
+            Self::TextNativeBoxOverflow => RULE_CODE_TEXT_NATIVE_BOX_OVERFLOW,
+            Self::IdleLayoutJitter => RULE_CODE_IDLE_LAYOUT_JITTER,
+            Self::ExcessiveBlankVoid => RULE_CODE_EXCESSIVE_BLANK_VOID,
         }
     }
 }
@@ -205,6 +215,8 @@ impl Default for UiAnomalyAuditConfig {
             min_contrast_error: ANOMALY_DEFAULT_MIN_CONTRAST_ERROR,
             min_contrast_normal_text: ANOMALY_DEFAULT_MIN_CONTRAST_NORMAL_TEXT,
             max_control_height_delta: ANOMALY_DEFAULT_MAX_CONTROL_HEIGHT_DELTA,
+            max_row_alignment_drift: ANOMALY_DEFAULT_MAX_ROW_ALIGNMENT_DRIFT,
+            max_top_blank_void: ANOMALY_DEFAULT_MAX_TOP_BLANK_VOID,
             check_edge_flush_inset: true,
             check_clipped_overflow: true,
             check_safe_area_collision: true,
@@ -215,6 +227,10 @@ impl Default for UiAnomalyAuditConfig {
             check_display_list_z_order: true,
             check_dual_scroll_region: true,
             check_painted_text_overlap: true,
+            check_viewport_horizontal_overflow: true,
+            check_row_control_alignment_drift: true,
+            check_text_native_box_overflow: true,
+            check_excessive_blank_void: false,
             fail_on_warnings: false,
         }
     }
@@ -231,6 +247,7 @@ impl UiAnomalyAuditConfig {
     pub fn strict() -> Self {
         let mut config_spec: Self = Self::default();
         config_spec.set_fail_on_warnings(true);
+        config_spec.set_check_excessive_blank_void(true);
         config_spec
     }
 
@@ -311,6 +328,102 @@ impl UiAnomalyAuditConfig {
     #[must_use]
     pub fn with_painted_text_overlap(mut self, enabled: bool) -> Self {
         self.set_check_painted_text_overlap(enabled);
+        self
+    }
+
+    /// Enables or disables `ViewportHorizontalOverflow` auditing during tree walks.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `bool` - Whether to audit horizontal viewport overflow.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_viewport_horizontal_overflow(mut self, enabled: bool) -> Self {
+        self.set_check_viewport_horizontal_overflow(enabled);
+        self
+    }
+
+    /// Enables or disables `RowControlAlignmentDrift` auditing during tree walks.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `bool` - Whether to audit single-line horizontal row vertical alignment drift.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_row_control_alignment_drift(mut self, enabled: bool) -> Self {
+        self.set_check_row_control_alignment_drift(enabled);
+        self
+    }
+
+    /// Overrides the vertical center drift threshold for `RowControlAlignmentDrift`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `f32` - Maximum vertical center drift in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_max_row_alignment_drift(mut self, drift: f32) -> Self {
+        self.set_max_row_alignment_drift(drift);
+        self
+    }
+
+    /// Enables or disables automatic `TextNativeBoxOverflow` display-list auditing during `audit_app`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `bool` - Whether to audit native `TextRun` layout box fit.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_text_native_box_overflow(mut self, enabled: bool) -> Self {
+        self.set_check_text_native_box_overflow(enabled);
+        self
+    }
+
+    /// Enables or disables `ExcessiveBlankVoid` top-gap auditing during tree walks.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `bool` - Whether to audit unexpected top blank voids.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_excessive_blank_void(mut self, enabled: bool) -> Self {
+        self.set_check_excessive_blank_void(enabled);
+        self
+    }
+
+    /// Overrides the maximum allowed top blank void in logical pixels for `ExcessiveBlankVoid`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `f32` - Maximum top blank void in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_max_top_blank_void(mut self, void_px: f32) -> Self {
+        self.set_max_top_blank_void(void_px);
         self
     }
 }
@@ -620,7 +733,10 @@ impl UiAnomalyAuditor {
                     (app.get_last_rendered_revision(), 0, Vec::new()),
                 )
             });
-        if config.get_check_display_list_z_order() || config.get_check_painted_text_overlap() {
+        if config.get_check_display_list_z_order()
+            || config.get_check_painted_text_overlap()
+            || config.get_check_text_native_box_overflow()
+        {
             let draw_commands: &DisplayList = app.get_renderer().get_display_list();
             if !draw_commands.is_empty() {
                 let dl_scale: f32 = draw_commands.get_scale_factor();
@@ -648,6 +764,17 @@ impl UiAnomalyAuditor {
                                 use_native,
                             );
                         findings.extend(text_findings);
+                    }
+                    if config.get_check_text_native_box_overflow() {
+                        let box_fit_findings: Vec<UiAnomalyFinding> =
+                            Self::audit_text_native_box_fit_with_mode(
+                                draw_commands,
+                                region,
+                                dl_scale,
+                                config.get_painted_text_overlap_tolerance(),
+                                use_native,
+                            );
+                        findings.extend(box_fit_findings);
                     }
                 });
             }
@@ -1208,13 +1335,43 @@ impl UiAnomalyAuditor {
     ///
     /// # Returns
     ///
-    /// - `Vec<UiAnomalyFinding>` - All `PaintedTextOverlap` findings where native painted text exceeds its layout box.
+    /// - `Vec<UiAnomalyFinding>` - All `TextNativeBoxOverflow` findings where native painted text exceeds its layout box.
     #[must_use]
     pub fn audit_text_native_box_fit(
         display_list: &DisplayList,
         region: Rect,
         scale: f32,
         max_overflow_px: f32,
+    ) -> Vec<UiAnomalyFinding> {
+        Self::audit_text_native_box_fit_with_mode(
+            display_list,
+            region,
+            scale,
+            max_overflow_px,
+            true,
+        )
+    }
+
+    /// Checks whether any unclipped `DrawCommand::TextRun` line overflows its declared layout box width under native or deterministic text metrics.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DisplayList` - Compiled frame display list.
+    /// - `Rect` - Logical audit region in viewport coordinates.
+    /// - `f32` - Physical DPI scale factor used for text measurement.
+    /// - `f32` - Maximum permitted logical pixel overflow beyond `rect.get_width()`.
+    /// - `bool` - Whether native OS font glyph advances are active.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - All `TextNativeBoxOverflow` findings where painted text exceeds its layout box.
+    #[must_use]
+    pub fn audit_text_native_box_fit_with_mode(
+        display_list: &DisplayList,
+        region: Rect,
+        scale: f32,
+        max_overflow_px: f32,
+        use_native: bool,
     ) -> Vec<UiAnomalyFinding> {
         let mut findings: Vec<UiAnomalyFinding> = Vec::new();
         let safe_scale: f32 = if scale.is_finite() && scale > 0.25 {
@@ -1271,7 +1428,7 @@ impl UiAnomalyAuditor {
                         TextOverflow::Clip => None,
                     };
                     let layout: TextLayoutResult =
-                        SystemFontInfo::with_native_text_metrics(true, safe_scale, || {
+                        SystemFontInfo::with_native_text_metrics(use_native, safe_scale, || {
                             DeterministicTextMeasurer.measure(text, *style, max_w)
                         });
                     let mut worst_native_w: f32 = 0.0;
@@ -1284,7 +1441,7 @@ impl UiAnomalyAuditor {
                             line_text,
                             *style,
                             safe_scale,
-                            true,
+                            use_native,
                             &font_provider,
                             &mut advance_cache,
                         );
@@ -1292,7 +1449,7 @@ impl UiAnomalyAuditor {
                     }
                     if worst_native_w > rect.get_width() + safe_tol {
                         findings.push(UiAnomalyFinding::new(
-                            UiAnomalyRule::PaintedTextOverlap,
+                            UiAnomalyRule::TextNativeBoxOverflow,
                             UiAnomalySeverity::Error,
                             Some(idx as u32),
                             None,
@@ -1309,6 +1466,163 @@ impl UiAnomalyAuditor {
                     }
                 }
                 _ => {}
+            }
+        }
+        findings
+    }
+
+    /// Steps an idle `App` across `frames` consecutive frames and flags any visible node whose layout bounds oscillate or drift.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Mutable application runtime.
+    /// - `usize` - Number of consecutive idle frames to step (clamped to at least `2`).
+    /// - `f32` - Maximum tolerated bounds drift in logical pixels before flagging `IdleLayoutJitter`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<UiAnomalyReport, AutomationError>` - Audit report containing any `IdleLayoutJitter` findings.
+    pub fn audit_idle_layout_stability(
+        app: &mut App,
+        frames: usize,
+        max_bounds_drift_px: f32,
+    ) -> Result<UiAnomalyReport, AutomationError> {
+        let safe_tol: f32 = if max_bounds_drift_px.is_finite() && max_bounds_drift_px >= 0.0 {
+            max_bounds_drift_px
+        } else {
+            ANOMALY_DEFAULT_IDLE_JITTER_TOLERANCE
+        };
+        let step_count: usize = frames.max(2);
+        let _: FrameStats = app
+            .step_frame()
+            .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
+        let baseline: HashMap<u32, Rect> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut map: HashMap<u32, Rect> = HashMap::new();
+                Self::collect_visible_node_bounds(
+                    tree,
+                    tree.get_root(),
+                    Point::new(0.0, 0.0),
+                    &mut map,
+                );
+                map
+            },
+            HashMap::new(),
+        );
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        let mut flagged: HashSet<u32> = HashSet::new();
+        for frame_step in 1..step_count {
+            let _: FrameStats = app
+                .step_frame()
+                .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
+            let current: HashMap<u32, Rect> = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let mut map: HashMap<u32, Rect> = HashMap::new();
+                    Self::collect_visible_node_bounds(
+                        tree,
+                        tree.get_root(),
+                        Point::new(0.0, 0.0),
+                        &mut map,
+                    );
+                    map
+                },
+                HashMap::new(),
+            );
+            for (node_idx, base_rect) in baseline.iter() {
+                if flagged.contains(node_idx) {
+                    continue;
+                }
+                let Some(cur_rect) = current.get(node_idx) else {
+                    continue;
+                };
+                let dx: f32 = (cur_rect.get_x() - base_rect.get_x()).abs();
+                let dy: f32 = (cur_rect.get_y() - base_rect.get_y()).abs();
+                let dw: f32 = (cur_rect.get_width() - base_rect.get_width()).abs();
+                let dh: f32 = (cur_rect.get_height() - base_rect.get_height()).abs();
+                let max_drift: f32 = dx.max(dy).max(dw).max(dh);
+                if max_drift > safe_tol {
+                    let _: bool = flagged.insert(*node_idx);
+                    findings.push(UiAnomalyFinding::new(
+                        UiAnomalyRule::IdleLayoutJitter,
+                        UiAnomalySeverity::Error,
+                        Some(*node_idx),
+                        None,
+                        AiRect::from_rect(*cur_rect),
+                        format!(
+                            "Node #{} drifted by {:.2}px on idle frame #{} (dx={:.2}, dy={:.2}, dw={:.2}, dh={:.2} > tol {:.2}px)",
+                            node_idx, max_drift, frame_step, dx, dy, dw, dh, safe_tol
+                        ),
+                    ));
+                }
+            }
+        }
+        let ws: WindowState = app.get_window_state();
+        let viewport: Size = Size::new(ws.get_logical_width(), ws.get_logical_height());
+        let frame_id: u64 = app.get_renderer().get_frame_index();
+        let scene_rev: u64 = app.get_scene().with_read(
+            |tree: &SceneTree| tree.get_revision(),
+            app.get_last_rendered_revision(),
+        );
+        Ok(UiAnomalyReport::from_findings(
+            frame_id,
+            scene_rev,
+            viewport,
+            baseline.len(),
+            findings,
+        ))
+    }
+
+    /// Audits a laid-out `SceneTree` for an unexpectedly large empty top blank void above primary body content.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Laid-out retained scene tree.
+    /// - `Size` - Logical viewport size.
+    /// - `SafeAreaInsets` - Active safe-area insets.
+    /// - `f32` - Maximum allowed empty top gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - `ExcessiveBlankVoid` findings when primary content begins too far below top chrome.
+    #[must_use]
+    pub fn audit_excessive_blank_void(
+        tree: &SceneTree,
+        viewport: Size,
+        safe_area: SafeAreaInsets,
+        max_top_void_px: f32,
+    ) -> Vec<UiAnomalyFinding> {
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        if viewport.get_width() <= 0.0 || viewport.get_height() <= 0.0 || max_top_void_px <= 0.0 {
+            return findings;
+        }
+        let mut chrome_bottom: f32 = safe_area.get_top().max(0.0);
+        let mut first_body: Option<(u32, Rect)> = None;
+        Self::scan_top_void_bounds(
+            tree,
+            tree.get_root(),
+            Point::new(0.0, 0.0),
+            false,
+            viewport,
+            (&mut chrome_bottom, &mut first_body),
+        );
+        if let Some((node_idx, body_rect)) = first_body {
+            let void_h: f32 = body_rect.get_y() - chrome_bottom;
+            if void_h > max_top_void_px {
+                findings.push(UiAnomalyFinding::new(
+                    UiAnomalyRule::ExcessiveBlankVoid,
+                    UiAnomalySeverity::Error,
+                    Some(node_idx),
+                    None,
+                    AiRect::from_rect(Rect::new(0.0, chrome_bottom, viewport.get_width(), void_h)),
+                    format!(
+                        "Primary content node #{} starts at y={:.1}px leaving {:.1}px empty top void below y={:.1}px (> max {:.1}px)",
+                        node_idx,
+                        body_rect.get_y(),
+                        void_h,
+                        chrome_bottom,
+                        max_top_void_px
+                    ),
+                ));
             }
         }
         findings
@@ -1378,23 +1692,30 @@ impl UiAnomalyAuditor {
                 if let Some(&cached_adv) = advance_cache.get(&cache_key) {
                     cached_adv
                 } else {
-                    let glyph_key: GlyphKey = GlyphKey::from_text_style(first_ch, phys_fs, style);
-                    let measured: f32 = font_provider
-                        .rasterize(glyph_key)
-                        .map(|glyph: RasterizedGlyph| glyph.advance_px().max(1.0))
-                        .unwrap_or_else(|| {
-                            (GlyphKey::measure_char_advance(first_ch, style) * scale).max(1.0)
-                        });
+                    let measured: f32 = if use_native {
+                        let glyph_key: GlyphKey =
+                            GlyphKey::from_text_style(first_ch, phys_fs, style);
+                        font_provider
+                            .rasterize(glyph_key)
+                            .map(|glyph: RasterizedGlyph| glyph.advance_px().max(1.0))
+                            .unwrap_or_else(|| {
+                                (GlyphKey::measure_char_advance(first_ch, style) * scale).max(1.0)
+                            })
+                    } else {
+                        (GlyphKey::measure_char_advance(first_ch, style) * scale).max(1.0)
+                    };
                     let _: Option<f32> = advance_cache.insert(cache_key, measured);
                     measured
                 }
-            } else {
+            } else if use_native {
                 font_provider
                     .rasterize_cluster(cluster, phys_fs, style)
                     .map(|glyph: RasterizedGlyph| glyph.advance_px().max(1.0))
                     .unwrap_or_else(|| {
                         (GlyphKey::measure_grapheme_advance(cluster, style) * scale).max(1.0)
                     })
+            } else {
+                (GlyphKey::measure_grapheme_advance(cluster, style) * scale).max(1.0)
             };
             line_w_phys += adv_phys + letter_sp;
         }
@@ -1905,6 +2226,7 @@ impl UiAnomalyAuditor {
         };
         let init_state: AuditWalkState = AuditWalkState {
             scroll_offset: Point::new(0.0, 0.0),
+            ancestor_max_scroll_x: 0.0,
             ancestor_max_scroll_y: 0.0,
             ancestor_displayed: true,
             ancestor_opacity: 1.0,
@@ -1925,6 +2247,15 @@ impl UiAnomalyAuditor {
             init_state,
             (nodes_scanned, findings),
         );
+        if config.get_check_excessive_blank_void() {
+            let void_findings: Vec<UiAnomalyFinding> = Self::audit_excessive_blank_void(
+                tree,
+                viewport,
+                safe_area,
+                config.get_max_top_blank_void(),
+            );
+            findings.extend(void_findings);
+        }
     }
 
     /// Recursively traverses `node_id` and evaluates Rules 1 through 7.
@@ -1975,6 +2306,11 @@ impl UiAnomalyAuditor {
             Point::new(0.0, 0.0)
         } else {
             state.scroll_offset
+        };
+        let eff_ancestor_max_scroll_x: f32 = if is_top_layer {
+            0.0
+        } else {
+            state.ancestor_max_scroll_x
         };
         let eff_ancestor_max_scroll_y: f32 = if is_top_layer {
             0.0
@@ -2032,6 +2368,21 @@ impl UiAnomalyAuditor {
                 && let Some(clip_ctx) = eff_non_scroll_clip
             {
                 Self::check_clipped_overflow(node_id, node, screen, clip_ctx, config, findings);
+            }
+            if config.get_check_viewport_horizontal_overflow()
+                && !node_in_overlay
+                && eff_ancestor_max_scroll_x <= ANOMALY_SCROLL_MOVED_EPS
+                && viewport.get_width() > 0.0
+            {
+                Self::check_viewport_horizontal_overflow(
+                    node_id,
+                    node,
+                    screen,
+                    layout.get_position(),
+                    viewport,
+                    config,
+                    findings,
+                );
             }
             if config.get_check_safe_area_collision() {
                 Self::check_safe_area_top(
@@ -2121,20 +2472,24 @@ impl UiAnomalyAuditor {
             if config.get_check_sibling_overlap() {
                 Self::check_sibling_overlaps(tree, node_id, child_scroll, config, findings);
             }
-            if config.get_check_sibling_control_height_parity()
+            if (config.get_check_sibling_control_height_parity()
+                || config.get_check_row_control_alignment_drift())
                 && layout.get_display() == Display::Flex
                 && matches!(
                     layout.get_flex_direction(),
                     FlexDirection::Row | FlexDirection::RowReverse
                 )
             {
-                Self::check_sibling_control_height_parity(
-                    tree,
-                    node_id,
-                    child_scroll,
-                    config,
-                    findings,
-                );
+                let controls: Vec<SiblingAuditEntry> =
+                    Self::collect_row_toolbar_controls(tree, node_id, child_scroll);
+                if config.get_check_sibling_control_height_parity() {
+                    Self::check_sibling_control_height_parity(&controls, config, findings);
+                }
+                if config.get_check_row_control_alignment_drift()
+                    && layout.get_flex_wrap() == FlexWrap::NoWrap
+                {
+                    Self::check_row_control_alignment_drift(&controls, config, findings);
+                }
             }
             if config.get_check_dual_scroll_region()
                 && !is_scroll_view
@@ -2184,6 +2539,11 @@ impl UiAnomalyAuditor {
             } else {
                 eff_visible_clip
             };
+        let child_max_scroll_x: f32 = if is_scroll_view {
+            eff_ancestor_max_scroll_x + Self::node_max_scroll_x(node)
+        } else {
+            eff_ancestor_max_scroll_x
+        };
         let child_max_scroll_y: f32 = if is_scroll_view {
             eff_ancestor_max_scroll_y + Self::node_max_scroll_y(node)
         } else {
@@ -2221,6 +2581,7 @@ impl UiAnomalyAuditor {
         }
         let next_state: AuditWalkState = AuditWalkState {
             scroll_offset: child_scroll,
+            ancestor_max_scroll_x: child_max_scroll_x,
             ancestor_max_scroll_y: child_max_scroll_y,
             ancestor_displayed: true,
             ancestor_opacity: node_opacity,
@@ -2778,22 +3139,23 @@ impl UiAnomalyAuditor {
         }
     }
 
-    /// Rule 6 (`SiblingControlHeightParity`): detects height divergence among sibling interactive controls inside a horizontal `FlexDirection::Row` bar.
+    /// Collects visible in-flow toolbar/header interactive controls under `parent_id`.
     ///
     /// # Arguments
     ///
     /// - `&SceneTree` - Retained scene tree.
-    /// - `NodeId` - Horizontal row parent handle.
-    /// - `Point` - Scroll offset applied to children of `parent_id`.
-    /// - `&UiAnomalyAuditConfig` - Audit configuration.
-    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
-    fn check_sibling_control_height_parity(
+    /// - `NodeId` - Horizontal `FlexDirection::Row` parent container.
+    /// - `Point` - Accumulated scroll offset for children.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<SiblingAuditEntry>` - Visible toolbar control entries in sibling order.
+    #[must_use]
+    fn collect_row_toolbar_controls(
         tree: &SceneTree,
         parent_id: NodeId,
         child_scroll: Point,
-        config: &UiAnomalyAuditConfig,
-        findings: &mut Vec<UiAnomalyFinding>,
-    ) {
+    ) -> Vec<SiblingAuditEntry> {
         let mut controls: Vec<SiblingAuditEntry> = Vec::new();
         for child_id in tree.children_iter(parent_id) {
             let Some(child) = tree.get_node(child_id) else {
@@ -2801,10 +3163,10 @@ impl UiAnomalyAuditor {
             };
             let layout: LayoutStyle = child.style_ref().get_layout();
             let paint: PaintStyle = child.style_ref().get_paint();
-            if layout.get_display() == Display::None || paint.get_opacity() <= 0.0 {
-                continue;
-            }
-            if layout.get_position() != Position::Relative {
+            if layout.get_display() == Display::None
+                || paint.get_opacity() <= 0.0
+                || layout.get_position() != Position::Relative
+            {
                 continue;
             }
             let raw_b: Rect = child.get_layout_box().get_bounds();
@@ -2814,16 +3176,274 @@ impl UiAnomalyAuditor {
                 raw_b.get_width(),
                 raw_b.get_height(),
             );
-            if screen.get_width() <= 0.0 || screen.get_height() <= 0.0 {
-                continue;
-            }
-            if Self::is_toolbar_control(child, screen.get_height()) {
+            if screen.get_width() > 0.0
+                && screen.get_height() > 0.0
+                && Self::is_toolbar_control(child, screen.get_height())
+            {
                 controls.push(SiblingAuditEntry {
                     node_index: child_id.get_index(),
                     rect: screen,
                 });
             }
         }
+        controls
+    }
+
+    /// Checks whether a visible non-overlay content/control node overflows the viewport horizontally without horizontal scrolling.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Candidate node handle.
+    /// - `&SceneNode` - Candidate node.
+    /// - `Rect` - Screen-space bounds.
+    /// - `Position` - Node CSS positioning mode.
+    /// - `Size` - Logical viewport size.
+    /// - `&UiAnomalyAuditConfig` - Audit configuration.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn check_viewport_horizontal_overflow(
+        node_id: NodeId,
+        node: &SceneNode,
+        screen: Rect,
+        position: Position,
+        viewport: Size,
+        config: &UiAnomalyAuditConfig,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        if !Self::is_auditable_content_or_control(node)
+            || screen.bottom() <= 0.0
+            || screen.get_y() >= viewport.get_height()
+        {
+            return;
+        }
+        let completely_offscreen_x: bool =
+            screen.right() <= 0.0 || screen.get_x() >= viewport.get_width();
+        if position != Position::Relative && completely_offscreen_x {
+            return;
+        }
+        let tol: f32 = config.get_clip_overflow_tolerance();
+        let over_left: f32 = -screen.get_x();
+        let over_right: f32 = screen.right() - viewport.get_width();
+        if over_left > tol || over_right > tol {
+            findings.push(UiAnomalyFinding::new(
+                UiAnomalyRule::ViewportHorizontalOverflow,
+                UiAnomalySeverity::Error,
+                Some(node_id.get_index()),
+                None,
+                AiRect::from_rect(screen),
+                format!(
+                    "Node #{} overflows viewport width {:.1}px horizontally (L={:.1}px, R={:.1}px > tol {:.1}px) without horizontal ScrollView",
+                    node_id.get_index(),
+                    viewport.get_width(),
+                    over_left.max(0.0),
+                    over_right.max(0.0),
+                    tol
+                ),
+            ));
+        }
+    }
+
+    /// Checks whether sibling toolbar controls in a single-line horizontal row diverge in vertical center alignment.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[SiblingAuditEntry]` - Collected visible row toolbar controls.
+    /// - `&UiAnomalyAuditConfig` - Audit configuration.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn check_row_control_alignment_drift(
+        controls: &[SiblingAuditEntry],
+        config: &UiAnomalyAuditConfig,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        if controls.len() < 2 {
+            return;
+        }
+        let max_drift: f32 = config.get_max_row_alignment_drift();
+        let mut sorted: Vec<(f32, SiblingAuditEntry)> = controls
+            .iter()
+            .copied()
+            .map(|entry: SiblingAuditEntry| {
+                (entry.rect.get_y() + entry.rect.get_height() * 0.5, entry)
+            })
+            .collect();
+        sorted.sort_by(
+            |lhs: &(f32, SiblingAuditEntry), rhs: &(f32, SiblingAuditEntry)| {
+                lhs.0
+                    .total_cmp(&rhs.0)
+                    .then_with(|| lhs.1.node_index.cmp(&rhs.1.node_index))
+            },
+        );
+        let (ref_cy, ref_ctrl): (f32, SiblingAuditEntry) = sorted[sorted.len() / 2];
+        for ctrl in controls.iter().copied() {
+            let cy: f32 = ctrl.rect.get_y() + ctrl.rect.get_height() * 0.5;
+            let drift: f32 = (cy - ref_cy).abs();
+            if drift > max_drift {
+                findings.push(UiAnomalyFinding::new(
+                    UiAnomalyRule::RowControlAlignmentDrift,
+                    UiAnomalySeverity::Error,
+                    Some(ctrl.node_index),
+                    Some(ref_ctrl.node_index),
+                    AiRect::from_rect(ctrl.rect),
+                    format!(
+                        "Row control #{} vertical center ({:.1}px) drifts from sibling reference #{} ({:.1}px) by {:.1}px > {:.1}px",
+                        ctrl.node_index, cy, ref_ctrl.node_index, ref_cy, drift, max_drift
+                    ),
+                ));
+            }
+        }
+    }
+
+    /// Recursively snapshots screen-space bounds of all visible scene nodes for `IdleLayoutJitter` auditing.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Current node handle.
+    /// - `Point` - Accumulated scroll offset.
+    /// - `&mut HashMap<u32, Rect>` - Output bounds map keyed by node index.
+    fn collect_visible_node_bounds(
+        tree: &SceneTree,
+        node_id: NodeId,
+        scroll_offset: Point,
+        out: &mut HashMap<u32, Rect>,
+    ) {
+        let Some(node) = tree.get_node(node_id) else {
+            return;
+        };
+        let layout: LayoutStyle = node.style_ref().get_layout();
+        let paint: PaintStyle = node.style_ref().get_paint();
+        if layout.get_display() == Display::None || paint.get_opacity() <= 0.0 {
+            return;
+        }
+        let eff_scroll: Point = if matches!(node.get_kind(), NodeKind::Portal)
+            || layout.get_position() == Position::Fixed
+        {
+            Point::new(0.0, 0.0)
+        } else {
+            scroll_offset
+        };
+        let layout_box: LayoutBox = node.get_layout_box();
+        let raw_b: Rect = layout_box.get_bounds();
+        let screen: Rect = Rect::new(
+            raw_b.get_x() - eff_scroll.get_x(),
+            raw_b.get_y() - eff_scroll.get_y(),
+            raw_b.get_width(),
+            raw_b.get_height(),
+        );
+        if screen.get_width() > 0.0 && screen.get_height() > 0.0 {
+            let _: Option<Rect> = out.insert(node_id.get_index(), screen);
+        }
+        let child_scroll: Point = Point::new(
+            eff_scroll.get_x() + layout_box.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + layout_box.get_scroll_offset().get_y(),
+        );
+        for child_id in tree.children_iter(node_id) {
+            Self::collect_visible_node_bounds(tree, child_id, child_scroll, out);
+        }
+    }
+
+    /// Scans visible fixed top chrome and primary body content to measure top blank void height.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Current node handle.
+    /// - `Point` - Accumulated scroll offset.
+    /// - `bool` - Whether this subtree is inside a fixed/portal overlay layer.
+    /// - `Size` - Logical viewport size.
+    /// - `(&mut f32, &mut Option<(u32, Rect)>)` - Mutable top chrome bottom Y and earliest primary content node.
+    fn scan_top_void_bounds(
+        tree: &SceneTree,
+        node_id: NodeId,
+        scroll_offset: Point,
+        in_top_layer: bool,
+        viewport: Size,
+        acc: (&mut f32, &mut Option<(u32, Rect)>),
+    ) {
+        let (chrome_bottom, first_body): (&mut f32, &mut Option<(u32, Rect)>) = acc;
+        let Some(node) = tree.get_node(node_id) else {
+            return;
+        };
+        let layout: LayoutStyle = node.style_ref().get_layout();
+        let paint: PaintStyle = node.style_ref().get_paint();
+        if layout.get_display() == Display::None || paint.get_opacity() <= 0.0 {
+            return;
+        }
+        let is_top: bool =
+            matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed;
+        let eff_top: bool = in_top_layer || is_top;
+        let eff_scroll: Point = if is_top {
+            Point::new(0.0, 0.0)
+        } else {
+            scroll_offset
+        };
+        let layout_box: LayoutBox = node.get_layout_box();
+        let raw_b: Rect = layout_box.get_bounds();
+        let screen: Rect = Rect::new(
+            raw_b.get_x() - eff_scroll.get_x(),
+            raw_b.get_y() - eff_scroll.get_y(),
+            raw_b.get_width(),
+            raw_b.get_height(),
+        );
+        let visible_in_vp: bool = screen.get_width() > 0.0
+            && screen.get_height() > 0.0
+            && screen.right() > 0.0
+            && screen.get_x() < viewport.get_width()
+            && screen.bottom() > 0.0
+            && screen.get_y() < viewport.get_height();
+        if visible_in_vp {
+            if is_top
+                && screen.get_y() <= *chrome_bottom + 8.0
+                && screen.get_height() <= viewport.get_height() * 0.25
+                && screen.get_width() >= viewport.get_width() * 0.5
+            {
+                *chrome_bottom = chrome_bottom.max(screen.bottom());
+            } else if !eff_top
+                && node_id != tree.get_root()
+                && matches!(
+                    node.get_kind(),
+                    NodeKind::Text(_)
+                        | NodeKind::Input(_)
+                        | NodeKind::Image(_)
+                        | NodeKind::Canvas(_)
+                )
+            {
+                let replace: bool = match *first_body {
+                    Some((_, cur)) => screen.get_y() < cur.get_y(),
+                    None => true,
+                };
+                if replace {
+                    *first_body = Some((node_id.get_index(), screen));
+                }
+            }
+        }
+        let child_scroll: Point = Point::new(
+            eff_scroll.get_x() + layout_box.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + layout_box.get_scroll_offset().get_y(),
+        );
+        for child_id in tree.children_iter(node_id) {
+            Self::scan_top_void_bounds(
+                tree,
+                child_id,
+                child_scroll,
+                eff_top,
+                viewport,
+                (chrome_bottom, first_body),
+            );
+        }
+    }
+
+    /// Rule 6 (`SiblingControlHeightParity`): detects height divergence among sibling interactive controls inside a horizontal `FlexDirection::Row` bar.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[SiblingAuditEntry]` - Collected visible row toolbar controls.
+    /// - `&UiAnomalyAuditConfig` - Audit configuration.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn check_sibling_control_height_parity(
+        controls: &[SiblingAuditEntry],
+        config: &UiAnomalyAuditConfig,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
         if controls.len() < 2 {
             return;
         }
@@ -2852,7 +3472,7 @@ impl UiAnomalyAuditor {
             }
             return;
         }
-        let mut sorted: Vec<SiblingAuditEntry> = controls.clone();
+        let mut sorted: Vec<SiblingAuditEntry> = controls.to_vec();
         sorted.sort_by(|lhs: &SiblingAuditEntry, rhs: &SiblingAuditEntry| {
             lhs.rect
                 .get_height()
@@ -2861,7 +3481,7 @@ impl UiAnomalyAuditor {
         });
         let ref_ctrl: SiblingAuditEntry = sorted[sorted.len() / 2];
         let ref_h: f32 = ref_ctrl.rect.get_height();
-        for ctrl in &controls {
+        for ctrl in controls {
             let diff: f32 = (ctrl.rect.get_height() - ref_h).abs();
             if diff > max_delta {
                 findings.push(UiAnomalyFinding::new(

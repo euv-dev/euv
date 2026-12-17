@@ -5337,3 +5337,51 @@ fn markdown_inline_code_symmetric_margins_and_eva_bold_tokens_align() {
     }
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn round4_markdown_heading_code_highlight_and_kbd_chips_use_symmetric_margins() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(640, 320)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("markdown chip spacing app");
+    let root_id: NodeId = app.mount(move || {
+        EuvMarkdown::new(
+            "## Title `heading_code` End\n\nText ==marked== and <kbd>Cmd</kbd> end.".to_string(),
+            tokens,
+        )
+        .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("chip spacing frame");
+    let chip_margins: Vec<(f32, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<(f32, f32)> = Vec::new();
+            let mut stack: Vec<NodeId> = vec![root_id];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if matches!(node.get_kind(), NodeKind::View)
+                        && node.style_ref().get_layout().get_margin().get_left() > 0.0
+                        && node.style_ref().get_layout().get_margin().get_right() > 0.0
+                    {
+                        let m: Edges = node.style_ref().get_layout().get_margin();
+                        out.push((m.get_left(), m.get_right()));
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            out
+        },
+        Vec::new(),
+    );
+    assert!(
+        chip_margins.len() >= 3,
+        "expected >=3 symmetric inline chips (heading code, highlight, kbd), got {chip_margins:?}"
+    );
+    for (left, right) in chip_margins {
+        assert!((left - 3.0).abs() < 0.01 && (right - 3.0).abs() < 0.01);
+    }
+    ReactiveRuntime::reset();
+}
