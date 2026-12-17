@@ -1481,7 +1481,7 @@ impl App {
                             let fallback: Option<NodeId> = anchor_live.or_else(|| {
                                 GestureArena::find_vertical_scroll_winner(
                                     tree,
-                                    hit_test(tree, last_pos),
+                                    self.get_layout_engine().hit_test(tree, last_pos),
                                     0.0,
                                 )
                             });
@@ -1499,7 +1499,7 @@ impl App {
                             let fallback: Option<NodeId> = anchor_live.or_else(|| {
                                 GestureArena::find_horizontal_scroll_winner(
                                     tree,
-                                    hit_test(tree, last_pos),
+                                    self.get_layout_engine().hit_test(tree, last_pos),
                                     0.0,
                                 )
                             });
@@ -1615,7 +1615,11 @@ impl App {
         } else if fling_action == 2 {
             let reanchored_fling: Option<NodeId> = self.get_scene().with_read(
                 |tree: &SceneTree| {
-                    find_scroll_chain_target(tree, hit_test(tree, fling_pos), fling_vel)
+                    find_scroll_chain_target(
+                        tree,
+                        self.get_layout_engine().hit_test(tree, fling_pos),
+                        fling_vel,
+                    )
                 },
                 None,
             );
@@ -1633,7 +1637,11 @@ impl App {
         } else if smooth_action == 2 {
             let reanchored_smooth: Option<NodeId> = self.get_scene().with_read(
                 |tree: &SceneTree| {
-                    find_scroll_chain_target(tree, hit_test(tree, smooth_pos), smooth_pending)
+                    find_scroll_chain_target(
+                        tree,
+                        self.get_layout_engine().hit_test(tree, smooth_pos),
+                        smooth_pending,
+                    )
                 },
                 None,
             );
@@ -2624,7 +2632,7 @@ impl App {
         );
         hit_test_text_char(
             content.as_str(),
-            node.get_style().get_text(),
+            node.style_ref().get_text(),
             screen_content,
             pos,
         )
@@ -2662,7 +2670,7 @@ impl App {
             content_rect.get_width(),
             content_rect.get_height(),
         );
-        let mut text_style: TextStyle = node.get_style().get_text();
+        let mut text_style: TextStyle = node.style_ref().get_text();
         let line_h: f32 = (text_style.get_font_size() * text_style.get_line_height()).max(1.0);
         let clearance: f32 = if screen_content.get_width() > INPUT_LEADING_CARET_CLEARANCE_PX * 2.0
         {
@@ -5599,10 +5607,9 @@ impl App {
                         };
                         if node.style_ref().layout_ref().get_overflow() == Overflow::Scroll
                             && node.hover_paint().is_none()
-                            && node
+                            && !node
                                 .get_handlers()
-                                .handler_for(&EventKind::PointerLeave)
-                                .is_none()
+                                .has_handler_for(&EventKind::PointerLeave)
                         {
                             anchor = Some(nid);
                             break;
@@ -5760,7 +5767,8 @@ impl App {
                 let (origin_hit, overlay_barrier): (Option<NodeId>, Option<NodeId>) =
                     self.get_scene().with_read(
                         |tree: &SceneTree| {
-                            let height_val: Option<NodeId> = hit_test(tree, rem_pos);
+                            let height_val: Option<NodeId> =
+                                self.get_layout_engine().hit_test(tree, rem_pos);
                             let target_node_id: Option<NodeId> =
                                 GestureArena::find_overlay_barrier(tree, height_val);
                             (height_val, target_node_id)
@@ -5814,15 +5822,15 @@ impl App {
     fn resolve_touch_scroll_target(&self, pos: Point) -> Option<NodeId> {
         self.get_scene().with_read(
             |tree: &SceneTree| {
-                let mut cursor: Option<NodeId> = hit_test(tree, pos);
+                let mut cursor: Option<NodeId> = self.get_layout_engine().hit_test(tree, pos);
                 while let Some(aid) = cursor {
                     if let Some(node) = tree.get_node(aid) {
-                        if node.get_style().get_layout().get_overflow() == Overflow::Scroll {
+                        if node.layout_ref().get_overflow() == Overflow::Scroll {
                             return Some(aid);
                         }
-                        if node.get_style().get_paint().get_stop_scroll_propagation()
+                        if node.style_ref().get_paint().get_stop_scroll_propagation()
                             || matches!(node.get_kind(), NodeKind::Portal)
-                            || node.get_style().get_layout().get_position() == Position::Fixed
+                            || node.layout_ref().get_position() == Position::Fixed
                         {
                             return Some(aid);
                         }
@@ -6539,9 +6547,7 @@ impl App {
         if node.hover_paint().is_some() {
             return true;
         }
-        if show_desktop_scrollbar
-            && node.get_style().get_layout().get_overflow() == Overflow::Scroll
-        {
+        if show_desktop_scrollbar && node.layout_ref().get_overflow() == Overflow::Scroll {
             let computed_box: LayoutBox = node.get_layout_box();
             let view_h: f32 = computed_box.get_content_bounds().get_height().max(1.0);
             let view_w: f32 = computed_box.get_content_bounds().get_width().max(1.0);
@@ -6731,6 +6737,7 @@ impl App {
     fn activate_touch_selection_at(&mut self, origin: Point) -> bool {
         let origin_hit: Option<NodeId> = self.get_gesture_arena().origin_hit_node();
         let scene: SceneHandle = self.get_scene().clone();
+        let hit_layout: &LayoutEngine = self.get_layout_engine();
         let (owner_node, focus_callbacks, activated_input): (
             Option<NodeId>,
             Vec<(EventHandler, Event)>,
@@ -6739,7 +6746,7 @@ impl App {
             |tree: &mut SceneTree| {
                 let hit: Option<NodeId> = origin_hit
                     .filter(|id: &NodeId| tree.is_node_visible(*id))
-                    .or_else(|| hit_test(tree, origin));
+                    .or_else(|| hit_layout.hit_test(tree, origin));
                 let Some(hit_id) = hit else {
                     return (None, Vec::new(), false);
                 };
@@ -7737,7 +7744,7 @@ impl App {
                                     let is_passive_canvas: bool =
                                         matches!(node.get_kind(), NodeKind::Canvas(_))
                                             && !node
-                                                .get_style()
+                                                .style_ref()
                                                 .get_paint()
                                                 .get_stop_scroll_propagation()
                                             && self
@@ -7836,7 +7843,10 @@ impl App {
         self.set_pointer_inside_window(in_viewport);
         let next_cursor: CursorIcon = {
             let Self {
-                scene, frame_arena, ..
+                scene,
+                frame_arena,
+                layout_engine,
+                ..
             } = self;
             frame_arena.callbacks.clear();
             let out: &mut Vec<(EventHandler, Event)> = &mut frame_arena.callbacks;
@@ -7846,10 +7856,10 @@ impl App {
                     if is_scrollbar_drag
                         && let Some(pressed_id) = pressed_opt
                         && let Some(node) = tree.get_node(pressed_id)
-                        && node.get_style().get_layout().get_overflow() == Overflow::Scroll
+                        && node.layout_ref().get_overflow() == Overflow::Scroll
                     {
                         let layout_box: LayoutBox = node.get_layout_box();
-                        let border_w: f32 = node.get_style().get_paint().get_border().get_width();
+                        let border_w: f32 = node.style_ref().get_paint().get_border().get_width();
                         let screen_outer: Rect = tree
                             .node_screen_bounds(pressed_id)
                             .unwrap_or_else(|| layout_box.get_bounds());
@@ -8021,7 +8031,7 @@ impl App {
                         }
                     }
                     let hit: Option<NodeId> = if in_viewport {
-                        hit_test(tree, pos)
+                        layout_engine.hit_test(tree, pos)
                     } else {
                         None
                     };
@@ -8039,7 +8049,7 @@ impl App {
                                 resolved_cursor = CursorIcon::Text;
                                 break;
                             }
-                            let char_item: CursorIcon = node.get_style().get_paint().get_cursor();
+                            let char_item: CursorIcon = node.style_ref().get_paint().get_cursor();
                             if char_item != CursorIcon::Default {
                                 resolved_cursor = char_item;
                                 break;
@@ -8185,13 +8195,14 @@ impl App {
             let in_viewport: bool = Self::point_in_viewport(pos, viewport_size);
             self.set_pointer_inside_window(in_viewport);
             let scene: SceneHandle = self.get_scene().clone();
+            let hit_layout: &LayoutEngine = self.get_layout_engine();
             let (callbacks, focused_changed): (Vec<(EventHandler, Event)>, bool) = scene
                 .with_write(
                     |tree: &mut SceneTree| {
                         let mut out: Vec<(EventHandler, Event)> = Vec::new();
                         let mut did_focus: bool = false;
                         let hit: Option<NodeId> = if in_viewport {
-                            hit_test(tree, pos)
+                            hit_layout.hit_test(tree, pos)
                         } else {
                             None
                         };
@@ -8233,7 +8244,7 @@ impl App {
                                     break;
                                 }
                                 if is_barrier
-                                    || node.get_style().get_paint().get_stop_event_propagation()
+                                    || node.style_ref().get_paint().get_stop_event_propagation()
                                 {
                                     break;
                                 }
@@ -8384,10 +8395,11 @@ impl App {
         let mut scrollbar_grab_offset: f32 = 0.0;
         let mut scrollbar_hit_thumb: bool = false;
         let mut scrollbar_track_scroll: Option<(NodeId, Point)> = None;
+        let hit_layout: &LayoutEngine = self.get_layout_engine();
         let plan: PointerDownPlan = scene.with_write(
             |tree: &mut SceneTree| {
                 let hit: Option<NodeId> = if in_viewport {
-                    hit_test(tree, pos)
+                    hit_layout.hit_test(tree, pos)
                 } else {
                     None
                 };
@@ -8407,12 +8419,12 @@ impl App {
                             let Some(item_count) = tree.get_node(nid) else {
                                 break;
                             };
-                            if item_count.get_style().get_layout().get_overflow() == Overflow::Scroll {
+                            if item_count.layout_ref().get_overflow() == Overflow::Scroll {
                                 break;
                             }
-                            if item_count.get_handlers()
-                                .handler_for(&EventKind::Click(pos))
-                                .is_some()
+                            if item_count
+                                .get_handlers()
+                                .has_handler_for(&EventKind::Click(pos))
                                 || item_count.get_interaction().get_focusable()
                                 || matches!(item_count.get_kind(), NodeKind::Input(_))
                             {
@@ -8435,11 +8447,11 @@ impl App {
                             })
                             .unwrap_or(false);
                         if let Some(node) = tree.get_node(aid)
-                            && node.get_style().get_layout().get_overflow() == Overflow::Scroll
+                            && node.layout_ref().get_overflow() == Overflow::Scroll
                         {
                             let layout_box: LayoutBox = node.get_layout_box();
                             let border_w: f32 =
-                                node.get_style().get_paint().get_border().get_width();
+                                node.style_ref().get_paint().get_border().get_width();
                             let screen_outer: Rect = tree
                                 .node_screen_bounds(aid)
                                 .unwrap_or_else(|| layout_box.get_bounds());
@@ -8511,12 +8523,12 @@ impl App {
                             while let Some(cid) = clip_anc {
                                 if let Some(anc_node) = tree.get_node(cid) {
                                     if matches!(
-                                        anc_node.get_style().get_layout().get_overflow(),
+                                        anc_node.layout_ref().get_overflow(),
                                         Overflow::Hidden | Overflow::Scroll
                                     ) && let Some(anc_rect) = tree.node_screen_bounds(cid)
                                     {
                                         let anc_bw: f32 = anc_node
-                                            .get_style()
+                                            .style_ref()
                                             .get_paint()
                                             .get_border()
                                             .get_width();
@@ -8621,18 +8633,16 @@ impl App {
                 while let Some(aid) = target_walk {
                     if let Some(node) = tree.get_node(aid) {
                         let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
-                            || node.get_style().get_layout().get_position() == Position::Fixed;
+                            || node.layout_ref().get_position() == Position::Fixed;
                         let is_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas(_));
                         let has_ptr_down: bool = node
                             .get_handlers()
-                            .handler_for(&EventKind::PointerDown(pos))
-                            .is_some();
+                            .has_handler_for(&EventKind::PointerDown(pos));
                         let has_ptr_move: bool = node
                             .get_handlers()
-                            .handler_for(&EventKind::PointerMove(pos))
-                            .is_some();
+                            .has_handler_for(&EventKind::PointerMove(pos));
                         let stops_scroll: bool =
-                            node.get_style().get_paint().get_stop_scroll_propagation();
+                            node.style_ref().get_paint().get_stop_scroll_propagation();
                         let is_interactive_canvas: bool =
                             is_canvas && (stops_scroll || (has_ptr_down && has_ptr_move));
                         if is_interactive_canvas {
@@ -8640,8 +8650,7 @@ impl App {
                         }
                         let has_click: bool = node
                             .get_handlers()
-                            .handler_for(&EventKind::Click(pos))
-                            .is_some();
+                            .has_handler_for(&EventKind::Click(pos));
                         let is_slider_role: bool = node
                             .a11y_props_ref()
                             .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Slider);
@@ -8659,7 +8668,7 @@ impl App {
                         if node_scroll_metrics(node).get_is_scroll_box() {
                             saw_scroll_box = true;
                         }
-                        if node.get_style().get_paint().get_stop_event_propagation() {
+                        if node.style_ref().get_paint().get_stop_event_propagation() {
                             stops_event_prop = true;
                         }
                         if !arrested_fling
@@ -8673,11 +8682,8 @@ impl App {
                             && press_target.is_none()
                             && (!is_scrim || hit == Some(aid))
                             && (has_ptr_down
-                                || node
-                                    .get_handlers()
-                                    .handler_for(&EventKind::Click(pos))
-                                    .is_some()
-                                || node.get_style().get_paint().get_cursor() == CursorIcon::Pointer)
+                                || has_click
+                                || node.style_ref().get_paint().get_cursor() == CursorIcon::Pointer)
                         {
                             press_target = Some(aid);
                         }
@@ -8709,7 +8715,7 @@ impl App {
                                 Some((
                                     hit_id,
                                     content.clone(),
-                                    node_entry.get_style().get_text().get_selectable(),
+                                    node_entry.style_ref().get_text().get_selectable(),
                                     ch,
                                 ))
                             } else if press_target.is_none() {
@@ -9169,6 +9175,7 @@ impl App {
         let in_viewport: bool = Self::point_in_viewport(pos, viewport_size);
         let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
         let scene: SceneHandle = self.get_scene().clone();
+        let hit_layout: &LayoutEngine = self.get_layout_engine();
         let (callbacks, tapped_focused_input, hover_cleared): (
             Vec<(EventHandler, Event)>,
             bool,
@@ -9176,7 +9183,7 @@ impl App {
         ) = scene.with_write(
             |tree: &mut SceneTree| {
                 let hit: Option<NodeId> = if in_viewport {
-                    hit_test(tree, pos)
+                    hit_layout.hit_test(tree, pos)
                 } else {
                     None
                 };
@@ -9284,7 +9291,7 @@ impl App {
                                         break;
                                     }
                                     if is_barrier
-                                        || node.get_style().get_paint().get_stop_event_propagation()
+                                        || node.style_ref().get_paint().get_stop_event_propagation()
                                     {
                                         break;
                                     }
@@ -9351,7 +9358,7 @@ impl App {
                 let pos: Point = self.get_input_state().get_pointer_position();
                 let (target_is_2d, target_is_h_only): (bool, bool) = self.get_scene().with_read(
                     |tree: &SceneTree| {
-                        let hit: Option<NodeId> = hit_test(tree, pos);
+                        let hit: Option<NodeId> = self.get_layout_engine().hit_test(tree, pos);
                         let is_h_only: bool = if sx.abs() >= sy.abs() * 0.45 {
                             find_scroll_chain_target(tree, hit, Point::new(sx, 0.0))
                                 .and_then(|id: NodeId| tree.get_node(id))
@@ -9476,7 +9483,7 @@ impl App {
         let (locked, direct_non_scroll_handler): (Option<NodeId>, bool) =
             self.get_scene().with_read(
                 |tree: &SceneTree| {
-                    let hit: Option<NodeId> = hit_test(tree, pos);
+                    let hit: Option<NodeId> = self.get_layout_engine().hit_test(tree, pos);
                     let chain_target: Option<NodeId> = find_scroll_chain_target(tree, hit, delta);
                     if chain_target.is_some() {
                         return (chain_target, false);
@@ -9491,8 +9498,7 @@ impl App {
                         if !metrics.get_is_scroll_box()
                             && node
                                 .get_handlers()
-                                .handler_for(&EventKind::Scroll(delta))
-                                .is_some()
+                                .has_handler_for(&EventKind::Scroll(delta))
                         {
                             has_custom_handler = true;
                             break;
@@ -9539,16 +9545,18 @@ impl App {
         let fallback: f32 = if to_home { -100_000.0 } else { 100_000.0 };
         self.get_scene().with_read(
             |tree: &SceneTree| {
-                let mut target: Option<NodeId> =
-                    find_scroll_chain_target(tree, hit_test(tree, pointer_pos), probe).or_else(
-                        || {
-                            let hovered: Option<NodeId> =
-                                tree.get_focus().hovered_node().filter(|id: &NodeId| {
-                                    tree.get_node(*id).is_some() && tree.is_node_visible(*id)
-                                });
-                            find_scroll_chain_target(tree, hovered, probe)
-                        },
-                    );
+                let mut target: Option<NodeId> = find_scroll_chain_target(
+                    tree,
+                    self.get_layout_engine().hit_test(tree, pointer_pos),
+                    probe,
+                )
+                .or_else(|| {
+                    let hovered: Option<NodeId> =
+                        tree.get_focus().hovered_node().filter(|id: &NodeId| {
+                            tree.get_node(*id).is_some() && tree.is_node_visible(*id)
+                        });
+                    find_scroll_chain_target(tree, hovered, probe)
+                });
                 if target.is_none() {
                     target = Self::find_fallback_vertical_scroll_node(tree, probe.get_y());
                 }
@@ -9623,11 +9631,12 @@ impl App {
         };
         let locked: Option<NodeId> = self.get_scene().with_read(
             |tree: &SceneTree| {
-                find_scroll_chain_target(tree, hit_test(tree, pos), delta).or_else(|| {
-                    prev_smooth_target.filter(|id: &NodeId| {
-                        tree.get_node(*id).is_some() && tree.is_node_visible(*id)
+                find_scroll_chain_target(tree, self.get_layout_engine().hit_test(tree, pos), delta)
+                    .or_else(|| {
+                        prev_smooth_target.filter(|id: &NodeId| {
+                            tree.get_node(*id).is_some() && tree.is_node_visible(*id)
+                        })
                     })
-                })
             },
             None,
         );
@@ -9667,7 +9676,10 @@ impl App {
     ) -> ScrollDispatchOutcome {
         let outcome: ScrollDispatchOutcome = {
             let Self {
-                scene, frame_arena, ..
+                scene,
+                frame_arena,
+                layout_engine,
+                ..
             } = self;
             frame_arena.callbacks.clear();
             let out: &mut Vec<(EventHandler, Event)> = &mut frame_arena.callbacks;
@@ -9683,7 +9695,7 @@ impl App {
                         locked_target.filter(|id: &NodeId| tree.is_node_interactive(*id));
                     let mut cursor: Option<NodeId> = live_locked
                         .or_else(|| {
-                            let hit: Option<NodeId> = hit_test(tree, lookup_pos);
+                            let hit: Option<NodeId> = layout_engine.hit_test(tree, lookup_pos);
                             find_scroll_chain_target(tree, hit, delta).or(hit)
                         })
                         .or_else(|| {
@@ -9944,13 +9956,13 @@ impl App {
         let Some(node) = tree.get_node(node_id) else {
             return;
         };
-        if node.get_style().get_layout().get_display() == Display::None
-            || node.get_style().get_paint().get_opacity() <= 0.0
+        if node.layout_ref().get_display() == Display::None
+            || node.style_ref().get_paint().get_opacity() <= 0.0
         {
             return;
         }
         let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
-            || node.get_style().get_layout().get_position() == Position::Fixed;
+            || node.layout_ref().get_position() == Position::Fixed;
         if node.get_interaction().get_focusable() && !is_scrim {
             out.push(node_id);
         }
@@ -10225,7 +10237,7 @@ impl App {
                     .and_then(|fid: NodeId| tree.get_node(fid))
                     .is_some_and(|focused_node: &SceneNode| {
                         focused_node
-                            .get_style()
+                            .style_ref()
                             .get_paint()
                             .get_stop_scroll_propagation()
                     })

@@ -7021,3 +7021,148 @@ fn window_min_size_toggle_maximize_and_resume_frame_needed_work() {
     assert!(Context::is_frame_needed());
     let _: WindowId = wid;
 }
+
+#[test]
+fn event_handlers_has_handler_for_and_spatial_runner_hit_test_match_semantics() {
+    let empty: EventHandlers = EventHandlers::empty();
+    let pt: Point = Point::new(12.0, 24.0);
+    let all_kinds: Vec<EventKind> = vec![
+        EventKind::Click(pt),
+        EventKind::ContextMenu(pt),
+        EventKind::PointerDown(pt),
+        EventKind::PointerMove(pt),
+        EventKind::PointerUp(pt),
+        EventKind::PointerCancel,
+        EventKind::PointerEnter,
+        EventKind::PointerLeave,
+        EventKind::Scroll(pt),
+        EventKind::KeyDown(KeyCode::Enter, Modifiers::default()),
+        EventKind::KeyUp(KeyCode::Enter, Modifiers::default()),
+        EventKind::TextInput(String::from("a")),
+        EventKind::Change(String::from("b")),
+        EventKind::Focus,
+        EventKind::Blur,
+    ];
+    for kind in all_kinds.iter() {
+        assert!(!empty.has_handler_for(kind));
+        assert!(empty.handler_for(kind).is_none());
+    }
+    let noop: EventHandler = Rc::new(RefCell::new(|_event: &Event| {}));
+    let mut full: EventHandlers = EventHandlers::empty();
+    let _: &mut EventHandlers = full
+        .set_on_click(Some(noop.clone()))
+        .set_on_context_menu(Some(noop.clone()))
+        .set_on_pointer_down(Some(noop.clone()))
+        .set_on_pointer_move(Some(noop.clone()))
+        .set_on_pointer_up(Some(noop.clone()))
+        .set_on_pointer_cancel(Some(noop.clone()))
+        .set_on_pointer_enter(Some(noop.clone()))
+        .set_on_pointer_leave(Some(noop.clone()))
+        .set_on_scroll(Some(noop.clone()))
+        .set_on_key_down(Some(noop.clone()))
+        .set_on_change(Some(noop.clone()))
+        .set_on_focus(Some(noop.clone()))
+        .set_on_blur(Some(noop));
+    for kind in all_kinds.iter() {
+        let expected: bool = !matches!(kind, EventKind::KeyUp(_, _) | EventKind::TextInput(_));
+        assert_eq!(full.has_handler_for(kind), expected);
+        assert_eq!(full.handler_for(kind).is_some(), expected);
+    }
+    ReactiveRuntime::reset();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(320, 240).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let ctx_menus: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let hovers: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let clicks_c: Rc<Cell<u32>> = clicks.clone();
+    let ctx_c: Rc<Cell<u32>> = ctx_menus.clone();
+    let hovers_c: Rc<Cell<u32>> = hovers.clone();
+    let scroll_node_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let scroll_cell_c: Rc<Cell<NodeId>> = scroll_node_cell.clone();
+    let _: NodeId = app.mount(move || -> NodeId {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(320.0))
+                .height(Length::Number(240.0)),
+        );
+        let scroller: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(320.0))
+                .height(Length::Number(200.0))
+                .overflow(Overflow::Scroll),
+        );
+        scroll_cell_c.set(scroller);
+        let btn: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(160.0))
+                .height(Length::Number(60.0))
+                .background(Color::hex(0x2563EB)),
+        );
+        ctx.on_click(btn, move |_ev: &Event| {
+            clicks_c.set(clicks_c.get().saturating_add(1));
+        });
+        ctx.on_context_menu(btn, move |_ev: &Event| {
+            ctx_c.set(ctx_c.get().saturating_add(1));
+        });
+        ctx.on_pointer_enter(btn, move |_ev: &Event| {
+            hovers_c.set(hovers_c.get().saturating_add(1));
+        });
+        let filler: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(160.0))
+                .height(Length::Number(500.0)),
+        );
+        let hidden: NodeId = ctx.view(
+            Style::default()
+                .display(Display::None)
+                .width(Length::Number(80.0))
+                .height(Length::Number(40.0)),
+        );
+        let fixed_badge: NodeId = ctx.view(
+            Style::default()
+                .position(Position::Fixed)
+                .width(Length::Number(40.0))
+                .height(Length::Number(20.0)),
+        );
+        ctx.append_many(scroller, &[btn, filler]);
+        ctx.append_many(root, &[scroller, hidden, fixed_badge]);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let wid: WindowId = app.get_window_state().get_id();
+    let hit_pt: Point = Point::new(40.0, 20.0);
+    let left_ev: PointerEvent = PointerEvent::mouse(hit_pt.get_x(), hit_pt.get_y());
+    let right_ev: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        hit_pt,
+        PointerButton::Secondary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, left_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, left_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, left_ev));
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, right_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, right_ev));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 64.0)));
+    let _: FrameStats = app.step_frame().expect("post-input frame");
+    assert_eq!(clicks.get(), 1);
+    assert_eq!(ctx_menus.get(), 1);
+    assert!(hovers.get() >= 1);
+    let scrolled_y: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(scroll_node_cell.get())
+                .map(|node: &SceneNode| node.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(scrolled_y > 0.0);
+}

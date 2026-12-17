@@ -13,7 +13,7 @@ use super::*;
 pub(crate) fn is_wrapping_text_node(node: &SceneNode) -> bool {
     match node.get_kind() {
         NodeKind::Text(content) => {
-            !content.is_empty() && node.get_style().get_text().get_overflow() == TextOverflow::Wrap
+            !content.is_empty() && node.style_ref().get_text().get_overflow() == TextOverflow::Wrap
         }
         _ => false,
     }
@@ -34,7 +34,7 @@ pub(crate) fn is_node_gpu_layout_supported(node: &SceneNode) -> bool {
         NodeKind::Input(_) | NodeKind::Canvas(CanvasCaching::DynamicPerFrame) => return false,
         _ => {}
     }
-    let layout: LayoutStyle = node.get_style().get_layout();
+    let layout: &LayoutStyle = node.layout_ref();
     match layout.get_display() {
         Display::Flex => {
             if layout.get_flex_wrap() != FlexWrap::NoWrap {
@@ -306,7 +306,7 @@ pub(crate) fn build_gpu_compute_scene_from_subtree(
             visuals.push(GpuVisualStyleInput::default());
             continue;
         };
-        let style: Style = scene_node.get_style();
+        let style: &Style = scene_node.style_ref();
         let layout: LayoutStyle = style.get_layout();
         let paint: PaintStyle = style.get_paint();
         let mode: GpuLayoutMode = map_style_to_gpu_layout_mode(layout);

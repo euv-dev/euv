@@ -570,13 +570,7 @@ fn hit_test_resolved(
     if is_clipped && !shifted_bounds.contains(query.point) {
         return None;
     }
-    if !is_clipped
-        && let Some(sb) = query.tree.subtree_bounds_for(node_id).or_else(|| {
-            query
-                .active_cache
-                .and_then(|cache: &SplitLayoutCache| cache.subtree_bounds_for(node_id))
-        })
-    {
+    if !is_clipped && let Some(sb) = query.tree.subtree_bounds_for(node_id) {
         let shifted_sb: Rect = Rect::new(
             sb.get_x() - scroll_offset.get_x(),
             sb.get_y() - scroll_offset.get_y(),

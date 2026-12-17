@@ -18258,7 +18258,7 @@ impl Renderer3D {
             let depth_base: RawAddr = RawAddr::from_mut_ptr(depth_buffer.as_mut_ptr());
             let gtri_base: RawAddr = RawAddr::from_mut_ptr(g_tri_idx.as_mut_ptr());
             let probe_ptrs: RtProbeGridMutPtrs = rt_probes.mut_ptrs();
-            let tile_grain: usize = 2;
+            let tile_grain: usize = 1;
             parallel_for_ranges(total_tiles, tile_grain, |t0: usize, t1: usize| {
                 // SAFETY: `parallel_for_ranges` partitions `0..total_tiles` into strictly disjoint screen tiles and probe blocks.
                 let (red_val, hit_val): (usize, usize) = unsafe {
@@ -18359,12 +18359,7 @@ impl Renderer3D {
             let luma_base: RawAddr = RawAddr::from_mut_ptr(luma_buffer.as_mut_ptr());
             let bloom_base: RawAddr = RawAddr::from_mut_ptr(bloom_a.as_mut_ptr());
             let bloom_total_len: usize = bloom_a.len();
-            let shade_grain: usize =
-                if rt_mode == RayTracingMode::FullPathTracedGi && w_usize <= 1_024 {
-                    8
-                } else {
-                    4
-                };
+            let shade_grain: usize = 4;
             let shade_bands: usize = h_usize.div_ceil(shade_grain);
             parallel_for_ranges(shade_bands, 1, |first: usize, end: usize| {
                 let (y0, y1): (usize, usize) = if rt_mode == RayTracingMode::FullPathTracedGi {
@@ -18494,7 +18489,7 @@ impl Renderer3D {
                     taa_history: aa_buffer.as_slice(),
                 };
                 let tmp_base: RawAddr = RawAddr::from_mut_ptr(tsr_internal_scratch.as_mut_ptr());
-                let post_grain: usize = 8;
+                let post_grain: usize = 4;
                 parallel_for_ranges(h_usize, post_grain, |y0: usize, y1: usize| {
                     // SAFETY: `tsr_internal_scratch` has capacity `>= byte_len` and row ranges are disjoint.
                     unsafe {
@@ -18542,7 +18537,7 @@ impl Renderer3D {
                     taa_history: aa_buffer.as_slice(),
                 };
                 let out_base: RawAddr = RawAddr::from_mut_ptr(out_pixels.as_mut_ptr());
-                let post_grain: usize = 8;
+                let post_grain: usize = 4;
                 parallel_for_ranges(h_usize, post_grain, |y0: usize, y1: usize| {
                     // SAFETY: `out_pixels` has capacity `>= byte_len`, `parallel_for_ranges` partitions `0..h_usize`
                     // into disjoint row ranges, and `post_process_band` writes all `(y1 - y0) * w_usize * 4` bytes.

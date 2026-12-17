@@ -1537,7 +1537,7 @@ pub(crate) fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEn
     let mut display_list: DisplayList = DisplayList::default();
     let dst_rect: Rect = Rect::new(0.0, 0.0, 800.0, 450.0);
     pool.preallocate(800, 450);
-    for warm_i in 1..=3u64 {
+    for warm_i in 1..=6u64 {
         display_list.reset(Size::new(800.0, 450.0), 1.0);
         if let Some(warm_lease) = renderer.render_world_interpolated_into_pool(
             &mut world,
@@ -1558,7 +1558,7 @@ pub(crate) fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEn
     let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let mut total_rays: usize = 0;
     let mut sim_ticks: u64 = 1;
-    let mut fence_id: u64 = 3;
+    let mut fence_id: u64 = 6;
     for step in 0..count {
         if step.is_multiple_of(4) {
             sim_ticks += 1;
