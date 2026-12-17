@@ -26,6 +26,16 @@ pub enum UiAnomalyRule {
     DualScrollRegion,
     /// Two unshielded painted `DrawCommand::TextRun` lines intersect visually in the same display-list layer.
     PaintedTextOverlap,
+    /// Visible non-overlay content or control overflows the logical viewport horizontally without an enclosing horizontal `ScrollView`.
+    ViewportHorizontalOverflow,
+    /// Sibling interactive controls in a single-line horizontal `FlexDirection::Row` diverge in vertical center alignment.
+    RowControlAlignmentDrift,
+    /// Painted `DrawCommand::TextRun` native glyph width overflows its declared layout box beyond tolerance.
+    TextNativeBoxOverflow,
+    /// Idle layout bounds oscillate or drift across consecutive frames with no user input.
+    IdleLayoutJitter,
+    /// Main body content begins below an unexpectedly large empty top blank void.
+    ExcessiveBlankVoid,
 }
 
 /// Severity classification assigned to each `UiAnomalyFinding`.

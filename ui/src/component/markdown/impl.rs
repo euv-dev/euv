@@ -2692,6 +2692,7 @@ impl EuvMarkdownHeading {
                                 .set_align_items(AlignItems::Center)
                                 .set_max_width(Length::Percent(100.0))
                                 .set_padding(Edges::symmetric(1.0, 6.0))
+                                .set_margin(Edges::symmetric(0.0, 3.0))
                                 .set_overflow(Overflow::Hidden);
                             chip_st
                                 .get_mut_paint()
@@ -3726,6 +3727,7 @@ impl EuvMarkdownParagraph {
                     .set_align_items(AlignItems::Center)
                     .set_max_width(Length::Percent(100.0))
                     .set_padding(Edges::symmetric(1.0, SPACE_XS))
+                    .set_margin(Edges::symmetric(0.0, 3.0))
                     .set_overflow(Overflow::Hidden);
                 row_st
                     .get_mut_paint()
@@ -3923,6 +3925,7 @@ impl EuvMarkdownParagraph {
                     .set_justify_content(JustifyContent::Center)
                     .set_align_items(AlignItems::Center)
                     .set_padding(Edges::symmetric(2.0, 6.0))
+                    .set_margin(Edges::symmetric(0.0, 3.0))
                     .set_overflow(Overflow::Hidden);
                 row_st
                     .get_mut_paint()

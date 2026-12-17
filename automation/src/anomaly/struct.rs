@@ -40,6 +40,8 @@ pub(crate) struct AncestorScrollContext {
 pub(crate) struct AuditWalkState {
     /// Accumulated scroll offset from non-top-layer ancestor scroll containers.
     pub(crate) scroll_offset: Point,
+    /// Accumulated remaining horizontal scroll capacity across enclosing non-top-layer `ScrollView` ancestors.
+    pub(crate) ancestor_max_scroll_x: f32,
     /// Accumulated remaining vertical scroll capacity across enclosing non-top-layer `ScrollView` ancestors.
     pub(crate) ancestor_max_scroll_y: f32,
     /// Whether all ancestors are displayed (`Display != None` and `opacity > 0`).
@@ -155,6 +157,12 @@ pub struct UiAnomalyAuditConfig {
     /// Maximum allowed height divergence in logical pixels between sibling controls in a horizontal `FlexDirection::Row` bar.
     #[get(type(copy))]
     pub(crate) max_control_height_delta: f32,
+    /// Maximum allowed vertical center drift in logical pixels between sibling controls in a single-line horizontal row.
+    #[get(type(copy))]
+    pub(crate) max_row_alignment_drift: f32,
+    /// Maximum allowed top blank void in logical pixels before visible body content begins.
+    #[get(type(copy))]
+    pub(crate) max_top_blank_void: f32,
     /// Enables Rule 1 (`EdgeFlushInset`).
     #[get(type(copy))]
     pub(crate) check_edge_flush_inset: bool,
@@ -185,6 +193,18 @@ pub struct UiAnomalyAuditConfig {
     /// Enables `PaintedTextOverlap` display-list checks verifying native-painted text runs never collide visually.
     #[get(type(copy))]
     pub(crate) check_painted_text_overlap: bool,
+    /// Enables `ViewportHorizontalOverflow` checks catching unscrollable horizontal viewport protrusion.
+    #[get(type(copy))]
+    pub(crate) check_viewport_horizontal_overflow: bool,
+    /// Enables `RowControlAlignmentDrift` checks catching vertically unaligned sibling row controls.
+    #[get(type(copy))]
+    pub(crate) check_row_control_alignment_drift: bool,
+    /// Enables `TextNativeBoxOverflow` display-list checks verifying native text runs fit inside their layout boxes.
+    #[get(type(copy))]
+    pub(crate) check_text_native_box_overflow: bool,
+    /// Enables `ExcessiveBlankVoid` top-gap auditing during scene tree traversal.
+    #[get(type(copy))]
+    pub(crate) check_excessive_blank_void: bool,
     /// When `true`, `UiAnomalyReport::assert_clean_for` treats warnings as failures as well.
     #[get(type(copy))]
     pub(crate) fail_on_warnings: bool,

@@ -985,3 +985,31 @@ fn window_permissions_request_and_deny_display_acquired_info() {
     SystemCapabilities::clear_clipboard_cache();
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn showcase_representative_routes_pass_idle_layout_stability_audit() {
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 820, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let routes: [&str; 5] = [
+        ROUTE_OVERVIEW,
+        ROUTE_CONTROLS,
+        ROUTE_DATA,
+        ROUTE_SETTINGS,
+        ROUTE_WINDOW,
+    ];
+    for route in routes {
+        enter_route(&mut app, &state, route, 4);
+        let stability: UiAnomalyReport =
+            UiAnomalyAuditor::audit_idle_layout_stability(&mut app, 4, 0.5)
+                .expect("idle layout stability probe must execute");
+        assert!(
+            stability.is_clean(),
+            "route {route} exhibited idle layout jitter: {stability}"
+        );
+    }
+    ReactiveRuntime::reset();
+}

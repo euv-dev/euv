@@ -1417,6 +1417,62 @@ impl<'a> UiAutomator<'a> {
         )
     }
 
+    /// Active multi-frame stability probe: steps `frames` idle frames and flags nodes whose bounds oscillate beyond `max_bounds_drift_px`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable automator.
+    /// - `usize` - Number of idle frames to step (minimum `2`).
+    /// - `f32` - Maximum allowed logical pixel drift before flagging `IdleLayoutJitter`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<UiAnomalyReport, AutomationError>` - Stability audit report containing any `IdleLayoutJitter` findings.
+    pub fn audit_idle_layout_stability(
+        &mut self,
+        frames: usize,
+        max_bounds_drift_px: f32,
+    ) -> Result<UiAnomalyReport, AutomationError> {
+        let Self { app } = self;
+        UiAnomalyAuditor::audit_idle_layout_stability(app, frames, max_bounds_drift_px)
+    }
+
+    /// Audits the active scene tree for unexpectedly large top blank voids above primary content.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Automator reference.
+    /// - `f32` - Maximum allowed empty top gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - `ExcessiveBlankVoid` findings when content starts below the allowed top gap.
+    #[must_use]
+    pub fn audit_excessive_blank_void(&self, max_top_void_px: f32) -> Vec<UiAnomalyFinding> {
+        let app: &App = self.app_ref();
+        let ws: WindowState = app.get_window_state();
+        let viewport: Size = Size::new(ws.get_logical_width(), ws.get_logical_height());
+        let ws_sa: SafeAreaInsets = ws.get_safe_area();
+        let sig_sa: SafeAreaInsets = app.safe_area_signal().get_untracked();
+        let safe_area: SafeAreaInsets = SafeAreaInsets::new(
+            ws_sa.get_top().max(sig_sa.get_top()),
+            ws_sa.get_right().max(sig_sa.get_right()),
+            ws_sa.get_bottom().max(sig_sa.get_bottom()),
+            ws_sa.get_left().max(sig_sa.get_left()),
+        );
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                UiAnomalyAuditor::audit_excessive_blank_void(
+                    tree,
+                    viewport,
+                    safe_area,
+                    max_top_void_px,
+                )
+            },
+            Vec::new(),
+        )
+    }
+
     /// Executes every step in `script` sequentially and produces a structured `UiTestReport`.
     ///
     /// # Arguments

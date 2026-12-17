@@ -587,11 +587,13 @@ fn probe_ui_consistency_suite(
                     match finding.get_rule() {
                         UiAnomalyRule::SiblingOverlap
                         | UiAnomalyRule::DisplayListZOrder
-                        | UiAnomalyRule::PaintedTextOverlap => {
+                        | UiAnomalyRule::PaintedTextOverlap
+                        | UiAnomalyRule::TextNativeBoxOverflow => {
                             total_overlaps += 1;
                         }
                         UiAnomalyRule::ClippedOrOverflowingContent
-                        | UiAnomalyRule::EdgeFlushInset => {
+                        | UiAnomalyRule::EdgeFlushInset
+                        | UiAnomalyRule::ViewportHorizontalOverflow => {
                             total_clipping += 1;
                         }
                         UiAnomalyRule::SafeAreaCollision
@@ -599,7 +601,10 @@ fn probe_ui_consistency_suite(
                         | UiAnomalyRule::SiblingControlHeightParity
                         | UiAnomalyRule::ScrollTrapWithoutChaining
                         | UiAnomalyRule::ReactiveRenderCoherency
-                        | UiAnomalyRule::DualScrollRegion => {}
+                        | UiAnomalyRule::DualScrollRegion
+                        | UiAnomalyRule::RowControlAlignmentDrift
+                        | UiAnomalyRule::IdleLayoutJitter
+                        | UiAnomalyRule::ExcessiveBlankVoid => {}
                     }
                 }
             }
