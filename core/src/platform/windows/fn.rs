@@ -1963,7 +1963,7 @@ pub(crate) fn win32_d3d11_create_swapchain(
         let raster_desc: D3d11RasterizerDesc = D3d11RasterizerDesc {
             fill_mode: D3D11_FILL_SOLID,
             cull_mode: D3D11_CULL_NONE,
-            front_counter_clockwise: 0,
+            front_counter_clockwise: 1,
             depth_bias: 0,
             depth_bias_clamp: 0.0,
             slope_scaled_depth_bias: 0.0,

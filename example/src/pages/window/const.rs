@@ -72,6 +72,8 @@ pub(crate) const WINDOW_PERMS_CARD_SUB: &str =
     "Inspect per-platform native entitlement keys and test Grant / Deny flows.";
 pub(crate) const WINDOW_BTN_PERM_REQUEST: &str = "Request";
 pub(crate) const WINDOW_BTN_PERM_DENY: &str = "Deny";
+pub(crate) const WINDOW_PERM_INFO_PENDING: &str =
+    "Not requested yet — click Request to inspect acquired capability info.";
 pub(crate) const WINDOW_ALL_PLATFORMS: [PlatformKind; 7] = [
     PlatformKind::Ios,
     PlatformKind::IpadOs,
