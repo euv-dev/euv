@@ -622,3 +622,16 @@ fn hotspot_stress_suite_covers_all_five_subsystems_and_visual_quality() {
     let all_empty_str: HotspotStressReport = HotspotStressReport::run_filtered(Some(""));
     assert_eq!(all_empty_str.len(), 17);
 }
+
+#[test]
+fn cold_start_white_screen_ttff_verifies_non_blank_pixels_and_reports_details() {
+    let (entry, report): (StressMatrixEntry, ColdStartTtffReport) = stress_cold_start_ttff(2);
+    assert!(entry.get_detail().contains("non_blank_px="));
+    assert!(report.get_median().get_non_blank_pixels() > 10_000);
+    let formatted: String = format_cold_start_ttff_report(&report);
+    assert!(formatted.contains("non_blank_px="));
+    let metric: BenchMetric = bench_cold_start_ttff(2);
+    assert!(metric.get_detail().contains("non_blank_px="));
+    assert!(report.get_median().get_total_ttff_ms() < TTFF_WHITE_SCREEN_BUDGET_P50_MS * 100.0);
+    assert!(report.get_p95_total_ttff_ms() < TTFF_WHITE_SCREEN_BUDGET_P95_MS * 100.0);
+}

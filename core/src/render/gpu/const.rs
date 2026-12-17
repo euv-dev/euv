@@ -2588,6 +2588,10 @@ pub(crate) const MTL_ARCHIVE_FILE_PREFIX: &str = "euv-mtl-pipeline-";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_ARCHIVE_FILE_SUFFIX: &str = ".metallib.archive";
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_ARCHIVE_TAG_UI: &str = "ui-v2";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const MTL_ARCHIVE_TAG_SCENE3D: &str = "scene3d-v2";
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_PIXEL_FORMAT_R8_UNORM: usize = 10;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) const MTL_PIXEL_FORMAT_RGBA8_UNORM: usize = 70;

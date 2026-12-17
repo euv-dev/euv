@@ -830,19 +830,17 @@ class EuvGitHooksTests(unittest.TestCase):
             self.assertEqual(job.count(marker), 1, key)
             self.assertLess(job.index("rust-toolchain@"), job.index(marker))
             self.assertIn(f"lane: {lane}", job)
-            self.assertNotIn("cache-hit", job)
-        self.assertNotIn("~/.cargo/bin", workflow)
+            if key not in ("check", "coverage"):
+                self.assertNotIn("cache-hit", job)
         self.assertIn("cargo install --force crate-cli", workflow)
 
     def test_independent_build_lanes_rejoin_before_publishing(self) -> None:
         workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
         def job(name):
             return re.split(r"^  [a-z0-9-]+:$", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
-        for name in ("platform-checks", "smoke", "stress"):
+        for name in ("platform-checks", "smoke", "stress", "tests", "coverage"):
             self.assertIn(f"\n  {name}:\n", workflow)
             self.assertIn("needs: [check, clippy]", job(name))
-        self.assertIn("needs: [check, clippy, build]", job("tests"))
-        self.assertIn("needs: [check, clippy, tests, build]", job("coverage"))
         for wf in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
             wf_text = wf.read_text(encoding="utf-8")
             self.assertNotIn("fail-fast: false", wf_text, f"{wf.name} must enable fail-fast: true")
@@ -888,10 +886,10 @@ class EuvGitHooksTests(unittest.TestCase):
             workflow_text,
             ".github/workflows/rust.yml must install latest crate-cli via cargo install --force crate-cli",
         )
-        self.assertNotIn(
-            "cache crate-cli",
-            workflow_text.lower(),
-            ".github/workflows/rust.yml must not cache crate-cli binaries",
+        self.assertIn(
+            "https://index.crates.io/cr/at/crate-cli",
+            workflow_text,
+            ".github/workflows/rust.yml must key crate-cli cache by live latest crates.io version",
         )
         for threshold in (
             "--line-threshold 78",

@@ -1081,3 +1081,80 @@ fn round2_native_inline_toc_disclosure_toggles_at_compact_widths() {
         assert!(visible_a11y_rects(&app, "Details", A11yRole::Link).is_empty());
     }
 }
+
+#[test]
+fn round5_right_toc_stays_within_viewport_before_sticky_and_scrolls_internally_on_overflow() {
+    let mut long_md: String =
+        String::from("---\ntitle: Long Guide\norder: 10\n---\nIntro paragraph.\n\n");
+    for idx in 1..=36 {
+        long_md.push_str(&format!(
+            "## Section {idx}\n\nBody paragraph {idx} with detailed explanation.\n\n"
+        ));
+    }
+    let page: DocPage = DocPage::parse_markdown("/guide/long", "Guide", &long_md);
+    let mut site: DocSite = responsive_site();
+    site.get_mut_pages().push(page);
+    let (mut app, _state, _): (App, DocsViewerState, NodeId) =
+        mount_responsive_app(site, "/guide/long", 1440, 620);
+    let toc_scroll_rect: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                tree.get_nodes().iter().enumerate().find_map(
+                    |(index, node): (usize, &SceneNode)| {
+                        if !node.get_alive() {
+                            return None;
+                        }
+                        let b: Rect = node.get_layout_box().get_bounds();
+                        if node.style_ref().get_layout().get_overflow() == Overflow::Scroll
+                            && (b.get_width() - DOCS_RIGHT_TOC_WIDTH).abs() <= 24.0
+                            && b.get_height() > 10.0
+                        {
+                            tree.node_screen_bounds(NodeId::new(
+                                index as u32,
+                                node.get_generation(),
+                            ))
+                        } else {
+                            None
+                        }
+                    },
+                )
+            },
+            None,
+        )
+        .expect("right TOC scroll container must be mounted at 1440px");
+    assert!(
+        toc_scroll_rect.get_y() + toc_scroll_rect.get_height() <= 622.0,
+        "right TOC scroll viewport must stay within viewport height before sticky engages: {toc_scroll_rect:?}"
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    let toc_pt: Point = Point::new(
+        toc_scroll_rect.get_x() + toc_scroll_rect.get_width() * 0.5,
+        toc_scroll_rect.get_y() + toc_scroll_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(toc_pt.get_x(), toc_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 320.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+    let max_internal_scroll: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .filter(|node: &&SceneNode| {
+                    node.style_ref().get_layout().get_overflow() == Overflow::Scroll
+                        && (node.get_layout_box().get_bounds().get_width() - DOCS_RIGHT_TOC_WIDTH)
+                            .abs()
+                            <= 24.0
+                })
+                .map(|node: &SceneNode| node.get_layout_box().get_scroll_offset().get_y())
+                .fold(0.0_f32, f32::max)
+        },
+        0.0,
+    );
+    assert!(
+        max_internal_scroll > 0.0,
+        "overflowing right TOC must scroll internally when wheeled over it"
+    );
+}

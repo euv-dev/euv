@@ -4361,7 +4361,9 @@ fn mount_unlocked_doc_article(
     let scroll_secondary_style: Style = style! {
         Flex::Direction(FlexDirection::Column)
         Width::Size(Length::Percent(100.0))
+        Height::Min(Length::Number(0.0))
         Height::Max(Length::Number(init_toc_max_h))
+        Flex::Shrink(FlexFactor::One)
         Layout::Overflow(Overflow::Scroll)
     };
     let layout_root: NodeId = view! {
@@ -4598,11 +4600,15 @@ fn mount_unlocked_doc_article(
                             .get_y()
                             .max(SHELL_DESKTOP_HEADER_HEIGHT + 1.0 + safe_top);
                         let pin_screen_y: f32 = navbar_bottom + DOCS_STICKY_TOC_TOP_GAP;
+                        let wide_rect_opt: Option<Rect> = tree.node_screen_bounds(wide_row_node);
+                        let toc_top_screen_y: f32 = wide_rect_opt
+                            .map(|wr: Rect| wr.get_y().max(pin_screen_y))
+                            .unwrap_or(pin_screen_y);
                         let avail_h: f32 = ((scroll_rect.get_y() + scroll_rect.get_height())
-                            - pin_screen_y
+                            - toc_top_screen_y
                             - safe_bottom
                             - SPACE_LG)
-                            .max(0.0);
+                            .max(160.0);
                         if let Some(sn) = tree.get_node_mut(right_toc_scroll) {
                             let cur_max: Length = sn.style_ref().get_layout().get_max_height();
                             let needs_max_update: bool = match cur_max {
@@ -4633,7 +4639,7 @@ fn mount_unlocked_doc_article(
                                 tree.mark_dirty(right_toc_host, dirty_l | DIRTY_PAINT);
                             }
                         }
-                        if let Some(wide_rect) = tree.node_screen_bounds(wide_row_node) {
+                        if let Some(wide_rect) = wide_rect_opt {
                             let toc_h: f32 = tree
                                 .get_node(right_toc_host)
                                 .map(|total_len: &SceneNode| {

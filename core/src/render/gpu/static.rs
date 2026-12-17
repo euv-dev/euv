@@ -11,9 +11,14 @@ use super::*;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) static METAL_SELECTORS: OnceLock<MetalSelectors> = OnceLock::new();
 
-/// Process-wide cached Metal device, command queue, binary-archived shader library, and render pipelines.
+/// Process-wide cached Metal device, command queue, binary-archived UI + Blur shader library, and fallback textures.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) static METAL_SHARED_PIPELINE: OnceLock<MetalSharedPipelineCache> = OnceLock::new();
+
+/// Process-wide lazily compiled Metal 3D PBR, Fluid Ocean, GPU Scene, and Blender PBR render pipelines.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) static METAL_SHARED_SCENE_3D_PIPELINE: OnceLock<MetalScene3dPipelineCache> =
+    OnceLock::new();
 
 /// Most recent Metal GPU presentation timestamp in nanoseconds populated by `addPresentedHandler:`.
 #[cfg(any(target_os = "macos", target_os = "ios"))]

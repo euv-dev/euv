@@ -905,30 +905,27 @@ fn metal_completed_block_ptr() -> *mut c_void {
     addr as *mut c_void
 }
 
-/// Computes a deterministic 64-bit FNV-1a cache key over shader sources and GPU device name for `MTLBinaryArchive`.
+/// Computes a deterministic 64-bit FNV-1a cache key over an archive tag, GPU device name, and shader source slices.
 ///
 /// # Arguments
 ///
-/// - `&str` - Probed GPU device name.
+/// - `&str` - Probed Metal GPU device name.
+/// - `&str` - Distinct archive partition tag (`"ui-v2"` or `"scene3d-v2"`).
+/// - `&[&[u8]]` - Ordered shader source and configuration salt byte slices.
 ///
 /// # Returns
 ///
 /// - `u64` - Deterministic cache key hash.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn metal_pipeline_cache_hash(device_name: &str) -> u64 {
+fn metal_pipeline_cache_hash(device_name: &str, archive_tag: &str, chunks: &[&[u8]]) -> u64 {
     let mut hash: u64 = FNV1A_OFFSET_BASIS;
-    for chunk in [
-        device_name.as_bytes(),
-        MSL_UI_SHADER.as_bytes(),
-        MSL_BACKDROP_BLUR_SHADER.as_bytes(),
-        MSL_ENGINE3D_PBR_SHADER.as_bytes(),
-        MSL_FLUID_OCEAN_SHADER.as_bytes(),
-        MSL_GPU_SCENE_SHADER.as_bytes(),
-        MSL_PBR_SCENE_SHADER.as_bytes(),
-        MTL_PIPELINE_CACHE_MSAA_SALT,
-    ]
-    .iter()
-    {
+    for chunk in [device_name.as_bytes(), archive_tag.as_bytes()].iter() {
+        for &byte in chunk.iter() {
+            hash ^= byte as u64;
+            hash = hash.wrapping_mul(FNV1A_PRIME);
+        }
+    }
+    for chunk in chunks.iter() {
         for &byte in chunk.iter() {
             hash ^= byte as u64;
             hash = hash.wrapping_mul(FNV1A_PRIME);
@@ -1847,6 +1844,8 @@ pub(crate) fn metal_binary_archive_allowed(device_name: &str, is_simulator: bool
 ///
 /// - `*mut c_void` - Retained `id<MTLDevice>` handle.
 /// - `&str` - Detected physical GPU device name.
+/// - `&str` - Distinct binary archive partition tag.
+/// - `u64` - Deterministic FNV-1a shader cache hash.
 ///
 /// # Returns
 ///
@@ -1855,6 +1854,8 @@ pub(crate) fn metal_binary_archive_allowed(device_name: &str, is_simulator: bool
 fn metal_open_binary_archive(
     device: *mut c_void,
     device_name: &str,
+    archive_tag: &str,
+    cache_hash: u64,
 ) -> (*mut c_void, *mut c_void, bool) {
     if !metal_binary_archive_allowed(device_name, cfg!(target_abi = "sim"))
         || !mtl_responds_to_sel(device, mtl_sel_cstr(MTL_SEL_NEW_BINARY_ARCHIVE))
@@ -1865,10 +1866,9 @@ fn metal_open_binary_archive(
     if arch_desc_cls.is_null() {
         return (null_mut(), null_mut(), false);
     }
-    let cache_hash: u64 = metal_pipeline_cache_hash(device_name);
     let archive_path: String = env::temp_dir()
         .join(format!(
-            "{MTL_ARCHIVE_FILE_PREFIX}{cache_hash:016x}{MTL_ARCHIVE_FILE_SUFFIX}"
+            "{MTL_ARCHIVE_FILE_PREFIX}{archive_tag}-{cache_hash:016x}{MTL_ARCHIVE_FILE_SUFFIX}"
         ))
         .to_string_lossy()
         .into_owned();
@@ -1904,7 +1904,79 @@ fn metal_open_binary_archive(
     (archive, ns_url, existed)
 }
 
-/// Initializes or returns the process-wide cached Apple Metal device, command queue, binary-archived shader pipelines (`UI`, `Blur`, `3D PBR`, `Fluid Ocean`), and fallback textures.
+/// Evaluates whether a newly created `MTLBinaryArchive` should be serialized to disk for `device_name`.
+///
+/// # Arguments
+///
+/// - `bool` - Whether the archive already existed on disk before this build.
+/// - `bool` - Whether a destination `NSURL` was created.
+/// - `bool` - Whether at least one primary pipeline succeeded.
+/// - `&str` - Probed Metal GPU device name.
+///
+/// # Returns
+///
+/// - `bool` - `true` when serializing the archive to disk is safe and worthwhile.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[must_use]
+pub(crate) fn metal_should_serialize_binary_archive(
+    archive_existed: bool,
+    has_url: bool,
+    has_valid_pso: bool,
+    device_name: &str,
+) -> bool {
+    !archive_existed
+        && has_url
+        && has_valid_pso
+        && metal_binary_archive_allowed(device_name, cfg!(target_abi = "sim"))
+}
+
+/// Persists a freshly populated `MTLBinaryArchive` to disk when supported on physical hardware and releases it.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Retained `id<MTLBinaryArchive>` handle.
+/// - `*mut c_void` - Autoreleased `NSURL*` destination path.
+/// - `bool` - Whether the archive already existed on disk before this build.
+/// - `bool` - Whether at least one primary pipeline succeeded and should be serialized.
+/// - `&str` - Probed Metal GPU device name.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) unsafe fn metal_finish_binary_archive(
+    archive: *mut c_void,
+    archive_url: *mut c_void,
+    archive_existed: bool,
+    has_valid_pso: bool,
+    device_name: &str,
+) {
+    if archive.is_null() {
+        return;
+    }
+    if metal_should_serialize_binary_archive(
+        archive_existed,
+        !archive_url.is_null(),
+        has_valid_pso,
+        device_name,
+    ) && mtl_responds_to_sel(archive, mtl_sel_cstr(MTL_SEL_SERIALIZE_TO_URL))
+    {
+        let mut ser_err: *mut c_void = null_mut();
+        let send_ser: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *mut *mut c_void,
+        ) -> i8 = unsafe { transmute(objc_msgSend as *const c_void) };
+        let _: i8 = unsafe {
+            send_ser(
+                archive,
+                mtl_sel_cstr(MTL_SEL_SERIALIZE_TO_URL),
+                archive_url,
+                &mut ser_err,
+            )
+        };
+    }
+    mtl_send_void0(archive, mtl_sel_cstr(MTL_SEL_RELEASE));
+}
+
+/// Initializes or returns the process-wide cached Apple Metal device, command queue, binary-archived UI + Blur shader pipelines, and fallback textures for zero-white-screen startup.
 ///
 /// # Arguments
 ///
@@ -1912,7 +1984,7 @@ fn metal_open_binary_archive(
 ///
 /// # Returns
 ///
-/// - `&'static MetalSharedPipelineCache` - Reference to the process-wide shared Metal PSO cache.
+/// - `&'static MetalSharedPipelineCache` - Reference to the process-wide shared Metal UI + Blur PSO cache.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn init_apple_metal_shared_cache(
     backend: GraphicsBackend,
@@ -1936,23 +2008,10 @@ pub(crate) fn init_apple_metal_shared_cache(
                     pipeline: 0,
                     blur_pipeline: 0,
                     blur_up_pipeline: 0,
-                    engine3d_pipeline: 0,
-                    ocean_pipeline: 0,
-                    scene_ocean_pipeline: 0,
-                    scene_ocean_sky_pipeline: 0,
-                    scene_boat_pipeline: 0,
-                    scene_3d_sky_pipeline: 0,
-                    scene_3d_mesh_pipeline: 0,
-                    scene_3d_mesh_alpha_pipeline: 0,
-                    scene_depth_stencil: 0,
-                    scene_pbr_pipelines: [0; 5],
-                    scene_msaa_samples: 1,
                     binary_archive_enabled: false,
                     binary_archive_hit: false,
                     ui_compile_us: 0,
                     blur_compile_us: 0,
-                    engine3d_compile_us: 0,
-                    ocean_compile_us: 0,
                     total_compile_us: 0,
                     dummy_r8_tex: 0,
                     dummy_rgba8_tex: 0,
@@ -1967,8 +2026,16 @@ pub(crate) fn init_apple_metal_shared_cache(
                     CStr::from_ptr(utf8_ptr).to_string_lossy().into_owned()
                 };
                 let queue: *mut c_void = mtl_send_ptr0(device, mtl_sel_cstr(MTL_SEL_NEW_CMD_QUEUE));
+                let ui_hash: u64 = metal_pipeline_cache_hash(
+                    &device_name,
+                    MTL_ARCHIVE_TAG_UI,
+                    &[
+                        MSL_UI_SHADER.as_bytes(),
+                        MSL_BACKDROP_BLUR_SHADER.as_bytes(),
+                    ],
+                );
                 let (archive, archive_url, archive_existed): (*mut c_void, *mut c_void, bool) =
-                    metal_open_binary_archive(device, &device_name);
+                    metal_open_binary_archive(device, &device_name, MTL_ARCHIVE_TAG_UI, ui_hash);
                 let archive_enabled: bool = !archive.is_null();
                 let send_lib: unsafe extern "C" fn(
                     *mut c_void,
@@ -2024,192 +2091,13 @@ pub(crate) fn init_apple_metal_shared_cache(
                     mtl_send_void0(blur_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
                 }
                 let blur_compile_us: u64 = blur_start.elapsed().as_micros() as u64;
-                let pbr_start: Instant = Instant::now();
-                let mut pbr_err: *mut c_void = null_mut();
-                let pbr_lib: *mut c_void = send_lib(
-                    device,
-                    mtl_sel_cstr(MTL_SEL_NEW_LIBRARY),
-                    mtl_ns_string(MSL_ENGINE3D_PBR_SHADER),
-                    null_mut(),
-                    &mut pbr_err,
-                );
-                let (engine3d_pipeline, _): (usize, bool) =
-                    metal_build_render_pipeline_3d(device, pbr_lib, archive);
-                if !pbr_lib.is_null() {
-                    mtl_send_void0(pbr_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
-                }
-                let engine3d_compile_us: u64 = pbr_start.elapsed().as_micros() as u64;
-                let ocean_start: Instant = Instant::now();
-                let mut ocean_err: *mut c_void = null_mut();
-                let ocean_lib: *mut c_void = send_lib(
-                    device,
-                    mtl_sel_cstr(MTL_SEL_NEW_LIBRARY),
-                    mtl_ns_string(MSL_FLUID_OCEAN_SHADER),
-                    null_mut(),
-                    &mut ocean_err,
-                );
-                let (ocean_pipeline, _): (usize, bool) = metal_build_render_pipeline(
-                    device,
-                    ocean_lib,
-                    MTL_FN_OCEAN_VERTEX,
-                    MTL_FN_OCEAN_FRAGMENT,
+                metal_finish_binary_archive(
                     archive,
-                    false,
+                    archive_url,
+                    archive_existed,
+                    pipeline != 0,
+                    &device_name,
                 );
-                if !ocean_lib.is_null() {
-                    mtl_send_void0(ocean_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
-                }
-                let ocean_compile_us: u64 = ocean_start.elapsed().as_micros() as u64;
-                let mut scene_err: *mut c_void = null_mut();
-                let scene_lib: *mut c_void = send_lib(
-                    device,
-                    mtl_sel_cstr(MTL_SEL_NEW_LIBRARY),
-                    mtl_ns_string(MSL_GPU_SCENE_SHADER),
-                    null_mut(),
-                    &mut scene_err,
-                );
-                let scene_msaa_samples: usize =
-                    if metal_device_supports_sample_count(device, MTL_SCENE_MSAA_SAMPLES) {
-                        MTL_SCENE_MSAA_SAMPLES
-                    } else {
-                        1
-                    };
-                let (scene_ocean_pipeline, _): (usize, bool) =
-                    metal_build_render_pipeline_with_depth(
-                        device,
-                        scene_lib,
-                        MTL_FN_SCENE_OCEAN_VERT,
-                        MTL_FN_SCENE_OCEAN_FRAG,
-                        archive,
-                        (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, 1),
-                    );
-                let (scene_ocean_sky_pipeline, _): (usize, bool) =
-                    metal_build_render_pipeline_with_depth(
-                        device,
-                        scene_lib,
-                        MTL_FN_SCENE_OCEAN_VERT,
-                        MTL_FN_SCENE_OCEAN_SKY_BAKE_FRAG,
-                        archive,
-                        (false, 0, 1),
-                    );
-                let (scene_boat_pipeline, _): (usize, bool) =
-                    metal_build_render_pipeline_with_depth(
-                        device,
-                        scene_lib,
-                        MTL_FN_SCENE_BOAT_VERT,
-                        MTL_FN_SCENE_BOAT_FRAG,
-                        archive,
-                        (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, 1),
-                    );
-                let (scene_3d_sky_pipeline, _): (usize, bool) =
-                    metal_build_render_pipeline_with_depth(
-                        device,
-                        scene_lib,
-                        MTL_FN_SCENE_3D_SKY_VERT,
-                        MTL_FN_SCENE_3D_SKY_FRAG,
-                        archive,
-                        (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
-                    );
-                let (scene_3d_mesh_pipeline, _): (usize, bool) =
-                    metal_build_render_pipeline_with_depth(
-                        device,
-                        scene_lib,
-                        MTL_FN_SCENE_3D_MESH_VERT,
-                        MTL_FN_SCENE_3D_MESH_FRAG,
-                        archive,
-                        (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
-                    );
-                let (scene_3d_mesh_alpha_pipeline, _): (usize, bool) =
-                    metal_build_render_pipeline_with_depth(
-                        device,
-                        scene_lib,
-                        MTL_FN_SCENE_3D_MESH_VERT,
-                        MTL_FN_SCENE_3D_MESH_FRAG,
-                        archive,
-                        (true, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
-                    );
-                if !scene_lib.is_null() {
-                    mtl_send_void0(scene_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
-                }
-                let mut pbr_scene_err: *mut c_void = null_mut();
-                let pbr_scene_lib: *mut c_void = send_lib(
-                    device,
-                    mtl_sel_cstr(MTL_SEL_NEW_LIBRARY),
-                    mtl_ns_string(MSL_PBR_SCENE_SHADER),
-                    null_mut(),
-                    &mut pbr_scene_err,
-                );
-                let (scene_pbr_sky_pso, _): (usize, bool) = metal_build_render_pipeline_with_depth(
-                    device,
-                    pbr_scene_lib,
-                    MTL_FN_SCENE_PBR_SKY_VERT,
-                    MTL_FN_SCENE_PBR_SKY_FRAG,
-                    archive,
-                    (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
-                );
-                let (scene_pbr_opaque_pso, _): (usize, bool) =
-                    metal_build_render_pipeline_with_depth(
-                        device,
-                        pbr_scene_lib,
-                        MTL_FN_SCENE_PBR_VERT,
-                        MTL_FN_SCENE_PBR_FRAG,
-                        archive,
-                        (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
-                    );
-                let (scene_pbr_skinned_pso, _): (usize, bool) =
-                    metal_build_render_pipeline_with_depth(
-                        device,
-                        pbr_scene_lib,
-                        MTL_FN_SCENE_PBR_SKINNED_VERT,
-                        MTL_FN_SCENE_PBR_FRAG,
-                        archive,
-                        (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
-                    );
-                let (scene_pbr_alpha_pso, _): (usize, bool) =
-                    metal_build_render_pipeline_with_depth(
-                        device,
-                        pbr_scene_lib,
-                        MTL_FN_SCENE_PBR_VERT,
-                        MTL_FN_SCENE_PBR_FRAG,
-                        archive,
-                        (true, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
-                    );
-                if !pbr_scene_lib.is_null() {
-                    mtl_send_void0(pbr_scene_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
-                }
-                let scene_depth_stencil: usize = metal_create_depth_stencil_state(device);
-                let scene_depth_ro_stencil: usize =
-                    metal_create_read_only_depth_stencil_state(device);
-                let scene_pbr_pipelines: [usize; 5] = [
-                    scene_pbr_sky_pso,
-                    scene_pbr_opaque_pso,
-                    scene_pbr_skinned_pso,
-                    scene_pbr_alpha_pso,
-                    scene_depth_ro_stencil,
-                ];
-                if !archive.is_null() {
-                    if !archive_existed
-                        && !archive_url.is_null()
-                        && pipeline != 0
-                        && metal_binary_archive_allowed(&device_name, cfg!(target_abi = "sim"))
-                        && mtl_responds_to_sel(archive, mtl_sel_cstr(MTL_SEL_SERIALIZE_TO_URL))
-                    {
-                        let mut ser_err: *mut c_void = null_mut();
-                        let send_ser: unsafe extern "C" fn(
-                            *mut c_void,
-                            *mut c_void,
-                            *mut c_void,
-                            *mut *mut c_void,
-                        ) -> i8 = transmute(objc_msgSend as *const c_void);
-                        let _: i8 = send_ser(
-                            archive,
-                            mtl_sel_cstr(MTL_SEL_SERIALIZE_TO_URL),
-                            archive_url,
-                            &mut ser_err,
-                        );
-                    }
-                    mtl_send_void0(archive, mtl_sel_cstr(MTL_SEL_RELEASE));
-                }
                 let dummy_r8_tex: usize =
                     metal_create_texture(device, GpuAtlasPixelFormat::R8Unorm, 1, 1);
                 let dummy_rgba8_tex: usize =
@@ -2229,23 +2117,10 @@ pub(crate) fn init_apple_metal_shared_cache(
                     pipeline,
                     blur_pipeline,
                     blur_up_pipeline,
-                    engine3d_pipeline,
-                    ocean_pipeline,
-                    scene_ocean_pipeline,
-                    scene_ocean_sky_pipeline,
-                    scene_boat_pipeline,
-                    scene_3d_sky_pipeline,
-                    scene_3d_mesh_pipeline,
-                    scene_3d_mesh_alpha_pipeline,
-                    scene_depth_stencil,
-                    scene_pbr_pipelines,
-                    scene_msaa_samples,
                     binary_archive_enabled: archive_enabled,
                     binary_archive_hit: archive_enabled && archive_existed,
                     ui_compile_us,
                     blur_compile_us,
-                    engine3d_compile_us,
-                    ocean_compile_us,
                     total_compile_us,
                     dummy_r8_tex,
                     dummy_rgba8_tex,
@@ -2257,7 +2132,302 @@ pub(crate) fn init_apple_metal_shared_cache(
     })
 }
 
-/// Retains and returns handles from the process-wide Apple Metal shared pipeline cache for a new `NativeGpuDriver`.
+/// Lazily compiles and caches all heavy Apple Metal 3D PBR, Fluid Ocean, GPU Scene, and Blender PBR render pipelines on demand or on a background worker thread.
+///
+/// # Arguments
+///
+/// - `GraphicsBackend` - Requested graphics backend.
+///
+/// # Returns
+///
+/// - `&'static MetalScene3dPipelineCache` - Reference to the process-wide shared Metal 3D/scene PSO cache.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn init_apple_metal_scene_3d_cache(
+    backend: GraphicsBackend,
+) -> &'static MetalScene3dPipelineCache {
+    METAL_SHARED_SCENE_3D_PIPELINE.get_or_init(|| {
+        let base: &MetalSharedPipelineCache = init_apple_metal_shared_cache(backend);
+        if base.device == 0 {
+            return MetalScene3dPipelineCache {
+                scene_msaa_samples: 1,
+                ..MetalScene3dPipelineCache::default()
+            };
+        }
+        let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
+        let total_start: Instant = Instant::now();
+        let result: MetalScene3dPipelineCache = unsafe {
+            let device: *mut c_void = base.device as *mut c_void;
+            let device_name: &str = base.adapter.get_device_name().as_str();
+            let scene_hash: u64 = metal_pipeline_cache_hash(
+                device_name,
+                MTL_ARCHIVE_TAG_SCENE3D,
+                &[
+                    MSL_ENGINE3D_PBR_SHADER.as_bytes(),
+                    MSL_FLUID_OCEAN_SHADER.as_bytes(),
+                    MSL_GPU_SCENE_SHADER.as_bytes(),
+                    MSL_PBR_SCENE_SHADER.as_bytes(),
+                    MTL_PIPELINE_CACHE_MSAA_SALT,
+                ],
+            );
+            let (archive, archive_url, archive_existed): (*mut c_void, *mut c_void, bool) =
+                metal_open_binary_archive(device, device_name, MTL_ARCHIVE_TAG_SCENE3D, scene_hash);
+            let archive_enabled: bool = !archive.is_null();
+            let send_lib: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                *mut c_void,
+                *mut *mut c_void,
+            ) -> *mut c_void = transmute(objc_msgSend as *const c_void);
+            let pbr_start: Instant = Instant::now();
+            let mut pbr_err: *mut c_void = null_mut();
+            let pbr_lib: *mut c_void = send_lib(
+                device,
+                mtl_sel_cstr(MTL_SEL_NEW_LIBRARY),
+                mtl_ns_string(MSL_ENGINE3D_PBR_SHADER),
+                null_mut(),
+                &mut pbr_err,
+            );
+            let (engine3d_pipeline, _): (usize, bool) =
+                metal_build_render_pipeline_3d(device, pbr_lib, archive);
+            if !pbr_lib.is_null() {
+                mtl_send_void0(pbr_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
+            }
+            let engine3d_compile_us: u64 = pbr_start.elapsed().as_micros() as u64;
+            let ocean_start: Instant = Instant::now();
+            let mut ocean_err: *mut c_void = null_mut();
+            let ocean_lib: *mut c_void = send_lib(
+                device,
+                mtl_sel_cstr(MTL_SEL_NEW_LIBRARY),
+                mtl_ns_string(MSL_FLUID_OCEAN_SHADER),
+                null_mut(),
+                &mut ocean_err,
+            );
+            let (ocean_pipeline, _): (usize, bool) = metal_build_render_pipeline(
+                device,
+                ocean_lib,
+                MTL_FN_OCEAN_VERTEX,
+                MTL_FN_OCEAN_FRAGMENT,
+                archive,
+                false,
+            );
+            if !ocean_lib.is_null() {
+                mtl_send_void0(ocean_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
+            }
+            let ocean_compile_us: u64 = ocean_start.elapsed().as_micros() as u64;
+            let mut scene_err: *mut c_void = null_mut();
+            let scene_lib: *mut c_void = send_lib(
+                device,
+                mtl_sel_cstr(MTL_SEL_NEW_LIBRARY),
+                mtl_ns_string(MSL_GPU_SCENE_SHADER),
+                null_mut(),
+                &mut scene_err,
+            );
+            let scene_msaa_samples: usize =
+                if metal_device_supports_sample_count(device, MTL_SCENE_MSAA_SAMPLES) {
+                    MTL_SCENE_MSAA_SAMPLES
+                } else {
+                    1
+                };
+            let (scene_ocean_pipeline, _): (usize, bool) = metal_build_render_pipeline_with_depth(
+                device,
+                scene_lib,
+                MTL_FN_SCENE_OCEAN_VERT,
+                MTL_FN_SCENE_OCEAN_FRAG,
+                archive,
+                (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, 1),
+            );
+            let (scene_ocean_sky_pipeline, _): (usize, bool) =
+                metal_build_render_pipeline_with_depth(
+                    device,
+                    scene_lib,
+                    MTL_FN_SCENE_OCEAN_VERT,
+                    MTL_FN_SCENE_OCEAN_SKY_BAKE_FRAG,
+                    archive,
+                    (false, 0, 1),
+                );
+            let (scene_boat_pipeline, _): (usize, bool) = metal_build_render_pipeline_with_depth(
+                device,
+                scene_lib,
+                MTL_FN_SCENE_BOAT_VERT,
+                MTL_FN_SCENE_BOAT_FRAG,
+                archive,
+                (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, 1),
+            );
+            let (scene_3d_sky_pipeline, _): (usize, bool) = metal_build_render_pipeline_with_depth(
+                device,
+                scene_lib,
+                MTL_FN_SCENE_3D_SKY_VERT,
+                MTL_FN_SCENE_3D_SKY_FRAG,
+                archive,
+                (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
+            );
+            let (scene_3d_mesh_pipeline, _): (usize, bool) = metal_build_render_pipeline_with_depth(
+                device,
+                scene_lib,
+                MTL_FN_SCENE_3D_MESH_VERT,
+                MTL_FN_SCENE_3D_MESH_FRAG,
+                archive,
+                (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
+            );
+            let (scene_3d_mesh_alpha_pipeline, _): (usize, bool) =
+                metal_build_render_pipeline_with_depth(
+                    device,
+                    scene_lib,
+                    MTL_FN_SCENE_3D_MESH_VERT,
+                    MTL_FN_SCENE_3D_MESH_FRAG,
+                    archive,
+                    (true, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
+                );
+            if !scene_lib.is_null() {
+                mtl_send_void0(scene_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
+            }
+            let mut pbr_scene_err: *mut c_void = null_mut();
+            let pbr_scene_lib: *mut c_void = send_lib(
+                device,
+                mtl_sel_cstr(MTL_SEL_NEW_LIBRARY),
+                mtl_ns_string(MSL_PBR_SCENE_SHADER),
+                null_mut(),
+                &mut pbr_scene_err,
+            );
+            let (scene_pbr_sky_pso, _): (usize, bool) = metal_build_render_pipeline_with_depth(
+                device,
+                pbr_scene_lib,
+                MTL_FN_SCENE_PBR_SKY_VERT,
+                MTL_FN_SCENE_PBR_SKY_FRAG,
+                archive,
+                (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
+            );
+            let (scene_pbr_opaque_pso, _): (usize, bool) = metal_build_render_pipeline_with_depth(
+                device,
+                pbr_scene_lib,
+                MTL_FN_SCENE_PBR_VERT,
+                MTL_FN_SCENE_PBR_FRAG,
+                archive,
+                (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
+            );
+            let (scene_pbr_skinned_pso, _): (usize, bool) = metal_build_render_pipeline_with_depth(
+                device,
+                pbr_scene_lib,
+                MTL_FN_SCENE_PBR_SKINNED_VERT,
+                MTL_FN_SCENE_PBR_FRAG,
+                archive,
+                (false, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
+            );
+            let (scene_pbr_alpha_pso, _): (usize, bool) = metal_build_render_pipeline_with_depth(
+                device,
+                pbr_scene_lib,
+                MTL_FN_SCENE_PBR_VERT,
+                MTL_FN_SCENE_PBR_FRAG,
+                archive,
+                (true, MTL_PIXEL_FORMAT_DEPTH32_FLOAT, scene_msaa_samples),
+            );
+            if !pbr_scene_lib.is_null() {
+                mtl_send_void0(pbr_scene_lib, mtl_sel_cstr(MTL_SEL_RELEASE));
+            }
+            let scene_depth_stencil: usize = metal_create_depth_stencil_state(device);
+            let scene_depth_ro_stencil: usize = metal_create_read_only_depth_stencil_state(device);
+            let scene_pbr_pipelines: [usize; 5] = [
+                scene_pbr_sky_pso,
+                scene_pbr_opaque_pso,
+                scene_pbr_skinned_pso,
+                scene_pbr_alpha_pso,
+                scene_depth_ro_stencil,
+            ];
+            metal_finish_binary_archive(
+                archive,
+                archive_url,
+                archive_existed,
+                engine3d_pipeline != 0 || scene_3d_mesh_pipeline != 0,
+                device_name,
+            );
+            let total_compile_us: u64 = total_start.elapsed().as_micros() as u64;
+            MetalScene3dPipelineCache {
+                engine3d_pipeline,
+                ocean_pipeline,
+                scene_ocean_pipeline,
+                scene_ocean_sky_pipeline,
+                scene_boat_pipeline,
+                scene_3d_sky_pipeline,
+                scene_3d_mesh_pipeline,
+                scene_3d_mesh_alpha_pipeline,
+                scene_depth_stencil,
+                scene_pbr_pipelines,
+                scene_msaa_samples,
+                binary_archive_hit: archive_enabled && archive_existed,
+                engine3d_compile_us,
+                ocean_compile_us,
+                total_compile_us,
+            }
+        };
+        unsafe { objc_autoreleasePoolPop(pool) };
+        result
+    })
+}
+
+/// Hydrates lazy 3D/Ocean/PBR scene pipeline handles onto `driver` on the first frame that actually submits a `DirectGpuScenePass`.
+///
+/// # Arguments
+///
+/// - `&mut NativeGpuDriver` - Live Metal driver requiring 3D/scene pipelines.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn hydrate_metal_scene_3d_pipelines_if_needed(driver: &mut NativeGpuDriver) {
+    if driver.get_scene_depth_stencil_handle() != 0 {
+        return;
+    }
+    let scene3d: &MetalScene3dPipelineCache =
+        init_apple_metal_scene_3d_cache(GraphicsBackend::Metal);
+    let NativeGpuDriver {
+        engine3d_pipeline_handle,
+        ocean_pipeline_handle,
+        scene_ocean_pipeline_handle,
+        scene_ocean_sky_pipeline_handle,
+        scene_boat_pipeline_handle,
+        scene_3d_sky_pipeline_handle,
+        scene_3d_mesh_pipeline_handle,
+        scene_3d_mesh_alpha_pipeline_handle,
+        scene_depth_stencil_handle,
+        scene_msaa_samples,
+        pbr_scene_resources,
+        ..
+    } = driver;
+    let mut targets: [(&mut usize, usize); 9] = [
+        (engine3d_pipeline_handle, scene3d.engine3d_pipeline),
+        (ocean_pipeline_handle, scene3d.ocean_pipeline),
+        (scene_ocean_pipeline_handle, scene3d.scene_ocean_pipeline),
+        (
+            scene_ocean_sky_pipeline_handle,
+            scene3d.scene_ocean_sky_pipeline,
+        ),
+        (scene_boat_pipeline_handle, scene3d.scene_boat_pipeline),
+        (scene_3d_sky_pipeline_handle, scene3d.scene_3d_sky_pipeline),
+        (
+            scene_3d_mesh_pipeline_handle,
+            scene3d.scene_3d_mesh_pipeline,
+        ),
+        (
+            scene_3d_mesh_alpha_pipeline_handle,
+            scene3d.scene_3d_mesh_alpha_pipeline,
+        ),
+        (scene_depth_stencil_handle, scene3d.scene_depth_stencil),
+    ];
+    for (slot, src) in targets.iter_mut() {
+        if **slot != 0 {
+            release_native_gpu_object(**slot);
+        }
+        **slot = mtl_retain_handle(*src);
+    }
+    for idx in 0..5 {
+        let slot: &mut usize = &mut pbr_scene_resources.pipelines[idx];
+        if *slot != 0 {
+            release_native_gpu_object(*slot);
+        }
+        *slot = mtl_retain_handle(scene3d.scene_pbr_pipelines[idx]);
+    }
+    *scene_msaa_samples = scene3d.scene_msaa_samples;
+}
+
+/// Retains and returns handles from the process-wide Apple Metal shared UI + Blur pipeline cache (plus already-warm 3D/scene handles if precompiled) for a new `NativeGpuDriver`.
 ///
 /// # Arguments
 ///
@@ -2269,6 +2439,7 @@ pub(crate) fn init_apple_metal_shared_cache(
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
     let cached: &MetalSharedPipelineCache = init_apple_metal_shared_cache(backend);
+    let scene3d: Option<&MetalScene3dPipelineCache> = METAL_SHARED_SCENE_3D_PIPELINE.get();
     NativeGpuProbeOutput {
         adapter: cached.adapter.clone(),
         device_handle: mtl_retain_handle(cached.device),
@@ -2277,25 +2448,48 @@ fn probe_apple_metal_full(backend: GraphicsBackend) -> NativeGpuProbeOutput {
         pipeline_handle: mtl_retain_handle(cached.pipeline),
         blur_pipeline_handle: mtl_retain_handle(cached.blur_pipeline),
         blur_up_pipeline_handle: mtl_retain_handle(cached.blur_up_pipeline),
-        engine3d_pipeline_handle: mtl_retain_handle(cached.engine3d_pipeline),
-        ocean_pipeline_handle: mtl_retain_handle(cached.ocean_pipeline),
-        scene_ocean_pipeline_handle: mtl_retain_handle(cached.scene_ocean_pipeline),
-        scene_ocean_sky_pipeline_handle: mtl_retain_handle(cached.scene_ocean_sky_pipeline),
-        scene_boat_pipeline_handle: mtl_retain_handle(cached.scene_boat_pipeline),
-        scene_3d_sky_pipeline_handle: mtl_retain_handle(cached.scene_3d_sky_pipeline),
-        scene_3d_mesh_pipeline_handle: mtl_retain_handle(cached.scene_3d_mesh_pipeline),
-        scene_3d_mesh_alpha_pipeline_handle: mtl_retain_handle(cached.scene_3d_mesh_alpha_pipeline),
-        scene_depth_stencil_handle: mtl_retain_handle(cached.scene_depth_stencil),
+        engine3d_pipeline_handle: scene3d
+            .map(|s: &MetalScene3dPipelineCache| mtl_retain_handle(s.engine3d_pipeline))
+            .unwrap_or(0),
+        ocean_pipeline_handle: scene3d
+            .map(|s: &MetalScene3dPipelineCache| mtl_retain_handle(s.ocean_pipeline))
+            .unwrap_or(0),
+        scene_ocean_pipeline_handle: scene3d
+            .map(|s: &MetalScene3dPipelineCache| mtl_retain_handle(s.scene_ocean_pipeline))
+            .unwrap_or(0),
+        scene_ocean_sky_pipeline_handle: scene3d
+            .map(|s: &MetalScene3dPipelineCache| mtl_retain_handle(s.scene_ocean_sky_pipeline))
+            .unwrap_or(0),
+        scene_boat_pipeline_handle: scene3d
+            .map(|s: &MetalScene3dPipelineCache| mtl_retain_handle(s.scene_boat_pipeline))
+            .unwrap_or(0),
+        scene_3d_sky_pipeline_handle: scene3d
+            .map(|s: &MetalScene3dPipelineCache| mtl_retain_handle(s.scene_3d_sky_pipeline))
+            .unwrap_or(0),
+        scene_3d_mesh_pipeline_handle: scene3d
+            .map(|s: &MetalScene3dPipelineCache| mtl_retain_handle(s.scene_3d_mesh_pipeline))
+            .unwrap_or(0),
+        scene_3d_mesh_alpha_pipeline_handle: scene3d
+            .map(|s: &MetalScene3dPipelineCache| mtl_retain_handle(s.scene_3d_mesh_alpha_pipeline))
+            .unwrap_or(0),
+        scene_depth_stencil_handle: scene3d
+            .map(|s: &MetalScene3dPipelineCache| mtl_retain_handle(s.scene_depth_stencil))
+            .unwrap_or(0),
         dummy_r8_tex: mtl_retain_handle(cached.dummy_r8_tex),
         dummy_rgba8_tex: mtl_retain_handle(cached.dummy_rgba8_tex),
-        scene_pbr_pipelines: [
-            mtl_retain_handle(cached.scene_pbr_pipelines[0]),
-            mtl_retain_handle(cached.scene_pbr_pipelines[1]),
-            mtl_retain_handle(cached.scene_pbr_pipelines[2]),
-            mtl_retain_handle(cached.scene_pbr_pipelines[3]),
-            mtl_retain_handle(cached.scene_pbr_pipelines[4]),
-        ],
-        scene_msaa_samples: cached.scene_msaa_samples,
+        scene_pbr_pipelines: match scene3d {
+            Some(s) => [
+                mtl_retain_handle(s.scene_pbr_pipelines[0]),
+                mtl_retain_handle(s.scene_pbr_pipelines[1]),
+                mtl_retain_handle(s.scene_pbr_pipelines[2]),
+                mtl_retain_handle(s.scene_pbr_pipelines[3]),
+                mtl_retain_handle(s.scene_pbr_pipelines[4]),
+            ],
+            None => [0; 5],
+        },
+        scene_msaa_samples: scene3d
+            .map(|s: &MetalScene3dPipelineCache| s.scene_msaa_samples)
+            .unwrap_or(1),
     }
 }
 
@@ -2616,6 +2810,9 @@ fn metal_submit_ring_frame(
     let layer_handle: usize = driver.get_surface_layer_handle();
     if device_handle == 0 || queue_handle == 0 || layer_handle == 0 {
         return Ok(total_instances);
+    }
+    if explicit_scene_pass.is_some() || driver.pending_gpu_scene_pass.is_some() {
+        hydrate_metal_scene_3d_pipelines_if_needed(driver);
     }
     let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
     let sel: &MetalSelectors = cached_metal_selectors();
@@ -6560,10 +6757,11 @@ fn run_shader_precompile_uncached(backend: GraphicsBackend) -> ShaderPrecompileR
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     if backend == GraphicsBackend::Metal {
         let cached: &MetalSharedPipelineCache = init_apple_metal_shared_cache(backend);
+        let scene3d: &MetalScene3dPipelineCache = init_apple_metal_scene_3d_cache(backend);
         let device_name: String = cached.adapter.get_device_name().clone();
         let hardware_gpu: bool = cached.adapter.get_hardware_verified();
         let archive_enabled: bool = cached.binary_archive_enabled;
-        let archive_hit: bool = cached.binary_archive_hit;
+        let archive_hit: bool = cached.binary_archive_hit && scene3d.binary_archive_hit;
         let handles_and_us: [(ShaderProgramId, usize, u64); 4] = [
             (
                 ShaderProgramId::UiUber,
@@ -6581,13 +6779,13 @@ fn run_shader_precompile_uncached(backend: GraphicsBackend) -> ShaderPrecompileR
             ),
             (
                 ShaderProgramId::Engine3dPbr,
-                cached.engine3d_pipeline,
-                cached.engine3d_compile_us,
+                scene3d.engine3d_pipeline,
+                scene3d.engine3d_compile_us,
             ),
             (
                 ShaderProgramId::FluidOceanOptical,
-                cached.ocean_pipeline,
-                cached.ocean_compile_us,
+                scene3d.ocean_pipeline,
+                scene3d.ocean_compile_us,
             ),
         ];
         let mut entries: Vec<ShaderProgramCacheEntry> = Vec::with_capacity(handles_and_us.len());
@@ -6623,7 +6821,10 @@ fn run_shader_precompile_uncached(backend: GraphicsBackend) -> ShaderPrecompileR
             });
         }
         let elapsed_us: u64 = total_start.elapsed().as_micros() as u64;
-        let cold_us: u64 = cached.total_compile_us.max(elapsed_us);
+        let cold_us: u64 = cached
+            .total_compile_us
+            .saturating_add(scene3d.total_compile_us)
+            .max(elapsed_us);
         return ShaderPrecompileReport {
             backend,
             device_name,

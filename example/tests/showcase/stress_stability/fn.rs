@@ -615,3 +615,37 @@ fn showcase_theme_and_settings_persist_across_simulated_restart_and_follow_syste
     }
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn showcase_cold_start_first_frame_produces_non_blank_pixels_without_blocking() {
+    ReactiveRuntime::reset();
+    let t0: Instant = Instant::now();
+    let (mut app, _state): (App, ShowcaseState) =
+        create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 720, 1.0).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+    let stats: FrameStats = app.step_frame().unwrap();
+    let elapsed_ms: f64 = t0.elapsed().as_secs_f64() * 1_000.0;
+    let non_blank_pixels: usize = app
+        .get_renderer()
+        .framebuffer()
+        .map(|fb: &Framebuffer| {
+            fb.get_pixels()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px: &&[u8; 4]| px[0] != 255 || px[1] != 255 || px[2] != 255)
+                .count()
+        })
+        .unwrap_or(0);
+    assert!(stats.get_draw_batches() > 0);
+    assert!(
+        non_blank_pixels > 10_000,
+        "showcase Frame 1 must paint real non-blank UI pixels, got {non_blank_pixels}"
+    );
+    assert!(
+        elapsed_ms < 2_500.0,
+        "showcase cold-start Frame 1 exceeded debug safety ceiling: {elapsed_ms:.1}ms"
+    );
+    ReactiveRuntime::reset();
+}

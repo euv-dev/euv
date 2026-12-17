@@ -210,7 +210,61 @@ fn metal_dual_kawase_blur_down_and_up_and_render_graph_execution() {
     assert!(driver.get_blur_pipeline_handle() != 0);
     assert!(driver.get_blur_up_pipeline_handle() != 0);
     assert!(driver.supports_backdrop_blur_pass());
+    assert!(driver.precompiled_pipeline_count() >= 2);
+    hydrate_metal_scene_3d_pipelines_if_needed(&mut driver);
     assert_eq!(driver.precompiled_pipeline_count(), 4);
+    assert_ne!(driver.get_scene_depth_stencil_handle(), 0);
+    hydrate_metal_scene_3d_pipelines_if_needed(&mut driver);
+    assert!(metal_should_serialize_binary_archive(
+        false,
+        true,
+        true,
+        "Apple M4 Max"
+    ));
+    assert!(!metal_should_serialize_binary_archive(
+        true,
+        true,
+        true,
+        "Apple M4 Max"
+    ));
+    assert!(!metal_should_serialize_binary_archive(
+        false,
+        false,
+        true,
+        "Apple M4 Max"
+    ));
+    assert!(!metal_should_serialize_binary_archive(
+        false,
+        true,
+        false,
+        "Apple M4 Max"
+    ));
+    assert!(!metal_should_serialize_binary_archive(
+        false,
+        true,
+        true,
+        "Apple Simulator"
+    ));
+    unsafe {
+        metal_finish_binary_archive(null_mut(), null_mut(), false, false, "Apple M4 Max");
+    }
+    let old_depth: usize = driver.get_scene_depth_stencil_handle();
+    release_native_gpu_object(old_depth);
+    let NativeGpuDriver {
+        scene_depth_stencil_handle,
+        pbr_scene_resources,
+        ..
+    } = &mut driver;
+    *scene_depth_stencil_handle = 0;
+    release_native_gpu_object(pbr_scene_resources.pipelines[0]);
+    pbr_scene_resources.pipelines[0] = 0;
+    hydrate_metal_scene_3d_pipelines_if_needed(&mut driver);
+    assert_ne!(driver.get_scene_depth_stencil_handle(), 0);
+    let report: ShaderPrecompileReport =
+        NativeGpuDriver::precompile_shaders(GraphicsBackend::Metal);
+    assert_eq!(report.get_hardware_compiled_programs(), 4);
+    let warmed_driver: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Metal);
+    assert_eq!(warmed_driver.precompiled_pipeline_count(), 4);
     let mut graph: RenderGraph = RenderGraph::default();
     assert_eq!(graph.get_max_frames_in_flight(), 2);
     let mut compute_engine: GpuComputeLayoutEngine = GpuComputeLayoutEngine::probe();

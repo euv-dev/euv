@@ -2071,7 +2071,7 @@ pub(crate) fn stress_cold_start_ttff(
     let latency: LatencyDistribution = accum.finish();
     let med: ColdStartTtffStages = report.get_median();
     let detail: String = format!(
-        "1280x720 init={:.2}ms font={:.2}ms mount={:.2}ms layout={:.2}ms paint={:.2}ms present={:.2}ms total_p50={:.2}ms total_p95={:.2}ms nodes={} cmds={} batches={} allocs={} bytes={}",
+        "1280x720 init={:.2}ms font={:.2}ms mount={:.2}ms layout={:.2}ms paint={:.2}ms present={:.2}ms total_p50={:.2}ms total_p95={:.2}ms nodes={} cmds={} batches={} non_blank_px={} allocs={} bytes={}",
         med.get_app_renderer_init_ms(),
         med.get_font_ready_ms(),
         med.get_initial_mount_ms(),
@@ -2083,6 +2083,7 @@ pub(crate) fn stress_cold_start_ttff(
         med.get_layout_nodes(),
         med.get_paint_commands(),
         med.get_draw_batches(),
+        med.get_non_blank_pixels(),
         med.get_alloc_count(),
         med.get_bytes_allocated(),
     );
