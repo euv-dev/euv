@@ -405,10 +405,36 @@ impl IosPlatform {
     ///
     /// - `&Self` - Mutable iOS/iPadOS platform backend.
     pub fn reset_session(&mut self) {
-        self.set_display_link(0);
+        let ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+        for id in ids.into_iter() {
+            let _: Result<(), PlatformError> = self.apply_command(WindowCommand::Close(id));
+        }
+        self.teardown_platform_handles();
         self.set_pump_paused(false);
-        self.get_mut_windows().clear();
         self.get_mut_pending_events().clear();
+    }
+
+    /// Releases cached iOS `CADisplayLink`, `CGColorSpaceRef`, and Metal GPU driver handles.
+    fn teardown_platform_handles(&mut self) {
+        {
+            let Self {
+                metal_driver,
+                cached_glyph_atlas,
+                cached_image_atlas,
+                ..
+            } = self;
+            *metal_driver = None;
+            *cached_glyph_atlas = (0, 0, 0);
+            *cached_image_atlas = (0, 0, 0);
+        }
+        if self.get_display_link() != 0 {
+            ios_teardown_display_link(self.get_display_link());
+            self.set_display_link(0);
+        }
+        if self.get_cached_color_space() != 0 {
+            ios_release_color_space(self.get_cached_color_space());
+            self.set_cached_color_space(0);
+        }
     }
 
     /// Enqueues a normalized UIKit `SystemEvent` to be drained on the next `poll_events()` tick.
@@ -506,8 +532,14 @@ impl WindowController for IosPlatform {
                 Ok(())
             }
             WindowCommand::Close(id) => {
-                if self.get_mut_windows().remove(&id).is_none() {
-                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                let rec: IosWindowRecord = self
+                    .get_mut_windows()
+                    .remove(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                ios_release_object(rec.get_ui_view());
+                ios_release_object(rec.get_ui_window());
+                if self.get_windows().is_empty() {
+                    self.teardown_platform_handles();
                 }
                 Ok(())
             }
@@ -755,7 +787,12 @@ impl PlatformBackend for IosPlatform {
             return Ok(GpuPresentReceipt::new(true, 0, 0, 0, 0, false));
         }
         let driver_arc: Arc<RwLock<NativeGpuDriver>> = {
-            let Self { metal_driver, .. } = self;
+            let Self {
+                metal_driver,
+                cached_glyph_atlas,
+                cached_image_atlas,
+                ..
+            } = self;
             if let Some(existing) = metal_driver.clone() {
                 existing
             } else {
@@ -766,6 +803,8 @@ impl PlatformBackend for IosPlatform {
                 drv.attach_metal_layer(layer_ptr);
                 let created: Arc<RwLock<NativeGpuDriver>> = Arc::new(RwLock::new(drv));
                 *metal_driver = Some(created.clone());
+                *cached_glyph_atlas = (0, 0, 0);
+                *cached_image_atlas = (0, 0, 0);
                 created
             }
         };
@@ -962,5 +1001,17 @@ impl IosPlatform {
     #[must_use]
     pub const fn is_simulator_target() -> bool {
         ios_is_simulator_target()
+    }
+}
+
+/// Deterministic teardown releasing all remaining iOS UIKit windows and platform handles when dropped.
+impl Drop for IosPlatform {
+    /// Closes every open iOS window scene and releases `CADisplayLink`, color space, and Metal resources.
+    fn drop(&mut self) {
+        let ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+        for id in ids.into_iter() {
+            let _: Result<(), PlatformError> = self.apply_command(WindowCommand::Close(id));
+        }
+        self.teardown_platform_handles();
     }
 }

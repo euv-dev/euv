@@ -286,6 +286,7 @@ impl Renderer {
             execution_router: AdaptiveExecutionRouter::default(),
             render_graph: RenderGraph::default(),
             last_scale_bits: 0,
+            last_aa_mode: None,
             direct_submission_scratch: Box::new(GpuFrameSubmission::default()),
             direct_batch_tail_pool: Vec::new(),
         }
@@ -1125,44 +1126,57 @@ impl Renderer {
             execution_router,
             render_graph: _,
             last_scale_bits,
+            last_aa_mode,
             direct_submission_scratch: _,
             direct_batch_tail_pool: _,
         } = self;
         *surface_width = phys_w;
         *surface_height = phys_h;
-        if *last_scale_bits != scale_bits {
-            let aa_mode: AntialiasingMode = config.get_antialiasing();
+        let aa_mode: AntialiasingMode = config.get_antialiasing();
+        if *last_scale_bits != scale_bits || *last_aa_mode != Some(aa_mode) {
             let _: bool = font_service
                 .get_mut_glyph_atlas()
                 .invalidate_for_render_params(scale, aa_mode, 0);
             match active_backend_impl {
                 ActiveRenderBackend::Software(sw) => {
-                    let _: bool = sw
+                    if sw
                         .get_mut_glyph_atlas()
-                        .invalidate_for_render_params(scale, aa_mode, 0);
+                        .invalidate_for_render_params(scale, aa_mode, 0)
+                    {
+                        sw.invalidate_resize_caches();
+                    }
                 }
                 ActiveRenderBackend::Hybrid(hy) => {
-                    let _: bool = hy
+                    if hy
                         .get_mut_software()
                         .get_mut_glyph_atlas()
-                        .invalidate_for_render_params(scale, aa_mode, 0);
+                        .invalidate_for_render_params(scale, aa_mode, 0)
+                    {
+                        hy.get_mut_software().invalidate_resize_caches();
+                    }
                     hy.get_mut_gpu_glyph_atlas().reset_shelves();
                 }
                 ActiveRenderBackend::Hardware(hw) => {
-                    let _: bool = hw
+                    if hw
                         .get_mut_readback()
                         .get_mut_glyph_atlas()
-                        .invalidate_for_render_params(scale, aa_mode, 0);
+                        .invalidate_for_render_params(scale, aa_mode, 0)
+                    {
+                        hw.get_mut_readback().invalidate_resize_caches();
+                    }
                     hw.get_mut_gpu_glyph_atlas().reset_shelves();
                     hw.invalidate_gpu_surface_resources();
                 }
             }
-            if let Some(fb_sw) = fallback_software.as_mut() {
-                let _: bool = fb_sw
+            if let Some(fb_sw) = fallback_software.as_mut()
+                && fb_sw
                     .get_mut_glyph_atlas()
-                    .invalidate_for_render_params(scale, aa_mode, 0);
+                    .invalidate_for_render_params(scale, aa_mode, 0)
+            {
+                fb_sw.invalidate_resize_caches();
             }
             *last_scale_bits = scale_bits;
+            *last_aa_mode = Some(aa_mode);
         }
         let mode: RenderMode = *active_mode;
         let backend: GraphicsBackend = *active_backend;
@@ -1289,9 +1303,17 @@ impl Renderer {
                                     font_service,
                                     (*config, phys_w, phys_h, *telemetry_enabled),
                                 );
+                            let fb_damage: DamageRegion = if *last_hashed_mode
+                                == Some(RenderMode::Software)
+                                && *last_hashed_dims == phys_dims
+                            {
+                                damage
+                            } else {
+                                DamageRegion::full()
+                            };
                             let (sb, sp): (usize, usize) = source_width.render_with_physical_size(
                                 display_list,
-                                damage,
+                                fb_damage,
                                 Some(phys_dims),
                             );
                             effective_mode = RenderMode::Software;
@@ -1341,9 +1363,17 @@ impl Renderer {
                             font_service,
                             (*config, phys_w, phys_h, *telemetry_enabled),
                         );
+                        let fb_damage: DamageRegion = if *last_hashed_mode
+                            == Some(RenderMode::Software)
+                            && *last_hashed_dims == phys_dims
+                        {
+                            damage
+                        } else {
+                            DamageRegion::full()
+                        };
                         let (sb, sp): (usize, usize) = span_width.render_with_physical_size(
                             display_list,
-                            damage,
+                            fb_damage,
                             Some(phys_dims),
                         );
                         effective_mode = RenderMode::Software;

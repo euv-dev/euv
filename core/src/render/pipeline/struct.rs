@@ -136,6 +136,11 @@ pub struct Renderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) last_scale_bits: u32,
+    /// Last active antialiasing mode used to detect AA changes for `GlyphAtlas::invalidate_for_render_params`.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_aa_mode: Option<AntialiasingMode>,
     /// Persistent boxed direct-GPU frame submission scratch container reused across frames with zero atlas or batch cloning and minimal stack footprint.
     #[get(skip)]
     #[get_mut(skip)]

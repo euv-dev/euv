@@ -769,7 +769,7 @@ impl OrderWorkspaceFixture {
         );
         ctx.append(save_btn, save_lbl);
         let mut save_a11y: A11yProps =
-            A11yProps::new(A11yRole::Button, ORDER_A11Y_SAVE_BTN.to_string());
+            A11yProps::new(A11yRole::Button, ORDER_LABEL_SAVE.to_string());
         let _: &mut A11yProps = save_a11y.set_hint(Self::format_hint(
             config.get_save_button_test_id(),
             ORDER_COMPONENT_SAVE_BTN,
@@ -850,7 +850,7 @@ impl OrderWorkspaceFixture {
         );
         ctx.append(back_btn, back_lbl);
         let mut back_a11y: A11yProps =
-            A11yProps::new(A11yRole::Button, ORDER_A11Y_BACK_BTN.to_string());
+            A11yProps::new(A11yRole::Button, ORDER_LABEL_BACK.to_string());
         let _: &mut A11yProps = back_a11y.set_hint(Self::format_hint(
             ORDER_TEST_ID_EDITOR_BACK,
             ORDER_COMPONENT_BACK_BTN,

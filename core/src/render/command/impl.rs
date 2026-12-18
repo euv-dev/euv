@@ -237,7 +237,7 @@ impl DisplayList {
                 return reused;
             }
         }
-        let mut fresh: String = String::with_capacity(src.len().max(128));
+        let mut fresh: String = String::with_capacity(src.len().max(64));
         fresh.push_str(src);
         fresh
     }
@@ -718,10 +718,18 @@ impl DisplayList {
                 let style_flags: u64 = (style.get_family() as u64)
                     | ((style.get_weight() as u64) << 8)
                     | ((style.get_align() as u64) << 16)
+                    | ((style.get_overflow() as u64) << 20)
                     | (u64::from(style.get_italic()) << 24)
+                    | (u64::from(style.get_underline()) << 25)
+                    | (u64::from(style.get_strikethrough()) << 26)
                     | ((u32::from_le_bytes(style.get_color().to_rgba_bytes()) as u64) << 32);
                 Self::mix_hash(hash, style_flags);
-                Self::mix_hash(hash, style.get_font_size().to_bits() as u64);
+                Self::mix_hash(
+                    hash,
+                    ((style.get_font_size().to_bits() as u64) << 32)
+                        | (style.get_line_height().to_bits() as u64),
+                );
+                Self::mix_hash(hash, style.get_letter_spacing().to_bits() as u64);
                 Self::fold_bytes_wordwise(hash, text.as_bytes());
             }
             DrawCommand::TextCaret {
@@ -741,15 +749,37 @@ impl DisplayList {
                 );
                 Self::mix_hash(
                     hash,
-                    ((content_rect.get_width().to_bits() as u64) << 32)
-                        | (caret_height.to_bits() as u64),
+                    ((text_rect.get_width().to_bits() as u64) << 32)
+                        | (text_rect.get_height().to_bits() as u64),
                 );
                 Self::mix_hash(
                     hash,
-                    ((style.get_font_size().to_bits() as u64) << 32)
-                        | (u32::from_le_bytes(color.to_rgba_bytes()) as u64)
-                            ^ u64::from(*multiline),
+                    ((content_rect.get_x().to_bits() as u64) << 32)
+                        | (content_rect.get_y().to_bits() as u64),
                 );
+                Self::mix_hash(
+                    hash,
+                    ((content_rect.get_width().to_bits() as u64) << 32)
+                        | (content_rect.get_height().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((caret_height.to_bits() as u64) << 32)
+                        | (style.get_font_size().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((style.get_line_height().to_bits() as u64) << 32)
+                        | (style.get_letter_spacing().to_bits() as u64),
+                );
+                let caret_style_flags: u64 = (style.get_family() as u64)
+                    | ((style.get_weight() as u64) << 8)
+                    | ((style.get_align() as u64) << 16)
+                    | ((style.get_overflow() as u64) << 20)
+                    | (u64::from(style.get_italic()) << 24)
+                    | (u64::from(*multiline) << 25)
+                    | ((u32::from_le_bytes(color.to_rgba_bytes()) as u64) << 32);
+                Self::mix_hash(hash, caret_style_flags);
                 Self::fold_bytes_wordwise(hash, text.as_bytes());
             }
             DrawCommand::Image {
@@ -1601,7 +1631,9 @@ impl PaintPass {
             | ((text_style.get_weight() as u64) << 8)
             | ((text_style.get_align() as u64) << 16)
             | ((text_style.get_overflow() as u64) << 24)
-            | (u64::from(text_style.get_italic()) << 32);
+            | (u64::from(text_style.get_italic()) << 32)
+            | (u64::from(text_style.get_underline()) << 33)
+            | (u64::from(text_style.get_strikethrough()) << 34);
         Self::fx_fold(hash, m0);
         Self::fx_fold(hash, m1);
         Self::fx_fold(hash, flags);
@@ -1686,7 +1718,7 @@ impl PaintPass {
             let child_is_top_overlay: bool = c_style.layout.get_position() == Position::Fixed
                 || (c_style.layout.get_position() == Position::Absolute
                     && c_style.layout.get_z_index() >= 50);
-            if child_is_top_overlay {
+            if child_is_top_overlay || c_style.layout.get_overflow() == Overflow::Scroll {
                 return false;
             }
             let c_tag: u64 = match child.get_kind() {
@@ -2253,6 +2285,9 @@ impl PaintPass {
         {
             cache.whole_list_hits = cache.whole_list_hits.wrapping_add(1);
             return;
+        }
+        if cache.has_last_scene && cache.last_scene_sig.tree_ptr != sig.tree_ptr {
+            cache.slots.fill(RetainedPaintFragment::default());
         }
         cache.ensure_slots();
         let mut saw_canvas: bool = false;
@@ -2902,12 +2937,14 @@ impl PaintPass {
         let first_bounds: Rect = first_node.layout_box.get_bounds();
         let last_bounds: Rect = last_node.layout_box.get_bounds();
         let tree_ptr: usize = RawAddr::from_ref(tree).as_usize();
+        let topology_revision: u64 = tree.get_topology_revision();
         let slot_idx: usize = (container_id.get_index() as usize) & (PAINT_SCROLL_INDEX_SLOTS - 1);
         cache.ensure_slots();
         let index: &mut ScrollChildIndex = &mut cache.scroll_indices[slot_idx];
         let cache_valid: bool = !layout_changed
             && index.occupied
             && index.tree_ptr == tree_ptr
+            && index.topology_revision == topology_revision
             && index.container_id == container_id
             && index.child_count == child_count
             && index.first_child == first_child
@@ -2917,6 +2954,7 @@ impl PaintPass {
         if !cache_valid {
             index.occupied = true;
             index.tree_ptr = tree_ptr;
+            index.topology_revision = topology_revision;
             index.container_id = container_id;
             index.child_count = child_count;
             index.first_child = first_child;
@@ -3575,6 +3613,47 @@ impl PaintPass {
                         text: pooled_text,
                         style: text_style,
                     });
+                    if (text_style.get_underline() || text_style.get_strikethrough())
+                        && !text.is_empty()
+                    {
+                        let char_count: usize = text.chars().count();
+                        let deco_rects: Vec<Rect> = compute_text_selection_rects(
+                            text.as_str(),
+                            text_style,
+                            text_run_rect,
+                            (0, char_count),
+                        );
+                        let deco_color: Color = text_style.get_color();
+                        let thickness: f32 = (text_style.get_font_size() * 0.065 * scale)
+                            .round()
+                            .max(1.0)
+                            * inv_scale;
+                        let underline_off: f32 = text_style.get_font_size() * 0.44;
+                        for line_rect in deco_rects.into_iter() {
+                            let lx0: f32 = (line_rect.get_x() * scale).round() * inv_scale;
+                            let lx1: f32 = (line_rect.right() * scale).round() * inv_scale;
+                            let lw: f32 = (lx1 - lx0).max(inv_scale);
+                            let mid_y: f32 = line_rect.get_y() + line_rect.get_height() * 0.5;
+                            if text_style.get_underline() {
+                                let uy: f32 = ((mid_y + underline_off) * scale).round() * inv_scale;
+                                display_list.push(DrawCommand::FillRoundedRect {
+                                    rect: Rect::new(lx0, uy, lw, thickness),
+                                    color: deco_color,
+                                    radius: CornerRadius::default(),
+                                    border: Border::default(),
+                                });
+                            }
+                            if text_style.get_strikethrough() {
+                                let sy: f32 = (mid_y * scale).round() * inv_scale;
+                                display_list.push(DrawCommand::FillRoundedRect {
+                                    rect: Rect::new(lx0, sy, lw, thickness),
+                                    color: deco_color,
+                                    radius: CornerRadius::default(),
+                                    border: Border::default(),
+                                });
+                            }
+                        }
+                    }
                     if clip_text {
                         display_list.push(DrawCommand::PopClip);
                     }
@@ -3890,9 +3969,13 @@ impl PaintPass {
                         if !tree.has_error_boundaries() {
                             func(bounds, display_list);
                         } else if let Some(tripper) = tree.find_enclosing_error_boundary(node_id) {
-                            if let Err(paint_err) = run_isolated(|| {
-                                func(bounds, display_list);
-                            }) {
+                            let paint_res: Result<(), String> =
+                                with_active_error_boundary(tripper.clone(), || {
+                                    run_isolated(|| {
+                                        func(bounds, display_list);
+                                    })
+                                });
+                            if let Err(paint_err) = paint_res {
                                 display_list
                                     .rollback_to(canvas_cmd_start, canvas_body_saved_digest);
                                 queue_pending_paint_fault(tripper, paint_err);

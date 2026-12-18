@@ -677,7 +677,7 @@ pub struct WebWindowRecord {
 }
 
 /// Direct Browser WebAssembly (`web-sys` WebGPU / WebGL2 / Canvas2D / DOM Events) platform backend.
-#[derive(Clone, Data, Debug)]
+#[derive(Data, Debug)]
 pub struct WebPlatform {
     /// Monotonic window handle allocator.
     #[get(pub(crate), type(copy))]

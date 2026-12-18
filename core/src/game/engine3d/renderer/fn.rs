@@ -133,8 +133,10 @@ pub(crate) fn parallel_for_ranges_on_pool<CallbackFn>(
     let job_ptr: usize = RawAddr::addr_from_ref(&job);
     for &slot_idx in &live_slice[..dispatch_workers] {
         let slot: &Engine3dWorkerSlot = &shared.slots[slot_idx];
-        slot.pending.store(job_ptr, Ordering::Release);
-        pool.handles[slot_idx].thread().unpark();
+        slot.pending.store(job_ptr, Ordering::SeqCst);
+        if !slot.spinning.load(Ordering::SeqCst) {
+            pool.handles[slot_idx].thread().unpark();
+        }
     }
     let mut secondary: Vec<Box<dyn Any + Send>> = Vec::new();
     let cleanup_guard: Engine3dDispatchCleanup<'_> = Engine3dDispatchCleanup {

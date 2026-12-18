@@ -111,4 +111,14 @@ pub struct EuvDiffViewer {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) text_select: Option<TextSelectMode>,
+    /// Optional maximum logical body height in pixels enabling internal vertical scrolling without clipping or tall empty slabs.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) max_height: Option<f32>,
+    /// Whether the diff viewer stretches to fill its parent container height with an internal vertical scroll viewport.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) fill_height: bool,
 }

@@ -99,6 +99,21 @@ pub(crate) const HTTP_PATH_AI_E2E: &str = "/ai/e2e";
     any(debug_assertions, feature = "devtools"),
     not(target_arch = "wasm32")
 ))]
+pub(crate) const HTTP_PATH_AI_DIAGNOSTICS: &str = "/ai/diagnostics";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_PATH_AI_HIT_TEST: &str = "/ai/hit-test";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_PATH_AI_ANOMALIES: &str = "/ai/anomalies";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
 pub(crate) const HTTP_PATH_VERIFY_PROTOCOL: &str = "/euv/verify-protocol";
 #[cfg(all(
     any(debug_assertions, feature = "devtools"),
@@ -135,6 +150,36 @@ pub(crate) const HTTP_QUERY_VIEWPORTS_PREFIX: &str = "viewports=";
     not(target_arch = "wasm32")
 ))]
 pub(crate) const HTTP_QUERY_FAIL_FAST_PREFIX: &str = "fail_fast=";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_QUERY_X_PREFIX: &str = "x=";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_QUERY_Y_PREFIX: &str = "y=";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_QUERY_STRICT_PREFIX: &str = "strict=";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_QUERY_GHOST_PREFIX: &str = "ghost=";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_QUERY_LAYOUT_PREFIX: &str = "layout=";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_FIELD_SELECTOR: &str = "selector";
 #[cfg(all(
     any(debug_assertions, feature = "devtools"),
     not(target_arch = "wasm32")

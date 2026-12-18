@@ -61,8 +61,8 @@ pub(crate) struct ResourceQueueState {
     pub(crate) media: VecDeque<ResourceJob>,
     /// Bulk background indexing and disk-scan jobs drained last.
     pub(crate) background: VecDeque<ResourceJob>,
-    /// Parked worker thread handles woken individually upon task submission.
-    pub(crate) parked_workers: Vec<Thread>,
+    /// Parked worker thread entries `(allow_background, thread)` woken selectively upon task submission.
+    pub(crate) parked_workers: Vec<(bool, Thread)>,
 }
 
 /// Shared atomic telemetry and prioritized queue backing a [`ResourceIsolationPool`].

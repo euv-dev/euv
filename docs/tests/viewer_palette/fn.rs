@@ -625,3 +625,121 @@ fn docs_command_keyboard_nav_supports_home_end_tab_and_arrows() {
     assert_eq!(state.get_active_route().get_untracked(), "/");
     assert!(!state.get_cmd_open().get_untracked());
 }
+
+#[test]
+fn docs_viewer_empty_site_standalone_page_locales_fallback_and_dropdown_escape() {
+    let empty_site: DocSite = DocSite::new("Empty".to_string(), "Empty".to_string(), Vec::new());
+    let (mut empty_app, empty_state, _): (App, DocsViewerState, NodeId) =
+        mount_palette_app(empty_site, "/__missing__", 1280, 800);
+    assert!(visible_text_rect(&empty_app, EMPTY_PAGE_TITLE).is_some());
+    let _: bool = empty_state
+        .get_active_route()
+        .set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
+    step_palette_app(&mut empty_app);
+    assert!(visible_text_rect(&empty_app, empty_state.directory_page_title()).is_some());
+    let home: DocPage =
+        DocPage::parse_markdown("/", "Home", "---\nhome: true\ntitle: Empty Home\n---\n");
+    let guide: DocPage = DocPage::parse_markdown(
+        "/guide/nested",
+        "Guide",
+        "---\ntitle: Nested Guide\norder: 1\n---\n## Parent Section\n\n### Child Section\n\nSee [Home](/).\n",
+    );
+    let mut multi_site: DocSite = DocSite::new(
+        "Multi Docs".to_string(),
+        "Docs".to_string(),
+        vec![home, guide.clone()],
+    );
+    let loc_en: DocLocaleConfig = DocLocaleConfig {
+        prefix: "/".to_string(),
+        dir: "en".to_string(),
+        lang: "en-US".to_string(),
+        label: "English".to_string(),
+        ..DocLocaleConfig::default()
+    };
+    let loc_fr: DocLocaleConfig = DocLocaleConfig {
+        prefix: "/fr/".to_string(),
+        dir: "fr".to_string(),
+        lang: "fr-FR".to_string(),
+        label: String::new(),
+        ..DocLocaleConfig::default()
+    };
+    let _: &mut DocSite = multi_site.set_locales(vec![loc_en, loc_fr]);
+    let (mut app, state, _): (App, DocsViewerState, NodeId) =
+        mount_palette_app(multi_site, "/", 1280, 800);
+    assert!(visible_text_rect(&app, "Empty Home").is_some());
+    let _: bool = state.get_locale_menu_open().set_if_changed(true);
+    step_palette_app(&mut app);
+    assert!(visible_text_rect(&app, "FR").is_some());
+    state.get_theme().toggle_mode();
+    step_palette_app(&mut app);
+    let visible_menus: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<NodeId> = Vec::new();
+            for (index, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(index as u32, node.get_generation());
+                if tree.is_node_visible(nid)
+                    && node
+                        .a11y_props_ref()
+                        .is_some_and(|p: &A11yProps| p.get_role() == A11yRole::Menu)
+                {
+                    out.push(nid);
+                }
+            }
+            out
+        },
+        Vec::new(),
+    );
+    assert!(!visible_menus.is_empty());
+    for menu_id in visible_menus {
+        invoke_palette_key(&app, menu_id, KeyCode::Escape);
+    }
+    step_palette_app(&mut app);
+    assert!(!state.get_locale_menu_open().get_untracked());
+    let _: bool = state.get_scheme_menu_open().set_if_changed(true);
+    step_palette_app(&mut app);
+    state.get_theme().select_scheme(DesignScheme::Cupertino);
+    step_palette_app(&mut app);
+    let scheme_menus: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<NodeId> = Vec::new();
+            for (index, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(index as u32, node.get_generation());
+                if tree.is_node_visible(nid)
+                    && node
+                        .a11y_props_ref()
+                        .is_some_and(|p: &A11yProps| p.get_role() == A11yRole::Menu)
+                {
+                    out.push(nid);
+                }
+            }
+            out
+        },
+        Vec::new(),
+    );
+    for menu_id in scheme_menus {
+        invoke_palette_key(&app, menu_id, KeyCode::Escape);
+    }
+    step_palette_app(&mut app);
+    assert!(!state.get_scheme_menu_open().get_untracked());
+    let _: bool = state
+        .get_active_route()
+        .set_if_changed("/__fallback_slug__".to_string());
+    step_palette_app(&mut app);
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(960, 800)
+        .set_render(RenderConfig::software());
+    let mut standalone: App = App::headless(cfg).unwrap();
+    let _: NodeId = standalone.mount(move || mount_doc_page(&guide, tokens));
+    step_palette_app(&mut standalone);
+    assert!(visible_text_rect(&standalone, "Nested Guide").is_some());
+}

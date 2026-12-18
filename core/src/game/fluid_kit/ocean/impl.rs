@@ -323,8 +323,10 @@ impl OceanSurface3D {
         let safe_view: Vec3 = view_dir.normalize();
         let safe_sun: Vec3 = sun_dir.normalize();
         let n_dot_v: f32 = normal.dot(safe_view).clamp(0.0, 1.0);
-        let f0: f32 = optics.get_fresnel_f0();
-        let fresnel: f32 = (f0 + (1.0 - f0) * (1.0 - n_dot_v).powi(5)).clamp(f0, 1.0);
+        let f0: f32 = optics.get_fresnel_f0().clamp(0.0, 1.0);
+        let safe_f0: f32 = if f0.is_finite() { f0 } else { 0.02 };
+        let fresnel: f32 =
+            (safe_f0 + (1.0 - safe_f0) * (1.0 - n_dot_v).powi(5)).clamp(safe_f0, 1.0);
         let backlit_dir: Vec3 = safe_sun.add(normal.scale(0.35)).normalize();
         let backlit_align: f32 = safe_view.dot(backlit_dir.scale(-1.0)).clamp(0.0, 1.0);
         let crest_thinness: f32 =

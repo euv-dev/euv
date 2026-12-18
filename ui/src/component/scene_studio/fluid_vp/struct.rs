@@ -31,8 +31,6 @@ pub(crate) struct FluidViewportRuntime {
     /// Active HiDPI output framebuffer height in pixels shared across all 3 solvers.
     #[get(type(copy))]
     pub(crate) render_height: u32,
-    /// Pre-allocated 2D SPH metaball scalar density staging buffer for zero-churn HiDPI rasterization.
-    pub(crate) sph_scalar_scratch: Vec<f32>,
     /// Pre-allocated RGBA8 pixel staging buffer for zero-churn blitting.
     pub(crate) rgba_scratch: Vec<u8>,
     /// Most recent rendered RGBA8 frame for `DrawCommand::Image`.

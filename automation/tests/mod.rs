@@ -5,6 +5,7 @@ mod automation;
     not(target_arch = "wasm32")
 ))]
 mod dev_gate;
+mod diagnostics;
 mod e2e;
 mod orders;
 mod verify_protocol;

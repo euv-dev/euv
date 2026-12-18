@@ -423,25 +423,11 @@ impl<'a> GameRenderContext<'a> {
     /// - `f32` - Font size in logical pixels.
     /// - `Color` - Text color.
     pub fn draw_text_str(&mut self, position: Point, text: &str, font_size: f32, color: Color) {
-        let Self {
-            bounds,
-            display_list,
-            ..
-        } = self;
-        let pooled: String = display_list.alloc_text(text);
-        let mut style: TextStyle = TextStyle::default();
-        style.set_font_size(font_size);
-        style.set_color(color);
-        display_list.push(DrawCommand::TextRun {
-            rect: Rect::new(
-                bounds.get_x() + position.get_x(),
-                bounds.get_y() + position.get_y(),
-                (bounds.get_width() - position.get_x()).max(0.0),
-                font_size * 1.6,
-            ),
-            text: pooled,
-            style,
-        });
+        let pooled: String = {
+            let Self { display_list, .. } = self;
+            display_list.alloc_text(text)
+        };
+        self.draw_text(position, pooled, font_size, color);
     }
 
     /// Blits an external 2D/3D engine RGBA8 `ImageBuffer` directly into the viewport.
@@ -452,23 +438,7 @@ impl<'a> GameRenderContext<'a> {
     /// - `Rect` - Local destination rectangle.
     /// - `ImageBuffer` - External engine rendered frame or sprite sheet.
     pub fn blit_framebuffer(&mut self, rect: Rect, buffer: ImageBuffer) {
-        let Self {
-            bounds,
-            display_list,
-            ..
-        } = self;
-        let world: Rect = Rect::new(
-            bounds.get_x() + rect.get_x(),
-            bounds.get_y() + rect.get_y(),
-            rect.get_width(),
-            rect.get_height(),
-        );
-        display_list.push(DrawCommand::Image {
-            rect: world,
-            buffer,
-            radius: CornerRadius::default(),
-            opacity: 1.0,
-        });
+        self.draw_image(rect, buffer);
     }
 
     /// Draws a filled triangle in viewport-local coordinates.
@@ -542,6 +512,9 @@ impl<'a> GameRenderContext<'a> {
         let box_size: Size = self.viewport_size();
         let vis: Rect = camera.visible_world_rect(box_size);
         let timestamp_val: f32 = tilemap.get_tile_size();
+        if !timestamp_val.is_finite() || timestamp_val <= 0.0 {
+            return;
+        }
         let (cam_x, cam_y, zoom, half_w, half_h): (f32, f32, f32, f32, f32) =
             camera.projection_params(box_size);
         let min_c: usize = (vis.get_x() / timestamp_val).floor().max(0.0) as usize;
@@ -579,11 +552,14 @@ impl<'a> GameRenderContext<'a> {
             return;
         }
         let palette: &[TilePaletteEntry] = tilemap.get_palette().as_slice();
+        let cells: &[u16] = tilemap.get_cells().as_slice();
+        let cols: usize = tilemap.get_columns();
         for row in min_r..max_r {
+            let row_cells: &[u16] = &cells[(row * cols)..((row + 1) * cols)];
             let sy: f32 = ((row as f32) * timestamp_val - cam_y) * zoom + half_h;
             let mut col: usize = min_c;
             while col < max_c {
-                let tid: u16 = tilemap.tile_at(col, row);
+                let tid: u16 = row_cells[col];
                 if tid == 0 {
                     col += 1;
                     continue;
@@ -596,7 +572,7 @@ impl<'a> GameRenderContext<'a> {
                 let start_col: usize = col;
                 col += 1;
                 while col < max_c {
-                    let next_tid: u16 = tilemap.tile_at(col, row);
+                    let next_tid: u16 = row_cells[col];
                     if next_tid == 0 {
                         break;
                     }
@@ -615,11 +591,126 @@ impl<'a> GameRenderContext<'a> {
         }
     }
 
-    /// Renders all visible sprite entities in `world` through `camera`, sorted by `z_order` with frustum culling and hoisted camera shake.
+    /// Emits draw commands for a single visible 2D sprite entity using hoisted camera projection parameters.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable render context.
+    /// - `Sprite2D` - Sprite appearance descriptor.
+    /// - `EntityTransform` - World-space entity transform.
+    /// - `(f32, f32, f32, f32, f32)` - Hoisted `(cam_x, cam_y, zoom, half_w, half_h)` camera parameters.
+    fn draw_sprite_entity(
+        &mut self,
+        sp: Sprite2D,
+        transform_val: EntityTransform,
+        cam_params: (f32, f32, f32, f32, f32),
+    ) {
+        let (cam_x, cam_y, zoom, half_w, half_h): (f32, f32, f32, f32, f32) = cam_params;
+        let pos: Point = transform_val.get_position();
+        let center: Point = Point::new(
+            (pos.get_x() - cam_x) * zoom + half_w,
+            (pos.get_y() - cam_y) * zoom + half_h,
+        );
+        let width_val: f32 =
+            sp.get_size().get_width() * transform_val.get_scale().get_width() * zoom;
+        let height_val: f32 =
+            sp.get_size().get_height() * transform_val.get_scale().get_height() * zoom;
+        match sp.get_shape() {
+            EntityVisualShape::Rect => {
+                let rect: Rect = Rect::new(
+                    center.get_x() - width_val * 0.5,
+                    center.get_y() - height_val * 0.5,
+                    width_val,
+                    height_val,
+                );
+                self.fill_rounded_rect(rect, sp.get_color(), sp.get_corner_radius() * zoom);
+                if sp.get_accent().get_alpha() > 0 {
+                    self.stroke_rect(rect, 1.5, sp.get_accent());
+                }
+            }
+            EntityVisualShape::Circle => {
+                let red_val: f32 = (width_val.min(height_val) * 0.5).max(1.0);
+                self.fill_circle(center, red_val, sp.get_color());
+                if sp.get_accent().get_alpha() > 0 && red_val > 3.0 {
+                    self.fill_circle(center, red_val * 0.45, sp.get_accent());
+                }
+            }
+            EntityVisualShape::Triangle => {
+                let ang: f32 = transform_val.get_rotation_rad();
+                let (sin_a, cos_a): (f32, f32) = ang.sin_cos();
+                let rx: f32 = width_val * 0.55;
+                let ry: f32 = height_val * 0.48;
+                let nose: Point =
+                    Point::new(center.get_x() + cos_a * rx, center.get_y() + sin_a * rx);
+                let left: Point = Point::new(
+                    center.get_x() - cos_a * (rx * 0.72) - sin_a * ry,
+                    center.get_y() - sin_a * (rx * 0.72) + cos_a * ry,
+                );
+                let right: Point = Point::new(
+                    center.get_x() - cos_a * (rx * 0.72) + sin_a * ry,
+                    center.get_y() - sin_a * (rx * 0.72) - cos_a * ry,
+                );
+                self.fill_triangle(nose, left, right, sp.get_color());
+                if sp.get_accent().get_alpha() > 0 {
+                    self.fill_circle(
+                        center,
+                        (width_val.min(height_val) * 0.16).max(2.0),
+                        sp.get_accent(),
+                    );
+                }
+            }
+            EntityVisualShape::Diamond => {
+                let hw: f32 = width_val * 0.5;
+                let hh: f32 = height_val * 0.5;
+                let top: Point = Point::new(center.get_x(), center.get_y() - hh);
+                let right: Point = Point::new(center.get_x() + hw, center.get_y());
+                let bottom: Point = Point::new(center.get_x(), center.get_y() + hh);
+                let left: Point = Point::new(center.get_x() - hw, center.get_y());
+                self.fill_triangle(top, right, bottom, sp.get_color());
+                self.fill_triangle(top, bottom, left, sp.get_color());
+                if sp.get_accent().get_alpha() > 0 {
+                    self.fill_circle(
+                        center,
+                        (width_val.min(height_val) * 0.18).max(2.0),
+                        sp.get_accent(),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Appends one `(z_order, entity_index)` entry to the stack buffer, spilling to `heap_order` only above 128 items.
+    ///
+    /// # Arguments
+    ///
+    /// - `(i32, usize)` - Draw-order key and entity arena index.
+    /// - `&mut [(i32, usize); 128]` - Inline stack-backed draw-order storage.
+    /// - `&mut usize` - Active count inside `stack_order`.
+    /// - `&mut Vec<(i32, usize)>` - Lazily allocated overflow vector.
+    /// - `usize` - Expected upper bound used when reserving on first spill.
+    #[inline]
+    fn push_draw_order_item(
+        item: (i32, usize),
+        stack_order: &mut [(i32, usize); 128],
+        stack_len: &mut usize,
+        heap_order: &mut Vec<(i32, usize)>,
+        hint_cap: usize,
+    ) {
+        if heap_order.is_empty() && *stack_len < stack_order.len() {
+            stack_order[*stack_len] = item;
+            *stack_len += 1;
+        } else {
+            if heap_order.is_empty() {
+                heap_order.reserve(hint_cap.max(stack_order.len() + 1));
+                heap_order.extend_from_slice(&stack_order[..*stack_len]);
+            }
+            heap_order.push(item);
+        }
+    }
+
+    /// Renders all visible sprite entities in `world` through `camera`, sorted by `z_order` with frustum culling, hoisted camera shake, and zero heap allocation for `<= 128` visible entities.
+    ///
+    /// # Arguments
+    ///
     /// - `&GameWorld` - Active ECS world.
     /// - `&Camera2D` - Active 2D world camera.
     ///
@@ -629,108 +720,50 @@ impl<'a> GameRenderContext<'a> {
     pub fn render_world(&mut self, world: &GameWorld, camera: &Camera2D) -> usize {
         let box_size: Size = self.viewport_size();
         let vis: Rect = camera.visible_world_rect(box_size);
-        let (cam_x, cam_y, zoom, half_w, half_h): (f32, f32, f32, f32, f32) =
-            camera.projection_params(box_size);
-        let mut draw_order: Vec<(i32, usize)> = Vec::with_capacity(world.get_live_count());
-        for (idx, ent) in world.get_entities().iter().enumerate() {
+        let cam_params: (f32, f32, f32, f32, f32) = camera.projection_params(box_size);
+        let records: &[EntityRecord] = world.get_entities().as_slice();
+        let mut stack_order: [(i32, usize); 128] = [(0, 0); 128];
+        let mut stack_len: usize = 0;
+        let mut heap_order: Vec<(i32, usize)> = Vec::new();
+        let mut prev_z: i32 = i32::MIN;
+        let mut needs_sort: bool = false;
+        let hint_cap: usize = world.get_live_count();
+        for (idx, ent) in records.iter().enumerate() {
             if !ent.get_alive() {
                 continue;
             }
             let Some(sp) = ent.sprite_component() else {
                 continue;
             };
-            if !sp.get_visible() {
+            if !sp.get_visible() || ent.world_bounds().intersect(vis).is_none() {
                 continue;
             }
-            if ent.world_bounds().intersect(vis).is_none() {
-                continue;
+            let z: i32 = sp.get_z_order();
+            if z < prev_z {
+                needs_sort = true;
             }
-            draw_order.push((sp.get_z_order(), idx));
-        }
-        draw_order.sort_by(|alpha_val: &(i32, usize), blue_val: &(i32, usize)| {
-            alpha_val
-                .0
-                .cmp(&blue_val.0)
-                .then_with(|| alpha_val.1.cmp(&blue_val.1))
-        });
-        let rendered: usize = draw_order.len();
-        for (_, idx) in draw_order.into_iter() {
-            let ent: &EntityRecord = &world.get_entities()[idx];
-            let Some(sp) = ent.sprite_component() else {
-                continue;
-            };
-            let transform_val: EntityTransform = ent.get_transform();
-            let pos: Point = transform_val.get_position();
-            let center: Point = Point::new(
-                (pos.get_x() - cam_x) * zoom + half_w,
-                (pos.get_y() - cam_y) * zoom + half_h,
+            prev_z = z;
+            Self::push_draw_order_item(
+                (z, idx),
+                &mut stack_order,
+                &mut stack_len,
+                &mut heap_order,
+                hint_cap,
             );
-            let width_val: f32 =
-                sp.get_size().get_width() * transform_val.get_scale().get_width() * zoom;
-            let height_val: f32 =
-                sp.get_size().get_height() * transform_val.get_scale().get_height() * zoom;
-            match sp.get_shape() {
-                EntityVisualShape::Rect => {
-                    let rect: Rect = Rect::new(
-                        center.get_x() - width_val * 0.5,
-                        center.get_y() - height_val * 0.5,
-                        width_val,
-                        height_val,
-                    );
-                    self.fill_rounded_rect(rect, sp.get_color(), sp.get_corner_radius() * zoom);
-                    if sp.get_accent().get_alpha() > 0 {
-                        self.stroke_rect(rect, 1.5, sp.get_accent());
-                    }
-                }
-                EntityVisualShape::Circle => {
-                    let red_val: f32 = (width_val.min(height_val) * 0.5).max(1.0);
-                    self.fill_circle(center, red_val, sp.get_color());
-                    if sp.get_accent().get_alpha() > 0 && red_val > 3.0 {
-                        self.fill_circle(center, red_val * 0.45, sp.get_accent());
-                    }
-                }
-                EntityVisualShape::Triangle => {
-                    let ang: f32 = transform_val.get_rotation_rad();
-                    let cos_a: f32 = ang.cos();
-                    let sin_a: f32 = ang.sin();
-                    let rx: f32 = width_val * 0.55;
-                    let ry: f32 = height_val * 0.48;
-                    let nose: Point =
-                        Point::new(center.get_x() + cos_a * rx, center.get_y() + sin_a * rx);
-                    let left: Point = Point::new(
-                        center.get_x() - cos_a * (rx * 0.72) - sin_a * ry,
-                        center.get_y() - sin_a * (rx * 0.72) + cos_a * ry,
-                    );
-                    let right: Point = Point::new(
-                        center.get_x() - cos_a * (rx * 0.72) + sin_a * ry,
-                        center.get_y() - sin_a * (rx * 0.72) - cos_a * ry,
-                    );
-                    self.fill_triangle(nose, left, right, sp.get_color());
-                    if sp.get_accent().get_alpha() > 0 {
-                        self.fill_circle(
-                            center,
-                            (width_val.min(height_val) * 0.16).max(2.0),
-                            sp.get_accent(),
-                        );
-                    }
-                }
-                EntityVisualShape::Diamond => {
-                    let hw: f32 = width_val * 0.5;
-                    let hh: f32 = height_val * 0.5;
-                    let top: Point = Point::new(center.get_x(), center.get_y() - hh);
-                    let right: Point = Point::new(center.get_x() + hw, center.get_y());
-                    let bottom: Point = Point::new(center.get_x(), center.get_y() + hh);
-                    let left: Point = Point::new(center.get_x() - hw, center.get_y());
-                    self.fill_triangle(top, right, bottom, sp.get_color());
-                    self.fill_triangle(top, bottom, left, sp.get_color());
-                    if sp.get_accent().get_alpha() > 0 {
-                        self.fill_circle(
-                            center,
-                            (width_val.min(height_val) * 0.18).max(2.0),
-                            sp.get_accent(),
-                        );
-                    }
-                }
+        }
+        let order_slice: &mut [(i32, usize)] = if heap_order.is_empty() {
+            &mut stack_order[..stack_len]
+        } else {
+            heap_order.as_mut_slice()
+        };
+        if needs_sort {
+            order_slice.sort_unstable();
+        }
+        let rendered: usize = order_slice.len();
+        for &(_, idx) in order_slice.iter() {
+            let ent: &EntityRecord = &records[idx];
+            if let Some(sp) = ent.sprite_component() {
+                self.draw_sprite_entity(sp, ent.get_transform(), cam_params);
             }
         }
         rendered
@@ -740,7 +773,6 @@ impl<'a> GameRenderContext<'a> {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable render context.
     /// - `&GameWorld` - Authoritative ECS world providing sprite appearance metadata.
     /// - `&World2DSnapshot` - Pre-interpolated world snapshot.
     ///
@@ -755,13 +787,14 @@ impl<'a> GameRenderContext<'a> {
         let camera: Camera2D = snapshot.get_camera();
         let box_size: Size = self.viewport_size();
         let vis: Rect = camera.visible_world_rect(box_size);
-        let (cam_x, cam_y, zoom, half_w, half_h): (f32, f32, f32, f32, f32) =
-            camera.projection_params(box_size);
+        let cam_params: (f32, f32, f32, f32, f32) = camera.projection_params(box_size);
         let poses: &[EntityPose2D] = snapshot.get_entities().as_slice();
         let records: &[EntityRecord] = world.get_entities().as_slice();
         let mut stack_order: [(i32, usize); 128] = [(0, 0); 128];
         let mut stack_len: usize = 0;
         let mut heap_order: Vec<(i32, usize)> = Vec::new();
+        let mut prev_z: i32 = i32::MIN;
+        let mut needs_sort: bool = false;
         for (idx, pose) in poses.iter().enumerate() {
             if !pose.get_alive() {
                 continue;
@@ -792,107 +825,31 @@ impl<'a> GameRenderContext<'a> {
             if bounds.intersect(vis).is_none() {
                 continue;
             }
-            let item: (i32, usize) = (sp.get_z_order(), idx);
-            if heap_order.is_empty() && stack_len < stack_order.len() {
-                stack_order[stack_len] = item;
-                stack_len += 1;
-            } else {
-                if heap_order.is_empty() {
-                    heap_order.reserve(poses.len());
-                    heap_order.extend_from_slice(&stack_order[..stack_len]);
-                }
-                heap_order.push(item);
+            let z: i32 = sp.get_z_order();
+            if z < prev_z {
+                needs_sort = true;
             }
+            prev_z = z;
+            Self::push_draw_order_item(
+                (z, idx),
+                &mut stack_order,
+                &mut stack_len,
+                &mut heap_order,
+                poses.len(),
+            );
         }
         let order_slice: &mut [(i32, usize)] = if heap_order.is_empty() {
             &mut stack_order[..stack_len]
         } else {
             heap_order.as_mut_slice()
         };
-        order_slice.sort_unstable_by(|alpha_val: &(i32, usize), blue_val: &(i32, usize)| {
-            alpha_val
-                .0
-                .cmp(&blue_val.0)
-                .then_with(|| alpha_val.1.cmp(&blue_val.1))
-        });
+        if needs_sort {
+            order_slice.sort_unstable();
+        }
         let rendered: usize = order_slice.len();
         for &(_, idx) in order_slice.iter() {
-            let ent: &EntityRecord = &records[idx];
-            let Some(sp) = ent.sprite_component() else {
-                continue;
-            };
-            let object_transform: EntityTransform = poses[idx].get_transform();
-            let pos: Point = object_transform.get_position();
-            let center: Point = Point::new(
-                (pos.get_x() - cam_x) * zoom + half_w,
-                (pos.get_y() - cam_y) * zoom + half_h,
-            );
-            let width_val: f32 =
-                sp.get_size().get_width() * object_transform.get_scale().get_width() * zoom;
-            let height_val: f32 =
-                sp.get_size().get_height() * object_transform.get_scale().get_height() * zoom;
-            match sp.get_shape() {
-                EntityVisualShape::Rect => {
-                    let rect: Rect = Rect::new(
-                        center.get_x() - width_val * 0.5,
-                        center.get_y() - height_val * 0.5,
-                        width_val,
-                        height_val,
-                    );
-                    self.fill_rounded_rect(rect, sp.get_color(), sp.get_corner_radius() * zoom);
-                    if sp.get_accent().get_alpha() > 0 {
-                        self.stroke_rect(rect, 1.5, sp.get_accent());
-                    }
-                }
-                EntityVisualShape::Circle => {
-                    let red_val: f32 = (width_val.min(height_val) * 0.5).max(1.0);
-                    self.fill_circle(center, red_val, sp.get_color());
-                    if sp.get_accent().get_alpha() > 0 && red_val > 3.0 {
-                        self.fill_circle(center, red_val * 0.45, sp.get_accent());
-                    }
-                }
-                EntityVisualShape::Triangle => {
-                    let ang: f32 = object_transform.get_rotation_rad();
-                    let cos_a: f32 = ang.cos();
-                    let sin_a: f32 = ang.sin();
-                    let rx: f32 = width_val * 0.55;
-                    let ry: f32 = height_val * 0.48;
-                    let nose: Point =
-                        Point::new(center.get_x() + cos_a * rx, center.get_y() + sin_a * rx);
-                    let left: Point = Point::new(
-                        center.get_x() - cos_a * (rx * 0.72) - sin_a * ry,
-                        center.get_y() - sin_a * (rx * 0.72) + cos_a * ry,
-                    );
-                    let right: Point = Point::new(
-                        center.get_x() - cos_a * (rx * 0.72) + sin_a * ry,
-                        center.get_y() - sin_a * (rx * 0.72) - cos_a * ry,
-                    );
-                    self.fill_triangle(nose, left, right, sp.get_color());
-                    if sp.get_accent().get_alpha() > 0 {
-                        self.fill_circle(
-                            center,
-                            (width_val.min(height_val) * 0.16).max(2.0),
-                            sp.get_accent(),
-                        );
-                    }
-                }
-                EntityVisualShape::Diamond => {
-                    let hw: f32 = width_val * 0.5;
-                    let hh: f32 = height_val * 0.5;
-                    let top: Point = Point::new(center.get_x(), center.get_y() - hh);
-                    let right: Point = Point::new(center.get_x() + hw, center.get_y());
-                    let bottom: Point = Point::new(center.get_x(), center.get_y() + hh);
-                    let left: Point = Point::new(center.get_x() - hw, center.get_y());
-                    self.fill_triangle(top, right, bottom, sp.get_color());
-                    self.fill_triangle(top, bottom, left, sp.get_color());
-                    if sp.get_accent().get_alpha() > 0 {
-                        self.fill_circle(
-                            center,
-                            (width_val.min(height_val) * 0.18).max(2.0),
-                            sp.get_accent(),
-                        );
-                    }
-                }
+            if let Some(sp) = records[idx].sprite_component() {
+                self.draw_sprite_entity(sp, poses[idx].get_transform(), cam_params);
             }
         }
         rendered
@@ -957,25 +914,37 @@ impl<'a> GameRenderContext<'a> {
         alpha: f32,
         fixed_dt: f32,
     ) -> usize {
+        let item_count: usize = particles.get_active_count();
+        if item_count == 0 {
+            return 0;
+        }
         let box_size: Size = self.viewport_size();
         let vis: Rect = camera.visible_world_rect(box_size);
+        let vis_min_x: f32 = vis.get_x();
+        let vis_min_y: f32 = vis.get_y();
+        let vis_max_x: f32 = vis.right();
+        let vis_max_y: f32 = vis.bottom();
         let (cam_x, cam_y, zoom, half_w, half_h): (f32, f32, f32, f32, f32) =
             camera.projection_params(box_size);
-        let back_dt: f32 = (1.0 - alpha.clamp(0.0, 1.0)) * fixed_dt.clamp(0.0, 0.05);
-        let item_count: usize = particles.get_active_count();
+        let back_dt: f32 =
+            (1.0 - safe_clamp_f32(alpha, 0.0, 1.0)) * safe_clamp_f32(fixed_dt, 0.0, 0.05);
         let mut count: usize = 0;
         for item_index in 0..item_count {
             let eff_x: f32 = particles.pos_x[item_index] - particles.vel_x[item_index] * back_dt;
             let eff_y: f32 = particles.pos_y[item_index] - particles.vel_y[item_index] * back_dt;
-            let pos: Point = Point::new(eff_x, eff_y);
-            if !vis.contains(pos) {
+            let s0: f32 = particles.start_size[item_index];
+            let s1: f32 = particles.end_size[item_index];
+            let max_r: f32 = s0.max(s1).max(0.0);
+            if eff_x + max_r < vis_min_x
+                || eff_x - max_r > vis_max_x
+                || eff_y + max_r < vis_min_y
+                || eff_y - max_r > vis_max_y
+            {
                 continue;
             }
             let eff_age: f32 = (particles.age[item_index] - back_dt).max(0.0);
             let blend_factor: f32 =
                 (eff_age / particles.lifetime[item_index].max(0.001)).clamp(0.0, 1.0);
-            let s0: f32 = particles.start_size[item_index];
-            let s1: f32 = particles.end_size[item_index];
             let red_val: f32 = ((s0 + (s1 - s0) * blend_factor) * zoom).max(0.8);
             let col: Color = particles.start_color[item_index]
                 .lerp(particles.end_color[item_index], blend_factor);
@@ -983,8 +952,8 @@ impl<'a> GameRenderContext<'a> {
                 continue;
             }
             let screen: Point = Point::new(
-                (pos.get_x() - cam_x) * zoom + half_w,
-                (pos.get_y() - cam_y) * zoom + half_h,
+                (eff_x - cam_x) * zoom + half_w,
+                (eff_y - cam_y) * zoom + half_h,
             );
             self.fill_circle(screen, red_val, col);
             count += 1;

@@ -101,6 +101,12 @@ pub(crate) const WEB_PINCH_ZOOM_THRESHOLD: f64 = 1.01;
 
 /// `window.open` target name opening external links in a new browser tab.
 pub(crate) const WEB_OPEN_TARGET_BLANK: &str = "_blank";
+pub(crate) const WEB_JS_NOTIFICATION: &str = "Notification";
+pub(crate) const WEB_JS_PERMISSION: &str = "permission";
+pub(crate) const WEB_JS_GRANTED: &str = "granted";
+pub(crate) const WEB_JS_BODY: &str = "body";
+pub(crate) const WEB_JS_TAG: &str = "tag";
+pub(crate) const WEB_JS_SILENT: &str = "silent";
 
 /// `window.open` feature flags preventing reverse tabnabbing on external links.
 pub(crate) const WEB_OPEN_FEATURES_SAFE: &str = "noopener,noreferrer";
@@ -447,6 +453,18 @@ pub(crate) const WEB_CURSOR_EW_RESIZE: &str = "ew-resize";
 
 /// CSS cursor keyword for vertical resize.
 pub(crate) const WEB_CURSOR_NS_RESIZE: &str = "ns-resize";
+
+/// CSS cursor keyword for split-column horizontal resize.
+pub(crate) const WEB_CURSOR_COL_RESIZE: &str = "col-resize";
+
+/// CSS cursor keyword for split-row vertical resize.
+pub(crate) const WEB_CURSOR_ROW_RESIZE: &str = "row-resize";
+
+/// CSS cursor keyword for east-edge horizontal resize.
+pub(crate) const WEB_CURSOR_E_RESIZE: &str = "e-resize";
+
+/// CSS cursor keyword for west-edge horizontal resize.
+pub(crate) const WEB_CURSOR_W_RESIZE: &str = "w-resize";
 
 /// DOM Element method name entering browser fullscreen.
 pub(crate) const WEB_METHOD_REQUEST_FULLSCREEN: &str = "requestFullscreen";

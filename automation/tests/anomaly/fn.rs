@@ -1443,7 +1443,16 @@ fn anomaly_auditor_handles_zero_and_subpixel_viewports_without_panicking() {
 
 #[test]
 fn round4_viewport_horizontal_overflow_row_alignment_and_excessive_blank_void_rules() {
-    assert_eq!(UI_ANOMALY_RULE_COUNT, 16);
+    assert_eq!(UI_ANOMALY_RULE_COUNT, 19);
+    assert_eq!(UiAnomalyRule::StaleGhostPixels.code(), "stale_ghost_pixels");
+    assert_eq!(
+        UiAnomalyRule::OrphanInputActionButton.code(),
+        "orphan_input_action_button"
+    );
+    assert_eq!(
+        UiAnomalyRule::InteriorBlankVoid.code(),
+        "interior_blank_void"
+    );
     assert_eq!(
         UiAnomalyRule::ViewportHorizontalOverflow.code(),
         "viewport_horizontal_overflow"
@@ -1683,4 +1692,498 @@ fn round4_idle_layout_stability_detects_oscillation_and_accepts_steady_ui() {
         UiAnomalyAuditor::audit_idle_layout_stability(&mut oscillating_app, 3, 0.5)
             .expect("oscillating stability audit must execute");
     assert!(osc_report.has_rule(UiAnomalyRule::IdleLayoutJitter));
+}
+
+#[test]
+fn ghost_pixel_diff_detects_stale_and_mismatched_pixels_and_passes_clean_updates() {
+    let mut before: Framebuffer = Framebuffer::allocate(16, 16);
+    before.clear(COLOR_WHITE);
+    let mut expected: Framebuffer = Framebuffer::allocate(16, 16);
+    expected.clear(COLOR_WHITE);
+    let mut actual: Framebuffer = Framebuffer::allocate(16, 16);
+    actual.clear(COLOR_WHITE);
+    let px_idx: usize = (4 * 16 + 5) * 4;
+    before.get_mut_pixels()[px_idx..px_idx + 4].copy_from_slice(&[20, 20, 20, 255]);
+    actual.get_mut_pixels()[px_idx..px_idx + 4].copy_from_slice(&[20, 20, 20, 255]);
+    let watch: Vec<(Option<u32>, String, Rect)> = vec![(
+        Some(7),
+        "counter".to_string(),
+        Rect::new(0.0, 0.0, 12.0, 12.0),
+    )];
+    let dirty_report: GhostPixelDiffReport =
+        UiAnomalyAuditor::compare_framebuffers_for_ghost_pixels(
+            Some(&before),
+            &actual,
+            &expected,
+            &watch,
+            (1.0, 1, 9),
+        );
+    assert!(!dirty_report.is_clean());
+    assert_eq!(dirty_report.get_total_mismatched_pixels(), 1);
+    assert_eq!(dirty_report.get_total_stale_pixels(), 1);
+    assert_eq!(dirty_report.get_frame_id(), 9);
+    assert!(!dirty_report.get_findings().is_empty());
+    assert_eq!(
+        dirty_report.get_findings()[0].get_rule(),
+        UiAnomalyRule::StaleGhostPixels
+    );
+    let clean_report: GhostPixelDiffReport =
+        UiAnomalyAuditor::compare_framebuffers_for_ghost_pixels(
+            Some(&before),
+            &expected,
+            &expected,
+            &watch,
+            (1.0, 1, 10),
+        );
+    assert!(clean_report.is_clean());
+    assert_eq!(clean_report.get_total_mismatched_pixels(), 0);
+    let small: Framebuffer = Framebuffer::allocate(8, 8);
+    let mismatch_dim: GhostPixelDiffReport =
+        UiAnomalyAuditor::compare_framebuffers_for_ghost_pixels(
+            None,
+            &small,
+            &expected,
+            &watch,
+            (1.0, 1, 11),
+        );
+    assert!(!mismatch_dim.is_clean());
+    let mut app: App = headless_app(360, 160);
+    app.set_partial_layout_damage(true);
+    let text_sig: Signal<String> =
+        Signal::new("Initial very wide dynamic status string 1234567890".to_string());
+    let text_for_mount: Signal<String> = text_sig;
+    let removable_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let removable_mount: Rc<Cell<NodeId>> = Rc::clone(&removable_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(360.0))
+            Height::Size(Length::Number(160.0))
+            Space::Padding(Edges::all(12.0))
+            Space::Gap(Length::Number(8.0))
+            Paint::Background(COLOR_WHITE)
+        });
+        let t_style: Style = style! {
+            Text::Size(Length::Number(14.0))
+            Text::Color(Color::hex(0x18181B))
+        };
+        let dyn_node: NodeId = ctx.reactive_text(t_style, move || text_for_mount.get());
+        let extra_node: NodeId = ctx.text("Removable second line label".to_string(), t_style);
+        removable_mount.set(extra_node);
+        ctx.append(root, dyn_node);
+        ctx.append(root, extra_node);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let shrink_rep: GhostPixelDiffReport =
+        UiAnomalyAuditor::audit_update_no_ghost_pixels(&mut app, 1, move |_live: &mut App| {
+            let _: bool = text_sig.set("Hi".to_string());
+        })
+        .unwrap();
+    assert!(shrink_rep.is_clean(), "{shrink_rep:?}");
+    let clear_rep: GhostPixelDiffReport =
+        UiAnomalyAuditor::audit_update_no_ghost_pixels(&mut app, 1, move |live: &mut App| {
+            let _: bool = text_sig.set(String::new());
+            let rem_id: NodeId = removable_cell.get();
+            live.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.dispose_subtree(rem_id);
+                },
+                (),
+            );
+        })
+        .unwrap();
+    assert!(clear_rep.is_clean(), "{clear_rep:?}");
+    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default().with_stale_ghost_pixels(true);
+    let app_rep: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
+    assert!(!app_rep.has_rule(UiAnomalyRule::StaleGhostPixels));
+}
+
+#[test]
+fn orphan_input_action_button_and_interior_blank_void_rules() {
+    let viewport: Size = Size::new(400.0, 400.0);
+    let mut wrapped_app: App = headless_app(260, 200);
+    let _: NodeId = wrapped_app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(style! {
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::Wrap)
+            Width::Size(Length::Number(240.0))
+            Height::Size(Length::Number(160.0))
+            Paint::Background(COLOR_WHITE)
+        });
+        let inp: NodeId = ctx.input(
+            InputNodeState::default(),
+            style! {
+                Width::Size(Length::Number(220.0))
+                Height::Size(Length::Number(36.0))
+            },
+        );
+        let btn: NodeId = ctx.view(style! {
+            Width::Size(Length::Number(80.0))
+            Height::Size(Length::Number(36.0))
+            Interact::Cursor(CursorIcon::Pointer)
+            Paint::Background(Color::hex(0x2563EB))
+        });
+        ctx.set_a11y(btn, A11yProps::new(A11yRole::Button, "Send".to_string()));
+        ctx.append(root, inp);
+        ctx.append(root, btn);
+        root
+    });
+    let _: FrameStats = wrapped_app.step_frame().unwrap();
+    let wrapped_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&wrapped_app, &UiAnomalyAuditConfig::default());
+    assert!(wrapped_rep.has_rule(UiAnomalyRule::OrphanInputActionButton));
+    let mut stacked_app: App = headless_app(360, 240);
+    let _: NodeId = stacked_app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(320.0))
+            Height::Size(Length::Number(200.0))
+            Space::Gap(Length::Number(8.0))
+            Paint::Background(COLOR_WHITE)
+        });
+        let inp: NodeId = ctx.input(
+            InputNodeState::default(),
+            style! {
+                Width::Size(Length::Number(280.0))
+                Height::Size(Length::Number(36.0))
+            },
+        );
+        let btn: NodeId = ctx.view(style! {
+            Width::Size(Length::Number(96.0))
+            Height::Size(Length::Number(36.0))
+            Interact::Cursor(CursorIcon::Pointer)
+        });
+        ctx.set_a11y(btn, A11yProps::new(A11yRole::Button, "Go".to_string()));
+        ctx.append(root, inp);
+        ctx.append(root, btn);
+        root
+    });
+    let _: FrameStats = stacked_app.step_frame().unwrap();
+    let stacked_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&stacked_app, &UiAnomalyAuditConfig::default());
+    assert!(stacked_rep.has_rule(UiAnomalyRule::OrphanInputActionButton));
+    let mut inline_app: App = headless_app(400, 160);
+    let _: NodeId = inline_app.mount(|| {
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let sig: Signal<String> = Signal::new("hello".to_string());
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(380.0))
+            Height::Size(Length::Number(120.0))
+            Space::Padding(Edges::all(12.0))
+            Paint::Background(COLOR_WHITE)
+        });
+        let send: NodeId = EuvButton::new("Send".to_string(), tokens).small().mount();
+        let field: NodeId = EuvInput::new(sig, "Type".to_string(), tokens)
+            .trailing(send)
+            .mount();
+        ctx.append(root, field);
+        root
+    });
+    let _: FrameStats = inline_app.step_frame().unwrap();
+    let inline_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&inline_app, &UiAnomalyAuditConfig::default());
+    assert!(!inline_rep.has_rule(UiAnomalyRule::OrphanInputActionButton));
+    let mut form_app: App = headless_app(360, 260);
+    let _: NodeId = form_app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(320.0))
+            Height::Size(Length::Number(220.0))
+            Space::Gap(Length::Number(8.0))
+            Paint::Background(COLOR_WHITE)
+        });
+        let inp_a: NodeId = ctx.input(
+            InputNodeState::default(),
+            style! {
+                Width::Size(Length::Number(260.0))
+                Height::Size(Length::Number(36.0))
+            },
+        );
+        let inp_b: NodeId = ctx.input(
+            InputNodeState::default(),
+            style! {
+                Width::Size(Length::Number(260.0))
+                Height::Size(Length::Number(36.0))
+            },
+        );
+        let submit: NodeId = ctx.view(style! {
+            Width::Size(Length::Number(100.0))
+            Height::Size(Length::Number(36.0))
+            Interact::Cursor(CursorIcon::Pointer)
+        });
+        ctx.set_a11y(
+            submit,
+            A11yProps::new(A11yRole::Button, "Submit".to_string()),
+        );
+        ctx.append(root, inp_a);
+        ctx.append(root, inp_b);
+        ctx.append(root, submit);
+        root
+    });
+    let _: FrameStats = form_app.step_frame().unwrap();
+    let form_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&form_app, &UiAnomalyAuditConfig::default());
+    assert!(!form_rep.has_rule(UiAnomalyRule::OrphanInputActionButton));
+    let mut above_app: App = headless_app(360, 220);
+    let _: NodeId = above_app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Number(320.0))
+            Height::Size(Length::Number(180.0))
+            Space::Gap(Length::Number(8.0))
+            Paint::Background(COLOR_WHITE)
+        });
+        let top_btn: NodeId = ctx.view(style! {
+            Width::Size(Length::Number(90.0))
+            Height::Size(Length::Number(32.0))
+            Interact::Cursor(CursorIcon::Pointer)
+        });
+        ctx.set_a11y(
+            top_btn,
+            A11yProps::new(A11yRole::Button, "Clear".to_string()),
+        );
+        let inp: NodeId = ctx.input(
+            InputNodeState::default(),
+            style! {
+                Width::Size(Length::Number(260.0))
+                Height::Size(Length::Number(36.0))
+            },
+        );
+        ctx.append(root, top_btn);
+        ctx.append(root, inp);
+        root
+    });
+    let _: FrameStats = above_app.step_frame().unwrap();
+    let above_rep: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&above_app, &UiAnomalyAuditConfig::default());
+    assert!(!above_rep.has_rule(UiAnomalyRule::OrphanInputActionButton));
+    let mut void_tree: SceneTree = SceneTree::default();
+    let v_root: NodeId = void_tree.get_root();
+    void_tree.set_style(
+        v_root,
+        Style::default()
+            .column()
+            .width(Length::Number(400.0))
+            .height(Length::Number(400.0))
+            .background(COLOR_WHITE),
+    );
+    let tall_card: NodeId = void_tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Number(320.0))
+            .height(Length::Number(320.0))
+            .padding(Edges::all(12.0))
+            .background(Color::rgb(248, 250, 252))
+            .border(1.0, Color::rgb(203, 213, 225)),
+    );
+    let line: NodeId = void_tree.create_node(
+        NodeKind::Text("Single heading".to_string()),
+        Style::default().height(Length::Number(20.0)),
+    );
+    void_tree.append_child(tall_card, line);
+    void_tree.append_child(v_root, tall_card);
+    let mut layout_eng: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = layout_eng.compute(&mut void_tree, viewport);
+    let trailing_voids: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_interior_blank_voids(&void_tree, COLOR_WHITE, 180.0, 0.45);
+    assert!(!trailing_voids.is_empty());
+    let mut mid_tree: SceneTree = SceneTree::default();
+    let m_root: NodeId = mid_tree.get_root();
+    mid_tree.set_style(
+        m_root,
+        Style::default()
+            .column()
+            .width(Length::Number(400.0))
+            .height(Length::Number(400.0))
+            .background(COLOR_WHITE),
+    );
+    let mid_card: NodeId = mid_tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Number(320.0))
+            .height(Length::Number(320.0))
+            .padding(Edges::all(12.0))
+            .background(Color::rgb(248, 250, 252))
+            .border(1.0, Color::rgb(203, 213, 225)),
+    );
+    let top_t: NodeId = mid_tree.create_node(
+        NodeKind::Text("Top".to_string()),
+        Style::default().height(Length::Number(20.0)),
+    );
+    let mut bot_style: Style = Style::default().height(Length::Number(20.0));
+    let _: &mut LayoutStyle = bot_style
+        .get_mut_layout()
+        .set_margin(Edges::new(220.0, 0.0, 0.0, 0.0));
+    let bot_t: NodeId = mid_tree.create_node(NodeKind::Text("Bottom".to_string()), bot_style);
+    mid_tree.append_child(mid_card, top_t);
+    mid_tree.append_child(mid_card, bot_t);
+    mid_tree.append_child(m_root, mid_card);
+    let _: LayoutStats = layout_eng.compute(&mut mid_tree, viewport);
+    let mid_voids: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_interior_blank_voids(&mid_tree, COLOR_WHITE, 180.0, 0.45);
+    assert!(!mid_voids.is_empty());
+    let mut compact_tree: SceneTree = SceneTree::default();
+    let c_root: NodeId = compact_tree.get_root();
+    compact_tree.set_style(
+        c_root,
+        Style::default()
+            .column()
+            .width(Length::Number(400.0))
+            .height(Length::Number(400.0))
+            .background(COLOR_WHITE),
+    );
+    let compact_card: NodeId = compact_tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Number(320.0))
+            .height(Length::Number(60.0))
+            .padding(Edges::all(12.0))
+            .background(Color::rgb(248, 250, 252))
+            .border(1.0, Color::rgb(203, 213, 225)),
+    );
+    let compact_t: NodeId = compact_tree.create_node(
+        NodeKind::Text("Compact".to_string()),
+        Style::default().height(Length::Number(20.0)),
+    );
+    compact_tree.append_child(compact_card, compact_t);
+    compact_tree.append_child(c_root, compact_card);
+    let _: LayoutStats = layout_eng.compute(&mut compact_tree, viewport);
+    let compact_voids: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_interior_blank_voids(&compact_tree, COLOR_WHITE, 180.0, 0.45);
+    assert!(compact_voids.is_empty());
+    let custom_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default()
+        .with_max_orphan_input_button_gap(16.0)
+        .with_max_interior_blank_void(120.0)
+        .with_min_interior_void_ratio(0.3);
+    assert_eq!(custom_cfg.get_max_orphan_input_button_gap(), 16.0);
+    assert_eq!(custom_cfg.get_max_interior_blank_void(), 120.0);
+    assert_eq!(custom_cfg.get_min_interior_void_ratio(), 0.3);
+    let region: GhostDiffRegion =
+        GhostDiffRegion::new(Some(3), "r".to_string(), AiRect::default(), 1, 1, 10);
+    assert_eq!(region.node_index(), Some(3));
+    let mut no_fb_rc: RenderConfig = RenderConfig::software();
+    let _: &mut RenderConfig = no_fb_rc.set_direct_gpu_present(true);
+    let mut no_fb_win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = no_fb_win.set_size(64, 64).set_render(no_fb_rc);
+    let mut no_fb_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = no_fb_cfg.set_window(no_fb_win);
+    let mut no_fb_app: App = App::headless(no_fb_cfg).unwrap();
+    assert!(UiAnomalyAuditor::audit_framebuffer_ghost_pixels(&no_fb_app, 1).is_err());
+    assert!(
+        UiAnomalyAuditor::audit_update_no_ghost_pixels(&mut no_fb_app, 1, |_: &mut App| {})
+            .is_err()
+    );
+    let ref_fb: Option<Framebuffer> =
+        UiAnomalyAuditor::render_fresh_reference_framebuffer(&no_fb_app);
+    assert!(ref_fb.is_some());
+    let mut mixed_app: App = headless_app(200, 120);
+    let _: NodeId = mixed_app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(200.0))
+                .height(Length::Number(120.0))
+                .background(COLOR_WHITE),
+        );
+        let mut hid_s: Style = Style::default();
+        let _: &mut LayoutStyle = hid_s.get_mut_layout().set_display(Display::None);
+        let hid: NodeId = ctx.text("hidden".to_string(), hid_s);
+        let portal: NodeId = ctx.portal(
+            Style::default()
+                .width(Length::Number(40.0))
+                .height(Length::Number(20.0)),
+        );
+        let p_txt: NodeId = ctx.text("pt".to_string(), Style::default());
+        ctx.append(portal, p_txt);
+        let mut pwd_s: InputNodeState = InputNodeState::default();
+        let _: &mut InputNodeState = pwd_s.set_password(true).set_value("pw".to_string());
+        let pwd: NodeId = ctx.input(
+            pwd_s,
+            Style::default()
+                .width(Length::Number(60.0))
+                .height(Length::Number(20.0)),
+        );
+        ctx.append(root, hid);
+        ctx.append(root, portal);
+        ctx.append(root, pwd);
+        root
+    });
+    let _: FrameStats = mixed_app.step_frame().unwrap();
+    assert!(
+        UiAnomalyAuditor::audit_framebuffer_ghost_pixels(&mixed_app, 1)
+            .unwrap()
+            .is_clean()
+    );
+    let fb_a: Framebuffer = Framebuffer::allocate(8, 8);
+    let fb_small: Framebuffer = Framebuffer::allocate(4, 4);
+    let nan_report: GhostPixelDiffReport = UiAnomalyAuditor::compare_framebuffers_for_ghost_pixels(
+        Some(&fb_small),
+        &fb_a,
+        &fb_a,
+        &[],
+        (f32::NAN, 0, 1),
+    );
+    assert!(nan_report.is_clean());
+    let mut lead_tree: SceneTree = SceneTree::default();
+    let l_root: NodeId = lead_tree.get_root();
+    lead_tree.set_style(
+        l_root,
+        Style::default()
+            .column()
+            .width(Length::Number(400.0))
+            .height(Length::Number(400.0))
+            .background(COLOR_WHITE),
+    );
+    let l_card: NodeId = lead_tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Number(320.0))
+            .height(Length::Number(320.0))
+            .padding(Edges::all(12.0))
+            .background(Color::rgb(248, 250, 252))
+            .border(1.0, Color::rgb(203, 213, 225)),
+    );
+    let mut hid_cs: Style = Style::default();
+    let _: &mut LayoutStyle = hid_cs.get_mut_layout().set_display(Display::None);
+    let hid_c: NodeId = lead_tree.create_view(hid_cs);
+    let mut wrap_s: Style = Style::default().column().width(Length::Number(200.0));
+    let _: &mut LayoutStyle = wrap_s
+        .get_mut_layout()
+        .set_margin(Edges::new(220.0, 0.0, 0.0, 0.0));
+    let wrap: NodeId = lead_tree.create_view(wrap_s);
+    let leaf_v: NodeId = lead_tree.create_view(
+        Style::default()
+            .width(Length::Number(40.0))
+            .height(Length::Number(12.0))
+            .background(Color::rgb(10, 20, 30)),
+    );
+    let inp_c: NodeId = lead_tree.create_input(
+        InputNodeState::default(),
+        Style::default()
+            .width(Length::Number(60.0))
+            .height(Length::Number(16.0)),
+    );
+    let frag_c: NodeId = lead_tree.create_node(NodeKind::Fragment, Style::default());
+    lead_tree.append_child(wrap, leaf_v);
+    lead_tree.append_child(wrap, inp_c);
+    lead_tree.append_child(wrap, frag_c);
+    lead_tree.append_child(l_card, hid_c);
+    lead_tree.append_child(l_card, wrap);
+    lead_tree.append_child(l_root, l_card);
+    let _: LayoutStats = layout_eng.compute(&mut lead_tree, viewport);
+    let lead_voids: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_interior_blank_voids(&lead_tree, COLOR_WHITE, f32::NAN, f32::NAN);
+    assert!(!lead_voids.is_empty());
+    let nan_orphans: Vec<UiAnomalyFinding> =
+        UiAnomalyAuditor::audit_orphan_input_action_buttons(&lead_tree, f32::NAN);
+    assert!(nan_orphans.is_empty());
 }

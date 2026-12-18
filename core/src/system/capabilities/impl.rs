@@ -427,6 +427,78 @@ impl SystemCapabilities {
         open_external_url(url)
     }
 
+    /// Emits or updates an OS notification-bar progress entry for long-running downloads and updates.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Stable notification identifier.
+    /// - `&str` - Notification heading.
+    /// - `&str` - Notification body text.
+    /// - `Option<u8>` - Optional completion percentage (`0..=100`); `None` for indeterminate progress.
+    /// - `bool` - `true` while ongoing; `false` when finished or failed.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when dispatched or recorded in headless/test mode.
+    pub fn notify_progress(
+        id: &str,
+        title: &str,
+        body: &str,
+        progress_percent: Option<u8>,
+        ongoing: bool,
+    ) -> bool {
+        send_progress_notification(id, title, body, progress_percent, ongoing)
+    }
+
+    /// Cancels an active progress notification identified by `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Stable notification identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when cancellation was dispatched or recorded.
+    pub fn cancel_progress_notification(id: &str) -> bool {
+        cancel_progress_notification(id)
+    }
+
+    /// Launches the native OS installer for a downloaded local installer file.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Local path to a `.dmg`, `.pkg`, `.exe`, `.msi`, `.deb`, or `.apk` file.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the file exists, matches an allowed installer extension, and was handed off.
+    pub fn install_local_package(path: &str) -> bool {
+        install_local_package(path)
+    }
+
+    /// Returns the most recently emitted progress notification record, if any.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ProgressNotificationRecord>` - Latest recorded notification payload.
+    #[must_use]
+    pub fn last_progress_notification() -> Option<ProgressNotificationRecord> {
+        safe_rwlock_read(&LAST_PROGRESS_NOTIFICATION).and_then(
+            |guard: RwLockReadGuard<'_, Option<ProgressNotificationRecord>>| guard.clone(),
+        )
+    }
+
+    /// Returns the most recently launched local installer path, if any.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Latest validated installer path.
+    #[must_use]
+    pub fn last_install_package_path() -> Option<String> {
+        safe_rwlock_read(&LAST_INSTALL_PACKAGE_PATH)
+            .and_then(|guard: RwLockReadGuard<'_, Option<String>>| guard.clone())
+    }
+
     /// Dispatches an immediate embedded bottom-sheet WebView open/navigate request to any active native host bridge and records telemetry for simulator verification.
     ///
     /// # Arguments

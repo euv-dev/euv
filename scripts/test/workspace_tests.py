@@ -22,6 +22,8 @@ import tomllib
 
 
 STRICT_TEST_FILTER = "tests::video_worker_wake::"
+STRICT_BLENDER_BUDGET_FILTER = "test_blend_50k_triangle_performance_budget"
+STRICT_TEST_FILTERS = (STRICT_TEST_FILTER, STRICT_BLENDER_BUDGET_FILTER)
 DEFAULT_PHASE_TIMEOUT_SECONDS = 900
 TIMEOUT_EXIT_CODE = 124
 
@@ -53,7 +55,7 @@ FLAVORS = {
             Phase(
                 "video worker wake (serial)",
                 ("--workspace", "--exclude", "euv-performance"),
-                (STRICT_TEST_FILTER,),
+                STRICT_TEST_FILTERS,
                 1,
             ),
             Phase(
@@ -220,7 +222,11 @@ def main(argv: list[str] | None = None) -> int:
         parallel_args.append("--lib")
     # The same filter includes the strict suite in its serial phase and excludes
     # it here, so every selected test runs exactly once across the two phases.
-    parallel_test_args = () if flavor.lib_only else ("--skip", STRICT_TEST_FILTER)
+    parallel_test_args = (
+        ()
+        if flavor.lib_only
+        else tuple(arg for item in STRICT_TEST_FILTERS for arg in ("--skip", item))
+    )
     phases.append(
         Phase(
             "remaining workspace tests (parallel)",

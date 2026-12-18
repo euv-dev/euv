@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-performance` measures reactivity, layout, text, rendering, interactive components, 2D and 3D workloads, and time to first frame. The [current report](./BENCHMARK_REPORT.md) covers 29 standard benchmarks and 14 stress scenarios. Its headless timing numbers are not physical display frame rates.
+`euv-performance` measures reactivity, layout, text, rendering, interactive components, 2D and 3D workloads, and time to first frame. The [current report](./BENCHMARK_REPORT.md) covers 34 standard benchmarks and 19 stress scenarios. Its headless timing numbers are not physical display frame rates.
 
 ## Installation
 

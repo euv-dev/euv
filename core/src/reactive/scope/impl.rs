@@ -96,7 +96,10 @@ impl Scope {
             Vec::new(),
         );
         for cleanup in cleanups.into_iter() {
-            cleanup();
+            if let Err(err_msg) = run_isolated(cleanup) {
+                let _: bool =
+                    report_active_error_boundary_fault(FaultOrigin::UserCallback, err_msg);
+            }
         }
     }
 

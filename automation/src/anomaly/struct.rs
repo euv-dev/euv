@@ -163,6 +163,18 @@ pub struct UiAnomalyAuditConfig {
     /// Maximum allowed top blank void in logical pixels before visible body content begins.
     #[get(type(copy))]
     pub(crate) max_top_blank_void: f32,
+    /// Maximum allowed vertical interior blank void in logical pixels inside a styled card.
+    #[get(type(copy))]
+    pub(crate) max_interior_blank_void: f32,
+    /// Minimum fraction of card inner height a blank vertical gap must cover before flagging `InteriorBlankVoid`.
+    #[get(type(copy))]
+    pub(crate) min_interior_void_ratio: f32,
+    /// Maximum vertical gap in logical pixels between a single-line input and a stacked orphan action button below it.
+    #[get(type(copy))]
+    pub(crate) max_orphan_input_button_gap: f32,
+    /// Per-channel RGBA8 tolerance when comparing live and fresh-reference framebuffers for `StaleGhostPixels`.
+    #[get(type(copy))]
+    pub(crate) ghost_channel_tolerance: u8,
     /// Enables Rule 1 (`EdgeFlushInset`).
     #[get(type(copy))]
     pub(crate) check_edge_flush_inset: bool,
@@ -205,6 +217,15 @@ pub struct UiAnomalyAuditConfig {
     /// Enables `ExcessiveBlankVoid` top-gap auditing during scene tree traversal.
     #[get(type(copy))]
     pub(crate) check_excessive_blank_void: bool,
+    /// Enables `StaleGhostPixels` live-vs-fresh software framebuffer diffing during `audit_app`.
+    #[get(type(copy))]
+    pub(crate) check_stale_ghost_pixels: bool,
+    /// Enables `OrphanInputActionButton` checks enforcing inline trailing input action buttons.
+    #[get(type(copy))]
+    pub(crate) check_orphan_input_action_button: bool,
+    /// Enables `InteriorBlankVoid` checks detecting oversized empty voids inside styled cards.
+    #[get(type(copy))]
+    pub(crate) check_interior_blank_void: bool,
     /// When `true`, `UiAnomalyReport::assert_clean_for` treats warnings as failures as well.
     #[get(type(copy))]
     pub(crate) fail_on_warnings: bool,
@@ -241,6 +262,61 @@ pub struct UiAnomalyReport {
 /// Stateless unified UI logic anomaly detection engine operating across `App`, `SceneTree`, `DisplayList`, and `Framebuffer`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UiAnomalyAuditor;
+
+/// Single inspected text or viewport region summarized inside `GhostPixelDiffReport`.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct GhostDiffRegion {
+    /// Optional originating scene node index when the region maps to a specific node.
+    #[get(skip)]
+    pub(crate) node_index: Option<u32>,
+    /// Short human- and AI-readable label or text preview for the inspected region.
+    pub(crate) label: String,
+    /// Logical screen-space bounding rectangle inspected against the fresh reference framebuffer.
+    #[get(type(copy))]
+    pub(crate) bounds: AiRect,
+    /// Number of physical pixels whose RGBA8 delta exceeded `channel_tolerance`.
+    #[get(type(copy))]
+    pub(crate) mismatched_pixels: usize,
+    /// Subset of `mismatched_pixels` that stayed closer to the pre-update framebuffer than to the fresh reference.
+    #[get(type(copy))]
+    pub(crate) stale_from_before_pixels: usize,
+    /// Largest single-channel absolute RGBA8 difference observed inside `bounds`.
+    #[get(type(copy))]
+    pub(crate) max_channel_delta: u8,
+}
+
+/// Structured result of comparing a live framebuffer against a fresh full-redraw software reference for stale ghost pixels.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct GhostPixelDiffReport {
+    /// Active rendered frame index at inspection time.
+    #[get(type(copy))]
+    pub(crate) frame_id: u64,
+    /// Physical framebuffer width in pixels.
+    #[get(type(copy))]
+    pub(crate) physical_width: u32,
+    /// Physical framebuffer height in pixels.
+    #[get(type(copy))]
+    pub(crate) physical_height: u32,
+    /// Logical-to-physical display scale factor applied to inspected rects.
+    #[get(type(copy))]
+    pub(crate) scale_factor: f32,
+    /// Number of watched logical regions compared against the fresh reference.
+    #[get(type(copy))]
+    pub(crate) inspected_rects: usize,
+    /// Total distinct physical pixels mismatched across inspected regions and the full framebuffer.
+    #[get(type(copy))]
+    pub(crate) total_mismatched_pixels: usize,
+    /// Total distinct physical pixels matching or closer to the pre-update framebuffer than the fresh reference.
+    #[get(type(copy))]
+    pub(crate) total_stale_pixels: usize,
+    /// Maximum single-channel RGBA8 delta across the entire frame comparison.
+    #[get(type(copy))]
+    pub(crate) max_channel_delta: u8,
+    /// Per-region breakdown for every inspected region with mismatches or watched text changes.
+    pub(crate) regions: Vec<GhostDiffRegion>,
+    /// Emitted `UiAnomalyFinding` entries (`UiAnomalyRule::StaleGhostPixels`) whenever mismatches occurred.
+    pub(crate) findings: Vec<UiAnomalyFinding>,
+}
 
 /// Scoped canvas vector primitive tracked during graphic-over-text overlap auditing.
 #[derive(Clone, Copy, Debug)]

@@ -438,8 +438,6 @@ pub(crate) struct PositionedGlyphRunCache {
     pub(crate) entry_last_used: Vec<u64>,
     /// Pre-allocated keep-flag vector reused during zero-allocation LRU compaction.
     pub(crate) evict_keep: Vec<bool>,
-    /// Pre-allocated destination slab reused during zero-allocation LRU compaction.
-    pub(crate) evict_slab_scratch: Vec<PositionedGlyph>,
     /// Consecutive misses without any cache hit (detects streaming virtual-list text churn).
     pub(crate) miss_streak: u32,
     /// Misses observed during the current frame for streaming-churn decay on static frames.
@@ -448,6 +446,8 @@ pub(crate) struct PositionedGlyphRunCache {
     pub(crate) lru_clock: u64,
     /// `GlyphAtlas::evictions` watermark last observed when populating cached slot indices.
     pub(crate) atlas_evictions: u64,
+    /// `GlyphAtlas::slot_epoch` watermark last observed when populating cached slot indices.
+    pub(crate) atlas_slot_epoch: u64,
     /// `GlyphAtlas::font_chain_revision` watermark last observed when populating cached slot indices.
     pub(crate) font_chain_revision: u64,
     /// Highest `GlyphAtlas` slot index referenced across all cached runs.

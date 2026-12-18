@@ -69,6 +69,12 @@ pub(crate) const VERIFY_PROBE_DOCS_LABEL: &str = "Docs";
 pub(crate) const VERIFY_PROBE_FALLBACK: &str = "Fallback";
 pub(crate) const VERIFY_PROBE_SIDEBAR: &str = "Sidebar";
 pub(crate) const VERIFY_PROBE_PORTAL_TXT: &str = "Lightbox Preview";
+pub(crate) const VERIFY_PROBE_INPUT_VAL: &str = "Query";
+pub(crate) const VERIFY_PROBE_INPUT_HINT: &str = "Filter";
+pub(crate) const VERIFY_PROBE_SEND_LABEL: &str = "Go";
+pub(crate) const VERIFY_PROBE_GHOST_LONG: &str = "Long Initial Verification Text 1234567890";
+pub(crate) const VERIFY_PROBE_GHOST_SECOND: &str = "Secondary Line To Clear";
+pub(crate) const VERIFY_PROBE_GHOST_SHORT: &str = "OK";
 pub(crate) const VERIFY_REASON_SUITE_SKIPPED: &str = "suite skipped by suite_filter";
 pub(crate) const VERIFY_REASON_NOT_IN_3D_SUITE: &str = "metric excluded by suite_filter=3d";
 pub(crate) const VERIFY_REASON_NO_ALLOCATOR: &str =
@@ -91,6 +97,8 @@ pub(crate) const VERIFY_REASON_LIVE_NO_CONSOLE_ERR: &str =
     "live host did not register a console error hook";
 pub(crate) const VERIFY_REASON_LIVE_NO_CPU_SAMPLER: &str =
     "live host did not register a native OS process CPU sampler";
+pub(crate) const VERIFY_REASON_LIVE_NO_FRAMEBUFFER: &str =
+    "live host has no active software or readback RGBA framebuffer";
 pub(crate) const VERIFY_RULE_UI_ANOMALY_ERROR: &str = "ui.anomaly_error_count";
 pub(crate) const VERIFY_RULE_UI_ANOMALY_WARNING: &str = "ui.anomaly_warning_count";
 pub(crate) const VERIFY_RULE_UI_OVERLAP: &str = "ui.overlap_count";
@@ -99,6 +107,8 @@ pub(crate) const VERIFY_RULE_UI_BLUR_ZORDER: &str = "ui.blur_zorder_violation_co
 pub(crate) const VERIFY_RULE_UI_THEME_COUNT: &str = "ui.theme_pairs_checked";
 pub(crate) const VERIFY_RULE_UI_WCAG_CONTRAST: &str = "ui.min_wcag_contrast_ratio";
 pub(crate) const VERIFY_RULE_UI_FULLSCREEN_BTN: &str = "ui.single_fullscreen_button_violations";
+pub(crate) const VERIFY_RULE_UI_ORPHAN_INPUT_BTN: &str = "ui.orphan_input_button_violations";
+pub(crate) const VERIFY_RULE_UI_INTERIOR_VOID: &str = "ui.interior_blank_void_count";
 pub(crate) const VERIFY_RULE_INT_HOVER_INV: &str = "interaction.hover_invariance_violations";
 pub(crate) const VERIFY_RULE_INT_ROUTE_REVEAL: &str = "interaction.route_pre_reveal_violations";
 pub(crate) const VERIFY_RULE_INT_SCROLL_CONT: &str = "interaction.smooth_scroll_continuity";
@@ -130,6 +140,7 @@ pub(crate) const VERIFY_RULE_VIS_SSIM: &str = "visual.reference_ssim";
 pub(crate) const VERIFY_RULE_VIS_PSNR: &str = "visual.reference_psnr_db";
 pub(crate) const VERIFY_RULE_VIS_GPU_ERRORS: &str = "visual.gpu_validation_errors";
 pub(crate) const VERIFY_RULE_VIS_CONSOLE_ERRORS: &str = "visual.console_errors";
+pub(crate) const VERIFY_RULE_VIS_GHOST_PIXELS: &str = "visual.stale_ghost_pixel_count";
 #[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
 pub(crate) const VERIFY_WASM_REQ_DISPLAY_SNAPSHOT: &str = "{\"op\":\"display_snapshot\"}";
 #[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
@@ -138,6 +149,10 @@ pub(crate) const VERIFY_WASM_REQ_EVENT_TRACE: &str = "{\"op\":\"event_trace\"}";
 pub(crate) const VERIFY_WASM_REQ_RUNTIME_TELEMETRY: &str = "{\"op\":\"runtime_telemetry\"}";
 #[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
 pub(crate) const VERIFY_WASM_REQ_PANIC_FORENSICS: &str = "{\"op\":\"panic_forensics\"}";
+#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
+pub(crate) const VERIFY_WASM_REQ_DIAGNOSTICS: &str = "{\"op\":\"diagnostics\"}";
+pub(crate) const VERIFY_ERR_GHOST_UNOBS: &str =
+    "stale_ghost_pixel_count cannot be unobservable on pass verdict in headless_cpu mode";
 pub(crate) const VERIFY_CMD_KIND_FILL_RECT: &str = "fill_rect";
 pub(crate) const VERIFY_CMD_KIND_STROKE_RECT: &str = "stroke_rect";
 pub(crate) const VERIFY_CMD_KIND_TEXT_RUN: &str = "text_run";
@@ -184,6 +199,18 @@ pub(crate) const VERIFY_OP_PANIC_FORENSICS: &str = "panic_forensics";
 #[cfg(any(test, debug_assertions, feature = "devtools"))]
 pub(crate) const VERIFY_OP_DISPATCH_ACTION: &str = "dispatch_action";
 #[cfg(any(test, debug_assertions, feature = "devtools"))]
+pub(crate) const VERIFY_OP_DIAGNOSTICS: &str = "diagnostics";
+#[cfg(any(test, debug_assertions, feature = "devtools"))]
+pub(crate) const VERIFY_OP_EXPLAIN_HIT_TEST: &str = "explain_hit_test";
+#[cfg(any(test, debug_assertions, feature = "devtools"))]
+pub(crate) const VERIFY_OP_AUDIT_ANOMALIES: &str = "audit_anomalies";
+#[cfg(any(test, debug_assertions, feature = "devtools"))]
+pub(crate) const VERIFY_OP_CAPTURE_SCREENSHOT: &str = "capture_screenshot";
+#[cfg(any(test, debug_assertions, feature = "devtools"))]
+pub(crate) const VERIFY_OP_SCHEMA_REQUEST: &str = "schema_request";
+#[cfg(any(test, debug_assertions, feature = "devtools"))]
+pub(crate) const VERIFY_REQUEST_ARG_KEY: &str = "request";
+#[cfg(any(test, debug_assertions, feature = "devtools"))]
 pub(crate) const VERIFY_ERR_INVALID_PROTOCOL_REQ: &str = "INVALID_PROTOCOL_REQUEST";
 #[cfg(any(test, debug_assertions, feature = "devtools"))]
 pub(crate) const VERIFY_ERR_UNSUPPORTED_OP: &str = "UNSUPPORTED_PROTOCOL_OP";
@@ -197,6 +224,9 @@ pub(crate) const VERIFY_ERR_MSG_INVALID_JSON: &str = "invalid AI protocol JSON r
 #[cfg(any(test, debug_assertions, feature = "devtools"))]
 pub(crate) const VERIFY_ERR_MSG_MISSING_ACTION: &str =
     "dispatch_action requires a valid AiAction in the 'action' field";
+#[cfg(any(test, debug_assertions, feature = "devtools"))]
+pub(crate) const VERIFY_ERR_MSG_MISSING_REQUEST: &str =
+    "schema_request requires a valid AiSchemaRequest in the 'request' field";
 #[cfg(any(test, debug_assertions, feature = "devtools"))]
 pub(crate) const VERIFY_ERR_MSG_UNKNOWN_OP: &str = "unsupported AI protocol operation";
 pub(crate) const VERIFY_ROLE_TEXT: &str = "text";
@@ -257,3 +287,5 @@ pub(crate) const VERIFY_WASM_FN_TELEMETRY: &str = "runtimeTelemetry";
 pub(crate) const VERIFY_WASM_FN_PANICS: &str = "panicForensics";
 #[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
 pub(crate) const VERIFY_WASM_FN_ACTION: &str = "dispatchAction";
+#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
+pub(crate) const VERIFY_WASM_FN_DIAGNOSTICS: &str = "diagnostics";

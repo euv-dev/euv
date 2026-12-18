@@ -6,6 +6,10 @@ mod r#type;
 
 pub use {r#struct::*, r#type::*};
 
-pub(crate) use {r#const::*, r#fn::*, r#struct::FloatingPortalAnchor};
+pub(crate) use {
+    r#const::*,
+    r#fn::*,
+    r#struct::{FloatingPortalAnchor, SlidingOverlaySpec},
+};
 
 use super::*;

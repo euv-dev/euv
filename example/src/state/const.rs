@@ -201,6 +201,11 @@ pub(crate) const DEFAULT_SYS_NOTIF_TITLE: &str = "Euv System Ready";
 pub(crate) const DEFAULT_SYS_NOTIF_BODY: &str =
     "Native notification bus active across all 7 targets";
 pub(crate) const DEFAULT_INPUT_GROUP_VAL: &str = "showcase";
+/// GitHub repository slug queried by the showcase release updater.
+pub(crate) const SHOWCASE_RELEASE_REPO: &str = "euv-dev/euv";
+/// Currently compiled showcase package semantic version.
+pub(crate) const SHOWCASE_RELEASE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub(crate) const DEFAULT_WASM_STATUS: &str =
     "Ready: test partial/global .wasm download, cache, retry, traps & rollback";
 pub(crate) const STATUS_WASM_LOADING: &str = "Preparing dynamic .wasm OTA bundles on worker...";

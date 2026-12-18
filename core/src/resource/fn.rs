@@ -38,7 +38,23 @@ unsafe extern "system" {
     fn SetThreadPriority(h_thread: *mut c_void, n_priority: i32) -> i32;
 }
 
-/// Computes the recommended bounded worker count for [`ResourceIsolationPool`] given `total_cpus`, always reserving physical cores for the UI render pipeline.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe extern "C" {
+    /// Lowers the scheduling priority of the calling thread on Linux and Android so background downloads and I/O never starve UI rendering.
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - Priority selector (`PRIO_PROCESS`).
+    /// - `u32` - Target identifier (`0` for the calling thread on Linux/Android).
+    /// - `i32` - Requested POSIX nice value (`-20..=19`).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - `0` on success, or `-1` on failure.
+    fn setpriority(which: i32, who: u32, prio: i32) -> i32;
+}
+
+/// Computes the recommended bounded worker count for [`ResourceIsolationPool`] given `total_cpus`, always reserving physical cores for the UI render pipeline while keeping a dedicated media/interactive lane on multi-core devices.
 ///
 /// # Arguments
 ///
@@ -49,7 +65,7 @@ unsafe extern "system" {
 /// - `usize` - Safe background worker count in `1..=RESOURCE_ISOLATION_MAX_WORKERS`.
 #[must_use]
 pub(crate) fn recommended_background_worker_count(total_cpus: usize) -> usize {
-    if total_cpus <= 4 {
+    if total_cpus <= 1 {
         1
     } else if total_cpus <= 8 {
         2
@@ -85,7 +101,22 @@ pub(crate) fn apply_background_thread_qos(priority: ResourcePriority) {
         // SAFETY: `GetCurrentThread` and `SetThreadPriority` operate strictly on the calling OS thread.
         let _: i32 = unsafe { SetThreadPriority(GetCurrentThread(), level) };
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let nice: i32 = match priority {
+            ResourcePriority::Background => POSIX_NICE_BACKGROUND,
+            ResourcePriority::Media | ResourcePriority::Interactive => POSIX_NICE_MEDIA,
+        };
+        // SAFETY: `setpriority(PRIO_PROCESS, 0, nice)` adjusts only the calling thread's scheduling priority on Linux/Android.
+        let _: i32 = unsafe { setpriority(POSIX_PRIO_PROCESS, 0, nice) };
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        windows,
+        target_os = "linux",
+        target_os = "android"
+    )))]
     {
         let _: ResourcePriority = priority;
     }
@@ -130,13 +161,15 @@ pub(crate) fn lock_resource_queue(
 /// # Arguments
 ///
 /// - `&ResourcePoolShared` - Shared pool queue state.
+/// - `bool` - Whether this worker is allowed to dequeue `ResourcePriority::Background` jobs.
 ///
 /// # Returns
 ///
-/// - `Option<(ResourcePriority, ResourceJob)>` - Next job and its priority tier, if any.
+/// - `Option<(ResourcePriority, ResourceJob)>` - Next eligible job and its priority tier, if any.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn pop_next_resource_job(
     shared: &ResourcePoolShared,
+    allow_background: bool,
 ) -> Option<(ResourcePriority, ResourceJob)> {
     let mut guard: MutexGuard<'_, ResourceQueueState> = lock_resource_queue(&shared.queues)?;
     if let Some(job) = guard.interactive.pop_front() {
@@ -144,6 +177,9 @@ pub(crate) fn pop_next_resource_job(
     }
     if let Some(job) = guard.media.pop_front() {
         return Some((ResourcePriority::Media, job));
+    }
+    if !allow_background {
+        return None;
     }
     guard
         .background
@@ -156,11 +192,12 @@ pub(crate) fn pop_next_resource_job(
 /// # Arguments
 ///
 /// - `Arc<ResourcePoolShared>` - Shared prioritized task queue and shutdown telemetry.
+/// - `bool` - Whether this worker services `ResourcePriority::Background` jobs or stays reserved for `Interactive`/`Media`.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn run_resource_worker_loop(shared: Arc<ResourcePoolShared>) {
+pub(crate) fn run_resource_worker_loop(shared: Arc<ResourcePoolShared>, allow_background: bool) {
     apply_background_thread_qos(ResourcePriority::Media);
     loop {
-        if let Some((priority, job)) = pop_next_resource_job(&shared) {
+        if let Some((priority, job)) = pop_next_resource_job(&shared, allow_background) {
             apply_background_thread_qos(priority);
             let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(job));
             let _: u64 = shared.completed.fetch_add(1, Ordering::AcqRel);
@@ -173,14 +210,14 @@ pub(crate) fn run_resource_worker_loop(shared: Arc<ResourcePoolShared>) {
         if let Some(mut guard) = lock_resource_queue(&shared.queues) {
             let has_work: bool = !guard.interactive.is_empty()
                 || !guard.media.is_empty()
-                || !guard.background.is_empty();
+                || (allow_background && !guard.background.is_empty());
             if has_work {
                 continue;
             }
             if shared.shutdown.load(Ordering::Acquire) {
                 break;
             }
-            guard.parked_workers.push(current());
+            guard.parked_workers.push((allow_background, current()));
         }
         park_timeout(Duration::from_millis(RESOURCE_WORKER_PARK_TIMEOUT_MS));
     }

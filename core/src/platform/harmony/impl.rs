@@ -554,6 +554,9 @@ impl HarmonyPlatform {
             HarmonyLifecycleHook::OnWindowStageDestroy => {
                 self.set_attached_native_window(0);
                 self.set_attached_xcomponent(0);
+                for rec in self.get_mut_windows().values_mut() {
+                    rec.set_native_window(0);
+                }
                 let cancels: Vec<WindowEvent> = self.get_mut_lifecycle().on_surface_destroyed(wid);
                 self.set_pump_paused(true);
                 emitted.extend(cancels);
@@ -977,6 +980,11 @@ impl WindowController for HarmonyPlatform {
                 }
                 self.get_mut_outbound_commands()
                     .push(HarmonyHostCommand::CloseWindow(id));
+                if self.get_windows().is_empty() {
+                    self.destroy_native_vsync();
+                    self.set_attached_native_window(0);
+                    self.set_attached_xcomponent(0);
+                }
                 Ok(())
             }
             WindowCommand::SetSize(id, width, height) => {
@@ -1949,5 +1957,17 @@ impl HarmonyPlatform {
     #[must_use]
     pub const fn cursor_to_pointer_style(cursor: CursorIcon) -> i32 {
         harmony_cursor_to_pointer_style(cursor)
+    }
+}
+
+/// Deterministic teardown releasing all remaining HarmonyOS window records and VSync handles when dropped.
+impl Drop for HarmonyPlatform {
+    /// Closes every remaining HarmonyOS window and destroys the native VSync handle.
+    fn drop(&mut self) {
+        let ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+        for id in ids.into_iter() {
+            let _: Result<(), PlatformError> = self.apply_command(WindowCommand::Close(id));
+        }
+        self.destroy_native_vsync();
     }
 }

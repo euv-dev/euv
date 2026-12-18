@@ -623,17 +623,12 @@ pub(crate) fn diff_line_colors(
                 palette.readable_foreground_with(palette.get_card_foreground(), card_bg);
             (card_bg, card_bg, fg, palette.get_muted_foreground())
         }
-        DiffLineKind::Added => {
-            let tint_src: Color = palette.get_success();
-            let row_bg: Color = blend_over(tint_src.with_alpha(DIFF_ROW_TINT_ALPHA), card_bg);
-            let word_bg: Color = blend_over(tint_src.with_alpha(DIFF_WORD_TINT_ALPHA), card_bg);
-            let fg: Color =
-                palette.readable_foreground_with(palette.get_card_foreground(), word_bg);
-            let sign_fg: Color = palette.readable_foreground_with(tint_src, row_bg);
-            (row_bg, word_bg, fg, sign_fg)
-        }
-        DiffLineKind::Removed => {
-            let tint_src: Color = palette.get_destructive();
+        DiffLineKind::Added | DiffLineKind::Removed => {
+            let tint_src: Color = if kind == DiffLineKind::Added {
+                palette.get_success()
+            } else {
+                palette.get_destructive()
+            };
             let row_bg: Color = blend_over(tint_src.with_alpha(DIFF_ROW_TINT_ALPHA), card_bg);
             let word_bg: Color = blend_over(tint_src.with_alpha(DIFF_WORD_TINT_ALPHA), card_bg);
             let fg: Color =

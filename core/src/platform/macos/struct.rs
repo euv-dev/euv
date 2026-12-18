@@ -201,7 +201,7 @@ pub struct MacOsWindowRecord {
 }
 
 /// Direct macOS Cocoa / AppKit / CoreGraphics / Metal platform backend.
-#[derive(Clone, Data, Debug)]
+#[derive(Data, Debug)]
 pub struct MacOsPlatform {
     /// Monotonic window handle generator.
     #[get(pub(crate), type(copy))]

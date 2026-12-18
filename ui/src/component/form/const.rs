@@ -57,3 +57,6 @@ pub(crate) const PASSWORD_TOGGLE_A11Y_HIDE: &str = "Hide password";
 
 /// Vector icon canvas size in logical pixels for the password visibility toggle button.
 pub(crate) const PASSWORD_TOGGLE_ICON_PX: f32 = 16.0;
+
+/// Minimum clamped height in logical pixels for action nodes inside an input trailing slot.
+pub(crate) const INPUT_TRAILING_MIN_BTN_HEIGHT: f32 = 24.0;

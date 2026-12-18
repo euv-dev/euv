@@ -112,7 +112,7 @@ pub struct AndroidPresentTelemetry {
 }
 
 /// Direct Android NDK (`ANativeWindow` / `AInput` / Vulkan / OpenGL ES) platform backend.
-#[derive(Clone, Data, Debug)]
+#[derive(Data, Debug)]
 pub struct AndroidPlatform {
     /// Monotonic window handle generator.
     #[get(pub(crate), type(copy))]

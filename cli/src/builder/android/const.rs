@@ -211,19 +211,6 @@ pub(crate) const ANDROID_MIPMAP_ADAPTIVE_DENSITIES: &[(&str, u32)] = &[
     ("mipmap-xxhdpi", 324),
     ("mipmap-xxxhdpi", 432),
 ];
-/// Android adaptive icon background color resource XML (`#FFFFFF`).
-pub(crate) const ANDROID_IC_LAUNCHER_BG_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="euv_ic_launcher_bg">#FFFFFF</color>
-</resources>
-"#;
-/// Android API 26+ `<adaptive-icon>` XML referencing `#FFFFFF` background and crisp foreground mipmap.
-pub(crate) const ANDROID_ADAPTIVE_LAUNCHER_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/euv_ic_launcher_bg" />
-    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
-</adaptive-icon>
-"#;
 /// Dev-only AI Schema v1 marker bytes prohibited in release binaries.
 pub(crate) const MOBILE_AI_SCHEMA_V1_MARKER: &[u8] = b"euv.ai.schema.v1";
 /// Dev-only AI Schema v2 marker bytes prohibited in release binaries.

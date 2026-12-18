@@ -16,4 +16,6 @@ thread_local! {
     pub(crate) static WIN32_WAITABLE_TIMER: Cell<isize> = const { Cell::new(0) };
     /// Thread-local pending UTF-16 high surrogate carried across consecutive Win32 `WM_CHAR` messages for supplementary-plane emoji.
     pub(crate) static WIN32_PENDING_HIGH_SURROGATE: Cell<Option<u16>> = const { Cell::new(None) };
+    /// Thread-local active Win32 predefined `IDC_*` cursor resource identifier restored on `WM_SETCURSOR`.
+    pub(crate) static WIN32_ACTIVE_CURSOR_ID: Cell<usize> = const { Cell::new(WIN32_IDC_ARROW) };
 }

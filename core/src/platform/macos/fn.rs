@@ -1486,6 +1486,12 @@ pub(crate) fn macos_ime_view_class() -> *mut c_void {
                 macos_ime_view_set_frame_size as *const c_void,
                 c"v@:{CGSize=dd}".as_ptr(),
             );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_CURSOR_UPDATE),
+                macos_ime_view_cursor_update as *const c_void,
+                OBJC_ENC_VOID_ID_SEL_ID.as_ptr().cast::<c_char>(),
+            );
             objc_registerClassPair(cls);
             cls as usize
         }
@@ -2021,6 +2027,7 @@ pub(crate) fn macos_install_tracking_area(ns_view: *mut c_void) {
         return;
     }
     let options: usize = NS_TRACKING_MOUSE_ENTERED_AND_EXITED
+        | NS_TRACKING_CURSOR_UPDATE
         | NS_TRACKING_ACTIVE_ALWAYS
         | NS_TRACKING_IN_VISIBLE_RECT;
     // SAFETY: Invokes `-[NSTrackingArea initWithRect:options:owner:userInfo:]` with exact 64-bit Apple ABI.
@@ -2393,7 +2400,18 @@ pub(crate) fn macos_translate_single_event(
                 } else if mods.get_meta()
                     && !mods.get_ctrl()
                     && !mods.get_alt()
-                    && matches!(key_code, KeyCode::Character('q' | 'Q' | 'w' | 'W'))
+                    && matches!(key_code, KeyCode::Character('q' | 'Q'))
+                {
+                    let mut open_ids: Vec<WindowId> = windows.keys().copied().collect();
+                    open_ids.sort_by_key(|id: &WindowId| id.get_value());
+                    for open_id in open_ids.into_iter() {
+                        out_events.push(WindowEvent::CloseRequested(open_id));
+                    }
+                    forward_to_appkit = false;
+                } else if mods.get_meta()
+                    && !mods.get_ctrl()
+                    && !mods.get_alt()
+                    && matches!(key_code, KeyCode::Character('w' | 'W'))
                 {
                     out_events.push(WindowEvent::CloseRequested(wid));
                     forward_to_appkit = false;
@@ -2614,7 +2632,7 @@ pub(crate) fn macos_dispatch_retained_modal_events(tokens: &[NativeModalToken]) 
         let app_cls: *mut c_void = objc_class(OBJC_CLS_NS_APPLICATION);
         let app: *mut c_void = objc_send_ptr0(app_cls, objc_sel(OBJC_SEL_SHARED_APP));
         let send_sel: *mut c_void = objc_sel(OBJC_SEL_SEND_EVENT);
-        let release_sel: *mut c_void = objc_sel(OBJC_SEL_OBJC_RELEASE);
+        let release_sel: *mut c_void = objc_sel(OBJC_SEL_RELEASE);
         for &token in tokens.iter() {
             if let NativeModalToken::MacOsEvent(ev_addr) = token
                 && ev_addr != 0
@@ -2770,6 +2788,230 @@ pub(crate) unsafe extern "C" fn macos_delegate_did_end_live_resize(
     }
 }
 
+/// Maps a [`CursorIcon`] to its primary and fallback `NSCursor` class selector names.
+///
+/// # Arguments
+///
+/// - `CursorIcon` - Requested EUV cursor icon.
+///
+/// # Returns
+///
+/// - `(&'static str, &'static str)` - `(primary_selector, fallback_selector)` null-terminated names.
+#[must_use]
+pub(crate) const fn macos_cursor_selectors(cursor: CursorIcon) -> (&'static str, &'static str) {
+    match cursor {
+        CursorIcon::Pointer => (OBJC_SEL_POINTING_HAND_CURSOR, OBJC_SEL_ARROW_CURSOR),
+        CursorIcon::Text => (OBJC_SEL_IBEAM_CURSOR, OBJC_SEL_ARROW_CURSOR),
+        CursorIcon::Crosshair => (OBJC_SEL_CROSSHAIR_CURSOR, OBJC_SEL_ARROW_CURSOR),
+        CursorIcon::Move | CursorIcon::Grab => (OBJC_SEL_OPEN_HAND_CURSOR, OBJC_SEL_ARROW_CURSOR),
+        CursorIcon::Grabbing => (OBJC_SEL_CLOSED_HAND_CURSOR, OBJC_SEL_ARROW_CURSOR),
+        CursorIcon::NotAllowed => (OBJC_SEL_NOT_ALLOWED_CURSOR, OBJC_SEL_ARROW_CURSOR),
+        CursorIcon::EwResize => (OBJC_SEL_RESIZE_LEFT_RIGHT_CURSOR, OBJC_SEL_ARROW_CURSOR),
+        CursorIcon::NsResize => (OBJC_SEL_RESIZE_UP_DOWN_CURSOR, OBJC_SEL_ARROW_CURSOR),
+        CursorIcon::ColResize => (
+            OBJC_SEL_COLUMN_RESIZE_CURSOR,
+            OBJC_SEL_RESIZE_LEFT_RIGHT_CURSOR,
+        ),
+        CursorIcon::RowResize => (OBJC_SEL_ROW_RESIZE_CURSOR, OBJC_SEL_RESIZE_UP_DOWN_CURSOR),
+        CursorIcon::EResize => (
+            OBJC_SEL_RESIZE_RIGHT_CURSOR,
+            OBJC_SEL_RESIZE_LEFT_RIGHT_CURSOR,
+        ),
+        CursorIcon::WResize => (
+            OBJC_SEL_RESIZE_LEFT_CURSOR,
+            OBJC_SEL_RESIZE_LEFT_RIGHT_CURSOR,
+        ),
+        CursorIcon::Default => (OBJC_SEL_ARROW_CURSOR, OBJC_SEL_ARROW_CURSOR),
+    }
+}
+
+/// Encodes a [`CursorIcon`] into a compact byte stored in `MACOS_ACTIVE_CURSOR_CODE`.
+///
+/// # Arguments
+///
+/// - `CursorIcon` - Cursor icon variant to encode.
+///
+/// # Returns
+///
+/// - `u8` - Compact discriminant byte.
+#[must_use]
+pub(crate) const fn macos_encode_cursor(cursor: CursorIcon) -> u8 {
+    match cursor {
+        CursorIcon::Default => 0,
+        CursorIcon::Pointer => 1,
+        CursorIcon::Text => 2,
+        CursorIcon::Crosshair => 3,
+        CursorIcon::Move => 4,
+        CursorIcon::NotAllowed => 5,
+        CursorIcon::EwResize => 6,
+        CursorIcon::NsResize => 7,
+        CursorIcon::Grab => 8,
+        CursorIcon::Grabbing => 9,
+        CursorIcon::ColResize => 10,
+        CursorIcon::RowResize => 11,
+        CursorIcon::EResize => 12,
+        CursorIcon::WResize => 13,
+    }
+}
+
+/// Decodes a compact byte from `MACOS_ACTIVE_CURSOR_CODE` back into [`CursorIcon`].
+///
+/// # Arguments
+///
+/// - `u8` - Stored discriminant byte.
+///
+/// # Returns
+///
+/// - `CursorIcon` - Decoded cursor icon variant.
+#[must_use]
+pub(crate) const fn macos_decode_cursor(code: u8) -> CursorIcon {
+    match code {
+        1 => CursorIcon::Pointer,
+        2 => CursorIcon::Text,
+        3 => CursorIcon::Crosshair,
+        4 => CursorIcon::Move,
+        5 => CursorIcon::NotAllowed,
+        6 => CursorIcon::EwResize,
+        7 => CursorIcon::NsResize,
+        8 => CursorIcon::Grab,
+        9 => CursorIcon::Grabbing,
+        10 => CursorIcon::ColResize,
+        11 => CursorIcon::RowResize,
+        12 => CursorIcon::EResize,
+        13 => CursorIcon::WResize,
+        _ => CursorIcon::Default,
+    }
+}
+
+/// Applies `cursor` through `NSCursor` with `respondsToSelector:` fallback and null-pointer guard.
+///
+/// # Arguments
+///
+/// - `CursorIcon` - Target cursor icon.
+pub(crate) fn macos_apply_cursor(cursor: CursorIcon) {
+    let cls: *mut c_void = objc_class(OBJC_CLS_NS_CURSOR);
+    if cls.is_null() {
+        return;
+    }
+    let (primary_name, fallback_name): (&'static str, &'static str) =
+        macos_cursor_selectors(cursor);
+    let primary_sel: *mut c_void = objc_sel(primary_name);
+    let chosen_sel: *mut c_void =
+        if objc_send_bool1(cls, objc_sel(OBJC_SEL_RESPONDS_TO_SELECTOR), primary_sel) {
+            primary_sel
+        } else {
+            objc_sel(fallback_name)
+        };
+    let ns_cursor: *mut c_void = objc_send_ptr0(cls, chosen_sel);
+    if !ns_cursor.is_null() {
+        let _: *mut c_void = objc_send_ptr0(ns_cursor, objc_sel(OBJC_SEL_SET_CURSOR));
+    }
+}
+
+/// `NSView` override re-applying the active EUV cursor when AppKit dispatches `cursorUpdate:`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvImeView` receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `*mut c_void` - AppKit `NSEvent*` (unused).
+pub(crate) unsafe extern "C" fn macos_ime_view_cursor_update(
+    _this: *mut c_void,
+    _cmd: *mut c_void,
+    _event: *mut c_void,
+) {
+    let active: CursorIcon = macos_decode_cursor(MACOS_ACTIVE_CURSOR_CODE.load(Ordering::Acquire));
+    macos_apply_cursor(active);
+}
+
+/// Inserts `ns_window_addr` into the pending close queue without duplicates.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `NSWindow*` pointer address.
+///
+/// # Returns
+///
+/// - `bool` - `true` when inserted for the first time, `false` when zero or already queued.
+pub(crate) fn macos_record_pending_close_window(ns_window_addr: usize) -> bool {
+    if ns_window_addr == 0 {
+        return false;
+    }
+    let guard_opt: Option<RwLockWriteGuard<'static, Vec<usize>>> =
+        try_safe_rwlock_write(&MACOS_PENDING_CLOSE_WINDOWS)
+            .or_else(|| safe_rwlock_write(&MACOS_PENDING_CLOSE_WINDOWS));
+    if let Some(mut guard) = guard_opt
+        && !guard.contains(&ns_window_addr)
+    {
+        guard.push(ns_window_addr);
+        return true;
+    }
+    false
+}
+
+/// Queues a raw `NSWindow*` address for `WindowEvent::CloseRequested` delivery and wakes AppKit.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `NSWindow*` pointer address.
+fn macos_queue_pending_close_window(ns_window_addr: usize) {
+    if macos_record_pending_close_window(ns_window_addr) {
+        macos_post_wakeup_event();
+    }
+}
+
+/// Drains all `NSWindow*` addresses queued by `windowShouldClose:` or `windowWillClose:`.
+///
+/// # Returns
+///
+/// - `Vec<usize>` - Pending `NSWindow*` addresses awaiting close dispatch.
+#[must_use]
+pub(crate) fn macos_drain_pending_close_windows() -> Vec<usize> {
+    if let Some(mut guard) = try_safe_rwlock_write(&MACOS_PENDING_CLOSE_WINDOWS) {
+        return take(&mut *guard);
+    }
+    Vec::new()
+}
+
+/// Objective-C `NSWindowDelegate` callback intercepting the titlebar close button so EUV closes the window cleanly on its main loop.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvWindowDelegate` receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `*mut c_void` - Closing `NSWindow*` sender.
+///
+/// # Returns
+///
+/// - `i8` - Always `0` (`NO`) so AppKit waits for `WindowCommand::Close` teardown.
+pub(crate) unsafe extern "C" fn macos_delegate_window_should_close(
+    _this: *mut c_void,
+    _cmd: *mut c_void,
+    sender: *mut c_void,
+) -> i8 {
+    macos_queue_pending_close_window(sender as usize);
+    0
+}
+
+/// Objective-C `NSWindowDelegate` callback recording `NSWindowWillCloseNotification` before teardown completes.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - `EuvWindowDelegate` receiver.
+/// - `*mut c_void` - Objective-C selector.
+/// - `*mut c_void` - `NSNotification*` whose `object` is the closing `NSWindow*`.
+pub(crate) unsafe extern "C" fn macos_delegate_window_will_close(
+    _this: *mut c_void,
+    _cmd: *mut c_void,
+    notification: *mut c_void,
+) {
+    if notification.is_null() {
+        return;
+    }
+    let ns_window: *mut c_void = objc_send_ptr0(notification, objc_sel(OBJC_SEL_OBJECT));
+    macos_queue_pending_close_window(ns_window as usize);
+}
+
 /// Registers (once) and allocates a retained `EuvWindowDelegate` instance handling macOS live resize and DPI notifications.
 ///
 /// # Returns
@@ -2818,6 +3060,18 @@ pub(crate) fn macos_create_window_delegate() -> *mut c_void {
                 cls,
                 objc_sel(OBJC_SEL_WINDOW_DID_CHANGE_BACKING),
                 macos_delegate_did_resize as *const c_void,
+                enc,
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_WINDOW_SHOULD_CLOSE),
+                macos_delegate_window_should_close as *const c_void,
+                OBJC_ENC_BOOL_ID_SEL_ID.as_ptr().cast::<c_char>(),
+            );
+            let _: i8 = class_addMethod(
+                cls,
+                objc_sel(OBJC_SEL_WINDOW_WILL_CLOSE),
+                macos_delegate_window_will_close as *const c_void,
                 enc,
             );
             objc_registerClassPair(cls);
@@ -3419,7 +3673,7 @@ pub(crate) fn macos_create_native_window(
                 objc_sel(OBJC_SEL_MAKE_FIRST_RESPONDER),
                 initialized,
             );
-            let _: *mut c_void = objc_send_ptr0(initialized, objc_sel(OBJC_SEL_OBJC_RELEASE));
+            let _: *mut c_void = objc_send_ptr0(initialized, objc_sel(OBJC_SEL_RELEASE));
             initialized
         } else {
             objc_send_ptr0(ns_window, objc_sel(OBJC_SEL_CONTENT_VIEW))
@@ -3937,7 +4191,7 @@ pub(crate) fn macos_webview_open(url: &str, title: &str) -> bool {
                 objc_send_void_bool(stale_ptr, objc_sel(OBJC_SEL_SET_HIDDEN), true);
                 let _: *mut c_void =
                     objc_send_ptr0(stale_ptr, objc_sel(OBJC_SEL_REMOVE_FROM_SUPERVIEW));
-                let _: *mut c_void = objc_send_ptr0(stale_ptr, objc_sel(OBJC_SEL_OBJC_RELEASE));
+                let _: *mut c_void = objc_send_ptr0(stale_ptr, objc_sel(OBJC_SEL_RELEASE));
             }
             webview_ptr = null_mut();
         }
@@ -4074,7 +4328,7 @@ pub(crate) fn macos_webview_frame(
             unsafe {
                 let set_frame_fn: unsafe extern "C" fn(*mut c_void, *mut c_void, CgRect) =
                     transmute(objc_msgSend as *const ());
-                set_frame_fn(webview_ptr, objc_sel(OBJC_SEL_SET_VIEW_FRAME), next_frame);
+                set_frame_fn(webview_ptr, objc_sel(OBJC_SEL_SET_FRAME), next_frame);
             }
         }
         if !alpha_same {
@@ -4172,7 +4426,7 @@ pub(crate) fn macos_webview_destroy() -> bool {
         let _: *mut c_void = objc_send_ptr0(webview_ptr, objc_sel(OBJC_SEL_STOP_LOADING));
         objc_send_void_bool(webview_ptr, objc_sel(OBJC_SEL_SET_HIDDEN), true);
         let _: *mut c_void = objc_send_ptr0(webview_ptr, objc_sel(OBJC_SEL_REMOVE_FROM_SUPERVIEW));
-        let _: *mut c_void = objc_send_ptr0(webview_ptr, objc_sel(OBJC_SEL_OBJC_RELEASE));
+        let _: *mut c_void = objc_send_ptr0(webview_ptr, objc_sel(OBJC_SEL_RELEASE));
         true
     })
 }

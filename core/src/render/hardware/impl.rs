@@ -1638,6 +1638,8 @@ impl HardwareRenderer {
             layer_id,
             per_glyph_atlas: *per_glyph_atlas,
             glyph_atlas_rev: readback.get_glyph_atlas().get_revision(),
+            gpu_glyph_atlas_rev: gpu_glyph_atlas.get_synced_revision(),
+            glyph_shelf_reset_epoch: gpu_glyph_atlas.get_shelf_reset_epoch(),
             image_atlas_rev: gpu_image_atlas.get_revision(),
             image_shelf_reset_epoch: gpu_image_atlas.get_shelf_reset_epoch(),
         };
@@ -1701,7 +1703,11 @@ impl HardwareRenderer {
             }
             *last_submitted_batches = submitted;
             let pixels: usize = if *enable_readback {
-                let (_, px): (usize, usize) = readback.render(display_list, damage);
+                let (_, px): (usize, usize) = readback.render_with_physical_size(
+                    display_list,
+                    damage,
+                    Some((phys_w, phys_h)),
+                );
                 *cpu_readback_frames = cpu_readback_frames.saturating_add(1);
                 *last_cpu_rgba_upload_bytes = (phys_w as usize)
                     .saturating_mul(phys_h as usize)
@@ -2041,11 +2047,12 @@ impl HardwareRenderer {
                         uploaded_instances += 1;
                     }
                     DrawCommand::TextRun { rect, text, style } => {
+                        let glyph_pad: f32 = style.get_font_size() * scale * 0.5 + 2.0;
                         let run_quad: [f32; 4] = [
-                            rect.get_x() * scale,
-                            rect.get_y() * scale,
-                            rect.get_width() * scale,
-                            rect.get_height() * scale,
+                            rect.get_x() * scale - glyph_pad,
+                            rect.get_y() * scale - glyph_pad,
+                            rect.get_width() * scale + glyph_pad * 2.0,
+                            rect.get_height() * scale + glyph_pad * 2.0,
                         ];
                         if !Self::quad_intersects_clip(run_quad, active_clip) {
                             culled_instances += 1;
@@ -2217,6 +2224,8 @@ impl HardwareRenderer {
                             let ascii_table_idx: usize =
                                 cpu_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
                             let run_start_glyph_h: u32 = current_glyph_h;
+                            let run_start_glyph_epoch: u64 =
+                                gpu_glyph_atlas.get_shelf_reset_epoch();
                             let run_start_img_dims: (u32, u32) = (current_img_w, current_img_h);
                             let run_cache_start: usize = text_run_cache.begin_record();
                             let mut run_cache_ok: bool = line_count <= (u16::MAX as usize);
@@ -2551,6 +2560,7 @@ impl HardwareRenderer {
                                 }
                             }
                             let atlases_stable: bool = current_glyph_h == run_start_glyph_h
+                                && gpu_glyph_atlas.get_shelf_reset_epoch() == run_start_glyph_epoch
                                 && (current_img_w, current_img_h) == run_start_img_dims
                                 && !needs_image_repack;
                             if run_cache_ok && atlases_stable {
@@ -3175,12 +3185,15 @@ impl HardwareRenderer {
         *retained_clear_color = clear_color;
         *retained_batch_key = Some(RetainedHardwareBatchKey {
             glyph_atlas_rev: readback.get_glyph_atlas().get_revision(),
+            gpu_glyph_atlas_rev: gpu_glyph_atlas.get_synced_revision(),
+            glyph_shelf_reset_epoch: gpu_glyph_atlas.get_shelf_reset_epoch(),
             image_atlas_rev: gpu_image_atlas.get_revision(),
             image_shelf_reset_epoch: gpu_image_atlas.get_shelf_reset_epoch(),
             ..cache_key
         });
         let pixels: usize = if *enable_readback {
-            let (_, px): (usize, usize) = readback.render(display_list, damage);
+            let (_, px): (usize, usize) =
+                readback.render_with_physical_size(display_list, damage, Some((phys_w, phys_h)));
             *cpu_readback_frames = cpu_readback_frames.saturating_add(1);
             *last_cpu_rgba_upload_bytes = (phys_w as usize)
                 .saturating_mul(phys_h as usize)
@@ -3445,9 +3458,9 @@ impl Default for GpuTextRunCache {
     fn default() -> Self {
         Self {
             epoch: (0, 0, 0, 0, 0, 0, false),
-            slots: vec![GpuTextRunCacheSlot::default(); Self::NUM_SETS * Self::WAYS],
-            set_cursor: vec![0u8; Self::NUM_SETS],
-            glyphs: Vec::with_capacity(4096),
+            slots: Vec::new(),
+            set_cursor: Vec::new(),
+            glyphs: Vec::new(),
         }
     }
 }
@@ -3456,8 +3469,20 @@ impl Default for GpuTextRunCache {
 impl GpuTextRunCache {
     const NUM_SETS: usize = 512;
     const WAYS: usize = 4;
-    const MAX_SLAB_GLYPHS: usize = 65_536;
+    const MAX_SLAB_GLYPHS: usize = 16_384;
     const MAX_RUN_GLYPHS: usize = 1024;
+
+    /// Lazily allocates fixed-capacity slab tables on first recorded text run so steady-state updates never reallocate.
+    #[inline]
+    fn ensure_initialized(&mut self) {
+        if self.get_slots().is_empty() {
+            let slot_count: usize = Self::NUM_SETS * Self::WAYS;
+            self.get_mut_slots()
+                .resize(slot_count, GpuTextRunCacheSlot::default());
+            self.get_mut_set_cursor().resize(Self::NUM_SETS, 0u8);
+            self.get_mut_glyphs().reserve_exact(Self::MAX_SLAB_GLYPHS);
+        }
+    }
 
     /// Invalidates run slots and resets the slab without releasing capacity.
     #[inline]
@@ -3529,7 +3554,9 @@ impl GpuTextRunCache {
             | (u32::from(style.get_italic()) << 2)
             | (align_bits << 3)
             | (overflow_bits << 5)
-            | (weight_bits << 8);
+            | (weight_bits << 8)
+            | (u32::from(style.get_underline()) << 18)
+            | (u32::from(style.get_strikethrough()) << 19);
         let max_lines: u16 = 0;
         let needs_w: bool = overflow_bits != 0 || align_bits != 0;
         GpuTextRunCacheKey {
@@ -3578,6 +3605,9 @@ impl GpuTextRunCache {
     #[inline]
     #[must_use]
     pub(crate) fn lookup(&self, key: GpuTextRunCacheKey) -> Option<(f32, &[CachedGpuGlyph])> {
+        if self.get_slots().is_empty() {
+            return None;
+        }
         let base: usize = Self::set_base(key);
         for offset in 0..Self::WAYS {
             let slot: GpuTextRunCacheSlot = self.get_slots()[base + offset];
@@ -3601,6 +3631,7 @@ impl GpuTextRunCache {
     #[inline]
     #[must_use]
     pub(crate) fn begin_record(&mut self) -> usize {
+        self.ensure_initialized();
         if self.get_glyphs().len().saturating_add(Self::MAX_RUN_GLYPHS) > Self::MAX_SLAB_GLYPHS {
             self.clear();
         }
@@ -3643,7 +3674,7 @@ impl GpuTextRunCache {
         start: usize,
     ) {
         let len: usize = self.get_glyphs().len().saturating_sub(start);
-        if len > (u16::MAX as usize) {
+        if self.get_slots().is_empty() || len > (u16::MAX as usize) {
             self.get_mut_glyphs().truncate(start);
             return;
         }

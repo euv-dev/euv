@@ -521,12 +521,13 @@ pub(crate) fn build_linux_deb_package(
         ),
     ];
     let control_gz: Vec<u8> = build_tar_gz_bytes(&control_entries)?;
-    let data_gz: Vec<u8> = build_tar_gz_bytes(&data_entries)?;
-    let mut deb_bytes: Vec<u8> = Vec::with_capacity(control_gz.len() + data_gz.len() + 256);
+    let data_tar: Vec<u8> = build_tar_bytes(&data_entries)?;
+    let (data_member, data_payload): (&str, Vec<u8>) = compress_deb_data_tar(&data_tar);
+    let mut deb_bytes: Vec<u8> = Vec::with_capacity(control_gz.len() + data_payload.len() + 256);
     deb_bytes.extend_from_slice(DEB_AR_MAGIC);
     append_ar_member(&mut deb_bytes, DEB_MEMBER_BINARY, DEB_FORMAT_VERSION);
     append_ar_member(&mut deb_bytes, DEB_MEMBER_CONTROL, &control_gz);
-    append_ar_member(&mut deb_bytes, DEB_MEMBER_DATA, &data_gz);
+    append_ar_member(&mut deb_bytes, data_member, &data_payload);
     if let Some(parent) = dest_deb.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -534,6 +535,38 @@ pub(crate) fn build_linux_deb_package(
     }
     fs::write(dest_deb, &deb_bytes)?;
     Ok(dest_deb.to_path_buf())
+}
+
+/// Compresses a `.deb` `data.tar` payload with `xz` when installed, falling back to pure-Rust gzip otherwise.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Uncompressed USTAR tar archive bytes.
+///
+/// # Returns
+///
+/// - `(&'static str, Vec<u8>)` - Debian archive member name (`data.tar.xz` or `data.tar.gz`) and compressed bytes.
+pub(crate) fn compress_deb_data_tar(tar_bytes: &[u8]) -> (&'static str, Vec<u8>) {
+    if let Ok(mut child) = Command::new("xz")
+        .args(["-6", "-T0", "-c"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        let wrote: bool = child
+            .stdin
+            .take()
+            .is_some_and(|mut stdin: ChildStdin| stdin.write_all(tar_bytes).is_ok());
+        if wrote
+            && let Ok(output) = child.wait_with_output()
+            && output.status.success()
+            && !output.stdout.is_empty()
+        {
+            return (DEB_MEMBER_DATA_XZ, output.stdout);
+        }
+    }
+    (DEB_MEMBER_DATA, gzip_compress(tar_bytes))
 }
 
 /// Renders an Inno Setup 6 `.iss` script that builds a graphical Windows setup wizard supporting in-place upgrades, Start Menu/Desktop shortcuts, and system Add/Remove Programs uninstallation.
@@ -593,7 +626,7 @@ pub(crate) fn render_windows_inno_script(
             "OutputBaseFilename={out_base}\n",
             "SetupIconFile={icon}\n",
             "UninstallDisplayIcon={{app}}\\{bin}.exe\n",
-            "Compression=lzma2\n",
+            "Compression=lzma2/ultra64\n",
             "SolidCompression=yes\n",
             "WizardStyle=modern\n\n",
             "[Tasks]\n",
@@ -652,6 +685,7 @@ pub(crate) fn render_windows_nsis_script(
     format!(
         concat!(
             "Name \"{app} {ver}\"\n",
+            "SetCompressor /SOLID lzma\n",
             "OutFile \"{out}\"\n",
             "InstallDir \"$LOCALAPPDATA\\Programs\\{app}\"\n",
             "RequestExecutionLevel user\n",
@@ -1200,7 +1234,7 @@ fn build_macos_dmg_installer(
                     .arg(&vol_name)
                     .arg("-srcfolder")
                     .arg(&stage_dir)
-                    .args(["-ov", "-format", "UDZO"])
+                    .args(["-ov", "-format", MACOS_DMG_FORMAT_ULFO])
                     .arg(dest_dmg);
                 run_desktop_command(&mut hdiutil_cmd)
             },

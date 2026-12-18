@@ -226,10 +226,10 @@ void main() {
 }
 "#;
 /// Photorealistic ocean optical HLSL Shader Model 6.0 shader for Windows Direct3D 12 targets.
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(target_os = "windows"))]
 pub const HLSL_FLUID_OCEAN_SHADER: &str = "";
 /// Photorealistic ocean optical HLSL Shader Model 6.0 shader for Windows Direct3D 12 targets.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "windows")]
 pub const HLSL_FLUID_OCEAN_SHADER: &str = r#"cbuffer OceanUniforms : register(b0) {
     float4 viewport_time_agitation;
     float4 sun_dir_horizon;

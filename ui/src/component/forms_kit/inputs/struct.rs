@@ -41,6 +41,15 @@ pub struct EuvAutocomplete {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional trailing inline action node placed inside the autocomplete input row without overlapping text.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) trailing: Option<NodeId>,
+    /// Optional list of trailing inline action nodes placed inside the autocomplete input row with concentric spacing.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) trailing_actions: Vec<NodeId>,
 }
 
 /// Standardized search bar with leading search icon, reactive clear button, optional loading spinner, optional shortcut keycap (`⌘K`), and Enter/Escape key handlers.
@@ -83,10 +92,19 @@ pub struct EuvSearchBar {
     /// Active UI theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
-    /// Optional style overrides merged onto the search MeshPrimitives3D::capsule (`style! { ... }`).
+    /// Optional style overrides merged onto the search capsule (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional trailing inline action node placed inside the search bar row without overlapping text.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) trailing: Option<NodeId>,
+    /// Optional list of trailing inline action nodes placed inside the search bar row with concentric spacing.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) trailing_actions: Vec<NodeId>,
 }
 
 /// Candidate mention entry suggested by `EuvMentionInput` when typing `@trigger` tokens.
@@ -142,4 +160,13 @@ pub struct EuvMentionInput {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional trailing inline action node placed inside the mention input row without overlapping text.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) trailing: Option<NodeId>,
+    /// Optional list of trailing inline action nodes placed inside the mention input row with concentric spacing.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) trailing_actions: Vec<NodeId>,
 }

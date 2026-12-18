@@ -793,10 +793,16 @@ class WorkspaceSchedulerTests(unittest.TestCase):
         )
         self.assertEqual(scheduled.returncode, 0, scheduled.stdout)
         self.assertIn("cargo test --profile cli-fast --all-features --workspace", scheduled.stdout)
-        self.assertIn("--test-threads=1 tests::video_worker_wake::", scheduled.stdout)
+        self.assertIn(
+            "--test-threads=1 tests::video_worker_wake:: test_blend_50k_triangle_performance_budget",
+            scheduled.stdout,
+        )
         self.assertIn("-p euv-performance", scheduled.stdout)
         self.assertIn("--workspace --exclude euv-performance", scheduled.stdout)
-        self.assertIn("--test-threads=3 --skip tests::video_worker_wake::", scheduled.stdout)
+        self.assertIn(
+            "--test-threads=3 --skip tests::video_worker_wake:: --skip test_blend_50k_triangle_performance_budget",
+            scheduled.stdout,
+        )
         self.assertFalse((self.root / "target").exists())
 
     def test_partial_phase_failure_is_nonzero_and_later_phases_still_run(self) -> None:

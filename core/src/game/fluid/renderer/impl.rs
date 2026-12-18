@@ -22,14 +22,14 @@ impl Default for LiquidOpticalRenderer {
             hdr_rgb: Vec::new(),
             bloom_a: Vec::new(),
             bloom_b: Vec::new(),
-            sky_lut: vec![[0.0, 0.0, 0.0]; SKY_LUT_W * SKY_LUT_H],
-            sky_lut_a: vec![[0.0, 0.0, 0.0]; SKY_LUT_W * SKY_LUT_H],
-            sky_lut_b: vec![[0.0, 0.0, 0.0]; SKY_LUT_W * SKY_LUT_H],
-            sky_lut_work: vec![[0.0, 0.0, 0.0]; SKY_LUT_W * SKY_LUT_H],
-            refl_lut: vec![[0.0, 0.0, 0.0]; REFL_LUT_W * REFL_LUT_H],
-            refl_lut_a: vec![[0.0, 0.0, 0.0]; REFL_LUT_W * REFL_LUT_H],
-            refl_lut_b: vec![[0.0, 0.0, 0.0]; REFL_LUT_W * REFL_LUT_H],
-            refl_lut_work: vec![[0.0, 0.0, 0.0]; REFL_LUT_W * REFL_LUT_H],
+            sky_lut: Vec::new(),
+            sky_lut_a: Vec::new(),
+            sky_lut_b: Vec::new(),
+            sky_lut_work: Vec::new(),
+            refl_lut: Vec::new(),
+            refl_lut_a: Vec::new(),
+            refl_lut_b: Vec::new(),
+            refl_lut_work: Vec::new(),
             aces_lut: build_aces_srgb_lut(),
             last_sky_lut_time: -1.0e9,
             sky_lut_t0: -1.0e9,
@@ -683,23 +683,20 @@ impl LiquidOpticalRenderer {
         } else {
             let dt: f32 = (sim_time - self.get_cam_last_sim_time()).clamp(0.0, 0.05);
             if dt > 1.0e-6 {
-                let mut d_roll: f32 = target_roll - self.get_cam_roll_rad();
-                let full_turn: f32 = PI * 2.0;
-                while d_roll > PI {
-                    d_roll -= full_turn;
-                }
-                while d_roll < -PI {
-                    d_roll += full_turn;
-                }
+                let raw_d_roll: f32 = target_roll - self.get_cam_roll_rad();
+                let d_roll: f32 = if raw_d_roll.is_finite() {
+                    (raw_d_roll + PI).rem_euclid(TAU) - PI
+                } else {
+                    0.0
+                };
                 if d_roll.abs() > FLUID_CAM_ROLL_DEADBAND_RAD {
                     let alpha_roll: f32 = 1.0 - (-FLUID_CAM_ROLL_DAMP_HZ * dt).exp();
-                    let mut next_roll: f32 = self.get_cam_roll_rad() + d_roll * alpha_roll;
-                    while next_roll > PI {
-                        next_roll -= full_turn;
-                    }
-                    while next_roll < -PI {
-                        next_roll += full_turn;
-                    }
+                    let raw_next_roll: f32 = self.get_cam_roll_rad() + d_roll * alpha_roll;
+                    let next_roll: f32 = if raw_next_roll.is_finite() {
+                        (raw_next_roll + PI).rem_euclid(TAU) - PI
+                    } else {
+                        0.0
+                    };
                     self.set_cam_roll_rad(next_roll);
                 }
                 let alpha_horizon: f32 = 1.0 - (-FLUID_CAM_HORIZON_DAMP_HZ * dt).exp();

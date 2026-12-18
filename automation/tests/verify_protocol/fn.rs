@@ -57,6 +57,11 @@ fn headless_verify_protocol_all_suites_pass_truthfully_under_ten_seconds() {
         ui.get_single_fullscreen_button_violations().as_measured(),
         Some(&0)
     );
+    assert_eq!(
+        ui.get_orphan_input_button_violations().as_measured(),
+        Some(&0)
+    );
+    assert_eq!(ui.get_interior_blank_void_count().as_measured(), Some(&0));
     let inter: &InteractionLogicSuiteReport = report.get_suites().get_interaction_logic();
     assert_eq!(inter.get_status(), VerifySuiteStatus::Pass);
     assert_eq!(
@@ -143,6 +148,7 @@ fn headless_verify_protocol_all_suites_pass_truthfully_under_ten_seconds() {
     );
     assert!(!vis.get_gpu_validation_errors().is_measured());
     assert!(!vis.get_console_errors().is_measured());
+    assert_eq!(vis.get_stale_ghost_pixel_count().as_measured(), Some(&0));
     let validation_errs: Vec<String> = VerifyProtocolReportV1::validate_structure(&report, None);
     assert!(validation_errs.is_empty(), "{validation_errs:?}");
 }
@@ -728,5 +734,139 @@ fn dev_automation_bridge_exposes_all_five_verify_protocol_http_endpoints() {
         let parsed: Value = from_str(body).unwrap();
         assert_eq!(parsed["ok"], true, "{endpoint}: {parsed}");
         assert_eq!(parsed["data"]["schema_version"], expected_schema);
+    }
+}
+
+#[test]
+fn verify_protocol_three_d_ghost_unobservable_and_dispatch_new_ops() {
+    let mut cfg: VerifyRunConfig = VerifyRunConfig::default();
+    let _: &mut VerifyRunConfig = cfg.set_suite_filter(VerifySuiteFilter::ThreeD);
+    let rep: VerifyProtocolReportV1 = VerifyProtocolReportV1::run_headless(&cfg);
+    assert!(
+        !rep.get_suites()
+            .get_visual_quality()
+            .get_stale_ghost_pixel_count()
+            .is_measured()
+    );
+    ReactiveRuntime::reset();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(320, 180).set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_cfg.set_window(win).set_clear_color(COLOR_WHITE);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(320.0))
+                .height(Length::Number(180.0))
+                .background(COLOR_WHITE),
+        );
+        let eb_cfg: SceneErrorBoundaryConfig =
+            SceneErrorBoundaryConfig::named("vp-eb").with_max_consecutive_faults(1);
+        let eb: NodeId = ctx.mount_error_boundary(
+            eb_cfg,
+            || -> NodeId {
+                panic!("vp-boom");
+            },
+            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
+                let mut inner: Context = Context::current();
+                inner.text("fb".to_string(), Style::default())
+            },
+        );
+        ctx.append(root, eb);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let tele: VerifyRuntimeTelemetryV1 = capture_runtime_telemetry(&app);
+    assert_eq!(tele.get_error_boundary_count(), 1);
+    assert_eq!(tele.get_tripped_error_boundaries(), 1);
+    for req in [
+        "{\"op\":\"diagnostics\"}",
+        "{\"op\":\"explain_hit_test\",\"x\":10.0,\"y\":10.0}",
+        "{\"op\":\"audit_anomalies\",\"strict\":false}",
+        "{\"op\":\"schema_request\",\"request\":{\"op\":\"DescribeSchema\"}}",
+    ] {
+        let out: String = dispatch_ai_protocol_json(Some(&mut app), None, req);
+        let val: Value = from_str(&out).unwrap();
+        assert_eq!(val["ok"], true, "{req}: {out}");
+    }
+    let no_app: String = dispatch_ai_protocol_json(None, None, "{\"op\":\"diagnostics\"}");
+    let no_app_val: Value = from_str(&no_app).unwrap();
+    assert_eq!(no_app_val["ok"], false);
+    for op_req in [
+        "{\"op\":\"display_snapshot\"}",
+        "{\"op\":\"runtime_telemetry\"}",
+        "{\"op\":\"dispatch_action\",\"action\":{\"kind\":\"StepFrames\",\"count\":1}}",
+        "{\"op\":\"schema_request\",\"request\":{\"op\":\"DescribeSchema\"}}",
+    ] {
+        let out: String = dispatch_ai_protocol_json(None, None, op_req);
+        assert_eq!(from_str::<Value>(&out).unwrap()["ok"], false, "{op_req}");
+    }
+    for bad_req in [
+        "{\"op\":\"explain_hit_test\",\"x\":\"bad\"}",
+        "{\"op\":\"schema_request\"}",
+        "{\"op\":\"schema_request\",\"request\":{\"op\":\"UnknownOp\"}}",
+    ] {
+        let out: String = dispatch_ai_protocol_json(Some(&mut app), None, bad_req);
+        assert_eq!(from_str::<Value>(&out).unwrap()["ok"], false, "{bad_req}");
+    }
+    let live_3d: VerifyProtocolReportV1 =
+        VerifyProtocolReportV1::run_live(&mut app, VerifySuiteFilter::ThreeD, None);
+    assert!(
+        !live_3d
+            .get_suites()
+            .get_visual_quality()
+            .get_stale_ghost_pixel_count()
+            .is_measured()
+    );
+    let mut no_fb_rc: RenderConfig = RenderConfig::software();
+    let _: &mut RenderConfig = no_fb_rc.set_direct_gpu_present(true);
+    let mut no_fb_win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = no_fb_win.set_size(120, 80).set_render(no_fb_rc);
+    let mut no_fb_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = no_fb_cfg.set_window(no_fb_win);
+    let mut no_fb_app: App = App::headless(no_fb_cfg).unwrap();
+    let live_nofb: VerifyProtocolReportV1 =
+        VerifyProtocolReportV1::run_live(&mut no_fb_app, VerifySuiteFilter::Visual, None);
+    assert!(
+        !live_nofb
+            .get_suites()
+            .get_visual_quality()
+            .get_stale_ghost_pixel_count()
+            .is_measured()
+    );
+    let mut vis_cfg: VerifyRunConfig = VerifyRunConfig::default();
+    let _: &mut VerifyRunConfig = vis_cfg.set_suite_filter(VerifySuiteFilter::Visual);
+    let mut fake_rep: VerifyProtocolReportV1 = VerifyProtocolReportV1::run_headless(&vis_cfg);
+    let _: &mut VisualQualitySuiteReport = fake_rep
+        .get_mut_suites()
+        .get_mut_visual_quality()
+        .set_stale_ghost_pixel_count(MeasuredValue::unobservable("missing"));
+    let _: &mut VerifyProtocolReportV1 = fake_rep.set_verdict(VerifyVerdict::Pass);
+    assert!(!VerifyProtocolReportV1::validate_structure(&fake_rep, None).is_empty());
+    let _: &mut VisualQualitySuiteReport = fake_rep
+        .get_mut_suites()
+        .get_mut_visual_quality()
+        .set_stale_ghost_pixel_count(MeasuredValue::measured(3));
+    let baseline: VerifyBaselineV1 = VerifyBaselineV1::new(
+        VERIFY_BASELINE_SCHEMA_V1.to_string(),
+        "local".to_string(),
+        host_platform_tag(),
+        "release".to_string(),
+        "2026-12-05T09:00:00Z".to_string(),
+        VerifyBaselineTolerances::default(),
+        VerifyBaselineMetrics::default(),
+    );
+    VerifyProtocolReportV1::apply_baseline_evaluation(&mut fake_rep, &baseline);
+    assert_eq!(fake_rep.get_verdict(), VerifyVerdict::Fail);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let empty_fb: Framebuffer = Framebuffer::default();
+        assert_eq!(write_fail_only_diagnostic_ppm(&empty_fb, 999_999), None);
+        let ok_fb: Framebuffer = Framebuffer::allocate(4, 4);
+        let written: String = write_fail_only_diagnostic_ppm(&ok_fb, 999_999).unwrap();
+        assert!(Path::new(&written).exists());
+        drop(fs::remove_file(&written));
     }
 }

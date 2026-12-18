@@ -31,3 +31,6 @@ pub(crate) const FLAT_GRID_MAX_AXIS: i64 = 256;
 
 /// Multiplicative mixing constant for sparse flat spatial-hash bucket indexing.
 pub(crate) const SPARSE_GRID_HASH_MULT: u64 = 0x517C_C1B7_2722_0A95;
+
+/// Maximum sparse spatial-hash cells a single collider may populate to prevent pathological scans.
+pub(crate) const SPARSE_GRID_MAX_CELLS_PER_BODY: i64 = 16_384;

@@ -152,4 +152,521 @@ fn showcase_error_boundary_page_isolates_all_crash_modes_and_preserves_siblings(
             .any(|line: &String| line == "Crash Inner Only"),
         "inner nested boundary should recover after Reset All"
     );
+    let crash_mount_pt: Point = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| example_find_text_center(tree, "Crash Mount"),
+            None,
+        )
+        .expect("Crash Mount button should exist");
+    example_click(&mut app, wid, crash_mount_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    let crash_effect_pt: Point = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| example_find_text_center(tree, "Crash Effect"),
+            None,
+        )
+        .expect("Crash Effect button should exist");
+    example_click(&mut app, wid, crash_effect_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    let crash_outer_pt: Point = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| example_find_text_center(tree, "Crash Outer"),
+            None,
+        )
+        .expect("Crash Outer button should exist");
+    example_click(&mut app, wid, crash_outer_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+    let more_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        more_texts
+            .iter()
+            .any(|line: &String| line.contains("Intercepted Faults: 6")),
+        "expected 6 intercepted faults after mount, effect, and outer crashes: {more_texts:?}"
+    );
+    example_click(&mut app, wid, reset_all_pt);
+    let _: FrameStats = app.step_frame().unwrap();
+}
+
+#[test]
+fn showcase_settings_page_renders_release_updater_card_and_reacts_to_snapshot() {
+    ReactiveRuntime::reset();
+    let state: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    let st_mount: ShowcaseState = state.clone();
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(WindowConfig::default().set_size(1280, 1800).clone());
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || mount_settings_page(&st_mount, tokens));
+    let _: FrameStats = app.step_frame().unwrap();
+    let init_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        init_texts
+            .iter()
+            .any(|t: &String| t == "App Updates & Hot Update")
+    );
+    assert!(init_texts.iter().any(|t: &String| t == "Check for Updates"));
+    let mut dl_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    dl_snap.set_phase(ReleaseUpdatePhase::Downloading);
+    dl_snap.set_asset_name("euv-0.74.0-dynamic.wasm".to_string());
+    dl_snap.set_downloaded_bytes(50);
+    dl_snap.set_total_bytes(100);
+    let _: bool = state.get_release_update_snapshot().set(dl_snap);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(state.has_pending_async_work());
+    let dl_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(dl_texts.iter().any(|t: &String| t == "Downloading"));
+    assert!(dl_texts.iter().any(|t: &String| t == "Cancel"));
+    let mut ready_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    ready_snap.set_phase(ReleaseUpdatePhase::ReadyToInstall);
+    ready_snap.set_local_path("/tmp/EuvShowcase.dmg".to_string());
+    ready_snap.set_sha256_verified(true);
+    let _: bool = state.get_release_update_snapshot().set(ready_snap);
+    let _: FrameStats = app.step_frame().unwrap();
+    let ready_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(ready_texts.iter().any(|t: &String| t == "Install Now"));
+    assert!(ready_texts.iter().any(|t: &String| t == "SHA-256 Verified"));
+    let mut err_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    err_snap.set_phase(ReleaseUpdatePhase::Failed);
+    err_snap.set_error("offline".to_string());
+    let _: bool = state.get_release_update_snapshot().set(err_snap);
+    let _: FrameStats = app.step_frame().unwrap();
+    let err_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(err_texts.iter().any(|t: &String| t == "Retry Check"));
+    assert!(!state.poll_async_loads());
+    state.cancel_release_download();
+    state.restore_release_wasm();
+}
+
+fn example_find_a11y_node(tree: &SceneTree, role: A11yRole, label: &str) -> Option<NodeId> {
+    let mut stack: Vec<NodeId> = vec![tree.get_root()];
+    while let Some(nid) = stack.pop() {
+        let Some(node) = tree.get_node(nid) else {
+            continue;
+        };
+        if node
+            .a11y_props_ref()
+            .is_some_and(|props: &A11yProps| props.get_role() == role && props.get_label() == label)
+        {
+            return Some(nid);
+        }
+        for child in tree.children_iter(nid) {
+            stack.push(child);
+        }
+    }
+    None
+}
+
+fn example_collect_input_rects(tree: &SceneTree) -> Vec<(Rect, Rect)> {
+    let mut out: Vec<(Rect, Rect)> = Vec::new();
+    let mut stack: Vec<NodeId> = vec![tree.get_root()];
+    while let Some(nid) = stack.pop() {
+        let Some(node) = tree.get_node(nid) else {
+            continue;
+        };
+        if matches!(node.get_kind(), NodeKind::Input(_)) {
+            out.push((
+                node.get_layout_box().get_bounds(),
+                node.get_layout_box().get_content_bounds(),
+            ));
+        }
+        for child in tree.children_iter(nid) {
+            stack.push(child);
+        }
+    }
+    out
+}
+
+fn assert_button_inline_right_of_input(tree: &SceneTree, label: &str) {
+    let btn_id: NodeId = example_find_a11y_node(tree, A11yRole::Button, label)
+        .unwrap_or_else(|| panic!("expected button '{label}' to be mounted"));
+    let btn_b: Rect = tree.get_node(btn_id).unwrap().get_layout_box().get_bounds();
+    assert!(btn_b.get_width() > 0.0 && btn_b.get_height() > 0.0);
+    let btn_cy: f32 = btn_b.get_y() + btn_b.get_height() * 0.5;
+    let inputs: Vec<(Rect, Rect)> = example_collect_input_rects(tree);
+    let matched: bool = inputs.iter().any(|&(in_b, in_content): &(Rect, Rect)| {
+        let in_cy: f32 = in_b.get_y() + in_b.get_height() * 0.5;
+        (in_cy - btn_cy).abs() <= 4.0
+            && in_b.right() <= btn_b.get_x() + 0.5
+            && in_content.right() <= btn_b.get_x() + 0.5
+    });
+    assert!(
+        matched,
+        "button '{label}' at {btn_b:?} must sit inline right of an input without overlap; inputs={inputs:?}"
+    );
+}
+
+#[test]
+fn showcase_inline_trailing_inputs_and_updater_pill_have_zero_wrap_or_clip() {
+    for &vw in &[360_u32, 1280_u32] {
+        ReactiveRuntime::reset();
+        let state: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+        let st_mount: ShowcaseState = state.clone();
+        let tokens: ThemeTokens =
+            ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
+        let mut cfg: AppConfig = AppConfig::default();
+        let mut win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = win.set_size(vw, 2400).set_render(RenderConfig::software());
+        let _: &mut AppConfig = cfg.set_window(win);
+        let mut app: App = App::headless(cfg).unwrap();
+        let _: NodeId = app.mount(move || {
+            let forms_card: NodeId = mount_forms_text_card(&st_mount, tokens);
+            let reactive_card: NodeId = mount_reactive_local_card(tokens);
+            let system_card: NodeId = mount_system_input_card(tokens);
+            let col_st: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_SM))
+                Space::Gap(Length::Number(SPACE_SM))
+            };
+            view! {
+                column {
+                    style: col_st
+                    { forms_card }
+                    { reactive_card }
+                    { system_card }
+                }
+            }
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                assert_button_inline_right_of_input(tree, FORMS_BTN_RESET_HANDLE);
+                assert_button_inline_right_of_input(tree, FORMS_BTN_FIX_EMAIL);
+                assert_button_inline_right_of_input(tree, REACTIVE_BTN_LOCAL_INC);
+                assert_button_inline_right_of_input(tree, REACTIVE_BTN_LOCAL_RESET);
+                assert_button_inline_right_of_input(tree, SYSTEM_BTN_RESET_PAD);
+            },
+            (),
+        );
+        let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+        let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+        assert_eq!(
+            report.get_error_count(),
+            0,
+            "forms card had UI anomalies at vw={vw}: {:?}",
+            report.get_findings()
+        );
+    }
+    ReactiveRuntime::reset();
+    let state: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    let mut dl_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    dl_snap.set_phase(ReleaseUpdatePhase::Downloading);
+    dl_snap.set_downloaded_bytes(40);
+    dl_snap.set_total_bytes(100);
+    let _: bool = state.get_release_update_snapshot().set(dl_snap);
+    let st_bar: ShowcaseState = state.clone();
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
+    let mut cfg: AppConfig = AppConfig::default();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 120).set_render(RenderConfig::software());
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let menu_open: Signal<bool> = Signal::new(false);
+        let (bar, _): (NodeId, NodeId) = mount_topbar_actions(&st_bar, menu_open, tokens, true);
+        bar
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let pill_id: NodeId =
+                example_find_a11y_node(tree, A11yRole::Button, BTN_UPDATE_PROGRESS_A11Y)
+                    .expect("topbar update pill missing");
+            let pill_node: &SceneNode = tree.get_node(pill_id).unwrap();
+            let pill_b: Rect = pill_node.get_layout_box().get_bounds();
+            let pill_pad: Edges = pill_node.style_ref().get_layout().get_padding();
+            let pill_r: f32 = pill_node
+                .style_ref()
+                .get_paint()
+                .get_radius()
+                .get_top_left();
+            assert!((pill_b.get_height() - 28.0).abs() <= 0.5);
+            assert!(pill_b.get_width() > 20.0);
+            assert!((pill_pad.get_top() - 0.0).abs() <= 0.01);
+            assert!((pill_pad.get_left() - SPACE_SM).abs() <= 0.01);
+            assert!(pill_r >= RADIUS_PILL * 0.5);
+            assert_eq!(pill_node.style_ref().get_layout().get_flex_shrink(), 0.0);
+        },
+        (),
+    );
+}
+
+fn example_click_a11y_button(app: &mut App, wid: WindowId, label: &str) {
+    let pt: Point = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                let bid: NodeId = example_find_a11y_node(tree, A11yRole::Button, label)?;
+                let b: Rect = tree.node_screen_bounds(bid)?;
+                Some(Point::new(
+                    b.get_x() + b.get_width() * 0.5,
+                    b.get_y() + b.get_height() * 0.5,
+                ))
+            },
+            None,
+        )
+        .unwrap_or_else(|| panic!("expected clickable button '{label}'"));
+    example_click(app, wid, pt);
+    let _: FrameStats = app.step_frame().unwrap();
+}
+
+#[test]
+fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
+    ReactiveRuntime::reset();
+    let state: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    {
+        let mut ctrl: RefMut<'_, ReleaseUpdateController> =
+            state.get_release_updater().borrow_mut();
+        *ctrl = ReleaseUpdateController::new("../invalid/repo".to_string(), "0.73.25".to_string());
+    }
+    let st_mount: ShowcaseState = state.clone();
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
+    let mut cfg: AppConfig = AppConfig::default();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win
+        .set_size(1280, 4800)
+        .set_render(RenderConfig::software());
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || mount_settings_page(&st_mount, tokens));
+    let _: FrameStats = app.step_frame().unwrap();
+    let mut checking_snap: ReleaseUpdateSnapshot =
+        state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = checking_snap.set_phase(ReleaseUpdatePhase::Checking);
+    let _: bool = state.get_release_update_snapshot().set(checking_snap);
+    let _: FrameStats = app.step_frame().unwrap();
+    let checking_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        checking_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_PHASE_CHECKING)
+    );
+    let mut utd_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = utd_snap
+        .set_phase(ReleaseUpdatePhase::UpToDate)
+        .set_latest_version("0.73.25".to_string())
+        .set_wasm_version(3);
+    let _: bool = state.get_release_update_snapshot().set(utd_snap);
+    let _: FrameStats = app.step_frame().unwrap();
+    let utd_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        utd_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_PHASE_UP_TO_DATE)
+    );
+    assert!(utd_texts.iter().any(|t: &String| t == "v3"));
+    let wasm_asset: ReleaseAsset = ReleaseAsset::new(
+        "euv-0.74.0-dynamic.wasm".to_string(),
+        "https://example.invalid/dynamic.wasm".to_string(),
+        1024,
+        "application/wasm".to_string(),
+    );
+    let inst_asset: ReleaseAsset = ReleaseAsset::new(
+        "EuvShowcase.dmg".to_string(),
+        "https://example.invalid/EuvShowcase.dmg".to_string(),
+        2048,
+        "application/octet-stream".to_string(),
+    );
+    let mut sel: ReleaseAssetSelection = ReleaseAssetSelection::default();
+    let _: &mut ReleaseAssetSelection = sel
+        .set_wasm(Some(wasm_asset))
+        .set_installer(Some(inst_asset));
+    let mut rel_info: ReleaseInfo = ReleaseInfo::default();
+    let _: &mut ReleaseInfo = rel_info
+        .set_tag_name("v0.74.0".to_string())
+        .set_version("0.74.0".to_string())
+        .set_html_url("https://example.invalid/releases/v0.74.0".to_string());
+    let mut avail_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = avail_snap
+        .set_phase(ReleaseUpdatePhase::Available)
+        .set_latest_version("0.74.0".to_string())
+        .set_wasm_version(3)
+        .set_selection(sel)
+        .set_release(Some(rel_info.clone()));
+    let _: bool = state.get_release_update_snapshot().set(avail_snap.clone());
+    let _: FrameStats = app.step_frame().unwrap();
+    let inst_btn_label: String = format!("{SETTINGS_UPD_BTN_INSTALLER} (EuvShowcase.dmg)");
+    let avail_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        avail_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_PHASE_AVAILABLE)
+    );
+    assert!(
+        avail_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_OPEN_RELEASE)
+    );
+    example_click_a11y_button(&mut app, wid, SETTINGS_UPD_BTN_CHECK);
+    assert_eq!(
+        state
+            .get_release_update_snapshot()
+            .get_untracked()
+            .get_phase(),
+        ReleaseUpdatePhase::Failed
+    );
+    let _: bool = state.get_release_update_snapshot().set(avail_snap.clone());
+    let _: FrameStats = app.step_frame().unwrap();
+    example_click_a11y_button(&mut app, wid, SETTINGS_UPD_BTN_WASM);
+    assert_eq!(
+        state
+            .get_release_update_snapshot()
+            .get_untracked()
+            .get_phase(),
+        ReleaseUpdatePhase::Failed
+    );
+    let _: bool = state.get_release_update_snapshot().set(avail_snap.clone());
+    let _: FrameStats = app.step_frame().unwrap();
+    example_click_a11y_button(&mut app, wid, &inst_btn_label);
+    assert_eq!(
+        state
+            .get_release_update_snapshot()
+            .get_untracked()
+            .get_phase(),
+        ReleaseUpdatePhase::Failed
+    );
+    let _: bool = state.get_release_update_snapshot().set(avail_snap);
+    let _: FrameStats = app.step_frame().unwrap();
+    example_click_a11y_button(&mut app, wid, SETTINGS_UPD_BTN_RESTORE);
+    assert_eq!(
+        state
+            .get_release_update_snapshot()
+            .get_untracked()
+            .get_wasm_version(),
+        0
+    );
+    let mut dl_unknown: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = dl_unknown
+        .set_phase(ReleaseUpdatePhase::Downloading)
+        .set_asset_name("patch.wasm".to_string())
+        .set_downloaded_bytes(128)
+        .set_total_bytes(0);
+    let _: bool = state.get_release_update_snapshot().set(dl_unknown);
+    let _: FrameStats = app.step_frame().unwrap();
+    let dl_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(dl_texts.iter().any(|t: &String| t.contains("128 B")));
+    example_click_a11y_button(&mut app, wid, SETTINGS_UPD_BTN_CANCEL);
+    let mut verify_snap: ReleaseUpdateSnapshot =
+        state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = verify_snap.set_phase(ReleaseUpdatePhase::Verifying);
+    let _: bool = state.get_release_update_snapshot().set(verify_snap);
+    let _: FrameStats = app.step_frame().unwrap();
+    let verify_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        verify_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_PHASE_VERIFYING)
+    );
+    assert!(
+        verify_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_NOTIFY_NOTE)
+    );
+    let mut applied_snap: ReleaseUpdateSnapshot =
+        state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = applied_snap.set_phase(ReleaseUpdatePhase::AppliedWasm);
+    let _: bool = state.get_release_update_snapshot().set(applied_snap);
+    let _: FrameStats = app.step_frame().unwrap();
+    let applied_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        applied_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_PHASE_APPLIED)
+    );
+    let mut inst_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = inst_snap
+        .set_phase(ReleaseUpdatePhase::Installing)
+        .set_local_path("/tmp/nonexistent-euv.dmg".to_string());
+    let _: bool = state.get_release_update_snapshot().set(inst_snap);
+    let _: FrameStats = app.step_frame().unwrap();
+    let inst_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        inst_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_PHASE_INSTALLING)
+    );
+    example_click_a11y_button(&mut app, wid, SETTINGS_UPD_BTN_INSTALL_NOW);
+    let mut failed_with_rel: ReleaseUpdateSnapshot =
+        state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = failed_with_rel
+        .set_phase(ReleaseUpdatePhase::Failed)
+        .set_error("checksum mismatch".to_string())
+        .set_release(Some(rel_info));
+    let _: bool = state.get_release_update_snapshot().set(failed_with_rel);
+    let _: FrameStats = app.step_frame().unwrap();
+    let failed_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        failed_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_CHECK)
+    );
+    {
+        let _busy_guard: RefMut<'_, ReleaseUpdateController> =
+            state.get_release_updater().borrow_mut();
+        state.start_release_update_check();
+        state.start_release_download(ReleaseUpdateKind::WasmDynamic);
+        state.cancel_release_download();
+        state.install_ready_release();
+        state.restore_release_wasm();
+    }
+    ReactiveRuntime::reset();
+    let state_bar: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    let mut v_snap: ReleaseUpdateSnapshot = state_bar.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = v_snap.set_phase(ReleaseUpdatePhase::Verifying);
+    let _: bool = state_bar.get_release_update_snapshot().set(v_snap);
+    let menu_open: Signal<bool> = Signal::new(true);
+    let st_bar_mount: ShowcaseState = state_bar.clone();
+    let bar_tokens: ThemeTokens =
+        ReactiveRuntime::untracked(|| state_bar.get_theme().get_tokens().get());
+    let mut bar_cfg: AppConfig = AppConfig::default();
+    let mut bar_win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = bar_win
+        .set_size(480, 900)
+        .set_render(RenderConfig::software());
+    let _: &mut AppConfig = bar_cfg.set_window(bar_win);
+    let mut bar_app: App = App::headless(bar_cfg).unwrap();
+    let bar_wid: WindowId = bar_app.get_window_state().get_id();
+    let _: NodeId = bar_app.mount(move || {
+        let (bar, _): (NodeId, NodeId) =
+            mount_topbar_actions(&st_bar_mount, menu_open, bar_tokens, true);
+        let forms_card: NodeId = mount_forms_text_card(&st_bar_mount, bar_tokens);
+        let wrap_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+        };
+        view! {
+            column {
+                style: wrap_st
+                { bar }
+                { forms_card }
+            }
+        }
+    });
+    let _: FrameStats = bar_app.step_frame().unwrap();
+    let bar_texts: Vec<String> = bar_app
+        .get_scene()
+        .with_read(example_collect_texts, Vec::new());
+    assert!(
+        bar_texts
+            .iter()
+            .any(|t: &String| t == TOPBAR_UPDATE_VERIFYING)
+    );
+    example_click_a11y_button(&mut bar_app, bar_wid, BTN_UPDATE_PROGRESS_A11Y);
+    assert_eq!(state_bar.get_route().get_untracked(), ROUTE_SETTINGS);
+    assert!(!menu_open.get_untracked());
+    example_click_a11y_button(&mut bar_app, bar_wid, FORMS_BTN_RESET_HANDLE);
+    ReactiveRuntime::reset();
+    let (mut shell_app, shell_state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let _: FrameStats = shell_app.step_frame().unwrap();
+    let _: bool = shell_state
+        .get_route()
+        .set_if_changed("/__unknown_route__".to_string());
+    let _: FrameStats = shell_app.step_frame().unwrap();
+    let shell_texts: Vec<String> = shell_app
+        .get_scene()
+        .with_read(example_collect_texts, Vec::new());
+    assert!(!shell_texts.is_empty());
 }

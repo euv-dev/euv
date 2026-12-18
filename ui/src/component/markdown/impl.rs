@@ -104,6 +104,33 @@ impl EuvCodeLanguage {
         }
     }
 
+    /// Matches `raw` case-insensitively against known built-in `EuvCodeLanguage` entries without heap allocation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw language identifier, alias, or file extension.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&'static Self>` - Reference to the matching built-in variant, or `None` when blank or unknown.
+    #[must_use]
+    pub(crate) fn lookup_known(raw: &str) -> Option<&'static Self> {
+        let trimmed: &str = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        for (variant, canonical, _, aliases) in CODE_LANGUAGE_ENTRIES.iter() {
+            if trimmed.eq_ignore_ascii_case(canonical)
+                || aliases
+                    .iter()
+                    .any(|alias: &&str| trimmed.eq_ignore_ascii_case(alias))
+            {
+                return Some(variant);
+            }
+        }
+        None
+    }
+
     /// Resolves a filename or path (such as `"src/main.rs"`, `"Dockerfile"`, or `"Cargo.toml"`) into a matching `EuvCodeLanguage`.
     ///
     /// # Arguments
@@ -131,11 +158,9 @@ impl EuvCodeLanguage {
         }
         if let Some((_, ext)) = base.rsplit_once('.')
             && !ext.is_empty()
+            && let Some(resolved) = Self::lookup_known(ext)
         {
-            let resolved: Self = Self::from(ext);
-            if !resolved.is_custom() {
-                return resolved;
-            }
+            return resolved.clone();
         }
         Self::Auto
     }
@@ -157,16 +182,9 @@ impl From<&str> for EuvCodeLanguage {
         if trimmed.is_empty() {
             return Self::Auto;
         }
-        for (variant, canonical, _, aliases) in CODE_LANGUAGE_ENTRIES.iter() {
-            if trimmed.eq_ignore_ascii_case(canonical)
-                || aliases
-                    .iter()
-                    .any(|alias: &&str| trimmed.eq_ignore_ascii_case(alias))
-            {
-                return variant.clone();
-            }
-        }
-        Self::Custom(trimmed.to_string())
+        Self::lookup_known(trimmed)
+            .cloned()
+            .unwrap_or_else(|| Self::Custom(trimmed.to_string()))
     }
 }
 
@@ -217,32 +235,9 @@ impl CodeLang {
     #[inline(always)]
     #[must_use]
     pub fn from_name(language: &str) -> Self {
-        let trimmed: &str = language.trim();
-        if trimmed.eq_ignore_ascii_case(CODE_LANG_RUST)
-            || trimmed.eq_ignore_ascii_case(CODE_LANG_RS)
-        {
-            Self::Rust
-        } else if trimmed.eq_ignore_ascii_case(CODE_LANG_DIFF)
-            || trimmed.eq_ignore_ascii_case(CODE_LANG_PATCH)
-        {
-            Self::Diff
-        } else if trimmed.eq_ignore_ascii_case(CODE_LANG_JSON)
-            || trimmed.eq_ignore_ascii_case(CODE_LANG_JSONC)
-            || trimmed.eq_ignore_ascii_case(CODE_LANG_JSON5)
-        {
-            Self::Json
-        } else if trimmed.eq_ignore_ascii_case(CODE_LANG_TOML)
-            || trimmed.eq_ignore_ascii_case("ini")
-            || trimmed.eq_ignore_ascii_case("env")
-        {
-            Self::Toml
-        } else if trimmed.eq_ignore_ascii_case(CODE_LANG_YAML)
-            || trimmed.eq_ignore_ascii_case("yml")
-        {
-            Self::Yaml
-        } else {
-            Self::Generic
-        }
+        EuvCodeLanguage::lookup_known(language)
+            .map(EuvCodeLanguage::to_code_lang)
+            .unwrap_or(Self::Generic)
     }
 }
 
@@ -936,7 +931,7 @@ impl EuvCodeBlock {
             (inline_copy_btn, inline_copy_txt),
             select_mode,
         ): CodeBlockFullscreenMeta = meta;
-        let (modal_hl, copied_cell, copy_timer_slot, modal_copy_slot, modal_on_copy): CodeBlockFullscreenExtra<'_> = extra;
+        let (_, copied_cell, copy_timer_slot, modal_copy_slot, modal_on_copy): CodeBlockFullscreenExtra<'_> = extra;
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let live_palette: ThemePalette = live_tok.get_palette();
         let live_eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
@@ -947,7 +942,6 @@ impl EuvCodeBlock {
             modal_code_rc,
             code_lang,
             live_eva,
-            modal_hl,
             (show_nums, CODE_MODAL_FONT_SIZE, select_mode),
         );
         let m_copy_str: Rc<str> = Rc::clone(modal_code_rc);
@@ -1387,19 +1381,11 @@ impl EuvCodeBlock {
             usize,
             Vec<NodeId>,
             Vec<NodeId>,
-        ) = build_code_split_nodes_in_tree(
-            tree,
-            code,
-            code_lang,
-            eva,
-            highlight_lines,
-            (show_nums, CODE_FONT_SIZE, select_mode),
-        );
+        ) = build_code_split_nodes_in_tree(tree, code, code_lang, eva, show_nums, CODE_FONT_SIZE);
         let copied_cell: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let copy_timer_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         let modal_copy_slot: Rc<Cell<(NodeId, NodeId)>> =
             Rc::new(Cell::new((NodeId::default(), NodeId::default())));
-        let fs_open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
         let border_w: f32 = geometry.get_border_width().max(0.0);
         let outer_radius_px: f32 = geometry.get_radius_md().max(0.0);
         let inner_radius_px: f32 = concentric_radius(outer_radius_px, border_w);
@@ -1445,6 +1431,7 @@ impl EuvCodeBlock {
                 .set_width(Length::Percent(100.0))
                 .set_max_width(Length::Percent(100.0))
                 .set_min_width(Length::Number(0.0))
+                .set_flex_shrink(0.0)
                 .set_overflow(Overflow::Hidden);
             if fill_parent_height && !init_collapsed {
                 root_st
@@ -1789,33 +1776,8 @@ impl EuvCodeBlock {
             }
             host_id
         });
-        let mut portal_st: Style = Style::default();
-        portal_st
-            .get_mut_layout()
-            .set_display(Display::None)
-            .set_flex_direction(FlexDirection::Column)
-            .set_position(Position::Fixed)
-            .set_top(Some(0.0))
-            .set_right(Some(0.0))
-            .set_bottom(Some(0.0))
-            .set_left(Some(0.0))
-            .set_width(Length::Percent(100.0))
-            .set_height(Length::Percent(100.0))
-            .set_padding(Edges::all(0.0))
-            .set_margin(Edges::all(0.0))
-            .set_justify_content(JustifyContent::Start)
-            .set_align_items(AlignItems::Stretch)
-            .set_overflow(Overflow::Hidden)
-            .set_z_index(Z_INDEX_FULLSCREEN);
-        portal_st
-            .get_mut_paint()
-            .set_background(Some(eva_bg))
-            .set_border(Border::default())
-            .set_radius(CornerRadius::all(0.0))
-            .set_pointer_events(PointerEvents::None)
-            .set_stop_scroll_propagation(true)
-            .set_stop_event_propagation(true);
-        let fs_portal: NodeId = tree.create_portal(portal_st);
+        let fs_portal: NodeId =
+            create_hidden_fullscreen_portal(tree, eva_bg, Z_INDEX_FULLSCREEN, false, None);
         if let Some(node) = tree.get_node_mut(fs_portal) {
             node.get_mut_interaction().set_focusable(true);
         }
@@ -2059,218 +2021,36 @@ impl EuvCodeBlock {
         let modal_code_rc: Rc<str> = code_rc;
         let modal_on_copy: Option<MarkdownStrCallback> = on_copy.clone();
         let ctx_fs: Context = ctx.clone();
-        let on_open_fs_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
-            bind_fullscreen_context(&ctx_fs);
-            if let Some(sig) = fs_open_slot.get() {
-                if sig.get_untracked() {
-                    let _: bool = sig.set_if_changed(false);
-                }
-                let _: bool = sig.set_if_changed(true);
-                return;
-            }
-            let fs_open: Signal<bool> = Signal::new(true);
-            fs_open_slot.set(Some(fs_open));
-            let handle_ov: SceneHandle = ctx_fs.get_scene().clone();
-            let handle_vp: SceneHandle = ctx_fs.get_scene().clone();
-            let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-            let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-            let in_enter_guard: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-            let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
-            let ctx_build: Context = ctx_fs.clone();
-            let code_build: Rc<str> = Rc::clone(&modal_code_rc);
-            let hl_build: Vec<usize> = modal_hl.clone();
-            let cb_build: Option<MarkdownStrCallback> = modal_on_copy.clone();
-            let copied_build: Rc<Cell<bool>> = Rc::clone(&copied_cell);
-            let copy_timer_build: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
-            let modal_copy_build: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&modal_copy_slot);
-            let on_fs_key: EventHandler = Rc::new(RefCell::new(move |ui_event: &Event| {
-                if matches!(
-                    ui_event.get_kind(),
-                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-                ) && fs_open.get_untracked()
-                {
-                    let _: bool = fs_open.set_if_changed(false);
-                }
-            }));
-            ctx_fs.get_scene().with_write(
-                |tree_ref: &mut SceneTree| {
-                    if let Some(node) = tree_ref.get_node_mut(fs_portal) {
-                        node.get_mut_handlers().set_on_key_down(Some(on_fs_key));
-                    }
-                },
-                (),
-            );
-            let (ov_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                ReactiveRuntime::on_cleanup(move || {
-                    if fs_cleanup.replace(false) {
-                        exit_fullscreen();
-                    }
-                });
-                let _: Effect = EuvOverlayStack::bind_signal(
-                    fs_open,
-                    CODE_FULLSCREEN_OVERLAY_NAME,
-                    Z_INDEX_FULLSCREEN,
-                );
-                let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
-                let _: Effect = Effect::new(move || {
-                    let box_size: Size = vp_sig.get();
-                    if !fs_open.get() {
-                        return;
-                    }
-                    let vw: f32 = box_size.get_width().max(1.0);
-                    let vh: f32 = box_size.get_height().max(1.0);
-                    handle_vp.with_write(
-                        |blend_factor: &mut SceneTree| {
-                            if let Some(node_entry) = blend_factor.get_node_mut(fs_portal) {
-                                node_entry
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_width(Length::Number(vw))
-                                    .set_height(Length::Number(vh));
-                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                blend_factor.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                Context::notify_frame_needed();
-                            }
-                        },
-                        (),
-                    );
-                });
-                let global_fs_sig: Signal<bool> = EuvFullscreenContext::use_active();
-                let ctx_fs_sig: Signal<bool> = ctx_build.immersive_fullscreen_signal();
-                let saw_global_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-                let saw_ctx_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-                let saw_global_reset: Rc<Cell<bool>> = Rc::clone(&saw_global_fs);
-                let saw_ctx_reset: Rc<Cell<bool>> = Rc::clone(&saw_ctx_fs);
-                let fs_acquired_sync: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
-                let enter_guard_sync: Rc<Cell<bool>> = Rc::clone(&in_enter_guard);
-                let _: Effect = Effect::new(move || {
-                    let g_active: bool = global_fs_sig.get();
-                    let c_active: bool = ctx_fs_sig.get();
-                    if enter_guard_sync.get() {
-                        if g_active {
-                            saw_global_fs.set(true);
-                        }
-                        if c_active {
-                            saw_ctx_fs.set(true);
-                        }
-                        return;
-                    }
-                    if !fs_acquired_sync.get() {
-                        saw_global_fs.set(false);
-                        saw_ctx_fs.set(false);
-                        return;
-                    }
-                    if g_active {
-                        saw_global_fs.set(true);
-                    }
-                    if c_active {
-                        saw_ctx_fs.set(true);
-                    }
-                    let external_exit: bool =
-                        (saw_global_fs.get() && !g_active) || (saw_ctx_fs.get() && !c_active);
-                    if external_exit {
-                        let _: bool = fs_open.set_if_changed(false);
-                    }
-                });
-                Effect::new(move || {
-                    let is_open: bool = fs_open.get();
-                    if is_open == prev_open.replace(is_open) {
-                        return;
-                    }
-                    if is_open {
-                        in_enter_guard.set(true);
-                        saw_global_reset.set(false);
-                        saw_ctx_reset.set(false);
-                        let live_eva: CodeThemePalette = CodeThemePalette::resolve(
-                            live_tokens_untracked(base_tokens).get_mode(),
-                        );
-                        let vp_now: Size = vp_sig.get_untracked();
-                        let vw: f32 = vp_now.get_width().max(1.0);
-                        let vh: f32 = vp_now.get_height().max(1.0);
-                        let modal_card: NodeId = Context::with(ctx_build.clone(), || {
-                            Self::mount_fullscreen_modal_card(
-                                &ctx_build,
-                                base_tokens,
-                                &code_build,
-                                (
-                                    code_lang,
-                                    show_nums,
-                                    fs_open,
-                                    (copy_btn, copy_txt_node),
-                                    select_mode,
-                                ),
-                                (
-                                    &hl_build,
-                                    &copied_build,
-                                    &copy_timer_build,
-                                    &modal_copy_build,
-                                    cb_build.as_ref(),
-                                ),
-                            )
-                        });
-                        let portal_shown: bool = modal_card != NodeId::default()
-                            && handle_ov.with_write(
-                                |time_step: &mut SceneTree| {
-                                    if time_step.get_node(fs_portal).is_none()
-                                        || time_step.get_node(modal_card).is_none()
-                                    {
-                                        return false;
-                                    }
-                                    time_step.cancel_subtree_transitions(fs_portal);
-                                    time_step.replace_children(fs_portal, vec![modal_card]);
-                                    if let Some(normal_vec) = time_step.get_node_mut(fs_portal) {
-                                        let computed_style: &mut Style = normal_vec.get_mut_style();
-                                        computed_style
-                                            .get_mut_layout()
-                                            .set_display(Display::Flex)
-                                            .set_width(Length::Number(vw))
-                                            .set_height(Length::Number(vh));
-                                        computed_style
-                                            .get_mut_paint()
-                                            .set_background(Some(live_eva.get_background()))
-                                            .set_pointer_events(PointerEvents::Auto);
-                                    }
-                                    animate_fullscreen_portal_enter(time_step, fs_portal);
-                                    let _: Vec<(EventHandler, Event)> =
-                                        time_step.update_focus(Some(fs_portal));
-                                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                    time_step.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                    Context::notify_frame_needed();
-                                    true
-                                },
-                                false,
-                            );
-                        let entered: bool = portal_shown
-                            && (fs_acquired.get()
-                                || enter_fullscreen_for_portal(&ctx_build, fs_portal));
-                        if entered {
-                            fs_acquired.set(true);
-                        } else {
-                            handle_ov.dismiss_portal_immediate(fs_portal);
-                            if fs_acquired.replace(false) {
-                                exit_fullscreen();
-                            }
-                            prev_open.set(false);
-                            let _: bool = fs_open.set_if_changed(false);
-                        }
-                        in_enter_guard.set(false);
-                        Context::notify_frame_needed();
-                    } else {
-                        in_enter_guard.set(false);
-                        if fs_acquired.replace(false) {
-                            exit_fullscreen();
-                        }
-                        animate_fullscreen_portal_exit(&ctx_build, fs_portal, true);
-                    }
-                })
-            });
-            ctx_fs.get_scene().with_write(
-                |token_val: &mut SceneTree| {
-                    token_val.attach_scope(root, ov_scope);
-                },
-                (),
-            );
-        }));
+        let on_open_fs_handler: EventHandler = build_markdown_fullscreen_open_handler(
+            ctx_fs,
+            (root, fs_portal),
+            CODE_FULLSCREEN_OVERLAY_NAME,
+            move || {
+                CodeThemePalette::resolve(live_tokens_untracked(base_tokens).get_mode())
+                    .get_background()
+            },
+            move |ctx_build: &Context, fs_open: Signal<bool>| {
+                Self::mount_fullscreen_modal_card(
+                    ctx_build,
+                    base_tokens,
+                    &modal_code_rc,
+                    (
+                        code_lang,
+                        show_nums,
+                        fs_open,
+                        (copy_btn, copy_txt_node),
+                        select_mode,
+                    ),
+                    (
+                        &modal_hl,
+                        &copied_cell,
+                        &copy_timer_slot,
+                        &modal_copy_slot,
+                        modal_on_copy.as_ref(),
+                    ),
+                )
+            },
+        );
         let handle_collapse: SceneHandle = ctx.get_scene().clone();
         let ctx_preview: Context = ctx.clone();
         let code_for_preview: Rc<str> = Rc::from(code.as_str());
@@ -3416,36 +3196,14 @@ impl EuvMarkdownParagraph {
                 &resolved,
                 is_badge_hint,
             );
-            let ratio: f32 = (buf.get_width().max(1) as f32) / (buf.get_height().max(1) as f32);
-            let mut img_st: Style = Style::default();
-            img_st
-                .get_mut_layout()
-                .set_width(Length::Number(dw))
-                .set_height(Length::Auto)
-                .set_max_width(Length::Percent(100.0))
-                .set_max_height(Length::Number(dh))
-                .set_aspect_ratio(Some(ratio))
-                .set_flex_shrink(0.0);
-            img_st
-                .get_mut_paint()
-                .set_radius(CornerRadius::all(geometry.get_radius_sm()));
-            let buf_slot: Rc<RefCell<Option<ImageBuffer>>> =
-                Rc::new(RefCell::new(Some(buf.clone())));
-            let img_node: NodeId = tree.create_image(buf, img_st);
-            if !alt.is_empty()
-                && let Some(node) = tree.get_node_mut(img_node)
-            {
-                *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, alt.to_string()));
-            }
+            let img_node: NodeId = mount_markdown_image_node(
+                tree,
+                ctx,
+                buf,
+                (dw, dh, geometry.get_radius_sm()),
+                (alt, tokens, false, lb_portal_opt),
+            );
             if let Some(lb_portal) = lb_portal_opt {
-                attach_image_lightbox_trigger(
-                    tree,
-                    ctx,
-                    img_node,
-                    lb_portal,
-                    buf_slot,
-                    (alt.to_string(), tokens),
-                );
                 tree.append_children(host_id, &[img_node, lb_portal]);
             } else {
                 tree.append_child(host_id, img_node);
@@ -3502,40 +3260,16 @@ impl EuvMarkdownParagraph {
                             if scene_tree.get_node(host_id).is_none() {
                                 return;
                             }
-                            let ratio: f32 =
-                                (buf.get_width().max(1) as f32) / (buf.get_height().max(1) as f32);
-                            let mut img_st: Style = Style::default();
-                            img_st
-                                .get_mut_layout()
-                                .set_width(Length::Number(dw))
-                                .set_height(Length::Auto)
-                                .set_max_width(Length::Percent(100.0))
-                                .set_max_height(Length::Number(dh))
-                                .set_aspect_ratio(Some(ratio))
-                                .set_flex_shrink(0.0);
-                            img_st
-                                .get_mut_paint()
-                                .set_radius(CornerRadius::all(radius_sm));
-                            let buf_slot: Rc<RefCell<Option<ImageBuffer>>> =
-                                Rc::new(RefCell::new(Some(buf.clone())));
-                            let img_node: NodeId = scene_tree.create_image(buf, img_st);
-                            if !alt_c.is_empty()
-                                && let Some(node) = scene_tree.get_node_mut(img_node)
-                            {
-                                *node.get_mut_a11y() =
-                                    Some(A11yProps::new(A11yRole::Image, alt_c.clone()));
-                            }
-                            if let Some(lb_portal) = lb_portal_opt
-                                && scene_tree.get_node(lb_portal).is_some()
-                            {
-                                attach_image_lightbox_trigger(
-                                    scene_tree,
-                                    ctx_inner,
-                                    img_node,
-                                    lb_portal,
-                                    buf_slot,
-                                    (alt_c, tokens),
-                                );
+                            let active_lb: Option<NodeId> = lb_portal_opt
+                                .filter(|&id: &NodeId| scene_tree.get_node(id).is_some());
+                            let img_node: NodeId = mount_markdown_image_node(
+                                scene_tree,
+                                ctx_inner,
+                                buf,
+                                (dw, dh, radius_sm),
+                                (&alt_c, tokens, false, active_lb),
+                            );
+                            if let Some(lb_portal) = active_lb {
                                 scene_tree.replace_children(host_id, vec![img_node, lb_portal]);
                             } else {
                                 scene_tree.replace_children(host_id, vec![img_node]);
@@ -5929,239 +5663,35 @@ impl EuvMarkdownTable {
             on_link.as_ref(),
         );
         tree.append_child(scroll_id, inner_col);
-        let mut portal_st: Style = Style::default();
-        portal_st
-            .get_mut_layout()
-            .set_display(Display::None)
-            .set_flex_direction(FlexDirection::Column)
-            .set_position(Position::Fixed)
-            .set_top(Some(0.0))
-            .set_right(Some(0.0))
-            .set_bottom(Some(0.0))
-            .set_left(Some(0.0))
-            .set_width(Length::Percent(100.0))
-            .set_height(Length::Percent(100.0))
-            .set_padding(Edges::all(0.0))
-            .set_margin(Edges::all(0.0))
-            .set_justify_content(JustifyContent::Start)
-            .set_align_items(AlignItems::Stretch)
-            .set_overflow(Overflow::Hidden)
-            .set_z_index(Z_INDEX_FULLSCREEN);
-        portal_st
-            .get_mut_paint()
-            .set_background(Some(palette.get_card()))
-            .set_border(Border::default())
-            .set_radius(CornerRadius::all(0.0))
-            .set_pointer_events(PointerEvents::None)
-            .set_stop_scroll_propagation(true)
-            .set_stop_event_propagation(true);
-        let fs_portal: NodeId = tree.create_portal(portal_st);
-        let fs_open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+        let fs_portal: NodeId = create_hidden_fullscreen_portal(
+            tree,
+            palette.get_card(),
+            Z_INDEX_FULLSCREEN,
+            false,
+            None,
+        );
         let headers_rc: Rc<[String]> = Rc::from(headers.as_slice());
         let aligns_rc: Rc<[EuvMarkdownAlign]> = Rc::from(alignments.as_slice());
         let rows_rc: Rc<[Vec<String>]> = Rc::from(rows.as_slice());
         let widths_rc: Rc<[f32]> = Rc::from(col_widths.as_slice());
         let on_link_rc: Option<MarkdownStrCallback> = on_link.clone();
         let ctx_fs: Context = ctx.clone();
-        let on_open_fs: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
-            bind_fullscreen_context(&ctx_fs);
-            if let Some(sig) = fs_open_slot.get() {
-                if sig.get_untracked() {
-                    let _: bool = sig.set_if_changed(false);
-                }
-                let _: bool = sig.set_if_changed(true);
-                return;
-            }
-            let fs_open: Signal<bool> = Signal::new(true);
-            fs_open_slot.set(Some(fs_open));
-            let handle_ov: SceneHandle = ctx_fs.get_scene().clone();
-            let handle_vp: SceneHandle = ctx_fs.get_scene().clone();
-            let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-            let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-            let in_enter_guard: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-            let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
-            let ctx_build: Context = ctx_fs.clone();
-            let headers_build: Rc<[String]> = Rc::clone(&headers_rc);
-            let aligns_build: Rc<[EuvMarkdownAlign]> = Rc::clone(&aligns_rc);
-            let rows_build: Rc<[Vec<String>]> = Rc::clone(&rows_rc);
-            let widths_build: Rc<[f32]> = Rc::clone(&widths_rc);
-            let link_build: Option<MarkdownStrCallback> = on_link_rc.clone();
-            let on_fs_key: EventHandler = Rc::new(RefCell::new(move |ui_event: &Event| {
-                if matches!(
-                    ui_event.get_kind(),
-                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-                ) && fs_open.get_untracked()
-                {
-                    let _: bool = fs_open.set_if_changed(false);
-                }
-            }));
-            ctx_fs.get_scene().with_write(
-                |scene_tree: &mut SceneTree| {
-                    if let Some(node) = scene_tree.get_node_mut(fs_portal) {
-                        node.get_mut_handlers().set_on_key_down(Some(on_fs_key));
-                    }
-                },
-                (),
-            );
-            let (ov_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                ReactiveRuntime::on_cleanup(move || {
-                    if fs_cleanup.replace(false) {
-                        exit_fullscreen();
-                    }
-                });
-                let _: Effect = EuvOverlayStack::bind_signal(
-                    fs_open,
-                    MD_TABLE_FULLSCREEN_OVERLAY_NAME,
-                    Z_INDEX_FULLSCREEN,
-                );
-                let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
-                let _: Effect = Effect::new(move || {
-                    let box_size: Size = vp_sig.get();
-                    if !fs_open.get() {
-                        return;
-                    }
-                    let vw: f32 = box_size.get_width().max(1.0);
-                    let vh: f32 = box_size.get_height().max(1.0);
-                    handle_vp.with_write(
-                        |tree_ref: &mut SceneTree| {
-                            if let Some(item_count) = tree_ref.get_node_mut(fs_portal) {
-                                item_count
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_width(Length::Number(vw))
-                                    .set_height(Length::Number(vh));
-                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                tree_ref.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                Context::notify_frame_needed();
-                            }
-                        },
-                        (),
-                    );
-                });
-                let global_fs_sig: Signal<bool> = EuvFullscreenContext::use_active();
-                let ctx_fs_sig: Signal<bool> = ctx_build.immersive_fullscreen_signal();
-                let saw_global_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-                let saw_ctx_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-                let saw_global_reset: Rc<Cell<bool>> = Rc::clone(&saw_global_fs);
-                let saw_ctx_reset: Rc<Cell<bool>> = Rc::clone(&saw_ctx_fs);
-                let fs_acquired_sync: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
-                let enter_guard_sync: Rc<Cell<bool>> = Rc::clone(&in_enter_guard);
-                let _: Effect = Effect::new(move || {
-                    let g_active: bool = global_fs_sig.get();
-                    let c_active: bool = ctx_fs_sig.get();
-                    if enter_guard_sync.get() {
-                        if g_active {
-                            saw_global_fs.set(true);
-                        }
-                        if c_active {
-                            saw_ctx_fs.set(true);
-                        }
-                        return;
-                    }
-                    if !fs_acquired_sync.get() {
-                        saw_global_fs.set(false);
-                        saw_ctx_fs.set(false);
-                        return;
-                    }
-                    if g_active {
-                        saw_global_fs.set(true);
-                    }
-                    if c_active {
-                        saw_ctx_fs.set(true);
-                    }
-                    let external_exit: bool =
-                        (saw_global_fs.get() && !g_active) || (saw_ctx_fs.get() && !c_active);
-                    if external_exit {
-                        let _: bool = fs_open.set_if_changed(false);
-                    }
-                });
-                Effect::new(move || {
-                    let is_open: bool = fs_open.get();
-                    if is_open == prev_open.replace(is_open) {
-                        return;
-                    }
-                    if is_open {
-                        in_enter_guard.set(true);
-                        saw_global_reset.set(false);
-                        saw_ctx_reset.set(false);
-                        let live_bg: Color =
-                            live_tokens_untracked(base_tokens).get_palette().get_card();
-                        let vp_now: Size = vp_sig.get_untracked();
-                        let vw: f32 = vp_now.get_width().max(1.0);
-                        let vh: f32 = vp_now.get_height().max(1.0);
-                        let modal_card: NodeId = Context::with(ctx_build.clone(), || {
-                            Self::mount_fullscreen_modal_card(
-                                &ctx_build,
-                                base_tokens,
-                                (&headers_build, &aligns_build, &rows_build),
-                                (&widths_build, total_w),
-                                (table_select, fs_open),
-                                link_build.as_ref(),
-                            )
-                        });
-                        let portal_shown: bool = modal_card != NodeId::default()
-                            && handle_ov.with_write(
-                                |blend_factor: &mut SceneTree| {
-                                    if blend_factor.get_node(fs_portal).is_none()
-                                        || blend_factor.get_node(modal_card).is_none()
-                                    {
-                                        return false;
-                                    }
-                                    blend_factor.cancel_subtree_transitions(fs_portal);
-                                    blend_factor.replace_children(fs_portal, vec![modal_card]);
-                                    if let Some(node_entry) = blend_factor.get_node_mut(fs_portal) {
-                                        let computed_style: &mut Style = node_entry.get_mut_style();
-                                        computed_style
-                                            .get_mut_layout()
-                                            .set_display(Display::Flex)
-                                            .set_width(Length::Number(vw))
-                                            .set_height(Length::Number(vh));
-                                        computed_style
-                                            .get_mut_paint()
-                                            .set_background(Some(live_bg))
-                                            .set_pointer_events(PointerEvents::Auto);
-                                    }
-                                    animate_fullscreen_portal_enter(blend_factor, fs_portal);
-                                    let _: Vec<(EventHandler, Event)> =
-                                        blend_factor.update_focus(Some(fs_portal));
-                                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                    blend_factor.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                                    Context::notify_frame_needed();
-                                    true
-                                },
-                                false,
-                            );
-                        let entered: bool = portal_shown
-                            && (fs_acquired.get()
-                                || enter_fullscreen_for_portal(&ctx_build, fs_portal));
-                        if entered {
-                            fs_acquired.set(true);
-                        } else {
-                            handle_ov.dismiss_portal_immediate(fs_portal);
-                            if fs_acquired.replace(false) {
-                                exit_fullscreen();
-                            }
-                            prev_open.set(false);
-                            let _: bool = fs_open.set_if_changed(false);
-                        }
-                        in_enter_guard.set(false);
-                        Context::notify_frame_needed();
-                    } else {
-                        in_enter_guard.set(false);
-                        if fs_acquired.replace(false) {
-                            exit_fullscreen();
-                        }
-                        animate_fullscreen_portal_exit(&ctx_build, fs_portal, true);
-                    }
-                })
-            });
-            ctx_fs.get_scene().with_write(
-                |time_step: &mut SceneTree| {
-                    time_step.attach_scope(root, ov_scope);
-                },
-                (),
-            );
-        }));
+        let on_open_fs: EventHandler = build_markdown_fullscreen_open_handler(
+            ctx_fs,
+            (root, fs_portal),
+            MD_TABLE_FULLSCREEN_OVERLAY_NAME,
+            move || live_tokens_untracked(base_tokens).get_palette().get_card(),
+            move |ctx_build: &Context, fs_open: Signal<bool>| {
+                Self::mount_fullscreen_modal_card(
+                    ctx_build,
+                    base_tokens,
+                    (&headers_rc, &aligns_rc, &rows_rc),
+                    (&widths_rc, total_w),
+                    (table_select, fs_open),
+                    on_link_rc.as_ref(),
+                )
+            },
+        );
         let fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
             .a11y_label(CODE_BUTTON_FULLSCREEN)
             .on_click_handler(on_open_fs)
@@ -6660,34 +6190,12 @@ impl EuvMarkdownImage {
             MD_IMAGE_MAX_DISPLAY_WIDTH,
             MD_IMAGE_MAX_DISPLAY_HEIGHT,
         );
-        let ratio: f32 = (buf.get_width().max(1) as f32) / (buf.get_height().max(1) as f32);
-        let mut img_st: Style = Style::default();
-        img_st
-            .get_mut_layout()
-            .set_width(Length::Number(dw))
-            .set_height(Length::Auto)
-            .set_max_width(Length::Percent(100.0))
-            .set_max_height(Length::Number(dh))
-            .set_aspect_ratio(Some(ratio))
-            .set_flex_shrink(0.0);
-        img_st
-            .get_mut_paint()
-            .set_radius(CornerRadius::all(geometry.get_radius_md()))
-            .set_cursor(CursorIcon::Pointer);
-        let buf_slot: Rc<RefCell<Option<ImageBuffer>>> = Rc::new(RefCell::new(Some(buf.clone())));
-        let img_node: NodeId = tree.create_image(buf, img_st);
-        if !alt.is_empty()
-            && let Some(node) = tree.get_node_mut(img_node)
-        {
-            *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, alt.to_string()));
-        }
-        attach_image_lightbox_trigger(
+        let img_node: NodeId = mount_markdown_image_node(
             tree,
             ctx,
-            img_node,
-            lb_portal,
-            buf_slot,
-            (alt.to_string(), tokens),
+            buf,
+            (dw, dh, geometry.get_radius_md()),
+            (alt, tokens, true, Some(lb_portal)),
         );
         vec![img_node, lb_portal]
     }
@@ -7044,7 +6552,7 @@ impl EuvMarkdownDetails {
     }
 }
 
-/// Fluent callback and selection builders for `EuvMarkdown`.
+/// Fluent builders, rendering, recursive block mounting, and static API methods for [`EuvMarkdown`].
 impl EuvMarkdown {
     /// Applies a unified container/text `Style` override (including `text_select` via `style! { text_select: ... }`).
     ///
@@ -7260,10 +6768,7 @@ impl EuvMarkdown {
         self.set_on_toggle_task(Some(Rc::new(handler)));
         self
     }
-}
 
-/// Component rendering implementation for [`EuvMarkdown`].
-impl EuvMarkdown {
     /// Parses and mounts a full GitHub-Flavored & Extended Markdown document natively using `view!`, including native vector Mermaid diagrams and Unicode LaTeX math.
     ///
     /// # Arguments
@@ -7481,10 +6986,7 @@ impl EuvMarkdown {
             NodeId::default(),
         )
     }
-}
 
-/// Recursive block-list mounting helper for `EuvMarkdown` and nested block containers (`Quote`, `List`, `Details`).
-impl EuvMarkdown {
     /// Mounts a list of parsed `EuvMarkdownBlock` nodes into native `euv-ui` component handles.
     ///
     /// # Arguments
@@ -7704,10 +7206,7 @@ impl EuvMarkdown {
             })
             .collect()
     }
-}
 
-/// Static associated API wrappers on `EuvMarkdown`.
-impl EuvMarkdown {
     /// Tokenizes a single source-code line using caller-supplied cross-line `CodeTokenizerState` for multi-line block comments and independent per-bracket-type colorization.
     ///
     /// # Arguments

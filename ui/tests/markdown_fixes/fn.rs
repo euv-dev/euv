@@ -4204,6 +4204,78 @@ fn diff_viewer_responsive_columns_and_single_scrollbar_per_pane() {
 }
 
 #[test]
+fn diff_viewer_max_height_fill_height_single_sided_and_identical_edges() {
+    ReactiveRuntime::reset();
+    let mut cfg: AppConfig = AppConfig::default();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(1024, 640);
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let added_only: String = (0..12_usize)
+        .map(|i: usize| format!("let added_line_{i}: usize = {i};"))
+        .collect::<Vec<String>>()
+        .join("\n");
+    let slots: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+    let slots_m: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&slots);
+    let _: NodeId = app.mount(move || -> NodeId {
+        let identical: NodeId =
+            EuvDiffViewer::new("same\n".to_string(), "same\n".to_string(), tokens)
+                .collapse_unchanged(false)
+                .max_height(-1.0)
+                .mount();
+        let capped: NodeId = EuvDiffViewer::new(String::new(), added_only.clone(), tokens)
+            .max_height(140.0)
+            .mount();
+        let filled: NodeId = EuvDiffViewer::new("a\n".to_string(), "b\n".to_string(), tokens)
+            .fill_height(true)
+            .mount();
+        let fill_box_st: Style = style! {
+            Width::Size(Length::Number(500.0))
+            Height::Size(Length::Number(240.0))
+            Flex::Direction(FlexDirection::Column)
+        };
+        let fill_box: NodeId = view! {
+            column {
+                style: fill_box_st
+                { filled }
+            }
+        };
+        *slots_m.borrow_mut() = vec![identical, capped, filled];
+        view! {
+            column {
+                { identical }
+                { capped }
+                { fill_box }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let ids: Vec<NodeId> = slots.borrow().clone();
+    fn count_scroll_nodes(app: &App, root: NodeId) -> usize {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut count: usize = 0;
+                let mut stack: Vec<NodeId> = vec![root];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if matches!(node.get_kind(), NodeKind::ScrollView) {
+                            count += 1;
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                count
+            },
+            0,
+        )
+    }
+    assert_eq!(count_scroll_nodes(&app, ids[0]), 0);
+    assert_eq!(count_scroll_nodes(&app, ids[1]), 2);
+    assert!(count_scroll_nodes(&app, ids[2]) >= 2);
+}
+
+#[test]
 fn markdown_code_tokenizer_covers_comments_inner_attrs_nested_params_diff_header_and_auto_lang() {
     ReactiveRuntime::reset();
     assert_eq!(EuvCodeLanguage::Auto.as_str(), "");

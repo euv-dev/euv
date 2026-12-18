@@ -1019,6 +1019,7 @@ impl ReactiveRuntime {
         CallbackFn: FnMut(&mut SignalSlot) -> bool + 'static,
     {
         let depth: u32 = (self.get_observer_stack().len() as u32).saturating_add(1);
+        let owner_boundary: Option<Rc<ErrorBoundaryTripper>> = current_active_error_boundary();
         let compute_rc: MemoComputeFn = Rc::new(RefCell::new(compute));
         let id: MemoId = if let Some(index) = self.get_mut_free_memos().pop() {
             let entry: &mut MemoEntry = &mut self.get_mut_memos()[index as usize];
@@ -1037,6 +1038,7 @@ impl ReactiveRuntime {
             entry.set_sub_tail(EDGE_NONE);
             entry.set_sub_count(0);
             entry.set_depth(depth);
+            entry.set_owner_boundary(owner_boundary);
             MemoId::from_slot(SlotId::new(index, next_gen))
         } else {
             let index: u32 = self.get_memos().len() as u32;
@@ -1055,6 +1057,7 @@ impl ReactiveRuntime {
                 sub_tail: EDGE_NONE,
                 sub_count: 0,
                 depth,
+                owner_boundary,
             });
             MemoId::from_slot(SlotId::new(index, 1))
         };
@@ -2461,6 +2464,7 @@ impl ReactiveRuntime {
             let entry: &mut MemoEntry = &mut self.get_mut_memos()[idx];
             let taken: SignalSlot = entry.get_mut_value().take();
             entry.set_compute(None);
+            entry.set_owner_boundary(None);
             let next_gen: u32 = entry.get_generation().wrapping_add(1);
             entry.set_generation(next_gen);
             taken

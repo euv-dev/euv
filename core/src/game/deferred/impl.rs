@@ -315,7 +315,7 @@ where
         } = self;
         *remaining_defer_frames = 0;
         let bundle_opt: Option<BundleType> = if let Some(task) = bg_task.take() {
-            task.try_take()
+            task.take_blocking()
         } else {
             bundle_builder
                 .take()
@@ -374,6 +374,9 @@ where
                     *bg_task = None;
                     Some(bundle)
                 } else {
+                    if task.is_ready() {
+                        *bg_task = None;
+                    }
                     None
                 }
             } else {
@@ -494,9 +497,9 @@ where
             Color::rgba(15, 23, 42, 220),
             6.0,
         );
-        ctx.draw_text(
+        ctx.draw_text_str(
             Point::new(18.0, 16.0),
-            config.get_loading_title().clone(),
+            config.get_loading_title().as_str(),
             11.5,
             config.get_loading_accent(),
         );
@@ -590,7 +593,17 @@ where
             if !used_custom {
                 self.render_default_loading_placeholder(ctx);
             }
-            notify_frame_needed();
+            let has_pending_work: bool = {
+                let Self {
+                    bg_task,
+                    bundle_builder,
+                    ..
+                } = self;
+                bg_task.is_some() || bundle_builder.is_some()
+            };
+            if has_pending_work {
+                notify_frame_needed();
+            }
             return;
         }
         let Self { scene, .. } = self;

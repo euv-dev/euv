@@ -71,13 +71,21 @@ pub(crate) fn finalize_disposed_subtree(
     observers: Vec<(NodeId, Rc<dyn Lifecycle>)>,
 ) {
     for (node_id, hook) in observers.iter() {
-        hook.on_unmount(*node_id);
+        if let Err(err_msg) = run_isolated(|| {
+            hook.on_unmount(*node_id);
+        }) {
+            let _: bool = report_active_error_boundary_fault(FaultOrigin::UserCallback, err_msg);
+        }
     }
     for scope in scopes.into_iter() {
         scope.dispose();
     }
     for (_, hook) in observers.into_iter() {
-        hook.on_destroy();
+        if let Err(err_msg) = run_isolated(|| {
+            hook.on_destroy();
+        }) {
+            let _: bool = report_active_error_boundary_fault(FaultOrigin::UserCallback, err_msg);
+        }
     }
 }
 

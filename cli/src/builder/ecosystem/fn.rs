@@ -1159,7 +1159,7 @@ opt-level = 3\n\
 lto = \"thin\"\n\
 codegen-units = 1\n\
 incremental = false\n\
-panic = \"abort\"\n"
+panic = \"unwind\"\n"
     );
     let rust_host_cfg: String = format!(
         "use euv::HarmonyDeviceType;\n\n\

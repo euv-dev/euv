@@ -6,6 +6,13 @@ pub(crate) static EXTERNAL_NATIVE_ACTION_BRIDGE: AtomicPtr<()> = AtomicPtr::new(
 /// Thread-safe record of the most recently validated external URL passed to `open_external_url`.
 pub(crate) static LAST_EXTERNAL_URL: RwLock<Option<String>> = RwLock::const_new(None);
 
+/// Thread-safe record of the most recently emitted progress notification payload.
+pub(crate) static LAST_PROGRESS_NOTIFICATION: RwLock<Option<ProgressNotificationRecord>> =
+    RwLock::const_new(None);
+
+/// Thread-safe record of the most recently requested local installer package path.
+pub(crate) static LAST_INSTALL_PACKAGE_PATH: RwLock<Option<String>> = RwLock::const_new(None);
+
 /// Optional process-wide host bridge callback returning live OS clipboard text.
 pub(crate) static EXTERNAL_CLIPBOARD_READ_BRIDGE: AtomicPtr<()> = AtomicPtr::new(null_mut());
 

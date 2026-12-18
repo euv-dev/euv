@@ -371,7 +371,7 @@ impl VideoFramePool {
             }
         };
         #[cfg(target_arch = "wasm32")]
-        let mut pool_guard: RefMut<'_, VideoFramePoolState> = inner.borrow_mut();
+        let mut pool_guard: RefMut<'_, VideoFramePoolState> = inner.try_borrow_mut().ok()?;
         #[cfg(not(target_arch = "wasm32"))]
         let guard: &mut VideoFramePoolState = &mut guard;
         #[cfg(target_arch = "wasm32")]
@@ -445,7 +445,9 @@ impl VideoFramePool {
             }
         };
         #[cfg(target_arch = "wasm32")]
-        let mut pool_guard: RefMut<'_, VideoFramePoolState> = inner.borrow_mut();
+        let Ok(mut pool_guard) = inner.try_borrow_mut() else {
+            return;
+        };
         #[cfg(not(target_arch = "wasm32"))]
         let guard: &mut VideoFramePoolState = &mut guard;
         #[cfg(target_arch = "wasm32")]
@@ -492,7 +494,9 @@ impl VideoFramePool {
             return VideoFramePoolStats::default();
         };
         #[cfg(target_arch = "wasm32")]
-        let guard: Ref<'_, VideoFramePoolState> = inner.borrow();
+        let Ok(guard) = inner.try_borrow() else {
+            return VideoFramePoolStats::default();
+        };
         VideoFramePoolStats::new(
             guard.get_capacity(),
             guard.get_in_use(),
@@ -3699,7 +3703,8 @@ impl VideoPlaybackPipeline {
                 ..
             } = self;
             let active_gen: u64 = *active_generation;
-            let deadline: Instant = Instant::now() + Duration::from_millis(timeout_ms);
+            let deadline: Option<Instant> =
+                Instant::now().checked_add(Duration::from_millis(timeout_ms));
             loop {
                 let Some(guard): Option<RwLockReadGuard<'_, VideoWorkerShared>> =
                     safe_rwlock_read(&worker_shared.0)
@@ -3714,14 +3719,19 @@ impl VideoPlaybackPipeline {
                 if !waiting {
                     break guard.get_queue().len();
                 }
-                let now: Instant = Instant::now();
-                if now >= deadline {
-                    break guard.get_queue().len();
-                }
-                let rem: Duration = deadline.saturating_duration_since(now);
+                let poll_step: Duration = Duration::from_micros(VIDEO_WORKER_WAIT_POLL_INTERVAL_US);
+                let sleep_dur: Duration = if let Some(limit) = deadline {
+                    let now: Instant = Instant::now();
+                    if now >= limit {
+                        break guard.get_queue().len();
+                    }
+                    limit.saturating_duration_since(now).min(poll_step)
+                } else {
+                    poll_step
+                };
                 drop(guard);
                 yield_now();
-                sleep(rem.min(Duration::from_micros(VIDEO_WORKER_WAIT_POLL_INTERVAL_US)));
+                sleep(sleep_dur);
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -3878,41 +3888,30 @@ impl VideoPlaybackPipeline {
         }
         let has_displayed: bool = self.current_frame().is_some();
         #[cfg(not(target_arch = "wasm32"))]
-        let decision: VideoPresentDecision = {
+        let (decision, wake_after_present): (VideoPresentDecision, bool) = {
             let Self {
                 worker_shared,
-                worker_handle,
                 scheduler,
                 pool,
                 ..
             } = self;
-            let (picked, freed_capacity): (VideoPresentDecision, bool) = {
-                let Some(mut guard) = safe_rwlock_write(&worker_shared.0) else {
-                    return VideoPresentOutcome::Buffering;
-                };
-                let queued_before: usize = guard.get_queue().len();
-                let _: usize = guard
-                    .get_mut_queue()
-                    .drain_stale_generations(active_gen, pool);
-                let pending_seek_active: bool = {
-                    let VideoWorkerShared { pending_seek, .. } = &*guard;
-                    pending_seek.is_some()
-                };
-                let eos: bool = !pending_seek_active && guard.get_reached_eos();
-                let picked: VideoPresentDecision = scheduler.select_frame_for_vsync(
-                    guard.get_mut_queue(),
-                    pool,
-                    eos,
-                    has_displayed,
-                );
-                let queued_after: usize = guard.get_queue().len();
-                Self::sync_fast_hold_hint(&guard, &worker_shared.1);
-                (picked, queued_after < queued_before)
+            let Some(mut guard) = safe_rwlock_write(&worker_shared.0) else {
+                return VideoPresentOutcome::Buffering;
             };
-            if freed_capacity {
-                Self::wake_worker(worker_shared, worker_handle.as_ref());
-            }
-            picked
+            let queued_before: usize = guard.get_queue().len();
+            let _: usize = guard
+                .get_mut_queue()
+                .drain_stale_generations(active_gen, pool);
+            let pending_seek_active: bool = {
+                let VideoWorkerShared { pending_seek, .. } = &*guard;
+                pending_seek.is_some()
+            };
+            let eos: bool = !pending_seek_active && guard.get_reached_eos();
+            let picked: VideoPresentDecision =
+                scheduler.select_frame_for_vsync(guard.get_mut_queue(), pool, eos, has_displayed);
+            let queued_after: usize = guard.get_queue().len();
+            Self::sync_fast_hold_hint(&guard, &worker_shared.1);
+            (picked, queued_after < queued_before)
         };
         #[cfg(target_arch = "wasm32")]
         let decision: VideoPresentDecision = {
@@ -3926,7 +3925,7 @@ impl VideoPlaybackPipeline {
             let _: usize = wasm_queue.drain_stale_generations(active_gen, pool);
             scheduler.select_frame_for_vsync(wasm_queue, pool, *wasm_eos, has_displayed)
         };
-        match decision {
+        let outcome: VideoPresentOutcome = match decision {
             VideoPresentDecision::PresentNewFrame(next_frame) => {
                 let pts_us: i64 = next_frame.get_pts_us();
                 let sample_index: usize = next_frame.get_sample_index();
@@ -3954,7 +3953,17 @@ impl VideoPlaybackPipeline {
                 *state = PlaybackState::Ended;
                 VideoPresentOutcome::Ended
             }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if wake_after_present {
+            let Self {
+                worker_shared,
+                worker_handle,
+                ..
+            } = self;
+            Self::wake_worker(worker_shared, worker_handle.as_ref());
         }
+        outcome
     }
 
     /// Returns the number of decoded frames currently buffered in the PTS queue.

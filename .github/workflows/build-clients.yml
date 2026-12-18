@@ -104,7 +104,6 @@ jobs:
             --target "${{ matrix.cli_target }}" \
             --rust-target "${{ matrix.target }}" \
             --package euv-example \
-            --include-cli \
             --app-name "Euv Showcase" \
             --bundle-id "dev.euv.showcase" \
             --release \

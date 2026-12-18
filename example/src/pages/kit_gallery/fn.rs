@@ -210,7 +210,9 @@ pub(crate) fn mount_kit_gallery_page(_state: &ShowcaseState, tokens: ThemeTokens
             tokens: tokens
             { email_field }
             { slug_field }
-            { validate_btn }
+            EuvActionRow {
+                { validate_btn }
+            }
         }
     };
     let date_range_sig: Signal<EuvDateRange> = Signal::new(EuvDateRange::normalized(

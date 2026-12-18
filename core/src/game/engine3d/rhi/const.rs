@@ -217,7 +217,7 @@ fn agx_tonemap(hdr: vec3<f32>) -> vec3<f32> {
     let val = max(inset * max(hdr, vec3<f32>(1.0e-6)), vec3<f32>(1.0e-6));
     let log_val = clamp((log2(val) - vec3<f32>(-12.47393)) / vec3<f32>(16.5), vec3<f32>(0.0), vec3<f32>(1.0));
     let curved = agx_contrast_poly(log_val);
-    return clamp(outset * curved, vec3<f32>(0.0), vec3<f32>(1.0));
+    return pow(clamp(outset * curved, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
 }
 
 fn aces_filmic(hdr: vec3<f32>) -> vec3<f32> {
@@ -582,7 +582,7 @@ static inline float3 agx_tonemap(float3 hdr) {
     );
     float3 val = max(inset * max(hdr, float3(1.0e-6f)), float3(1.0e-6f));
     float3 log_val = clamp((log2(val) - float3(-12.47393f)) / float3(16.5f), 0.0f, 1.0f);
-    return clamp(outset * agx_contrast_poly(log_val), 0.0f, 1.0f);
+    return pow(clamp(outset * agx_contrast_poly(log_val), 0.0f, 1.0f), float3(2.2f));
 }
 
 static inline float3 aces_filmic(float3 hdr) {
@@ -958,7 +958,7 @@ vec3 agx_tonemap(vec3 hdr) {
     );
     vec3 val = max(inset * max(hdr, vec3(1.0e-6)), vec3(1.0e-6));
     vec3 log_val = clamp((log2(val) - vec3(-12.47393)) / vec3(16.5), 0.0, 1.0);
-    return clamp(outset * agx_contrast_poly(log_val), 0.0, 1.0);
+    return pow(clamp(outset * agx_contrast_poly(log_val), 0.0, 1.0), vec3(2.2));
 }
 vec3 aces_filmic(vec3 hdr) {
     vec3 num = hdr * (2.51 * hdr + 0.03);
@@ -1273,7 +1273,7 @@ float3 agx_tonemap(float3 hdr) {
     );
     float3 val = max(mul(inset, max(hdr, float3(1.0e-6, 1.0e-6, 1.0e-6))), float3(1.0e-6, 1.0e-6, 1.0e-6));
     float3 log_val = saturate((log2(val) - float3(-12.47393, -12.47393, -12.47393)) / 16.5);
-    return saturate(mul(outset, agx_contrast_poly(log_val)));
+    return pow(saturate(mul(outset, agx_contrast_poly(log_val))), float3(2.2, 2.2, 2.2));
 }
 
 float3 aces_filmic(float3 hdr) {
@@ -2867,7 +2867,7 @@ void main() {
         return;
     }
     float ior = max(m_pbr.z, 1.0);
-    float f0_d = pow((ior - 1.0) / (ior + 1.0), 2.0) * m_pbr.w;
+    float f0_d = min(pow((ior - 1.0) / (ior + 1.0), 2.0) * m_pbr.w, 1.0);
     vec3 f0 = mix(m_spec.xyz * f0_d, base_rgba.rgb, metallic);
     vec3 lit = eval_direct(
         n, v, sun_dir, u_sun_color_ambient.xyz, base_rgba.rgb, metallic, roughness, f0,
@@ -3302,7 +3302,7 @@ float4 PbrScenePS(PbrSceneVSOut inp) : SV_TARGET {
         return float4(pbr_srgb_enc_hlsl(um), base_rgba.a);
     }
     float ior = max(mat.pbr_ior_specular.z, 1.0);
-    float f0_d = pow((ior - 1.0) / (ior + 1.0), 2.0) * mat.pbr_ior_specular.w;
+    float f0_d = min(pow((ior - 1.0) / (ior + 1.0), 2.0) * mat.pbr_ior_specular.w, 1.0);
     float3 f0 = lerp(mat.specular_color_clearcoat.xyz * f0_d, base_rgba.rgb, metallic);
     float3 lit = eval_direct_hlsl(
         n, v, sun_dir, g_sun_color_ambient.xyz, base_rgba.rgb, metallic, roughness, f0,

@@ -254,6 +254,26 @@ impl<'a> UiAutomator<'a> {
         )))
     }
 
+    /// Moves the pointer to exact logical coordinates `(pos_x, pos_y)` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Logical X coordinate.
+    /// - `f32` - Logical Y coordinate.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn hover_at(&mut self, pos_x: f32, pos_y: f32) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(pos_x, pos_y),
+        ));
+        self.step()
+    }
+
     /// Moves the pointer over the center of `selector` and steps a frame.
     ///
     /// # Arguments
@@ -404,6 +424,25 @@ impl<'a> UiAutomator<'a> {
         self.click(selector)
     }
 
+    /// Performs two consecutive clicks at exact logical coordinates `(pos_x, pos_y)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Logical X coordinate.
+    /// - `f32` - Logical Y coordinate.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry after the second click.
+    pub fn double_click_at(
+        &mut self,
+        pos_x: f32,
+        pos_y: f32,
+    ) -> Result<FrameStats, AutomationError> {
+        let _: FrameStats = self.click_at(pos_x, pos_y)?;
+        self.click_at(pos_x, pos_y)
+    }
+
     /// Performs two consecutive clicks on `selector`.
     ///
     /// # Arguments
@@ -471,6 +510,14 @@ impl<'a> UiAutomator<'a> {
         let _: FrameStats = self.click(selector)?;
         let Self { app } = self;
         let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::End, Modifiers::default(), false),
+        ));
+        app.dispatch_window_event(WindowEvent::KeyUp(
+            wid,
+            KeyEvent::new(KeyCode::End, Modifiers::default(), false),
+        ));
         for _ in 0..char_count {
             app.dispatch_window_event(WindowEvent::KeyDown(
                 wid,
@@ -481,6 +528,28 @@ impl<'a> UiAutomator<'a> {
                 KeyEvent::new(KeyCode::Backspace, Modifiers::default(), false),
             ));
         }
+        self.step()
+    }
+
+    /// Clears any existing text inside the input matching `selector`, injects `text`, and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&UiSelector` - Target input selector.
+    /// - `&str` - Replacement UTF-8 text.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn replace_text(
+        &mut self,
+        selector: &UiSelector,
+        text: &str,
+    ) -> Result<FrameStats, AutomationError> {
+        let _: FrameStats = self.clear_input(selector)?;
+        let Self { app } = self;
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::TextInput(wid, text.to_string()));
         self.step()
     }
 
@@ -832,6 +901,64 @@ impl<'a> UiAutomator<'a> {
         self.step()
     }
 
+    /// Parses and dispatches a `+`-delimited shortcut chord (e.g. `"Ctrl+Shift+Z"` or `"Cmd++"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Shortcut chord string.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry or assertion error when malformed.
+    pub fn press_chord(&mut self, chord: &str) -> Result<FrameStats, AutomationError> {
+        let trimmed: &str = chord.trim();
+        if trimmed.is_empty() {
+            return Err(AutomationError::AssertionFailed(
+                ERR_EMPTY_KEY_CHORD.to_string(),
+            ));
+        }
+        let trailing_plus: bool = trimmed.ends_with("++") || trimmed == "+";
+        let body: &str = if trimmed == "+" {
+            ""
+        } else if let Some(prefix) = trimmed.strip_suffix("++") {
+            prefix
+        } else {
+            trimmed
+        };
+        let mut shift: bool = false;
+        let mut ctrl: bool = false;
+        let mut alt: bool = false;
+        let mut meta: bool = false;
+        let mut key_token: Option<&str> = if trailing_plus { Some("+") } else { None };
+        for raw_part in body.split('+') {
+            let part: &str = raw_part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            let lower: String = part.to_ascii_lowercase();
+            match lower.as_str() {
+                MOD_TOKEN_SHIFT => shift = true,
+                MOD_TOKEN_CTRL | MOD_TOKEN_CONTROL => ctrl = true,
+                "alt" | MOD_TOKEN_OPTION => alt = true,
+                MOD_TOKEN_META | "cmd" | MOD_TOKEN_COMMAND | MOD_TOKEN_SUPER => meta = true,
+                _ => {
+                    if key_token.is_some() {
+                        return Err(AutomationError::AssertionFailed(format!(
+                            "Key chord {chord:?} specifies multiple non-modifier keys"
+                        )));
+                    }
+                    key_token = Some(part);
+                }
+            }
+        }
+        let Some(final_key) = key_token else {
+            return Err(AutomationError::AssertionFailed(
+                ERR_EMPTY_KEY_CHORD.to_string(),
+            ));
+        };
+        self.press_key_name_with_modifiers(final_key, Modifiers::new(shift, ctrl, alt, meta))
+    }
+
     /// Dispatches an `ImeEvent` composition event to the active window and steps a frame.
     ///
     /// # Arguments
@@ -847,6 +974,394 @@ impl<'a> UiAutomator<'a> {
         let wid: WindowId = app.get_window_state().get_id();
         app.dispatch_window_event(WindowEvent::Ime(wid, ime));
         self.step()
+    }
+
+    /// Dispatches an IME preedit composition update, enabling IME first when inactive, and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Preedit UTF-8 composition text.
+    /// - `Option<(usize, usize)>` - Optional `(start, end)` selection range inside `text`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn ime_preedit(
+        &mut self,
+        text: &str,
+        cursor: Option<(usize, usize)>,
+    ) -> Result<FrameStats, AutomationError> {
+        let needs_enable: bool = !self.app_ref().is_ime_active();
+        if needs_enable {
+            let Self { app } = self;
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Enabled));
+        }
+        self.dispatch_ime(ImeEvent::Preedit(text.to_string(), cursor))
+    }
+
+    /// Commits UTF-8 IME composition text into the focused input and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Committed UTF-8 text.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn ime_commit(&mut self, text: &str) -> Result<FrameStats, AutomationError> {
+        self.dispatch_ime(ImeEvent::Commit(text.to_string()))
+    }
+
+    /// Disables the active IME composition session and steps a frame.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn ime_disable(&mut self) -> Result<FrameStats, AutomationError> {
+        self.dispatch_ime(ImeEvent::Disabled)
+    }
+
+    /// Dispatches a pointer wheel/scroll delta `(dx, dy)` at exact logical coordinates `(pos_x, pos_y)` and steps a frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Logical X coordinate.
+    /// - `f32` - Logical Y coordinate.
+    /// - `f32` - Horizontal scroll delta.
+    /// - `f32` - Vertical scroll delta.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn wheel_at(
+        &mut self,
+        pos_x: f32,
+        pos_y: f32,
+        dx: f32,
+        dy: f32,
+    ) -> Result<FrameStats, AutomationError> {
+        let Self { app } = self;
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(pos_x, pos_y),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(dx, dy)));
+        self.step()
+    }
+
+    /// Adjusts ancestor scroll container offsets so the first node matching `selector` (even if clipped) becomes visible.
+    ///
+    /// # Arguments
+    ///
+    /// - `&UiSelector` - Target node selector.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry or `NodeNotFound`.
+    pub fn scroll_to_node(&mut self, selector: &UiSelector) -> Result<FrameStats, AutomationError> {
+        let Some(target_id) = AiSchemaProtocol::find_first_raw_node_id(self.app_ref(), selector)
+        else {
+            return Err(AutomationError::NodeNotFound(format!("{selector:?}")));
+        };
+        let Self { app } = self;
+        let found: bool = app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let Some(target_node) = tree.get_node(target_id) else {
+                    return false;
+                };
+                let target_bounds: Rect = target_node.get_layout_box().get_bounds();
+                let mut acc_scroll_x: f32 = 0.0;
+                let mut acc_scroll_y: f32 = 0.0;
+                let mut cursor: Option<NodeId> = target_node.parent_id();
+                while let Some(anc_id) = cursor {
+                    let Some(anc_node) = tree.get_node(anc_id) else {
+                        break;
+                    };
+                    let next_parent: Option<NodeId> = anc_node.parent_id();
+                    let is_scroller: bool = matches!(anc_node.get_kind(), NodeKind::ScrollView)
+                        || anc_node.style_ref().get_layout().get_overflow() == Overflow::Scroll;
+                    if is_scroller {
+                        let anc_box: LayoutBox = anc_node.get_layout_box();
+                        let anc_bounds: Rect = anc_box.get_bounds();
+                        let content_bounds: Rect = anc_box.get_content_bounds();
+                        let content_size: Size = anc_box.get_content_size();
+                        let max_x: f32 =
+                            (content_size.get_width() - content_bounds.get_width()).max(0.0);
+                        let max_y: f32 =
+                            (content_size.get_height() - content_bounds.get_height()).max(0.0);
+                        let cur: Point = anc_box.get_scroll_offset();
+                        let rel_x: f32 = target_bounds.get_x() - acc_scroll_x - anc_bounds.get_x();
+                        let rel_y: f32 = target_bounds.get_y() - acc_scroll_y - anc_bounds.get_y();
+                        let next_x: f32 = if rel_x < cur.get_x()
+                            || rel_x + target_bounds.get_width()
+                                > cur.get_x() + anc_bounds.get_width()
+                        {
+                            (rel_x - (anc_bounds.get_width() - target_bounds.get_width()) * 0.5)
+                                .clamp(0.0, max_x)
+                        } else {
+                            cur.get_x().clamp(0.0, max_x)
+                        };
+                        let next_y: f32 = if rel_y < cur.get_y()
+                            || rel_y + target_bounds.get_height()
+                                > cur.get_y() + anc_bounds.get_height()
+                        {
+                            (rel_y - (anc_bounds.get_height() - target_bounds.get_height()) * 0.5)
+                                .clamp(0.0, max_y)
+                        } else {
+                            cur.get_y().clamp(0.0, max_y)
+                        };
+                        tree.set_scroll_offset(anc_id, Point::new(next_x, next_y));
+                        acc_scroll_x += next_x;
+                        acc_scroll_y += next_y;
+                    }
+                    cursor = next_parent;
+                }
+                true
+            },
+            false,
+        );
+        if !found {
+            return Err(AutomationError::NodeNotFound(format!("{selector:?}")));
+        }
+        self.step()
+    }
+
+    /// Updates the display scale factor (DPR) while preserving current logical viewport dimensions.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Target scale factor clamped to `[0.5, 8.0]` (non-finite defaults to `1.0`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, AutomationError>` - Rendered frame telemetry.
+    pub fn set_dpr(&mut self, scale: f32) -> Result<FrameStats, AutomationError> {
+        let clamped: f32 = if scale.is_finite() {
+            scale.clamp(0.5, 8.0)
+        } else {
+            1.0
+        };
+        let Self { app } = self;
+        let ws: WindowState = app.get_window_state();
+        let wid: WindowId = ws.get_id();
+        let width: u32 = ws.get_logical_width().round().max(64.0) as u32;
+        let height: u32 = ws.get_logical_height().round().max(64.0) as u32;
+        app.dispatch_window_event(WindowEvent::Resized(wid, width, height, clamped));
+        self.step()
+    }
+
+    /// Waits up to `max_frames` frames until `expected` text appears on `selector` (or any visible node when omitted).
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&UiSelector>` - Optional scoping node selector.
+    /// - `&str` - Expected exact text or substring.
+    /// - `bool` - True to require exact equality; false for substring match.
+    /// - `usize` - Maximum frames to step (minimum `1`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<usize, AutomationError>` - Number of frames stepped once matched, or `Timeout`.
+    pub fn wait_for_text(
+        &mut self,
+        selector: Option<&UiSelector>,
+        expected: &str,
+        exact: bool,
+        max_frames: usize,
+    ) -> Result<usize, AutomationError> {
+        let budget: usize = max_frames.max(1);
+        for stepped in 0..=budget {
+            let matched: bool = match selector {
+                Some(sel) => self.query(sel).ok().is_some_and(|node: AiLayoutNode| {
+                    let val: Option<&str> = node.text_value().or_else(|| node.input_value());
+                    if exact {
+                        val == Some(expected)
+                    } else {
+                        val.is_some_and(|content: &str| content.contains(expected))
+                    }
+                }),
+                None => {
+                    let probe: UiSelector = if exact {
+                        UiSelector::ByText(expected.to_string())
+                    } else {
+                        UiSelector::ByTextContains(expected.to_string())
+                    };
+                    self.exists(&probe)
+                }
+            };
+            if matched {
+                return Ok(stepped);
+            }
+            if stepped < budget {
+                let _: FrameStats = self.step()?;
+            }
+        }
+        Err(AutomationError::Timeout(format!(
+            "Timed out waiting for text {expected:?} (exact={exact})"
+        )))
+    }
+
+    /// Steps frames until the runtime settles idle or produces two consecutive identical `(frame_hash, scene_revision)` frames without active motion.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Maximum frames to step (minimum `1`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<usize, AutomationError>` - Frames stepped before reaching idle/stable state, or `Timeout`.
+    pub fn wait_for_idle(&mut self, max_frames: usize) -> Result<usize, AutomationError> {
+        let budget: usize = max_frames.max(1);
+        let mut prev_sig: Option<(u64, u64)> = None;
+        for stepped in 1..=budget {
+            let stats: FrameStats = self.step()?;
+            let moving: bool = self.has_active_motion();
+            let rev: u64 = self.app_ref().get_scene().with_read(
+                SceneTree::get_revision,
+                self.app_ref().get_last_rendered_revision(),
+            );
+            let cur_sig: (u64, u64) = (stats.get_frame_hash(), rev);
+            if !moving && (self.app_ref().is_idle() || prev_sig == Some(cur_sig)) {
+                return Ok(stepped);
+            }
+            prev_sig = Some(cur_sig);
+        }
+        Err(AutomationError::Timeout(format!(
+            "Timed out waiting for runtime idle after {budget} frames"
+        )))
+    }
+
+    /// Asserts the first visible node matching `selector` has screen bounds within `tolerance_px` of `expected`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&UiSelector` - Target node selector.
+    /// - `AiRect` - Expected logical screen-space bounds.
+    /// - `f32` - Allowed per-field tolerance in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - `Ok(())` when within tolerance, or `AssertionFailed`.
+    pub fn assert_bounds(
+        &self,
+        selector: &UiSelector,
+        expected: AiRect,
+        tolerance_px: f32,
+    ) -> Result<(), AutomationError> {
+        if !tolerance_px.is_finite() || tolerance_px < 0.0 {
+            return Err(AutomationError::AssertionFailed(
+                ERR_INVALID_DPR_TOL.to_string(),
+            ));
+        }
+        let actual: AiRect = self.query(selector)?.get_screen_bounds();
+        let dx: f32 = (actual.get_x() - expected.get_x()).abs();
+        let dy: f32 = (actual.get_y() - expected.get_y()).abs();
+        let dw: f32 = (actual.get_width() - expected.get_width()).abs();
+        let dh: f32 = (actual.get_height() - expected.get_height()).abs();
+        if dx <= tolerance_px && dy <= tolerance_px && dw <= tolerance_px && dh <= tolerance_px {
+            Ok(())
+        } else {
+            Err(AutomationError::AssertionFailed(format!(
+                "Expected bounds {expected:?} +/- {tolerance_px}, got {actual:?}"
+            )))
+        }
+    }
+
+    /// Asserts the unified `UiAnomalyAuditor` finds zero errors under `UiAnomalyAuditConfig::strict()`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - `Ok(())` when clean, or `AssertionFailed`.
+    pub fn assert_no_ui_anomalies_strict(&self) -> Result<(), AutomationError> {
+        let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::strict();
+        self.assert_no_ui_anomalies(&cfg)
+    }
+
+    /// Asserts the current framebuffer has zero stale ghost pixels relative to a fresh full redraw.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Maximum allowed per-channel RGBA8 difference.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - `Ok(())` when clean, or `AssertionFailed`.
+    pub fn assert_no_ghost_diff(&self, channel_tolerance: u8) -> Result<(), AutomationError> {
+        let report: GhostPixelDiffReport =
+            UiAnomalyAuditor::audit_framebuffer_ghost_pixels(self.app_ref(), channel_tolerance)?;
+        if report.is_clean() {
+            Ok(())
+        } else {
+            Err(AutomationError::AssertionFailed(format!(
+                "Ghost pixel diff detected {} mismatched pixels (max delta {})",
+                report.get_total_mismatched_pixels(),
+                report.get_max_channel_delta()
+            )))
+        }
+    }
+
+    /// Runs `mutate`, steps one frame, and asserts zero stale ghost pixels remain relative to a fresh redraw.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Maximum allowed per-channel RGBA8 difference.
+    /// - `MutateFn` - Closure updating reactive state or scene content.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), AutomationError>` - `Ok(())` when clean, or `AssertionFailed`.
+    pub fn assert_update_no_ghost_diff<MutateFn>(
+        &mut self,
+        channel_tolerance: u8,
+        mutate: MutateFn,
+    ) -> Result<(), AutomationError>
+    where
+        MutateFn: FnOnce(&mut App),
+    {
+        let Self { app } = self;
+        let report: GhostPixelDiffReport =
+            UiAnomalyAuditor::audit_update_no_ghost_pixels(app, channel_tolerance, mutate)?;
+        if report.is_clean() {
+            Ok(())
+        } else {
+            Err(AutomationError::AssertionFailed(format!(
+                "Post-update ghost diff detected {} mismatched pixels ({} stale)",
+                report.get_total_mismatched_pixels(),
+                report.get_total_stale_pixels()
+            )))
+        }
+    }
+
+    /// Captures a redacted diagnostic PPM screenshot only when `failed == true`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - True when a failure occurred triggering artifact capture.
+    /// - `Option<&str>` - Optional explicit destination file path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<String>, AutomationError>` - Written file path when captured, or `Ok(None)` when skipped/unavailable.
+    pub fn capture_failure_screenshot(
+        &self,
+        failed: bool,
+        path: Option<&str>,
+    ) -> Result<Option<String>, AutomationError> {
+        if !failed {
+            return Ok(None);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let target: Option<&Path> = path.map(Path::new);
+            Ok(write_redacted_diagnostic_ppm(self.app_ref(), target))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: Option<&str> = path;
+            Ok(None)
+        }
     }
 
     /// Scrolls at the center of `selector` by `(dx, dy)` and steps a frame.
@@ -1450,16 +1965,8 @@ impl<'a> UiAutomator<'a> {
     #[must_use]
     pub fn audit_excessive_blank_void(&self, max_top_void_px: f32) -> Vec<UiAnomalyFinding> {
         let app: &App = self.app_ref();
-        let ws: WindowState = app.get_window_state();
-        let viewport: Size = Size::new(ws.get_logical_width(), ws.get_logical_height());
-        let ws_sa: SafeAreaInsets = ws.get_safe_area();
-        let sig_sa: SafeAreaInsets = app.safe_area_signal().get_untracked();
-        let safe_area: SafeAreaInsets = SafeAreaInsets::new(
-            ws_sa.get_top().max(sig_sa.get_top()),
-            ws_sa.get_right().max(sig_sa.get_right()),
-            ws_sa.get_bottom().max(sig_sa.get_bottom()),
-            ws_sa.get_left().max(sig_sa.get_left()),
-        );
+        let (viewport, safe_area): (Size, SafeAreaInsets) =
+            UiAnomalyAuditor::effective_viewport_and_safe_area(app);
         app.get_scene().with_read(
             |tree: &SceneTree| {
                 UiAnomalyAuditor::audit_excessive_blank_void(
@@ -1596,6 +2103,64 @@ impl<'a> UiAutomator<'a> {
                     let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
                     self.assert_no_ui_anomalies(&cfg)
                 }
+                UiTestStep::DoubleClickAt { x: pos_x, y: pos_y } => {
+                    self.double_click_at(*pos_x, *pos_y).map(|_: FrameStats| ())
+                }
+                UiTestStep::HoverAt { x: pos_x, y: pos_y } => {
+                    self.hover_at(*pos_x, *pos_y).map(|_: FrameStats| ())
+                }
+                UiTestStep::WheelAt {
+                    x: pos_x,
+                    y: pos_y,
+                    dx,
+                    dy,
+                } => self
+                    .wheel_at(*pos_x, *pos_y, *dx, *dy)
+                    .map(|_: FrameStats| ()),
+                UiTestStep::ScrollToNode { selector } => {
+                    self.scroll_to_node(selector).map(|_: FrameStats| ())
+                }
+                UiTestStep::ReplaceText { selector, text } => {
+                    self.replace_text(selector, text).map(|_: FrameStats| ())
+                }
+                UiTestStep::PressKeyChord { chord } => {
+                    self.press_chord(chord).map(|_: FrameStats| ())
+                }
+                UiTestStep::ImePreedit { text, cursor } => {
+                    self.ime_preedit(text, *cursor).map(|_: FrameStats| ())
+                }
+                UiTestStep::ImeCommit { text } => self.ime_commit(text).map(|_: FrameStats| ()),
+                UiTestStep::ImeDisable => self.ime_disable().map(|_: FrameStats| ()),
+                UiTestStep::WaitForSelector {
+                    selector,
+                    max_frames,
+                } => self
+                    .wait_until(selector, (*max_frames).max(1))
+                    .map(|_: AiLayoutNode| ()),
+                UiTestStep::WaitForText {
+                    selector,
+                    expected,
+                    exact,
+                    max_frames,
+                } => self
+                    .wait_for_text(selector.as_ref(), expected, *exact, *max_frames)
+                    .map(|_: usize| ()),
+                UiTestStep::WaitForIdle { max_frames } => {
+                    self.wait_for_idle(*max_frames).map(|_: usize| ())
+                }
+                UiTestStep::SetDpr { scale } => self.set_dpr(*scale).map(|_: FrameStats| ()),
+                UiTestStep::AssertBounds {
+                    selector,
+                    expected,
+                    tolerance_px,
+                } => self.assert_bounds(selector, *expected, *tolerance_px),
+                UiTestStep::AssertNoUiAnomaliesStrict => self.assert_no_ui_anomalies_strict(),
+                UiTestStep::AssertNoGhostDiff { channel_tolerance } => {
+                    self.assert_no_ghost_diff(*channel_tolerance)
+                }
+                UiTestStep::CaptureFailScreenshot { failed, path } => self
+                    .capture_failure_screenshot(*failed, path.as_deref())
+                    .map(|_: Option<String>| ()),
             };
             #[cfg(not(target_arch = "wasm32"))]
             let elapsed_us: u64 = started.elapsed().as_micros() as u64;

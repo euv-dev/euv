@@ -695,7 +695,7 @@ pub(crate) fn archive_directory_to_zip(
     write_zip_entries(output_zip, &entries)
 }
 
-/// Builds a deterministic pure-Rust gzipped POSIX ustar `.tar.gz` byte payload from explicit entries.
+/// Builds an uncompressed USTAR tar byte vector from `entries`.
 ///
 /// # Arguments
 ///
@@ -703,8 +703,8 @@ pub(crate) fn archive_directory_to_zip(
 ///
 /// # Returns
 ///
-/// - `io::Result<Vec<u8>>` - Gzip-compressed USTAR archive payload bytes.
-pub(crate) fn build_tar_gz_bytes(entries: &[TarEntryInput]) -> io::Result<Vec<u8>> {
+/// - `io::Result<Vec<u8>>` - Raw USTAR archive payload bytes.
+pub(crate) fn build_tar_bytes(entries: &[TarEntryInput]) -> io::Result<Vec<u8>> {
     let mut tar_bytes: Vec<u8> = Vec::new();
     for entry in entries.iter() {
         let mut norm_path: String = normalize_archive_entry_name(entry.get_archive_path());
@@ -732,6 +732,20 @@ pub(crate) fn build_tar_gz_bytes(entries: &[TarEntryInput]) -> io::Result<Vec<u8
         }
     }
     tar_bytes.resize(tar_bytes.len() + TAR_BLOCK_SIZE * 2, 0u8);
+    Ok(tar_bytes)
+}
+
+/// Builds a gzip-compressed USTAR tar archive from `entries`.
+///
+/// # Arguments
+///
+/// - `&[TarEntryInput]` - Ordered slice of file and directory entries.
+///
+/// # Returns
+///
+/// - `io::Result<Vec<u8>>` - Gzip-compressed USTAR archive payload bytes.
+pub(crate) fn build_tar_gz_bytes(entries: &[TarEntryInput]) -> io::Result<Vec<u8>> {
+    let tar_bytes: Vec<u8> = build_tar_bytes(entries)?;
     Ok(gzip_compress(&tar_bytes))
 }
 

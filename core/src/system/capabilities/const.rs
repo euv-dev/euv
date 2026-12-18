@@ -22,6 +22,10 @@ pub const NATIVE_ACTION_CLIPBOARD: &str = "clipboard";
 pub const NATIVE_ACTION_OPEN_URL: &str = "open_url";
 /// Native action kind for presenting or dismissing an embedded bottom-sheet WebView.
 pub const NATIVE_ACTION_WEBVIEW: &str = "webview";
+/// Native action kind for updating or cancelling an ongoing OS notification-bar progress entry.
+pub const NATIVE_ACTION_NOTIFY_PROGRESS: &str = "notify_progress";
+/// Native action kind for launching a downloaded local OS installer package (`.apk`, `.dmg`, `.exe`, `.deb`).
+pub const NATIVE_ACTION_INSTALL_PACKAGE: &str = "install_package";
 /// Action verb closing an active native bottom-sheet WebView.
 pub const WEBVIEW_ACTION_CLOSE: &str = "close";
 /// Action verb synchronizing an active native bottom-sheet WebView viewport geometry and opacity.
@@ -31,6 +35,68 @@ pub const WEBVIEW_ACTION_RELOAD: &str = "reload";
 
 /// Native clipboard action verb for writing UTF-8 text to the host system clipboard.
 pub(crate) const CLIPBOARD_ACTION_WRITE: &str = "write";
+/// State token indicating an active in-progress OS notification.
+pub(crate) const NOTIFY_PROGRESS_STATE_ACTIVE: &str = "active";
+/// State token indicating a completed OS notification.
+pub(crate) const NOTIFY_PROGRESS_STATE_DONE: &str = "done";
+/// State token indicating cancellation/dismissal of an OS notification.
+pub(crate) const NOTIFY_PROGRESS_STATE_CANCEL: &str = "cancel";
+/// Fallback notification identifier when a caller passes an empty identifier.
+pub(crate) const NOTIFY_PROGRESS_DEFAULT_ID: &str = "euv-update";
+/// XML entity escape for ampersand.
+#[cfg(target_os = "windows")]
+pub(crate) const CAP_XML_AMP: &str = "&amp;";
+/// XML entity escape for less-than.
+#[cfg(target_os = "windows")]
+pub(crate) const CAP_XML_LT: &str = "&lt;";
+/// XML entity escape for greater-than.
+#[cfg(target_os = "windows")]
+pub(crate) const CAP_XML_GT: &str = "&gt;";
+/// XML entity escape for double quote.
+#[cfg(target_os = "windows")]
+pub(crate) const CAP_XML_QUOT: &str = "&quot;";
+/// XML entity escape for apostrophe.
+#[cfg(target_os = "windows")]
+pub(crate) const CAP_XML_APOS: &str = "&apos;";
+/// Supported local installer package extensions accepted by `install_local_package`.
+pub(crate) const INSTALLER_ALLOWED_EXTS: [&str; 6] =
+    [".dmg", ".pkg", ".exe", ".msi", ".deb", ".apk"];
+/// macOS command displaying native Notification Center banners via AppleScript.
+#[cfg(target_os = "macos")]
+pub(crate) const OS_CMD_OSASCRIPT: &str = "osascript";
+/// macOS `osascript` inline expression switch.
+#[cfg(target_os = "macos")]
+pub(crate) const OS_CMD_OSASCRIPT_EVAL: &str = "-e";
+/// Linux command displaying freedesktop desktop notifications with synchronous replacement hints.
+#[cfg(target_os = "linux")]
+pub(crate) const OS_CMD_NOTIFY_SEND: &str = "notify-send";
+/// Linux application name reported to `notify-send`.
+#[cfg(target_os = "linux")]
+pub(crate) const OS_NOTIFY_APP_NAME: &str = "Euv";
+/// Windows PowerShell executable used to display WinRT toast notifications.
+#[cfg(target_os = "windows")]
+pub(crate) const OS_CMD_POWERSHELL: &str = "powershell";
+/// Windows PowerShell argument disabling profile scripts.
+#[cfg(target_os = "windows")]
+pub(crate) const OS_PS_NO_PROFILE: &str = "-NoProfile";
+/// Windows PowerShell argument disabling interactive prompts.
+#[cfg(target_os = "windows")]
+pub(crate) const OS_PS_NON_INTERACTIVE: &str = "-NonInteractive";
+/// Windows PowerShell argument setting window visibility.
+#[cfg(target_os = "windows")]
+pub(crate) const OS_PS_WINDOW_STYLE: &str = "-WindowStyle";
+/// Windows PowerShell hidden window style value.
+#[cfg(target_os = "windows")]
+pub(crate) const OS_PS_HIDDEN: &str = "Hidden";
+/// Windows PowerShell command switch.
+#[cfg(target_os = "windows")]
+pub(crate) const OS_PS_COMMAND: &str = "-Command";
+/// Windows WinRT toast indeterminate progress attribute value.
+#[cfg(target_os = "windows")]
+pub(crate) const OS_WIN_TOAST_INDETERMINATE: &str = "indeterminate";
+/// Fallback Windows toast tag when the notification identifier has no ASCII alphanumerics.
+#[cfg(target_os = "windows")]
+pub(crate) const OS_WIN_TOAST_DEFAULT_TAG: &str = "euvupd";
 /// Required HTTPS scheme prefix for validated external URLs.
 pub(crate) const URL_SCHEME_HTTPS: &str = "https://";
 /// Allowed HTTP scheme prefix for validated external URLs.

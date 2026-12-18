@@ -1,0 +1,996 @@
+use super::*;
+
+/// Safe optional accessors for `ReleaseAssetSelection`.
+impl ReleaseAssetSelection {
+    /// Returns the matched native installer asset, if any.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&ReleaseAsset>` - Matched installer asset.
+    #[must_use]
+    pub fn installer(&self) -> Option<&ReleaseAsset> {
+        let Self { installer, .. } = self;
+        installer.as_ref()
+    }
+
+    /// Returns the matched dynamic WASM asset, if any.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&ReleaseAsset>` - Matched WASM asset.
+    #[must_use]
+    pub fn wasm(&self) -> Option<&ReleaseAsset> {
+        let Self { wasm, .. } = self;
+        wasm.as_ref()
+    }
+
+    /// Returns the matched `SHA256SUMS.txt` asset, if any.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&ReleaseAsset>` - Matched checksums asset.
+    #[must_use]
+    pub fn checksums(&self) -> Option<&ReleaseAsset> {
+        let Self { checksums, .. } = self;
+        checksums.as_ref()
+    }
+}
+
+/// Platform target detection and display helpers for `ReleaseTarget`.
+impl ReleaseTarget {
+    /// Returns the compile-time target descriptor for the currently executing binary.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Current OS, CPU architecture, and simulator flag.
+    #[must_use]
+    pub fn current() -> Self {
+        current_release_target()
+    }
+
+    /// Formats a concise human-readable label such as `"MacOs arm64"` or `"Android aarch64"`.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted target label.
+    #[must_use]
+    pub fn label(&self) -> String {
+        if self.get_is_simulator() {
+            format!("{:?} {} (sim)", self.get_platform(), self.get_arch())
+        } else {
+            format!("{:?} {}", self.get_platform(), self.get_arch())
+        }
+    }
+}
+
+/// Parsing, comparison, and asset-selection helpers for `ReleaseInfo`.
+impl ReleaseInfo {
+    /// Parses a GitHub REST API `/releases/latest` JSON payload.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw GitHub release JSON string.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, String>` - Parsed release metadata or error string.
+    pub fn from_github_json(json_text: &str) -> Result<Self, String> {
+        parse_github_release_json(json_text)
+    }
+
+    /// Returns `true` when `candidate` is strictly newer than `current` under SemVer comparison.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Current version string.
+    /// - `&str` - Candidate release version or tag string.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an upgrade is available.
+    #[must_use]
+    pub fn is_newer(current: &str, candidate: &str) -> bool {
+        is_semver_newer(current, candidate)
+    }
+
+    /// Encodes a SemVer string into a monotonic `u64` (`>= 1`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Version or Git tag string.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Packed numeric version.
+    #[must_use]
+    pub fn version_code(raw: &str) -> u64 {
+        semver_to_u64(raw)
+    }
+
+    /// Parses a `SHA256SUMS.txt` document into a filename-to-digest map.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw checksums document text.
+    ///
+    /// # Returns
+    ///
+    /// - `BTreeMap<String, String>` - Lowercase SHA-256 hex digests keyed by filename.
+    #[must_use]
+    pub fn parse_sha256sums(text: &str) -> BTreeMap<String, String> {
+        parse_sha256sums_text(text)
+    }
+
+    /// Selects the matching installer, WASM dynamic update, and checksum assets for `target`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&ReleaseTarget` - Target platform descriptor.
+    ///
+    /// # Returns
+    ///
+    /// - `ReleaseAssetSelection` - Matched assets.
+    #[must_use]
+    pub fn select_assets(&self, target: &ReleaseTarget) -> ReleaseAssetSelection {
+        select_release_assets(self.get_assets(), target)
+    }
+
+    /// Formats a byte count into a compact human-readable label.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Byte count.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted byte size (`B`, `KB`, `MB`).
+    #[must_use]
+    pub fn format_bytes(bytes: u64) -> String {
+        format_byte_size(bytes)
+    }
+}
+
+/// Safe optional accessors and progress helpers for `ReleaseUpdateSnapshot`.
+impl ReleaseUpdateSnapshot {
+    /// Returns the parsed latest release metadata, if available.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&ReleaseInfo>` - Latest release descriptor.
+    #[must_use]
+    pub fn release(&self) -> Option<&ReleaseInfo> {
+        let Self { release, .. } = self;
+        release.as_ref()
+    }
+
+    /// Returns the active or most recent transfer artifact kind, if any.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ReleaseUpdateKind>` - Transfer artifact kind.
+    #[must_use]
+    pub fn active_kind(&self) -> Option<ReleaseUpdateKind> {
+        let Self { active_kind, .. } = self;
+        *active_kind
+    }
+
+    /// Returns normalized download progress in `0.0..=1.0`, or `0.0` when total size is unknown.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Normalized download fraction.
+    #[must_use]
+    pub fn progress_fraction(&self) -> f32 {
+        let total: u64 = self.get_total_bytes();
+        if total == 0 {
+            if matches!(
+                self.get_phase(),
+                ReleaseUpdatePhase::Verifying
+                    | ReleaseUpdatePhase::ReadyToInstall
+                    | ReleaseUpdatePhase::AppliedWasm
+                    | ReleaseUpdatePhase::Installing
+            ) {
+                1.0
+            } else {
+                0.0
+            }
+        } else {
+            ((self.get_downloaded_bytes() as f64) / (total as f64)).clamp(0.0, 1.0) as f32
+        }
+    }
+
+    /// Returns integer download percentage in `0..=100` when `total_bytes > 0`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u8>` - Percentage or `None` when indeterminate.
+    #[must_use]
+    pub fn progress_percent(&self) -> Option<u8> {
+        let total: u64 = self.get_total_bytes();
+        if total == 0 {
+            None
+        } else {
+            let pct: u64 = self
+                .get_downloaded_bytes()
+                .saturating_mul(100)
+                .checked_div(total)
+                .unwrap_or(0)
+                .min(100);
+            Some(pct as u8)
+        }
+    }
+
+    /// Returns `true` when a check, download, or verification is actively in progress.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the controller is currently busy.
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        matches!(
+            self.get_phase(),
+            ReleaseUpdatePhase::Checking
+                | ReleaseUpdatePhase::Downloading
+                | ReleaseUpdatePhase::Verifying
+        )
+    }
+
+    /// Returns `true` when `latest_version` is strictly newer than `current_version`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether a newer release was discovered.
+    #[must_use]
+    pub fn has_update(&self) -> bool {
+        is_semver_newer(self.get_current_version(), self.get_latest_version())
+    }
+}
+
+/// Lifecycle, check, download, WASM apply, and installer launch methods for `ReleaseUpdateController`.
+impl ReleaseUpdateController {
+    /// Creates a new idle `ReleaseUpdateController` bound to `repo_slug` (`"owner/repo"`) and `current_version`.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - GitHub repository slug (for example `"euv-dev/euv"`).
+    /// - `String` - Currently installed application semantic version.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Idle updater controller performing zero I/O until invoked.
+    #[must_use]
+    pub fn new(repo_slug: String, current_version: String) -> Self {
+        let download_dir: PathBuf = default_updates_dir(&repo_slug);
+        let notification_id: String = format!("update-{}", sanitize_path_segment(&repo_slug));
+        let mut snapshot: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+        snapshot.set_current_version(current_version.clone());
+        Self {
+            repo_slug,
+            current_version,
+            api_base_url: RELEASE_GITHUB_API_BASE.to_string(),
+            download_dir,
+            target: current_release_target(),
+            auto_install: true,
+            notification_id,
+            snapshot,
+            #[cfg(not(target_arch = "wasm32"))]
+            rx: None,
+            #[cfg(target_arch = "wasm32")]
+            web_queue: Rc::new(RefCell::new(Vec::new())),
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            last_notify_pct: None,
+            last_notify_ms: 0,
+            #[cfg(target_arch = "wasm32")]
+            generation: 0,
+        }
+    }
+
+    /// Overrides the GitHub REST API base URL (useful for mirrors or local test servers).
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Base URL without trailing slash.
+    pub fn set_api_base_url(&mut self, base_url: String) {
+        let Self { api_base_url, .. } = self;
+        *api_base_url = base_url.trim_end_matches('/').to_string();
+    }
+
+    /// Overrides the local download staging directory.
+    ///
+    /// # Arguments
+    ///
+    /// - `PathBuf` - Directory storing downloaded packages and staged `.wasm` updates.
+    pub fn set_download_dir(&mut self, dir: PathBuf) {
+        let Self { download_dir, .. } = self;
+        *download_dir = dir;
+    }
+
+    /// Overrides the target platform descriptor used when selecting installer assets.
+    ///
+    /// # Arguments
+    ///
+    /// - `ReleaseTarget` - Explicit target descriptor.
+    pub fn set_target(&mut self, target_val: ReleaseTarget) {
+        let Self { target, .. } = self;
+        *target = target_val;
+    }
+
+    /// Controls whether verified native installer downloads launch immediately upon completion.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to auto-launch installer after verification.
+    pub fn set_auto_install(&mut self, enabled: bool) {
+        let Self { auto_install, .. } = self;
+        *auto_install = enabled;
+    }
+
+    /// Registers a process-wide custom native HTTPS transport handler (for mobile hosts, downstream apps, or tests).
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<ReleaseHttpHandler>` - Handler to install, or `None` to restore the built-in desktop `curl` transport.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn register_http_handler(handler: Option<ReleaseHttpHandler>) {
+        if let Some(mut guard) = safe_rwlock_write(&EXTERNAL_RELEASE_HTTP_HANDLER) {
+            *guard = handler;
+        }
+    }
+
+    /// Returns a cloned copy of the latest immutable updater snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `ReleaseUpdateSnapshot` - Current state snapshot.
+    #[must_use]
+    pub fn snapshot(&self) -> ReleaseUpdateSnapshot {
+        let Self { snapshot, .. } = self;
+        snapshot.clone()
+    }
+
+    /// Returns `true` while a background check, download, or verification is active.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Busy flag.
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        let Self { snapshot, .. } = self;
+        snapshot.is_busy()
+    }
+
+    /// Starts an asynchronous check against GitHub Releases for the latest version.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the check started; `false` if already busy or `repo_slug` is invalid.
+    pub fn start_check(&mut self) -> bool {
+        let Self {
+            repo_slug,
+            api_base_url,
+            snapshot,
+            cancel_flag,
+            ..
+        } = self;
+        if snapshot.is_busy() {
+            return false;
+        }
+        if !is_valid_repo_slug(repo_slug) {
+            snapshot.set_phase(ReleaseUpdatePhase::Failed);
+            snapshot.set_error(UPDATER_ERR_INVALID_REPO.to_string());
+            return false;
+        }
+        let url: String = format!("{api_base_url}/repos/{repo_slug}/releases/latest");
+        let next_cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        *cancel_flag = Arc::clone(&next_cancel);
+        snapshot.set_phase(ReleaseUpdatePhase::Checking);
+        snapshot.set_error(String::new());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (tx, rx): (Sender<ReleaseUpdateEvent>, Receiver<ReleaseUpdateEvent>) = channel();
+            let Self { rx: rx_slot, .. } = self;
+            *rx_slot = Some(rx);
+            drop(spawn(move || {
+                let event: ReleaseUpdateEvent =
+                    match fetch_url_native(&url, None, true, &noop_progress, &next_cancel) {
+                        Ok(bytes) => match from_utf8(&bytes) {
+                            Ok(text) => match parse_github_release_json(text) {
+                                Ok(info) => ReleaseUpdateEvent::Checked(Box::new(info)),
+                                Err(err) => ReleaseUpdateEvent::Failed(err),
+                            },
+                            Err(err) => ReleaseUpdateEvent::Failed(format!("invalid UTF-8: {err}")),
+                        },
+                        Err(err) => ReleaseUpdateEvent::Failed(err),
+                    };
+                let _: Result<(), SendError<ReleaseUpdateEvent>> = tx.send(event);
+                notify_frame_needed();
+            }));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Self {
+                web_queue,
+                generation,
+                ..
+            } = self;
+            *generation = generation.wrapping_add(1);
+            let queue: WebUpdateEventQueue = Rc::clone(web_queue);
+            web_fetch_bytes(
+                url,
+                queue,
+                next_cancel,
+                |bytes: Vec<u8>, q: &WebUpdateEventQueue| {
+                    let event: ReleaseUpdateEvent = match from_utf8(&bytes) {
+                        Ok(text) => match parse_github_release_json(text) {
+                            Ok(info) => ReleaseUpdateEvent::Checked(Box::new(info)),
+                            Err(err) => ReleaseUpdateEvent::Failed(err),
+                        },
+                        Err(err) => ReleaseUpdateEvent::Failed(format!("invalid UTF-8: {err}")),
+                    };
+                    if let Ok(mut guard) = q.try_borrow_mut() {
+                        guard.push(event);
+                    }
+                },
+            );
+        }
+        notify_frame_needed();
+        true
+    }
+
+    /// Starts downloading the matched native installer or dynamic WASM artifact from the latest release.
+    ///
+    /// # Arguments
+    ///
+    /// - `ReleaseUpdateKind` - Whether to download the native installer or the dynamic `.wasm` asset.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the download started; `false` if busy or no matching asset exists.
+    pub fn start_download(&mut self, kind: ReleaseUpdateKind) -> bool {
+        if self.is_busy() {
+            return false;
+        }
+        let (asset, checksums_url, version): (ReleaseAsset, Option<String>, String) = {
+            let Self { snapshot, .. } = self;
+            let chosen: Option<ReleaseAsset> = match kind {
+                ReleaseUpdateKind::Installer => snapshot.get_selection().installer().cloned(),
+                ReleaseUpdateKind::WasmDynamic => snapshot.get_selection().wasm().cloned(),
+            };
+            let Some(found) = chosen else {
+                snapshot.set_phase(ReleaseUpdatePhase::Failed);
+                snapshot.set_error(UPDATER_ERR_NO_ASSET.to_string());
+                return false;
+            };
+            let sums: Option<String> = snapshot
+                .get_selection()
+                .checksums()
+                .map(|a: &ReleaseAsset| a.get_download_url().clone());
+            let ver: String = snapshot
+                .release()
+                .map(|r: &ReleaseInfo| r.get_version().clone())
+                .unwrap_or_else(|| snapshot.get_latest_version().clone());
+            (found, sums, ver)
+        };
+        let next_cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let asset_name: String = asset.get_name().clone();
+        let asset_url: String = asset.get_download_url().clone();
+        let declared_size: u64 = asset.get_size_bytes();
+        {
+            let Self {
+                snapshot,
+                cancel_flag,
+                last_notify_pct,
+                last_notify_ms,
+                ..
+            } = self;
+            *cancel_flag = Arc::clone(&next_cancel);
+            *last_notify_pct = None;
+            *last_notify_ms = 0;
+            snapshot.set_phase(ReleaseUpdatePhase::Downloading);
+            snapshot.set_active_kind(Some(kind));
+            snapshot.set_asset_name(asset_name.clone());
+            snapshot.set_downloaded_bytes(0);
+            snapshot.set_total_bytes(declared_size);
+            snapshot.set_local_path(String::new());
+            snapshot.set_sha256_verified(false);
+            snapshot.set_error(String::new());
+        }
+        self.emit_notification(
+            UPDATER_NOTIF_TITLE_DOWNLOADING,
+            UPDATER_NOTIF_BODY_PREPARING,
+            Some(0),
+            true,
+            true,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let base_dir: PathBuf = {
+                let Self { download_dir, .. } = self;
+                download_dir.join(sanitize_path_segment(&version))
+            };
+            let (tx, rx): (Sender<ReleaseUpdateEvent>, Receiver<ReleaseUpdateEvent>) = channel();
+            let Self { rx: rx_slot, .. } = self;
+            *rx_slot = Some(rx);
+            drop(spawn(move || {
+                let safe_file: String = sanitize_path_segment(&asset_name);
+                let dest_file: PathBuf = base_dir.join(&safe_file);
+                let tx_prog: Sender<ReleaseUpdateEvent> = tx.clone();
+                let name_prog: String = asset_name.clone();
+                let on_progress = move |done: u64, total: u64| {
+                    let effective_total: u64 = if total > 0 { total } else { declared_size };
+                    let _: Result<(), SendError<ReleaseUpdateEvent>> =
+                        tx_prog.send(ReleaseUpdateEvent::Progress {
+                            kind,
+                            asset_name: name_prog.clone(),
+                            downloaded_bytes: done,
+                            total_bytes: effective_total,
+                        });
+                    notify_frame_needed();
+                };
+                if let Err(err) = fetch_url_native(
+                    &asset_url,
+                    Some(&dest_file),
+                    false,
+                    &on_progress,
+                    &next_cancel,
+                ) {
+                    let ev: ReleaseUpdateEvent = if err == UPDATER_ERR_CANCELLED {
+                        ReleaseUpdateEvent::Cancelled
+                    } else {
+                        ReleaseUpdateEvent::Failed(err)
+                    };
+                    let _: Result<(), SendError<ReleaseUpdateEvent>> = tx.send(ev);
+                    notify_frame_needed();
+                    return;
+                }
+                let _: Result<(), SendError<ReleaseUpdateEvent>> =
+                    tx.send(ReleaseUpdateEvent::Verifying {
+                        kind,
+                        asset_name: asset_name.clone(),
+                    });
+                notify_frame_needed();
+                let raw_bytes: Vec<u8> = match fs::read(&dest_file) {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        let _: Result<(), SendError<ReleaseUpdateEvent>> =
+                            tx.send(ReleaseUpdateEvent::Failed(format!(
+                                "failed to read downloaded artifact: {err}"
+                            )));
+                        notify_frame_needed();
+                        return;
+                    }
+                };
+                let verified: bool = match verify_optional_sha256_native(
+                    &asset_name,
+                    &raw_bytes,
+                    checksums_url.as_deref(),
+                    &next_cancel,
+                ) {
+                    Ok(ok) => ok,
+                    Err(err) => {
+                        let _: io::Result<()> = fs::remove_file(&dest_file);
+                        let _: Result<(), SendError<ReleaseUpdateEvent>> =
+                            tx.send(ReleaseUpdateEvent::Failed(err));
+                        notify_frame_needed();
+                        return;
+                    }
+                };
+                let final_event: ReleaseUpdateEvent = match kind {
+                    ReleaseUpdateKind::Installer => ReleaseUpdateEvent::InstallerReady {
+                        version,
+                        asset_name,
+                        local_path: dest_file.to_string_lossy().into_owned(),
+                        sha256_verified: verified,
+                    },
+                    ReleaseUpdateKind::WasmDynamic => match extract_wasm_from_payload(&raw_bytes) {
+                        Ok(wasm_bytes) => {
+                            let stage_dir: PathBuf = base_dir.join(RELEASE_WASM_STAGE_DIR);
+                            let _: io::Result<()> = fs::create_dir_all(&stage_dir);
+                            let staged_file: PathBuf =
+                                stage_dir.join(format!("app{RELEASE_WASM_EXT}"));
+                            let _: io::Result<()> = fs::write(&staged_file, &wasm_bytes);
+                            ReleaseUpdateEvent::WasmReady {
+                                version,
+                                asset_name,
+                                local_path: staged_file.to_string_lossy().into_owned(),
+                                wasm_bytes,
+                                sha256_verified: verified,
+                            }
+                        }
+                        Err(err) => ReleaseUpdateEvent::Failed(err),
+                    },
+                };
+                let _: Result<(), SendError<ReleaseUpdateEvent>> = tx.send(final_event);
+                notify_frame_needed();
+            }));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: Option<String> = checksums_url;
+            let Self {
+                web_queue,
+                generation,
+                ..
+            } = self;
+            *generation = generation.wrapping_add(1);
+            let queue: WebUpdateEventQueue = Rc::clone(web_queue);
+            web_fetch_bytes(
+                asset_url.clone(),
+                queue,
+                next_cancel,
+                move |bytes: Vec<u8>, q: &WebUpdateEventQueue| {
+                    let event: ReleaseUpdateEvent = match kind {
+                        ReleaseUpdateKind::WasmDynamic => match extract_wasm_from_payload(&bytes) {
+                            Ok(wasm_bytes) => ReleaseUpdateEvent::WasmReady {
+                                version,
+                                asset_name,
+                                local_path: asset_url,
+                                wasm_bytes,
+                                sha256_verified: false,
+                            },
+                            Err(err) => ReleaseUpdateEvent::Failed(err),
+                        },
+                        ReleaseUpdateKind::Installer => ReleaseUpdateEvent::InstallerReady {
+                            version,
+                            asset_name,
+                            local_path: asset_url,
+                            sha256_verified: false,
+                        },
+                    };
+                    if let Ok(mut guard) = q.try_borrow_mut() {
+                        guard.push(event);
+                    }
+                },
+            );
+        }
+        notify_frame_needed();
+        true
+    }
+
+    /// Cancels any active check or download and dismisses its OS progress notification.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an active operation was cancelled.
+    pub fn cancel(&mut self) -> bool {
+        if !self.is_busy() {
+            return false;
+        }
+        let notif_id: String = {
+            let Self {
+                cancel_flag,
+                snapshot,
+                notification_id,
+                ..
+            } = self;
+            cancel_flag.store(true, Ordering::Release);
+            let next_phase: ReleaseUpdatePhase = if snapshot.release().is_some() {
+                if snapshot.has_update() {
+                    ReleaseUpdatePhase::Available
+                } else {
+                    ReleaseUpdatePhase::UpToDate
+                }
+            } else {
+                ReleaseUpdatePhase::Idle
+            };
+            snapshot.set_phase(next_phase);
+            snapshot.set_downloaded_bytes(0);
+            snapshot.set_error(String::new());
+            notification_id.clone()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { rx, .. } = self;
+            *rx = None;
+        }
+        let _: bool = cancel_progress_notification(&notif_id);
+        true
+    }
+
+    /// Clears any recorded applied dynamic WASM patch version after restoring the built-in slot.
+    pub fn clear_wasm_update(&mut self) {
+        let Self { snapshot, .. } = self;
+        snapshot.set_wasm_version(0);
+        if snapshot.get_phase() == ReleaseUpdatePhase::AppliedWasm {
+            let next_phase: ReleaseUpdatePhase = if snapshot.release().is_some() {
+                if snapshot.has_update() {
+                    ReleaseUpdatePhase::Available
+                } else {
+                    ReleaseUpdatePhase::UpToDate
+                }
+            } else {
+                ReleaseUpdatePhase::Idle
+            };
+            snapshot.set_phase(next_phase);
+            snapshot.set_detail(String::new());
+        }
+    }
+
+    /// Launches the OS installer for a downloaded `ReadyToInstall` package.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the installer was handed off to the OS (or browser URL on Web).
+    pub fn install_ready_package(&mut self) -> bool {
+        let local_path: String = {
+            let Self { snapshot, .. } = self;
+            snapshot.get_local_path().clone()
+        };
+        if local_path.is_empty() {
+            return false;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let launched: bool = open_external_url(&local_path);
+        #[cfg(not(target_arch = "wasm32"))]
+        let launched: bool = install_local_package(&local_path);
+        if launched {
+            let asset_name: String = {
+                let Self { snapshot, .. } = self;
+                snapshot.set_phase(ReleaseUpdatePhase::Installing);
+                snapshot.set_detail(UPDATER_NOTIF_BODY_INSTALLING.to_string());
+                snapshot.get_asset_name().clone()
+            };
+            self.emit_notification(
+                UPDATER_NOTIF_TITLE_READY,
+                &format!("Installing {asset_name}"),
+                Some(100),
+                false,
+                true,
+            );
+            true
+        } else {
+            let Self { snapshot, .. } = self;
+            snapshot.set_phase(ReleaseUpdatePhase::Failed);
+            snapshot.set_error(UPDATER_ERR_INSTALL_FAILED.to_string());
+            false
+        }
+    }
+
+    /// Non-blockingly drains background worker events, updates OS progress notifications, applies verified WASM updates, and auto-launches installers when configured.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&WasmDynamicManager>` - Optional dynamic WASM manager receiving verified `.wasm` hot updates.
+    /// - `&str` - Target dynamic slot identifier (defaults to `RELEASE_HOT_UPDATE_SLOT`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ReleaseUpdateSnapshot>` - Updated snapshot when state changed, or `None` when idle/unchanged.
+    pub fn poll(
+        &mut self,
+        wasm_mgr: Option<&WasmDynamicManager>,
+        slot_id: &str,
+    ) -> Option<ReleaseUpdateSnapshot> {
+        let mut events: Vec<ReleaseUpdateEvent> = Vec::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut disconnected: bool = false;
+            if let Self { rx: Some(rx), .. } = self {
+                loop {
+                    match rx.try_recv() {
+                        Ok(ev) => events.push(ev),
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => {
+                            disconnected = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if disconnected {
+                let Self { rx, .. } = self;
+                *rx = None;
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Self { web_queue, .. } = self;
+            if let Ok(mut guard) = web_queue.try_borrow_mut() {
+                events.append(&mut *guard);
+            }
+        }
+        if events.is_empty() {
+            return None;
+        }
+        for event in events.into_iter() {
+            self.apply_event(event, wasm_mgr, slot_id);
+        }
+        Some(self.snapshot())
+    }
+
+    /// Applies one drained `ReleaseUpdateEvent` to the controller state machine.
+    ///
+    /// # Arguments
+    ///
+    /// - `ReleaseUpdateEvent` - Event produced by the background worker or browser `fetch`.
+    /// - `Option<&WasmDynamicManager>` - Optional dynamic WASM manager.
+    /// - `&str` - Target dynamic WASM slot identifier.
+    fn apply_event(
+        &mut self,
+        event: ReleaseUpdateEvent,
+        wasm_mgr: Option<&WasmDynamicManager>,
+        slot_id: &str,
+    ) {
+        match event {
+            ReleaseUpdateEvent::Checked(info) => {
+                let Self {
+                    current_version,
+                    target,
+                    snapshot,
+                    ..
+                } = self;
+                let selection: ReleaseAssetSelection =
+                    select_release_assets(info.get_assets(), target);
+                let newer: bool = is_semver_newer(current_version, info.get_version());
+                let latest_ver: String = info.get_version().clone();
+                snapshot.set_latest_version(latest_ver);
+                snapshot.set_selection(selection);
+                snapshot.set_release(Some(*info));
+                snapshot.set_error(String::new());
+                snapshot.set_phase(if newer {
+                    ReleaseUpdatePhase::Available
+                } else {
+                    ReleaseUpdatePhase::UpToDate
+                });
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ReleaseUpdateEvent::Progress {
+                kind,
+                asset_name,
+                downloaded_bytes,
+                total_bytes,
+            } => {
+                let (pct, body): (Option<u8>, String) = {
+                    let Self { snapshot, .. } = self;
+                    snapshot.set_phase(ReleaseUpdatePhase::Downloading);
+                    snapshot.set_active_kind(Some(kind));
+                    snapshot.set_asset_name(asset_name.clone());
+                    snapshot.set_downloaded_bytes(downloaded_bytes);
+                    snapshot.set_total_bytes(total_bytes);
+                    let pct: Option<u8> = snapshot.progress_percent();
+                    let body: String = if total_bytes > 0 {
+                        format!(
+                            "{asset_name} · {} / {} ({}%)",
+                            format_byte_size(downloaded_bytes),
+                            format_byte_size(total_bytes),
+                            pct.unwrap_or(0),
+                        )
+                    } else {
+                        format!("{asset_name} · {}", format_byte_size(downloaded_bytes))
+                    };
+                    (pct, body)
+                };
+                self.emit_notification(UPDATER_NOTIF_TITLE_DOWNLOADING, &body, pct, true, false);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ReleaseUpdateEvent::Verifying { kind, asset_name } => {
+                {
+                    let Self { snapshot, .. } = self;
+                    snapshot.set_phase(ReleaseUpdatePhase::Verifying);
+                    snapshot.set_active_kind(Some(kind));
+                    snapshot.set_asset_name(asset_name);
+                }
+                self.emit_notification(
+                    UPDATER_NOTIF_TITLE_VERIFYING,
+                    UPDATER_NOTIF_BODY_VERIFYING,
+                    Some(100),
+                    true,
+                    true,
+                );
+            }
+            ReleaseUpdateEvent::InstallerReady {
+                version,
+                asset_name,
+                local_path,
+                sha256_verified,
+            } => {
+                let should_auto: bool = {
+                    let Self {
+                        snapshot,
+                        auto_install,
+                        ..
+                    } = self;
+                    snapshot.set_phase(ReleaseUpdatePhase::ReadyToInstall);
+                    snapshot.set_latest_version(version.clone());
+                    snapshot.set_asset_name(asset_name.clone());
+                    snapshot.set_local_path(local_path);
+                    snapshot.set_sha256_verified(sha256_verified);
+                    snapshot.set_detail(format!("Downloaded {asset_name} (v{version})"));
+                    *auto_install
+                };
+                if should_auto {
+                    let _: bool = self.install_ready_package();
+                } else {
+                    self.emit_notification(
+                        UPDATER_NOTIF_TITLE_READY,
+                        &format!("{asset_name} ready to install"),
+                        Some(100),
+                        false,
+                        true,
+                    );
+                }
+            }
+            ReleaseUpdateEvent::WasmReady {
+                version,
+                asset_name,
+                local_path,
+                wasm_bytes,
+                sha256_verified,
+            } => {
+                let ver_u64: u64 = semver_to_u64(&version);
+                let byte_label: String = format_byte_size(wasm_bytes.len() as u64);
+                let detail: String = apply_wasm_bytes(
+                    wasm_mgr,
+                    slot_id,
+                    &local_path,
+                    &wasm_bytes,
+                    &version,
+                    ver_u64,
+                    &byte_label,
+                );
+                {
+                    let Self { snapshot, .. } = self;
+                    snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
+                    snapshot.set_latest_version(version.clone());
+                    snapshot.set_asset_name(asset_name);
+                    snapshot.set_local_path(local_path);
+                    snapshot.set_sha256_verified(sha256_verified);
+                    snapshot.set_wasm_version(ver_u64);
+                    snapshot.set_detail(detail.clone());
+                }
+                self.emit_notification(UPDATER_NOTIF_TITLE_READY, &detail, Some(100), false, true);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ReleaseUpdateEvent::Cancelled => {
+                let _: bool = self.cancel();
+            }
+            ReleaseUpdateEvent::Failed(message) => {
+                {
+                    let Self { snapshot, .. } = self;
+                    snapshot.set_phase(ReleaseUpdatePhase::Failed);
+                    snapshot.set_error(message.clone());
+                }
+                self.emit_notification(UPDATER_NOTIF_TITLE_FAILED, &message, None, false, true);
+            }
+        }
+    }
+
+    /// Emits a throttled OS system notification reflecting the current updater status.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Notification title.
+    /// - `&str` - Notification body text.
+    /// - `Option<u8>` - Optional completion percentage (`0..=100`).
+    /// - `bool` - `true` while ongoing.
+    /// - `bool` - `true` to bypass throttling for lifecycle transitions.
+    fn emit_notification(
+        &mut self,
+        title: &str,
+        body: &str,
+        progress_percent: Option<u8>,
+        ongoing: bool,
+        force: bool,
+    ) {
+        let now_ms: u64 = context_monotonic_wall_ms().max(1);
+        let Self {
+            last_notify_pct,
+            last_notify_ms,
+            notification_id,
+            ..
+        } = self;
+        if !should_emit_update_notification(
+            *last_notify_pct,
+            *last_notify_ms,
+            progress_percent,
+            now_ms,
+            force,
+        ) {
+            return;
+        }
+        *last_notify_pct = progress_percent;
+        *last_notify_ms = now_ms;
+        let _: bool =
+            send_progress_notification(notification_id, title, body, progress_percent, ongoing);
+    }
+}

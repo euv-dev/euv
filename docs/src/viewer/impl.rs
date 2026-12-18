@@ -1511,3 +1511,89 @@ impl DocsViewerState {
         wasm_docs_resize_physical(phys_w, phys_h, dpr)
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+/// Lifecycle attachment helper for `WebDocsListener`.
+impl WebDocsListener {
+    /// Registers every configured DOM event name on its target and returns the owned handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Owned listener handle that detaches every registered callback on drop.
+    #[must_use]
+    pub(crate) fn attach(self) -> Self {
+        match &self {
+            Self::Window {
+                target,
+                events,
+                closure,
+            } => {
+                let cb: &Function = closure.as_ref().unchecked_ref();
+                for &event_name in *events {
+                    drop(target.add_event_listener_with_callback(event_name, cb));
+                }
+            }
+            Self::Document {
+                target,
+                events,
+                closure,
+            } => {
+                let cb: &Function = closure.as_ref().unchecked_ref();
+                for &event_name in *events {
+                    drop(target.add_event_listener_with_callback(event_name, cb));
+                }
+            }
+            Self::MediaQuery {
+                target,
+                events,
+                closure,
+            } => {
+                let cb: &Function = closure.as_ref().unchecked_ref();
+                for &event_name in *events {
+                    drop(target.add_event_listener_with_callback(event_name, cb));
+                }
+            }
+        }
+        self
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+/// Detaches owned browser DOM event listeners before dropping their backing `Closure` handles.
+impl Drop for WebDocsListener {
+    /// Removes every registered DOM event callback from its owning browser target.
+    fn drop(&mut self) {
+        match self {
+            Self::Window {
+                target,
+                events,
+                closure,
+            } => {
+                let cb: &Function = closure.as_ref().unchecked_ref();
+                for &event_name in *events {
+                    drop(target.remove_event_listener_with_callback(event_name, cb));
+                }
+            }
+            Self::Document {
+                target,
+                events,
+                closure,
+            } => {
+                let cb: &Function = closure.as_ref().unchecked_ref();
+                for &event_name in *events {
+                    drop(target.remove_event_listener_with_callback(event_name, cb));
+                }
+            }
+            Self::MediaQuery {
+                target,
+                events,
+                closure,
+            } => {
+                let cb: &Function = closure.as_ref().unchecked_ref();
+                for &event_name in *events {
+                    drop(target.remove_event_listener_with_callback(event_name, cb));
+                }
+            }
+        }
+    }
+}

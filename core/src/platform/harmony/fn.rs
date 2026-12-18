@@ -440,8 +440,11 @@ pub(crate) const fn harmony_cursor_to_pointer_style(cursor: CursorIcon) -> i32 {
         CursorIcon::Crosshair => HARMONY_POINTER_STYLE_CROSSHAIR,
         CursorIcon::Move => HARMONY_POINTER_STYLE_MOVE,
         CursorIcon::NotAllowed => HARMONY_POINTER_STYLE_FORBIDDEN,
-        CursorIcon::EwResize => HARMONY_POINTER_STYLE_WEST_EAST,
-        CursorIcon::NsResize => HARMONY_POINTER_STYLE_NORTH_SOUTH,
+        CursorIcon::EwResize
+        | CursorIcon::ColResize
+        | CursorIcon::EResize
+        | CursorIcon::WResize => HARMONY_POINTER_STYLE_WEST_EAST,
+        CursorIcon::NsResize | CursorIcon::RowResize => HARMONY_POINTER_STYLE_NORTH_SOUTH,
         CursorIcon::Grab => HARMONY_POINTER_STYLE_HAND_OPEN,
         CursorIcon::Grabbing => HARMONY_POINTER_STYLE_HAND_GRABBING,
     }
@@ -675,7 +678,8 @@ pub(crate) fn harmony_present_native_window(
         let win: *mut OhNativeWindow = native_window as *mut OhNativeWindow;
         // SAFETY: Invokes OpenHarmony `libnative_window.so` producer buffer lifecycle with verified pointers and guaranteed fence/mmap cleanup.
         unsafe {
-            if *cached_w != fb_w || *cached_h != fb_h {
+            let resized: bool = *cached_w != fb_w || *cached_h != fb_h;
+            if resized {
                 let _: i32 = OH_NativeWindow_NativeWindowHandleOpt(
                     win,
                     HARMONY_NW_OPT_SET_BUFFER_GEOMETRY,
@@ -751,7 +755,7 @@ pub(crate) fn harmony_present_native_window(
                     dst_w,
                     dst_h,
                     dst_stride,
-                    dirty_rect,
+                    None,
                 );
                 if needs_munmap {
                     let _: i32 = munmap(mapped_ptr, map_bytes);
@@ -762,7 +766,8 @@ pub(crate) fn harmony_present_native_window(
                     ERR_HARMONY_SURFACE_POST.to_string(),
                 ));
             }
-            let damage_rect: OhRegionRect = match dirty_rect {
+            let flush_dirty: Option<Rect> = if resized { None } else { dirty_rect };
+            let damage_rect: OhRegionRect = match flush_dirty {
                 Some(dirty_bounds) => OhRegionRect {
                     origin_x: dirty_bounds.get_x().floor().max(0.0) as i32,
                     origin_y: dirty_bounds.get_y().floor().max(0.0) as i32,
@@ -771,7 +776,7 @@ pub(crate) fn harmony_present_native_window(
                 },
                 None => OhRegionRect::default(),
             };
-            let region: OhRegion = if dirty_rect.is_some() {
+            let region: OhRegion = if flush_dirty.is_some() {
                 OhRegion {
                     rects: &damage_rect,
                     rect_number: 1,

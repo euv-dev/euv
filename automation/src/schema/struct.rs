@@ -1,5 +1,52 @@
 use super::*;
 
+/// Internal hit-test traversal snapshot used to rank and explain candidate nodes front-to-back.
+#[derive(Clone, Debug)]
+pub(crate) struct HitTestNodeRecord {
+    /// Retained scene node arena index.
+    pub(crate) node_index: u32,
+    /// Retained scene node generation.
+    pub(crate) generation: u32,
+    /// Retained node kind label.
+    pub(crate) kind: &'static str,
+    /// Semantic role label.
+    pub(crate) role: &'static str,
+    /// Optional test identifier.
+    pub(crate) test_id: Option<String>,
+    /// Optional redacted display label preview.
+    pub(crate) label: Option<String>,
+    /// Stacking z-index.
+    pub(crate) z_index: i32,
+    /// Whether this node was evaluated in the top-layer portal or fixed pass.
+    pub(crate) is_top_layer: bool,
+    /// Pre-order traversal rank.
+    pub(crate) preorder_rank: usize,
+    /// Front-to-back evaluation rank matching `LayoutEngine::hit_test_tree`.
+    pub(crate) eval_rank: usize,
+    /// Transformed and scroll-shifted logical screen-space bounds.
+    pub(crate) screen_bounds: Rect,
+    /// Effective ancestor clip rectangle if clipped.
+    pub(crate) clip_bounds: Option<Rect>,
+    /// Whether an ancestor was hidden with `Display::None`.
+    pub(crate) ancestor_hidden: bool,
+    /// Whether this node itself has `Display::None`.
+    pub(crate) self_display_none: bool,
+    /// Whether this node or an ancestor has `PointerEvents::None`.
+    pub(crate) pointer_events_none: bool,
+    /// Whether this node itself has `PointerEvents::None`.
+    pub(crate) self_pointer_events_none: bool,
+    /// Whether this node or an ancestor has opacity at or below `0.001`.
+    pub(crate) zero_opacity: bool,
+    /// Node opacity value.
+    pub(crate) opacity: f32,
+    /// Whether an unmeasured hint or unlaid-out zero bounds apply.
+    pub(crate) unmeasured: bool,
+    /// Whether the queried point was clipped away by an ancestor clip rectangle.
+    pub(crate) clipped_out: bool,
+    /// Whether the queried point falls inside `screen_bounds`.
+    pub(crate) contains_point: bool,
+}
+
 /// Serializable rectangle geometry `(x, y, width, height)` in logical or physical pixels.
 #[derive(Clone, Copy, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
 pub struct AiRect {
@@ -629,6 +676,14 @@ pub struct AiLayoutNode {
     /// Screen-space logical bounding rectangle (after ancestor scroll offsets).
     #[get(type(copy))]
     pub(crate) screen_bounds: AiRect,
+    /// Conservative logical paint bounding rectangle including transform, shadow, focus ring, and text overhang.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) paint_bounds: AiRect,
+    /// Whether this node's paint bounds intersected the latest rendered frame damage region.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) damage_intersected: bool,
     /// Raw laid-out bounding rectangle in parent flow space.
     #[get(type(copy))]
     pub(crate) layout_bounds: AiRect,
@@ -687,6 +742,18 @@ pub struct AiLayoutNode {
     /// Detailed typography and wrapping metadata.
     #[serde(default)]
     pub(crate) font: AiFontSummary,
+    /// Measured text layout metrics when this node is a measured `Text` or `Input` node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) text_metrics: Option<AiTextMetricsSummary>,
+    /// Caret, selection, and IME preedit geometry when this node is a measured `Input` node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) caret_selection: Option<AiCaretSelectionSummary>,
+    /// Focus ring geometry when this node defines a focus ring border.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) focus_ring: Option<AiFocusRingSummary>,
     /// Virtualized list scroll metrics when this node hosts virtualized rows.
     #[serde(default)]
     #[get(skip)]
@@ -912,6 +979,340 @@ pub struct AiSchemaResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[get(skip)]
     pub(crate) code: Option<String>,
+}
+
+/// Measured deterministic text layout summary attached to measured `Text` and `Input` nodes.
+#[derive(Clone, Copy, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiTextMetricsSummary {
+    /// Measured logical text block width in pixels.
+    #[get(type(copy))]
+    pub(crate) measured_width: f32,
+    /// Measured logical text block height in pixels.
+    #[get(type(copy))]
+    pub(crate) measured_height: f32,
+    /// Computed logical line height in pixels.
+    #[get(type(copy))]
+    pub(crate) line_height_px: f32,
+    /// Number of laid-out text lines.
+    #[get(type(copy))]
+    pub(crate) line_count: usize,
+    /// Whether the laid-out text was truncated or exceeded its container bounds.
+    #[get(type(copy))]
+    pub(crate) truncated: bool,
+}
+
+/// Caret, selection, and IME composition diagnostics exported for measured `Input` nodes.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AiCaretSelectionSummary {
+    /// Unicode scalar caret index within the input value.
+    #[get(type(copy))]
+    pub(crate) caret_char_index: usize,
+    /// Clamped UTF-8 byte offset of the caret within the input value.
+    #[get(type(copy))]
+    pub(crate) caret_byte_index: usize,
+    /// Whether the caret is currently focused and in its visible blink phase.
+    #[get(type(copy))]
+    pub(crate) caret_visible: bool,
+    /// Logical screen-space bounding rectangle of the caret when measurable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) caret_bounds: Option<AiRect>,
+    /// Inclusive starting Unicode scalar index of the active selection when non-empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) selection_start_char: Option<usize>,
+    /// Exclusive ending Unicode scalar index of the active selection when non-empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) selection_end_char: Option<usize>,
+    /// Logical screen-space bounding rectangles covering the active text selection.
+    pub(crate) selection_bounds: Vec<AiRect>,
+    /// Active IME composition string (redacted for sensitive inputs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) preedit_text: Option<String>,
+    /// Whether non-empty IME composition text is currently active.
+    #[get(type(copy))]
+    pub(crate) preedit_active: bool,
+    /// Whether the input allows multiple lines.
+    #[get(type(copy))]
+    pub(crate) multiline: bool,
+    /// Whether the input masks characters as a password field.
+    #[get(type(copy))]
+    pub(crate) password: bool,
+}
+
+/// Focus ring border geometry exported on focusable nodes and top-level debug diagnostics.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiFocusRingSummary {
+    /// Whether the owning node currently holds keyboard focus.
+    #[get(type(copy))]
+    pub(crate) active: bool,
+    /// Focus ring stroke width in logical pixels.
+    #[get(type(copy))]
+    pub(crate) width: f32,
+    /// Focus ring stroke color formatted as `#rrggbbaa`.
+    pub(crate) color_hex: String,
+    /// Outer logical screen-space bounding rectangle of the focus ring.
+    #[get(type(copy))]
+    pub(crate) bounds: AiRect,
+}
+
+/// Latest frame damage region normalized to logical viewport coordinates.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AiDamageSummary {
+    /// Whether the frame promoted to full-viewport damage.
+    #[get(type(copy))]
+    pub(crate) full_damage: bool,
+    /// Fraction of physical viewport area rasterized (`0.0..=1.0`).
+    #[get(type(copy))]
+    pub(crate) dirty_area_ratio: f32,
+    /// Diagnostic reason explaining any full-viewport redraw promotion.
+    pub(crate) full_redraw_reason: String,
+    /// Number of active disjoint damage rectangles recorded.
+    #[get(type(copy))]
+    pub(crate) active_rect_count: usize,
+    /// Aggregate damage bounding box in logical pixels when non-empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) bounds: Option<AiRect>,
+    /// Clamped disjoint damage rectangles in logical pixels.
+    pub(crate) rects: Vec<AiRect>,
+}
+
+/// Per-phase frame timing breakdown and submission path telemetry exported in debug diagnostics.
+#[derive(Clone, Copy, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AiFrameTimingSummary {
+    /// Whether opt-in per-phase timing instrumentation is enabled on the runtime.
+    #[get(type(copy))]
+    pub(crate) telemetry_enabled: bool,
+    /// Input polling and dispatch duration in microseconds.
+    #[get(type(copy))]
+    pub(crate) input_us: u64,
+    /// Reactive flush, animation tick, and damage collection duration in microseconds.
+    #[get(type(copy))]
+    pub(crate) reactive_us: u64,
+    /// Layout computation duration in microseconds.
+    #[get(type(copy))]
+    pub(crate) layout_us: u64,
+    /// Display-list compilation duration in microseconds.
+    #[get(type(copy))]
+    pub(crate) paint_list_us: u64,
+    /// Rasterization or GPU command encoding duration in microseconds.
+    #[get(type(copy))]
+    pub(crate) raster_us: u64,
+    /// Presentation duration in microseconds.
+    #[get(type(copy))]
+    pub(crate) present_us: u64,
+    /// Whether the frame executed the composite-only fast path.
+    #[get(type(copy))]
+    pub(crate) composite_only: bool,
+    /// Whether the frame executed on the GPU direct-draw path without a CPU RGBA mirror.
+    #[get(type(copy))]
+    pub(crate) gpu_direct_draw: bool,
+    /// Total CPU RGBA upload bytes emitted on the latest frame.
+    #[get(type(copy))]
+    pub(crate) cpu_rgba_upload_bytes: usize,
+}
+
+/// Last intercepted panic record exported inside `AiErrorBoundarySummary`.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiErrorBoundaryFaultSummary {
+    /// Monotonic boundary-local fault sequence number.
+    #[get(type(copy))]
+    pub(crate) sequence: u64,
+    /// Execution category where the panic was intercepted.
+    pub(crate) origin: String,
+    /// Human-readable scope or widget identifier.
+    pub(crate) scope: String,
+    /// Extracted panic payload message.
+    pub(crate) message: String,
+    /// Monotonic timestamp recorded in milliseconds.
+    #[get(type(copy))]
+    pub(crate) timestamp_ms: u64,
+}
+
+/// Active error boundary health and fault counter summary exported from `SceneTree`.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AiErrorBoundarySummary {
+    /// Arena index of the error boundary host node.
+    #[get(type(copy))]
+    pub(crate) node_index: u32,
+    /// Logical error boundary name.
+    pub(crate) name: String,
+    /// Current boundary state (`"Healthy"`, `"Degraded"`, or `"Tripped"`).
+    pub(crate) state: String,
+    /// Total faults caught across the boundary lifetime.
+    #[get(type(copy))]
+    pub(crate) total_faults: u64,
+    /// Consecutive faults since the last success or recovery.
+    #[get(type(copy))]
+    pub(crate) consecutive_faults: u32,
+    /// Total explicit recoveries back to `Healthy`.
+    #[get(type(copy))]
+    pub(crate) recoveries: u64,
+    /// Total guarded invocations that completed without panicking.
+    #[get(type(copy))]
+    pub(crate) successful_invocations: u64,
+    /// Number of recent fault records currently retained in history.
+    #[get(type(copy))]
+    pub(crate) history_len: usize,
+    /// Most recent intercepted fault record when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) last_fault: Option<AiErrorBoundaryFaultSummary>,
+}
+
+/// Single evaluated candidate node reported inside `AiHitTestExplanation`.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AiHitTestCandidate {
+    /// Retained scene node arena index.
+    #[get(type(copy))]
+    pub(crate) node_index: u32,
+    /// Retained scene node generation.
+    #[get(type(copy))]
+    pub(crate) generation: u32,
+    /// Retained node kind label.
+    pub(crate) kind: String,
+    /// Semantic role label.
+    pub(crate) role: String,
+    /// Author-declared test identifier when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) test_id: Option<String>,
+    /// Redacted accessibility label, text, or input value preview when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) label: Option<String>,
+    /// Stacking z-index.
+    #[get(type(copy))]
+    pub(crate) z_index: i32,
+    /// Whether this node participates in a top-layer portal or fixed pass.
+    #[get(type(copy))]
+    pub(crate) is_top_layer: bool,
+    /// Transformed and scroll-shifted logical screen-space bounds.
+    #[get(type(copy))]
+    pub(crate) screen_bounds: AiRect,
+    /// Effective ancestor clip rectangle when clipped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) clip_bounds: Option<AiRect>,
+    /// Pointer events participation policy (`"Auto"` or `"None"`).
+    pub(crate) pointer_events: String,
+    /// Node opacity in `[0.0, 1.0]`.
+    #[get(type(copy))]
+    pub(crate) opacity: f32,
+    /// Machine-readable hit-test classification for this candidate.
+    pub(crate) outcome: String,
+    /// Human- and AI-readable explanation for why this candidate hit or missed.
+    pub(crate) reason: String,
+}
+
+/// Structured hit-test trace explaining why a click at `(x, y)` hit a node or missed an optional target selector.
+#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AiHitTestExplanation {
+    /// Evaluated logical X coordinate.
+    #[get(type(copy))]
+    pub(crate) x: f32,
+    /// Evaluated logical Y coordinate.
+    #[get(type(copy))]
+    pub(crate) y: f32,
+    /// Authoritative live hit-test result from `LayoutEngine::hit_test_tree`.
+    pub(crate) hit: AiHitTestResult,
+    /// Optional target selector evaluated against the hit-test outcome.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) target_selector: Option<UiSelector>,
+    /// Arena index of the first node matched by `target_selector`, if found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) target_node_index: Option<u32>,
+    /// True when the hit node equals or descends from `target_node_index`.
+    #[get(type(copy))]
+    pub(crate) target_hit: bool,
+    /// Concise summary explaining the hit-test outcome.
+    pub(crate) summary: String,
+    /// Ordered front-to-back candidates covering `(x, y)` plus the optional target node.
+    pub(crate) candidates: Vec<AiHitTestCandidate>,
+}
+
+/// Comprehensive AI-friendly runtime diagnostics bundle combining timings, damage, reactive metrics, error boundaries, events, and anomalies.
+#[derive(Clone, Data, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AiDebugDiagnostics {
+    /// Protocol version tag (`"euv.ai.schema.v2"`).
+    pub(crate) protocol_version: String,
+    /// Latest rendered frame identifier.
+    #[get(type(copy))]
+    pub(crate) frame_id: u64,
+    /// Latest retained scene mutation revision.
+    #[get(type(copy))]
+    pub(crate) scene_revision: u64,
+    /// Active platform target label.
+    pub(crate) platform: String,
+    /// Window and viewport state.
+    pub(crate) window: AiWindowInfo,
+    /// Rendering, FPS, and layout summary metrics.
+    pub(crate) performance: AiPerfInfo,
+    /// Per-phase frame timing breakdown and backend submission flags.
+    #[get(type(copy))]
+    pub(crate) frame_timing: AiFrameTimingSummary,
+    /// Latest frame damage summary normalized to logical pixels.
+    pub(crate) damage: AiDamageSummary,
+    /// Live reactive signal, memo, effect, and scope counts.
+    #[get(type(copy))]
+    pub(crate) reactive: AiReactiveInfo,
+    /// Currently linked reactive dependency edges.
+    #[get(type(copy))]
+    pub(crate) reactive_live_edges: usize,
+    /// Monotonic total reactive dependency edge allocations.
+    #[get(type(copy))]
+    pub(crate) reactive_edge_alloc_count: u64,
+    /// Pointer, hover, focus, pressed, and cursor interaction snapshot.
+    pub(crate) interaction: AiInteractionInfo,
+    /// Active focus ring summary for the currently focused node, if configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) focus_ring: Option<AiFocusRingSummary>,
+    /// Ordered summaries of all active non-disposed error boundaries.
+    pub(crate) error_boundaries: Vec<AiErrorBoundarySummary>,
+    /// Recent chronological runtime event breadcrumbs.
+    pub(crate) recent_events: Vec<RuntimeEventBreadcrumb>,
+    /// Default unified UI anomaly audit report.
+    pub(crate) anomaly_report: UiAnomalyReport,
+    /// Total retained panic forensics records.
+    #[get(type(copy))]
+    pub(crate) panic_count: usize,
+    /// Optional full recursive layout tree when `include_layout_tree == true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) layout_tree: Option<AiLayoutNode>,
+    /// Optional hit-test explanation when coordinates were requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) hit_test: Option<AiHitTestExplanation>,
+}
+
+/// Outcome returned by fail-only or explicit redacted diagnostic screenshot capture requests.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiScreenshotCaptureResult {
+    /// True when a redacted PPM diagnostic artifact was written.
+    #[get(type(copy))]
+    pub(crate) captured: bool,
+    /// True when capture was gated to run only on failure.
+    #[get(type(copy))]
+    pub(crate) only_on_failure: bool,
+    /// Effective failure condition evaluated before writing the artifact.
+    #[get(type(copy))]
+    pub(crate) failed: bool,
+    /// Rendered frame identifier at capture time.
+    #[get(type(copy))]
+    pub(crate) frame_id: u64,
+    /// Output filesystem path when `captured == true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[get(skip)]
+    pub(crate) path: Option<String>,
+    /// Machine-readable capture status reason.
+    pub(crate) reason: String,
 }
 
 /// Stateless AI Schema v1/v2 protocol dispatcher and runtime inspector facade.

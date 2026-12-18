@@ -316,6 +316,10 @@ impl CompactPaintStyle {
             CursorIcon::NsResize => 7,
             CursorIcon::Grab => 8,
             CursorIcon::Grabbing => 9,
+            CursorIcon::ColResize => 10,
+            CursorIcon::RowResize => 11,
+            CursorIcon::EResize => 12,
+            CursorIcon::WResize => 13,
         }
     }
 
@@ -341,6 +345,10 @@ impl CompactPaintStyle {
             7 => CursorIcon::NsResize,
             8 => CursorIcon::Grab,
             9 => CursorIcon::Grabbing,
+            10 => CursorIcon::ColResize,
+            11 => CursorIcon::RowResize,
+            12 => CursorIcon::EResize,
+            13 => CursorIcon::WResize,
             _ => CursorIcon::Default,
         }
     }

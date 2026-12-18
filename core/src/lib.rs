@@ -72,21 +72,18 @@ use std::os::windows::io::AsRawHandle;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use std::process::Output;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 #[cfg(target_os = "android")]
 use std::ptr::copy_nonoverlapping;
 #[cfg(any(all(unix, not(target_os = "android")), windows))]
 use std::ptr::null;
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError, channel};
 #[cfg(any(test, windows, target_os = "android", target_os = "linux"))]
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::mpsc::{RecvTimeoutError, SendError, SyncSender, sync_channel};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 #[cfg(target_arch = "wasm32")]
 use std::sync::{Arc, OnceLock};
-#[cfg(any(test, windows, target_os = "android", target_os = "linux"))]
-#[cfg(not(target_arch = "wasm32"))]
-use std::thread::park;
 use std::{
     any::{Any, TypeId},
     borrow::Cow,
@@ -123,8 +120,8 @@ use std::{
     str::Lines,
     sync::{Arc, OnceLock},
     thread::{
-        Builder, JoinHandle, Thread, available_parallelism, current, park_timeout, sleep, spawn,
-        yield_now,
+        Builder, JoinHandle, Thread, available_parallelism, current, park, park_timeout, sleep,
+        spawn, yield_now,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -154,12 +151,12 @@ use {
 
 #[cfg(target_arch = "wasm32")]
 use {
-    js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array, global},
+    js_sys::{Array, ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array, global},
     wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure},
     web_sys::{
         self, CanvasRenderingContext2d, Document, DomRect, Element, HtmlCanvasElement, HtmlElement,
-        ImageData, MediaQueryList, Navigator, Performance, TextMetrics, WebGl2RenderingContext,
-        WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer, WebGlShader, WebGlTexture,
-        WebGlUniformLocation, WebGlVertexArrayObject, Window, window,
+        ImageData, MediaQueryList, Navigator, Performance, Response, TextMetrics,
+        WebGl2RenderingContext, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer,
+        WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, Window, window,
     },
 };

@@ -232,4 +232,121 @@ pub enum UiTestStep {
     AssertNoTextOverlap,
     /// Asserts the unified `UiAnomalyAuditor` finds zero errors under default rules.
     AssertNoUiAnomalies,
+    /// Double-clicks exact logical coordinates `(x, y)`.
+    DoubleClickAt {
+        /// Logical X coordinate.
+        x: f32,
+        /// Logical Y coordinate.
+        y: f32,
+    },
+    /// Moves pointer hover to exact logical coordinates `(x, y)`.
+    HoverAt {
+        /// Logical X coordinate.
+        x: f32,
+        /// Logical Y coordinate.
+        y: f32,
+    },
+    /// Dispatches a pointer wheel scroll `(dx, dy)` at exact logical coordinates `(x, y)`.
+    WheelAt {
+        /// Logical X coordinate.
+        x: f32,
+        /// Logical Y coordinate.
+        y: f32,
+        /// Horizontal scroll delta.
+        dx: f32,
+        /// Vertical scroll delta.
+        dy: f32,
+    },
+    /// Adjusts ancestor scroll offsets so the node matching `selector` becomes visible.
+    ScrollToNode {
+        /// Target locator.
+        selector: UiSelector,
+    },
+    /// Clears existing input text and enters replacement `text`.
+    ReplaceText {
+        /// Target input locator.
+        selector: UiSelector,
+        /// Replacement UTF-8 text.
+        text: String,
+    },
+    /// Parses and dispatches a `+`-delimited keyboard shortcut chord.
+    PressKeyChord {
+        /// Shortcut chord string (e.g. `"Ctrl+Shift+Z"`).
+        chord: String,
+    },
+    /// Dispatches an IME preedit string and optional cursor range.
+    ImePreedit {
+        /// Composition text.
+        text: String,
+        /// Optional `(start, end)` selection range.
+        #[serde(default)]
+        cursor: Option<(usize, usize)>,
+    },
+    /// Commits UTF-8 IME composition text.
+    ImeCommit {
+        /// Committed UTF-8 text.
+        text: String,
+    },
+    /// Disables the active IME composition session.
+    ImeDisable,
+    /// Waits up to `max_frames` frames until a visible node matches `selector`.
+    WaitForSelector {
+        /// Expected visible node locator.
+        selector: UiSelector,
+        /// Maximum frames to step.
+        #[serde(default)]
+        max_frames: usize,
+    },
+    /// Waits up to `max_frames` frames until `expected` text is observed.
+    WaitForText {
+        /// Optional scoping selector.
+        #[serde(default)]
+        selector: Option<UiSelector>,
+        /// Expected exact string or substring.
+        expected: String,
+        /// True to require exact match; false for substring match.
+        #[serde(default)]
+        exact: bool,
+        /// Maximum frames to step.
+        #[serde(default)]
+        max_frames: usize,
+    },
+    /// Waits up to `max_frames` frames until the runtime settles idle or stable.
+    WaitForIdle {
+        /// Maximum frames to step.
+        #[serde(default)]
+        max_frames: usize,
+    },
+    /// Updates display scale factor (DPR) while keeping logical viewport size unchanged.
+    SetDpr {
+        /// Target display scale factor clamped to `[0.5, 8.0]`.
+        scale: f32,
+    },
+    /// Asserts the first matching node's screen bounds lie within `tolerance_px` of `expected`.
+    AssertBounds {
+        /// Target node locator.
+        selector: UiSelector,
+        /// Expected logical screen bounds.
+        expected: AiRect,
+        /// Allowed per-edge tolerance in logical pixels.
+        #[serde(default)]
+        tolerance_px: f32,
+    },
+    /// Asserts the unified `UiAnomalyAuditor` finds zero errors under strict rules.
+    AssertNoUiAnomaliesStrict,
+    /// Asserts the live framebuffer has zero stale ghost pixels relative to a fresh redraw.
+    AssertNoGhostDiff {
+        /// Maximum allowed per-channel RGBA8 difference.
+        #[serde(default)]
+        channel_tolerance: u8,
+    },
+    /// Captures a redacted diagnostic PPM screenshot only when `failed == true`.
+    CaptureFailScreenshot {
+        /// Whether a failure occurred triggering capture.
+        #[serde(default)]
+        failed: bool,
+        /// Optional explicit output file path.
+        #[serde(default)]
+        path: Option<String>,
+    },
 }

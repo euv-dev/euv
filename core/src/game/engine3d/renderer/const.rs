@@ -26,9 +26,6 @@ pub(crate) const ENGINE3D_CALLER_COMPLETION_MASK: usize = !ENGINE3D_CALLER_PARKE
 /// Microsecond sleep between atomic 3D worker wake-generation and completion polls.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE3D_POOL_POLL_INTERVAL_US: u64 = 15;
-/// Maximum microsecond park interval for an idle 3D worker before it rechecks dispatch state.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const ENGINE3D_WORKER_PARK_TIMEOUT_US: u64 = 100_000;
 /// Diagnostic prefix emitted after cleanup when caller draining observed secondary panics.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE3D_SECONDARY_PANIC_REPORT: &str =

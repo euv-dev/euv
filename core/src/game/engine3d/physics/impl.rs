@@ -204,7 +204,10 @@ impl PhysicsWorld3D {
         let mut a_ang: Vec3 = alpha_val.get_angular_velocity();
         let mut b_ang: Vec3 = blue_val.get_angular_velocity();
         if vn < 0.0 {
-            let rest: f32 = alpha_val.get_restitution().min(blue_val.get_restitution());
+            let rest: f32 = alpha_val
+                .get_restitution()
+                .min(blue_val.get_restitution())
+                .max(0.0);
             let j_imp: f32 = -(1.0 + rest) * vn / inv_sum;
             let imp: Vec3 = normal.scale(j_imp);
             a_vel = a_vel.sub(imp.scale(alpha_val.get_inv_mass()));
@@ -215,9 +218,13 @@ impl PhysicsWorld3D {
                 let tangent: Vec3 = tangent_raw.scale(1.0 / tangent_len_sq.sqrt());
                 let vt: f32 = rel_v.dot(tangent);
                 let combined_friction: f32 =
-                    (alpha_val.get_friction() * blue_val.get_friction()).sqrt();
-                let jt: f32 =
-                    (-vt / inv_sum).clamp(-j_imp * combined_friction, j_imp * combined_friction);
+                    (alpha_val.get_friction().max(0.0) * blue_val.get_friction().max(0.0)).sqrt();
+                let max_jt: f32 = (j_imp * combined_friction).max(0.0);
+                let jt: f32 = if max_jt.is_finite() {
+                    (-vt / inv_sum).clamp(-max_jt, max_jt)
+                } else {
+                    0.0
+                };
                 let friction_imp: Vec3 = tangent.scale(jt);
                 a_vel = a_vel.sub(friction_imp.scale(alpha_val.get_inv_mass()));
                 b_vel = b_vel.add(friction_imp.scale(blue_val.get_inv_mass()));

@@ -690,6 +690,51 @@ pub(crate) fn uikit_set_display_link_paused(display_link: usize, paused: bool) {
     }
 }
 
+/// Releases a retained CoreGraphics `CGColorSpaceRef` pointer if non-zero.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `CGColorSpaceRef` pointer.
+pub(crate) fn ios_release_color_space(space: usize) {
+    if space != 0 {
+        // SAFETY: Releases a retained `CGColorSpaceRef` owned by `IosPlatform`.
+        unsafe {
+            CFRelease(space as *const c_void);
+        }
+    }
+}
+
+/// Releases a retained Objective-C UIKit object pointer if non-zero.
+///
+/// # Arguments
+///
+/// - `usize` - Raw Objective-C `id` pointer.
+pub(crate) fn ios_release_object(ptr: usize) {
+    if ptr != 0 {
+        // SAFETY: `sel_registerName("release\0")` returns a valid selector for retained UIKit objects.
+        let sel: *mut c_void =
+            unsafe { sel_registerName(UIKIT_SEL_RELEASE.as_ptr().cast::<c_char>()) };
+        let _: *mut c_void = uikit_send_ptr0(ptr as *mut c_void, sel);
+    }
+}
+
+/// Pauses, invalidates, and releases an attached `CADisplayLink*` pointer if non-zero.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `CADisplayLink*` pointer.
+pub(crate) fn ios_teardown_display_link(display_link: usize) {
+    if display_link == 0 {
+        return;
+    }
+    uikit_set_display_link_paused(display_link, true);
+    // SAFETY: `sel_registerName` resolves static `invalidate` selector for `CADisplayLink`.
+    let sel_inv: *mut c_void =
+        unsafe { sel_registerName(UIKIT_SEL_INVALIDATE.as_ptr().cast::<c_char>()) };
+    let _: *mut c_void = uikit_send_ptr0(display_link as *mut c_void, sel_inv);
+    ios_release_object(display_link);
+}
+
 /// Returns `true` when compiled for an iOS / iPadOS Simulator target where hardware `MTLDrawable.presentedTime` is unobservable.
 ///
 /// # Returns

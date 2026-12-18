@@ -65,6 +65,10 @@ pub struct UiConsistencySuiteReport {
     pub(crate) min_wcag_contrast_ratio: MeasuredValue<f64>,
     /// Violations of the single-fullscreen-button contract on viewport scenes.
     pub(crate) single_fullscreen_button_violations: MeasuredValue<u64>,
+    /// Violations where an action button sits on a separate line directly below a single-line input.
+    pub(crate) orphan_input_button_violations: MeasuredValue<u64>,
+    /// Count of styled cards containing an oversized interior vertical blank void.
+    pub(crate) interior_blank_void_count: MeasuredValue<u64>,
 }
 
 /// Suite 2 report covering hover invariance, route chrome reveal, smooth scroll, scrollbar grab, WebView Frame 0, portal stability, and 3D simulation invariants.
@@ -146,6 +150,8 @@ pub struct VisualQualitySuiteReport {
     pub(crate) gpu_validation_errors: MeasuredValue<u64>,
     /// Live browser/OS console error count (`Unobservable` in `headless_cpu` mode).
     pub(crate) console_errors: MeasuredValue<u64>,
+    /// Count of stale/ghost physical pixels diverging from a fresh full-redraw software reference after text update.
+    pub(crate) stale_ghost_pixel_count: MeasuredValue<u64>,
 }
 
 /// Container grouping all four verification suite reports under `VerifyProtocolReportV1`.
@@ -465,6 +471,26 @@ pub struct VerifyRuntimeTelemetryV1 {
     pub(crate) gpu_validation_errors: MeasuredValue<u64>,
     /// Live browser/OS console errors (`Unobservable` when no console sink is attached).
     pub(crate) console_errors: MeasuredValue<u64>,
+    /// Total currently mounted scene-tree error boundaries.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) error_boundary_count: usize,
+    /// Number of mounted scene-tree error boundaries currently in `Tripped` state.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) tripped_error_boundaries: usize,
+    /// Current live reactive signal count.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) reactive_live_signals: usize,
+    /// Current live reactive effect count.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) reactive_live_effects: usize,
+    /// Fraction of physical viewport area rasterized on the last frame (`0.0..=1.0`).
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) dirty_area_ratio: f32,
 }
 
 /// Structured panic forensics feed returned by `/euv/panic-forensics`.

@@ -1789,15 +1789,20 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 }
             }
         };
-        let btn_fill: Style = style! {
-            Width::Size(Length::Percent(100.0))
-        };
         let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);
+        let live_geo: ThemeGeometry = live_tok.get_geometry();
+        let slot_h: f32 = (live_geo.get_control_md() - 2.0 * CONTROL_INSET).max(24.0);
+        let slot_r: f32 = ThemeTokens::concentric_radius(live_geo.get_radius_md(), CONTROL_INSET);
+        let slot_btn_st: Style = style! {
+            Height::Size(Length::Number(slot_h))
+            Paint::Radius(Length::Number(slot_r))
+        };
         let node_id: NodeId = view! {
             EuvButton {
                 label: label
                 tokens: live_tok
-                style: btn_fill
+                small()
+                style: slot_btn_st
                 on_click: on_toggle_click
             }
         };
@@ -1809,8 +1814,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
         Layout::Overflow(Overflow::Hidden)
     };
     let row_style: Style = style! {
-        Flex::Grow(FlexFactor::One)
-        Width::Min(Length::Number(0.0))
+        Flex::Shrink(FlexFactor::None)
         Flex::AlignItems(AlignItems::Center)
     };
     let live_slot_label_style: Style = style! {
@@ -1888,24 +1892,29 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 EuvInput {
                     value: server_sig
                     placeholder: DYNAMIC_PROXY_SERVER_PLACEHOLDER
+                    trailing: view! {
+                        row {
+                            style: row_style
+                            bind_children: connect_btn_slot
+                        }
+                    }
                     tokens: tokens
                 }
                 EuvInput {
                     value: proxy_sig
                     placeholder: DYNAMIC_PROXY_URL_PLACEHOLDER
+                    trailing: view! {
+                        EuvButton {
+                            label: DYNAMIC_PROXY_BTN_PULL.to_string()
+                            tokens: tokens
+                            secondary()
+                            small()
+                            on_click: on_pull_now
+                        }
+                    }
                     tokens: tokens
                 }
                 EuvActionRow {
-                    row {
-                        style: row_style
-                        bind_children: connect_btn_slot
-                    }
-                    EuvButton {
-                        label: DYNAMIC_PROXY_BTN_PULL.to_string()
-                        tokens: tokens
-                        outline()
-                        on_click: on_pull_now
-                    }
                     EuvButton {
                         label: DYNAMIC_PROXY_BTN_ROLLBACK.to_string()
                         tokens: tokens

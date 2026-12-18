@@ -182,6 +182,15 @@ pub(crate) fn mount_reactive_local_card(tokens: ThemeTokens) -> NodeId {
         Text::Weight(FontWeight::SemiBold)
         Text::Color(palette.get_primary())
     };
+    let inc_btn: NodeId = EuvButton::new(REACTIVE_BTN_LOCAL_INC.to_string(), tokens)
+        .small()
+        .on_click(on_local_inc)
+        .mount();
+    let reset_btn: NodeId = EuvButton::new(REACTIVE_BTN_LOCAL_RESET.to_string(), tokens)
+        .ghost()
+        .small()
+        .on_click(on_local_reset)
+        .mount();
     view! {
         EuvCard {
             title: REACTIVE_LOCAL_CARD_TITLE.to_string()
@@ -196,22 +205,8 @@ pub(crate) fn mount_reactive_local_card(tokens: ThemeTokens) -> NodeId {
                 EuvInput {
                     value: local_note
                     placeholder: REACTIVE_LOCAL_PLACEHOLDER.to_string()
+                    trailing_actions: vec![inc_btn, reset_btn]
                     tokens: tokens
-                }
-                EuvActionRow {
-                    EuvButton {
-                        label: REACTIVE_BTN_LOCAL_INC.to_string()
-                        tokens: tokens
-                        small()
-                        on_click: on_local_inc
-                    }
-                    EuvButton {
-                        label: REACTIVE_BTN_LOCAL_RESET.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_local_reset
-                    }
                 }
             }
         }

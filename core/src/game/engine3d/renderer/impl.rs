@@ -55,9 +55,11 @@ impl Engine3dWorkerPool {
                     let slot: &Engine3dWorkerSlot = &shared_clone.slots[idx];
                     slot.alive.store(1, Ordering::Release);
                     loop {
+                        slot.spinning.store(true, Ordering::Release);
                         let mut spins: u32 = 0;
                         let job_ptr: usize = loop {
                             if shared_clone.shutdown.load(Ordering::Acquire) {
+                                slot.spinning.store(false, Ordering::SeqCst);
                                 slot.alive.store(0, Ordering::Release);
                                 return;
                             }
@@ -78,7 +80,15 @@ impl Engine3dWorkerPool {
                                 spin_loop();
                                 continue;
                             }
-                            park_timeout(Duration::from_micros(ENGINE3D_WORKER_PARK_TIMEOUT_US));
+                            slot.spinning.store(false, Ordering::SeqCst);
+                            if shared_clone.shutdown.load(Ordering::SeqCst)
+                                || slot.pending.load(Ordering::SeqCst) != 0
+                            {
+                                slot.spinning.store(true, Ordering::Release);
+                                continue;
+                            }
+                            park();
+                            slot.spinning.store(true, Ordering::Release);
                         };
                         // SAFETY: The winning compare-exchange exclusively claims this pointer, and the caller keeps `job` alive until this worker publishes completion.
                         let job: &Engine3dJob =
@@ -86,6 +96,7 @@ impl Engine3dWorkerPool {
                         let job_result: Result<(), Box<dyn Any + Send>> =
                             catch_unwind(AssertUnwindSafe(|| run_engine3d_job_loop(job)));
                         if job_result.is_err() {
+                            slot.spinning.store(false, Ordering::SeqCst);
                             slot.alive.store(0, Ordering::SeqCst);
                         }
                         let caller_thread: Thread = job.caller_thread.clone();
@@ -3028,8 +3039,6 @@ impl Renderer3D {
         let sun_dir: Vec3 = frame_context.sun.get_direction();
         let inv_sun: Vec3 = frame_context.inv_sun_dir;
         let soft_rays: [(Vec3, Vec3); 16] = frame_context.soft_shadow_rays;
-        let frame_idx_cur: usize = frame_context.frame_index;
-        let _: usize = frame_idx_cur;
         let gi_ring_offset: usize = 0;
         let mut local_depth_uninit: [MaybeUninit<f32>;
             ENGINE3D_TILE_MAX_PX * ENGINE3D_TILE_MAX_PX] =
@@ -3084,15 +3093,16 @@ impl Renderer3D {
                 }
                 continue;
             }
-            // SAFETY: Immediately fills all `t_pixels` elements with `0.0` / `u32::MAX` before creating initialized slices.
+            // SAFETY: `write_bytes` initializes all `t_pixels` elements (`0x00` -> `0.0_f32`, `0xFF` -> `u32::MAX`) before constructing `&mut` slices.
             let (local_depth, local_gtri): (&mut [f32], &mut [u32]) = unsafe {
                 let dp: *mut f32 = local_depth_uninit.as_mut_ptr().cast::<f32>();
                 let gp: *mut u32 = local_gtri_uninit.as_mut_ptr().cast::<u32>();
-                let ds: &mut [f32] = from_raw_parts_mut(dp, t_pixels);
-                let gs: &mut [u32] = from_raw_parts_mut(gp, t_pixels);
-                ds.fill(0.0);
-                gs.fill(u32::MAX);
-                (ds, gs)
+                dp.write_bytes(0, t_pixels);
+                gp.write_bytes(0xFF, t_pixels);
+                (
+                    from_raw_parts_mut(dp, t_pixels),
+                    from_raw_parts_mut(gp, t_pixels),
+                )
             };
             let px0_i: i32 = px0 as i32;
             let px1_last_i: i32 = (px1 - 1) as i32;
@@ -4875,6 +4885,9 @@ impl Renderer3D {
     #[must_use]
     fn box_pulse(coord: f32, edge_a: f32, edge_b: f32, filter_w: f32) -> f32 {
         let width: f32 = edge_b - edge_a;
+        if !width.is_finite() || width <= 0.0 {
+            return 0.0;
+        }
         if filter_w >= 1.0 {
             return width.clamp(0.0, 1.0);
         }
@@ -12588,7 +12601,8 @@ impl Renderer3D {
         let mut bloom_emitted: bool = false;
         let mut static_shadow_cache: u32 = u32::MAX;
         let mut dyn_shadow_cache: u32 = u32::MAX;
-        let use_stack_denoise: bool = rt_active && gw <= PROBE_ROW_STACK_CAP;
+        let use_stack_denoise: bool =
+            rt_active && inputs.denoise_probes && gw <= PROBE_ROW_STACK_CAP;
         let mut a_is_r0: bool = true;
         let mut run_scratch: RunScratch32 = RunScratch32 {
             depths: [1.0; 32],
@@ -12694,11 +12708,12 @@ impl Renderer3D {
                         };
                         if gy1 == gy0 { (v0, v0) } else { (v0, v_other) }
                     } else if rt_active {
-                        let grid: &RtProbeGridSoa = if !inputs.wide_denoised_probes.is_empty() {
-                            inputs.wide_denoised_probes
-                        } else {
-                            raw_probes
-                        };
+                        let grid: &RtProbeGridSoa =
+                            if inputs.denoise_probes && !inputs.wide_denoised_probes.is_empty() {
+                                inputs.wide_denoised_probes
+                            } else {
+                                raw_probes
+                            };
                         (grid.row_view(gy0, gw), grid.row_view(gy1, gw))
                     } else {
                         (scratch.buf_a.as_view(0), scratch.buf_a.as_view(0))
@@ -13671,6 +13686,7 @@ impl Renderer3D {
                     let mut refl: Vec3 = sky_horizon;
                     let mut gi_col: Vec3 = Vec3::zero();
                     let mut ao: f32 = 1.0;
+                    let mut view_in_opt: Option<Vec3> = None;
                     if rt_active {
                         let (gx0, gx1, fx): (usize, usize, f32) = if sub_x <= 0 && gx_cur == 0 {
                             (0, gw_max.min(1), 0.0)
@@ -13737,39 +13753,40 @@ impl Renderer3D {
                         if tri.do_refl {
                             if valid_matches > 0 {
                                 refl = rf_b;
-                            } else if depth < 32.0 {
-                                let origin: Vec3 = world_p_px.add(tri.shade_n.scale(0.08));
-                                let refl_dir: Vec3 =
-                                    raw_ray.normalize().reflect(tri.shade_n).normalize();
-                                let inv_refl: Vec3 = Ray3D::safe_inv_vec(refl_dir);
-                                edge_rays += 1;
-                                refl = match World3D::trace_closest_with_instances(
-                                    inputs.static_bvh,
-                                    inputs.dyn_instances,
-                                    inputs.local_bvhs,
-                                    (origin, refl_dir, inv_refl),
-                                    (0.08, 96.0),
-                                ) {
-                                    Some((_, hit_n, hit_mat)) => Self::shade_surface_hit(
-                                        hit_n,
-                                        hit_mat,
-                                        &frame_context.sun,
-                                        gi_active,
-                                    ),
-                                    None => Self::sample_sky_lut(
+                            } else {
+                                let ray_dir: Vec3 = raw_ray.normalize();
+                                view_in_opt = Some(ray_dir);
+                                let refl_dir: Vec3 = ray_dir.reflect(tri.shade_n).normalize();
+                                if depth < 32.0 {
+                                    let origin: Vec3 = world_p_px.add(tri.shade_n.scale(0.08));
+                                    let inv_refl: Vec3 = Ray3D::safe_inv_vec(refl_dir);
+                                    edge_rays += 1;
+                                    refl = match World3D::trace_closest_with_instances(
+                                        inputs.static_bvh,
+                                        inputs.dyn_instances,
+                                        inputs.local_bvhs,
+                                        (origin, refl_dir, inv_refl),
+                                        (0.08, 96.0),
+                                    ) {
+                                        Some((_, hit_n, hit_mat)) => Self::shade_surface_hit(
+                                            hit_n,
+                                            hit_mat,
+                                            &frame_context.sun,
+                                            gi_active,
+                                        ),
+                                        None => Self::sample_sky_lut(
+                                            inputs.sky_lut,
+                                            refl_dir,
+                                            &frame_context.sun,
+                                        ),
+                                    };
+                                } else {
+                                    refl = Self::sample_sky_lut(
                                         inputs.sky_lut,
                                         refl_dir,
                                         &frame_context.sun,
-                                    ),
-                                };
-                            } else {
-                                let refl_dir: Vec3 =
-                                    raw_ray.normalize().reflect(tri.shade_n).normalize();
-                                refl = Self::sample_sky_lut(
-                                    inputs.sky_lut,
-                                    refl_dir,
-                                    &frame_context.sun,
-                                );
+                                    );
+                                }
                             }
                         }
                         if gi_active && valid_matches > 0 {
@@ -13777,7 +13794,7 @@ impl Renderer3D {
                             ao = ao_b;
                         }
                     }
-                    let view_in: Vec3 = raw_ray.normalize();
+                    let view_in: Vec3 = view_in_opt.unwrap_or_else(|| raw_ray.normalize());
                     let view_to_cam: Vec3 = view_in.scale(-1.0);
                     let ndv_raw: f32 = tri.shade_n.dot(view_to_cam);
                     let ndv: f32 = ndv_raw.clamp(0.02, 1.0);
@@ -16647,18 +16664,12 @@ impl Renderer3D {
             || obj.get_material().get_surface_detail() == SurfaceDetailMode::OceanWater;
         if ctx.hiz_active && ctx.hiz_occluder_flags[vis_slot] == 0 && !skip_hiz_obj {
             let obj_bounds: AxisAlignedBox3D = obj.get_world_bounds();
-            let area_px: f32 = HiZPyramid::projected_screen_area_px(
+            if ctx.hiz_pyramid.is_bounds_micro_or_occluded(
                 obj_bounds,
                 &ctx.view_proj,
-                ctx.w_f,
-                ctx.h_f,
                 ctx.near_plane,
-            );
-            if area_px < NANITE_MIN_SCREEN_AREA_PX
-                || ctx
-                    .hiz_pyramid
-                    .is_bounds_occluded(obj_bounds, &ctx.view_proj, ctx.near_plane)
-            {
+                NANITE_MIN_SCREEN_AREA_PX,
+            ) {
                 out.hiz_culled_objects += 1;
                 return;
             }
@@ -16720,7 +16731,7 @@ impl Renderer3D {
             && ctx.frustum_on
             && let Some(nanite_dag) = ctx
                 .nanite_dags
-                .get(obj.get_mesh_id())
+                .get(resolved_mesh_id)
                 .and_then(Option::as_ref)
         {
             let hiz_opt: Option<&HiZPyramid> =
@@ -17255,20 +17266,8 @@ impl Renderer3D {
         quality: &RenderQualityConfig,
         out_pixels: &mut Vec<u8>,
     ) -> (u32, u32) {
-        let raw_scale: f32 = quality.get_resolution_scale();
-        let scale: f32 = if raw_scale.is_finite() {
-            raw_scale.clamp(0.40, 4.0)
-        } else {
-            1.0
-        };
-        let min_width: u32 = viewport_w.clamp(1, 240);
-        let min_height: u32 = viewport_h.clamp(1, 144);
-        let span_width: u32 = (((viewport_w as f32) * scale).round() as u32)
-            .max(min_width)
-            .min(4096);
-        let span_height: u32 = (((viewport_h as f32) * scale).round() as u32)
-            .max(min_height)
-            .min(4096);
+        let (span_width, span_height): (u32, u32) =
+            Self::resolve_render_dimensions(viewport_w, viewport_h, quality);
         let w_usize: usize = span_width as usize;
         let h_usize: usize = span_height as usize;
         let pixel_count: usize = w_usize * h_usize;
@@ -17655,13 +17654,18 @@ impl Renderer3D {
             if chunk_on {
                 let bmin: Vec3 = bounds.get_min();
                 let bmax: Vec3 = bounds.get_max();
-                let cx: f32 = cam_pos.get_x().clamp(bmin.get_x(), bmax.get_x());
-                let cy: f32 = cam_pos.get_y().clamp(bmin.get_y(), bmax.get_y());
-                let cz: f32 = cam_pos.get_z().clamp(bmin.get_z(), bmax.get_z());
-                let closest_dist_sq: f32 = Vec3::new(cx, cy, cz).sub(cam_pos).length_sq();
-                if closest_dist_sq > draw_dist_sq {
-                    culled_objects += 1;
-                    continue;
+                if bmin.get_x() <= bmax.get_x()
+                    && bmin.get_y() <= bmax.get_y()
+                    && bmin.get_z() <= bmax.get_z()
+                {
+                    let cx: f32 = cam_pos.get_x().clamp(bmin.get_x(), bmax.get_x());
+                    let cy: f32 = cam_pos.get_y().clamp(bmin.get_y(), bmax.get_y());
+                    let cz: f32 = cam_pos.get_z().clamp(bmin.get_z(), bmax.get_z());
+                    let closest_dist_sq: f32 = Vec3::new(cx, cy, cz).sub(cam_pos).length_sq();
+                    if closest_dist_sq > draw_dist_sq {
+                        culled_objects += 1;
+                        continue;
+                    }
                 }
             }
             if frustum_on && !frustum.intersects_bounds(&bounds) {
@@ -17921,8 +17925,11 @@ impl Renderer3D {
                 for &mesh_id in chunk.mesh_ids.iter() {
                     let _: bool = unique_meshes_scratch.insert(mesh_id);
                 }
-                chunk.tile_cursors.clear();
-                chunk.tile_cursors.resize(total_tiles, 0);
+                if chunk.tile_cursors.len() < total_tiles {
+                    chunk.tile_cursors.resize(total_tiles, 0);
+                } else {
+                    chunk.tile_cursors.truncate(total_tiles);
+                }
             }
             tile_offsets_scratch.clear();
             tile_offsets_scratch.reserve(total_tiles + 1);
@@ -17973,12 +17980,18 @@ impl Renderer3D {
                         }
                         let shaded_dst: *mut GShadeTri =
                             shaded_dst_base.as_mut_ptr::<GShadeTri>().add(tri_base);
-                        for (local_i, &shaded_rec) in chunk.shaded_tris.iter().enumerate() {
-                            let mut shifted_tri: GShadeTri = shaded_rec;
-                            if shifted_tri.smooth_idx != u32::MAX {
-                                shifted_tri.smooth_idx += smooth_base_u32;
+                        let shaded_len: usize = chunk.shaded_tris.len();
+                        if smooth_base_u32 == 0 {
+                            shaded_dst
+                                .copy_from_nonoverlapping(chunk.shaded_tris.as_ptr(), shaded_len);
+                        } else {
+                            for (local_i, &shaded_rec) in chunk.shaded_tris.iter().enumerate() {
+                                let mut shifted_tri: GShadeTri = shaded_rec;
+                                if shifted_tri.smooth_idx != u32::MAX {
+                                    shifted_tri.smooth_idx += smooth_base_u32;
+                                }
+                                shaded_dst.add(local_i).write(shifted_tri);
                             }
-                            shaded_dst.add(local_i).write(shifted_tri);
                         }
                         let raster_dst: *mut RasterTri2D =
                             raster_dst_base.as_mut_ptr::<RasterTri2D>().add(tri_base);
@@ -18131,7 +18144,12 @@ impl Renderer3D {
         }
         let sun_inv_dir: Vec3 = Ray3D::safe_inv_vec(sun_dir);
         let soft_shadow_rays: [(Vec3, Vec3); 16] = if rt_mode == RayTracingMode::FullPathTracedGi {
-            let sun_t1: Vec3 = sun_dir.cross(Vec3::new(0.0, 1.0, 0.0)).normalize();
+            let ref_up: Vec3 = if sun_dir.get_y().abs() > 0.99 {
+                Vec3::new(1.0, 0.0, 0.0)
+            } else {
+                Vec3::new(0.0, 1.0, 0.0)
+            };
+            let sun_t1: Vec3 = sun_dir.cross(ref_up).normalize();
             let sun_t2: Vec3 = sun_dir.cross(sun_t1).normalize();
             let mut table: [(Vec3, Vec3); 16] = [(sun_dir, sun_inv_dir); 16];
             for (slot, &(ox, oy)) in table.iter_mut().zip(SOFT_SHADOW_RING_16.iter()) {
@@ -18179,7 +18197,6 @@ impl Renderer3D {
             sun,
             inv_sun_dir: sun_inv_dir,
             soft_shadow_rays,
-            frame_index: cur_frame_idx,
             raytrace_mode: rt_mode,
             reflection_bounces: quality.get_reflection_bounces(),
             fog_on: quality.get_volumetric_fog(),
@@ -18543,34 +18560,39 @@ impl Renderer3D {
             if out_pixels.capacity() < byte_len {
                 out_pixels.reserve_exact(byte_len);
             }
-            {
-                let post_inputs: PostProcessInputs<'_> = PostProcessInputs {
-                    color_src: color_buffer.as_slice(),
-                    luma: luma_buffer.as_slice(),
-                    g_tri_idx: g_tri_idx.as_slice(),
-                    bloom: bloom_a.as_slice(),
-                    bloom_tile_active: bloom_tile_active.as_slice(),
-                    taa_history: aa_buffer.as_slice(),
-                };
-                let out_base: RawAddr = RawAddr::from_mut_ptr(out_pixels.as_mut_ptr());
-                let post_grain: usize = 4;
-                parallel_for_ranges(h_usize, post_grain, |y0: usize, y1: usize| {
-                    // SAFETY: `out_pixels` has capacity `>= byte_len`, `parallel_for_ranges` partitions `0..h_usize`
-                    // into disjoint row ranges, and `post_process_band` writes all `(y1 - y0) * w_usize * 4` bytes.
-                    unsafe {
-                        let band_ptr: *mut u8 = out_base.as_mut_ptr::<u8>().add(y0 * w_usize * 4);
-                        Self::post_process_band(
-                            (w_usize, h_usize, border_width, bh),
-                            &post_inputs,
-                            (use_fxaa, use_taa, bloom_effective),
-                            (y0, band_ptr, y1 - y0),
-                        );
-                    }
-                });
-            }
-            // SAFETY: `parallel_for_ranges` has joined and initialized every byte in `0..byte_len`.
-            unsafe {
-                out_pixels.set_len(byte_len);
+            if !use_fxaa && !use_taa && !bloom_effective {
+                out_pixels.extend_from_slice(&color_buffer[..byte_len]);
+            } else {
+                {
+                    let post_inputs: PostProcessInputs<'_> = PostProcessInputs {
+                        color_src: color_buffer.as_slice(),
+                        luma: luma_buffer.as_slice(),
+                        g_tri_idx: g_tri_idx.as_slice(),
+                        bloom: bloom_a.as_slice(),
+                        bloom_tile_active: bloom_tile_active.as_slice(),
+                        taa_history: aa_buffer.as_slice(),
+                    };
+                    let out_base: RawAddr = RawAddr::from_mut_ptr(out_pixels.as_mut_ptr());
+                    let post_grain: usize = 4;
+                    parallel_for_ranges(h_usize, post_grain, |y0: usize, y1: usize| {
+                        // SAFETY: `out_pixels` has capacity `>= byte_len`, `parallel_for_ranges` partitions `0..h_usize`
+                        // into disjoint row ranges, and `post_process_band` writes all `(y1 - y0) * w_usize * 4` bytes.
+                        unsafe {
+                            let band_ptr: *mut u8 =
+                                out_base.as_mut_ptr::<u8>().add(y0 * w_usize * 4);
+                            Self::post_process_band(
+                                (w_usize, h_usize, border_width, bh),
+                                &post_inputs,
+                                (use_fxaa, use_taa, bloom_effective),
+                                (y0, band_ptr, y1 - y0),
+                            );
+                        }
+                    });
+                }
+                // SAFETY: `parallel_for_ranges` has joined and initialized every byte in `0..byte_len`.
+                unsafe {
+                    out_pixels.set_len(byte_len);
+                }
             }
         }
         if rt_step > 0 {
@@ -18819,17 +18841,88 @@ impl Renderer3D {
         (pixels, false)
     }
 
-    /// Renders `world` directly into a bounded zero-allocation `RenderBufferPool` slot tagged with `fence_id`.
+    /// Computes finite, clamped internal render dimensions `(width, height)` for `(viewport_w, viewport_h)` and `quality`.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable 3D renderer.
+    /// - `u32` - Requested viewport width in pixels.
+    /// - `u32` - Requested viewport height in pixels.
+    /// - `&RenderQualityConfig` - Quality configuration supplying `resolution_scale`.
+    ///
+    /// # Returns
+    ///
+    /// - `(u32, u32)` - Clamped `(width, height)` dimensions bounded to `4096x4096`.
+    #[must_use]
+    fn resolve_render_dimensions(
+        viewport_w: u32,
+        viewport_h: u32,
+        quality: &RenderQualityConfig,
+    ) -> (u32, u32) {
+        let raw_scale: f32 = quality.get_resolution_scale();
+        let scale: f32 = if raw_scale.is_finite() {
+            raw_scale.clamp(0.40, 4.0)
+        } else {
+            1.0
+        };
+        let min_width: u32 = viewport_w.clamp(1, 240);
+        let min_height: u32 = viewport_h.clamp(1, 144);
+        let width_val: u32 = (((viewport_w as f32) * scale).round() as u32)
+            .max(min_width)
+            .min(4096);
+        let height_val: u32 = (((viewport_h as f32) * scale).round() as u32)
+            .max(min_height)
+            .min(4096);
+        (width_val, height_val)
+    }
+
+    /// Publishes `scratch` RGBA8 bytes into `output_image` (reusing exclusive storage) and stores `scratch` back in `rgba_scratch`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Output image width in pixels.
+    /// - `u32` - Output image height in pixels.
+    /// - `Vec<u8>` - Rendered RGBA8 pixel buffer borrowed from `rgba_scratch`.
+    ///
+    /// # Returns
+    ///
+    /// - `ImageBuffer` - Shared handle pointing to the published RGBA8 frame.
+    #[must_use]
+    fn finalize_output_image(
+        &mut self,
+        width_val: u32,
+        height_val: u32,
+        scratch: Vec<u8>,
+    ) -> ImageBuffer {
+        let Self {
+            rgba_scratch,
+            output_image,
+            ..
+        } = self;
+        *rgba_scratch = scratch;
+        let byte_len: usize = rgba_scratch.len();
+        if output_image.get_width() != width_val
+            || output_image.get_height() != height_val
+            || output_image.get_pixels().len() != byte_len
+        {
+            let shared: Arc<[u8]> = Arc::from(rgba_scratch.as_slice());
+            *output_image = ImageBuffer::new(width_val, height_val, shared);
+        } else {
+            let pixels: &mut [u8] = Arc::make_mut(&mut output_image.pixels);
+            pixels.copy_from_slice(rgba_scratch.as_slice());
+        }
+        ImageBuffer::new(width_val, height_val, Arc::clone(&output_image.pixels))
+    }
+
+    /// Renders `world` directly into a bounded zero-allocation `RenderBufferPool` lease.
+    ///
+    /// # Arguments
+    ///
     /// - `&mut World3D` - Open-world 3D scene graph.
     /// - `u32` - Target viewport width in logical pixels.
     /// - `u32` - Target viewport height in logical pixels.
     /// - `&RenderQualityConfig` - Runtime quality settings.
-    /// - `&RenderBufferPool` - Bounded CPU output buffer pool.
-    /// - `u64` - Submission fence value guarding reclamation.
+    /// - `&RenderBufferPool` - Bounded output frame pool.
+    /// - `u64` - Fence value guarding reclamation of the returned lease.
     ///
     /// # Returns
     ///
@@ -18844,11 +18937,8 @@ impl Renderer3D {
         pool: &RenderBufferPool,
         fence_id: u64,
     ) -> Option<PooledFrameLease> {
-        let scale: f32 = quality.get_resolution_scale().clamp(0.40, 4.0);
-        let min_width: u32 = viewport_w.clamp(1, 240);
-        let min_height: u32 = viewport_h.clamp(1, 144);
-        let width_val: u32 = ((viewport_w as f32 * scale).round() as u32).max(min_width);
-        let height_val: u32 = ((viewport_h as f32 * scale).round() as u32).max(min_height);
+        let (width_val, height_val): (u32, u32) =
+            Self::resolve_render_dimensions(viewport_w, viewport_h, quality);
         let mut lease: PooledFrameLease = pool.acquire(width_val, height_val, fence_id)?;
         let (rw, rh): (u32, u32) = self.render_world_into_vec(
             world,
@@ -18963,7 +19053,7 @@ impl Renderer3D {
         {
             world.ensure_bvh();
         }
-        let entry_index: f32 = alpha.clamp(0.0, 1.0);
+        let entry_index: f32 = safe_clamp_f32(alpha, 0.0, 1.0);
         let prev_snap: &World3DSnapshot = snapshots.get_prev_state();
         let curr_snap: &World3DSnapshot = snapshots.get_curr_state();
         let cam_cut: bool = curr_snap.get_camera_cut();
@@ -19000,10 +19090,9 @@ impl Renderer3D {
                 let continuous: bool = prev.get_visible()
                     && prev.get_object_index() == obj_idx
                     && prev.get_teleport_epoch() == curr.get_teleport_epoch();
-                if continuous {
-                    blended_tr = prev
-                        .get_transform()
-                        .lerp_shortest_angle(curr.get_transform(), entry_index);
+                let prev_tr: Transform3D = prev.get_transform();
+                if continuous && prev_tr != blended_tr {
+                    blended_tr = prev_tr.lerp_shortest_angle(blended_tr, entry_index);
                 }
             }
             let Some((orig_tr, orig_wb, mesh_id, is_dyn)) =
@@ -19098,24 +19187,7 @@ impl Renderer3D {
         };
         let (width_val, height_val): (u32, u32) =
             self.render_world_into_vec(world, viewport_w, viewport_h, quality, &mut scratch);
-        let Self {
-            rgba_scratch,
-            output_image,
-            ..
-        } = self;
-        *rgba_scratch = scratch;
-        let byte_len: usize = rgba_scratch.len();
-        if output_image.get_width() != width_val
-            || output_image.get_height() != height_val
-            || output_image.get_pixels().len() != byte_len
-        {
-            let shared: Arc<[u8]> = Arc::from(rgba_scratch.as_slice());
-            *output_image = ImageBuffer::new(width_val, height_val, shared);
-        } else {
-            let pixels: &mut [u8] = Arc::make_mut(&mut output_image.pixels);
-            pixels.copy_from_slice(rgba_scratch.as_slice());
-        }
-        ImageBuffer::new(width_val, height_val, Arc::clone(&output_image.pixels))
+        self.finalize_output_image(width_val, height_val, scratch)
     }
 
     /// Renders `world` into the persistent internal `rgba_scratch` buffer, eliminating per-frame output heap allocations.
@@ -19246,10 +19318,13 @@ impl Renderer3D {
         viewport_h: u32,
         quality: &RenderQualityConfig,
     ) -> ImageBuffer {
-        let mut out_pixels: Vec<u8> = Vec::new();
+        let mut scratch: Vec<u8> = {
+            let Self { rgba_scratch, .. } = self;
+            take(rgba_scratch)
+        };
         let (dst_w, dst_h): (u32, u32) =
-            self.render_world_tsr_into_vec(world, viewport_w, viewport_h, quality, &mut out_pixels);
-        ImageBuffer::new(dst_w, dst_h, out_pixels)
+            self.render_world_tsr_into_vec(world, viewport_w, viewport_h, quality, &mut scratch);
+        self.finalize_output_image(dst_w, dst_h, scratch)
     }
 
     /// Renders `world` at sub-native resolution and writes the TSR-reconstructed native frame directly into a bounded zero-allocation `RenderBufferPool` slot.

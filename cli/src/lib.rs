@@ -55,7 +55,7 @@ use std::{
     net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     num::{NonZeroUsize, TryFromIntError},
     path::{Component, Path, PathBuf, StripPrefixError},
-    process::{self, Child, Command, ExitStatus, Output, Stdio},
+    process::{self, Child, ChildStdin, Command, ExitStatus, Output, Stdio},
     str::{Chars, SplitWhitespace, Utf8Error, from_utf8},
     string::FromUtf8Error,
     sync::{
@@ -88,7 +88,7 @@ use {
         GraphicsBackend, ImportedAnimationClip3D, ImportedModel3D, ImportedScene3D,
         MemoryGltfResolver, Mesh3D, MeshLodChain, ModelImporter3D, PbrMaterial,
         PlatformCapabilities, PlatformKind, PrincipledMaterial3D, ReleaseActivatedEvent,
-        ReleaseManifest, RenderConfig, RenderMode, Renderer, RouteManifest,
+        ReleaseInfo, ReleaseManifest, RenderConfig, RenderMode, Renderer, RouteManifest,
         SSE_EVENT_RELEASE_ACTIVATED, SafeSync, SceneGraph3D, SceneNode3D, WASM_EXPORT_ABI,
         WASM_EXPORT_RENDER, WasmDynamicError, WasmExecutionOutput, WasmParsedModule,
         WasmSandboxConfig,

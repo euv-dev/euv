@@ -485,12 +485,8 @@ impl DirtyRectSet {
                     bounds.get_width() + logical_halo * 2.0,
                     bounds.get_height() + logical_halo * 2.0,
                 );
-                let expanded_phys: Rect = Rect::new(
-                    (expanded_logical.get_x() * safe_scale).floor(),
-                    (expanded_logical.get_y() * safe_scale).floor(),
-                    (expanded_logical.get_width() * safe_scale).ceil(),
-                    (expanded_logical.get_height() * safe_scale).ceil(),
-                );
+                let expanded_phys: Rect =
+                    SceneTree::scale_logical_to_phys_rect(expanded_logical, safe_scale);
                 let should_expand: bool =
                     region.get_is_dirty() || self.intersects_rect(expanded_phys);
                 if should_expand {

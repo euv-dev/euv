@@ -44,3 +44,15 @@ pub(crate) const WIN32_THREAD_PRIORITY_BELOW_NORMAL: i32 = -1;
 /// Windows `THREAD_PRIORITY_LOWEST` priority level for bulk background indexing and disk scans.
 #[cfg(windows)]
 pub(crate) const WIN32_THREAD_PRIORITY_LOWEST: i32 = -2;
+
+/// POSIX `PRIO_PROCESS` selector passed to `setpriority` (adjusts the calling NPTL thread on Linux and Android).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const POSIX_PRIO_PROCESS: i32 = 0;
+
+/// POSIX nice increment applied to media and interactive resource workers on Linux and Android.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const POSIX_NICE_MEDIA: i32 = 4;
+
+/// POSIX nice increment applied to bulk background resource workers on Linux and Android.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const POSIX_NICE_BACKGROUND: i32 = 10;

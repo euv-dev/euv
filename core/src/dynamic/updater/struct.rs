@@ -1,0 +1,142 @@
+use super::*;
+
+/// Single downloadable file attached to a GitHub release.
+#[derive(Clone, Data, Debug, Default, Eq, New, PartialEq)]
+pub struct ReleaseAsset {
+    /// Asset filename (for example `EuvShowcase-0.73.25-macos-arm64.dmg`).
+    pub(crate) name: String,
+    /// Direct HTTPS download URL (`browser_download_url`).
+    pub(crate) download_url: String,
+    /// Declared byte size from GitHub release metadata.
+    #[get(type(copy))]
+    pub(crate) size_bytes: u64,
+    /// Declared MIME content type.
+    pub(crate) content_type: String,
+}
+
+/// Parsed metadata for a GitHub release.
+#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+pub struct ReleaseInfo {
+    /// Git tag name (for example `v0.73.25`).
+    pub(crate) tag_name: String,
+    /// Normalized semantic version without leading `v`.
+    pub(crate) version: String,
+    /// Release display title.
+    pub(crate) title: String,
+    /// Markdown release notes body.
+    pub(crate) notes: String,
+    /// Public GitHub release HTML URL.
+    pub(crate) html_url: String,
+    /// ISO-8601 publication timestamp string.
+    pub(crate) published_at: String,
+    /// Whether the release is marked as a prerelease.
+    #[get(type(copy))]
+    pub(crate) prerelease: bool,
+    /// Ordered list of attached downloadable assets.
+    pub(crate) assets: Vec<ReleaseAsset>,
+}
+
+/// Target operating system and CPU architecture used to pick the right release installer.
+#[derive(Clone, Data, Debug, Default, Eq, New, PartialEq)]
+pub struct ReleaseTarget {
+    /// Active platform family.
+    #[get(type(copy))]
+    pub(crate) platform: PlatformKind,
+    /// Normalized CPU architecture string (`aarch64`, `x86_64`, `arm`, `wasm32`).
+    pub(crate) arch: String,
+    /// `true` when running inside an iOS/iPadOS simulator.
+    #[get(type(copy))]
+    pub(crate) is_simulator: bool,
+}
+
+/// Matched installer, dynamic WASM, and checksum assets selected for a `ReleaseTarget`.
+#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+pub struct ReleaseAssetSelection {
+    /// Best-matching native installer or package for the active platform and architecture.
+    #[get(skip)]
+    pub(crate) installer: Option<ReleaseAsset>,
+    /// Best-matching dynamic `.wasm` or `-web-wasm.tar.gz` asset.
+    #[get(skip)]
+    pub(crate) wasm: Option<ReleaseAsset>,
+    /// Optional `SHA256SUMS.txt` checksum manifest.
+    #[get(skip)]
+    pub(crate) checksums: Option<ReleaseAsset>,
+}
+
+/// Immutable UI-facing snapshot of `ReleaseUpdateController` state.
+#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+pub struct ReleaseUpdateSnapshot {
+    /// Current updater lifecycle phase.
+    #[get(type(copy))]
+    pub(crate) phase: ReleaseUpdatePhase,
+    /// Currently installed application version.
+    pub(crate) current_version: String,
+    /// Latest discovered release version, if checked.
+    pub(crate) latest_version: String,
+    /// Latest parsed release metadata, if checked.
+    #[get(skip)]
+    pub(crate) release: Option<ReleaseInfo>,
+    /// Matched assets for the active target platform.
+    pub(crate) selection: ReleaseAssetSelection,
+    /// Artifact kind of the active or most recent transfer.
+    #[get(skip)]
+    pub(crate) active_kind: Option<ReleaseUpdateKind>,
+    /// Filename of the active or most recent asset.
+    pub(crate) asset_name: String,
+    /// Bytes downloaded so far during an active transfer.
+    #[get(type(copy))]
+    pub(crate) downloaded_bytes: u64,
+    /// Total expected bytes (`0` when unknown).
+    #[get(type(copy))]
+    pub(crate) total_bytes: u64,
+    /// Local filesystem path of the downloaded installer or staged `.wasm` file.
+    pub(crate) local_path: String,
+    /// Whether SHA-256 verification passed against `SHA256SUMS.txt`.
+    #[get(type(copy))]
+    pub(crate) sha256_verified: bool,
+    /// Monotonic numeric version of the applied dynamic WASM patch (`0` when none).
+    #[get(type(copy))]
+    pub(crate) wasm_version: u64,
+    /// Human-readable status summary.
+    pub(crate) detail: String,
+    /// Human-readable error message when `phase == Failed`.
+    pub(crate) error: String,
+}
+
+/// Non-blocking GitHub Release updater managing version checks, streaming downloads, SHA-256 checks, WASM hot updates, OS notifications, and installer launch.
+#[derive(CustomDebug)]
+pub struct ReleaseUpdateController {
+    /// GitHub repository slug (`"owner/repo"`).
+    pub(crate) repo_slug: String,
+    /// Currently installed version string.
+    pub(crate) current_version: String,
+    /// GitHub REST API base URL (defaults to `https://api.github.com`).
+    pub(crate) api_base_url: String,
+    /// Directory storing downloaded installers and staged `.wasm` payloads.
+    pub(crate) download_dir: PathBuf,
+    /// Target platform descriptor used for asset matching.
+    pub(crate) target: ReleaseTarget,
+    /// Automatically launches the native installer immediately after verification when `true`.
+    pub(crate) auto_install: bool,
+    /// Stable OS notification identifier for in-place progress updates.
+    pub(crate) notification_id: String,
+    /// Latest immutable snapshot reflected into UI signals.
+    pub(crate) snapshot: ReleaseUpdateSnapshot,
+    /// Native background worker receiver (`None` when idle).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[debug(skip)]
+    pub(crate) rx: Option<Receiver<ReleaseUpdateEvent>>,
+    /// Web browser async fetch event queue.
+    #[cfg(target_arch = "wasm32")]
+    #[debug(skip)]
+    pub(crate) web_queue: WebUpdateEventQueue,
+    /// Shared cooperative cancellation flag for the active transfer.
+    pub(crate) cancel_flag: Arc<AtomicBool>,
+    /// Last emitted OS notification percentage for throttling.
+    pub(crate) last_notify_pct: Option<u8>,
+    /// Last emitted OS notification wall-clock timestamp in milliseconds.
+    pub(crate) last_notify_ms: u64,
+    /// Monotonic generation counter ignoring stale browser fetch callbacks.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) generation: u64,
+}

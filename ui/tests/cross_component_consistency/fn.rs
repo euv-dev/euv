@@ -1535,3 +1535,772 @@ fn euv_button_unifies_rectangular_corner_radius_across_sizes() {
     assert_eq!(large_r, expected);
     assert_eq!(icon_r, CornerRadius::all(RADIUS_PILL));
 }
+
+fn find_first_kind_input(tree: &SceneTree, root: NodeId) -> Option<NodeId> {
+    let mut stack: Vec<NodeId> = vec![root];
+    while let Some(nid) = stack.pop() {
+        let Some(node) = tree.get_node(nid) else {
+            continue;
+        };
+        if matches!(node.get_kind(), NodeKind::Input(_)) {
+            return Some(nid);
+        }
+        for child in tree.children_vec(nid).into_iter().rev() {
+            stack.push(child);
+        }
+    }
+    None
+}
+
+fn find_first_a11y_role_in_subtree(
+    tree: &SceneTree,
+    root: NodeId,
+    role: A11yRole,
+) -> Option<NodeId> {
+    let mut stack: Vec<NodeId> = vec![root];
+    while let Some(nid) = stack.pop() {
+        let Some(node) = tree.get_node(nid) else {
+            continue;
+        };
+        if node
+            .a11y_props_ref()
+            .is_some_and(|props: &A11yProps| props.get_role() == role)
+        {
+            return Some(nid);
+        }
+        for child in tree.children_vec(nid).into_iter().rev() {
+            stack.push(child);
+        }
+    }
+    None
+}
+
+fn assert_trailing_inline_and_disjoint(
+    tree: &SceneTree,
+    wrapper: NodeId,
+    trailing_btn: NodeId,
+    multiline: bool,
+) {
+    let input_id: NodeId = find_first_kind_input(tree, wrapper).expect("inner input missing");
+    let wrap_b: Rect = tree
+        .get_node(wrapper)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let in_node: &SceneNode = tree.get_node(input_id).unwrap();
+    let in_b: Rect = in_node.get_layout_box().get_bounds();
+    let in_content: Rect = in_node.get_layout_box().get_content_bounds();
+    let btn_b: Rect = tree
+        .get_node(trailing_btn)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    assert!(in_b.get_width() > 0.0);
+    assert!(btn_b.get_width() > 0.0);
+    assert!(btn_b.get_height() > 0.0);
+    assert!(in_b.right() <= btn_b.get_x() + 0.5);
+    assert!(in_content.right() <= btn_b.get_x() - SPACE_SM + 0.5);
+    assert!(btn_b.right() <= wrap_b.right() + 0.5);
+    assert!(btn_b.get_y() >= wrap_b.get_y() - 0.5);
+    assert!(btn_b.bottom() <= wrap_b.bottom() + 0.5);
+    if !multiline {
+        let in_cy: f32 = in_b.get_y() + in_b.get_height() * 0.5;
+        let btn_cy: f32 = btn_b.get_y() + btn_b.get_height() * 0.5;
+        assert!((in_cy - btn_cy).abs() <= 2.5);
+    } else {
+        assert!(btn_b.bottom() >= wrap_b.bottom() - CONTROL_INSET - 4.0);
+    }
+}
+
+#[test]
+fn euv_input_trailing_fill_and_icon_buttons_never_overlap_or_wrap_across_widths() {
+    for &(vw, mode) in &[
+        (260_u32, ThemeMode::Light),
+        (320_u32, ThemeMode::Dark),
+        (768_u32, ThemeMode::Light),
+        (1440_u32, ThemeMode::Dark),
+    ] {
+        ReactiveRuntime::reset();
+        let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, mode);
+        let mounted_theme: UiThemeState = theme.clone();
+        let tokens: ThemeTokens = theme.current_tokens();
+        let geo: ThemeGeometry = tokens.get_geometry();
+        let pal: ThemePalette = tokens.get_palette();
+        let value: Signal<String> = Signal::new("x".repeat(200));
+        let root_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let fill_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let icon_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let tall_root_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let tall_btn_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let r_cap: Rc<Cell<NodeId>> = Rc::clone(&root_ref);
+        let f_cap: Rc<Cell<NodeId>> = Rc::clone(&fill_ref);
+        let i_cap: Rc<Cell<NodeId>> = Rc::clone(&icon_ref);
+        let tr_cap: Rc<Cell<NodeId>> = Rc::clone(&tall_root_ref);
+        let tb_cap: Rc<Cell<NodeId>> = Rc::clone(&tall_btn_ref);
+        let mut app: App = headless_app(vw, 240);
+        let _: NodeId = app.mount(move || {
+            provide_theme(mounted_theme);
+            let fill_btn: NodeId = EuvButton::new("Go".to_string(), tokens)
+                .secondary()
+                .small()
+                .fill(true)
+                .mount();
+            let icon_btn: NodeId = EuvButton::new("X".to_string(), tokens)
+                .ghost()
+                .size(EuvButtonSize::Icon)
+                .mount();
+            f_cap.set(fill_btn);
+            i_cap.set(icon_btn);
+            let inp: NodeId = EuvInput::new(value, "Secret endpoint".to_string(), tokens)
+                .password(true)
+                .trailing(fill_btn)
+                .trailing_action(icon_btn)
+                .mount();
+            r_cap.set(inp);
+            let tall_btn: NodeId = EuvButton::new("Run".to_string(), tokens).mount();
+            tb_cap.set(tall_btn);
+            let wrap_override: Style = style! {
+                Height::Size(Length::Number(48.0))
+                Flex::Wrap(FlexWrap::Wrap)
+            };
+            let tall_inp: NodeId = EuvInput::new(value, "Tall input".to_string(), tokens)
+                .style(wrap_override)
+                .trailing(tall_btn)
+                .mount();
+            tr_cap.set(tall_inp);
+            let col_st: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_SM))
+            };
+            view! {
+                column {
+                    style: col_st
+                    { inp }
+                    { tall_inp }
+                }
+            }
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        let expected_h: f32 = (geo.get_control_md() - 2.0 * CONTROL_INSET).max(24.0);
+        let expected_r: f32 = ThemeTokens::concentric_radius(geo.get_radius_md(), CONTROL_INSET);
+        let inner_input_id: NodeId = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let root_id: NodeId = root_ref.get();
+                let fill_id: NodeId = fill_ref.get();
+                let icon_id: NodeId = icon_ref.get();
+                assert_trailing_inline_and_disjoint(tree, root_id, fill_id, false);
+                assert_trailing_inline_and_disjoint(tree, root_id, icon_id, false);
+                assert_trailing_inline_and_disjoint(
+                    tree,
+                    tall_root_ref.get(),
+                    tall_btn_ref.get(),
+                    false,
+                );
+                let fill_b: Rect = tree
+                    .get_node(fill_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_bounds();
+                let icon_b: Rect = tree
+                    .get_node(icon_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_bounds();
+                let tall_b: Rect = tree
+                    .get_node(tall_btn_ref.get())
+                    .unwrap()
+                    .get_layout_box()
+                    .get_bounds();
+                assert!(fill_b.right() <= icon_b.get_x() + 0.5);
+                assert!(icon_b.get_height() <= expected_h + 0.5);
+                assert!((icon_b.get_width() - icon_b.get_height()).abs() <= 0.5);
+                assert!(tall_b.get_height() <= 48.0 - 2.0 * CONTROL_INSET + 0.5);
+                let fill_r: f32 = tree
+                    .get_node(fill_id)
+                    .unwrap()
+                    .style_ref()
+                    .get_paint()
+                    .get_radius()
+                    .get_top_left();
+                let icon_r: f32 = tree
+                    .get_node(icon_id)
+                    .unwrap()
+                    .style_ref()
+                    .get_paint()
+                    .get_radius()
+                    .get_top_left();
+                assert!((fill_r - expected_r).abs() <= 0.5);
+                assert!(icon_r >= RADIUS_PILL * 0.5);
+                find_first_kind_input(tree, root_id).unwrap()
+            },
+            NodeId::default(),
+        );
+        let in_b: Rect = node_bounds(&app, inner_input_id);
+        let wid: WindowId = app.get_window_state().get_id();
+        let tap: PointerEvent = PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(in_b.get_x() + 10.0, in_b.get_y() + in_b.get_height() * 0.5),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        );
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, tap));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, tap));
+        let _: FrameStats = app.step_frame().unwrap();
+        let focused_border: Color = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(root_ref.get())
+                    .unwrap()
+                    .style_ref()
+                    .get_paint()
+                    .get_border()
+                    .get_color()
+            },
+            COLOR_TRANSPARENT,
+        );
+        assert_eq!(focused_border, pal.get_ring());
+        let outside: PointerEvent = PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(2.0, 220.0),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        );
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, outside));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, outside));
+        let _: FrameStats = app.step_frame().unwrap();
+        let blurred_border: Color = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(root_ref.get())
+                    .unwrap()
+                    .style_ref()
+                    .get_paint()
+                    .get_border()
+                    .get_color()
+            },
+            COLOR_TRANSPARENT,
+        );
+        assert_eq!(blurred_border, pal.surface(SurfaceRole::Card).get_border());
+        clear_provided_theme();
+    }
+}
+
+#[test]
+fn all_input_components_support_inline_trailing_slot_without_overlap_or_wrap() {
+    for &vw in &[320_u32, 960_u32] {
+        ReactiveRuntime::reset();
+        let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+        let mounted_theme: UiThemeState = theme.clone();
+        let tokens: ThemeTokens = theme.current_tokens();
+        let long_text: String = "alpha-beta-gamma-".repeat(12);
+        let ta_sig: Signal<String> = Signal::new(long_text.clone());
+        let sb_sig: Signal<String> = Signal::new(long_text.clone());
+        let ac_sig: Signal<String> = Signal::new(long_text.clone());
+        let m1_sig: Signal<String> = Signal::new(long_text.clone());
+        let m2_sig: Signal<String> = Signal::new(long_text.clone());
+        let ig_sig: Signal<String> = Signal::new(long_text);
+        let tags_sig: Signal<Vec<String>> = Signal::new(vec!["ui".to_string()]);
+        let num_sig: Signal<i64> = Signal::new(4);
+        let sel_sig: Signal<usize> = Signal::new(0);
+        let sel_open: Signal<bool> = Signal::new(true);
+        let refs: Rc<RefCell<Vec<(NodeId, NodeId, bool)>>> = Rc::new(RefCell::new(Vec::new()));
+        let tag_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let tbl_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let num_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let sel_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let refs_cap: Rc<RefCell<Vec<(NodeId, NodeId, bool)>>> = Rc::clone(&refs);
+        let tag_cap: Rc<Cell<NodeId>> = Rc::clone(&tag_ref);
+        let tbl_cap: Rc<Cell<NodeId>> = Rc::clone(&tbl_ref);
+        let num_cap: Rc<Cell<NodeId>> = Rc::clone(&num_ref);
+        let sel_cap: Rc<Cell<NodeId>> = Rc::clone(&sel_ref);
+        let mut app: App = headless_app(vw, 900);
+        let _: NodeId = app.mount(move || {
+            provide_theme(mounted_theme);
+            let b_ta: NodeId = EuvButton::new("Send".to_string(), tokens).small().mount();
+            let ta: NodeId = EuvTextarea::new(ta_sig, "Notes".to_string(), tokens)
+                .trailing(b_ta)
+                .mount();
+            let b_sb: NodeId = EuvButton::new("Go".to_string(), tokens).small().mount();
+            let sb: NodeId = EuvSearchBar::new(sb_sig, tokens).trailing(b_sb).mount();
+            let b_ac: NodeId = EuvButton::new("Add".to_string(), tokens)
+                .secondary()
+                .small()
+                .mount();
+            let ac: NodeId = EuvAutocomplete::new(ac_sig, vec!["alpha".to_string()], tokens)
+                .trailing(b_ac)
+                .mount();
+            let b_m1: NodeId = EuvButton::new("Post".to_string(), tokens).small().mount();
+            let m1: NodeId = EuvMentionInput::new(m1_sig, Vec::new(), tokens)
+                .trailing(b_m1)
+                .mount();
+            let b_m2: NodeId = EuvButton::new("Post".to_string(), tokens).small().mount();
+            let m2: NodeId = EuvMentionInput::new(m2_sig, Vec::new(), tokens)
+                .multiline(true)
+                .trailing(b_m2)
+                .mount();
+            let b_ig: NodeId = EuvButton::new("Copy".to_string(), tokens)
+                .secondary()
+                .small()
+                .mount();
+            let ig: NodeId = EuvInputGroup::new(ig_sig, tokens)
+                .prefix("https://")
+                .suffix(".dev")
+                .trailing(b_ig)
+                .mount();
+            let tag_node: NodeId = EuvTagInput::new(tags_sig, tokens).mount();
+            let tbl_node: NodeId = EuvDataTable::new(
+                vec!["Name".to_string()],
+                vec![vec!["Core".to_string()]],
+                tokens,
+            )
+            .mount();
+            let num_node: NodeId = EuvNumberInput::new(num_sig, tokens).mount();
+            let sel_node: NodeId = EuvSelect::new(
+                vec!["One".to_string(), "Two".to_string()],
+                sel_sig,
+                sel_open,
+                tokens,
+            )
+            .mount();
+            refs_cap.borrow_mut().extend_from_slice(&[
+                (ta, b_ta, true),
+                (sb, b_sb, false),
+                (ac, b_ac, false),
+                (m1, b_m1, false),
+                (m2, b_m2, true),
+                (ig, b_ig, false),
+            ]);
+            tag_cap.set(tag_node);
+            tbl_cap.set(tbl_node);
+            num_cap.set(num_node);
+            sel_cap.set(sel_node);
+            let col_st: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_SM))
+            };
+            view! {
+                column {
+                    style: col_st
+                    { ta }
+                    { sb }
+                    { ac }
+                    { m1 }
+                    { m2 }
+                    { ig }
+                    { tag_node }
+                    { tbl_node }
+                    { num_node }
+                    { sel_node }
+                }
+            }
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        let pairs: Vec<(NodeId, NodeId, bool)> = refs.borrow().clone();
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (wrapper, btn, multiline) in pairs {
+                    assert_trailing_inline_and_disjoint(tree, wrapper, btn, multiline);
+                }
+                let tag_input_wrap: NodeId = tree.children_vec(tag_ref.get())[1];
+                let tag_add: NodeId =
+                    find_first_a11y_role_in_subtree(tree, tag_input_wrap, A11yRole::Button)
+                        .expect("tag add button missing");
+                assert_trailing_inline_and_disjoint(tree, tag_input_wrap, tag_add, false);
+                let tbl_input_wrap: NodeId = tree.children_vec(tbl_ref.get())[0];
+                let tbl_sort: NodeId =
+                    find_first_a11y_role_in_subtree(tree, tbl_input_wrap, A11yRole::Button)
+                        .expect("table sort button missing");
+                assert_trailing_inline_and_disjoint(tree, tbl_input_wrap, tbl_sort, false);
+                let num_wrap: &SceneNode = tree.get_node(num_ref.get()).unwrap();
+                assert_eq!(
+                    num_wrap.style_ref().get_layout().get_flex_wrap(),
+                    FlexWrap::NoWrap
+                );
+                let num_children: Vec<NodeId> = tree.children_vec(num_ref.get());
+                let readout_r: f32 = tree
+                    .get_node(num_children[1])
+                    .unwrap()
+                    .style_ref()
+                    .get_paint()
+                    .get_radius()
+                    .get_top_left();
+                assert!((readout_r - tokens.get_geometry().get_radius_md()).abs() <= 0.01);
+                let sel_children: Vec<NodeId> = tree.children_vec(sel_ref.get());
+                let sel_portal: &SceneNode = tree.get_node(sel_children[1]).unwrap();
+                assert!(matches!(sel_portal.get_kind(), NodeKind::Portal));
+                assert_ne!(
+                    sel_portal.style_ref().get_layout().get_position(),
+                    Position::Relative
+                );
+                let sel_trig_w: f32 = tree
+                    .get_node(sel_children[0])
+                    .unwrap()
+                    .get_layout_box()
+                    .get_bounds()
+                    .get_width();
+                let sel_menu_w: f32 = sel_portal.get_layout_box().get_bounds().get_width();
+                assert!((sel_trig_w - sel_menu_w).abs() <= 1.0);
+            },
+            (),
+        );
+        clear_provided_theme();
+    }
+}
+
+fn dispatch_mouse(app: &mut App, wid: WindowId, kind: u8, x: f32, y: f32) {
+    let ev: PointerEvent = PointerEvent::mouse(x, y);
+    let wev: WindowEvent = match kind {
+        0 => WindowEvent::PointerMove(wid, ev),
+        1 => WindowEvent::PointerDown(wid, ev),
+        _ => WindowEvent::PointerUp(wid, ev),
+    };
+    app.dispatch_window_event(wev);
+}
+
+#[test]
+fn sliding_overlay_drag_expand_cancel_scrim_lifecycle_and_reduced_motion() {
+    for is_drawer in [false, true] {
+        ReactiveRuntime::reset();
+        EuvOverlayStack::clear();
+        set_reduced_motion(false);
+        let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+        let mounted_theme: UiThemeState = theme.clone();
+        let tokens: ThemeTokens = theme.current_tokens();
+        let open: Signal<bool> = Signal::new(true);
+        let modal_open: Signal<bool> = Signal::new(true);
+        let root_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let modal_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let root_cap: Rc<Cell<NodeId>> = Rc::clone(&root_ref);
+        let modal_cap: Rc<Cell<NodeId>> = Rc::clone(&modal_ref);
+        let mut app: App = headless_app(800, 800);
+        let _: NodeId = app.mount(move || {
+            provide_theme(mounted_theme);
+            let body: NodeId = view! { text { "Overlay Body" } };
+            let overlay: NodeId = if is_drawer {
+                EuvDrawer::new(open, "Drawer".to_string(), body, tokens).mount()
+            } else {
+                EuvSheet::new(open, "Sheet".to_string(), body, tokens).mount()
+            };
+            root_cap.set(overlay);
+            let m_body: NodeId = view! { text { "Modal Body" } };
+            let modal: NodeId =
+                EuvModal::new(modal_open, "Modal".to_string(), m_body, tokens).mount();
+            modal_cap.set(modal);
+            let wrap_st: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+            };
+            view! {
+                column {
+                    style: wrap_st
+                    { modal }
+                    { overlay }
+                }
+            }
+        });
+        for _ in 0..4 {
+            let _: FrameStats = app.step_game_frame(0.05).unwrap();
+        }
+        let wid: WindowId = app.get_window_state().get_id();
+        let scrim: NodeId = root_ref.get();
+        let modal: NodeId = modal_ref.get();
+        let panel: NodeId = child_nodes(&app, scrim)[0];
+        let grabber: NodeId = child_nodes(&app, panel)[0];
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(mnode) = tree.get_node_mut(modal) {
+                    let _: &mut LayoutStyle = mnode
+                        .get_mut_style()
+                        .get_mut_layout()
+                        .set_display(Display::None);
+                }
+            },
+            (),
+        );
+        let _: bool = modal_open.set(false);
+        let _: FrameStats = app.step_frame().unwrap();
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+            wid,
+            SafeAreaInsets::new(12.0, 10.0, 20.0, 8.0),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+        let init_bounds: Rect = node_bounds(&app, panel);
+        let init_ext: f32 = if is_drawer {
+            init_bounds.get_width()
+        } else {
+            init_bounds.get_height()
+        };
+        let gc: Point = node_center(&app, grabber);
+        let (gx, gy): (f32, f32) = (gc.get_x(), gc.get_y());
+        dispatch_mouse(&mut app, wid, 0, gx, gy);
+        dispatch_mouse(&mut app, wid, 1, gx, gy);
+        if is_drawer {
+            dispatch_mouse(&mut app, wid, 0, gx - 80.0, gy);
+            dispatch_mouse(&mut app, wid, 2, gx - 80.0, gy);
+        } else {
+            dispatch_mouse(&mut app, wid, 0, gx, gy - 80.0);
+            dispatch_mouse(&mut app, wid, 2, gx, gy - 80.0);
+        }
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(open.get_untracked());
+        let exp_bounds: Rect = node_bounds(&app, panel);
+        let exp_ext: f32 = if is_drawer {
+            exp_bounds.get_width()
+        } else {
+            exp_bounds.get_height()
+        };
+        assert!(exp_ext >= init_ext);
+        let gc2: Point = node_center(&app, grabber);
+        let (gx2, gy2): (f32, f32) = (gc2.get_x(), gc2.get_y());
+        dispatch_mouse(&mut app, wid, 0, gx2, gy2);
+        dispatch_mouse(&mut app, wid, 1, gx2, gy2);
+        if is_drawer {
+            dispatch_mouse(&mut app, wid, 0, gx2 + 80.0, gy2);
+            dispatch_mouse(&mut app, wid, 2, gx2 + 80.0, gy2);
+        } else {
+            dispatch_mouse(&mut app, wid, 0, gx2, gy2 + 80.0);
+            dispatch_mouse(&mut app, wid, 2, gx2, gy2 + 80.0);
+        }
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(open.get_untracked());
+        let gc3: Point = node_center(&app, grabber);
+        let (gx3, gy3): (f32, f32) = (gc3.get_x(), gc3.get_y());
+        dispatch_mouse(&mut app, wid, 0, gx3, gy3);
+        dispatch_mouse(&mut app, wid, 1, gx3, gy3);
+        if is_drawer {
+            dispatch_mouse(&mut app, wid, 0, gx3 + 2.0, gy3);
+            dispatch_mouse(&mut app, wid, 2, gx3 + 2.0, gy3);
+        } else {
+            dispatch_mouse(&mut app, wid, 0, gx3, gy3 + 2.0);
+            dispatch_mouse(&mut app, wid, 2, gx3, gy3 + 2.0);
+        }
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(open.get_untracked());
+        let gc4: Point = node_center(&app, grabber);
+        let (gx4, gy4): (f32, f32) = (gc4.get_x(), gc4.get_y());
+        dispatch_mouse(&mut app, wid, 0, gx4, gy4);
+        dispatch_mouse(&mut app, wid, 1, gx4, gy4);
+        if is_drawer {
+            dispatch_mouse(&mut app, wid, 0, gx4 + 40.0, gy4);
+        } else {
+            dispatch_mouse(&mut app, wid, 0, gx4, gy4 + 40.0);
+        }
+        cancel_active_pointer(&mut app);
+        cancel_active_pointer(&mut app);
+        assert!(open.get_untracked());
+        let gc5: Point = node_center(&app, grabber);
+        let (gx5, gy5): (f32, f32) = (gc5.get_x(), gc5.get_y());
+        dispatch_mouse(&mut app, wid, 0, gx5, gy5);
+        dispatch_mouse(&mut app, wid, 1, gx5, gy5);
+        if is_drawer {
+            dispatch_mouse(&mut app, wid, 0, gx5 + 30.0, gy5);
+        } else {
+            dispatch_mouse(&mut app, wid, 0, gx5, gy5 + 30.0);
+        }
+        app.dispatch_window_event(WindowEvent::Lifecycle(LifecycleEvent::Paused));
+        let _: FrameStats = app.step_frame().unwrap();
+        app.dispatch_window_event(WindowEvent::Lifecycle(LifecycleEvent::Resumed));
+        let _: FrameStats = app.step_frame().unwrap();
+        cancel_active_pointer(&mut app);
+        dispatch_mouse(&mut app, wid, 0, 8.0, 8.0);
+        dispatch_mouse(&mut app, wid, 1, 8.0, 8.0);
+        dispatch_mouse(&mut app, wid, 2, 8.0, 8.0);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(!open.get_untracked());
+        let _: bool = open.set(true);
+        let _: FrameStats = app.step_frame().unwrap();
+        set_reduced_motion(true);
+        let _: bool = open.set(false);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(node_display(&app, scrim), Display::None);
+        set_reduced_motion(false);
+        let _: bool = open.set(true);
+        let _: FrameStats = app.step_frame().unwrap();
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(snode) = tree.get_node_mut(scrim) {
+                    let _: &mut LayoutStyle = snode
+                        .get_mut_style()
+                        .get_mut_layout()
+                        .set_display(Display::None);
+                }
+            },
+            (),
+        );
+        let _: bool = open.set(false);
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: bool = open.set(true);
+        let _: FrameStats = app.step_frame().unwrap();
+        theme.select_scheme(DesignScheme::Cupertino);
+        theme.toggle_mode();
+        let _: FrameStats = app.step_frame().unwrap();
+        clear_provided_theme();
+    }
+    set_reduced_motion(false);
+}
+
+#[test]
+fn trailing_slot_builders_focus_blur_theme_and_percent_width_normalization() {
+    ReactiveRuntime::reset();
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let mounted_theme: UiThemeState = theme.clone();
+    let tokens: ThemeTokens = theme.current_tokens();
+    let bare_ta_sig: Signal<String> = Signal::new("bare".to_string());
+    let wrap_ta_sig: Signal<String> = Signal::new("wrap".to_string());
+    let sb_sig: Signal<String> = Signal::new("find".to_string());
+    let ac_sig: Signal<String> = Signal::new("al".to_string());
+    let mn_sig: Signal<String> = Signal::new("hello".to_string());
+    let ig_sig: Signal<String> = Signal::new("host".to_string());
+    let sw_sig: Signal<bool> = Signal::new(false);
+    let cb_sig: Signal<bool> = Signal::new(false);
+    let bare_ta_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let wrap_ta_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let pct_btn_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sw_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let cb_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bare_cap: Rc<Cell<NodeId>> = Rc::clone(&bare_ta_ref);
+    let wrap_cap: Rc<Cell<NodeId>> = Rc::clone(&wrap_ta_ref);
+    let pct_cap: Rc<Cell<NodeId>> = Rc::clone(&pct_btn_ref);
+    let sw_cap: Rc<Cell<NodeId>> = Rc::clone(&sw_ref);
+    let cb_cap: Rc<Cell<NodeId>> = Rc::clone(&cb_ref);
+    let mut app: App = headless_app(640, 1200);
+    let _: NodeId = app.mount(move || {
+        provide_theme(mounted_theme);
+        let bare_ta: NodeId = EuvTextarea::new(bare_ta_sig, "Bare".to_string(), tokens).mount();
+        bare_cap.set(bare_ta);
+        let b1: NodeId = EuvButton::new("One".to_string(), tokens).small().mount();
+        let b2: NodeId = EuvButton::new("Two".to_string(), tokens)
+            .ghost()
+            .small()
+            .mount();
+        let custom_ta_st: Style = style! {
+            Paint::Radius(Length::Number(16.0))
+        };
+        let wrap_ta: NodeId = EuvTextarea::new(wrap_ta_sig, "Wrapped".to_string(), tokens)
+            .style(custom_ta_st)
+            .trailing_action(b1)
+            .trailing_actions(vec![b2])
+            .mount();
+        wrap_cap.set(wrap_ta);
+        let neg_btn: NodeId = EuvButton::new("Neg".to_string(), tokens).small().mount();
+        let neg_ta: NodeId = EuvTextarea::new(wrap_ta_sig, "Neg".to_string(), tokens)
+            .style(style! { Paint::Radius(Length::Number(-2.0)) })
+            .trailing_action(neg_btn)
+            .mount();
+        let sb_b1: NodeId = EuvButton::new("S1".to_string(), tokens).small().mount();
+        let sb_b2: NodeId = EuvButton::new("S2".to_string(), tokens).small().mount();
+        let sb: NodeId = EuvSearchBar::new(sb_sig, tokens)
+            .trailing_action(sb_b1)
+            .trailing_actions(vec![sb_b2])
+            .mount();
+        let ac_b1: NodeId = EuvButton::new("A1".to_string(), tokens).small().mount();
+        let ac_b2: NodeId = EuvButton::new("A2".to_string(), tokens).small().mount();
+        let ac: NodeId = EuvAutocomplete::new(ac_sig, vec!["alpha".to_string()], tokens)
+            .trailing_action(ac_b1)
+            .trailing_actions(vec![ac_b2])
+            .mount();
+        let mn_b1: NodeId = EuvButton::new("M1".to_string(), tokens).small().mount();
+        let mn_b2: NodeId = EuvButton::new("M2".to_string(), tokens).small().mount();
+        let mn: NodeId = EuvMentionInput::new(mn_sig, Vec::new(), tokens)
+            .trailing_action(mn_b1)
+            .trailing_actions(vec![mn_b2])
+            .mount();
+        let ig_b1: NodeId = EuvButton::new("I1".to_string(), tokens).small().mount();
+        let ig_b2: NodeId = EuvButton::new("I2".to_string(), tokens).small().mount();
+        Context::current().get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(btn_node) = tree.get_node_mut(ig_b2) {
+                    let _: &mut LayoutStyle = btn_node
+                        .get_mut_style()
+                        .get_mut_layout()
+                        .set_width(Length::Percent(100.0));
+                }
+            },
+            (),
+        );
+        pct_cap.set(ig_b2);
+        let ig: NodeId = EuvInputGroup::new(ig_sig, tokens)
+            .trailing_action(ig_b1)
+            .trailing_actions(vec![ig_b2])
+            .mount();
+        let sw: NodeId = EuvSwitch::new(sw_sig, "Switch".to_string(), tokens).mount();
+        let cb: NodeId = EuvCheckbox::new(cb_sig, "Check".to_string(), tokens).mount();
+        sw_cap.set(sw);
+        cb_cap.set(cb);
+        let col_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        view! {
+            column {
+                style: col_st
+                { wrap_ta }
+                { bare_ta }
+                { neg_ta }
+                { sb }
+                { ac }
+                { mn }
+                { ig }
+                { sw }
+                { cb }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let pct_w: Length = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(pct_btn_ref.get())
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_width()
+        },
+        Length::Auto,
+    );
+    assert_eq!(pct_w, Length::Auto);
+    let inner_ta: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| find_first_kind_input(tree, wrap_ta_ref.get()).unwrap(),
+        NodeId::default(),
+    );
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            for nid in [bare_ta_ref.get(), inner_ta, sw_ref.get(), cb_ref.get()] {
+                if let Some(node) = tree.get_node_mut(nid) {
+                    let _: &mut SceneNode = node.set_a11y(None);
+                }
+            }
+        },
+        (),
+    );
+    let _: bool = bare_ta_sig.set("bare-updated".to_string());
+    let _: bool = wrap_ta_sig.set("wrap-updated".to_string());
+    let _: bool = sw_sig.set(true);
+    let _: bool = cb_sig.set(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    click_node(&mut app, inner_ta);
+    assert_eq!(focused_node(&app), Some(inner_ta));
+    assert_eq!(
+        node_border(&app, wrap_ta_ref.get()).get_color(),
+        theme.current_tokens().get_palette().get_ring()
+    );
+    theme.select_scheme(DesignScheme::DaisyUi);
+    theme.toggle_mode();
+    let _: FrameStats = app.step_frame().unwrap();
+    theme.select_scheme(DesignScheme::Monochrome);
+    let _: FrameStats = app.step_frame().unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    dispatch_mouse(&mut app, wid, 1, 2.0, 1180.0);
+    dispatch_mouse(&mut app, wid, 2, 2.0, 1180.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        node_border(&app, wrap_ta_ref.get()).get_color(),
+        theme
+            .current_tokens()
+            .get_palette()
+            .surface(SurfaceRole::Card)
+            .get_border()
+    );
+    clear_provided_theme();
+}

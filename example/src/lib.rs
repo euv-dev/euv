@@ -25,8 +25,10 @@ use euv_automation::{
     UiAnomalySeverity, UiAutomator, UiSelector, UiTestReport, UiTestScript, UiTestStep,
 };
 use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};
+#[cfg(target_arch = "wasm32")]
+use std::{cell::Ref, collections::BTreeMap, mem::take};
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, RefCell, RefMut},
     collections::{BTreeSet, VecDeque},
     f32::consts::{FRAC_PI_6, PI},
     panic::panic_any,
@@ -36,12 +38,6 @@ use std::{
         Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
-};
-#[cfg(target_arch = "wasm32")]
-use std::{
-    cell::{Ref, RefMut},
-    collections::BTreeMap,
-    mem::take,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{

@@ -251,6 +251,41 @@ impl AiLayoutNode {
         *virtual_list
     }
 
+    /// Returns measured text layout metrics when present on this node.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiTextMetricsSummary>` - Measured text metrics summary.
+    #[must_use]
+    pub fn text_metrics_value(&self) -> Option<AiTextMetricsSummary> {
+        let Self { text_metrics, .. } = self;
+        *text_metrics
+    }
+
+    /// Returns caret, selection, and IME preedit diagnostics when present on this node.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&AiCaretSelectionSummary>` - Caret and selection summary reference.
+    #[must_use]
+    pub fn caret_selection_value(&self) -> Option<&AiCaretSelectionSummary> {
+        let Self {
+            caret_selection, ..
+        } = self;
+        caret_selection.as_ref()
+    }
+
+    /// Returns focus ring geometry when configured on this node.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&AiFocusRingSummary>` - Focus ring summary reference.
+    #[must_use]
+    pub fn focus_ring_value(&self) -> Option<&AiFocusRingSummary> {
+        let Self { focus_ring, .. } = self;
+        focus_ring.as_ref()
+    }
+
     /// Collects all visible nodes matching `selector` in pre-order traversal.
     ///
     /// # Arguments
@@ -518,6 +553,192 @@ impl AiSubtreeResult {
     pub fn root_value(&self) -> Option<&Value> {
         let Self { root, .. } = self;
         root.as_ref()
+    }
+}
+
+/// Optional field accessors for `AiCaretSelectionSummary`.
+impl AiCaretSelectionSummary {
+    /// Returns the logical caret bounding rectangle when measurable.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiRect>` - Caret bounding rectangle.
+    #[must_use]
+    pub fn caret_bounds_value(&self) -> Option<AiRect> {
+        let Self { caret_bounds, .. } = self;
+        *caret_bounds
+    }
+
+    /// Returns the active selection character range `(start, end)` when non-empty.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(usize, usize)>` - Half-open selection character span.
+    #[must_use]
+    pub fn selection_char_range(&self) -> Option<(usize, usize)> {
+        let Self {
+            selection_start_char,
+            selection_end_char,
+            ..
+        } = self;
+        match (*selection_start_char, *selection_end_char) {
+            (Some(start_idx), Some(end_idx)) => Some((start_idx, end_idx)),
+            _ => None,
+        }
+    }
+
+    /// Returns the active IME composition preedit text when non-empty.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Preedit text slice (redacted for sensitive inputs).
+    #[must_use]
+    pub fn preedit_text_value(&self) -> Option<&str> {
+        let Self { preedit_text, .. } = self;
+        preedit_text.as_deref()
+    }
+}
+
+/// Optional bounds accessor for `AiDamageSummary`.
+impl AiDamageSummary {
+    /// Returns the aggregate logical damage bounding rectangle when present.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiRect>` - Aggregate logical damage bounds.
+    #[must_use]
+    pub fn bounds_value(&self) -> Option<AiRect> {
+        let Self { bounds, .. } = self;
+        *bounds
+    }
+}
+
+/// Optional fault accessor for `AiErrorBoundarySummary`.
+impl AiErrorBoundarySummary {
+    /// Returns the most recent intercepted fault record when present.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&AiErrorBoundaryFaultSummary>` - Latest fault summary reference.
+    #[must_use]
+    pub fn last_fault_value(&self) -> Option<&AiErrorBoundaryFaultSummary> {
+        let Self { last_fault, .. } = self;
+        last_fault.as_ref()
+    }
+}
+
+/// Optional metadata accessors for `AiHitTestCandidate`.
+impl AiHitTestCandidate {
+    /// Returns the candidate `test_id` when present.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Test identifier slice.
+    #[must_use]
+    pub fn test_id_value(&self) -> Option<&str> {
+        let Self { test_id, .. } = self;
+        test_id.as_deref()
+    }
+
+    /// Returns the redacted candidate label preview when present.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Label preview slice.
+    #[must_use]
+    pub fn label_value(&self) -> Option<&str> {
+        let Self { label, .. } = self;
+        label.as_deref()
+    }
+
+    /// Returns the effective ancestor clip rectangle when clipped.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiRect>` - Effective clip rectangle.
+    #[must_use]
+    pub fn clip_bounds_value(&self) -> Option<AiRect> {
+        let Self { clip_bounds, .. } = self;
+        *clip_bounds
+    }
+}
+
+/// Optional target accessors for `AiHitTestExplanation`.
+impl AiHitTestExplanation {
+    /// Returns the optional target selector evaluated against the hit test.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&UiSelector>` - Target selector reference.
+    #[must_use]
+    pub fn target_selector_value(&self) -> Option<&UiSelector> {
+        let Self {
+            target_selector, ..
+        } = self;
+        target_selector.as_ref()
+    }
+
+    /// Returns the resolved target node arena index when matched.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Target node index.
+    #[must_use]
+    pub fn target_node_index_value(&self) -> Option<u32> {
+        let Self {
+            target_node_index, ..
+        } = self;
+        *target_node_index
+    }
+}
+
+/// Optional nested section accessors for `AiDebugDiagnostics`.
+impl AiDebugDiagnostics {
+    /// Returns the active focus ring summary when configured on the focused node.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&AiFocusRingSummary>` - Focus ring summary reference.
+    #[must_use]
+    pub fn focus_ring_value(&self) -> Option<&AiFocusRingSummary> {
+        let Self { focus_ring, .. } = self;
+        focus_ring.as_ref()
+    }
+
+    /// Returns the full layout tree when requested with `include_layout_tree == true`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&AiLayoutNode>` - Root layout node reference.
+    #[must_use]
+    pub fn layout_tree_value(&self) -> Option<&AiLayoutNode> {
+        let Self { layout_tree, .. } = self;
+        layout_tree.as_ref()
+    }
+
+    /// Returns the inline hit-test explanation when coordinates were provided.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&AiHitTestExplanation>` - Hit-test explanation reference.
+    #[must_use]
+    pub fn hit_test_value(&self) -> Option<&AiHitTestExplanation> {
+        let Self { hit_test, .. } = self;
+        hit_test.as_ref()
+    }
+}
+
+/// Optional path accessor for `AiScreenshotCaptureResult`.
+impl AiScreenshotCaptureResult {
+    /// Returns the written diagnostic screenshot path when captured.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&str>` - Filesystem path slice.
+    #[must_use]
+    pub fn path_value(&self) -> Option<&str> {
+        let Self { path, .. } = self;
+        path.as_deref()
     }
 }
 
@@ -1218,6 +1439,768 @@ impl AiSchemaProtocol {
         from_utf8(&buf).unwrap_or_default().to_string()
     }
 
+    /// Returns the static canonical label for a `FullRedrawReason`.
+    ///
+    /// # Arguments
+    ///
+    /// - `FullRedrawReason` - Full redraw promotion reason.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical reason label.
+    #[must_use]
+    fn full_redraw_reason_label(reason: FullRedrawReason) -> &'static str {
+        match reason {
+            FullRedrawReason::None => FULL_REDRAW_NONE,
+            FullRedrawReason::FirstFrame => FULL_REDRAW_FIRST_FRAME,
+            FullRedrawReason::Resize => FULL_REDRAW_RESIZE,
+            FullRedrawReason::DpiChange => FULL_REDRAW_DPI_CHANGE,
+            FullRedrawReason::LayoutFallback => FULL_REDRAW_LAYOUT_FALLBACK,
+            FullRedrawReason::PortalBackdrop => FULL_REDRAW_PORTAL_BACKDROP,
+            FullRedrawReason::DamageOverflow => FULL_REDRAW_DAMAGE_OVERFLOW,
+            FullRedrawReason::Forced => FULL_REDRAW_FORCED,
+        }
+    }
+
+    /// Returns the static canonical label for an `ErrorBoundaryState`.
+    ///
+    /// # Arguments
+    ///
+    /// - `ErrorBoundaryState` - Error boundary health state.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical state label.
+    #[must_use]
+    fn error_boundary_state_label(state: ErrorBoundaryState) -> &'static str {
+        match state {
+            ErrorBoundaryState::Healthy => ERROR_BOUNDARY_STATE_HEALTHY,
+            ErrorBoundaryState::Degraded => ERROR_BOUNDARY_STATE_DEGRADED,
+            ErrorBoundaryState::Tripped => ERROR_BOUNDARY_STATE_TRIPPED,
+        }
+    }
+
+    /// Returns the static canonical label for a `FaultOrigin`.
+    ///
+    /// # Arguments
+    ///
+    /// - `FaultOrigin` - Intercepted panic execution origin.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical origin label.
+    #[must_use]
+    fn fault_origin_label(origin: FaultOrigin) -> &'static str {
+        match origin {
+            FaultOrigin::UserCallback => FAULT_ORIGIN_USER_CALLBACK,
+            FaultOrigin::ReactiveEffect => FAULT_ORIGIN_REACTIVE_EFFECT,
+            FaultOrigin::RenderHook => FAULT_ORIGIN_RENDER_HOOK,
+            FaultOrigin::DispatcherTask => FAULT_ORIGIN_DISPATCHER_TASK,
+            FaultOrigin::AssetLoader => FAULT_ORIGIN_ASSET_LOADER,
+            FaultOrigin::ComponentMount => FAULT_ORIGIN_COMPONENT_MOUNT,
+        }
+    }
+
+    /// Applies scroll offset and 2D translation/scale transform matching `LayoutEngine::hit_test_tree`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Raw laid-out node bounds.
+    /// - `Point` - Accumulated scroll offset.
+    /// - `Transform2D` - Node paint transform.
+    ///
+    /// # Returns
+    ///
+    /// - `Rect` - Scroll-shifted and transformed logical bounds.
+    #[must_use]
+    fn shifted_node_rect(raw: Rect, scroll: Point, xform: Transform2D) -> Rect {
+        let tx: f32 = xform.get_translate_x();
+        let ty: f32 = xform.get_translate_y();
+        let sx: f32 = xform.get_scale_x();
+        let sy: f32 = xform.get_scale_y();
+        if sx == 1.0 && sy == 1.0 {
+            Rect::new(
+                raw.get_x() - scroll.get_x() + tx,
+                raw.get_y() - scroll.get_y() + ty,
+                raw.get_width(),
+                raw.get_height(),
+            )
+        } else {
+            let scaled_w: f32 = raw.get_width() * sx;
+            let scaled_h: f32 = raw.get_height() * sy;
+            let scale_dx: f32 = (raw.get_width() - scaled_w) * 0.5;
+            let scale_dy: f32 = (raw.get_height() - scaled_h) * 0.5;
+            Rect::new(
+                raw.get_x() - scroll.get_x() + tx + scale_dx,
+                raw.get_y() - scroll.get_y() + ty + scale_dy,
+                scaled_w,
+                scaled_h,
+            )
+        }
+    }
+
+    /// Extracts the latest frame damage rectangles normalized into logical viewport pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `(bool, [Rect; 8], usize)` - `(full_damage, logical_rects, active_count)`.
+    #[must_use]
+    fn logical_damage_rects(app: &App) -> (bool, [Rect; 8], usize) {
+        let ws: WindowState = app.get_window_state();
+        let dpr: f32 = ws.get_scale_factor().max(0.5);
+        let inv_dpr: f32 = 1.0 / dpr;
+        let damage: DamageRegion = app.last_frame_damage();
+        let (phys_rects, count): ([Rect; 8], usize) =
+            damage.normalized_rects(ws.get_physical_width(), ws.get_physical_height());
+        let mut out: [Rect; 8] = [Rect::default(); 8];
+        for idx in 0..count.min(out.len()) {
+            let rect: Rect = phys_rects[idx];
+            out[idx] = Rect::new(
+                rect.get_x() * inv_dpr,
+                rect.get_y() * inv_dpr,
+                rect.get_width() * inv_dpr,
+                rect.get_height() * inv_dpr,
+            );
+        }
+        (damage.get_full_damage(), out, count.min(out.len()))
+    }
+
+    /// Computes conservative logical paint bounds matching `DisplayList` rasterization extents.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Measured scene node.
+    /// - `Rect` - Raw laid-out node bounds.
+    /// - `Point` - Accumulated scroll offset.
+    /// - `&PaintStyle` - Resolved paint style.
+    /// - `TextStyle` - Resolved text style.
+    /// - `(bool, f32)` - `(focused, scale_factor)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Rect` - Conservative logical paint bounding rectangle.
+    #[must_use]
+    fn compute_paint_bounds(
+        node: &SceneNode,
+        raw_bounds: Rect,
+        eff_scroll: Point,
+        paint: &PaintStyle,
+        text_style: TextStyle,
+        state: (bool, f32),
+    ) -> Rect {
+        let (focused, scale_factor): (bool, f32) = state;
+        let dpr: f32 = scale_factor.max(0.5);
+        let inv_scale: f32 = 1.0 / dpr;
+        let bounds: Rect = Self::shifted_node_rect(raw_bounds, eff_scroll, paint.get_transform());
+        let mut min_x: f32 = bounds.get_x() - 1.0;
+        let mut min_y: f32 = bounds.get_y() - 1.0;
+        let mut max_x: f32 = bounds.right() + 1.0;
+        let mut max_y: f32 = bounds.bottom() + 1.0;
+        if let Some(shadow) = paint.box_shadow()
+            && shadow.get_color().get_alpha() > 0
+        {
+            let spread: f32 = shadow.get_spread_radius().max(0.0);
+            let blur_phys: f32 = (shadow.get_blur_radius().max(0.5) * dpr).min(96.0);
+            let sigma_phys: f32 = (blur_phys * 0.5).max(0.75);
+            let blur_pad: f32 = (sigma_phys * 3.0).ceil() * inv_scale + 2.0 * inv_scale;
+            let pad: f32 = spread + blur_pad;
+            min_x = min_x.min(bounds.get_x() + shadow.get_offset_x() - pad);
+            min_y = min_y.min(bounds.get_y() + shadow.get_offset_y() - pad);
+            max_x = max_x.max(bounds.right() + shadow.get_offset_x() + pad);
+            max_y = max_y.max(bounds.bottom() + shadow.get_offset_y() + pad);
+        }
+        if focused && let Some(ring) = paint.focus_ring_border() {
+            let rw: f32 = ring.get_width().max(0.0) + 1.0;
+            min_x = min_x.min(bounds.get_x() - rw);
+            min_y = min_y.min(bounds.get_y() - rw);
+            max_x = max_x.max(bounds.right() + rw);
+            max_y = max_y.max(bounds.bottom() + rw);
+        }
+        if matches!(node.get_kind(), NodeKind::Text(_)) {
+            let content_b: Rect = node.get_layout_box().get_content_bounds();
+            let shifted_c: Rect =
+                Self::shifted_node_rect(content_b, eff_scroll, paint.get_transform());
+            let pad: f32 = text_style.get_font_size() * 0.5 + 2.0;
+            min_x = min_x.min(shifted_c.get_x() - pad);
+            min_y = min_y.min(shifted_c.get_y() - pad);
+            max_x = max_x.max(shifted_c.right() + pad);
+            max_y = max_y.max(shifted_c.bottom() + pad);
+        }
+        Rect::new(
+            min_x,
+            min_y,
+            (max_x - min_x).max(0.0),
+            (max_y - min_y).max(0.0),
+        )
+    }
+
+    /// Computes focus ring summary when `paint` defines a focus ring border.
+    ///
+    /// # Arguments
+    ///
+    /// - `&PaintStyle` - Resolved paint style.
+    /// - `Rect` - Raw laid-out node bounds.
+    /// - `Point` - Accumulated scroll offset.
+    /// - `bool` - Whether the node currently holds keyboard focus.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiFocusRingSummary>` - Focus ring geometry summary.
+    #[must_use]
+    fn compute_focus_ring(
+        paint: &PaintStyle,
+        raw_bounds: Rect,
+        eff_scroll: Point,
+        focused: bool,
+    ) -> Option<AiFocusRingSummary> {
+        let ring: Border = paint.focus_ring_border()?;
+        let shifted: Rect = Self::shifted_node_rect(raw_bounds, eff_scroll, paint.get_transform());
+        let rw: f32 = ring.get_width().max(0.0) + 1.0;
+        let ring_rect: AiRect = AiRect::new(
+            shifted.get_x() - rw,
+            shifted.get_y() - rw,
+            shifted.get_width() + rw * 2.0,
+            shifted.get_height() + rw * 2.0,
+        );
+        Some(AiFocusRingSummary::new(
+            focused,
+            ring.get_width(),
+            Self::color_to_hex(ring.get_color()),
+            ring_rect,
+        ))
+    }
+
+    /// Computes deterministic text layout metrics for non-sensitive measured `Text` and `Input` nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Measured scene node.
+    /// - `TextStyle` - Resolved text style.
+    /// - `Rect` - Raw laid-out content bounds.
+    /// - `bool` - True when the node contains sensitive content.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiTextMetricsSummary>` - Measured text metrics summary.
+    #[must_use]
+    fn compute_text_metrics(
+        node: &SceneNode,
+        text_style: TextStyle,
+        content_bounds: Rect,
+        sensitive: bool,
+    ) -> Option<AiTextMetricsSummary> {
+        if sensitive {
+            return None;
+        }
+        let avail_w: f32 = content_bounds.get_width().max(0.0);
+        let (text_slice, max_width, check_trunc): (&str, Option<f32>, bool) = match node.get_kind()
+        {
+            NodeKind::Text(content) => {
+                let bound: Option<f32> = if avail_w > 0.0 { Some(avail_w) } else { None };
+                let trunc_mode: bool = matches!(
+                    text_style.get_overflow(),
+                    TextOverflow::Clip | TextOverflow::Ellipsis
+                );
+                (content.as_str(), bound, trunc_mode && avail_w > 0.0)
+            }
+            NodeKind::Input(input_state) => {
+                let inner_w: f32 = if avail_w > INPUT_LEADING_CARET_CLEARANCE_PX * 2.0 {
+                    avail_w - INPUT_LEADING_CARET_CLEARANCE_PX
+                } else {
+                    avail_w
+                };
+                let bound: Option<f32> = if input_state.get_multiline() && inner_w > 0.0 {
+                    Some(inner_w)
+                } else {
+                    None
+                };
+                (
+                    input_state.get_value().as_str(),
+                    bound,
+                    !input_state.get_multiline() && inner_w > 0.0,
+                )
+            }
+            _ => return None,
+        };
+        let measured: TextLayoutResult =
+            DeterministicTextMeasurer.measure(text_slice, text_style, max_width);
+        let size: Size = measured.get_size();
+        let line_count: usize = measured.get_lines().len();
+        let truncated: bool = if check_trunc {
+            let has_ellipsis: bool = measured
+                .get_lines()
+                .iter()
+                .any(|line: &TextLine| line.get_text().ends_with('\u{2026}'));
+            let unconstrained_w: f32 = DeterministicTextMeasurer
+                .measure_size(text_slice, text_style, None)
+                .get_width();
+            has_ellipsis || unconstrained_w > avail_w + 0.5
+        } else {
+            false
+        };
+        Some(AiTextMetricsSummary::new(
+            size.get_width(),
+            size.get_height(),
+            measured.get_line_height_px(),
+            line_count,
+            truncated,
+        ))
+    }
+
+    /// Slices a UTF-8 string up to the requested Unicode scalar index.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 text.
+    /// - `usize` - Target character index.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - UTF-8 prefix containing at most `char_idx` scalars.
+    #[must_use]
+    fn prefix_by_char_index(text: &str, char_idx: usize) -> &str {
+        if char_idx == 0 {
+            return "";
+        }
+        match text.char_indices().nth(char_idx) {
+            Some((byte_idx, _)) => &text[..byte_idx],
+            None => text,
+        }
+    }
+
+    /// Computes caret, selection, and IME preedit geometry for a measured `Input` node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `&SceneNode` - Measured input node.
+    /// - `&InputNodeState` - Input state payload.
+    /// - `TextStyle` - Resolved text style.
+    /// - `Point` - Accumulated scroll offset.
+    /// - `(bool, bool, f32)` - `(focused, sensitive, scale_factor)`.
+    ///
+    /// # Returns
+    ///
+    /// - `AiCaretSelectionSummary` - Structured caret and selection diagnostics.
+    #[must_use]
+    fn compute_caret_selection(
+        tree: &SceneTree,
+        node: &SceneNode,
+        input_state: &InputNodeState,
+        text_style: TextStyle,
+        eff_scroll: Point,
+        flags: (bool, bool, f32),
+    ) -> AiCaretSelectionSummary {
+        let (focused, sensitive, scale_factor): (bool, bool, f32) = flags;
+        let caret_char_index: usize = input_state.caret_char_index();
+        let caret_byte_index: usize = input_state.clamped_caret_byte();
+        let caret_visible: bool = focused && tree.get_caret_visible();
+        let preedit_raw: &str = input_state.get_preedit().as_str();
+        let preedit_active: bool = !preedit_raw.is_empty();
+        let preedit_text: Option<String> = if preedit_active {
+            let text_val: String = if sensitive {
+                AI_SCHEMA_REDACTED_VALUE.to_string()
+            } else {
+                preedit_raw.to_string()
+            };
+            Some(text_val)
+        } else {
+            None
+        };
+        let sel_range: Option<(usize, usize)> = input_state.selection_char_range();
+        let (selection_start_char, selection_end_char): (Option<usize>, Option<usize>) =
+            match sel_range {
+                Some((start_idx, end_idx)) => (Some(start_idx), Some(end_idx)),
+                None => (None, None),
+            };
+        if sensitive {
+            return AiCaretSelectionSummary {
+                caret_char_index,
+                caret_byte_index,
+                caret_visible,
+                caret_bounds: None,
+                selection_start_char,
+                selection_end_char,
+                selection_bounds: Vec::new(),
+                preedit_text,
+                preedit_active,
+                multiline: input_state.get_multiline(),
+                password: input_state.get_password(),
+            };
+        }
+        let dpr: f32 = scale_factor.max(0.5);
+        let inv_scale: f32 = 1.0 / dpr;
+        let xform: Transform2D = node.style_ref().get_paint().get_transform();
+        let shifted_content: Rect = Self::shifted_node_rect(
+            node.get_layout_box().get_content_bounds(),
+            eff_scroll,
+            xform,
+        );
+        let content_w: f32 = shifted_content.get_width().max(0.0);
+        let content_h: f32 = shifted_content.get_height().max(0.0);
+        let clearance: f32 = if content_w > INPUT_LEADING_CARET_CLEARANCE_PX * 2.0 {
+            (INPUT_LEADING_CARET_CLEARANCE_PX * dpr).round() * inv_scale
+        } else {
+            0.0
+        };
+        let text_origin_x: f32 = shifted_content.get_x() + clearance;
+        let text_avail_w: f32 = (content_w - clearance).max(0.0);
+        let raw_val: &str = input_state.get_value().as_str();
+        let mut combined: String = String::new();
+        let preedit_prefix_len: Option<usize> = if preedit_active {
+            let (before, after): (&str, &str) = raw_val.split_at(caret_byte_index);
+            combined.reserve(before.len() + preedit_raw.len() + after.len());
+            combined.push_str(before);
+            combined.push_str(preedit_raw);
+            combined.push_str(after);
+            Some(before.len() + preedit_raw.len())
+        } else {
+            None
+        };
+        let rendered: &str = if preedit_active {
+            combined.as_str()
+        } else {
+            raw_val
+        };
+        let caret_prefix: &str = match preedit_prefix_len {
+            Some(byte_len) => &rendered[..byte_len],
+            None => input_state.caret_prefix_for_display(rendered),
+        };
+        let line_h: f32 = (text_style.get_font_size() * text_style.get_line_height()).max(1.0);
+        let max_caret_h: f32 = if content_h > 4.0 {
+            content_h - 2.0
+        } else {
+            content_h.max(12.0)
+        };
+        let min_caret_h: f32 = text_style
+            .get_font_size()
+            .min(max_caret_h)
+            .max(8.0_f32.min(max_caret_h));
+        let caret_h: f32 = (text_style.get_font_size() * 1.18)
+            .min(max_caret_h)
+            .max(min_caret_h);
+        let caret_w: f32 = (1.5 * dpr).round().max(1.0) * inv_scale;
+        let input_scroll: Point = node.get_layout_box().get_scroll_offset();
+        let scroll_x: f32 = if input_scroll.get_x().is_finite() {
+            input_scroll.get_x().max(0.0)
+        } else {
+            0.0
+        };
+        let scroll_y: f32 = if input_scroll.get_y().is_finite() {
+            input_scroll.get_y().max(0.0)
+        } else {
+            0.0
+        };
+        let (caret_rect, selection_bounds): (AiRect, Vec<AiRect>) = if input_state.get_multiline() {
+            let line_idx: usize = caret_prefix
+                .bytes()
+                .filter(|&b_val: &u8| b_val == b'\n')
+                .count();
+            let last_seg: &str = caret_prefix.rsplit('\n').next().unwrap_or("");
+            let last_w: f32 = DeterministicTextMeasurer
+                .measure_size(last_seg, text_style, None)
+                .get_width();
+            let cx: f32 = if last_seg.is_empty() {
+                shifted_content.get_x() - scroll_x
+            } else {
+                text_origin_x - scroll_x + last_w
+            };
+            let cy: f32 = shifted_content.get_y() - scroll_y
+                + (line_idx as f32) * line_h
+                + ((line_h - caret_h) * 0.5).max(0.0);
+            let mut sel_rects: Vec<AiRect> = Vec::new();
+            if let Some((sel_s, sel_e)) = sel_range {
+                let mut cursor_char: usize = 0;
+                for (row_idx, line_str) in rendered.split('\n').enumerate() {
+                    let line_chars: usize = line_str.chars().count();
+                    let line_end: usize = cursor_char + line_chars;
+                    let ov_s: usize = sel_s.max(cursor_char);
+                    let ov_e: usize = sel_e.min(line_end);
+                    if ov_s < ov_e {
+                        let p0: &str = Self::prefix_by_char_index(line_str, ov_s - cursor_char);
+                        let p1: &str = Self::prefix_by_char_index(line_str, ov_e - cursor_char);
+                        let w0: f32 = DeterministicTextMeasurer
+                            .measure_size(p0, text_style, None)
+                            .get_width();
+                        let w1: f32 = DeterministicTextMeasurer
+                            .measure_size(p1, text_style, None)
+                            .get_width();
+                        sel_rects.push(AiRect::new(
+                            text_origin_x - scroll_x + w0,
+                            shifted_content.get_y() - scroll_y + (row_idx as f32) * line_h,
+                            (w1 - w0).max(2.0),
+                            line_h,
+                        ));
+                    }
+                    cursor_char = line_end + 1;
+                }
+            }
+            (AiRect::new(cx, cy, caret_w, caret_h), sel_rects)
+        } else {
+            let prefix_w: f32 = DeterministicTextMeasurer
+                .measure_size(caret_prefix, text_style, None)
+                .get_width();
+            let single_pan: f32 = if focused && !rendered.is_empty() && text_avail_w > 8.0 {
+                let visible_limit: f32 = (text_avail_w - 6.0).max(1.0);
+                if prefix_w > visible_limit {
+                    ((prefix_w - visible_limit) * dpr).round() * inv_scale
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            let eff_pan_x: f32 = single_pan.max(scroll_x);
+            let run_x: f32 = text_origin_x - eff_pan_x;
+            let text_y: f32 = shifted_content.get_y() + (content_h - line_h) * 0.5;
+            let cx: f32 = if caret_prefix.is_empty() {
+                shifted_content.get_x()
+            } else {
+                run_x + prefix_w
+            };
+            let cy: f32 = shifted_content.get_y() + (content_h - caret_h) * 0.5;
+            let mut sel_rects: Vec<AiRect> = Vec::new();
+            if let Some((sel_s, sel_e)) = sel_range
+                && !rendered.is_empty()
+            {
+                let p0: &str = Self::prefix_by_char_index(rendered, sel_s);
+                let p1: &str = Self::prefix_by_char_index(rendered, sel_e);
+                let w0: f32 = DeterministicTextMeasurer
+                    .measure_size(p0, text_style, None)
+                    .get_width();
+                let w1: f32 = DeterministicTextMeasurer
+                    .measure_size(p1, text_style, None)
+                    .get_width();
+                sel_rects.push(AiRect::new(run_x + w0, text_y, (w1 - w0).max(2.0), line_h));
+            }
+            (AiRect::new(cx, cy, caret_w, caret_h), sel_rects)
+        };
+        AiCaretSelectionSummary {
+            caret_char_index,
+            caret_byte_index,
+            caret_visible,
+            caret_bounds: Some(caret_rect),
+            selection_start_char,
+            selection_end_char,
+            selection_bounds,
+            preedit_text,
+            preedit_active,
+            multiline: input_state.get_multiline(),
+            password: input_state.get_password(),
+        }
+    }
+
+    /// Serializes a payload into an `AiSchemaResponse` envelope (v1 or v2).
+    ///
+    /// # Arguments
+    ///
+    /// - `&ValueType` - Serializable response payload.
+    /// - `bool` - True to emit an AI Schema v2 envelope; false for v1.
+    ///
+    /// # Returns
+    ///
+    /// - `AiSchemaResponse` - Success or serialization-failure envelope.
+    #[must_use]
+    fn serialize_json_response<ValueType>(value: &ValueType, v2: bool) -> AiSchemaResponse
+    where
+        ValueType: Serialize,
+    {
+        match to_value(value) {
+            Ok(encoded) => {
+                if v2 {
+                    AiSchemaResponse::success_v2(encoded)
+                } else {
+                    AiSchemaResponse::success(encoded)
+                }
+            }
+            Err(err) => AiSchemaResponse::failure(err.to_string()),
+        }
+    }
+
+    /// Finds the first raw `NodeId` matching `selector` across the entire `SceneTree`, including hidden or clipped nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    /// - `&UiSelector` - Semantic selector (honoring `UiSelector::Nth`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - First matching retained node handle.
+    #[must_use]
+    pub(crate) fn find_first_raw_node_id(app: &App, selector: &UiSelector) -> Option<NodeId> {
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
+                Self::find_raw_node_in_tree(tree, &keys, selector)
+            },
+            None,
+        )
+    }
+
+    /// Searches `tree` in pre-order for the first node matching `selector`, ignoring visibility and clipping.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `&HashMap<u32, String>` - Pre-collected reconciliation key map.
+    /// - `&UiSelector` - Semantic selector (honoring `UiSelector::Nth`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Matching node handle if present.
+    #[must_use]
+    fn find_raw_node_in_tree(
+        tree: &SceneTree,
+        keys: &HashMap<u32, String>,
+        selector: &UiSelector,
+    ) -> Option<NodeId> {
+        let mut remaining: usize = match selector {
+            UiSelector::Nth { index, .. } => *index,
+            _ => 0,
+        };
+        let mut stack: Vec<NodeId> = vec![tree.get_root()];
+        while let Some(nid) = stack.pop() {
+            let Some(node) = tree.get_node(nid) else {
+                continue;
+            };
+            let raw_key: Option<&str> = keys.get(&nid.get_index()).map(String::as_str);
+            if Self::matches_scene_node(selector, node, nid, raw_key) {
+                if remaining == 0 {
+                    return Some(nid);
+                }
+                remaining -= 1;
+            }
+            for child_id in tree.children_iter(nid).rev() {
+                stack.push(child_id);
+            }
+        }
+        None
+    }
+
+    /// Builds the latest frame damage summary normalized into logical viewport pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `AiDamageSummary` - Structured damage region summary.
+    #[must_use]
+    pub fn damage_summary(app: &App) -> AiDamageSummary {
+        let ws: WindowState = app.get_window_state();
+        let dpr: f32 = ws.get_scale_factor().max(0.5);
+        let inv_dpr: f32 = 1.0 / dpr;
+        let damage: DamageRegion = app.last_frame_damage();
+        let telemetry: FrameTelemetry = app.last_frame_telemetry();
+        let (full_damage, logical_arr, count): (bool, [Rect; 8], usize) =
+            Self::logical_damage_rects(app);
+        let rects: Vec<AiRect> = logical_arr[..count]
+            .iter()
+            .copied()
+            .map(AiRect::from_rect)
+            .collect();
+        let bounds: Option<AiRect> = damage.bounds_rect().map(|rect: Rect| {
+            AiRect::new(
+                rect.get_x() * inv_dpr,
+                rect.get_y() * inv_dpr,
+                rect.get_width() * inv_dpr,
+                rect.get_height() * inv_dpr,
+            )
+        });
+        AiDamageSummary {
+            full_damage,
+            dirty_area_ratio: telemetry.get_dirty_area_ratio(),
+            full_redraw_reason: Self::full_redraw_reason_label(telemetry.get_full_redraw_reason())
+                .to_string(),
+            active_rect_count: damage.active_rect_count(),
+            bounds,
+            rects,
+        }
+    }
+
+    /// Builds the latest per-phase frame timing and submission-path summary.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `AiFrameTimingSummary` - Structured frame timing summary.
+    #[must_use]
+    pub fn frame_timing_summary(app: &App) -> AiFrameTimingSummary {
+        let telemetry: FrameTelemetry = app.last_frame_telemetry();
+        let phases: FramePhaseMetrics = telemetry.get_phases();
+        let stats: FrameStats = app.get_renderer().get_last_stats();
+        AiFrameTimingSummary {
+            telemetry_enabled: app.is_telemetry_enabled(),
+            input_us: phases.get_input_us(),
+            reactive_us: phases.get_reactive_us(),
+            layout_us: phases.get_layout_us(),
+            paint_list_us: phases.get_paint_list_us(),
+            raster_us: phases.get_raster_us(),
+            present_us: phases.get_present_us(),
+            composite_only: stats.get_composite_only(),
+            gpu_direct_draw: stats.get_gpu_direct_draw(),
+            cpu_rgba_upload_bytes: stats.get_cpu_rgba_upload_bytes(),
+        }
+    }
+
+    /// Exports ordered summaries for all active non-disposed scene error boundaries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<AiErrorBoundarySummary>` - Active error boundary telemetry sorted by node index.
+    #[must_use]
+    pub fn error_boundary_summaries(app: &App) -> Vec<AiErrorBoundarySummary> {
+        let snapshots: Vec<(NodeId, String, ErrorBoundaryTelemetry, Option<FaultRecord>)> = app
+            .get_scene()
+            .with_read(SceneTree::error_boundary_snapshots, Vec::new());
+        snapshots
+            .into_iter()
+            .map(
+                |(nid, name, tele, fault_opt): (
+                    NodeId,
+                    String,
+                    ErrorBoundaryTelemetry,
+                    Option<FaultRecord>,
+                )| {
+                    let last_fault: Option<AiErrorBoundaryFaultSummary> =
+                        fault_opt.map(|record: FaultRecord| {
+                            AiErrorBoundaryFaultSummary::new(
+                                record.get_sequence(),
+                                Self::fault_origin_label(record.get_origin()).to_string(),
+                                record.get_scope().clone(),
+                                record.get_message().clone(),
+                                record.get_timestamp_ms(),
+                            )
+                        });
+                    AiErrorBoundarySummary {
+                        node_index: nid.get_index(),
+                        name,
+                        state: Self::error_boundary_state_label(tele.get_state()).to_string(),
+                        total_faults: tele.get_total_faults(),
+                        consecutive_faults: tele.get_consecutive_faults(),
+                        recoveries: tele.get_recoveries(),
+                        successful_invocations: tele.get_successful_invocations(),
+                        history_len: tele.get_history_len(),
+                        last_fault,
+                    }
+                },
+            )
+            .collect()
+    }
+
     /// Returns the static canonical label for an `A11yRole` without `format!("{:?}")`.
     ///
     /// # Arguments
@@ -1352,6 +2335,10 @@ impl AiSchemaProtocol {
             CursorIcon::NotAllowed => CURSOR_NOT_ALLOWED,
             CursorIcon::EwResize => CURSOR_EW_RESIZE,
             CursorIcon::NsResize => CURSOR_NS_RESIZE,
+            CursorIcon::ColResize => CURSOR_COL_RESIZE,
+            CursorIcon::RowResize => CURSOR_ROW_RESIZE,
+            CursorIcon::EResize => CURSOR_E_RESIZE,
+            CursorIcon::WResize => CURSOR_W_RESIZE,
             CursorIcon::Grab => CURSOR_GRAB,
             CursorIcon::Grabbing => CURSOR_GRABBING,
         }
@@ -2104,9 +3091,9 @@ impl AiSchemaProtocol {
     /// - `&HashMap<u32, String>` - Pre-collected reconciliation key lookup map.
     /// - `NodeId` - Target node handle.
     /// - `(Point, Option<Rect>, f32)` - `(ancestor_scroll, ancestor_clip, scale_factor)`.
+    /// - `(bool, &[Rect])` - `(full_damage, logical_damage_rects)` for the latest frame.
     /// - `(bool, bool, Option<usize>, usize)` - `(ancestor_visible, include_children, max_depth, current_depth)`.
-    /// - `&mut u32` - Monotonic visible paint order counter shared across snapshot and direct queries.
-    /// - `&mut usize` - Running counter of redacted sensitive nodes.
+    /// - `(&mut u32, &mut usize)` - Shared visible paint order counter and redacted node counter.
     ///
     /// # Returns
     ///
@@ -2116,11 +3103,13 @@ impl AiSchemaProtocol {
         keys: &HashMap<u32, String>,
         node_id: NodeId,
         geom_ctx: (Point, Option<Rect>, f32),
+        damage_ctx: (bool, &[Rect]),
         walk_ctx: (bool, bool, Option<usize>, usize),
-        paint_order: &mut u32,
-        redacted_count: &mut usize,
+        counters: (&mut u32, &mut usize),
     ) -> Option<AiLayoutNode> {
         let (scroll_offset, parent_clip, scale_factor): (Point, Option<Rect>, f32) = geom_ctx;
+        let (full_damage, damage_rects): (bool, &[Rect]) = damage_ctx;
+        let (paint_order, redacted_count): (&mut u32, &mut usize) = counters;
         let (ancestor_visible, include_children, max_depth, depth): (
             bool,
             bool,
@@ -2297,9 +3286,9 @@ impl AiSchemaProtocol {
                     keys,
                     child_id,
                     (child_scroll, next_clip, scale_factor),
+                    damage_ctx,
                     (self_visible, true, max_depth, depth + 1),
-                    paint_order,
-                    redacted_count,
+                    (paint_order, redacted_count),
                 ) {
                     children.push(child_node);
                 }
@@ -2387,6 +3376,54 @@ impl AiSchemaProtocol {
             font_weight: Self::font_weight_label(text_style.get_weight()).to_string(),
             cursor: Self::cursor_icon_label(paint.get_cursor()).to_string(),
         };
+        let is_focused: bool = node.get_interaction().get_focused();
+        let (paint_rect, damage_intersected, text_metrics, caret_selection, focus_ring): (
+            Rect,
+            bool,
+            Option<AiTextMetricsSummary>,
+            Option<AiCaretSelectionSummary>,
+            Option<AiFocusRingSummary>,
+        ) = if layout_state == AiLayoutState::Measured {
+            let p_rect: Rect = Self::compute_paint_bounds(
+                node,
+                eff_raw_b,
+                eff_scroll,
+                &paint,
+                text_style,
+                (is_focused, scale_factor),
+            );
+            let dmg_hit: bool = if !visible {
+                false
+            } else if full_damage {
+                true
+            } else {
+                damage_rects
+                    .iter()
+                    .any(|dmg: &Rect| dmg.intersect(p_rect).is_some())
+            };
+            let t_metrics: Option<AiTextMetricsSummary> = Self::compute_text_metrics(
+                node,
+                text_style,
+                layout_box.get_content_bounds(),
+                sensitive,
+            );
+            let caret_sel: Option<AiCaretSelectionSummary> = match node.get_kind() {
+                NodeKind::Input(input_state) => Some(Self::compute_caret_selection(
+                    tree,
+                    node,
+                    input_state,
+                    text_style,
+                    eff_scroll,
+                    (is_focused, sensitive, scale_factor),
+                )),
+                _ => None,
+            };
+            let f_ring: Option<AiFocusRingSummary> =
+                Self::compute_focus_ring(&paint, eff_raw_b, eff_scroll, is_focused);
+            (p_rect, dmg_hit, t_metrics, caret_sel, f_ring)
+        } else {
+            (Rect::default(), false, None, None, None)
+        };
         Some(AiLayoutNode {
             node_index: node_id.get_index(),
             generation: node_id.get_generation(),
@@ -2406,6 +3443,8 @@ impl AiSchemaProtocol {
             placeholder,
             value,
             screen_bounds: AiRect::from_rect(screen_b),
+            paint_bounds: AiRect::from_rect(paint_rect),
+            damage_intersected,
             layout_bounds: AiRect::from_rect(eff_raw_b),
             content_size: AiRect::new(
                 0.0,
@@ -2420,7 +3459,7 @@ impl AiSchemaProtocol {
             visible,
             interactive,
             hovered: node.get_interaction().get_hovered(),
-            focused: node.get_interaction().get_focused(),
+            focused: is_focused,
             pressed: node.get_interaction().get_pressed(),
             paint_order: my_paint_order,
             pointer_events: Self::pointer_events_label(paint.get_pointer_events()).to_string(),
@@ -2429,6 +3468,9 @@ impl AiSchemaProtocol {
             transform,
             layout_constraints,
             font,
+            text_metrics,
+            caret_selection,
+            focus_ring,
             virtual_list,
             style: style_summary,
             children,
@@ -2580,7 +3622,7 @@ impl AiSchemaProtocol {
     ///
     /// # Arguments
     ///
-    /// - `(&SceneTree, &HashMap<u32, String>)` - Retained scene tree and pre-collected reconciliation key map.
+    /// - `(&SceneTree, &HashMap<u32, String>, bool, &[Rect])` - Retained scene tree, key map, full-damage flag, and logical damage rects.
     /// - `&UiSelector` - Semantic selector to match.
     /// - `NodeId` - Current node handle.
     /// - `(Point, Option<Rect>, f32)` - `(scroll_offset, parent_clip, scale_factor)`.
@@ -2588,7 +3630,7 @@ impl AiSchemaProtocol {
     /// - `&mut u32` - Shared visible paint order counter preserving exact snapshot parity.
     /// - `&mut Vec<AiLayoutNode>` - Output matched node buffer.
     fn collect_direct_scene_matches(
-        scene_ctx: (&SceneTree, &HashMap<u32, String>),
+        scene_ctx: (&SceneTree, &HashMap<u32, String>, bool, &[Rect]),
         selector: &UiSelector,
         node_id: NodeId,
         geom_ctx: (Point, Option<Rect>, f32),
@@ -2596,7 +3638,12 @@ impl AiSchemaProtocol {
         paint_order: &mut u32,
         out: &mut Vec<AiLayoutNode>,
     ) {
-        let (tree, keys): (&SceneTree, &HashMap<u32, String>) = scene_ctx;
+        let (tree, keys, full_damage, damage_rects): (
+            &SceneTree,
+            &HashMap<u32, String>,
+            bool,
+            &[Rect],
+        ) = scene_ctx;
         let (max_matches, max_depth): (Option<usize>, Option<usize>) = limits;
         if let Some(limit) = max_matches
             && out.len() >= limit
@@ -2643,9 +3690,9 @@ impl AiSchemaProtocol {
                 keys,
                 node_id,
                 (eff_scroll, eff_clip, scale_factor),
+                (full_damage, damage_rects),
                 (true, true, max_depth, 0),
-                &mut sub_order,
-                &mut dummy_redacted,
+                (&mut sub_order, &mut dummy_redacted),
             ) {
                 out.push(matched);
             }
@@ -2670,7 +3717,7 @@ impl AiSchemaProtocol {
             };
         for child_id in tree.children_iter(node_id) {
             Self::collect_direct_scene_matches(
-                (tree, keys),
+                (tree, keys, full_damage, damage_rects),
                 selector,
                 child_id,
                 (child_scroll, next_clip, scale_factor),
@@ -2785,13 +3832,16 @@ impl AiSchemaProtocol {
             _ => 1,
         };
         let scale: f32 = app.get_window_state().get_scale_factor();
+        let (full_dmg, dmg_arr, dmg_len): (bool, [Rect; 8], usize) =
+            Self::logical_damage_rects(app);
+        let dmg_slice: &[Rect] = &dmg_arr[..dmg_len];
         let mut all: Vec<AiLayoutNode> = app.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
                 let mut matches: Vec<AiLayoutNode> = Vec::with_capacity(limit);
                 let mut paint_order: u32 = 1;
                 Self::collect_direct_scene_matches(
-                    (tree, &keys),
+                    (tree, &keys, full_dmg, dmg_slice),
                     selector,
                     tree.get_root(),
                     (Point::new(0.0, 0.0), None, scale),
@@ -2827,13 +3877,16 @@ impl AiSchemaProtocol {
             _ => None,
         };
         let scale: f32 = app.get_window_state().get_scale_factor();
+        let (full_dmg, dmg_arr, dmg_len): (bool, [Rect; 8], usize) =
+            Self::logical_damage_rects(app);
+        let dmg_slice: &[Rect] = &dmg_arr[..dmg_len];
         let mut all: Vec<AiLayoutNode> = app.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
                 let mut matches: Vec<AiLayoutNode> = Vec::new();
                 let mut paint_order: u32 = 1;
                 Self::collect_direct_scene_matches(
-                    (tree, &keys),
+                    (tree, &keys, full_dmg, dmg_slice),
                     selector,
                     tree.get_root(),
                     (Point::new(0.0, 0.0), None, scale),
@@ -3185,6 +4238,9 @@ impl AiSchemaProtocol {
             active_scheme,
             focused: ws.get_focused(),
         };
+        let (full_dmg, dmg_arr, dmg_len): (bool, [Rect; 8], usize) =
+            Self::logical_damage_rects(app);
+        let dmg_slice: &[Rect] = &dmg_arr[..dmg_len];
         let (live_count, rev, focus_mgr, root_tree, redacted_count, direct_anomalies): (
             usize,
             u64,
@@ -3204,9 +4260,9 @@ impl AiSchemaProtocol {
                         &keys,
                         tree.get_root(),
                         (Point::new(0.0, 0.0), None, ws.get_scale_factor()),
+                        (full_dmg, dmg_slice),
                         (true, true, None, 0),
-                        &mut paint_order,
-                        &mut redacted,
+                        (&mut paint_order, &mut redacted),
                     )
                 } else {
                     let mut text_scratch: Vec<(u32, AiRect)> = Vec::with_capacity(16);
@@ -3960,13 +5016,16 @@ impl AiSchemaProtocol {
     ) -> AiSubtreeResult {
         let frame_id: u64 = app.get_renderer().get_last_stats().get_frame_index();
         let scale: f32 = app.get_window_state().get_scale_factor();
+        let (full_dmg, dmg_arr, dmg_len): (bool, [Rect; 8], usize) =
+            Self::logical_damage_rects(app);
+        let dmg_slice: &[Rect] = &dmg_arr[..dmg_len];
         let (scene_rev, matched): (u64, Option<AiLayoutNode>) = app.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
                 let mut matches: Vec<AiLayoutNode> = Vec::with_capacity(1);
                 let mut paint_order: u32 = 1;
                 Self::collect_direct_scene_matches(
-                    (tree, &keys),
+                    (tree, &keys, full_dmg, dmg_slice),
                     root_selector,
                     tree.get_root(),
                     (Point::new(0.0, 0.0), None, scale),
@@ -4003,6 +5062,9 @@ impl AiSchemaProtocol {
         app: &App,
     ) -> HashMap<u32, (AiNodeDigest, AiLayoutNode)> {
         let scale: f32 = app.get_window_state().get_scale_factor();
+        let (full_dmg, dmg_arr, dmg_len): (bool, [Rect; 8], usize) =
+            Self::logical_damage_rects(app);
+        let dmg_slice: &[Rect] = &dmg_arr[..dmg_len];
         app.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
@@ -4014,9 +5076,9 @@ impl AiSchemaProtocol {
                     &keys,
                     tree.get_root(),
                     (Point::new(0.0, 0.0), None, scale),
+                    (full_dmg, dmg_slice),
                     (true, true, None, 0),
-                    &mut order,
-                    &mut redacted,
+                    (&mut order, &mut redacted),
                 ) {
                     Self::flatten_node_digests(&root, &mut map);
                 }
@@ -4362,6 +5424,635 @@ impl AiSchemaProtocol {
         )
     }
 
+    /// Collects redacted candidate label preview for hit-test explanation output.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Evaluated scene node.
+    /// - `Option<&str>` - Optional explicit reconciliation key.
+    /// - `Option<&str>` - Optional resolved `test_id`.
+    /// - `Option<&str>` - Optional explicit accessibility label.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Redacted label preview when available.
+    #[must_use]
+    fn hit_test_candidate_label(
+        node: &SceneNode,
+        raw_key: Option<&str>,
+        test_id: Option<&str>,
+        a11y_label: Option<&str>,
+    ) -> Option<String> {
+        let sensitive: bool = Self::is_sensitive_node(node, raw_key, test_id, a11y_label);
+        if let Some(label) = a11y_label {
+            return Some(label.to_string());
+        }
+        match node.get_kind() {
+            NodeKind::Text(content) if !content.is_empty() => {
+                if sensitive {
+                    Some(AI_SCHEMA_REDACTED_VALUE.to_string())
+                } else {
+                    Some(content.clone())
+                }
+            }
+            NodeKind::Input(input_state) if !input_state.get_value().is_empty() => {
+                if sensitive {
+                    Some(AI_SCHEMA_REDACTED_VALUE.to_string())
+                } else {
+                    Some(input_state.get_value().clone())
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Recursively collects hit-test candidate records in exact front-to-back evaluation order.
+    ///
+    /// # Arguments
+    ///
+    /// - `(&SceneTree, &HashMap<u32, String>, &HashMap<u32, usize>)` - Scene tree, key map, and pre-order rank map.
+    /// - `NodeId` - Current subtree root handle.
+    /// - `Point` - Queried logical point.
+    /// - `(Point, Option<Rect>, bool)` - `(scroll_offset, clip_rect, clip_empty)`.
+    /// - `(bool, bool, bool, bool)` - `(in_portal_pass, ancestor_hidden, ancestor_pe_none, ancestor_zero_opacity)`.
+    /// - `(&mut HashSet<u32>, &mut usize)` - Visited node index set and evaluation rank counter.
+    /// - `&mut Vec<HitTestNodeRecord>` - Output candidate record buffer.
+    fn collect_hit_test_records(
+        ctx: (&SceneTree, &HashMap<u32, String>, &HashMap<u32, usize>),
+        node_id: NodeId,
+        point: Point,
+        geom: (Point, Option<Rect>, bool),
+        flags: (bool, bool, bool, bool),
+        state: (&mut HashSet<u32>, &mut usize),
+        out: &mut Vec<HitTestNodeRecord>,
+    ) {
+        let (tree, keys, preorder_map): (&SceneTree, &HashMap<u32, String>, &HashMap<u32, usize>) =
+            ctx;
+        let (scroll_offset, clip_rect, clip_empty): (Point, Option<Rect>, bool) = geom;
+        let (in_portal_pass, ancestor_hidden, ancestor_pe_none, ancestor_zero_opacity): (
+            bool,
+            bool,
+            bool,
+            bool,
+        ) = flags;
+        let (visited, eval_counter): (&mut HashSet<u32>, &mut usize) = state;
+        let Some(node) = tree.get_node(node_id) else {
+            return;
+        };
+        let style: &Style = node.style_ref();
+        let layout: LayoutStyle = style.get_layout();
+        let paint: PaintStyle = style.get_paint();
+        let is_portal: bool =
+            matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed;
+        if !in_portal_pass && is_portal {
+            return;
+        }
+        if !visited.insert(node_id.get_index()) {
+            return;
+        }
+        let self_display_none: bool = layout.get_display() == Display::None;
+        let self_pe_none: bool = paint.get_pointer_events() == PointerEvents::None;
+        let opacity: f32 = paint.get_opacity();
+        let self_zero_opacity: bool = opacity <= 0.001;
+        let eff_hidden: bool = ancestor_hidden || self_display_none;
+        let eff_pe_none: bool = ancestor_pe_none || self_pe_none;
+        let eff_zero_opacity: bool = ancestor_zero_opacity || self_zero_opacity;
+        let xform: Transform2D = paint.get_transform();
+        let raw_bounds: Rect = node.get_layout_box().get_bounds();
+        let shifted: Rect = Self::shifted_node_rect(raw_bounds, scroll_offset, xform);
+        let a11y_opt: Option<&A11yProps> = node.a11y_props_ref();
+        let unmeasured_hint: bool = Self::has_unmeasured_hint(a11y_opt);
+        let unmeasured: bool =
+            unmeasured_hint || (raw_bounds.get_width() <= 0.0 && raw_bounds.get_height() <= 0.0);
+        let clipped_out: bool =
+            clip_empty || clip_rect.is_some_and(|clip: Rect| !clip.contains(point));
+        let contains_point: bool = !unmeasured
+            && shifted.get_width() > 0.0
+            && shifted.get_height() > 0.0
+            && shifted.contains(point);
+        let is_clipped: bool = matches!(layout.get_overflow(), Overflow::Hidden | Overflow::Scroll);
+        let (next_clip, next_clip_empty): (Option<Rect>, bool) = if is_clipped && !unmeasured {
+            match clip_rect {
+                Some(prev) => {
+                    let inter: Option<Rect> = prev.intersect(shifted);
+                    (inter, clip_empty || inter.is_none())
+                }
+                None => (Some(shifted), clip_empty),
+            }
+        } else {
+            (clip_rect, clip_empty)
+        };
+        let node_scroll: Point = node.get_layout_box().get_scroll_offset();
+        let child_scroll: Point = Point::new(
+            scroll_offset.get_x() + node_scroll.get_x() - xform.get_translate_x(),
+            scroll_offset.get_y() + node_scroll.get_y() - xform.get_translate_y(),
+        );
+        let mut children: Vec<(i32, usize, NodeId)> = tree
+            .children_iter(node_id)
+            .enumerate()
+            .filter_map(|(order_idx, cid): (usize, NodeId)| {
+                tree.get_node(cid).map(|cnode: &SceneNode| {
+                    (cnode.style_ref().get_layout().get_z_index(), order_idx, cid)
+                })
+            })
+            .collect();
+        children.sort_by(
+            |left: &(i32, usize, NodeId), right: &(i32, usize, NodeId)| {
+                right.0.cmp(&left.0).then_with(|| right.1.cmp(&left.1))
+            },
+        );
+        for (_, _, cid) in children.into_iter() {
+            Self::collect_hit_test_records(
+                ctx,
+                cid,
+                point,
+                (child_scroll, next_clip, next_clip_empty),
+                (in_portal_pass, eff_hidden, eff_pe_none, eff_zero_opacity),
+                (visited, eval_counter),
+                out,
+            );
+        }
+        let raw_key: Option<&str> = keys.get(&node_id.get_index()).map(String::as_str);
+        let a11y_label: Option<&str> = a11y_opt
+            .map(|props: &A11yProps| props.get_label().as_str())
+            .filter(|val: &&str| !val.is_empty());
+        let (_, test_id_ref): (Option<&str>, Option<&str>) =
+            Self::resolve_node_identity_refs(raw_key, a11y_opt);
+        let label: Option<String> =
+            Self::hit_test_candidate_label(node, raw_key, test_id_ref, a11y_label);
+        let eval_rank: usize = *eval_counter;
+        *eval_counter = eval_rank.saturating_add(1);
+        out.push(HitTestNodeRecord {
+            node_index: node_id.get_index(),
+            generation: node_id.get_generation(),
+            kind: Self::node_kind_label(node),
+            role: Self::infer_role_label(node),
+            test_id: test_id_ref.map(str::to_string),
+            label,
+            z_index: layout.get_z_index(),
+            is_top_layer: in_portal_pass,
+            preorder_rank: preorder_map.get(&node_id.get_index()).copied().unwrap_or(0),
+            eval_rank,
+            screen_bounds: shifted,
+            clip_bounds: clip_rect,
+            ancestor_hidden,
+            self_display_none,
+            pointer_events_none: eff_pe_none,
+            self_pointer_events_none: self_pe_none,
+            zero_opacity: eff_zero_opacity,
+            opacity,
+            unmeasured,
+            clipped_out,
+            contains_point,
+        });
+    }
+
+    /// Returns `true` when `node_id` is strictly descended from `ancestor_index` inside `tree`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Candidate descendant node handle.
+    /// - `u32` - Potential ancestor node arena index.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True when `ancestor_index` appears strictly above `node_id`.
+    #[must_use]
+    fn is_strict_descendant_of(tree: &SceneTree, node_id: NodeId, ancestor_index: u32) -> bool {
+        let mut cursor: Option<NodeId> = tree.get_node(node_id).and_then(SceneNode::parent_id);
+        while let Some(parent_id) = cursor {
+            if parent_id.get_index() == ancestor_index {
+                return true;
+            }
+            cursor = tree.get_node(parent_id).and_then(SceneNode::parent_id);
+        }
+        false
+    }
+
+    /// Explains why a hit test at logical coordinates `(pos_x, pos_y)` hit its winning node or missed `target_selector`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    /// - `f32` - Logical X coordinate.
+    /// - `f32` - Logical Y coordinate.
+    /// - `Option<&UiSelector>` - Optional target selector to evaluate and include in candidates.
+    ///
+    /// # Returns
+    ///
+    /// - `AiHitTestExplanation` - Ordered front-to-back hit-test diagnostic explanation.
+    #[must_use]
+    pub fn explain_hit_test_at(
+        app: &App,
+        pos_x: f32,
+        pos_y: f32,
+        target_selector: Option<&UiSelector>,
+    ) -> AiHitTestExplanation {
+        let hit: AiHitTestResult = Self::hit_test_at(app, pos_x, pos_y);
+        let hit_idx: Option<u32> = hit.hit_node_index;
+        let hit_ancestors: HashSet<u32> = hit.get_ancestor_indices().iter().copied().collect();
+        let point: Point = Point::new(pos_x, pos_y);
+        let (target_idx, candidates): (Option<u32>, Vec<AiHitTestCandidate>) =
+            app.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    let keys: HashMap<u32, String> = Self::collect_live_node_keys(tree);
+                    let target_id: Option<NodeId> = target_selector
+                        .and_then(|sel: &UiSelector| Self::find_raw_node_in_tree(tree, &keys, sel));
+                    let resolved_target_idx: Option<u32> =
+                        target_id.map(|nid: NodeId| nid.get_index());
+                    let mut preorder_map: HashMap<u32, usize> = HashMap::new();
+                    let mut top_layers: Vec<(i32, usize, NodeId, bool, bool, bool)> = Vec::new();
+                    let mut pre_stack: Vec<(NodeId, bool, bool, bool)> =
+                        vec![(tree.get_root(), false, false, false)];
+                    let mut next_pre: usize = 0;
+                    while let Some((nid, anc_hid, anc_pe, anc_zero)) = pre_stack.pop() {
+                        let Some(node) = tree.get_node(nid) else {
+                            continue;
+                        };
+                        let rank: usize = next_pre;
+                        next_pre = rank.saturating_add(1);
+                        let _: Option<usize> = preorder_map.insert(nid.get_index(), rank);
+                        let style: &Style = node.style_ref();
+                        let layout: LayoutStyle = style.get_layout();
+                        let paint: PaintStyle = style.get_paint();
+                        let is_portal: bool = matches!(node.get_kind(), NodeKind::Portal)
+                            || layout.get_position() == Position::Fixed;
+                        if is_portal {
+                            top_layers.push((
+                                layout.get_z_index(),
+                                rank,
+                                nid,
+                                anc_hid,
+                                anc_pe,
+                                anc_zero,
+                            ));
+                        }
+                        let cur_hid: bool = anc_hid || layout.get_display() == Display::None;
+                        let cur_pe: bool =
+                            anc_pe || paint.get_pointer_events() == PointerEvents::None;
+                        let cur_zero: bool = anc_zero || paint.get_opacity() <= 0.001;
+                        for cid in tree.children_iter(nid).rev() {
+                            pre_stack.push((cid, cur_hid, cur_pe, cur_zero));
+                        }
+                    }
+                    top_layers.sort_by(
+                        |left: &(i32, usize, NodeId, bool, bool, bool),
+                         right: &(i32, usize, NodeId, bool, bool, bool)| {
+                            right.0.cmp(&left.0).then_with(|| right.1.cmp(&left.1))
+                        },
+                    );
+                    let mut visited: HashSet<u32> = HashSet::new();
+                    let mut eval_counter: usize = 0;
+                    let mut records: Vec<HitTestNodeRecord> = Vec::new();
+                    let zero_pt: Point = Point::new(0.0, 0.0);
+                    for (_, _, pid, anc_hid, anc_pe, anc_zero) in top_layers.into_iter() {
+                        Self::collect_hit_test_records(
+                            (tree, &keys, &preorder_map),
+                            pid,
+                            point,
+                            (zero_pt, None, false),
+                            (true, anc_hid, anc_pe, anc_zero),
+                            (&mut visited, &mut eval_counter),
+                            &mut records,
+                        );
+                    }
+                    Self::collect_hit_test_records(
+                        (tree, &keys, &preorder_map),
+                        tree.get_root(),
+                        point,
+                        (zero_pt, None, false),
+                        (false, false, false, false),
+                        (&mut visited, &mut eval_counter),
+                        &mut records,
+                    );
+                    let hit_meta: Option<(u32, i32, bool)> = hit_idx.and_then(|h_idx: u32| {
+                        records
+                            .iter()
+                            .find(|rec: &&HitTestNodeRecord| rec.node_index == h_idx)
+                            .map(|rec: &HitTestNodeRecord| {
+                                (rec.node_index, rec.z_index, rec.is_top_layer)
+                            })
+                    });
+                    records
+                        .sort_by_key(|rec: &HitTestNodeRecord| (rec.eval_rank, rec.preorder_rank));
+                    let mut out: Vec<AiHitTestCandidate> = Vec::new();
+                    for rec in records.into_iter() {
+                        let keep: bool = rec.contains_point
+                            || Some(rec.node_index) == resolved_target_idx
+                            || Some(rec.node_index) == hit_idx;
+                        if !keep {
+                            continue;
+                        }
+                        let rec_id: NodeId = NodeId::new(rec.node_index, rec.generation);
+                        let (outcome, reason): (&str, String) = if Some(rec.node_index) == hit_idx {
+                            (HIT_OUTCOME_HIT, HIT_REASON_WINNING.to_string())
+                        } else if rec.self_display_none {
+                            (
+                                HIT_OUTCOME_DISPLAY_NONE,
+                                HIT_REASON_DISPLAY_NONE_SELF.to_string(),
+                            )
+                        } else if rec.ancestor_hidden {
+                            (
+                                HIT_OUTCOME_DISPLAY_NONE,
+                                HIT_REASON_DISPLAY_NONE_ANC.to_string(),
+                            )
+                        } else if rec.self_pointer_events_none {
+                            (
+                                HIT_OUTCOME_POINTER_NONE,
+                                HIT_REASON_POINTER_NONE_SELF.to_string(),
+                            )
+                        } else if rec.pointer_events_none {
+                            (
+                                HIT_OUTCOME_POINTER_NONE,
+                                HIT_REASON_POINTER_NONE_ANC.to_string(),
+                            )
+                        } else if rec.zero_opacity {
+                            (
+                                HIT_OUTCOME_ZERO_OPACITY,
+                                HIT_REASON_ZERO_OPACITY.to_string(),
+                            )
+                        } else if rec.unmeasured {
+                            (HIT_OUTCOME_UNMEASURED, HIT_REASON_UNMEASURED.to_string())
+                        } else if rec.clipped_out {
+                            (HIT_OUTCOME_CLIPPED_OUT, HIT_REASON_CLIPPED_OUT.to_string())
+                        } else if !rec.contains_point {
+                            (
+                                HIT_OUTCOME_OUTSIDE_BOUNDS,
+                                HIT_REASON_OUTSIDE_BOUNDS.to_string(),
+                            )
+                        } else if hit_ancestors.contains(&rec.node_index) {
+                            (HIT_OUTCOME_ANCESTOR, HIT_REASON_ANCESTOR.to_string())
+                        } else if hit_idx.is_some_and(|h_idx: u32| {
+                            Self::is_strict_descendant_of(tree, rec_id, h_idx)
+                        }) {
+                            (HIT_OUTCOME_DESCENDANT, HIT_REASON_DESCENDANT.to_string())
+                        } else {
+                            let detail: String = match hit_meta {
+                                Some((h_id, h_z, h_top)) => {
+                                    format!("occluded by node #{h_id} (z={h_z}, top_layer={h_top})")
+                                }
+                                None => HIT_REASON_OCCLUDED_UNKNOWN.to_string(),
+                            };
+                            (HIT_OUTCOME_OCCLUDED, detail)
+                        };
+                        let pe_label: &str = if rec.self_pointer_events_none {
+                            POINTER_EVENTS_NONE
+                        } else {
+                            POINTER_EVENTS_AUTO
+                        };
+                        out.push(AiHitTestCandidate {
+                            node_index: rec.node_index,
+                            generation: rec.generation,
+                            kind: rec.kind.to_string(),
+                            role: rec.role.to_string(),
+                            test_id: rec.test_id,
+                            label: rec.label,
+                            z_index: rec.z_index,
+                            is_top_layer: rec.is_top_layer,
+                            screen_bounds: AiRect::from_rect(rec.screen_bounds),
+                            clip_bounds: rec.clip_bounds.map(AiRect::from_rect),
+                            pointer_events: pe_label.to_string(),
+                            opacity: rec.opacity,
+                            outcome: outcome.to_string(),
+                            reason,
+                        });
+                    }
+                    (resolved_target_idx, out)
+                },
+                (None, Vec::new()),
+            );
+        let target_hit: bool = target_idx.is_some_and(|tid: u32| hit_ancestors.contains(&tid));
+        let summary: String = match (target_selector, target_idx, hit_idx) {
+            (Some(_), None, Some(h_idx)) => format!(
+                "point ({pos_x:.1}, {pos_y:.1}) hit node #{h_idx}, target selector matched no node"
+            ),
+            (Some(_), None, None) => {
+                format!(
+                    "point ({pos_x:.1}, {pos_y:.1}) missed all nodes, target selector matched no node"
+                )
+            }
+            (Some(_), Some(t_idx), _) if target_hit => {
+                format!("point ({pos_x:.1}, {pos_y:.1}) hit target node #{t_idx}")
+            }
+            (Some(_), Some(t_idx), _) => {
+                let reason_text: &str = candidates
+                    .iter()
+                    .find(|cand: &&AiHitTestCandidate| cand.get_node_index() == t_idx)
+                    .map(|cand: &AiHitTestCandidate| cand.get_reason().as_str())
+                    .unwrap_or(HIT_REASON_OUTSIDE_BOUNDS);
+                format!("point ({pos_x:.1}, {pos_y:.1}) missed target node #{t_idx}: {reason_text}")
+            }
+            (None, _, Some(h_idx)) => {
+                format!("point ({pos_x:.1}, {pos_y:.1}) hit node #{h_idx}")
+            }
+            (None, _, None) => {
+                format!("point ({pos_x:.1}, {pos_y:.1}) hit no node")
+            }
+        };
+        AiHitTestExplanation {
+            x: pos_x,
+            y: pos_y,
+            hit,
+            target_selector: target_selector.cloned(),
+            target_node_index: target_idx,
+            target_hit,
+            summary,
+            candidates,
+        }
+    }
+
+    /// Computes the active focus ring summary for the currently focused node in `app`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiFocusRingSummary>` - Active focus ring summary when focused and styled.
+    #[must_use]
+    fn focused_node_focus_ring(app: &App) -> Option<AiFocusRingSummary> {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let focused_id: NodeId = tree.get_focus().focused_node()?;
+                let node: &SceneNode = tree.get_node(focused_id)?;
+                let mut scroll_x: f32 = 0.0;
+                let mut scroll_y: f32 = 0.0;
+                let mut cur: Option<NodeId> = Some(focused_id);
+                while let Some(nid) = cur {
+                    let Some(cur_node) = tree.get_node(nid) else {
+                        break;
+                    };
+                    let is_top: bool = matches!(cur_node.get_kind(), NodeKind::Portal)
+                        || cur_node.style_ref().get_layout().get_position() == Position::Fixed;
+                    if is_top {
+                        break;
+                    }
+                    if let Some(parent_id) = cur_node.parent_id() {
+                        if let Some(parent_node) = tree.get_node(parent_id) {
+                            let off: Point = parent_node.get_layout_box().get_scroll_offset();
+                            scroll_x += off.get_x();
+                            scroll_y += off.get_y();
+                        }
+                        cur = Some(parent_id);
+                    } else {
+                        break;
+                    }
+                }
+                Self::compute_focus_ring(
+                    &node.style_ref().get_paint(),
+                    node.get_layout_box().get_bounds(),
+                    Point::new(scroll_x, scroll_y),
+                    true,
+                )
+            },
+            None,
+        )
+    }
+
+    /// Captures a comprehensive AI-friendly debug diagnostics bundle from `app`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    /// - `Option<&AiAppHooks>` - Optional host route/theme/game hooks.
+    /// - `bool` - True to include the full recursive `layout_tree`.
+    /// - `Option<(f32, f32)>` - Optional logical coordinates for an inline hit-test explanation.
+    /// - `usize` - Maximum recent event breadcrumbs to return (`0` returns all buffered entries).
+    ///
+    /// # Returns
+    ///
+    /// - `AiDebugDiagnostics` - Structured runtime diagnostics bundle.
+    #[must_use]
+    pub fn inspect_diagnostics(
+        app: &App,
+        hooks: Option<&AiAppHooks>,
+        include_layout_tree: bool,
+        hit_point: Option<(f32, f32)>,
+        max_events: usize,
+    ) -> AiDebugDiagnostics {
+        let snap: AiRuntimeSnapshot = Self::snapshot_versioned(
+            app,
+            include_layout_tree,
+            hooks,
+            AI_SCHEMA_V2_PROTOCOL_VERSION,
+        );
+        let frame_timing: AiFrameTimingSummary = Self::frame_timing_summary(app);
+        let damage: AiDamageSummary = Self::damage_summary(app);
+        let graph: ReactiveGraphMetrics = ReactiveRuntime::global_graph_metrics();
+        let focus_ring: Option<AiFocusRingSummary> = Self::focused_node_focus_ring(app);
+        let error_boundaries: Vec<AiErrorBoundarySummary> = Self::error_boundary_summaries(app);
+        let active_route: Option<String> = hooks.and_then(AiAppHooks::read_route);
+        let mut recent_events: Vec<RuntimeEventBreadcrumb> =
+            capture_event_trace(Some(app), active_route.as_deref())
+                .get_events()
+                .clone();
+        if max_events > 0 && recent_events.len() > max_events {
+            let drop_count: usize = recent_events.len() - max_events;
+            recent_events = recent_events.split_off(drop_count);
+        }
+        let anomaly_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+        let anomaly_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(app, &anomaly_cfg);
+        let hit_test: Option<AiHitTestExplanation> =
+            hit_point.map(|(hx, hy): (f32, f32)| Self::explain_hit_test_at(app, hx, hy, None));
+        AiDebugDiagnostics {
+            protocol_version: AI_SCHEMA_V2_PROTOCOL_VERSION.to_string(),
+            frame_id: snap.frame_id,
+            scene_revision: snap.scene_revision,
+            platform: snap.runtime.platform,
+            window: snap.window,
+            performance: snap.performance,
+            frame_timing,
+            damage,
+            reactive: snap.reactive,
+            reactive_live_edges: graph.get_live_edges(),
+            reactive_edge_alloc_count: graph.get_edge_alloc_count(),
+            interaction: snap.interaction,
+            focus_ring,
+            error_boundaries,
+            recent_events,
+            anomaly_report,
+            panic_count: PanicForensicsRecord::count(),
+            layout_tree: snap.layout_tree,
+            hit_test,
+        }
+    }
+
+    /// Captures a redacted diagnostic PPM screenshot unconditionally or only on failure.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    /// - `bool` - True to skip capture unless a failure condition holds.
+    /// - `bool` - Caller-supplied failure flag.
+    /// - `Option<&str>` - Optional explicit output path.
+    /// - `bool` - True to treat any strict anomaly audit error as a failure trigger.
+    ///
+    /// # Returns
+    ///
+    /// - `AiScreenshotCaptureResult` - Structured capture status and path when written.
+    #[must_use]
+    pub fn capture_screenshot_result(
+        app: &App,
+        only_on_failure: bool,
+        failed: bool,
+        path: Option<&str>,
+        strict_anomalies: bool,
+    ) -> AiScreenshotCaptureResult {
+        let anomaly_failed: bool = if strict_anomalies {
+            let strict_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::strict();
+            UiAnomalyAuditor::audit_app(app, &strict_cfg).get_error_count() > 0
+        } else {
+            false
+        };
+        let eff_failed: bool = failed || anomaly_failed;
+        let frame_id: u64 = app.get_renderer().get_frame_index();
+        if only_on_failure && !eff_failed {
+            return AiScreenshotCaptureResult::new(
+                false,
+                true,
+                false,
+                frame_id,
+                None,
+                SCREENSHOT_REASON_SKIPPED.to_string(),
+            );
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match write_redacted_diagnostic_ppm(app, path.map(Path::new)) {
+                Some(written) => AiScreenshotCaptureResult::new(
+                    true,
+                    only_on_failure,
+                    eff_failed,
+                    frame_id,
+                    Some(written),
+                    SCREENSHOT_REASON_CAPTURED.to_string(),
+                ),
+                None => AiScreenshotCaptureResult::new(
+                    false,
+                    only_on_failure,
+                    eff_failed,
+                    frame_id,
+                    None,
+                    SCREENSHOT_REASON_NO_FB.to_string(),
+                ),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: Option<&str> = path;
+            AiScreenshotCaptureResult::new(
+                false,
+                only_on_failure,
+                eff_failed,
+                frame_id,
+                None,
+                SCREENSHOT_REASON_UNSUPPORTED_WASM.to_string(),
+            )
+        }
+    }
+
     /// Dispatches a typed `AiSchemaRequest` against `app` without custom host hooks.
     ///
     /// # Arguments
@@ -4423,10 +6114,7 @@ impl AiSchemaProtocol {
             } => {
                 let snap: AiRuntimeSnapshot =
                     Self::snapshot_with_hooks(app, include_layout_tree, hooks);
-                match to_value(snap) {
-                    Ok(item_val) => AiSchemaResponse::success(item_val),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&snap, false)
             }
             AiSchemaRequest::SnapshotV2 {
                 include_layout_tree,
@@ -4434,17 +6122,11 @@ impl AiSchemaProtocol {
             } => {
                 let capture: AiSameFrameCapture =
                     Self::capture_same_frame(app, include_layout_tree, include_rgba_hash, hooks);
-                match to_value(capture) {
-                    Ok(tex_v) => AiSchemaResponse::success_v2(tex_v),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&capture, true)
             }
             AiSchemaRequest::AccessibilityTree => {
                 let nodes: Vec<AiA11yNode> = Self::accessibility_tree(app);
-                match to_value(nodes) {
-                    Ok(bary_v) => AiSchemaResponse::success(bary_v),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&nodes, false)
             }
             AiSchemaRequest::GetConfig { keys } => {
                 let config_spec: Value = Self::read_config(app, &keys, hooks);
@@ -4452,10 +6134,7 @@ impl AiSchemaProtocol {
             }
             AiSchemaRequest::QueryNodes { selector } => {
                 let matches: Vec<AiLayoutNode> = Self::query_nodes_direct(app, &selector);
-                match to_value(matches) {
-                    Ok(sample_val) => AiSchemaResponse::success(sample_val),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&matches, false)
             }
             AiSchemaRequest::QueryNodesProjected {
                 selector,
@@ -4465,10 +6144,7 @@ impl AiSchemaProtocol {
             } => {
                 let matches: Vec<Value> =
                     Self::query_nodes_projected(app, &selector, &fields, offset, limit);
-                match to_value(matches) {
-                    Ok(item_val_primary) => AiSchemaResponse::success_v2(item_val_primary),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&matches, true)
             }
             AiSchemaRequest::QuerySubtree {
                 root_selector,
@@ -4477,10 +6153,7 @@ impl AiSchemaProtocol {
             } => {
                 let subtree: AiSubtreeResult =
                     Self::query_subtree(app, &root_selector, max_depth, &fields);
-                match to_value(subtree) {
-                    Ok(item_val_secondary) => AiSchemaResponse::success_v2(item_val_secondary),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&subtree, true)
             }
             AiSchemaRequest::QueryDelta {
                 since_revision,
@@ -4505,24 +6178,74 @@ impl AiSchemaProtocol {
                         )
                     }
                 };
-                match to_value(delta) {
-                    Ok(item_val_next) => AiSchemaResponse::success_v2(item_val_next),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&delta, true)
             }
             AiSchemaRequest::CheckActionable { selector } => {
                 let report: AiActionabilityReport = Self::check_actionable(app, &selector);
-                match to_value(report) {
-                    Ok(item_val_alt) => AiSchemaResponse::success_v2(item_val_alt),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&report, true)
             }
             AiSchemaRequest::HitTest { x: pos_x, y: pos_y } => {
                 let res: AiHitTestResult = Self::hit_test_at(app, pos_x, pos_y);
-                match to_value(res) {
-                    Ok(item_val_inner) => AiSchemaResponse::success(item_val_inner),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&res, false)
+            }
+            AiSchemaRequest::ExplainHitTest {
+                x: pos_x,
+                y: pos_y,
+                selector,
+            } => {
+                let explained: AiHitTestExplanation =
+                    Self::explain_hit_test_at(app, pos_x, pos_y, selector.as_ref());
+                Self::serialize_json_response(&explained, true)
+            }
+            AiSchemaRequest::InspectDiagnostics {
+                include_layout_tree,
+                hit_test_x,
+                hit_test_y,
+                max_events,
+            } => {
+                let hit_point: Option<(f32, f32)> = match (hit_test_x, hit_test_y) {
+                    (Some(hx), Some(hy)) => Some((hx, hy)),
+                    _ => None,
+                };
+                let diag: AiDebugDiagnostics = Self::inspect_diagnostics(
+                    app,
+                    hooks,
+                    include_layout_tree,
+                    hit_point,
+                    max_events,
+                );
+                Self::serialize_json_response(&diag, true)
+            }
+            AiSchemaRequest::AuditAnomalies {
+                strict,
+                include_ghost_diff,
+                channel_tolerance,
+            } => {
+                let base_cfg: UiAnomalyAuditConfig = if strict {
+                    UiAnomalyAuditConfig::strict()
+                } else {
+                    UiAnomalyAuditConfig::default()
+                };
+                let cfg: UiAnomalyAuditConfig = base_cfg
+                    .with_stale_ghost_pixels(include_ghost_diff)
+                    .with_ghost_channel_tolerance(channel_tolerance);
+                let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(app, &cfg);
+                Self::serialize_json_response(&report, true)
+            }
+            AiSchemaRequest::CaptureScreenshot {
+                only_on_failure,
+                failed,
+                path,
+                strict_anomalies,
+            } => {
+                let outcome: AiScreenshotCaptureResult = Self::capture_screenshot_result(
+                    app,
+                    only_on_failure,
+                    failed,
+                    path.as_deref(),
+                    strict_anomalies,
+                );
+                Self::serialize_json_response(&outcome, true)
             }
             AiSchemaRequest::ExecuteAction { action } => {
                 match Self::execute_single_action(app, action, hooks, false) {
@@ -4551,18 +6274,12 @@ impl AiSchemaProtocol {
             } => {
                 let report: AiBatchReport =
                     Self::execute_batch(app, actions, step_after_each, include_snapshot, hooks);
-                match to_value(report) {
-                    Ok(item_val_cur) => AiSchemaResponse::success_v2(item_val_cur),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&report, true)
             }
             AiSchemaRequest::RunTestScript { script } => {
                 let mut auto: UiAutomator<'_> = UiAutomator::new(app);
                 let report: UiTestReport = auto.run_script(&script);
-                match to_value(report) {
-                    Ok(item_val_slot) => AiSchemaResponse::success(item_val_slot),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&report, false)
             }
             AiSchemaRequest::RunE2eFlow {
                 flow,
@@ -4581,10 +6298,7 @@ impl AiSchemaProtocol {
                 };
                 let replayer: UiE2eReplayer = UiE2eReplayer::for_build(eff_build);
                 let result: UiE2eResultV1 = replayer.replay_once(app, &flow, eff_run_id);
-                match to_value(result) {
-                    Ok(item_val_2) => AiSchemaResponse::success_v2(item_val_2),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&result, true)
             }
             AiSchemaRequest::VerifyProtocol {
                 suite,
@@ -4598,41 +6312,26 @@ impl AiSchemaProtocol {
                     .set_multi_viewport(multi_viewport);
                 let report: VerifyProtocolReportV1 =
                     run_live_verify_protocol_with_config(app, &config, hooks);
-                match to_value(report) {
-                    Ok(item_val_3) => AiSchemaResponse::success_v2(item_val_3),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&report, true)
             }
             AiSchemaRequest::DisplaySnapshot => {
                 let snap: VerifyDisplaySnapshotV1 = capture_display_snapshot(app);
-                match to_value(snap) {
-                    Ok(item_val_4) => AiSchemaResponse::success_v2(item_val_4),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&snap, true)
             }
             AiSchemaRequest::EventTrace => {
                 let active_route: Option<String> =
                     hooks.and_then(|hook_ref: &AiAppHooks| hook_ref.read_route());
                 let trace: VerifyEventTraceV1 =
                     capture_event_trace(Some(app), active_route.as_deref());
-                match to_value(trace) {
-                    Ok(item_val_5) => AiSchemaResponse::success_v2(item_val_5),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&trace, true)
             }
             AiSchemaRequest::RuntimeTelemetry => {
                 let tele: VerifyRuntimeTelemetryV1 = capture_runtime_telemetry(app);
-                match to_value(tele) {
-                    Ok(item_val_6) => AiSchemaResponse::success_v2(item_val_6),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&tele, true)
             }
             AiSchemaRequest::PanicForensics => {
                 let feed: VerifyPanicForensicsReportV1 = capture_panic_forensics_report();
-                match to_value(feed) {
-                    Ok(item_val_7) => AiSchemaResponse::success_v2(item_val_7),
-                    Err(err) => AiSchemaResponse::failure(err.to_string()),
-                }
+                Self::serialize_json_response(&feed, true)
             }
         }
     }
@@ -5038,6 +6737,141 @@ impl AiSchemaProtocol {
                     }),
                 None => Err(AutomationError::RuntimeError(ERR_NO_GAME_HOOK.to_string())),
             },
+            AiAction::RightClick { selector } => UiAutomator::new(app)
+                .right_click(&selector)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::RightClickAt { x: pos_x, y: pos_y } => UiAutomator::new(app)
+                .right_click_at(pos_x, pos_y)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::DoubleClickAt { x: pos_x, y: pos_y } => UiAutomator::new(app)
+                .double_click_at(pos_x, pos_y)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::HoverAt { x: pos_x, y: pos_y } => UiAutomator::new(app)
+                .hover_at(pos_x, pos_y)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::WheelAt {
+                x: pos_x,
+                y: pos_y,
+                dx,
+                dy,
+            } => UiAutomator::new(app)
+                .wheel_at(pos_x, pos_y, dx, dy)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::ScrollToNode { selector } => UiAutomator::new(app)
+                .scroll_to_node(&selector)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::ReplaceText { selector, text } => UiAutomator::new(app)
+                .replace_text(&selector, &text)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::PressKeyWithModifiers {
+                key,
+                shift,
+                ctrl,
+                alt,
+                meta,
+            } => UiAutomator::new(app)
+                .press_key_name_with_modifiers(&key, Modifiers::new(shift, ctrl, alt, meta))
+                .map(|_: FrameStats| (None, false)),
+            AiAction::PressKeyChord { chord } => UiAutomator::new(app)
+                .press_chord(&chord)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::ImePreedit { text, cursor } => UiAutomator::new(app)
+                .ime_preedit(&text, cursor)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::ImeCommit { text } => UiAutomator::new(app)
+                .ime_commit(&text)
+                .map(|_: FrameStats| (None, false)),
+            AiAction::ImeDisable => UiAutomator::new(app)
+                .ime_disable()
+                .map(|_: FrameStats| (None, false)),
+            AiAction::WaitForSelector {
+                selector,
+                max_frames,
+            } => UiAutomator::new(app)
+                .wait_until(&selector, max_frames.max(1))
+                .map(|_: AiLayoutNode| (None, false)),
+            AiAction::WaitForText {
+                selector,
+                expected,
+                exact,
+                max_frames,
+            } => UiAutomator::new(app)
+                .wait_for_text(selector.as_ref(), &expected, exact, max_frames)
+                .map(|_: usize| (None, false)),
+            AiAction::WaitForIdle { max_frames } => UiAutomator::new(app)
+                .wait_for_idle(max_frames)
+                .map(|_: usize| (None, false)),
+            AiAction::SetDpr { scale } => {
+                if defer_step {
+                    let clamped: f32 = if scale.is_finite() {
+                        scale.clamp(0.5, 8.0)
+                    } else {
+                        1.0
+                    };
+                    let ws: WindowState = app.get_window_state();
+                    let wid: WindowId = ws.get_id();
+                    let width: u32 = ws.get_logical_width().round().max(64.0) as u32;
+                    let height: u32 = ws.get_logical_height().round().max(64.0) as u32;
+                    app.dispatch_window_event(WindowEvent::Resized(wid, width, height, clamped));
+                    Ok((None, true))
+                } else {
+                    UiAutomator::new(app)
+                        .set_dpr(scale)
+                        .map(|_: FrameStats| (None, false))
+                }
+            }
+            AiAction::AssertVisible { selector } => UiAutomator::new(app)
+                .assert_visible(&selector)
+                .map(|()| (None, false)),
+            AiAction::AssertNotVisible { selector } => UiAutomator::new(app)
+                .assert_not_visible(&selector)
+                .map(|()| (None, false)),
+            AiAction::AssertText {
+                selector,
+                expected,
+                exact,
+            } => {
+                let auto: UiAutomator<'_> = UiAutomator::new(app);
+                let res: Result<(), AutomationError> = if exact {
+                    auto.assert_text_equals(&selector, &expected)
+                } else {
+                    auto.assert_text_contains(&selector, &expected)
+                };
+                res.map(|()| (None, false))
+            }
+            AiAction::AssertBounds {
+                selector,
+                expected,
+                tolerance_px,
+            } => UiAutomator::new(app)
+                .assert_bounds(&selector, expected, tolerance_px)
+                .map(|()| (None, false)),
+            AiAction::AssertNoAnomalies { strict } => {
+                let auto: UiAutomator<'_> = UiAutomator::new(app);
+                let res: Result<(), AutomationError> = if strict {
+                    auto.assert_no_ui_anomalies_strict()
+                } else {
+                    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+                    auto.assert_no_ui_anomalies(&cfg)
+                };
+                res.map(|()| (None, false))
+            }
+            AiAction::AssertNoGhostDiff { channel_tolerance } => UiAutomator::new(app)
+                .assert_no_ghost_diff(channel_tolerance)
+                .map(|()| (None, false)),
+            AiAction::CaptureFailScreenshot { failed, path } => UiAutomator::new(app)
+                .capture_failure_screenshot(failed, path.as_deref())
+                .map(|written: Option<String>| {
+                    let payload: Option<Value> = written.map(|file_path: String| {
+                        let mut map: Map<String, Value> = Map::new();
+                        let _: Option<Value> = map.insert(
+                            SCREENSHOT_RESULT_FIELD.to_string(),
+                            Value::String(file_path),
+                        );
+                        Value::Object(map)
+                    });
+                    (payload, false)
+                }),
         }
     }
 
@@ -5060,6 +6894,7 @@ impl AiSchemaProtocol {
                 | AiAction::SetTheme { .. }
                 | AiAction::SetFpsLimit { .. }
                 | AiAction::Resize { .. }
+                | AiAction::SetDpr { .. }
         )
     }
 

@@ -314,20 +314,36 @@ impl AudioMixerCore {
         };
         let mut left_sum: f32 = 0.0;
         let mut right_sum: f32 = 0.0;
-        if self.get_continuous().is_active() {
-            let (bed_l, bed_r): (f32, f32) =
-                synthesize_continuous_bed_sample(self.get_mut_continuous(), sample_rate_hz);
-            left_sum += bed_l;
-            right_sum += bed_r;
+        let mut any_expired: bool = false;
+        if master_gain <= 0.0 {
+            for voice in self.get_mut_voices().iter_mut() {
+                let next_elapsed: u32 = voice.get_elapsed_frames().saturating_add(1);
+                voice.set_elapsed_frames(next_elapsed);
+                if next_elapsed >= voice.get_duration_frames() {
+                    any_expired = true;
+                }
+            }
+        } else {
+            if self.get_continuous().is_active() {
+                let (bed_l, bed_r): (f32, f32) =
+                    synthesize_continuous_bed_sample(self.get_mut_continuous(), sample_rate_hz);
+                left_sum += bed_l;
+                right_sum += bed_r;
+            }
+            for voice in self.get_mut_voices().iter_mut() {
+                let mono: f32 = synthesize_voice_sample(voice, sample_rate_hz);
+                left_sum += mono * voice.get_left_gain();
+                right_sum += mono * voice.get_right_gain();
+                if voice.get_elapsed_frames() >= voice.get_duration_frames() {
+                    any_expired = true;
+                }
+            }
         }
-        for voice in self.get_mut_voices().iter_mut() {
-            let mono: f32 = synthesize_voice_sample(voice, sample_rate_hz);
-            left_sum += mono * voice.get_left_gain();
-            right_sum += mono * voice.get_right_gain();
+        if any_expired {
+            self.get_mut_voices().retain(|voice: &AudioSynthVoice| {
+                voice.get_elapsed_frames() < voice.get_duration_frames()
+            });
         }
-        self.get_mut_voices().retain(|voice: &AudioSynthVoice| {
-            voice.get_elapsed_frames() < voice.get_duration_frames()
-        });
         let (left_out, left_clipped): (f32, bool) = soft_limit_pcm_sample(left_sum * master_gain);
         let (right_out, right_clipped): (f32, bool) =
             soft_limit_pcm_sample(right_sum * master_gain);

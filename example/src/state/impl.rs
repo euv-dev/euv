@@ -1073,6 +1073,14 @@ impl ShowcaseState {
             Rc::new(wasm_registry.clone()),
             WasmSandboxConfig::default(),
         );
+        let release_ctrl: ReleaseUpdateController = ReleaseUpdateController::new(
+            SHOWCASE_RELEASE_REPO.to_string(),
+            SHOWCASE_RELEASE_VERSION.to_string(),
+        );
+        let release_update_snapshot: Signal<ReleaseUpdateSnapshot> =
+            Signal::new(release_ctrl.snapshot());
+        let release_updater: Rc<RefCell<ReleaseUpdateController>> =
+            Rc::new(RefCell::new(release_ctrl));
         let (
             default_active_backend,
             default_rec_backend,
@@ -1108,6 +1116,8 @@ impl ShowcaseState {
             dynamic_hub: hub,
             wasm_registry,
             wasm_manager,
+            release_updater,
+            release_update_snapshot,
             cmd_palette_open: Signal::new(false),
             cmd_palette_query: Signal::new(String::new()),
             auto_hide_chrome: Signal::new(true),
@@ -4065,6 +4075,16 @@ impl ShowcaseState {
         if poll_stress_queue(self) {
             committed = true;
         }
+        let next_release_snap: Option<ReleaseUpdateSnapshot> =
+            self.get_release_updater().try_borrow_mut().ok().and_then(
+                |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    ctrl.poll(Some(self.get_wasm_manager()), RELEASE_HOT_UPDATE_SLOT)
+                },
+            );
+        if let Some(snap) = next_release_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+            committed = true;
+        }
         committed
     }
 
@@ -4089,7 +4109,86 @@ impl ShowcaseState {
                 .is_some_and(|dyn_group: DynamicSignals| {
                     dyn_group.get_wasm_bg_task().get_untracked().is_some()
                 });
-        (media_busy || wasm_busy) || is_stress_queue_busy(self)
+        let updater_busy: bool = self.get_release_update_snapshot().get_untracked().is_busy();
+        let core_busy: bool = media_busy || wasm_busy;
+        let async_busy: bool = core_busy || updater_busy;
+        async_busy || is_stress_queue_busy(self)
+    }
+
+    /// Starts an asynchronous GitHub Releases check for a newer showcase version.
+    pub fn start_release_update_check(&self) {
+        let next_snap: Option<ReleaseUpdateSnapshot> =
+            self.get_release_updater().try_borrow_mut().ok().map(
+                |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    let _: bool = ctrl.start_check();
+                    ctrl.snapshot()
+                },
+            );
+        if let Some(snap) = next_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+        }
+    }
+
+    /// Starts downloading the matched dynamic `.wasm` patch or native installer for the latest release.
+    ///
+    /// # Arguments
+    ///
+    /// - `ReleaseUpdateKind` - Artifact kind to download.
+    pub fn start_release_download(&self, kind: ReleaseUpdateKind) {
+        let next_snap: Option<ReleaseUpdateSnapshot> =
+            self.get_release_updater().try_borrow_mut().ok().map(
+                |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    let _: bool = ctrl.start_download(kind);
+                    ctrl.snapshot()
+                },
+            );
+        if let Some(snap) = next_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+        }
+    }
+
+    /// Cancels any active release check or download and clears its OS notification.
+    pub fn cancel_release_download(&self) {
+        let next_snap: Option<ReleaseUpdateSnapshot> =
+            self.get_release_updater().try_borrow_mut().ok().map(
+                |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    let _: bool = ctrl.cancel();
+                    ctrl.snapshot()
+                },
+            );
+        if let Some(snap) = next_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+        }
+    }
+
+    /// Launches the OS installer for a downloaded `ReadyToInstall` package.
+    pub fn install_ready_release(&self) {
+        let next_snap: Option<ReleaseUpdateSnapshot> =
+            self.get_release_updater().try_borrow_mut().ok().map(
+                |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    let _: bool = ctrl.install_ready_package();
+                    ctrl.snapshot()
+                },
+            );
+        if let Some(snap) = next_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+        }
+    }
+
+    /// Unmounts any applied release `.wasm` dynamic patch and restores the built-in slot content.
+    pub fn restore_release_wasm(&self) {
+        self.get_wasm_manager()
+            .unmount_partial(RELEASE_HOT_UPDATE_SLOT);
+        let next_snap: Option<ReleaseUpdateSnapshot> =
+            self.get_release_updater().try_borrow_mut().ok().map(
+                |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    ctrl.clear_wasm_update();
+                    ctrl.snapshot()
+                },
+            );
+        if let Some(snap) = next_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+        }
     }
 
     /// Lazily initializes the Stress Lab workload descriptors on first `/stress` visit.

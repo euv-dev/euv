@@ -203,6 +203,10 @@ pub(crate) struct RetainedHardwareBatchKey {
     pub(crate) per_glyph_atlas: bool,
     /// CPU `GlyphAtlas::revision` at compilation time.
     pub(crate) glyph_atlas_rev: u64,
+    /// Resident GPU glyph atlas synced revision at compilation time.
+    pub(crate) gpu_glyph_atlas_rev: u64,
+    /// Resident GPU glyph atlas shelf-reset epoch at compilation time.
+    pub(crate) glyph_shelf_reset_epoch: u64,
     /// Resident GPU image atlas revision at compilation time.
     pub(crate) image_atlas_rev: u64,
     /// Resident GPU image atlas shelf-reset epoch at compilation time.

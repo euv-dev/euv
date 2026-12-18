@@ -33,6 +33,18 @@ pub(crate) const BENCH_UI_ROUTER_FREEZE_NAME: &str = "ui_router_freeze_switch";
 pub(crate) const BENCH_UI_DATATABLE_NAME: &str = "ui_datatable_filter_select";
 pub(crate) const BENCH_UI_ECHART_CLIP_NAME: &str = "ui_echart_clipped_render";
 pub(crate) const BENCH_UI_TRAILING_CHAT_NAME: &str = "ui_input_trailing_and_chat_mount";
+pub(crate) const BENCH_UI_ERROR_BOUNDARY_HAPPY_NAME: &str = "ui_error_boundary_happy_path";
+pub(crate) const BENCH_APP_CLOSE_TEARDOWN_NAME: &str = "app_close_teardown";
+pub(crate) const BENCH_TEXT_UPDATE_DAMAGE_NAME: &str = "render_text_update_damage_repaint";
+pub(crate) const BENCH_TEXT_DMG_HEADER: &str = "Text Damage Repaint Surface";
+pub(crate) const BENCH_TEXT_DMG_ROW: &str = "Static Retained Row";
+pub(crate) const BENCH_TEXT_DMG_LONG: &str =
+    "Long dynamic telemetry counter payload 0000000000000000 ms (partial repaint)";
+pub(crate) const BENCH_TEXT_DMG_SHORT: &str = "OK 1 ms";
+pub(crate) const BENCH_EB_NAME: &str = "bench-error-boundary";
+pub(crate) const BENCH_EB_LABEL: &str = "Healthy Boundary";
+pub(crate) const BENCH_CLOSE_LABEL: &str = "Close Teardown";
+pub(crate) const BENCH_EB_ZERO_FAULTS: &str = "faults=0";
 pub(crate) const BENCH_ECHART_TITLE: &str = "Clipped Telemetry";
 pub(crate) const BENCH_ECHART_SERIES: &str = "Latency";
 pub(crate) const BENCH_TRAILING_BTN: &str = "Run";

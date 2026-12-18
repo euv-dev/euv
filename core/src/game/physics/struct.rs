@@ -85,7 +85,7 @@ pub struct PhysicsStepStats {
     pub(crate) collisions_detected: usize,
 }
 
-/// Cached per-collider integer cell bounds and layer filters reused across broad-phase passes.
+/// Cached per-collider integer cell bounds, world AABB, and layer filters reused across broad-phase passes.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BodyGridBounds {
     /// Arena index of the entity inside `GameWorld::entities`.
@@ -98,10 +98,27 @@ pub(crate) struct BodyGridBounds {
     pub(crate) min_cy: i32,
     /// Inclusive maximum spatial-grid Y cell.
     pub(crate) max_cy: i32,
+    /// Minimum world-space X coordinate for in-cache overlap rejection.
+    pub(crate) min_x: f32,
+    /// Minimum world-space Y coordinate for in-cache overlap rejection.
+    pub(crate) min_y: f32,
+    /// Maximum world-space X coordinate for in-cache overlap rejection.
+    pub(crate) max_x: f32,
+    /// Maximum world-space Y coordinate for in-cache overlap rejection.
+    pub(crate) max_y: f32,
     /// Collision layer bitmask of the collider.
     pub(crate) layer: u32,
     /// Collision target filter bitmask of the collider.
     pub(crate) mask: u32,
+}
+
+/// Compact paired range slot for one dense flat spatial-grid cell (`start` holds count before prefix sum).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DenseGridCell {
+    /// Occupancy count during counting, then inclusive start index into `PhysicsWorld2D::cell_items`.
+    pub(crate) start: u32,
+    /// Exclusive write cursor during scatter, then exclusive end index into `PhysicsWorld2D::cell_items`.
+    pub(crate) end: u32,
 }
 
 /// Sparse open-addressed spatial-hash cell bucket used when world bounds exceed the dense flat grid limit.
@@ -139,31 +156,21 @@ pub struct PhysicsWorld2D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) body_bounds: Vec<BodyGridBounds>,
-    /// Dense counting-sort cell occupancy counts (`len == grid_w * grid_h`).
+    /// Dense counting-sort cell occupancy and slice range slots (`len >= grid_w * grid_h`).
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) cell_counts: Vec<u32>,
-    /// Dense counting-sort cell start offsets (`len == grid_w * grid_h`).
-    #[get(skip)]
-    #[get_mut(skip)]
-    #[set(skip)]
-    pub(crate) cell_offsets: Vec<u32>,
-    /// Dense counting-sort per-cell write cursors (`len == grid_w * grid_h`).
-    #[get(skip)]
-    #[get_mut(skip)]
-    #[set(skip)]
-    pub(crate) cell_cursors: Vec<u32>,
+    pub(crate) dense_cells: Vec<DenseGridCell>,
     /// Flat contiguous array of `body_bounds` indices grouped by cell.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) cell_items: Vec<u32>,
-    /// Dense cell indices with at least 2 colliders (`(cell_idx, cx, cy)`).
+    /// Dense cell indices with at least 2 colliders.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) active_cells: Vec<(usize, i32, i32)>,
+    pub(crate) active_cells: Vec<u32>,
     /// Reusable sparse open-addressed cell table for ultra-wide worlds exceeding `FLAT_GRID_MAX_CELLS`.
     #[get(skip)]
     #[get_mut(skip)]

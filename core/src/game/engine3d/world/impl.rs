@@ -2341,7 +2341,10 @@ impl World3D {
     ///
     /// - `&Self` - Mutable world.
     pub fn ensure_bvh(&mut self) {
-        if self.get_bvh_dirty() {
+        let was_static_dirty: bool = self.get_bvh_dirty();
+        let was_dyn_dirty: bool = self.get_dynamic_bvh_dirty();
+        let mut was_topology_dirty: bool = false;
+        if was_static_dirty {
             let mut static_tris: Vec<BvhTriangle> = Vec::new();
             Self::collect_caster_triangles(
                 self.get_objects().as_slice(),
@@ -2355,8 +2358,9 @@ impl World3D {
             let next_static: u64 = self.get_static_bvh_rebuilds().saturating_add(1);
             self.set_static_bvh_rebuilds(next_static);
         }
-        if self.get_dynamic_bvh_dirty() {
+        if was_dyn_dirty {
             let topology_dirty: bool = self.get_dynamic_topology_dirty();
+            was_topology_dirty = topology_dirty;
             let Self {
                 objects,
                 mesh_library,
@@ -2393,7 +2397,47 @@ impl World3D {
             *dynamic_bvh_dirty = false;
             *dynamic_topology_dirty = false;
         }
-        self.sync_dynamic_ray_instances();
+        let missing_instances: bool = {
+            let Self {
+                dynamic_instances,
+                dynamic_bvh,
+                ..
+            } = self;
+            dynamic_instances.is_empty() && !dynamic_bvh.is_empty()
+        };
+        if was_static_dirty || (was_dyn_dirty && was_topology_dirty) || missing_instances {
+            self.sync_dynamic_ray_instances();
+        } else if was_dyn_dirty {
+            let mut needs_rebuild: bool = false;
+            {
+                let Self {
+                    objects,
+                    dynamic_instances,
+                    ..
+                } = self;
+                for inst in dynamic_instances.iter_mut() {
+                    let Some(obj) = objects.get(inst.obj_idx) else {
+                        needs_rebuild = true;
+                        break;
+                    };
+                    if !obj.get_is_dynamic()
+                        || !obj.get_ray_trace_caster()
+                        || obj.get_mesh_id() != inst.mesh_id
+                    {
+                        needs_rebuild = true;
+                        break;
+                    }
+                    let transform_val: Transform3D = obj.get_transform();
+                    inst.world_bounds = obj.get_world_bounds();
+                    inst.inv_model = transform_val.to_inv_mat4();
+                    inst.normal_basis = transform_val.normal_mat3();
+                    inst.material = obj.get_material();
+                }
+            }
+            if needs_rebuild {
+                self.sync_dynamic_ray_instances();
+            }
+        }
     }
 
     /// Rebuilds the flat CSR 2D spatial grid over static solid colliders and dynamic collider indices for O(1) narrow-phase collision queries.
@@ -2416,11 +2460,23 @@ impl World3D {
                 continue;
             }
             let bounds: AxisAlignedBox3D = obj.get_world_bounds();
-            let col_min: i32 = (bounds.get_min().get_x() * inv_cell).floor() as i32;
-            let col_max: i32 = (bounds.get_max().get_x() * inv_cell).floor() as i32;
-            let row_min: i32 = (bounds.get_min().get_z() * inv_cell).floor() as i32;
-            let row_max: i32 = (bounds.get_max().get_z() * inv_cell).floor() as i32;
-            if (col_max - col_min) > 64 || (row_max - row_min) > 64 {
+            let bmin: Vec3 = bounds.get_min();
+            let bmax: Vec3 = bounds.get_max();
+            let min_x: f32 = bmin.get_x();
+            let max_x: f32 = bmax.get_x();
+            let min_z: f32 = bmin.get_z();
+            let max_z: f32 = bmax.get_z();
+            if !(min_x.is_finite() && max_x.is_finite() && min_z.is_finite() && max_z.is_finite())
+                || max_x < min_x
+                || max_z < min_z
+            {
+                continue;
+            }
+            let col_min: i32 = (min_x * inv_cell).floor() as i32;
+            let col_max: i32 = (max_x * inv_cell).floor() as i32;
+            let row_min: i32 = (min_z * inv_cell).floor() as i32;
+            let row_max: i32 = (max_z * inv_cell).floor() as i32;
+            if (col_max as i64 - col_min as i64) > 64 || (row_max as i64 - row_min as i64) > 64 {
                 dynamic_objects.push(idx as u32);
                 continue;
             }
@@ -2430,22 +2486,24 @@ impl World3D {
             max_cz = max_cz.max(row_max);
             static_entries.push((idx as u32, col_min, col_max, row_min, row_max));
         }
-        let grid: StaticColliderGrid3D = if static_entries.is_empty() {
-            StaticColliderGrid3D {
-                cell_size,
-                min_cell_col: 0,
-                min_cell_row: 0,
-                cols: 0,
-                rows: 0,
-                cell_offsets: Vec::new(),
-                cell_objects: Vec::new(),
-                dynamic_objects,
-                object_count: objects.len(),
-            }
+        let grid_span_opt: Option<(usize, usize, usize)> = if static_entries.is_empty() {
+            None
         } else {
-            let cols: usize = ((max_cx - min_cx) as usize).saturating_add(1);
-            let rows: usize = ((max_cz - min_cz) as usize).saturating_add(1);
+            let cols_i64: i64 = (max_cx as i64) - (min_cx as i64) + 1;
+            let rows_i64: i64 = (max_cz as i64) - (min_cz as i64) + 1;
+            let cols: usize = usize::try_from(cols_i64).unwrap_or(usize::MAX);
+            let rows: usize = usize::try_from(rows_i64).unwrap_or(usize::MAX);
             let total_cells: usize = cols.saturating_mul(rows);
+            if total_cells <= 262_144 {
+                Some((cols, rows, total_cells))
+            } else {
+                for &(obj_idx, _, _, _, _) in static_entries.iter() {
+                    dynamic_objects.push(obj_idx);
+                }
+                None
+            }
+        };
+        let grid: StaticColliderGrid3D = if let Some((cols, rows, total_cells)) = grid_span_opt {
             let mut counts: Vec<u32> = vec![0; total_cells];
             for &(_, col_min, col_max, row_min, row_max) in static_entries.iter() {
                 let mut cell_row: i32 = row_min;
@@ -2492,6 +2550,18 @@ impl World3D {
                 rows,
                 cell_offsets,
                 cell_objects,
+                dynamic_objects,
+                object_count: objects.len(),
+            }
+        } else {
+            StaticColliderGrid3D {
+                cell_size,
+                min_cell_col: 0,
+                min_cell_row: 0,
+                cols: 0,
+                rows: 0,
+                cell_offsets: Vec::new(),
+                cell_objects: Vec::new(),
                 dynamic_objects,
                 object_count: objects.len(),
             }
@@ -9793,8 +9863,13 @@ impl World3D {
                     spots[1].set_direction(beam_dir);
                 }
                 if let Some(tail_light) = self.get_mut_point_lights().first_mut()
-                    && tail_light.get_color().get_x() > 0.90
-                    && tail_light.get_color().get_y() < 0.20
+                    && {
+                        let tail_col: Vec3 = tail_light.get_color();
+                        (tail_col.get_x() > 0.90 && tail_col.get_y() < 0.20)
+                            || (tail_col.get_x() < 0.15
+                                && tail_col.get_y() > 0.80
+                                && tail_col.get_z() > 0.95)
+                    }
                 {
                     let rear_pos: Vec3 = car_pos
                         .sub(car_fwd.scale(2.9))

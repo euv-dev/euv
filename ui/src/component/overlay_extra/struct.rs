@@ -185,3 +185,24 @@ pub(crate) struct FloatingPortalAnchor {
     #[get(type(copy))]
     pub(crate) extra_dirty: Option<NodeId>,
 }
+
+/// Geometry and presentation descriptor shared by `EuvDrawer` and `EuvSheet`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SlidingOverlaySpec {
+    /// Overlay stack registration name.
+    pub(crate) overlay_name: &'static str,
+    /// When `true`, mounts a right-edge horizontal drawer; otherwise mounts a bottom sheet.
+    pub(crate) is_horizontal: bool,
+    /// Fraction of the viewport axis used for the resting panel extent.
+    pub(crate) default_ratio: f32,
+    /// Minimum resting panel extent in logical pixels.
+    pub(crate) default_min: f32,
+    /// Maximum resting panel extent in logical pixels.
+    pub(crate) default_max: f32,
+    /// Fraction of the viewport axis used for the expanded panel extent.
+    pub(crate) expanded_ratio: f32,
+    /// Minimum extra pixels added above the resting extent when expanded.
+    pub(crate) expanded_min_delta: f32,
+    /// Maximum expanded panel extent in logical pixels.
+    pub(crate) expanded_max: f32,
+}

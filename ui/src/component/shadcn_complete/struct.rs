@@ -116,6 +116,15 @@ pub struct EuvInputGroup {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) suffix: String,
+    /// Optional trailing inline action node forwarded into the embedded `EuvInput`.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) trailing: Option<NodeId>,
+    /// Optional list of trailing inline action nodes forwarded into the embedded `EuvInput`.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) trailing_actions: Vec<NodeId>,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,

@@ -695,6 +695,7 @@ fn media_video_zero_copy_mp4_yuv_q16_fidelity_and_vsync_fast_hold() {
     let mut pipeline: VideoPlaybackPipeline =
         VideoPlaybackPipeline::from_mp4_bytes(mp4_bytes).unwrap();
     assert!(pipeline.wait_until_queued(4, 2_000) >= 4);
+    assert!(pipeline.wait_until_queued(0, u64::MAX) >= 4);
     let first: VideoPresentOutcome = pipeline.present_vsync(None, 0);
     assert!(matches!(
         first,
@@ -818,4 +819,39 @@ fn media_gif_flat_lzw_table_clear_code_and_zero_copy_lru_cache() {
             &palette[f2_indices[step_index] as usize]
         );
     }
+}
+
+#[test]
+fn media_bmp_openexr_overflow_and_gif_lzw_reserve_regressions() {
+    let mut bad_bmp: Vec<u8> = vec![0; 54];
+    bad_bmp[0] = b'B';
+    bad_bmp[1] = b'M';
+    bad_bmp[10] = 54;
+    bad_bmp[14] = 40;
+    bad_bmp[18..22].copy_from_slice(&i32::MAX.to_le_bytes());
+    bad_bmp[22..26].copy_from_slice(&i32::MAX.to_le_bytes());
+    bad_bmp[26] = 1;
+    bad_bmp[28] = 32;
+    assert!(MediaCodecRegistry::decode_bmp(&bad_bmp, "bad").is_err());
+    let mut bad_attr_exr: Vec<u8> = vec![0x76, 0x2F, 0x31, 0x01, 2, 0, 0, 0];
+    bad_attr_exr.extend_from_slice(b"a\0b\0");
+    bad_attr_exr.extend_from_slice(&u32::MAX.to_le_bytes());
+    assert!(decode_openexr_hdr(&bad_attr_exr).is_err());
+    let mut bad_win_exr: Vec<u8> = vec![0x76, 0x2F, 0x31, 0x01, 2, 0, 0, 0];
+    bad_win_exr.extend_from_slice(b"channels\0chlist\0");
+    let ch_payload: [u8; 19] = [b'R', 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0];
+    bad_win_exr.extend_from_slice(&(ch_payload.len() as u32).to_le_bytes());
+    bad_win_exr.extend_from_slice(&ch_payload);
+    bad_win_exr.extend_from_slice(b"dataWindow\0box2i\0");
+    bad_win_exr.extend_from_slice(&16_u32.to_le_bytes());
+    bad_win_exr.extend_from_slice(&i32::MIN.to_le_bytes());
+    bad_win_exr.extend_from_slice(&0_i32.to_le_bytes());
+    bad_win_exr.extend_from_slice(&i32::MAX.to_le_bytes());
+    bad_win_exr.extend_from_slice(&0_i32.to_le_bytes());
+    bad_win_exr.push(0);
+    assert!(decode_openexr_hdr(&bad_win_exr).is_err());
+    let mut lzw_out: Vec<u8> = Vec::with_capacity(8);
+    let _: Result<(), String> =
+        GifDecoder::decode_lzw_subblocks(&[1, 0x2C, 0], 2, 64, &mut lzw_out);
+    assert!(lzw_out.capacity() >= 64);
 }

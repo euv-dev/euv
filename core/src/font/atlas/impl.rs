@@ -320,6 +320,7 @@ impl GlyphAtlas {
                 entry_last_used,
                 entry_fence_ids,
                 resident_bytes,
+                slot_epoch,
                 dpi_hysteresis_restores,
                 packed_rgba_cache,
                 ..
@@ -338,6 +339,7 @@ impl GlyphAtlas {
                 Self::insert_index(glyph_index, slot_idx + 1, packed_key, slot_idx as u32);
             }
             *dpi_hysteresis_restores = dpi_hysteresis_restores.saturating_add(1);
+            *slot_epoch = slot_epoch.wrapping_add(1);
         }
         true
     }
@@ -357,6 +359,7 @@ impl GlyphAtlas {
             last_ascii_style_sig,
             last_ascii_table_idx,
             revision,
+            slot_epoch,
             resident_bytes,
             completed_fence_id,
             pending_reclaim,
@@ -392,6 +395,7 @@ impl GlyphAtlas {
         *last_ascii_table_idx = 0;
         *resident_bytes = 0;
         *revision = revision.wrapping_add(1);
+        *slot_epoch = slot_epoch.wrapping_add(1);
     }
 
     /// Compacts the glyph arena by evicting the coldest LRU entries until `resident_bytes <= target_bytes`, deferring reclamation of GPU in-flight bitmaps until fence completion.
@@ -410,6 +414,7 @@ impl GlyphAtlas {
             revision,
             resident_bytes,
             evictions,
+            slot_epoch,
             completed_fence_id,
             pending_reclaim,
             pending_reclaim_bytes,
@@ -469,6 +474,7 @@ impl GlyphAtlas {
         entry_fence_ids.truncate(write_idx);
         *resident_bytes = next_resident;
         *evictions = evictions.saturating_add(evicted_count as u64);
+        *slot_epoch = slot_epoch.wrapping_add(1);
         glyph_index.fill(GLYPH_INDEX_EMPTY);
         for (slot_idx, (key, _)) in entries.iter().enumerate() {
             let packed_key: u64 = Self::pack_glyph_key(*key);

@@ -532,6 +532,9 @@ impl EuvTabs {
                                 tree.mark_dirty(lbl_id, DIRTY_PAINT);
                             }
                         }
+                        if theme_changed && old_idx == next_idx {
+                            start_theme_surface_transition(tree, bar_node);
+                        }
                     },
                     (),
                 );

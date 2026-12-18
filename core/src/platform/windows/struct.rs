@@ -1066,7 +1066,7 @@ pub struct WindowsWindowRecord {
 }
 
 /// Direct Windows Win32 / GDI32 / Direct3D platform backend.
-#[derive(Clone, Data, Debug)]
+#[derive(Data, Debug)]
 pub struct WindowsPlatform {
     /// Monotonic window handle generator.
     #[get(pub(crate), type(copy))]

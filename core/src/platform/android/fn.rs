@@ -292,11 +292,14 @@ pub(crate) fn android_present_native_window(
         },
         None => AndroidRect::default(),
     };
-    let use_dirty: bool =
-        dirty_rect.is_some() && bounds.right > bounds.left && bounds.bottom > bounds.top;
+    let resized: bool = *cached_w != fb_w || *cached_h != fb_h;
+    let use_dirty: bool = !resized
+        && dirty_rect.is_some()
+        && bounds.right > bounds.left
+        && bounds.bottom > bounds.top;
     // SAFETY: Locks the NDK hardware surface buffer, copies bounded RGBA8 scanlines, and always unlocks.
     unsafe {
-        if *cached_w != fb_w || *cached_h != fb_h {
+        if resized {
             let _: i32 = ANativeWindow_setBuffersGeometry(
                 native_window as *mut c_void,
                 src_w as i32,

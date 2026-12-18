@@ -34,12 +34,17 @@ pub(crate) fn mac_sample_2d_with_bounds(
     fx: f32,
     fy: f32,
 ) -> (f32, f32, f32) {
-    let cx: f32 = mac_sanitize_f32(fx, 0.0).clamp(0.0, (sx - 1) as f32);
-    let cy: f32 = mac_sanitize_f32(fy, 0.0).clamp(0.0, (sy - 1) as f32);
-    let x0: usize = (cx.floor() as usize).min(sx - 1);
-    let y0: usize = (cy.floor() as usize).min(sy - 1);
-    let x1: usize = (x0 + 1).min(sx - 1);
-    let y1: usize = (y0 + 1).min(sy - 1);
+    if sx == 0 || sy == 0 || field.len() < sx.saturating_mul(sy) {
+        return (0.0, 0.0, 0.0);
+    }
+    let max_x: usize = sx - 1;
+    let max_y: usize = sy - 1;
+    let cx: f32 = mac_sanitize_f32(fx, 0.0).clamp(0.0, max_x as f32);
+    let cy: f32 = mac_sanitize_f32(fy, 0.0).clamp(0.0, max_y as f32);
+    let x0: usize = (cx.floor() as usize).min(max_x);
+    let y0: usize = (cy.floor() as usize).min(max_y);
+    let x1: usize = (x0 + 1).min(max_x);
+    let y1: usize = (y0 + 1).min(max_y);
     let tx: f32 = cx - x0 as f32;
     let ty: f32 = cy - y0 as f32;
     let v00: f32 = field[y0 * sx + x0];
@@ -178,7 +183,7 @@ pub(crate) fn mac_advect_field_2d(
                     mac_sample_2d_with_bounds(src, sx, sy, back_x - off_x, back_y - off_y);
                 let idx: usize = row + i;
                 let corr: f32 = dst[idx] + 0.5 * (src[idx] - aux[idx]);
-                dst[idx] = mac_sanitize_f32(corr, dst[idx]).clamp(lo, hi);
+                dst[idx] = safe_clamp_f32(mac_sanitize_f32(corr, dst[idx]), lo, hi);
             }
         }
     }
@@ -641,7 +646,7 @@ pub(crate) fn mac_advect_field_3d(
                         mac_sample_3d_with_bounds(src, (sx, sy, sz), back);
                     let idx: usize = row_off + i;
                     let corr: f32 = dst[idx] + 0.5 * (src[idx] - aux[idx]);
-                    dst[idx] = mac_sanitize_f32(corr, dst[idx]).clamp(lo, hi);
+                    dst[idx] = safe_clamp_f32(mac_sanitize_f32(corr, dst[idx]), lo, hi);
                 }
             }
         }
@@ -999,7 +1004,7 @@ pub(crate) fn mac_sample_bicubic_2d(field: &[f32], nx: usize, ny: usize, fx: f32
     let c11: f32 = field[y2 * nx + x2];
     let lo: f32 = c00.min(c10).min(c01).min(c11);
     let hi: f32 = c00.max(c10).max(c01).max(c11);
-    cubic.clamp(lo, hi)
+    safe_clamp_f32(cubic, lo, hi)
 }
 
 /// Samples a smooth bilinearly filtered solid-mask coverage and its local gradient `(cov, gx, gy)` for anti-aliased obstacle rims.

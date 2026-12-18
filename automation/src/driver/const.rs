@@ -16,3 +16,13 @@ pub(crate) const KEY_NAME_PAGE_DOWN: &str = "PageDown";
 pub(crate) const HEADLESS_SETTLE_DT_SECS: f32 = 0.016;
 pub(crate) const HEADLESS_SETTLE_MAX_FRAMES: usize = 240;
 pub(crate) const HEADLESS_VIEWPORT_TOLERANCE_PX: f32 = 0.5;
+pub(crate) const MOD_TOKEN_SHIFT: &str = "shift";
+pub(crate) const MOD_TOKEN_CTRL: &str = "ctrl";
+pub(crate) const MOD_TOKEN_CONTROL: &str = "control";
+pub(crate) const MOD_TOKEN_OPTION: &str = "option";
+pub(crate) const MOD_TOKEN_META: &str = "meta";
+pub(crate) const MOD_TOKEN_COMMAND: &str = "command";
+pub(crate) const MOD_TOKEN_SUPER: &str = "super";
+pub(crate) const ERR_EMPTY_KEY_CHORD: &str = "Key chord must contain a non-empty key token";
+pub(crate) const ERR_INVALID_DPR_TOL: &str =
+    "Bounds tolerance must be a finite non-negative number";

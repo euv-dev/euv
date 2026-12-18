@@ -36,17 +36,22 @@ fn cache_water_viewport_resume_paint(
                     .map(|scene: &GyroLiquidGameScene| (scene.stats(), scene.resolution_scale())),
                 Err(_) => None,
             };
-            if current_state.is_none() {
-                *cache_paint.borrow_mut() = None;
+            if current_state.is_none()
+                && let Ok(mut slot) = cache_paint.try_borrow_mut()
+            {
+                *slot = None;
             }
             let render_scale: f32 = display_list.get_scale_factor();
             let workload_scale: f32 =
                 GameRenderContext::new(bounds, display_list).scene_workload_scale();
             let direct_gpu: bool = display_list.get_direct_gpu_scene_enabled();
             if direct_gpu {
-                *cache_paint.borrow_mut() = None;
+                if let Ok(mut slot) = cache_paint.try_borrow_mut() {
+                    *slot = None;
+                }
             } else if host_paint.is_resume_defer_active()
-                && let Some(cached) = cache_paint.as_ref().borrow().as_ref()
+                && let Ok(cache_guard) = cache_paint.as_ref().try_borrow()
+                && let Some(cached) = cache_guard.as_ref()
                 && let Some((current_stats, current_resolution_scale)) = current_state
                 && cached.get_bounds().get_width() == bounds.get_width()
                 && cached.get_bounds().get_height() == bounds.get_height()
@@ -72,9 +77,15 @@ fn cache_water_viewport_resume_paint(
                 return;
             }
             let command_start: usize = display_list.get_commands().len();
-            original_painter.borrow_mut()(bounds, display_list);
+            if let Ok(mut painter) = original_painter.try_borrow_mut() {
+                painter(bounds, display_list);
+            } else {
+                return;
+            }
             if direct_gpu || display_list.get_direct_gpu_scene_enabled() {
-                *cache_paint.borrow_mut() = None;
+                if let Ok(mut slot) = cache_paint.try_borrow_mut() {
+                    *slot = None;
+                }
                 return;
             }
             let commands: &[DrawCommand] = &display_list.get_commands()[command_start..];
@@ -83,7 +94,9 @@ fn cache_water_viewport_resume_paint(
                     matches!(command, DrawCommand::SharedImage { .. })
                 });
             if !cacheable {
-                *cache_paint.borrow_mut() = None;
+                if let Ok(mut slot) = cache_paint.try_borrow_mut() {
+                    *slot = None;
+                }
                 return;
             }
             let painted_state: Option<(GyroLiquidStats, f32)> = match scene_cell_paint.try_borrow()
@@ -94,26 +107,30 @@ fn cache_water_viewport_resume_paint(
                 Err(_) => None,
             };
             let Some((painted_stats, painted_resolution_scale)) = painted_state else {
-                *cache_paint.borrow_mut() = None;
+                if let Ok(mut slot) = cache_paint.try_borrow_mut() {
+                    *slot = None;
+                }
                 return;
             };
-            if let Some(cached) = cache_paint.borrow_mut().as_mut() {
-                cached.set_bounds(bounds);
-                cached.set_render_scale(render_scale);
-                cached.set_workload_scale(workload_scale);
-                cached.set_resolution_scale(painted_resolution_scale);
-                cached.set_stats(painted_stats);
-                cached.get_mut_commands().clear();
-                cached.get_mut_commands().extend_from_slice(commands);
-            } else {
-                *cache_paint.borrow_mut() = Some(WaterResumePaintCache {
-                    bounds,
-                    render_scale,
-                    workload_scale,
-                    resolution_scale: painted_resolution_scale,
-                    stats: painted_stats,
-                    commands: commands.to_vec(),
-                });
+            if let Ok(mut slot) = cache_paint.try_borrow_mut() {
+                if let Some(cached) = slot.as_mut() {
+                    cached.set_bounds(bounds);
+                    cached.set_render_scale(render_scale);
+                    cached.set_workload_scale(workload_scale);
+                    cached.set_resolution_scale(painted_resolution_scale);
+                    cached.set_stats(painted_stats);
+                    cached.get_mut_commands().clear();
+                    cached.get_mut_commands().extend_from_slice(commands);
+                } else {
+                    *slot = Some(WaterResumePaintCache {
+                        bounds,
+                        render_scale,
+                        workload_scale,
+                        resolution_scale: painted_resolution_scale,
+                        stats: painted_stats,
+                        commands: commands.to_vec(),
+                    });
+                }
             }
         },
     ));
@@ -552,6 +569,9 @@ fn mount_water_fullscreen_portal(
     };
     let hud_permission = move || -> String { permission_sig.get() };
     let hud_permission_style = move || -> Style {
+        if permission_sig.get().is_empty() {
+            return style! { Layout::Display(Display::None) };
+        }
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_palette: ThemePalette = live_tok.get_palette();
         let live_geometry: ThemeGeometry = live_tok.get_geometry();

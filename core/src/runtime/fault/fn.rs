@@ -88,6 +88,34 @@ where
     operation()
 }
 
+/// Reports a fault directly to the innermost active scene error boundary without unwinding.
+///
+/// Defers delivery to `PENDING_PAINT_FAULTS` while a `SceneTree` borrow is active so callers
+/// inside paint hooks or `panic = "abort"` targets isolate faults cleanly.
+///
+/// # Arguments
+///
+/// - `FaultOrigin` - Runtime execution phase where the fault originated.
+/// - `String` - Diagnostic fault message.
+///
+/// # Returns
+///
+/// - `bool` - `true` when an active non-disposed error boundary accepted the fault.
+pub(crate) fn report_active_error_boundary_fault(origin: FaultOrigin, message: String) -> bool {
+    let Some(tripper) = current_active_error_boundary() else {
+        return false;
+    };
+    if tripper.is_disposed() {
+        return false;
+    }
+    if is_scene_borrowed() {
+        queue_pending_paint_fault(tripper, message);
+    } else {
+        tripper.trip(origin, message);
+    }
+    true
+}
+
 /// Queues a canvas paint panic for post-borrow boundary tripping once `PaintPass` releases `&SceneTree`.
 ///
 /// # Arguments

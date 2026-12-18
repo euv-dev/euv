@@ -42,6 +42,15 @@ pub struct EuvTextarea {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional trailing inline action node placed inside the textarea box without overlapping text.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) trailing: Option<NodeId>,
+    /// Optional list of trailing inline action nodes placed inside the textarea box with concentric spacing.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) trailing_actions: Vec<NodeId>,
 }
 
 /// Numeric stepper input bound to `Signal<i64>` with optional min/max bounds and step size.

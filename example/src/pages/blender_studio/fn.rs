@@ -753,26 +753,31 @@ pub(crate) fn build_stress_lab_world() -> World3D {
 pub(crate) fn build_studio_preset_world_detailed(
     preset: BlenderStudioPreset,
 ) -> (World3D, Vec<usize>, String, String) {
-    let blend_report: Result<BlendInspectionReport, String> =
-        BlendInspector::inspect_bytes(BLENDER_FIXTURE_BLEND_BYTES);
-    let blend_ver: String = blend_report
-        .as_ref()
-        .map(|rep: &BlendInspectionReport| rep.get_version_string().clone())
-        .unwrap_or_else(|_: &String| BLENDER_FALLBACK_VER.to_string());
-    let sdna_summary: String = blend_report
-        .as_ref()
-        .map(BlendInspectionReport::capability_summary)
-        .unwrap_or_else(|_: &String| format!("Blender v{blend_ver} offline SDNA ready"));
-    let _: Result<ImportedScene3D, String> =
-        BlendInspector::parse_scene_bytes(BLENDER_FIXTURE_BLEND_BYTES);
-    let baked_package_len: usize =
-        if let Ok(scene) = MemoryGltfResolver::parse_glb_bytes(BLENDER_FIXTURE_GLB_BYTES) {
-            Euv3dPackage::bake_v2_from_scene(&scene, &Euv3dBakeConfig::default())
-                .map(|baked: Vec<u8>| baked.len())
-                .unwrap_or(0)
-        } else {
-            0
-        };
+    let (blend_ver_ref, sdna_summary_ref, baked_package_len_ref): &(String, String, usize) =
+        BLENDER_FIXTURE_METADATA.get_or_init(|| {
+            let blend_report: Result<BlendInspectionReport, String> =
+                BlendInspector::inspect_bytes(BLENDER_FIXTURE_BLEND_BYTES);
+            let ver: String = blend_report
+                .as_ref()
+                .map(|rep: &BlendInspectionReport| rep.get_version_string().clone())
+                .unwrap_or_else(|_: &String| BLENDER_FALLBACK_VER.to_string());
+            let summary: String = blend_report
+                .as_ref()
+                .map(BlendInspectionReport::capability_summary)
+                .unwrap_or_else(|_: &String| format!("Blender v{ver} offline SDNA ready"));
+            let baked_len: usize =
+                if let Ok(scene) = MemoryGltfResolver::parse_glb_bytes(BLENDER_FIXTURE_GLB_BYTES) {
+                    Euv3dPackage::bake_v2_from_scene(&scene, &Euv3dBakeConfig::default())
+                        .map(|baked: Vec<u8>| baked.len())
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+            (ver, summary, baked_len)
+        });
+    let blend_ver: String = blend_ver_ref.clone();
+    let sdna_summary: String = sdna_summary_ref.clone();
+    let baked_package_len: usize = *baked_package_len_ref;
     let mut world: World3D = World3D::default();
     world.set_use_agx_tonemap(true);
     let mut sun: DirectionalLight3D = DirectionalLight3D::from_time_of_day(14.5);

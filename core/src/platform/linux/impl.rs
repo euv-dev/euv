@@ -20,6 +20,7 @@ impl Default for WaylandShmBufferSlot {
             wl_buffer: 0,
             busy: Box::new(AtomicBool::new(false)),
             has_full_copy: false,
+            pending_dirty_rects: Vec::new(),
         }
     }
 }
@@ -148,6 +149,7 @@ impl WaylandShmBufferSlot {
             wl_buffer,
             busy,
             has_full_copy,
+            pending_dirty_rects,
         } = self;
         let needed_stride: u32 = req_width.saturating_mul(4);
         let needed_bytes: usize = (needed_stride as usize).saturating_mul(req_height as usize);
@@ -171,6 +173,7 @@ impl WaylandShmBufferSlot {
         *mapped_ptr = 0;
         *mapped_len = 0;
         *has_full_copy = false;
+        pending_dirty_rects.clear();
         let (new_fd, new_ptr, new_len): (i32, usize, usize) = linux_alloc_shm_file(needed_bytes)?;
         let flag_ptr: usize = (&raw const **busy) as usize;
         let desc: WaylandShmBufferDescriptor = WaylandShmBufferDescriptor::new(
@@ -267,7 +270,6 @@ impl WaylandShmSwapchain {
         Self {
             slots,
             pixel_format,
-            previous_dirty_rects: Vec::new(),
             last_committed_slot: (count - 1) as u8,
             submitted_frames: 0,
             skipped_unchanged_frames: 0,
@@ -343,7 +345,6 @@ impl WaylandShmSwapchain {
         let Self {
             slots,
             pixel_format,
-            previous_dirty_rects,
             last_committed_slot,
             submitted_frames,
             skipped_unchanged_frames,
@@ -408,8 +409,8 @@ impl WaylandShmSwapchain {
             vec![(0, 0, fb_w, fb_h)]
         } else {
             let mut merged: Vec<(u32, u32, u32, u32)> =
-                Vec::with_capacity(previous_dirty_rects.len() + dirty_rects.len());
-            for &(px, py, pw, ph) in previous_dirty_rects.iter() {
+                Vec::with_capacity(slot.pending_dirty_rects.len() + dirty_rects.len());
+            for &(px, py, pw, ph) in slot.pending_dirty_rects.iter() {
                 if px < fb_w && py < fb_h {
                     let cw: u32 = pw.min(fb_w - px);
                     let ch: u32 = ph.min(fb_h - py);
@@ -447,13 +448,24 @@ impl WaylandShmSwapchain {
             )
             .collect();
         if let Err(err) = ops.attach_damage_commit_flush(buffer_handle, &wl_damage) {
+            slot.has_full_copy = false;
+            slot.pending_dirty_rects.clear();
             *failed_frames = failed_frames.saturating_add(1);
             return Err(err);
         }
         slot.has_full_copy = true;
+        slot.pending_dirty_rects.clear();
         slot.mark_busy();
+        for (idx, other) in slots.iter_mut().enumerate() {
+            if idx != chosen_idx && other.has_full_copy {
+                other.pending_dirty_rects.extend_from_slice(&dirty_rects);
+                if other.pending_dirty_rects.len() > 64 {
+                    other.pending_dirty_rects.clear();
+                    other.has_full_copy = false;
+                }
+            }
+        }
         *last_committed_slot = chosen_idx as u8;
-        *previous_dirty_rects = dirty_rects;
         *submitted_frames = submitted_frames.saturating_add(1);
         Ok(LinuxPresentTelemetry {
             mode: LinuxPresentationMode::WaylandShmSoftware,
@@ -1430,13 +1442,22 @@ impl WindowController for LinuxPlatform {
                 rec.get_mut_state().set_fullscreen(mode);
                 Ok(())
             }
+            WindowCommand::SetCursor(id, cursor) => {
+                let rec: &LinuxWindowRecord = self
+                    .get_windows()
+                    .get(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                if !rec.get_is_wayland() {
+                    linux_x11_set_cursor(rec.get_display(), rec.get_window(), cursor);
+                }
+                Ok(())
+            }
             WindowCommand::SetPosition(id, _, _)
             | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetResizable(id, _)
             | WindowCommand::SetDecorations(id, _)
             | WindowCommand::SetAlwaysOnTop(id, _)
             | WindowCommand::SetVisible(id, _)
-            | WindowCommand::SetCursor(id, _)
             | WindowCommand::SetIme(id, _, _)
             | WindowCommand::SetStatusBarStyle(id, _) => {
                 if !self.get_windows().contains_key(&id) {
@@ -1968,5 +1989,21 @@ impl PlatformStorage for LinuxPlatform {
     /// - `Result<(), PlatformError>` - Clear status.
     fn storage_clear(&mut self) -> Result<(), PlatformError> {
         self.persistent_storage().clear()
+    }
+}
+
+/// Deterministic teardown closing all remaining Linux windows and wake-pipe descriptors when dropped.
+impl Drop for LinuxPlatform {
+    /// Closes every open Linux X11/Wayland window and closes the wake pipe if still open.
+    fn drop(&mut self) {
+        let ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+        for id in ids.into_iter() {
+            let _: Result<(), PlatformError> = self.apply_command(WindowCommand::Close(id));
+        }
+        if self.get_wake_read_fd() >= 0 || self.get_wake_write_fd() >= 0 {
+            linux_close_wake_pipe(self.get_wake_read_fd(), self.get_wake_write_fd());
+            self.set_wake_read_fd(-1);
+            self.set_wake_write_fd(-1);
+        }
     }
 }

@@ -139,7 +139,9 @@
             "blur_zorder_violation_count",
             "theme_pairs_checked",
             "min_wcag_contrast_ratio",
-            "single_fullscreen_button_violations"
+            "single_fullscreen_button_violations",
+            "orphan_input_button_violations",
+            "interior_blank_void_count"
           ],
           "properties": {
             "status": { "$ref": "#/$defs/suiteStatus" },
@@ -153,7 +155,9 @@
             "min_wcag_contrast_ratio": { "$ref": "#/$defs/measuredF64" },
             "single_fullscreen_button_violations": {
               "$ref": "#/$defs/measuredU64"
-            }
+            },
+            "orphan_input_button_violations": { "$ref": "#/$defs/measuredU64" },
+            "interior_blank_void_count": { "$ref": "#/$defs/measuredU64" }
           }
         },
         "interaction_logic": {
@@ -232,7 +236,8 @@
             "reference_ssim",
             "reference_psnr_db",
             "gpu_validation_errors",
-            "console_errors"
+            "console_errors",
+            "stale_ghost_pixel_count"
           ],
           "properties": {
             "status": { "$ref": "#/$defs/suiteStatus" },
@@ -243,7 +248,8 @@
             "reference_ssim": { "$ref": "#/$defs/measuredF64" },
             "reference_psnr_db": { "$ref": "#/$defs/measuredF64" },
             "gpu_validation_errors": { "$ref": "#/$defs/measuredU64" },
-            "console_errors": { "$ref": "#/$defs/measuredU64" }
+            "console_errors": { "$ref": "#/$defs/measuredU64" },
+            "stale_ghost_pixel_count": { "$ref": "#/$defs/measuredU64" }
           }
         }
       }

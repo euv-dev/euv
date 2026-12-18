@@ -112,6 +112,43 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
                     [center addNotificationRequest:req withCompletionHandler:nil];
                 }
             }];
+        } else if ([k isEqualToString:@"notify_progress"]) {
+            UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+            NSArray<NSString *> *parts = [a1 componentsSeparatedByString:@"|"];
+            NSString *rawId = (parts.count > 0 && parts[0].length > 0) ? parts[0] : @"euv-update";
+            NSString *state = (parts.count > 2) ? parts[2] : @"active";
+            NSString *title = (parts.count > 3) ? [[parts subarrayWithRange:NSMakeRange(3, parts.count - 3)] componentsJoinedByString:@"|"] : @"Updating";
+            NSString *ident = [@"euv-progress-" stringByAppendingString:rawId];
+            if ([state isEqualToString:@"cancel"]) {
+                [center removeDeliveredNotificationsWithIdentifiers:@[ident]];
+                [center removePendingNotificationRequestsWithIdentifiers:@[ident]];
+            } else {
+                BOOL ongoing = [state isEqualToString:@"active"];
+                [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge)
+                                      completionHandler:^(BOOL granted, NSError * _Nullable err) {
+                    if (granted) {
+                        UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
+                        content.title = title.length > 0 ? title : @"Updating";
+                        content.body = a2;
+                        content.sound = ongoing ? nil : [UNNotificationSound defaultSound];
+                        UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:ident content:content trigger:nil];
+                        [center addNotificationRequest:req withCompletionHandler:nil];
+                    }
+                }];
+            }
+        } else if ([k isEqualToString:@"install_package"]) {
+            NSURL *targetUrl = [NSURL URLWithString:a1];
+            NSString *scheme = targetUrl.scheme.lowercaseString;
+            if (targetUrl && ([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) {
+                [[UIApplication sharedApplication] openURL:targetUrl options:@{} completionHandler:nil];
+            } else {
+                UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+                UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
+                content.title = @"Update Downloaded";
+                content.body = @"iOS restricts unsigned local installs. Open the GitHub release or TestFlight to install.";
+                UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:@"euv-ios-install-note" content:content trigger:nil];
+                [center addNotificationRequest:req withCompletionHandler:nil];
+            }
         }
     };
     if ([k isEqualToString:@"webview"] && [NSThread isMainThread]) {
@@ -120,6 +157,49 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
         dispatch_async(dispatch_get_main_queue(), runBlock);
     }
     return 1;
+}
+
+int32_t euv_ios_http_download(const char *url_c, const char *dest_c) {
+    if (!url_c || !dest_c) {
+        return 0;
+    }
+    NSString *urlStr = [NSString stringWithUTF8String:url_c];
+    NSString *destStr = [NSString stringWithUTF8String:dest_c];
+    NSURL *url = urlStr ? [NSURL URLWithString:urlStr] : nil;
+    NSString *scheme = url.scheme.lowercaseString;
+    if (!url || !destStr || destStr.length == 0 || !([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) {
+        return 0;
+    }
+    NSString *parent = [destStr stringByDeletingLastPathComponent];
+    if (parent.length > 0) {
+        [[NSFileManager defaultManager] createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:nil];
+    }
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                   timeoutInterval:60.0];
+    [req setValue:@"euv-updater/1.0" forHTTPHeaderField:@"User-Agent"];
+    if ([urlStr containsString:@"/releases/"]) {
+        [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+    }
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block int32_t ok = 0;
+    NSURL *destUrl = [NSURL fileURLWithPath:destStr];
+    NSURLSessionDownloadTask *task = [[NSURLSession sharedSession]
+        downloadTaskWithRequest:req
+              completionHandler:^(NSURL * _Nullable location, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+        NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
+        if (!error && location && (!http || (http.statusCode >= 200 && http.statusCode < 300))) {
+            NSFileManager *fm = [NSFileManager defaultManager];
+            [fm removeItemAtURL:destUrl error:nil];
+            if ([fm moveItemAtURL:location toURL:destUrl error:nil]) {
+                ok = 1;
+            }
+        }
+        dispatch_semaphore_signal(sem);
+    }];
+    [task resume];
+    dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+    return ok;
 }
 
 void euv_ios_request_frame_wakeup(void) {

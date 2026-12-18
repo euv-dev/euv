@@ -1215,3 +1215,30 @@ fn fluid_sky_lut_keyframe_rollover_odd_width_simd_tail_and_tilted_wake_coverage(
     let _: (u32, u32) = renderer.render_snapshot_into_vec(&tilted, odd_w, odd_h, &mut fb);
     assert!(fb.iter().skip(3).step_by(4).all(|alpha: &u8| *alpha == 255));
 }
+
+#[test]
+fn fluid_angle_wrap_non_finite_and_lazy_sky_luts_regressions() {
+    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
+    assert!(renderer.sky_lut.is_empty());
+    assert!(renderer.refl_lut.is_empty());
+    let mut sim: LiquidFluidSolver = LiquidFluidSolver::with_config(GyroLiquidConfig::default());
+    sim.set_virtual_tilt(1.0e12, 0.0);
+    sim.sync_virtual_motion(1.0 / 60.0);
+    assert!(sim.get_angular_vel_cw().is_finite());
+    sim.set_virtual_tilt(f32::INFINITY, 0.0);
+    sim.sync_virtual_motion(1.0 / 60.0);
+    assert!(sim.get_angular_vel_cw().is_finite());
+    let mut snap_a: FluidSimSnapshot = FluidSimSnapshot::default();
+    sim.capture_snapshot_into(&mut snap_a);
+    let mut snap_b: FluidSimSnapshot = snap_a.clone();
+    if snap_a.get_buoyant_body_count() > 0 {
+        snap_a.get_mut_buoyant_bodies()[0].set_angle(0.0);
+        snap_b.get_mut_buoyant_bodies()[0].set_angle(f32::INFINITY);
+        let blended: FluidSimSnapshot = snap_a.interpolate(&snap_b, 0.5);
+        assert!(blended.get_buoyant_bodies()[0].get_angle().is_finite());
+    }
+    let mut fb: Vec<u8> = Vec::new();
+    let _: (u32, u32) = renderer.render_snapshot_into_vec(&snap_a, 32, 24, &mut fb);
+    assert!(!renderer.sky_lut.is_empty());
+    assert!(!renderer.refl_lut.is_empty());
+}

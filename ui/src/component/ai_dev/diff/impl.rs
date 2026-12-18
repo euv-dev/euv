@@ -132,6 +132,41 @@ impl EuvDiffViewer {
         let _: &mut Self = self.set_collapse_unchanged(collapse);
         self
     }
+
+    /// Caps the diff body height in logical pixels and enables internal vertical scrolling.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Maximum logical body height in pixels (clamped to `>= 48.0`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated diff viewer.
+    #[must_use]
+    pub fn max_height(mut self, height_px: f32) -> Self {
+        let sanitized: Option<f32> = if height_px.is_finite() && height_px > 0.0 {
+            Some(height_px.max(48.0))
+        } else {
+            None
+        };
+        let _: &mut Self = self.set_max_height(sanitized);
+        self
+    }
+
+    /// Configures whether the diff viewer fills its parent height and scrolls long diffs internally.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to fill available parent height.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated diff viewer.
+    #[must_use]
+    pub fn fill_height(mut self, fill: bool) -> Self {
+        let _: &mut Self = self.set_fill_height(fill);
+        self
+    }
 }
 
 /// Internal diff row mounting helpers on `EuvDiffViewer`.
@@ -1084,6 +1119,9 @@ impl EuvDiffViewer {
         let init_mode: DiffViewMode = self.get_mode();
         let diff_select_mode: TextSelectMode =
             self.get_text_select().unwrap_or(TextSelectMode::None);
+        let max_body_height: Option<f32> = self.get_max_height();
+        let fill_parent_height: bool = self.get_fill_height();
+        let scrollable_body: bool = max_body_height.is_some() || fill_parent_height;
         let Self {
             old_text,
             new_text,
@@ -1116,6 +1154,15 @@ impl EuvDiffViewer {
         );
         let lines: Vec<DiffLine> = compute_line_diff(old_text.as_str(), new_text.as_str());
         let summary: DiffSummary = summarize_diff(lines.as_slice());
+        let added_count: usize = summary.get_added();
+        let removed_count: usize = summary.get_removed();
+        let diff_is_identical: bool = added_count == 0 && removed_count == 0;
+        let total_changed: usize = added_count.saturating_add(removed_count);
+        let diff_single_sided: bool = total_changed >= 4
+            && (added_count == 0
+                || removed_count == 0
+                || added_count > removed_count.saturating_mul(4)
+                || removed_count > added_count.saturating_mul(4));
         let hunks: Rc<Vec<DiffHunk>> = Rc::new(if collapse_unchanged {
             group_diff_hunks(lines.as_slice(), context_lines)
         } else {
@@ -1132,11 +1179,12 @@ impl EuvDiffViewer {
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let mode_sig: Signal<DiffViewMode> = Signal::new(init_mode);
         let expanded_hunks_sig: Signal<Vec<usize>> = Signal::new(Vec::new());
-        let root_st: Style = style! {
+        let mut root_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Width::Max(Length::Percent(100.0))
             Width::Min(Length::Number(0.0))
             Flex::Direction(FlexDirection::Column)
+            Flex::Shrink(FlexFactor::None)
             Space::Gap(Length::Number(0.0))
             Space::Padding(Edges::all(0.0))
             Paint::Background(init_eva.get_background())
@@ -1144,14 +1192,23 @@ impl EuvDiffViewer {
             Paint::Radius(Length::Number(outer_rad))
             Layout::Overflow(Overflow::Hidden)
             Text::SelectMode(TextSelectMode::None)
+        };
+        if fill_parent_height {
+            let _: &mut LayoutStyle = root_st
+                .get_mut_layout()
+                .set_height(Length::Percent(100.0))
+                .set_flex_grow(1.0)
+                .set_flex_shrink(1.0)
+                .set_min_height(Length::Number(0.0));
         }
-        .with_overrides(style_override);
+        let root_st: Style = root_st.with_overrides(style_override);
         let mut header_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Flex::Wrap(FlexWrap::NoWrap)
+            Flex::Shrink(FlexFactor::None)
             Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
             Paint::Background(init_header_surface.get_bg())
@@ -1229,7 +1286,7 @@ impl EuvDiffViewer {
             Flex::Shrink(FlexFactor::None)
             Paint::Background(init_pal.get_border())
         };
-        let body_st: Style = style! {
+        let mut body_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Shrink(FlexFactor::One)
             Height::Min(Length::Number(0.0))
@@ -1238,6 +1295,17 @@ impl EuvDiffViewer {
             Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
             Layout::Overflow(Overflow::Hidden)
         };
+        if fill_parent_height {
+            let _: &mut LayoutStyle = body_st.get_mut_layout().set_flex_grow(1.0);
+        }
+        if let Some(cap_h) = max_body_height {
+            let _: &mut LayoutStyle = body_st
+                .get_mut_layout()
+                .set_max_height(Length::Number(cap_h.max(48.0)));
+        }
+        if scrollable_body {
+            let _: &mut LayoutStyle = body_st.get_mut_layout().set_overflow(Overflow::Scroll);
+        }
         let added_label: String = format!("+{}", summary.get_added());
         let removed_label: String = format!("-{}", summary.get_removed());
         let mut root_node: NodeId = NodeId::default();
@@ -1306,9 +1374,16 @@ impl EuvDiffViewer {
                     node_ref: header_div_node
                     style: header_div_st
                 }
-                column {
-                    node_ref: body_host
-                    style: body_st
+                if scrollable_body {
+                    scroll {
+                        node_ref: body_host
+                        style: body_st
+                    }
+                } else {
+                    column {
+                        node_ref: body_host
+                        style: body_st
+                    }
                 }
             }
         };
@@ -1323,7 +1398,12 @@ impl EuvDiffViewer {
                 let raw_mode: DiffViewMode = mode_sig.get();
                 let vp_w: f32 = vp_sig.get().get_width();
                 let avail_w: f32 = resolve_diff_available_width(vp_w, style_override);
-                let cur_mode: DiffViewMode = resolve_effective_diff_mode(raw_mode, avail_w);
+                let cur_mode: DiffViewMode = if raw_mode == DiffViewMode::Auto && diff_single_sided
+                {
+                    DiffViewMode::Unified
+                } else {
+                    resolve_effective_diff_mode(raw_mode, avail_w)
+                };
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
                 let btns: Vec<NodeId> = Context::with(ctx_mode.clone(), || {
                     let unified_btn: NodeId = if cur_mode == DiffViewMode::Unified {
@@ -1366,7 +1446,12 @@ impl EuvDiffViewer {
                 let raw_mode: DiffViewMode = mode_sig.get();
                 let vp_w: f32 = vp_sig.get().get_width();
                 let avail_w: f32 = resolve_diff_available_width(vp_w, style_override);
-                let cur_mode: DiffViewMode = resolve_effective_diff_mode(raw_mode, avail_w);
+                let cur_mode: DiffViewMode = if raw_mode == DiffViewMode::Auto && diff_single_sided
+                {
+                    DiffViewMode::Unified
+                } else {
+                    resolve_effective_diff_mode(raw_mode, avail_w)
+                };
                 let expanded_list: Vec<usize> = expanded_hunks_sig.get();
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
                 let live_pal: ThemePalette = tok.get_palette();
@@ -1463,7 +1548,7 @@ impl EuvDiffViewer {
                     (),
                 );
                 let rows: Vec<NodeId> = Context::with(ctx_render.clone(), || {
-                    if hunks.is_empty() {
+                    if hunks.is_empty() || diff_is_identical {
                         let empty_st: Style = style! {
                             Text::Size(Length::Number(12.5))
                             Text::Color(eva.get_line_number())
