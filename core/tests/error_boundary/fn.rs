@@ -1502,6 +1502,7 @@ fn release_updater_covers_parsing_selection_verification_lifecycle_and_local_cur
         });
     assert_eq!(s_utd.get_phase(), ReleaseUpdatePhase::UpToDate);
     assert!(!s_utd.has_update());
+    assert_updater_cache_reuse_and_semver_rules();
     ReleaseUpdateController::register_http_handler(None);
     if let Ok(listener) = TcpListener::bind("127.0.0.1:0")
         && let Ok(addr) = listener.local_addr()
@@ -1864,4 +1865,397 @@ fn app_drop_clears_scene_cycles_observers_timers_and_deferred_writes() {
     assert_eq!(held.strong_count(), 1);
     drop(held);
     assert!(held_weak.upgrade().is_none());
+}
+
+fn assert_updater_cache_reuse_and_semver_rules() {
+    assert!(!ReleaseInfo::is_newer("0.73.28", "0.73.28"));
+    assert!(!ReleaseInfo::is_newer("0.73.28", "v0.73.28"));
+    assert!(!ReleaseInfo::is_newer("v0.73.28", "V0.73.28"));
+    assert!(!ReleaseInfo::is_newer("0.73.28+b1", "0.73.28+b2"));
+    assert!(!ReleaseInfo::is_newer("0.73.29", "0.73.28"));
+    assert!(!ReleaseInfo::is_newer("0.73.28", "0.73.28-rc.1"));
+    assert!(!ReleaseInfo::is_newer("0.73.28", "v0.74.0-rc.1"));
+    assert!(!ReleaseInfo::is_newer("0.74.0-rc.1", "0.74.0-rc.2"));
+    assert!(ReleaseInfo::is_newer("0.74.0-rc.1", "0.74.0"));
+    assert!(ReleaseInfo::is_newer("0.73.28", "0.73.29+build-1"));
+    let apk_bytes: Vec<u8> = b"valid-apk-123456".to_vec();
+    let corrupt_same: Vec<u8> = b"BAD!!-apk-123456".to_vec();
+    assert_eq!(apk_bytes.len(), corrupt_same.len());
+    let wasm_bytes: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm("euv cache", 75_000, 0x16A34A);
+    let apk_sha: String = DynamicCrypto::sha256_hex(&apk_bytes);
+    let wasm_sha: String = DynamicCrypto::sha256_hex(&wasm_bytes);
+    let sums_bytes: Vec<u8> = format!(
+        "{apk_sha}  EuvShowcase-0.75.0-android-arm64.apk\n{wasm_sha}  euv-0.75.0-dynamic.wasm\n"
+    )
+    .into_bytes();
+    let rel_exact: Vec<u8> = json!({
+        "tag_name": "v0.75.0",
+        "prerelease": false,
+        "assets": [
+            {"name": "EuvShowcase-0.75.0-android-arm64.apk", "browser_download_url": "https://example.invalid/cache-arm64.apk", "size": apk_bytes.len()},
+            {"name": "euv-0.75.0-dynamic.wasm", "browser_download_url": "https://example.invalid/cache-dynamic.wasm", "size": wasm_bytes.len()},
+            {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/cache-SHA256SUMS.txt", "size": sums_bytes.len()}
+        ]
+    })
+    .to_string()
+    .into_bytes();
+    let rel_zero_size: Vec<u8> = json!({
+        "tag_name": "v0.75.0",
+        "prerelease": false,
+        "assets": [
+            {"name": "EuvShowcase-0.75.0-android-arm64.apk", "browser_download_url": "https://example.invalid/cache-arm64.apk", "size": 0},
+            {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/cache-SHA256SUMS.txt", "size": sums_bytes.len()}
+        ]
+    })
+    .to_string()
+    .into_bytes();
+    let rel_pre_flag: Vec<u8> = json!({
+        "tag_name": "v0.99.0",
+        "prerelease": true,
+        "assets": []
+    })
+    .to_string()
+    .into_bytes();
+    let rel_pre_tag: Vec<u8> = json!({
+        "tag_name": "v0.76.0-rc.1",
+        "prerelease": false,
+        "assets": []
+    })
+    .to_string()
+    .into_bytes();
+    let rel_equal: Vec<u8> = json!({
+        "tag_name": "v0.74.0",
+        "prerelease": false,
+        "assets": []
+    })
+    .to_string()
+    .into_bytes();
+    let rel_older: Vec<u8> = json!({
+        "tag_name": "v0.73.0",
+        "prerelease": false,
+        "assets": []
+    })
+    .to_string()
+    .into_bytes();
+    let mode: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let apk_hits: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let wasm_hits: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let sums_entered: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let sums_exited: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let mode_cb: Arc<AtomicU8> = Arc::clone(&mode);
+    let apk_hits_cb: Arc<AtomicU8> = Arc::clone(&apk_hits);
+    let wasm_hits_cb: Arc<AtomicU8> = Arc::clone(&wasm_hits);
+    let sums_entered_cb: Arc<AtomicBool> = Arc::clone(&sums_entered);
+    let sums_exited_cb: Arc<AtomicBool> = Arc::clone(&sums_exited);
+    let apk_cb: Vec<u8> = apk_bytes.clone();
+    let wasm_cb: Vec<u8> = wasm_bytes;
+    let sums_cb: Vec<u8> = sums_bytes;
+    ReleaseUpdateController::register_http_handler(Some(Arc::new(
+        move |url: &str, dest: Option<&Path>, on_prog: &dyn Fn(u64, u64), cancel: &AtomicBool| {
+            let cur_mode: u8 = mode_cb.load(Ordering::Acquire);
+            let data: &[u8] = if url.ends_with("/releases/latest") {
+                match cur_mode {
+                    2 => &rel_zero_size,
+                    3 => &rel_pre_flag,
+                    4 => &rel_pre_tag,
+                    5 => &rel_equal,
+                    6 => &rel_older,
+                    _ => &rel_exact,
+                }
+            } else if url.ends_with("cache-SHA256SUMS.txt") {
+                if cur_mode == 1 {
+                    return Err("rate limited".to_string());
+                }
+                if cur_mode == 7 {
+                    sums_entered_cb.store(true, Ordering::Release);
+                    for _ in 0..200 {
+                        if cancel.load(Ordering::Acquire) {
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    sums_exited_cb.store(true, Ordering::Release);
+                    return Err("download cancelled".to_string());
+                }
+                &sums_cb
+            } else if url.ends_with("cache-arm64.apk") {
+                let _: u8 = apk_hits_cb.fetch_add(1, Ordering::AcqRel);
+                &apk_cb
+            } else if url.ends_with("cache-dynamic.wasm") {
+                let _: u8 = wasm_hits_cb.fetch_add(1, Ordering::AcqRel);
+                &wasm_cb
+            } else {
+                return Err(format!("unexpected url {url}"));
+            };
+            if let Some(path) = dest {
+                if let Some(parent) = path.parent() {
+                    let _: io::Result<()> = fs::create_dir_all(parent);
+                }
+                fs::write(path, data).map_err(|err: io::Error| err.to_string())?;
+                on_prog(data.len() as u64, data.len() as u64);
+                Ok(Vec::new())
+            } else {
+                Ok(data.to_vec())
+            }
+        },
+    )));
+    let cache_dir: PathBuf = env::temp_dir().join("euv-updater-cache-reuse-test");
+    let _: io::Result<()> = fs::remove_dir_all(&cache_dir);
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.74.0".to_string());
+    ctrl.set_api_base_url("https://example.invalid".to_string());
+    ctrl.set_download_dir(cache_dir.clone());
+    ctrl.set_auto_install(false);
+    ctrl.set_target(ReleaseTarget::new(
+        PlatformKind::Android,
+        "aarch64".to_string(),
+        false,
+    ));
+    for utd_mode in [3u8, 4u8, 5u8, 6u8] {
+        mode.store(utd_mode, Ordering::Release);
+        assert!(ctrl.start_check());
+        let snap: ReleaseUpdateSnapshot =
+            poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+        assert_eq!(snap.get_phase(), ReleaseUpdatePhase::UpToDate);
+        assert!(!snap.has_update());
+    }
+    mode.store(0, Ordering::Release);
+    assert!(ctrl.start_check());
+    let avail: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(avail.get_phase(), ReleaseUpdatePhase::Available);
+    assert!(avail.has_update());
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    let first: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(first.get_phase(), ReleaseUpdatePhase::ReadyToInstall);
+    assert!(first.get_sha256_verified());
+    assert_eq!(apk_hits.load(Ordering::Acquire), 1);
+    let dest_file: PathBuf = cache_dir
+        .join("0.75.0")
+        .join("EuvShowcase-0.75.0-android-arm64.apk");
+    let sidecar: PathBuf = PathBuf::from(format!("{}.sha256", dest_file.display()));
+    assert!(dest_file.is_file());
+    assert!(sidecar.is_file());
+    assert_eq!(
+        fs::read_to_string(&sidecar).ok().as_deref(),
+        Some(apk_sha.as_str())
+    );
+    assert!(ctrl.install_ready_package());
+    assert_eq!(ctrl.snapshot().get_phase(), ReleaseUpdatePhase::Installing);
+    assert!(ctrl.install_ready_package());
+    assert_eq!(ctrl.snapshot().get_phase(), ReleaseUpdatePhase::Installing);
+    assert_eq!(
+        ctrl.snapshot().get_local_path().as_str(),
+        dest_file.to_string_lossy().as_ref()
+    );
+    assert!(ctrl.snapshot().get_error().is_empty());
+    assert!(dest_file.is_file());
+    assert!(sidecar.is_file());
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    let reused_online: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(
+        reused_online.get_phase(),
+        ReleaseUpdatePhase::ReadyToInstall
+    );
+    assert!(reused_online.get_sha256_verified());
+    assert_eq!(reused_online.get_downloaded_bytes(), apk_bytes.len() as u64);
+    assert_eq!(reused_online.get_total_bytes(), apk_bytes.len() as u64);
+    assert_eq!(apk_hits.load(Ordering::Acquire), 1);
+    mode.store(1, Ordering::Release);
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    let reused_offline: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(
+        reused_offline.get_phase(),
+        ReleaseUpdatePhase::ReadyToInstall
+    );
+    assert!(reused_offline.get_sha256_verified());
+    assert_eq!(
+        reused_offline.get_downloaded_bytes(),
+        apk_bytes.len() as u64
+    );
+    assert_eq!(reused_offline.get_total_bytes(), apk_bytes.len() as u64);
+    assert_eq!(apk_hits.load(Ordering::Acquire), 1);
+    let _: io::Result<()> = fs::write(&sidecar, "0".repeat(64));
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    let redown_sidecar: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(
+        redown_sidecar.get_phase(),
+        ReleaseUpdatePhase::ReadyToInstall
+    );
+    assert!(!redown_sidecar.get_sha256_verified());
+    assert!(!sidecar.exists());
+    assert_eq!(apk_hits.load(Ordering::Acquire), 2);
+    mode.store(0, Ordering::Release);
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    let healed: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert!(healed.get_sha256_verified());
+    assert!(sidecar.is_file());
+    assert_eq!(apk_hits.load(Ordering::Acquire), 2);
+    let _: io::Result<()> = fs::write(&dest_file, &corrupt_same);
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    let fixed_same: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(fixed_same.get_phase(), ReleaseUpdatePhase::ReadyToInstall);
+    assert!(fixed_same.get_sha256_verified());
+    assert_eq!(apk_hits.load(Ordering::Acquire), 3);
+    assert_eq!(
+        fs::read(&dest_file).ok().as_deref(),
+        Some(apk_bytes.as_slice())
+    );
+    let _: io::Result<()> = fs::write(&dest_file, b"");
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    let fixed_empty: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert!(fixed_empty.get_sha256_verified());
+    assert_eq!(apk_hits.load(Ordering::Acquire), 4);
+    assert_eq!(
+        fs::read(&dest_file).ok().as_deref(),
+        Some(apk_bytes.as_slice())
+    );
+    mode.store(2, Ordering::Release);
+    assert!(ctrl.start_check());
+    let _: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    let reused_zero: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert!(reused_zero.get_sha256_verified());
+    assert_eq!(reused_zero.get_downloaded_bytes(), apk_bytes.len() as u64);
+    assert_eq!(reused_zero.get_total_bytes(), apk_bytes.len() as u64);
+    assert_eq!(apk_hits.load(Ordering::Acquire), 4);
+    mode.store(7, Ordering::Release);
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    for _ in 0..200 {
+        if sums_entered.load(Ordering::Acquire) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(ctrl.cancel());
+    for _ in 0..200 {
+        if sums_exited.load(Ordering::Acquire) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(dest_file.is_file());
+    assert!(sidecar.is_file());
+    mode.store(0, Ordering::Release);
+    assert!(ctrl.start_check());
+    let _: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert!(ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
+    let wasm_one: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(wasm_one.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert!(wasm_one.get_sha256_verified());
+    assert_eq!(wasm_hits.load(Ordering::Acquire), 1);
+    assert!(ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
+    let wasm_two: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(wasm_two.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert!(wasm_two.get_sha256_verified());
+    assert_eq!(wasm_hits.load(Ordering::Acquire), 1);
+    let _: io::Result<()> = fs::remove_dir_all(&cache_dir);
+}
+
+#[test]
+fn indefinite_column_ignores_percent_flex_basis_on_mobile_portrait() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(412, 915).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("portrait headless app should initialize");
+    let cards_cell: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+    let def_child_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let cards_set: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&cards_cell);
+    let def_child_set: Rc<Cell<NodeId>> = Rc::clone(&def_child_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let scroll: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0)),
+        );
+        let indef_col: NodeId = ctx.view(Style::default().column().width(Length::Percent(100.0)));
+        let mut card_style: Style = Style::default().row().padding(Edges::all(12.0));
+        let _: &mut LayoutStyle = card_style
+            .get_mut_layout()
+            .set_flex_grow(1.0)
+            .set_flex_shrink(1.0)
+            .set_flex_basis(Length::Percent(100.0))
+            .set_min_width(Length::Percent(100.0))
+            .set_align_self(AlignSelf::Stretch);
+        for _ in 0..4 {
+            let card: NodeId = ctx.view(card_style);
+            let label: NodeId = ctx.text("Explore Diff".to_string(), Style::default());
+            ctx.append(card, label);
+            ctx.append(indef_col, card);
+            if let Ok(mut list) = cards_set.try_borrow_mut() {
+                list.push(card);
+            }
+        }
+        ctx.append(scroll, indef_col);
+        let def_col: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Percent(100.0))
+                .height(Length::Number(400.0)),
+        );
+        let mut half_style: Style = Style::default().row();
+        let _: &mut LayoutStyle = half_style
+            .get_mut_layout()
+            .set_flex_basis(Length::Percent(50.0));
+        let def_child: NodeId = ctx.view(half_style);
+        let def_label: NodeId = ctx.text("Half".to_string(), Style::default());
+        ctx.append(def_child, def_label);
+        ctx.append(def_col, def_child);
+        ctx.append(scroll, def_col);
+        def_child_set.set(def_child);
+        scroll
+    });
+    let _: FrameStats = app
+        .step_frame()
+        .expect("portrait layout frame should succeed");
+    let scene: SceneHandle = app.get_scene().clone();
+    let card_ids: Vec<NodeId> = cards_cell
+        .try_borrow()
+        .map(|list: Ref<'_, Vec<NodeId>>| list.clone())
+        .unwrap_or_default();
+    assert_eq!(card_ids.len(), 4);
+    for card_id in card_ids {
+        let height: f32 = scene.with_read(
+            |tree: &SceneTree| {
+                tree.get_node(card_id).map_or(0.0, |node: &SceneNode| {
+                    node.get_layout_box().get_bounds().get_height()
+                })
+            },
+            0.0,
+        );
+        assert!(
+            height > 20.0 && height < 120.0,
+            "card height {height} must stay compact"
+        );
+    }
+    let def_id: NodeId = def_child_cell.get();
+    let def_height: f32 = scene.with_read(
+        |tree: &SceneTree| {
+            tree.get_node(def_id).map_or(0.0, |node: &SceneNode| {
+                node.get_layout_box().get_bounds().get_height()
+            })
+        },
+        0.0,
+    );
+    assert!(
+        (def_height - 200.0).abs() <= 1.0,
+        "definite column half basis was {def_height}"
+    );
 }

@@ -2187,3 +2187,837 @@ fn orphan_input_action_button_and_interior_blank_void_rules() {
         UiAnomalyAuditor::audit_orphan_input_action_buttons(&lead_tree, f32::NAN);
     assert!(nan_orphans.is_empty());
 }
+
+fn has_default_interior_blank_void<F>(
+    card_style: Style,
+    role: Option<A11yRole>,
+    populate: F,
+) -> bool
+where
+    F: FnOnce(&mut SceneTree, NodeId),
+{
+    let viewport: Size = Size::new(412.0, 915.0);
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    tree.set_style(
+        root,
+        Style::default()
+            .column()
+            .width(Length::Number(412.0))
+            .height(Length::Number(915.0))
+            .background(COLOR_WHITE),
+    );
+    let card: NodeId = tree.create_view(card_style);
+    if let Some(card_role) = role
+        && let Some(node) = tree.get_node_mut(card)
+    {
+        let _: &mut SceneNode = node.set_a11y(Some(A11yProps::new(card_role, "Card".to_string())));
+    }
+    populate(&mut tree, card);
+    tree.append_child(root, card);
+    let mut layout_eng: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = layout_eng.compute(&mut tree, viewport);
+    let report: UiAnomalyReport = UiAnomalyAuditor::audit_scene_tree(
+        &tree,
+        viewport,
+        SafeAreaInsets::default(),
+        COLOR_WHITE,
+        &UiAnomalyAuditConfig::default(),
+    );
+    report.has_rule(UiAnomalyRule::InteriorBlankVoid)
+}
+
+#[test]
+fn interior_blank_void_catches_stretched_starter_card_with_small_icon_and_respects_exclusions() {
+    let default_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    assert!(default_cfg.get_check_interior_blank_void());
+    let mut app: App = headless_app(412, 915);
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(412.0))
+                .height(Length::Number(915.0))
+                .padding(Edges::all(16.0))
+                .background(Color::rgb(250, 250, 250)),
+        );
+        let scroll: NodeId = ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let sv: NodeId = tree.create_scroll_view(
+                    Style::default()
+                        .column()
+                        .width(Length::Percent(100.0))
+                        .height(Length::Percent(100.0)),
+                );
+                let card: NodeId = tree.create_view(
+                    Style::default()
+                        .row()
+                        .width(Length::Number(380.0))
+                        .height(Length::Number(750.0))
+                        .padding(Edges::all(14.0))
+                        .background(COLOR_WHITE)
+                        .border(1.0, Color::rgb(228, 228, 231))
+                        .radius(12.0),
+                );
+                if let Some(node) = tree.get_node_mut(card) {
+                    let _: &mut SceneNode = node.set_a11y(Some(A11yProps::new(
+                        A11yRole::Button,
+                        "Review Diff".to_string(),
+                    )));
+                }
+                let icon_tile: NodeId = tree.create_view(
+                    Style::default()
+                        .row()
+                        .width(Length::Number(32.0))
+                        .height(Length::Number(32.0))
+                        .background(Color::rgb(244, 244, 245))
+                        .border(1.0, Color::rgb(228, 228, 231))
+                        .radius(8.0),
+                );
+                let icon_canvas: NodeId = tree.create_node(
+                    NodeKind::Canvas(CanvasCaching::RetainedStatic),
+                    Style::default()
+                        .width(Length::Number(16.0))
+                        .height(Length::Number(16.0)),
+                );
+                let text_col: NodeId =
+                    tree.create_view(Style::default().column().width(Length::Number(280.0)));
+                let title: NodeId = tree.create_node(
+                    NodeKind::Text("Review Diff".to_string()),
+                    style! {
+                        Width::Size(Length::Number(280.0))
+                        Height::Size(Length::Number(20.0))
+                        Text::Size(Length::Number(14.0))
+                        Text::Color(Color::hex(0x18181B))
+                    },
+                );
+                let desc: NodeId = tree.create_node(
+                    NodeKind::Text("Inspect workspace Git changes".to_string()),
+                    style! {
+                        Width::Size(Length::Number(280.0))
+                        Height::Size(Length::Number(18.0))
+                        Text::Size(Length::Number(12.0))
+                        Text::Color(Color::hex(0x52525B))
+                    },
+                );
+                tree.append_child(icon_tile, icon_canvas);
+                tree.append_child(text_col, title);
+                tree.append_child(text_col, desc);
+                tree.append_child(card, icon_tile);
+                tree.append_child(card, text_col);
+                tree.append_child(sv, card);
+                sv
+            },
+            NodeId::default(),
+        );
+        ctx.append(root, scroll);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let default_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &default_cfg);
+    assert!(default_report.has_rule(UiAnomalyRule::InteriorBlankVoid));
+    assert_eq!(
+        default_report
+            .findings_for_rule(UiAnomalyRule::InteriorBlankVoid)
+            .len(),
+        1
+    );
+    let strict_report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::strict());
+    assert!(strict_report.has_rule(UiAnomalyRule::InteriorBlankVoid));
+    let disabled_cfg: UiAnomalyAuditConfig = default_cfg.clone().with_interior_blank_void(false);
+    assert!(!disabled_cfg.get_check_interior_blank_void());
+    let disabled_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &disabled_cfg);
+    assert!(!disabled_report.has_rule(UiAnomalyRule::InteriorBlankVoid));
+    let base_card: fn(f32) -> Style = |height: f32| -> Style {
+        Style::default()
+            .column()
+            .width(Length::Number(380.0))
+            .height(Length::Number(height))
+            .padding(Edges::all(12.0))
+            .background(COLOR_WHITE)
+            .border(1.0, Color::rgb(203, 213, 225))
+            .radius(12.0)
+    };
+    let add_label: fn(&mut SceneTree, NodeId) = |tree: &mut SceneTree, parent: NodeId| {
+        let lbl: NodeId = tree.create_node(
+            NodeKind::Text("Heading".to_string()),
+            Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(20.0)),
+        );
+        tree.append_child(parent, lbl);
+    };
+    let pixel: ImageBuffer = ImageBuffer::new(1, 1, vec![255u8, 255, 255, 255]);
+    assert!(has_default_interior_blank_void(
+        base_card(420.0),
+        Some(A11yRole::Button),
+        |tree: &mut SceneTree, card: NodeId| {
+            let img: NodeId = tree.create_image(
+                pixel.clone(),
+                Style::default()
+                    .width(Length::Number(24.0))
+                    .height(Length::Number(24.0)),
+            );
+            tree.append_child(card, img);
+            add_label(tree, card);
+        },
+    ));
+    assert!(has_default_interior_blank_void(
+        base_card(420.0),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            let avatar: NodeId = tree.create_node(
+                NodeKind::Canvas(CanvasCaching::RetainedStatic),
+                Style::default()
+                    .width(Length::Number(72.0))
+                    .height(Length::Number(72.0)),
+            );
+            tree.append_child(card, avatar);
+            add_label(tree, card);
+        },
+    ));
+    assert!(has_default_interior_blank_void(
+        base_card(420.0),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            let spark: NodeId = tree.create_node(
+                NodeKind::Canvas(CanvasCaching::DynamicPerFrame),
+                Style::default()
+                    .width(Length::Number(240.0))
+                    .height(Length::Number(18.0)),
+            );
+            tree.append_child(card, spark);
+            add_label(tree, card);
+        },
+    ));
+    assert!(has_default_interior_blank_void(
+        Style::default()
+            .column()
+            .width(Length::Number(380.0))
+            .height(Length::Number(420.0))
+            .padding(Edges::all(12.0))
+            .background(Color::rgb(244, 244, 245))
+            .radius(12.0),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            add_label(tree, card);
+        },
+    ));
+    assert!(has_default_interior_blank_void(
+        base_card(420.0),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            let single_in: NodeId = tree.create_input(
+                InputNodeState::default(),
+                Style::default()
+                    .width(Length::Number(260.0))
+                    .height(Length::Number(36.0)),
+            );
+            let mut short_multi: InputNodeState = InputNodeState::default();
+            let _: &mut InputNodeState = short_multi.set_multiline(true);
+            let short_in: NodeId = tree.create_input(
+                short_multi,
+                Style::default()
+                    .width(Length::Number(260.0))
+                    .height(Length::Number(40.0)),
+            );
+            tree.append_child(card, single_in);
+            tree.append_child(card, short_in);
+        },
+    ));
+    assert!(has_default_interior_blank_void(
+        base_card(420.0),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            add_label(tree, card);
+            let same_bg_spacer: NodeId = tree.create_view(
+                Style::default()
+                    .width(Length::Number(340.0))
+                    .height(Length::Number(320.0))
+                    .background(COLOR_WHITE)
+                    .border(1.0, COLOR_TRANSPARENT),
+            );
+            let mut hidden_style: Style = Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(120.0));
+            let _: &mut LayoutStyle = hidden_style.get_mut_layout().set_display(Display::None);
+            let hidden_canvas: NodeId = tree.create_node(
+                NodeKind::Canvas(CanvasCaching::DynamicPerFrame),
+                hidden_style,
+            );
+            tree.append_child(card, same_bg_spacer);
+            tree.append_child(card, hidden_canvas);
+        },
+    ));
+    assert!(!has_default_interior_blank_void(
+        base_card(88.0),
+        Some(A11yRole::Button),
+        |tree: &mut SceneTree, card: NodeId| {
+            let icon: NodeId = tree.create_node(
+                NodeKind::Canvas(CanvasCaching::RetainedStatic),
+                Style::default()
+                    .width(Length::Number(16.0))
+                    .height(Length::Number(16.0)),
+            );
+            tree.append_child(card, icon);
+            add_label(tree, card);
+        },
+    ));
+    assert!(!has_default_interior_blank_void(
+        base_card(250.0),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            add_label(tree, card);
+        },
+    ));
+    assert!(!has_default_interior_blank_void(
+        base_card(400.0),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            add_label(tree, card);
+            let filled: NodeId = tree.create_view(
+                Style::default()
+                    .width(Length::Number(340.0))
+                    .height(Length::Number(200.0))
+                    .border(1.0, Color::rgb(203, 213, 225)),
+            );
+            tree.append_child(card, filled);
+        },
+    ));
+    assert!(!has_default_interior_blank_void(
+        base_card(440.0),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            add_label(tree, card);
+            let filled: NodeId = tree.create_view(
+                Style::default()
+                    .width(Length::Number(340.0))
+                    .height(Length::Number(170.0))
+                    .border(1.0, Color::rgb(203, 213, 225)),
+            );
+            tree.append_child(card, filled);
+        },
+    ));
+    assert!(!has_default_interior_blank_void(
+        base_card(420.0),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            let viewport_canvas: NodeId = tree.create_node(
+                NodeKind::Canvas(CanvasCaching::DynamicPerFrame),
+                Style::default()
+                    .width(Length::Number(200.0))
+                    .height(Length::Number(100.0)),
+            );
+            tree.append_child(card, viewport_canvas);
+        },
+    ));
+    assert!(!has_default_interior_blank_void(
+        base_card(420.0),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            let media_img: NodeId = tree.create_image(
+                pixel,
+                Style::default()
+                    .width(Length::Number(120.0))
+                    .height(Length::Number(100.0)),
+            );
+            tree.append_child(card, media_img);
+        },
+    ));
+    assert!(!has_default_interior_blank_void(
+        base_card(420.0),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            let scroller: NodeId = tree.create_scroll_view(
+                Style::default()
+                    .width(Length::Number(340.0))
+                    .height(Length::Number(100.0)),
+            );
+            add_label(tree, card);
+            tree.append_child(card, scroller);
+        },
+    ));
+    assert!(!has_default_interior_blank_void(
+        base_card(420.0),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            let scroll_view: NodeId = tree.create_view(
+                Style::default()
+                    .width(Length::Number(340.0))
+                    .height(Length::Number(100.0))
+                    .overflow(Overflow::Scroll),
+            );
+            add_label(tree, card);
+            tree.append_child(card, scroll_view);
+        },
+    ));
+    assert!(!has_default_interior_blank_void(
+        base_card(420.0),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            let mut editor_state: InputNodeState = InputNodeState::default();
+            let _: &mut InputNodeState = editor_state.set_multiline(true);
+            let editor: NodeId = tree.create_input(
+                editor_state,
+                Style::default()
+                    .width(Length::Number(340.0))
+                    .height(Length::Number(120.0)),
+            );
+            add_label(tree, card);
+            tree.append_child(card, editor);
+        },
+    ));
+    assert!(!has_default_interior_blank_void(
+        base_card(420.0),
+        None,
+        |_: &mut SceneTree, _: NodeId| {},
+    ));
+    assert!(!has_default_interior_blank_void(
+        Style::default()
+            .column()
+            .width(Length::Number(380.0))
+            .height(Length::Number(420.0))
+            .background(Color::rgb(24, 24, 27)),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            add_label(tree, card);
+        },
+    ));
+    assert!(!has_default_interior_blank_void(
+        Style::default()
+            .column()
+            .width(Length::Number(380.0))
+            .height(Length::Number(420.0))
+            .background(Color::rgb(24, 24, 27))
+            .border(1.0, COLOR_TRANSPARENT),
+        None,
+        |tree: &mut SceneTree, card: NodeId| {
+            add_label(tree, card);
+        },
+    ));
+    for exempt_role in [A11yRole::Navigation, A11yRole::Dialog, A11yRole::List] {
+        assert!(!has_default_interior_blank_void(
+            base_card(420.0),
+            Some(exempt_role),
+            |tree: &mut SceneTree, card: NodeId| {
+                add_label(tree, card);
+            },
+        ));
+    }
+}
+
+fn count_default_interior_blank_voids<F>(width: f32, height: f32, build: F) -> usize
+where
+    F: FnOnce(&mut SceneTree, NodeId),
+{
+    let viewport: Size = Size::new(width, height);
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    tree.set_style(
+        root,
+        Style::default()
+            .column()
+            .width(Length::Number(width))
+            .height(Length::Number(height))
+            .background(COLOR_WHITE),
+    );
+    build(&mut tree, root);
+    let mut layout_eng: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = layout_eng.compute(&mut tree, viewport);
+    let report: UiAnomalyReport = UiAnomalyAuditor::audit_scene_tree(
+        &tree,
+        viewport,
+        SafeAreaInsets::default(),
+        COLOR_WHITE,
+        &UiAnomalyAuditConfig::default(),
+    );
+    report
+        .findings_for_rule(UiAnomalyRule::InteriorBlankVoid)
+        .len()
+}
+
+#[test]
+fn interior_blank_void_exempts_equal_height_filled_row_siblings_only() {
+    fn grid_row_style() -> Style {
+        style! {
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Stretch)
+            Width::Size(Length::Percent(100.0))
+        }
+    }
+    fn grid_cell_style() -> Style {
+        style! {
+            Flex::Direction(FlexDirection::Column)
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
+            Width::Min(Length::Number(0.0))
+            Flex::AlignItems(AlignItems::Stretch)
+        }
+    }
+    fn auto_card_style() -> Style {
+        style! {
+            Flex::Direction(FlexDirection::Column)
+            Flex::Grow(FlexFactor::One)
+            Width::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(12.0))
+            Paint::Background(COLOR_WHITE)
+            Paint::Border(Border::new(1.0, Color::rgb(203, 213, 225)))
+            Paint::Radius(Length::Number(12.0))
+        }
+    }
+    fn append_short_card(tree: &mut SceneTree, parent: NodeId) -> NodeId {
+        let card: NodeId = tree.create_view(auto_card_style());
+        let lbl: NodeId = tree.create_node(
+            NodeKind::Text("Short".to_string()),
+            Style::default()
+                .width(Length::Number(120.0))
+                .height(Length::Number(20.0)),
+        );
+        tree.append_child(card, lbl);
+        tree.append_child(parent, card);
+        card
+    }
+    fn append_filled_card(tree: &mut SceneTree, parent: NodeId, block_h: f32) {
+        let card: NodeId = tree.create_view(auto_card_style());
+        let body: NodeId = tree.create_view(
+            Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(block_h))
+                .border(1.0, Color::rgb(203, 213, 225)),
+        );
+        tree.append_child(card, body);
+        tree.append_child(parent, card);
+    }
+    assert_eq!(
+        count_default_interior_blank_voids(800.0, 700.0, |tree: &mut SceneTree, root: NodeId| {
+            let row: NodeId = tree.create_view(grid_row_style());
+            let c0: NodeId = tree.create_view(grid_cell_style());
+            let c1: NodeId = tree.create_view(grid_cell_style());
+            let _: NodeId = append_short_card(tree, c0);
+            append_filled_card(tree, c1, 474.0);
+            tree.append_child(row, c0);
+            tree.append_child(row, c1);
+            tree.append_child(root, row);
+        }),
+        0
+    );
+    assert_eq!(
+        count_default_interior_blank_voids(800.0, 700.0, |tree: &mut SceneTree, root: NodeId| {
+            let row: NodeId = tree.create_view(grid_row_style());
+            let c0: NodeId = tree.create_view(grid_cell_style());
+            let c1: NodeId = tree.create_view(style! {
+                Flex::Direction(FlexDirection::Column)
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Flex::Basis(Length::Number(0.0))
+                Height::Min(Length::Number(500.0))
+                Flex::AlignItems(AlignItems::Stretch)
+            });
+            let _: NodeId = append_short_card(tree, c0);
+            append_filled_card(tree, c1, 248.0);
+            tree.append_child(row, c0);
+            tree.append_child(row, c1);
+            tree.append_child(root, row);
+        }),
+        0
+    );
+    assert_eq!(
+        count_default_interior_blank_voids(800.0, 700.0, |tree: &mut SceneTree, root: NodeId| {
+            let row: NodeId = tree.create_view(grid_row_style());
+            let c0: NodeId = tree.create_view(grid_cell_style());
+            let c1: NodeId = tree.create_view(grid_cell_style());
+            let _: NodeId = append_short_card(tree, c0);
+            let media_card: NodeId = tree.create_view(auto_card_style());
+            let canvas: NodeId = tree.create_node(
+                NodeKind::Canvas(CanvasCaching::DynamicPerFrame),
+                Style::default()
+                    .width(Length::Number(300.0))
+                    .height(Length::Number(474.0)),
+            );
+            tree.append_child(media_card, canvas);
+            tree.append_child(c1, media_card);
+            tree.append_child(row, c0);
+            tree.append_child(row, c1);
+            tree.append_child(root, row);
+        }),
+        0
+    );
+    assert_eq!(
+        count_default_interior_blank_voids(800.0, 700.0, |tree: &mut SceneTree, root: NodeId| {
+            let row: NodeId = tree.create_view(grid_row_style());
+            let card: NodeId = tree.create_view(style! {
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Number(360.0))
+                Space::Padding(Edges::all(12.0))
+                Paint::Background(COLOR_WHITE)
+                Paint::Border(Border::new(1.0, Color::rgb(203, 213, 225)))
+            });
+            let lbl: NodeId = tree.create_node(
+                NodeKind::Text("Direct".to_string()),
+                Style::default()
+                    .width(Length::Number(120.0))
+                    .height(Length::Number(20.0)),
+            );
+            tree.append_child(card, lbl);
+            tree.append_child(row, card);
+            let canvas: NodeId = tree.create_node(
+                NodeKind::Canvas(CanvasCaching::DynamicPerFrame),
+                Style::default()
+                    .width(Length::Number(300.0))
+                    .height(Length::Number(500.0)),
+            );
+            tree.append_child(row, canvas);
+            tree.append_child(root, row);
+        }),
+        0
+    );
+    assert_eq!(
+        count_default_interior_blank_voids(800.0, 700.0, |tree: &mut SceneTree, root: NodeId| {
+            let row: NodeId = tree.create_view(grid_row_style());
+            let c0: NodeId = tree.create_view(style! {
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Number(300.0))
+                Height::Min(Length::Number(500.0))
+                Flex::AlignItems(AlignItems::Stretch)
+            });
+            let _: NodeId = append_short_card(tree, c0);
+            let hidden: NodeId = tree.create_view(style! {
+                Layout::Display(Display::None)
+                Width::Size(Length::Number(200.0))
+                Height::Size(Length::Number(500.0))
+            });
+            let mut inv_style: Style = Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(500.0));
+            let _: &mut PaintStyle = inv_style.get_mut_paint().set_opacity(0.0);
+            let inv: NodeId = tree.create_view(inv_style);
+            let portal: NodeId = tree.create_node(
+                NodeKind::Portal,
+                Style::default()
+                    .width(Length::Number(200.0))
+                    .height(Length::Number(500.0)),
+            );
+            let fixed: NodeId = tree.create_view(style! {
+                Layout::Position(Position::Fixed)
+                Width::Size(Length::Number(200.0))
+                Height::Size(Length::Number(500.0))
+            });
+            let abs: NodeId = tree.create_view(style! {
+                Layout::Position(Position::Absolute)
+                Width::Size(Length::Number(200.0))
+                Height::Size(Length::Number(500.0))
+            });
+            let zero_w: NodeId = tree.create_view(
+                Style::default()
+                    .width(Length::Number(0.0))
+                    .height(Length::Number(500.0)),
+            );
+            let shorter: NodeId = tree.create_view(style! {
+                Flex::AlignSelf(AlignSelf::Start)
+                Width::Size(Length::Number(100.0))
+                Height::Size(Length::Number(100.0))
+            });
+            let divider: NodeId = tree.create_view(
+                Style::default()
+                    .width(Length::Number(4.0))
+                    .height(Length::Number(500.0))
+                    .background(Color::rgb(203, 213, 225)),
+            );
+            tree.append_child(row, c0);
+            tree.append_child(row, hidden);
+            tree.append_child(row, inv);
+            tree.append_child(row, portal);
+            tree.append_child(row, fixed);
+            tree.append_child(row, abs);
+            tree.append_child(row, zero_w);
+            tree.append_child(row, shorter);
+            tree.append_child(row, divider);
+            tree.append_child(root, row);
+        }),
+        1
+    );
+    assert_eq!(
+        count_default_interior_blank_voids(800.0, 700.0, |tree: &mut SceneTree, root: NodeId| {
+            let row: NodeId = tree.create_view(grid_row_style());
+            let empty_cell: fn() -> Style = || -> Style {
+                style! {
+                    Flex::Direction(FlexDirection::Column)
+                    Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
+                    Flex::Basis(Length::Number(0.0))
+                    Height::Min(Length::Number(500.0))
+                    Flex::AlignItems(AlignItems::Stretch)
+                }
+            };
+            let c0: NodeId = tree.create_view(empty_cell());
+            let c1: NodeId = tree.create_view(empty_cell());
+            let _: NodeId = append_short_card(tree, c0);
+            let _: NodeId = append_short_card(tree, c1);
+            tree.append_child(row, c0);
+            tree.append_child(row, c1);
+            tree.append_child(root, row);
+        }),
+        2
+    );
+    assert_eq!(
+        count_default_interior_blank_voids(800.0, 700.0, |tree: &mut SceneTree, root: NodeId| {
+            let row: NodeId = tree.create_view(style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::AlignItems(AlignItems::Stretch)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(500.0))
+            });
+            let c0: NodeId = tree.create_view(grid_cell_style());
+            let c1: NodeId = tree.create_view(grid_cell_style());
+            let _: NodeId = append_short_card(tree, c0);
+            append_filled_card(tree, c1, 474.0);
+            tree.append_child(row, c0);
+            tree.append_child(row, c1);
+            tree.append_child(root, row);
+        }),
+        1
+    );
+    assert_eq!(
+        count_default_interior_blank_voids(800.0, 700.0, |tree: &mut SceneTree, root: NodeId| {
+            let row: NodeId = tree.create_view(grid_row_style());
+            let fixed_card: NodeId = tree.create_view(style! {
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Number(360.0))
+                Height::Size(Length::Number(500.0))
+                Space::Padding(Edges::all(12.0))
+                Paint::Background(COLOR_WHITE)
+                Paint::Border(Border::new(1.0, Color::rgb(203, 213, 225)))
+            });
+            let lbl: NodeId = tree.create_node(
+                NodeKind::Text("Fixed".to_string()),
+                Style::default()
+                    .width(Length::Number(120.0))
+                    .height(Length::Number(20.0)),
+            );
+            tree.append_child(fixed_card, lbl);
+            let c1: NodeId = tree.create_view(grid_cell_style());
+            append_filled_card(tree, c1, 474.0);
+            tree.append_child(row, fixed_card);
+            tree.append_child(row, c1);
+            tree.append_child(root, row);
+        }),
+        1
+    );
+    assert_eq!(
+        count_default_interior_blank_voids(800.0, 700.0, |tree: &mut SceneTree, root: NodeId| {
+            let row: NodeId = tree.create_view(grid_row_style());
+            let lead_card: NodeId = tree.create_view(auto_card_style());
+            let lbl: NodeId = tree.create_node(
+                NodeKind::Text("Pushed".to_string()),
+                style! {
+                    Width::Size(Length::Number(120.0))
+                    Height::Size(Length::Number(20.0))
+                    Space::Margin(Edges::new(340.0, 0.0, 0.0, 0.0))
+                },
+            );
+            tree.append_child(lead_card, lbl);
+            let c0: NodeId = tree.create_view(grid_cell_style());
+            let c1: NodeId = tree.create_view(grid_cell_style());
+            tree.append_child(c0, lead_card);
+            append_filled_card(tree, c1, 474.0);
+            tree.append_child(row, c0);
+            tree.append_child(row, c1);
+            tree.append_child(root, row);
+        }),
+        1
+    );
+    assert_eq!(
+        count_default_interior_blank_voids(800.0, 700.0, |tree: &mut SceneTree, root: NodeId| {
+            let row: NodeId = tree.create_view(grid_row_style());
+            let padded_cell: NodeId = tree.create_view(style! {
+                Flex::Direction(FlexDirection::Column)
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Flex::Basis(Length::Number(0.0))
+                Space::Padding(Edges::all(20.0))
+                Flex::AlignItems(AlignItems::Stretch)
+            });
+            let _: NodeId = append_short_card(tree, padded_cell);
+            let c1: NodeId = tree.create_view(grid_cell_style());
+            append_filled_card(tree, c1, 474.0);
+            tree.append_child(row, padded_cell);
+            tree.append_child(row, c1);
+            tree.append_child(root, row);
+        }),
+        1
+    );
+    assert_eq!(
+        count_default_interior_blank_voids(800.0, 700.0, |tree: &mut SceneTree, root: NodeId| {
+            let row: NodeId = tree.create_view(grid_row_style());
+            let two_child_cell: NodeId = tree.create_view(grid_cell_style());
+            let _: NodeId = append_short_card(tree, two_child_cell);
+            let caption: NodeId = tree.create_node(
+                NodeKind::Text("Note".to_string()),
+                Style::default()
+                    .width(Length::Number(100.0))
+                    .height(Length::Number(16.0)),
+            );
+            tree.append_child(two_child_cell, caption);
+            let c1: NodeId = tree.create_view(grid_cell_style());
+            append_filled_card(tree, c1, 474.0);
+            tree.append_child(row, two_child_cell);
+            tree.append_child(row, c1);
+            tree.append_child(root, row);
+        }),
+        1
+    );
+    assert_eq!(
+        count_default_interior_blank_voids(800.0, 700.0, |tree: &mut SceneTree, root: NodeId| {
+            let row: NodeId = tree.create_view(grid_row_style());
+            let abs_card: NodeId = tree.create_view(style! {
+                Layout::Position(Position::Absolute)
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Number(300.0))
+                Height::Min(Length::Number(460.0))
+                Space::Padding(Edges::all(12.0))
+                Paint::Background(COLOR_WHITE)
+                Paint::Border(Border::new(1.0, Color::rgb(203, 213, 225)))
+            });
+            let lbl: NodeId = tree.create_node(
+                NodeKind::Text("Abs".to_string()),
+                Style::default()
+                    .width(Length::Number(100.0))
+                    .height(Length::Number(20.0)),
+            );
+            tree.append_child(abs_card, lbl);
+            tree.append_child(row, abs_card);
+            append_filled_card(tree, row, 474.0);
+            tree.append_child(root, row);
+        }),
+        1
+    );
+    assert_eq!(
+        count_default_interior_blank_voids(400.0, 1000.0, |tree: &mut SceneTree, root: NodeId| {
+            let row: NodeId = tree.create_view(style! {
+                Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Stretch)
+                Width::Size(Length::Number(400.0))
+            });
+            let top_cell: NodeId = tree.create_view(style! {
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Number(380.0))
+            });
+            append_filled_card(tree, top_cell, 374.0);
+            let bot_cell: NodeId = tree.create_view(style! {
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Number(380.0))
+                Height::Min(Length::Number(400.0))
+                Flex::AlignItems(AlignItems::Stretch)
+            });
+            let _: NodeId = append_short_card(tree, bot_cell);
+            tree.append_child(row, top_cell);
+            tree.append_child(row, bot_cell);
+            tree.append_child(root, row);
+        }),
+        1
+    );
+}

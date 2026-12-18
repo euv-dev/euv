@@ -23,7 +23,23 @@ pub(crate) fn parse_semver_triple(raw: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-/// Returns `true` when `candidate` represents a strictly newer semantic version than `current`.
+/// Returns `true` when `raw` carries a semantic-version prerelease suffix before any `+build` metadata.
+///
+/// # Arguments
+///
+/// - `&str` - Raw version or Git tag string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a `-prerelease` segment is present.
+#[must_use]
+fn is_semver_prerelease(raw: &str) -> bool {
+    let trimmed: &str = raw.trim().trim_start_matches(['v', 'V']);
+    let without_build: &str = trimmed.split('+').next().unwrap_or(trimmed);
+    without_build.contains('-')
+}
+
+/// Returns `true` when `candidate` represents a strictly newer stable semantic version than `current`.
 ///
 /// # Arguments
 ///
@@ -32,11 +48,17 @@ pub(crate) fn parse_semver_triple(raw: &str) -> Option<(u64, u64, u64)> {
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when `candidate > current`.
+/// - `bool` - `true` when `candidate` is not a prerelease and `candidate > current` or upgrades a matching prerelease.
 #[must_use]
 pub(crate) fn is_semver_newer(current: &str, candidate: &str) -> bool {
+    if is_semver_prerelease(candidate) {
+        return false;
+    }
     match (parse_semver_triple(current), parse_semver_triple(candidate)) {
-        (Some(cur), Some(cand)) => cand > cur,
+        (Some(cur), Some(cand)) => {
+            let upgrades_pre: bool = cand == cur && is_semver_prerelease(current);
+            cand > cur || upgrades_pre
+        }
         _ => false,
     }
 }
@@ -600,9 +622,11 @@ pub(crate) fn current_release_target() -> ReleaseTarget {
 pub(crate) fn default_updates_dir(repo_slug: &str) -> PathBuf {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        env::temp_dir()
-            .join(RELEASE_UPDATES_DIR_NAME)
-            .join(sanitize_path_segment(repo_slug))
+        let base: PathBuf = match env::var_os(ENV_EUV_UPDATES_DIR) {
+            Some(raw) if !raw.is_empty() => PathBuf::from(raw),
+            _ => env::temp_dir().join(RELEASE_UPDATES_DIR_NAME),
+        };
+        base.join(sanitize_path_segment(repo_slug))
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -871,6 +895,140 @@ fn web_attach_promise_then2(promise: &Promise, on_ok: &JsValue, on_err: &JsValue
     }
 }
 
+/// Builds the `<artifact>.sha256` sidecar path paired with a cached release artifact.
+///
+/// # Arguments
+///
+/// - `&Path` - Local release artifact path.
+///
+/// # Returns
+///
+/// - `PathBuf` - Sidecar file path storing the verified lowercase SHA-256 digest.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn sha256_sidecar_path(artifact: &Path) -> PathBuf {
+    PathBuf::from(format!("{}{RELEASE_SHA256_EXT}", artifact.display()))
+}
+
+/// Removes a cached release artifact and its paired `.sha256` sidecar if either exists.
+///
+/// # Arguments
+///
+/// - `&Path` - Local release artifact path.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn remove_cached_artifact(artifact: &Path) {
+    let _: io::Result<()> = fs::remove_file(artifact);
+    let _: io::Result<()> = fs::remove_file(sha256_sidecar_path(artifact));
+}
+
+/// Persists a verified lowercase 64-hex SHA-256 digest beside a cached release artifact.
+///
+/// # Arguments
+///
+/// - `&Path` - Local release artifact path.
+/// - `&str` - Verified lowercase 64-hex SHA-256 digest.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_sha256_sidecar(artifact: &Path, digest: &str) {
+    let _: io::Result<()> = fs::write(sha256_sidecar_path(artifact), digest);
+}
+
+/// Reads and validates a persisted lowercase 64-hex SHA-256 sidecar digest for `artifact`.
+///
+/// # Arguments
+///
+/// - `&Path` - Local release artifact path.
+///
+/// # Returns
+///
+/// - `Option<String>` - Valid lowercase 64-hex digest, or `None` when missing or malformed.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_sha256_sidecar(artifact: &Path) -> Option<String> {
+    let text: String = fs::read_to_string(sha256_sidecar_path(artifact)).ok()?;
+    let digest: String = text.trim().to_ascii_lowercase();
+    is_valid_sha256_hex(&digest).then_some(digest)
+}
+
+/// Fetches `SHA256SUMS.txt` when configured and extracts the expected lowercase digest for `asset_name`.
+///
+/// # Arguments
+///
+/// - `&str` - Asset filename recorded in `SHA256SUMS.txt`.
+/// - `Option<&str>` - Optional `SHA256SUMS.txt` download URL.
+/// - `&AtomicBool` - Cancellation flag.
+///
+/// # Returns
+///
+/// - `Option<String>` - Expected lowercase 64-hex digest when reachable and present.
+#[cfg(not(target_arch = "wasm32"))]
+fn fetch_expected_sha256_native(
+    asset_name: &str,
+    checksums_url: Option<&str>,
+    cancel: &AtomicBool,
+) -> Option<String> {
+    let sums_url: &str = checksums_url?;
+    let sums_bytes: Vec<u8> =
+        fetch_url_native(sums_url, None, false, &noop_progress, cancel).ok()?;
+    let sums_text: &str = from_utf8(&sums_bytes).ok()?;
+    let map: BTreeMap<String, String> = parse_sha256sums_text(sums_text);
+    map.get(asset_name).cloned()
+}
+
+/// Loads an already-downloaded `dest_file` when non-empty, size-matched, and SHA-256 verified via `SHA256SUMS.txt` or its `.sha256` sidecar.
+///
+/// # Arguments
+///
+/// - `&Path` - Expected local release artifact path.
+/// - `&str` - Asset filename recorded in `SHA256SUMS.txt`.
+/// - `u64` - Declared asset byte size (`0` when unknown).
+/// - `Option<&str>` - Optional `SHA256SUMS.txt` download URL.
+/// - `&AtomicBool` - Cancellation flag.
+///
+/// # Returns
+///
+/// - `Option<Vec<u8>>` - Verified cached artifact bytes ready for reuse, or `None` after removing corrupt/stale cache files.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn try_load_cached_artifact_native(
+    dest_file: &Path,
+    asset_name: &str,
+    declared_size: u64,
+    checksums_url: Option<&str>,
+    cancel: &AtomicBool,
+) -> Option<Vec<u8>> {
+    if cancel.load(Ordering::Acquire) {
+        return None;
+    }
+    let Ok(meta) = fs::metadata(dest_file) else {
+        return None;
+    };
+    let file_len: u64 = meta.len();
+    let size_bad: bool = !meta.is_file() || file_len == 0;
+    let declared_bad: bool = declared_size > 0 && file_len != declared_size;
+    if size_bad || declared_bad {
+        remove_cached_artifact(dest_file);
+        return None;
+    }
+    let Ok(raw_bytes) = fs::read(dest_file) else {
+        return None;
+    };
+    let actual: String = sha256_hex(&raw_bytes);
+    let remote_expected: Option<String> =
+        fetch_expected_sha256_native(asset_name, checksums_url, cancel);
+    let expected: Option<String> = match remote_expected {
+        Some(digest) => Some(digest),
+        None => {
+            if cancel.load(Ordering::Acquire) {
+                return None;
+            }
+            read_sha256_sidecar(dest_file)
+        }
+    };
+    if expected.as_deref() == Some(actual.as_str()) {
+        write_sha256_sidecar(dest_file, &actual);
+        return Some(raw_bytes);
+    }
+    remove_cached_artifact(dest_file);
+    None
+}
+
 /// Resolves and verifies an optional expected SHA-256 digest from `SHA256SUMS.txt` against `payload_bytes`.
 ///
 /// # Arguments
@@ -882,32 +1040,24 @@ fn web_attach_promise_then2(promise: &Promise, on_ok: &JsValue, on_err: &JsValue
 ///
 /// # Returns
 ///
-/// - `Result<bool, String>` - `Ok(true)` when verified, `Ok(false)` when no checksum entry was available, or `Err` on mismatch.
+/// - `Result<Option<String>, String>` - `Ok(Some(digest))` when verified, `Ok(None)` when no checksum entry was available, or `Err` on mismatch.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn verify_optional_sha256_native(
     asset_name: &str,
     payload_bytes: &[u8],
     checksums_url: Option<&str>,
     cancel: &AtomicBool,
-) -> Result<bool, String> {
-    let Some(sums_url) = checksums_url else {
-        return Ok(false);
-    };
-    let Ok(sums_bytes) = fetch_url_native(sums_url, None, false, &noop_progress, cancel) else {
-        return Ok(false);
-    };
-    let sums_text: &str = from_utf8(&sums_bytes).unwrap_or("");
-    let map: BTreeMap<String, String> = parse_sha256sums_text(sums_text);
-    let Some(expected) = map.get(asset_name) else {
-        return Ok(false);
+) -> Result<Option<String>, String> {
+    let Some(expected) = fetch_expected_sha256_native(asset_name, checksums_url, cancel) else {
+        return Ok(None);
     };
     let actual: String = sha256_hex(payload_bytes);
-    if actual != *expected {
+    if actual != expected {
         return Err(format!(
             "{UPDATER_ERR_SHA256_MISMATCH}: expected {expected}, got {actual}"
         ));
     }
-    Ok(true)
+    Ok(Some(actual))
 }
 
 /// No-op transfer progress listener used for small metadata and checksum requests.

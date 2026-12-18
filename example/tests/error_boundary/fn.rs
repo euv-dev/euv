@@ -670,3 +670,205 @@ fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
         .with_read(example_collect_texts, Vec::new());
     assert!(!shell_texts.is_empty());
 }
+
+#[test]
+fn showcase_updater_hides_downloads_when_up_to_date_and_reuses_ready_installer() {
+    let expected_ver: &str = match option_env!("EUV_BUILD_VERSION") {
+        Some(version) if !version.is_empty() => version,
+        _ => env!("CARGO_PKG_VERSION"),
+    };
+    assert_eq!(SHOWCASE_RELEASE_VERSION, expected_ver);
+    ReactiveRuntime::reset();
+    let state: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    let st_mount: ShowcaseState = state.clone();
+    let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win
+        .set_size(1280, 2400)
+        .set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || mount_settings_hot_update_card(&st_mount, tokens));
+    let _: FrameStats = app.step_frame().unwrap();
+    let wasm_asset: ReleaseAsset = ReleaseAsset::new(
+        "euv-dynamic.wasm".to_string(),
+        "https://example.invalid/euv-dynamic.wasm".to_string(),
+        1024,
+        "application/wasm".to_string(),
+    );
+    let inst_asset: ReleaseAsset = ReleaseAsset::new(
+        "EuvShowcase.dmg".to_string(),
+        "https://example.invalid/EuvShowcase.dmg".to_string(),
+        2048,
+        "application/octet-stream".to_string(),
+    );
+    let mut sel: ReleaseAssetSelection = ReleaseAssetSelection::default();
+    let _: &mut ReleaseAssetSelection = sel
+        .set_wasm(Some(wasm_asset))
+        .set_installer(Some(inst_asset));
+    let inst_label: String = format!("{SETTINGS_UPD_BTN_INSTALLER} (EuvShowcase.dmg)");
+    let mut utd_equal: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = utd_equal
+        .set_phase(ReleaseUpdatePhase::UpToDate)
+        .set_current_version("0.73.28".to_string())
+        .set_latest_version("0.73.28".to_string())
+        .set_selection(sel.clone());
+    assert!(!utd_equal.has_update());
+    let _: bool = state.get_release_update_snapshot().set(utd_equal);
+    let _: FrameStats = app.step_frame().unwrap();
+    let utd_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        utd_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_PHASE_UP_TO_DATE)
+    );
+    assert!(
+        utd_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_CHECK)
+    );
+    assert!(
+        !utd_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_WASM)
+    );
+    assert!(!utd_texts.iter().any(|t: &String| t == &inst_label));
+    assert!(
+        !utd_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_INSTALL_NOW)
+    );
+    let mut utd_prefixed: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = utd_prefixed
+        .set_phase(ReleaseUpdatePhase::UpToDate)
+        .set_current_version("v0.73.28".to_string())
+        .set_latest_version("v0.74.0".to_string())
+        .set_selection(sel.clone());
+    let _: bool = state.get_release_update_snapshot().set(utd_prefixed);
+    let _: FrameStats = app.step_frame().unwrap();
+    let pref_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(pref_texts.iter().any(|t: &String| t == "v0.73.28"));
+    assert!(pref_texts.iter().any(|t: &String| t == "v0.74.0"));
+    assert!(!pref_texts.iter().any(|t: &String| t.starts_with("vv")));
+    assert!(
+        !pref_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_WASM)
+    );
+    assert!(!pref_texts.iter().any(|t: &String| t == &inst_label));
+    let mut idle_newer: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = idle_newer
+        .set_phase(ReleaseUpdatePhase::Idle)
+        .set_current_version("0.73.28".to_string())
+        .set_latest_version("0.74.0".to_string())
+        .set_selection(sel.clone());
+    let _: bool = state.get_release_update_snapshot().set(idle_newer);
+    let _: FrameStats = app.step_frame().unwrap();
+    let idle_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        !idle_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_WASM)
+    );
+    assert!(!idle_texts.iter().any(|t: &String| t == &inst_label));
+    let mut avail: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = avail
+        .set_phase(ReleaseUpdatePhase::Available)
+        .set_current_version("0.73.28".to_string())
+        .set_latest_version("0.74.0".to_string())
+        .set_selection(sel.clone());
+    let _: bool = state.get_release_update_snapshot().set(avail);
+    let _: FrameStats = app.step_frame().unwrap();
+    let avail_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        avail_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_PHASE_AVAILABLE)
+    );
+    assert!(
+        avail_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_WASM)
+    );
+    assert!(avail_texts.iter().any(|t: &String| t == &inst_label));
+    for ready_phase in [
+        ReleaseUpdatePhase::ReadyToInstall,
+        ReleaseUpdatePhase::Installing,
+    ] {
+        let mut ready: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+        let _: &mut ReleaseUpdateSnapshot = ready
+            .set_phase(ready_phase)
+            .set_current_version("0.73.28".to_string())
+            .set_latest_version("0.74.0".to_string())
+            .set_local_path("/tmp/cached-EuvShowcase.dmg".to_string())
+            .set_sha256_verified(true)
+            .set_selection(sel.clone());
+        let _: bool = state.get_release_update_snapshot().set(ready);
+        let _: FrameStats = app.step_frame().unwrap();
+        let ready_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+        assert!(
+            ready_texts
+                .iter()
+                .any(|t: &String| t == SETTINGS_UPD_BTN_INSTALL_NOW)
+        );
+        assert!(
+            ready_texts
+                .iter()
+                .any(|t: &String| t == SETTINGS_UPD_BTN_WASM)
+        );
+        assert!(!ready_texts.iter().any(|t: &String| t == &inst_label));
+    }
+    let mut ready_no_path: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = ready_no_path
+        .set_phase(ReleaseUpdatePhase::ReadyToInstall)
+        .set_current_version("0.73.28".to_string())
+        .set_latest_version("0.74.0".to_string())
+        .set_selection(sel.clone());
+    let _: bool = state.get_release_update_snapshot().set(ready_no_path);
+    let _: FrameStats = app.step_frame().unwrap();
+    let no_path_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        !no_path_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_INSTALL_NOW)
+    );
+    assert!(no_path_texts.iter().any(|t: &String| t == &inst_label));
+    let mut failed_newer: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = failed_newer
+        .set_phase(ReleaseUpdatePhase::Failed)
+        .set_current_version("0.73.28".to_string())
+        .set_latest_version("0.74.0".to_string())
+        .set_error("network timeout".to_string())
+        .set_selection(sel.clone());
+    let _: bool = state.get_release_update_snapshot().set(failed_newer);
+    let _: FrameStats = app.step_frame().unwrap();
+    let fail_new_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        fail_new_texts
+            .iter()
+            .any(|t: &String| t == "network timeout")
+    );
+    assert!(
+        fail_new_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_WASM)
+    );
+    assert!(fail_new_texts.iter().any(|t: &String| t == &inst_label));
+    let mut failed_check: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = failed_check
+        .set_phase(ReleaseUpdatePhase::Failed)
+        .set_current_version("0.73.28".to_string())
+        .set_error("dns failed".to_string())
+        .set_selection(sel);
+    let _: bool = state.get_release_update_snapshot().set(failed_check);
+    let _: FrameStats = app.step_frame().unwrap();
+    let fail_chk_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(fail_chk_texts.iter().any(|t: &String| t == "dns failed"));
+    assert!(
+        !fail_chk_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_WASM)
+    );
+    assert!(!fail_chk_texts.iter().any(|t: &String| t == &inst_label));
+}

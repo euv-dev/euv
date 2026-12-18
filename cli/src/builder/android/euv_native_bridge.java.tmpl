@@ -196,6 +196,15 @@ public final class EuvNativeBridge {
             if (cacheDir != null) {
                 Os.setenv("TMPDIR", cacheDir.getAbsolutePath(), true);
             }
+            File filesDir = (activity != null) ? activity.getFilesDir() : null;
+            File updatesRoot = (filesDir != null) ? filesDir : cacheDir;
+            if (updatesRoot != null) {
+                File updatesDir = new File(updatesRoot, "euv-updates");
+                if (!updatesDir.exists()) {
+                    updatesDir.mkdirs();
+                }
+                Os.setenv("EUV_UPDATES_DIR", updatesDir.getAbsolutePath(), true);
+            }
         } catch (Throwable ignored) {
         }
         synchronized (HOST_LOCK) {
@@ -422,13 +431,20 @@ public final class EuvNativeBridge {
                                 if (Build.VERSION.SDK_INT >= 31) {
                                     flags |= PendingIntent.FLAG_MUTABLE;
                                 }
-                                PendingIntent piIntent = PendingIntent.getActivity(installAct, 4099, cb, flags);
+                                PendingIntent piIntent = PendingIntent.getActivity(installAct, sessionId, cb, flags);
                                 session.commit(piIntent.getIntentSender());
                             } catch (Throwable err) {
                                 Log.w("euv-native", "APK install failed: " + err.getMessage());
                                 if (session != null) {
                                     try {
                                         session.abandon();
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            } finally {
+                                if (session != null) {
+                                    try {
+                                        session.close();
                                     } catch (Throwable ignored) {
                                     }
                                 }
@@ -546,9 +562,11 @@ public final class EuvNativeBridge {
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(60000);
                 conn.setRequestProperty("User-Agent", "euv-updater/1.0");
-                if (currentUrl.contains("/releases/")) {
-                    conn.setRequestProperty("Accept", "application/vnd.github+json");
-                }
+                boolean isApiMeta = (currentUrl.contains("api.github.com") || currentUrl.contains("/repos/"))
+                    && currentUrl.contains("/releases/")
+                    && !currentUrl.contains("/releases/download/")
+                    && !currentUrl.contains("/releases/assets/");
+                conn.setRequestProperty("Accept", isApiMeta ? "application/vnd.github+json" : "*/*");
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
