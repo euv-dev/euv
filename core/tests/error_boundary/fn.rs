@@ -820,12 +820,14 @@ fn cursor_icon_round_trip_and_platform_mappings_cover_all_fourteen_variants() {
             let _: usize = FLUSHED.fetch_add(1, Ordering::AcqRel);
             0
         }
-        let mut syms: LinuxX11Syms = LinuxX11Syms::default();
-        syms.create_font_cursor = mock_create as *const () as usize;
-        syms.define_cursor = mock_define as *const () as usize;
-        syms.undefine_cursor = mock_undef as *const () as usize;
-        syms.free_cursor = mock_free as *const () as usize;
-        syms.flush = mock_flush as *const () as usize;
+        let syms: LinuxX11Syms = LinuxX11Syms {
+            create_font_cursor: mock_create as *const () as usize,
+            define_cursor: mock_define as *const () as usize,
+            undefine_cursor: mock_undef as *const () as usize,
+            free_cursor: mock_free as *const () as usize,
+            flush: mock_flush as *const () as usize,
+            ..LinuxX11Syms::default()
+        };
         linux_x11_set_cursor_with_syms(&syms, 1, 42, CursorIcon::ColResize);
         linux_x11_set_cursor_with_syms(&syms, 1, 42, CursorIcon::Default);
         assert_eq!(CREATED.load(Ordering::Acquire), 1);

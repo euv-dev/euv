@@ -4377,12 +4377,14 @@ fn linux_x11_cursor_shapes_and_dispatch_handle_missing_and_mock_syms() {
         let _: usize = COUNTS[4].fetch_add(1, Ordering::AcqRel);
         0
     }
-    let mut syms: LinuxX11Syms = LinuxX11Syms::default();
-    syms.create_font_cursor = mock_create as *const () as usize;
-    syms.define_cursor = mock_define as *const () as usize;
-    syms.undefine_cursor = mock_undef as *const () as usize;
-    syms.free_cursor = mock_free as *const () as usize;
-    syms.flush = mock_flush as *const () as usize;
+    let syms: LinuxX11Syms = LinuxX11Syms {
+        create_font_cursor: mock_create as *const () as usize,
+        define_cursor: mock_define as *const () as usize,
+        undefine_cursor: mock_undef as *const () as usize,
+        free_cursor: mock_free as *const () as usize,
+        flush: mock_flush as *const () as usize,
+        ..LinuxX11Syms::default()
+    };
     linux_x11_set_cursor_with_syms(&syms, 1, 7, CursorIcon::Pointer);
     linux_x11_set_cursor_with_syms(&syms, 1, 7, CursorIcon::RowResize);
     linux_x11_set_cursor_with_syms(&syms, 1, 7, CursorIcon::Default);

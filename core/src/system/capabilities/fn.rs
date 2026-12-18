@@ -1698,7 +1698,7 @@ fn send_desktop_progress_notification(
     {
         let step_match: bool = progress_percent.is_none_or(|pct: u8| {
             let edge: bool = pct == 0 || pct == 100;
-            edge || pct % 10 == 0
+            edge || pct.is_multiple_of(10)
         });
         let allow_toast: bool = !ongoing || step_match;
         if !allow_toast {
