@@ -10739,17 +10739,26 @@ impl App {
     }
 }
 
-/// Ensures every platform backend pauses its frame pump and executes deterministic `WindowCommand::Close` teardown when `App` drops.
+/// Ensures every platform backend pauses its frame pump, closes its window, and clears retained scene state when `App` drops.
 impl Drop for App {
-    /// Pauses any OS frame pump and closes the primary native window idempotently on application shutdown.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable application instance being dropped.
+    /// Pauses any OS frame pump, closes the primary native window, and releases mounted scopes, pending timers, and scene nodes on shutdown.
     fn drop(&mut self) {
         let wid: WindowId = self.get_window_state().get_id();
-        let Self { platform, .. } = self;
+        let Self {
+            platform,
+            scene,
+            context,
+            mount_scope,
+            frame_arena,
+            ..
+        } = self;
         platform.set_frame_pump_paused(true);
         let _: Result<(), PlatformError> = platform.apply_command(WindowCommand::Close(wid));
+        if let Some(scope) = mount_scope.take() {
+            scope.dispose();
+        }
+        frame_arena.callbacks.clear();
+        context.clear_pending_timers();
+        scene.clear_for_drop();
     }
 }

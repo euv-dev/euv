@@ -4908,6 +4908,145 @@ impl SceneTree {
         (scopes, observers)
     }
 
+    /// Resets the arena to an empty root node and detaches all owned payloads for borrow-safe `App::drop` teardown.
+    ///
+    /// # Returns
+    ///
+    /// - `SceneDropPayload` - Detached scopes, lifecycle observers, extras, interaction events, error boundaries, and WebView flag.
+    pub(crate) fn clear_for_drop(&mut self) -> SceneDropPayload {
+        let Self {
+            nodes,
+            meta,
+            topology,
+            compact_paints,
+            effect_table,
+            free_list,
+            live_count,
+            live_lifecycle_count,
+            root,
+            focus,
+            revision,
+            topology_revision,
+            transitions,
+            portal_nodes,
+            scroll_nodes,
+            dirty_paint_nodes,
+            full_damage_pending,
+            layout_damage_pending,
+            full_damage_overflow,
+            created_since_damage,
+            extra_logical_damage,
+            text_selection,
+            text_selection_spans,
+            touch_selection_active,
+            touch_selection_dragging,
+            touch_selection_input_node,
+            touch_selection_pressed,
+            backdrop_blur_nodes,
+            theme_entries,
+            paint_epochs,
+            node_mutation_epochs,
+            style_sigs,
+            has_stale_hidden_dirty,
+            pending_scroll_into_view,
+            active_webview_node,
+            keyboard_avoidance_pending,
+            keyboard_lifted_overlay,
+            subtree_bounds,
+            subtree_bounds_gen,
+            spatial_indices,
+            dirty_layout_nodes,
+            dirty_layout_overflow,
+            pending_interaction_events,
+            error_boundaries,
+            ..
+        } = self;
+        let mut payload: SceneDropPayload = SceneDropPayload::default();
+        let root_idx: usize = root.as_usize();
+        let root_gen: u32 = root.get_generation();
+        for (idx, node) in nodes.iter_mut().enumerate() {
+            if let Some(mut ext) = node.take_extras() {
+                if let Some(scope) = ext.scope.take() {
+                    payload.scopes.push(scope);
+                }
+                if !ext.lifecycles.is_empty() {
+                    let node_id: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    for hook in take(&mut ext.lifecycles).into_iter() {
+                        payload.observers.push((node_id, hook));
+                    }
+                }
+                payload.extras.push(*ext);
+            }
+            node.set_kind(NodeKind::View);
+            node.set_parent(None);
+            node.set_interaction(InteractionState::default());
+            let is_root: bool = idx == root_idx;
+            let next_gen: u32 = if is_root {
+                root_gen
+            } else {
+                node.set_alive(false);
+                let bumped: u32 = node.get_generation().wrapping_add(1).max(1);
+                node.set_generation(bumped);
+                bumped
+            };
+            let flags: u16 = if is_root { NODE_FLAG_ALIVE } else { 0 };
+            let dirty: u16 = if is_root { DIRTY_ALL } else { DIRTY_NONE };
+            meta[idx] = NodeMeta::new(next_gen, flags, dirty);
+            topology[idx] = NodeTopology::default();
+            let _: &mut CompactPaintStyle = compact_paints[idx].set_effect_id(EFFECT_ID_NONE);
+            subtree_bounds[idx] = Rect::default();
+            subtree_bounds_gen[idx] = 0;
+        }
+        let keep_len: usize = root_idx.saturating_add(1);
+        nodes.truncate(keep_len);
+        meta.truncate(keep_len);
+        topology.truncate(keep_len);
+        compact_paints.truncate(keep_len);
+        paint_epochs.truncate(keep_len);
+        node_mutation_epochs.truncate(keep_len);
+        style_sigs.truncate(keep_len);
+        subtree_bounds.truncate(keep_len);
+        subtree_bounds_gen.truncate(keep_len);
+        free_list.clear();
+        for idx in 0..root_idx {
+            free_list.push(idx as u32);
+        }
+        *effect_table = EffectTable::default();
+        *live_count = 1;
+        *live_lifecycle_count = 0;
+        *focus = FocusManager::default();
+        *revision = revision.wrapping_add(1);
+        *topology_revision = topology_revision.wrapping_add(1);
+        transitions.clear();
+        portal_nodes.clear();
+        scroll_nodes.clear();
+        dirty_paint_nodes.clear();
+        *full_damage_pending = true;
+        *layout_damage_pending = true;
+        *full_damage_overflow = false;
+        *created_since_damage = 0;
+        extra_logical_damage.clear();
+        *text_selection = None;
+        text_selection_spans.clear();
+        *touch_selection_active = false;
+        *touch_selection_dragging = false;
+        *touch_selection_input_node = None;
+        *touch_selection_pressed = None;
+        backdrop_blur_nodes.clear();
+        theme_entries.clear();
+        *has_stale_hidden_dirty = false;
+        pending_scroll_into_view.clear();
+        payload.had_webview = active_webview_node.take().is_some();
+        *keyboard_avoidance_pending = false;
+        *keyboard_lifted_overlay = None;
+        spatial_indices.clear();
+        dirty_layout_nodes.clear();
+        *dirty_layout_overflow = true;
+        payload.interaction_events = take(pending_interaction_events);
+        payload.error_boundaries = take(error_boundaries);
+        payload
+    }
+
     /// Stores the computed conservative `subtree_bounds` for arena slot `idx` and generation `node_gen`.
     ///
     /// # Arguments
@@ -7665,6 +7804,193 @@ impl SceneHandle {
             });
         })
     }
+
+    /// Creates a non-owning `WeakSceneHandle` without incrementing the strong reference count.
+    ///
+    /// # Returns
+    ///
+    /// - `WeakSceneHandle` - Weak handle referencing the same backing `SceneTree`.
+    #[must_use]
+    pub fn downgrade(&self) -> WeakSceneHandle {
+        let Self { inner } = self;
+        WeakSceneHandle {
+            inner: Rc::downgrade(inner),
+        }
+    }
+
+    /// Returns the number of strong `SceneHandle` references sharing this scene graph.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Active strong reference count.
+    #[must_use]
+    pub fn strong_count(&self) -> usize {
+        let Self { inner } = self;
+        Rc::strong_count(inner)
+    }
+
+    /// Clears the retained scene graph, deferred writes, and error boundaries during `App::drop` to break reference cycles safely.
+    pub(crate) fn clear_for_drop(&self) {
+        let Self { inner } = self;
+        inner.has_error_boundaries.set(false);
+        Self::discard_deferred_writes(inner);
+        let payload: SceneDropPayload = match inner.tree.try_borrow_mut() {
+            Ok(mut guard) => guard.clear_for_drop(),
+            Err(_) => return,
+        };
+        let SceneDropPayload {
+            scopes,
+            observers,
+            extras,
+            interaction_events,
+            error_boundaries,
+            had_webview,
+        } = payload;
+        for tripper in error_boundaries.values() {
+            tripper.mark_disposed();
+        }
+        drop(error_boundaries);
+        drop(interaction_events);
+        drop(extras);
+        if had_webview {
+            let _: bool = close_webview_sheet_bridge();
+        }
+        finalize_disposed_subtree(scopes, observers);
+        Self::discard_deferred_writes(inner);
+    }
+
+    /// Discards any queued deferred scene writes outside the queue `RefCell` borrow.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneHandleInner` - Shared scene storage holding the deferred write queue.
+    fn discard_deferred_writes(inner: &SceneHandleInner) {
+        if !inner.has_deferred.replace(false) {
+            return;
+        }
+        let mut dropped: Vec<DeferredSceneWrite> = Vec::new();
+        if let Ok(mut queue) = inner.deferred_writes.try_borrow_mut() {
+            dropped = take(&mut *queue);
+        }
+        drop(dropped);
+    }
+}
+
+/// Non-owning upgrade and safe forwarding helpers on `WeakSceneHandle`.
+impl WeakSceneHandle {
+    /// Attempts to upgrade this weak handle into a strong `SceneHandle`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<SceneHandle>` - Upgraded strong handle, or `None` once all strong owners have dropped.
+    #[must_use]
+    pub fn upgrade(&self) -> Option<SceneHandle> {
+        let Self { inner } = self;
+        inner
+            .upgrade()
+            .map(|strong: Rc<SceneHandleInner>| SceneHandle { inner: strong })
+    }
+
+    /// Executes a read-only scene operation if the scene is still alive, returning `fallback` otherwise.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Read-only scene closure.
+    /// - `ReturnValue` - Value returned when the scene has dropped or cannot be borrowed.
+    ///
+    /// # Returns
+    ///
+    /// - `ReturnValue` - Closure result or `fallback`.
+    pub fn with_read<CallbackFn, ReturnValue>(
+        &self,
+        operation: CallbackFn,
+        fallback: ReturnValue,
+    ) -> ReturnValue
+    where
+        CallbackFn: FnOnce(&SceneTree) -> ReturnValue,
+    {
+        match self.upgrade() {
+            Some(scene) => scene.with_read(operation, fallback),
+            None => fallback,
+        }
+    }
+
+    /// Executes a mutable scene operation if the scene is still alive, returning `fallback` otherwise.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Mutable scene closure.
+    /// - `ReturnValue` - Value returned when the scene has dropped or cannot be borrowed.
+    ///
+    /// # Returns
+    ///
+    /// - `ReturnValue` - Closure result or `fallback`.
+    pub fn with_write<CallbackFn, ReturnValue>(
+        &self,
+        operation: CallbackFn,
+        fallback: ReturnValue,
+    ) -> ReturnValue
+    where
+        CallbackFn: FnOnce(&mut SceneTree) -> ReturnValue,
+    {
+        match self.upgrade() {
+            Some(scene) => scene.with_write(operation, fallback),
+            None => fallback,
+        }
+    }
+
+    /// Applies or defers a scene mutation if the scene is still alive, acting as a no-op otherwise.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Guaranteed-delivery scene mutation closure.
+    pub fn mutate<CallbackFn>(&self, operation: CallbackFn)
+    where
+        CallbackFn: FnOnce(&mut SceneTree) + 'static,
+    {
+        if let Some(scene) = self.upgrade() {
+            scene.mutate(operation);
+        }
+    }
+
+    /// Marks `id` dirty with `mask` if the scene is still alive, acting as a no-op otherwise.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target scene node identifier.
+    /// - `u16` - Dirty flag bitmask to propagate.
+    pub fn mark_dirty(&self, id: NodeId, mask: u16) {
+        if let Some(scene) = self.upgrade() {
+            scene.mark_dirty(id, mask);
+        }
+    }
+
+    /// Returns logical screen bounds of `id` if the scene is still alive and the node exists.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target scene node identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Resolved screen bounds, or `None` when dropped or missing.
+    #[must_use]
+    pub fn node_screen_bounds(&self, id: NodeId) -> Option<Rect> {
+        self.upgrade()
+            .and_then(|scene: SceneHandle| scene.node_screen_bounds(id))
+    }
+
+    /// Detaches and disposes `child` under `parent` if the scene is still alive, acting as a no-op otherwise.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Parent container node identifier.
+    /// - `NodeId` - Child subtree root identifier to remove and dispose.
+    pub fn remove_and_dispose_child(&self, parent: NodeId, child: NodeId) {
+        if let Some(scene) = self.upgrade() {
+            scene.remove_and_dispose_child(parent, child);
+        }
+    }
 }
 
 /// Disposes all context-owned detached signals when the final `Context` clone drops.
@@ -9248,6 +9574,16 @@ impl Context {
         self.get_scene().mutate(move |tree: &mut SceneTree| {
             tree.attach_scope(host, scope);
         });
+    }
+
+    /// Discards all pending one-shot timeout callbacks outside the timer queue `RefCell` borrow.
+    pub(crate) fn clear_pending_timers(&self) {
+        let Self { shared, .. } = self;
+        let mut dropped: Vec<ContextTimeoutEntry> = Vec::new();
+        if let Ok(mut timers) = shared.pending_timers.try_borrow_mut() {
+            dropped = take(&mut *timers);
+        }
+        drop(dropped);
     }
 }
 

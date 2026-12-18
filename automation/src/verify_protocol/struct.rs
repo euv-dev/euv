@@ -125,6 +125,16 @@ pub struct PerfNonRegressionSuiteReport {
     pub(crate) idle_redraw_count: MeasuredValue<u64>,
     /// Measured OS process CPU percentage during settled idle (`Unobservable` in `headless_cpu` mode).
     pub(crate) idle_cpu_percent: MeasuredValue<f64>,
+    /// Measured OS process resident set size in bytes during settled idle (`Unobservable` in `headless_cpu` mode).
+    pub(crate) idle_rss_bytes: MeasuredValue<u64>,
+    /// Measured 95th-percentile frame latency in milliseconds while scrolling a long multi-row viewport.
+    pub(crate) long_scroll_latency_p95_ms: MeasuredValue<f64>,
+    /// Number of consecutive soak-stability frames executed without runtime error.
+    pub(crate) soak_frames_completed: MeasuredValue<u64>,
+    /// Absolute change in live `SceneTree` node count across the soak-stability window (must be `0`).
+    pub(crate) soak_live_node_drift: MeasuredValue<u64>,
+    /// Measured 95th-percentile frame latency in milliseconds across the soak-stability window.
+    pub(crate) soak_latency_p95_ms: MeasuredValue<f64>,
 }
 
 /// Suite 4 report covering HiDPI edge sharpness, WCAG contrast floor, 3D temporal anti-flicker, SSIM/PSNR, and live GPU/console error counts.
@@ -172,6 +182,9 @@ pub struct VerifySuitesReport {
 pub struct VerifyProtocolReportV1 {
     /// Exact protocol schema version (`"euv-verify-protocol/v1"`).
     pub(crate) schema_version: String,
+    /// Validator and protocol engine version stamped on this report (e.g. `"1.1.0"`).
+    #[serde(default = "default_verifier_version")]
+    pub(crate) verifier_version: String,
     /// Git commit SHA (or `"local"` when git metadata is unavailable).
     pub(crate) commit_sha: String,
     /// Host or target platform identifier (e.g. `"macos-aarch64"`).
@@ -232,6 +245,22 @@ pub struct VerifyBaselineTolerances {
     /// Maximum permitted live idle CPU percentage (`1.0`).
     #[get(type(copy))]
     pub(crate) max_idle_cpu_percent: f64,
+    /// Maximum permitted live idle resident set size in bytes (`512 MiB`).
+    #[serde(default = "default_max_idle_rss_bytes")]
+    #[get(type(copy))]
+    pub(crate) max_idle_rss_bytes: u64,
+    /// Maximum permitted 95th-percentile long-scroll latency in milliseconds (`16.67`).
+    #[serde(default = "default_max_long_scroll_p95_ms")]
+    #[get(type(copy))]
+    pub(crate) max_long_scroll_latency_p95_ms: f64,
+    /// Minimum required consecutive soak frames completed without error (`120`).
+    #[serde(default = "default_min_soak_frames")]
+    #[get(type(copy))]
+    pub(crate) min_soak_frames: u64,
+    /// Maximum permitted 95th-percentile soak-window frame latency in milliseconds (`16.67`).
+    #[serde(default = "default_max_soak_latency_p95_ms")]
+    #[get(type(copy))]
+    pub(crate) max_soak_latency_p95_ms: f64,
 }
 
 /// Measured reference metrics stored inside `VerifyBaselineV1`.

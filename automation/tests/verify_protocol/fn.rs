@@ -870,3 +870,231 @@ fn verify_protocol_three_d_ghost_unobservable_and_dispatch_new_ops() {
         drop(fs::remove_file(&written));
     }
 }
+
+#[test]
+fn verify_protocol_checks_verifier_version_idle_rss_long_scroll_and_soak_gates() {
+    let mut cfg: VerifyRunConfig = VerifyRunConfig::default();
+    let _: &mut VerifyRunConfig = cfg.set_suite_filter(VerifySuiteFilter::Perf);
+    let report: VerifyProtocolReportV1 = VerifyProtocolReportV1::run_headless(&cfg);
+    assert_eq!(
+        report.get_verifier_version(),
+        VERIFY_PROTOCOL_VERIFIER_VERSION
+    );
+    assert!(VerifyProtocolReportV1::validate_structure(&report, None).is_empty());
+    let perf: &PerfNonRegressionSuiteReport = report.get_suites().get_perf_non_regression();
+    assert_eq!(perf.get_status(), VerifySuiteStatus::Pass);
+    assert!(!perf.get_idle_cpu_percent().is_measured());
+    assert!(!perf.get_idle_rss_bytes().is_measured());
+    assert!(
+        perf.get_long_scroll_latency_p95_ms()
+            .as_measured()
+            .copied()
+            .unwrap_or(0.0)
+            > 0.0
+    );
+    assert_eq!(
+        perf.get_soak_frames_completed().as_measured(),
+        Some(&VERIFY_DEFAULT_MIN_SOAK_FRAMES)
+    );
+    assert_eq!(perf.get_soak_live_node_drift().as_measured(), Some(&0));
+    assert!(
+        perf.get_soak_latency_p95_ms()
+            .as_measured()
+            .copied()
+            .unwrap_or(0.0)
+            > 0.0
+    );
+    let mut legacy_rep_val: Value = to_value(&report).unwrap();
+    let _: Option<Value> = legacy_rep_val
+        .as_object_mut()
+        .unwrap()
+        .remove("verifier_version");
+    let legacy_rep: VerifyProtocolReportV1 = from_value(legacy_rep_val).unwrap();
+    assert_eq!(
+        legacy_rep.get_verifier_version(),
+        VERIFY_PROTOCOL_VERIFIER_VERSION
+    );
+    let mut legacy_tol_val: Value = to_value(VerifyBaselineTolerances::default()).unwrap();
+    let tol_obj: &mut Map<String, Value> = legacy_tol_val.as_object_mut().unwrap();
+    for key in [
+        "max_idle_rss_bytes",
+        "max_long_scroll_latency_p95_ms",
+        "min_soak_frames",
+        "max_soak_latency_p95_ms",
+    ] {
+        let _: Option<Value> = tol_obj.remove(key);
+    }
+    let legacy_tol: VerifyBaselineTolerances = from_value(legacy_tol_val).unwrap();
+    assert_eq!(
+        legacy_tol.get_max_idle_rss_bytes(),
+        VERIFY_DEFAULT_MAX_IDLE_RSS_BYTES
+    );
+    assert_eq!(
+        legacy_tol.get_max_long_scroll_latency_p95_ms(),
+        VERIFY_DEFAULT_MAX_LONG_SCROLL_P95_MS
+    );
+    assert_eq!(
+        legacy_tol.get_min_soak_frames(),
+        VERIFY_DEFAULT_MIN_SOAK_FRAMES
+    );
+    assert_eq!(
+        legacy_tol.get_max_soak_latency_p95_ms(),
+        VERIFY_DEFAULT_MAX_SOAK_LATENCY_P95_MS
+    );
+    let mut bad_ver: VerifyProtocolReportV1 = report.clone();
+    let _: &mut VerifyProtocolReportV1 = bad_ver.set_verifier_version("   ".to_string());
+    assert!(!VerifyProtocolReportV1::validate_structure(&bad_ver, None).is_empty());
+    let mut bad_headless_rss: VerifyProtocolReportV1 = report.clone();
+    let _: &mut PerfNonRegressionSuiteReport = bad_headless_rss
+        .get_mut_suites()
+        .get_mut_perf_non_regression()
+        .set_idle_rss_bytes(MeasuredValue::measured(1024));
+    assert!(!VerifyProtocolReportV1::validate_structure(&bad_headless_rss, None).is_empty());
+    let mut bad_zero_rss: VerifyProtocolReportV1 = report.clone();
+    let _: &mut VerifyProtocolReportV1 =
+        bad_zero_rss.set_execution_mode(VerifyExecutionMode::LiveBridge);
+    let _: &mut PerfNonRegressionSuiteReport = bad_zero_rss
+        .get_mut_suites()
+        .get_mut_perf_non_regression()
+        .set_idle_rss_bytes(MeasuredValue::measured(0));
+    assert!(!VerifyProtocolReportV1::validate_structure(&bad_zero_rss, None).is_empty());
+    let mut bad_unobs: VerifyProtocolReportV1 = report.clone();
+    let _: &mut PerfNonRegressionSuiteReport = bad_unobs
+        .get_mut_suites()
+        .get_mut_perf_non_regression()
+        .set_long_scroll_latency_p95_ms(MeasuredValue::measured(0.0))
+        .set_soak_latency_p95_ms(MeasuredValue::unobservable("missing"))
+        .set_soak_frames_completed(MeasuredValue::unobservable("missing"))
+        .set_soak_live_node_drift(MeasuredValue::unobservable("missing"));
+    assert!(VerifyProtocolReportV1::validate_structure(&bad_unobs, None).len() >= 4);
+    let mut bad_drift: VerifyProtocolReportV1 = report.clone();
+    let _: &mut PerfNonRegressionSuiteReport = bad_drift
+        .get_mut_suites()
+        .get_mut_perf_non_regression()
+        .set_soak_live_node_drift(MeasuredValue::measured(2));
+    assert!(!VerifyProtocolReportV1::validate_structure(&bad_drift, None).is_empty());
+    let baseline: VerifyBaselineV1 = VerifyBaselineV1::new(
+        VERIFY_BASELINE_SCHEMA_V1.to_string(),
+        "local".to_string(),
+        host_platform_tag(),
+        "release".to_string(),
+        "2026-12-05T09:00:00Z".to_string(),
+        VerifyBaselineTolerances::default(),
+        VerifyBaselineMetrics::default(),
+    );
+    let mut over: VerifyProtocolReportV1 = report.clone();
+    let _: &mut PerfNonRegressionSuiteReport = over
+        .get_mut_suites()
+        .get_mut_perf_non_regression()
+        .set_idle_cpu_percent(MeasuredValue::measured(2.5))
+        .set_idle_rss_bytes(MeasuredValue::measured(
+            VERIFY_DEFAULT_MAX_IDLE_RSS_BYTES + 1,
+        ))
+        .set_long_scroll_latency_p95_ms(MeasuredValue::measured(25.0))
+        .set_soak_frames_completed(MeasuredValue::measured(10))
+        .set_soak_live_node_drift(MeasuredValue::measured(3))
+        .set_soak_latency_p95_ms(MeasuredValue::measured(30.0));
+    let reg: Vec<VerifyFailure> = evaluate_against_baseline(&over, &baseline);
+    for expected_rule in [
+        "perf.idle_cpu_percent",
+        "perf.idle_rss_bytes",
+        "perf.long_scroll_latency_p95_ms",
+        "perf.soak_frames_completed",
+        "perf.soak_live_node_drift",
+        "perf.soak_latency_p95_ms",
+    ] {
+        assert!(
+            reg.iter()
+                .any(|item: &VerifyFailure| item.get_rule_id() == expected_rule),
+            "missing rule {expected_rule}: {reg:?}"
+        );
+    }
+    let _: &mut PerfNonRegressionSuiteReport = over
+        .get_mut_suites()
+        .get_mut_perf_non_regression()
+        .set_idle_rss_bytes(MeasuredValue::measured(0));
+    assert!(
+        evaluate_against_baseline(&over, &baseline)
+            .iter()
+            .any(|item: &VerifyFailure| item.get_rule_id() == "perf.idle_rss_bytes")
+    );
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(160, 120).set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_cfg.set_window(win).set_clear_color(COLOR_WHITE);
+    let mut app: App = App::headless(app_cfg).unwrap();
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = Context::current();
+        ctx.text("LivePerf".to_string(), Style::default())
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let ok_hooks: AiAppHooks = AiAppHooks::default()
+        .on_idle_cpu_percent(|| Some(0.25))
+        .on_idle_rss_bytes(|| Some(64 * 1024 * 1024));
+    let live_ok: VerifyProtocolReportV1 =
+        VerifyProtocolReportV1::run_live(&mut app, VerifySuiteFilter::Perf, Some(&ok_hooks));
+    assert_eq!(live_ok.get_verdict(), VerifyVerdict::Pass);
+    assert_eq!(
+        live_ok
+            .get_suites()
+            .get_perf_non_regression()
+            .get_idle_cpu_percent()
+            .as_measured(),
+        Some(&0.25)
+    );
+    assert_eq!(
+        live_ok
+            .get_suites()
+            .get_perf_non_regression()
+            .get_idle_rss_bytes()
+            .as_measured(),
+        Some(&(64 * 1024 * 1024))
+    );
+    let bad_hooks: AiAppHooks = AiAppHooks::default()
+        .on_idle_cpu_percent(|| Some(5.0))
+        .on_idle_rss_bytes(|| Some(VERIFY_DEFAULT_MAX_IDLE_RSS_BYTES + 1024));
+    let live_bad: VerifyProtocolReportV1 =
+        VerifyProtocolReportV1::run_live(&mut app, VerifySuiteFilter::Perf, Some(&bad_hooks));
+    assert_eq!(live_bad.get_verdict(), VerifyVerdict::Fail);
+    assert_eq!(
+        live_bad.get_suites().get_perf_non_regression().get_status(),
+        VerifySuiteStatus::Fail
+    );
+    assert!(
+        live_bad
+            .get_failures()
+            .iter()
+            .any(|item: &VerifyFailure| item.get_rule_id() == "perf.idle_cpu_percent")
+    );
+    assert!(
+        live_bad
+            .get_failures()
+            .iter()
+            .any(|item: &VerifyFailure| item.get_rule_id() == "perf.idle_rss_bytes")
+    );
+    let invalid_hooks: AiAppHooks = AiAppHooks::default()
+        .on_idle_cpu_percent(|| Some(f64::NAN))
+        .on_idle_rss_bytes(|| Some(0));
+    let live_inv: VerifyProtocolReportV1 =
+        VerifyProtocolReportV1::run_live(&mut app, VerifySuiteFilter::Perf, Some(&invalid_hooks));
+    assert!(
+        !live_inv
+            .get_suites()
+            .get_perf_non_regression()
+            .get_idle_cpu_percent()
+            .is_measured()
+    );
+    assert!(
+        !live_inv
+            .get_suites()
+            .get_perf_non_regression()
+            .get_idle_rss_bytes()
+            .is_measured()
+    );
+    let compact_json: String =
+        dispatch_ai_protocol_json(Some(&mut app), None, "{\"op\":\"compact_snapshot\"}");
+    assert_eq!(from_str::<Value>(&compact_json).unwrap()["ok"], true);
+    let compact_no_app: String =
+        dispatch_ai_protocol_json(None, None, "{\"op\":\"compact_snapshot\"}");
+    assert_eq!(from_str::<Value>(&compact_no_app).unwrap()["ok"], false);
+}

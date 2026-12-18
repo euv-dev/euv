@@ -603,7 +603,7 @@ pub(crate) fn mount_viewport3d_canvas_surface(spec: Viewport3DCanvasSpec) -> Nod
     let drag_cell: Rc<RefCell<EuvViewport3DDragState>> =
         Rc::new(RefCell::new(EuvViewport3DDragState::default()));
     let drag_down: Rc<RefCell<EuvViewport3DDragState>> = Rc::clone(&drag_cell);
-    let scene_down: SceneHandle = ctx.get_scene().clone();
+    let scene_down: WeakSceneHandle = ctx.get_scene().downgrade();
     let canvas_id_down: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let canvas_id_for_down: Rc<Cell<NodeId>> = Rc::clone(&canvas_id_down);
     let on_pointer_down = move |event: &Event| {

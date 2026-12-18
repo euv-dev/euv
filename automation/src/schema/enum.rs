@@ -445,6 +445,19 @@ pub enum AiSchemaRequest {
         #[serde(default)]
         fields: Vec<String>,
     },
+    /// Captures a compact single-line summary with stable short refs (`e1..`) or an incremental `~/+/-` diff since `diff_since_seq`.
+    #[serde(alias = "compact_snapshot")]
+    CompactSnapshot {
+        /// Optional prior sequence or revision number to diff against (`None` emits a full compact snapshot).
+        #[serde(default)]
+        diff_since_seq: Option<u64>,
+        /// Maximum emitted lines (`0` returns all lines; `truncated` and `remaining_count` report omitted lines).
+        #[serde(default)]
+        max_nodes: usize,
+        /// When `true`, also populates structured `nodes` mapping each `ref_id` to `(node_index, generation)`.
+        #[serde(default)]
+        include_refs: bool,
+    },
     /// Checks strict actionability (unique match, visible, enabled, and real hit-test occlusion check) for `selector`.
     CheckActionable {
         /// Target UI locator to verify.

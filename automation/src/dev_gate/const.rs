@@ -179,6 +179,26 @@ pub(crate) const HTTP_QUERY_LAYOUT_PREFIX: &str = "layout=";
     any(debug_assertions, feature = "devtools"),
     not(target_arch = "wasm32")
 ))]
+pub(crate) const HTTP_QUERY_COMPACT_PREFIX: &str = "compact=";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_QUERY_DIFF_SINCE_SEQ_PREFIX: &str = "diff_since_seq=";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_QUERY_MAX_NODES_PREFIX: &str = "max_nodes=";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) const HTTP_QUERY_INCLUDE_REFS_PREFIX: &str = "include_refs=";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
 pub(crate) const HTTP_FIELD_SELECTOR: &str = "selector";
 #[cfg(all(
     any(debug_assertions, feature = "devtools"),

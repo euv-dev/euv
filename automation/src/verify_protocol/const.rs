@@ -1,5 +1,7 @@
 /// Schema version identifier for `VerifyProtocolReportV1`.
 pub const VERIFY_PROTOCOL_SCHEMA_V1: &str = "euv-verify-protocol/v1";
+/// Validator and verification engine version stamped onto every `VerifyProtocolReportV1`.
+pub const VERIFY_PROTOCOL_VERIFIER_VERSION: &str = "1.1.0";
 /// Schema version identifier for `VerifyBaselineV1`.
 pub const VERIFY_BASELINE_SCHEMA_V1: &str = "euv-verify-baseline/v1";
 /// Schema version identifier for `VerifyEventTraceV1`.
@@ -16,6 +18,14 @@ pub const VERIFY_DEFAULT_MAX_IDLE_FPS: f64 = 0.0;
 pub const VERIFY_DEFAULT_MIN_REFERENCE_SSIM: f64 = 0.99;
 /// Default maximum allowed idle CPU percentage in live mode.
 pub const VERIFY_DEFAULT_MAX_IDLE_CPU_PERCENT: f64 = 1.0;
+/// Default maximum allowed idle resident set size in bytes in live mode (`512 MiB`).
+pub const VERIFY_DEFAULT_MAX_IDLE_RSS_BYTES: u64 = 536_870_912;
+/// Default maximum allowed 95th-percentile long-scroll latency in milliseconds.
+pub const VERIFY_DEFAULT_MAX_LONG_SCROLL_P95_MS: f64 = 16.67;
+/// Default minimum required consecutive soak-stability frames completed without error.
+pub const VERIFY_DEFAULT_MIN_SOAK_FRAMES: u64 = 120;
+/// Default maximum allowed 95th-percentile soak-window frame latency in milliseconds.
+pub const VERIFY_DEFAULT_MAX_SOAK_LATENCY_P95_MS: f64 = 16.67;
 /// Default minimum WCAG 2.1 AA contrast ratio across all 34 themes.
 pub const VERIFY_DEFAULT_MIN_WCAG_CONTRAST: f64 = 4.5;
 /// Default allowed latency regression percentage above baseline (`+5%`).
@@ -80,6 +90,8 @@ pub(crate) const VERIFY_REASON_NOT_IN_3D_SUITE: &str = "metric excluded by suite
 pub(crate) const VERIFY_REASON_NO_ALLOCATOR: &str =
     "VerifyCountingAllocator not installed as global allocator in host process";
 pub(crate) const VERIFY_REASON_HEADLESS_CPU_OS: &str = "OS process CPU sampler requires live_bridge mode; idle verified via idle_redraw_count=0 and idle_present_fps=0.0";
+pub(crate) const VERIFY_REASON_HEADLESS_RSS_OS: &str =
+    "OS process RSS sampler requires live_bridge mode";
 pub(crate) const VERIFY_REASON_HEADLESS_NO_GPU: &str =
     "headless_cpu execution mode has no live GPU validation layer";
 pub(crate) const VERIFY_REASON_HEADLESS_NO_CONSOLE: &str =
@@ -97,6 +109,8 @@ pub(crate) const VERIFY_REASON_LIVE_NO_CONSOLE_ERR: &str =
     "live host did not register a console error hook";
 pub(crate) const VERIFY_REASON_LIVE_NO_CPU_SAMPLER: &str =
     "live host did not register a native OS process CPU sampler";
+pub(crate) const VERIFY_REASON_LIVE_NO_RSS_SAMPLER: &str =
+    "live host did not register a native OS process RSS sampler";
 pub(crate) const VERIFY_REASON_LIVE_NO_FRAMEBUFFER: &str =
     "live host has no active software or readback RGBA framebuffer";
 pub(crate) const VERIFY_RULE_UI_ANOMALY_ERROR: &str = "ui.anomaly_error_count";
@@ -133,6 +147,27 @@ pub(crate) const VERIFY_RULE_PERF_IDLE_LIVE_FPS: &str = "perf.idle_live_fps";
 pub(crate) const VERIFY_RULE_PERF_IDLE_PRES_FPS: &str = "perf.idle_present_fps";
 pub(crate) const VERIFY_RULE_PERF_IDLE_REDRAWS: &str = "perf.idle_redraw_count";
 pub(crate) const VERIFY_RULE_PERF_IDLE_CPU: &str = "perf.idle_cpu_percent";
+pub(crate) const VERIFY_RULE_PERF_IDLE_RSS: &str = "perf.idle_rss_bytes";
+pub(crate) const VERIFY_RULE_PERF_LONG_SCROLL_P95: &str = "perf.long_scroll_latency_p95_ms";
+pub(crate) const VERIFY_RULE_PERF_SOAK_FRAMES: &str = "perf.soak_frames_completed";
+pub(crate) const VERIFY_RULE_PERF_SOAK_NODE_DRIFT: &str = "perf.soak_live_node_drift";
+pub(crate) const VERIFY_RULE_PERF_SOAK_P95: &str = "perf.soak_latency_p95_ms";
+pub(crate) const VERIFY_METRIC_LABEL_LONG_SCROLL_P95: &str = "long_scroll_latency_p95_ms";
+pub(crate) const VERIFY_METRIC_LABEL_SOAK_P95: &str = "soak_latency_p95_ms";
+pub(crate) const VERIFY_ERR_VERIFIER_VERSION_EMPTY: &str = "verifier_version must not be empty";
+pub(crate) const VERIFY_ERR_IDLE_RSS_HEADLESS: &str =
+    "idle_rss_bytes cannot be measured in headless_cpu mode";
+pub(crate) const VERIFY_ERR_IDLE_RSS_ZERO: &str = "idle_rss_bytes must be > 0 when measured";
+pub(crate) const VERIFY_ERR_SOAK_FRAMES_UNOBS: &str =
+    "soak_frames_completed cannot be unobservable on pass verdict";
+pub(crate) const VERIFY_ERR_SOAK_DRIFT_UNOBS: &str =
+    "soak_live_node_drift cannot be unobservable on pass verdict";
+pub(crate) const VERIFY_ERR_SOAK_DRIFT_NONZERO: &str =
+    "soak_live_node_drift must be 0 on pass verdict";
+pub(crate) const VERIFY_SOAK_FRAME_COUNT: u32 = 120;
+pub(crate) const VERIFY_LONG_SCROLL_ROW_COUNT: usize = 200;
+pub(crate) const VERIFY_LONG_SCROLL_WARMUP_STEPS: usize = 4;
+pub(crate) const VERIFY_LONG_SCROLL_MEASURE_STEPS: usize = 32;
 pub(crate) const VERIFY_RULE_VIS_SHARPNESS: &str = "visual.hidpi_sharpness_score";
 pub(crate) const VERIFY_RULE_VIS_CONTRAST: &str = "visual.wcag_contrast_floor";
 pub(crate) const VERIFY_RULE_VIS_3D_FLICKER: &str = "visual.temporal_3d_flicker_variance";
@@ -206,6 +241,8 @@ pub(crate) const VERIFY_OP_EXPLAIN_HIT_TEST: &str = "explain_hit_test";
 pub(crate) const VERIFY_OP_AUDIT_ANOMALIES: &str = "audit_anomalies";
 #[cfg(any(test, debug_assertions, feature = "devtools"))]
 pub(crate) const VERIFY_OP_CAPTURE_SCREENSHOT: &str = "capture_screenshot";
+#[cfg(any(test, debug_assertions, feature = "devtools"))]
+pub(crate) const VERIFY_OP_COMPACT_SNAPSHOT: &str = "compact_snapshot";
 #[cfg(any(test, debug_assertions, feature = "devtools"))]
 pub(crate) const VERIFY_OP_SCHEMA_REQUEST: &str = "schema_request";
 #[cfg(any(test, debug_assertions, feature = "devtools"))]

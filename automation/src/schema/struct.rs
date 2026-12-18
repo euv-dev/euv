@@ -47,6 +47,17 @@ pub(crate) struct HitTestNodeRecord {
     pub(crate) contains_point: bool,
 }
 
+/// Scratch accumulator holding rebuilt short-reference maps and compact entries during tree flattening.
+#[derive(Default)]
+pub(crate) struct AiCompactBuildBuf {
+    /// Active `(node_index, generation)` to short-reference lookup map for the current snapshot.
+    pub(crate) key_to_ref: HashMap<u64, String>,
+    /// Active short-reference to `(node_index, generation)` reverse lookup map.
+    pub(crate) ref_to_key: HashMap<String, (u32, u32)>,
+    /// Pre-order list of flattened compact node entries.
+    pub(crate) entries: Vec<AiCompactNode>,
+}
+
 /// Serializable rectangle geometry `(x, y, width, height)` in logical or physical pixels.
 #[derive(Clone, Copy, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
 pub struct AiRect {
@@ -349,6 +360,92 @@ pub struct AiRevisionDelta {
     pub(crate) removed: Vec<u32>,
 }
 
+/// Single compact node summary binding a stable short reference (`e1..`) to its scene node and single-line text.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiCompactNode {
+    /// Stable short reference identifier (`e1`, `e2`, ...).
+    pub(crate) ref_id: String,
+    /// Retained scene node arena index.
+    #[get(type(copy))]
+    pub(crate) node_index: u32,
+    /// Retained scene node generation.
+    #[get(type(copy))]
+    pub(crate) generation: u32,
+    /// Logical indentation depth after collapsing transparent layout wrappers.
+    #[get(type(copy))]
+    pub(crate) depth: usize,
+    /// Single-line redacted semantic summary for this node without leading indentation.
+    pub(crate) line: String,
+}
+
+/// Compact single-line snapshot or incremental `~/+/-` semantic diff returned for low-token automation polling.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AiCompactSnapshot {
+    /// Monotonic observation sequence or scene revision identifying this capture.
+    #[get(type(copy))]
+    pub(crate) seq: u64,
+    /// Requested baseline sequence (`0` for an unconditional full compact snapshot).
+    #[get(type(copy))]
+    pub(crate) base_seq: u64,
+    /// Captured frame identifier.
+    #[get(type(copy))]
+    pub(crate) frame_id: u64,
+    /// Captured scene revision.
+    #[get(type(copy))]
+    pub(crate) scene_revision: u64,
+    /// True when `text` contains incremental `~/+/-` diff lines rather than a full compact tree.
+    #[get(type(copy))]
+    pub(crate) is_diff: bool,
+    /// True when `diff_since_seq` was absent or evicted so `text` contains a full compact snapshot fallback.
+    #[get(type(copy))]
+    pub(crate) requires_full_snapshot: bool,
+    /// Total significant visible nodes before `max_nodes` truncation.
+    #[get(type(copy))]
+    pub(crate) total_nodes: usize,
+    /// True when `max_nodes` capped the emitted lines.
+    #[get(type(copy))]
+    pub(crate) truncated: bool,
+    /// Number of omitted lines when `truncated` is `true`.
+    #[get(type(copy))]
+    pub(crate) remaining_count: usize,
+    /// Number of added (`+`) nodes in diff mode.
+    #[get(type(copy))]
+    pub(crate) added_count: usize,
+    /// Number of modified (`~`) nodes in diff mode.
+    #[get(type(copy))]
+    pub(crate) changed_count: usize,
+    /// Number of removed (`-`) nodes in diff mode.
+    #[get(type(copy))]
+    pub(crate) removed_count: usize,
+    /// Intermediate published observation frames dropped since the previous read (`0` for direct snapshot queries).
+    #[get(type(copy))]
+    pub(crate) dropped_since_last_read: u64,
+    /// True when one or more intermediate published observation frames were coalesced before this read.
+    #[get(type(copy))]
+    pub(crate) gap_detected: bool,
+    /// Auditable count of sensitive fields redacted in the underlying snapshot.
+    #[get(type(copy))]
+    pub(crate) redacted_field_count: usize,
+    /// Compact single-line tree or newline-separated `~/+/-` semantic diff payload.
+    pub(crate) text: String,
+    /// Optional structured ref-to-node entries populated only when `include_refs` is `true`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) nodes: Vec<AiCompactNode>,
+}
+
+/// Bounded stateful tracker maintaining stable `e1..` short references and recent compact snapshots for `~/+/-` diffs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AiCompactTracker {
+    /// Monotonic counter used to mint fresh short reference identifiers.
+    pub(crate) next_ref: u64,
+    /// Mapping from packed `(node_index, generation)` key to its active short reference.
+    pub(crate) key_to_ref: HashMap<u64, String>,
+    /// Reverse mapping from active short reference back to `(node_index, generation)`.
+    pub(crate) ref_to_key: HashMap<String, (u32, u32)>,
+    /// Bounded FIFO history of `(seq, entries)` used as semantic-diff baselines.
+    pub(crate) history: VecDeque<(u64, Vec<AiCompactNode>)>,
+}
+
 /// Stateful per-session delta tracker computing added/updated/removed node diffs without resending full trees.
 #[derive(Clone, Data, Debug, Default, PartialEq)]
 pub struct AiDeltaTracker {
@@ -357,6 +454,8 @@ pub struct AiDeltaTracker {
     pub(crate) last_revision: u64,
     /// Per-node compact digests captured at `last_revision`.
     pub(crate) digests: HashMap<u32, AiNodeDigest>,
+    /// Per-session compact ref and semantic-diff tracker for `AiSchemaRequest::CompactSnapshot`.
+    pub(crate) compact_tracker: AiCompactTracker,
 }
 
 /// Strict pre-action actionability verification report including real hit-test occlusion diagnostics.
@@ -896,6 +995,14 @@ pub struct AiAppHooks {
     #[new(skip)]
     #[debug(skip)]
     pub(crate) config_reader: Option<AiConfigReader>,
+    /// Callback reading host process idle CPU percentage for live verification gates.
+    #[new(skip)]
+    #[debug(skip)]
+    pub(crate) idle_cpu_getter: Option<AiIdleCpuGetter>,
+    /// Callback reading host process idle resident set size in bytes for live verification gates.
+    #[new(skip)]
+    #[debug(skip)]
+    pub(crate) idle_rss_getter: Option<AiIdleRssGetter>,
 }
 
 /// Per-action execution outcome entry emitted inside `AiBatchReport`.

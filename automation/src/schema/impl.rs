@@ -954,6 +954,463 @@ impl AiDeltaTracker {
     }
 }
 
+/// Stable short-reference allocation and semantic `~/+/-` diff rendering for `AiCompactTracker`.
+impl AiCompactTracker {
+    /// Packs a `(node_index, generation)` arena identifier into a collision-free `u64` key.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Retained scene node arena index.
+    /// - `u32` - Retained scene node generation.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Packed generational node identifier.
+    #[must_use]
+    const fn pack_node_key(node_index: u32, generation: u32) -> u64 {
+        ((node_index as u64) << 32) | (generation as u64)
+    }
+
+    /// Normalizes a label or value snippet to a single escaped, char-bounded line.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw redacted node text or input value.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Single-line escaped snippet truncated at `COMPACT_TEXT_MAX_CHARS`.
+    #[must_use]
+    fn sanitize_inline(raw: &str) -> String {
+        let trimmed: &str = raw.trim();
+        let mut out: String = String::with_capacity(trimmed.len().min(COMPACT_TEXT_MAX_CHARS));
+        for (count, ch) in trimmed.chars().enumerate() {
+            if count >= COMPACT_TEXT_MAX_CHARS {
+                out.push_str(COMPACT_TRUNCATE_ELLIPSIS);
+                break;
+            }
+            match ch {
+                '\n' | '\r' | '\t' => out.push(' '),
+                '\\' | '"' => {
+                    out.push('\\');
+                    out.push(ch);
+                }
+                _ => out.push(ch),
+            }
+        }
+        out
+    }
+
+    /// Returns `true` when `node` carries semantic or interactive state worth emitting in compact mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiLayoutNode` - Candidate visible layout node.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `node` should be emitted rather than collapsed as a transparent wrapper.
+    #[must_use]
+    fn is_significant(node: &AiLayoutNode) -> bool {
+        let role: &str = node.get_role().as_str();
+        node.get_interactive()
+            || node.get_focused()
+            || node.get_disabled()
+            || node.get_redacted()
+            || node.get_max_scroll_x() > 0.0
+            || node.get_max_scroll_y() > 0.0
+            || node.test_id_value().is_some()
+            || node.text_value().is_some()
+            || node.input_value().is_some()
+            || node.a11y_label_value().is_some()
+            || node.placeholder_value().is_some()
+            || (role != ROLE_CONTAINER
+                && role != A11Y_ROLE_GROUP
+                && role != A11Y_ROLE_REGION
+                && !role.is_empty())
+    }
+
+    /// Formats a single unindented compact summary line for `node`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Assigned stable short reference identifier (`e1..`).
+    /// - `&AiLayoutNode` - Visible significant layout node.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Single-line redacted node summary.
+    #[must_use]
+    fn format_node_line(ref_id: &str, node: &AiLayoutNode) -> String {
+        let mut line: String = format!("{ref_id} {}", node.get_role().to_ascii_lowercase());
+        let label: Option<&str> = node
+            .a11y_label_value()
+            .filter(|text: &&str| !text.trim().is_empty())
+            .or_else(|| {
+                node.text_value()
+                    .filter(|text: &&str| !text.trim().is_empty())
+            });
+        if let Some(raw_label) = label {
+            line.push_str(&format!(" \"{}\"", Self::sanitize_inline(raw_label)));
+        }
+        if let Some(tid) = node
+            .test_id_value()
+            .filter(|text: &&str| !text.trim().is_empty())
+        {
+            line.push_str(&format!(" #{tid}"));
+        }
+        let mut flags: Vec<String> = Vec::new();
+        if let Some(val) = node.input_value().filter(|text: &&str| !text.is_empty()) {
+            flags.push(format!("val=\"{}\"", Self::sanitize_inline(val)));
+        }
+        if let Some(ph) = node
+            .placeholder_value()
+            .filter(|text: &&str| !text.is_empty())
+        {
+            flags.push(format!("ph=\"{}\"", Self::sanitize_inline(ph)));
+        }
+        if node.get_disabled() {
+            flags.push(COMPACT_STATE_DISABLED.to_string());
+        }
+        if node.get_focused() {
+            flags.push(COMPACT_STATE_FOCUSED.to_string());
+        }
+        if node.get_hovered() {
+            flags.push(COMPACT_STATE_HOVERED.to_string());
+        }
+        if node.get_pressed() {
+            flags.push(COMPACT_STATE_PRESSED.to_string());
+        }
+        if node.get_redacted() {
+            flags.push(COMPACT_STATE_REDACTED.to_string());
+        }
+        if node.get_max_scroll_x() > 0.0 || node.get_max_scroll_y() > 0.0 {
+            flags.push(format!(
+                "scroll={},{}",
+                node.get_scroll_x().round() as i32,
+                node.get_scroll_y().round() as i32
+            ));
+        }
+        if !flags.is_empty() {
+            line.push_str(&format!(" [{}]", flags.join(", ")));
+        }
+        line
+    }
+
+    /// Recursively flattens `node` into compact entries while preserving stable `e1..` references.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiLayoutNode` - Current layout tree node.
+    /// - `usize` - Logical indentation depth of emitted entries.
+    /// - `&HashMap<u64, String>` - Prior key-to-ref table for retaining stable IDs.
+    /// - `&mut u64` - Monotonic reference counter for newly encountered nodes.
+    /// - `&mut AiCompactBuildBuf` - Rebuilt reference tables and output entry list.
+    fn collect_entries(
+        node: &AiLayoutNode,
+        depth: usize,
+        prev_map: &HashMap<u64, String>,
+        next_ref: &mut u64,
+        buf: &mut AiCompactBuildBuf,
+    ) {
+        if !node.get_visible() {
+            return;
+        }
+        let child_depth: usize = if Self::is_significant(node) {
+            let idx: u32 = node.get_node_index();
+            let gen_id: u32 = node.get_generation();
+            let key: u64 = Self::pack_node_key(idx, gen_id);
+            let ref_id: String = match prev_map.get(&key) {
+                Some(existing) => existing.clone(),
+                None => {
+                    *next_ref = next_ref.saturating_add(1);
+                    format!("e{}", *next_ref)
+                }
+            };
+            let line: String = Self::format_node_line(&ref_id, node);
+            let _: Option<String> = buf.key_to_ref.insert(key, ref_id.clone());
+            let _: Option<(u32, u32)> = buf.ref_to_key.insert(ref_id.clone(), (idx, gen_id));
+            buf.entries
+                .push(AiCompactNode::new(ref_id, idx, gen_id, depth, line));
+            depth + 1
+        } else {
+            depth
+        };
+        for child in node.get_children().iter() {
+            Self::collect_entries(child, child_depth, prev_map, next_ref, buf);
+        }
+    }
+
+    /// Rebuilds compact entries and active reference maps from `snapshot`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable compact tracker.
+    /// - `&AiRuntimeSnapshot` - Source runtime snapshot containing optional `layout_tree`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<AiCompactNode>` - Flattened compact entries in pre-order.
+    #[must_use]
+    fn build_entries(&mut self, snapshot: &AiRuntimeSnapshot) -> Vec<AiCompactNode> {
+        let Self {
+            next_ref,
+            key_to_ref,
+            ref_to_key,
+            ..
+        } = self;
+        let mut buf: AiCompactBuildBuf = AiCompactBuildBuf::default();
+        if let Some(root) = snapshot.root_layout_node() {
+            Self::collect_entries(root, 0, key_to_ref, next_ref, &mut buf);
+        }
+        *key_to_ref = buf.key_to_ref;
+        *ref_to_key = buf.ref_to_key;
+        buf.entries
+    }
+
+    /// Inserts `(seq, entries)` into the bounded FIFO history ring, replacing duplicate tail sequences.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable compact tracker.
+    /// - `u64` - Sequence or scene revision identifier.
+    /// - `Vec<AiCompactNode>` - Untruncated compact entries captured at `seq`.
+    fn commit_history(&mut self, seq: u64, entries: Vec<AiCompactNode>) {
+        let Self { history, .. } = self;
+        if let Some((last_seq, last_entries)) = history.back_mut()
+            && *last_seq == seq
+        {
+            *last_entries = entries;
+            return;
+        }
+        history.push_back((seq, entries));
+        while history.len() > COMPACT_HISTORY_CAPACITY {
+            let _: Option<(u64, Vec<AiCompactNode>)> = history.pop_front();
+        }
+    }
+
+    /// Looks up a retained untruncated compact snapshot slice by sequence number.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Compact tracker reference.
+    /// - `u64` - Sequence or scene revision identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&[AiCompactNode]>` - Cached compact entries when still retained.
+    #[must_use]
+    fn find_history(&self, seq: u64) -> Option<&[AiCompactNode]> {
+        let Self { history, .. } = self;
+        history
+            .iter()
+            .rev()
+            .find(|(item_seq, _): &&(u64, Vec<AiCompactNode>)| *item_seq == seq)
+            .map(|(_, items): &(u64, Vec<AiCompactNode>)| items.as_slice())
+    }
+
+    /// Formats a full compact snapshot or `~/+/-` semantic diff from `current` and an optional `baseline`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiRuntimeSnapshot` - Underlying runtime snapshot metadata.
+    /// - `u64` - Current sequence or scene revision identifier.
+    /// - `&[AiCompactNode]` - Untruncated current compact entries.
+    /// - `Option<&[AiCompactNode]>` - Untruncated baseline compact entries when `diff_since_seq` hit history.
+    /// - `(Option<u64>, usize, bool)` - `(diff_since_seq, max_nodes, include_refs)` rendering options.
+    ///
+    /// # Returns
+    ///
+    /// - `AiCompactSnapshot` - Rendered compact snapshot or semantic diff payload.
+    #[must_use]
+    fn render_entries(
+        snapshot: &AiRuntimeSnapshot,
+        seq: u64,
+        current: &[AiCompactNode],
+        baseline: Option<&[AiCompactNode]>,
+        opts: (Option<u64>, usize, bool),
+    ) -> AiCompactSnapshot {
+        let (diff_since_seq, max_nodes, include_refs): (Option<u64>, usize, bool) = opts;
+        let mut added_count: usize = 0;
+        let mut changed_count: usize = 0;
+        let mut removed_count: usize = 0;
+        let (is_diff, requires_full_snapshot, base_seq, mut lines): (bool, bool, u64, Vec<String>) =
+            if let (Some(req_seq), Some(prev)) = (diff_since_seq, baseline) {
+                let mut prev_map: HashMap<&str, &AiCompactNode> =
+                    HashMap::with_capacity(prev.len());
+                for old in prev.iter() {
+                    let _: Option<&AiCompactNode> = prev_map.insert(old.get_ref_id().as_str(), old);
+                }
+                let mut curr_refs: HashSet<&str> = HashSet::with_capacity(current.len());
+                for cur in current.iter() {
+                    let _: bool = curr_refs.insert(cur.get_ref_id().as_str());
+                }
+                let mut diff_lines: Vec<String> = Vec::new();
+                for old in prev.iter() {
+                    if !curr_refs.contains(old.get_ref_id().as_str()) {
+                        removed_count += 1;
+                        diff_lines.push(format!("- {}", old.get_line()));
+                    }
+                }
+                for cur in current.iter() {
+                    let indent: String = "  ".repeat(cur.get_depth());
+                    match prev_map.get(cur.get_ref_id().as_str()) {
+                        None => {
+                            added_count += 1;
+                            diff_lines.push(format!("+ {indent}{}", cur.get_line()));
+                        }
+                        Some(old)
+                            if old.get_depth() != cur.get_depth()
+                                || old.get_line() != cur.get_line() =>
+                        {
+                            changed_count += 1;
+                            diff_lines.push(format!("~ {indent}{}", cur.get_line()));
+                        }
+                        Some(_) => {}
+                    }
+                }
+                (true, false, req_seq, diff_lines)
+            } else {
+                let mut full_lines: Vec<String> = Vec::with_capacity(current.len());
+                for cur in current.iter() {
+                    let indent: String = "  ".repeat(cur.get_depth());
+                    full_lines.push(format!("{indent}{}", cur.get_line()));
+                }
+                (
+                    false,
+                    diff_since_seq.is_some(),
+                    diff_since_seq.unwrap_or(0),
+                    full_lines,
+                )
+            };
+        let total_lines: usize = lines.len();
+        let (truncated, remaining_count): (bool, usize) =
+            if max_nodes > 0 && total_lines > max_nodes {
+                lines.truncate(max_nodes);
+                (true, total_lines - max_nodes)
+            } else {
+                (false, 0)
+            };
+        let nodes: Vec<AiCompactNode> = if include_refs {
+            current.to_vec()
+        } else {
+            Vec::new()
+        };
+        AiCompactSnapshot {
+            seq,
+            base_seq,
+            frame_id: snapshot.get_frame_id(),
+            scene_revision: snapshot.get_scene_revision(),
+            is_diff,
+            requires_full_snapshot,
+            total_nodes: current.len(),
+            truncated,
+            remaining_count,
+            added_count,
+            changed_count,
+            removed_count,
+            dropped_since_last_read: 0,
+            gap_detected: false,
+            redacted_field_count: snapshot.get_redacted_field_count(),
+            text: lines.join("\n"),
+            nodes,
+        }
+    }
+
+    /// Records `snapshot` at `seq`, updating active `e1..` references and retaining it in the bounded diff history.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable compact tracker.
+    /// - `&AiRuntimeSnapshot` - Runtime snapshot containing optional `layout_tree`.
+    /// - `u64` - Sequence or scene revision identifier.
+    pub fn record_snapshot(&mut self, snapshot: &AiRuntimeSnapshot, seq: u64) {
+        let entries: Vec<AiCompactNode> = self.build_entries(snapshot);
+        self.commit_history(seq, entries);
+    }
+
+    /// Renders a previously recorded snapshot at `seq` in full or `~/+/-` diff mode against `diff_since_seq`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Compact tracker reference.
+    /// - `&AiRuntimeSnapshot` - Runtime snapshot metadata paired with `seq`.
+    /// - `u64` - Recorded sequence identifier to render.
+    /// - `(Option<u64>, usize, bool)` - `(diff_since_seq, max_nodes, include_refs)` rendering options.
+    ///
+    /// # Returns
+    ///
+    /// - `AiCompactSnapshot` - Rendered compact snapshot or semantic diff.
+    #[must_use]
+    pub fn render_recorded(
+        &self,
+        snapshot: &AiRuntimeSnapshot,
+        seq: u64,
+        opts: (Option<u64>, usize, bool),
+    ) -> AiCompactSnapshot {
+        let current: &[AiCompactNode] = self.find_history(seq).unwrap_or(&[]);
+        let baseline: Option<&[AiCompactNode]> = opts
+            .0
+            .filter(|req_seq: &u64| *req_seq > 0)
+            .and_then(|req_seq: u64| self.find_history(req_seq));
+        Self::render_entries(snapshot, seq, current, baseline, opts)
+    }
+
+    /// Captures `snapshot` at `seq`, diffs against `diff_since_seq` before evicting old history, and stores it.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable compact tracker.
+    /// - `&AiRuntimeSnapshot` - Runtime snapshot containing optional `layout_tree`.
+    /// - `u64` - Sequence or scene revision identifier.
+    /// - `Option<u64>` - Optional prior sequence to diff against.
+    /// - `usize` - Maximum emitted lines (`0` = unbounded).
+    /// - `bool` - Whether to include structured `nodes` ref mappings.
+    ///
+    /// # Returns
+    ///
+    /// - `AiCompactSnapshot` - Rendered compact snapshot or semantic diff.
+    #[must_use]
+    pub fn capture(
+        &mut self,
+        snapshot: &AiRuntimeSnapshot,
+        seq: u64,
+        diff_since_seq: Option<u64>,
+        max_nodes: usize,
+        include_refs: bool,
+    ) -> AiCompactSnapshot {
+        let entries: Vec<AiCompactNode> = self.build_entries(snapshot);
+        let baseline: Option<&[AiCompactNode]> = diff_since_seq
+            .filter(|req_seq: &u64| *req_seq > 0)
+            .and_then(|req_seq: u64| self.find_history(req_seq));
+        let rendered: AiCompactSnapshot = Self::render_entries(
+            snapshot,
+            seq,
+            &entries,
+            baseline,
+            (diff_since_seq, max_nodes, include_refs),
+        );
+        self.commit_history(seq, entries);
+        rendered
+    }
+
+    /// Resolves an active short reference (`e1..`) back to its retained `(node_index, generation)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Compact tracker reference.
+    /// - `&str` - Short reference identifier (e.g. `"e1"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(u32, u32)>` - Retained `(node_index, generation)` when `ref_id` is active.
+    #[must_use]
+    pub fn resolve_ref(&self, ref_id: &str) -> Option<(u32, u32)> {
+        let Self { ref_to_key, .. } = self;
+        ref_to_key.get(ref_id).copied()
+    }
+}
+
 /// Fluent registration and invocation helpers for `AiAppHooks`.
 impl AiAppHooks {
     /// Registers a getter returning the active application route string.
@@ -1121,6 +1578,88 @@ impl AiAppHooks {
         let Self { config_reader, .. } = &mut self;
         *config_reader = Some(Rc::new(RefCell::new(reader)));
         self
+    }
+
+    /// Registers an OS-level idle CPU percentage sampler for live verification gates.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source hooks builder.
+    /// - `CallbackFn` - Closure returning `Some(cpu_percent)` when measurable.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated hooks builder.
+    #[must_use]
+    pub fn on_idle_cpu_percent<CallbackFn>(mut self, getter: CallbackFn) -> Self
+    where
+        CallbackFn: Fn() -> Option<f64> + 'static,
+    {
+        let Self {
+            idle_cpu_getter, ..
+        } = &mut self;
+        *idle_cpu_getter = Some(Rc::new(getter));
+        self
+    }
+
+    /// Registers an OS-level idle resident set size (RSS) sampler in bytes for live verification gates.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source hooks builder.
+    /// - `CallbackFn` - Closure returning `Some(rss_bytes)` when measurable.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated hooks builder.
+    #[must_use]
+    pub fn on_idle_rss_bytes<CallbackFn>(mut self, getter: CallbackFn) -> Self
+    where
+        CallbackFn: Fn() -> Option<u64> + 'static,
+    {
+        let Self {
+            idle_rss_getter, ..
+        } = &mut self;
+        *idle_rss_getter = Some(Rc::new(getter));
+        self
+    }
+
+    /// Invokes the idle CPU percentage sampler if registered.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hooks reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f64>` - Measured idle CPU percentage when available.
+    #[must_use]
+    pub(crate) fn read_idle_cpu_percent(&self) -> Option<f64> {
+        let Self {
+            idle_cpu_getter, ..
+        } = self;
+        idle_cpu_getter
+            .as_ref()
+            .and_then(|getter: &AiIdleCpuGetter| getter())
+    }
+
+    /// Invokes the idle RSS byte sampler if registered.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hooks reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Measured idle RSS in bytes when available.
+    #[must_use]
+    pub(crate) fn read_idle_rss_bytes(&self) -> Option<u64> {
+        let Self {
+            idle_rss_getter, ..
+        } = self;
+        idle_rss_getter
+            .as_ref()
+            .and_then(|getter: &AiIdleRssGetter| getter())
     }
 
     /// Invokes the route getter if registered.
@@ -6086,6 +6625,39 @@ impl AiSchemaProtocol {
         Self::handle_with_hooks_and_delta(app, request, hooks, None)
     }
 
+    /// Captures a compact single-line snapshot with stable `e1..` references or a `~/+/-` semantic diff against `diff_since_seq`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    /// - `Option<&AiAppHooks>` - Optional host route/scheme/game hooks.
+    /// - `&mut AiCompactTracker` - Stateful compact reference and history tracker.
+    /// - `Option<u64>` - Optional prior sequence/revision to diff against.
+    /// - `usize` - Maximum emitted lines (`0` = unbounded).
+    /// - `bool` - Whether to include structured `nodes` ref mappings.
+    ///
+    /// # Returns
+    ///
+    /// - `AiCompactSnapshot` - Rendered compact snapshot or semantic diff payload.
+    #[must_use]
+    pub fn compact_snapshot(
+        app: &App,
+        hooks: Option<&AiAppHooks>,
+        tracker: &mut AiCompactTracker,
+        diff_since_seq: Option<u64>,
+        max_nodes: usize,
+        include_refs: bool,
+    ) -> AiCompactSnapshot {
+        let snap: AiRuntimeSnapshot = Self::snapshot_with_hooks(app, true, hooks);
+        tracker.capture(
+            &snap,
+            snap.get_scene_revision(),
+            diff_since_seq,
+            max_nodes,
+            include_refs,
+        )
+    }
+
     /// Dispatches a typed `AiSchemaRequest` against `app` with optional host `AiAppHooks` and stateful `AiDeltaTracker`.
     ///
     /// # Arguments
@@ -6179,6 +6751,34 @@ impl AiSchemaProtocol {
                     }
                 };
                 Self::serialize_json_response(&delta, true)
+            }
+            AiSchemaRequest::CompactSnapshot {
+                diff_since_seq,
+                max_nodes,
+                include_refs,
+            } => {
+                let compact: AiCompactSnapshot = match delta_tracker {
+                    Some(tracker) => Self::compact_snapshot(
+                        app,
+                        hooks,
+                        tracker.get_mut_compact_tracker(),
+                        diff_since_seq,
+                        max_nodes,
+                        include_refs,
+                    ),
+                    None => {
+                        let mut ephemeral: AiCompactTracker = AiCompactTracker::default();
+                        Self::compact_snapshot(
+                            app,
+                            hooks,
+                            &mut ephemeral,
+                            diff_since_seq,
+                            max_nodes,
+                            include_refs,
+                        )
+                    }
+                };
+                Self::serialize_json_response(&compact, true)
             }
             AiSchemaRequest::CheckActionable { selector } => {
                 let report: AiActionabilityReport = Self::check_actionable(app, &selector);

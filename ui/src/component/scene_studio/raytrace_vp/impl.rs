@@ -484,7 +484,7 @@ impl EuvRaytraceViewport {
             }
         };
         let rt_down: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
-        let scene_down: SceneHandle = ctx.get_scene().clone();
+        let scene_down: WeakSceneHandle = ctx.get_scene().downgrade();
         ctx.on_pointer_down(canvas_node, move |ev: &Event| {
             let _: Vec<(EventHandler, Event)> = scene_down.with_write(
                 |tree: &mut SceneTree| tree.update_focus(Some(canvas_node)),
@@ -498,7 +498,7 @@ impl EuvRaytraceViewport {
             }
         });
         let rt_move: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
-        let scene_move: SceneHandle = ctx.get_scene().clone();
+        let scene_move: WeakSceneHandle = ctx.get_scene().downgrade();
         ctx.on_pointer_move(canvas_node, move |ev: &Event| {
             if let EventKind::PointerMove(pos) = ev.get_kind() {
                 let stats_opt: Option<RaytraceStats> = rt_move.try_borrow_mut().ok().and_then(
@@ -530,7 +530,7 @@ impl EuvRaytraceViewport {
             }
         });
         let rt_up: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
-        let scene_up: SceneHandle = ctx.get_scene().clone();
+        let scene_up: WeakSceneHandle = ctx.get_scene().downgrade();
         ctx.on_pointer_up(canvas_node, move |_: &Event| {
             let refined_stats: Option<RaytraceStats> = rt_up.try_borrow_mut().ok().and_then(
                 |mut guard: RefMut<'_, RaytraceViewportRuntime>| {
@@ -561,7 +561,7 @@ impl EuvRaytraceViewport {
             }
         });
         let rt_key: Rc<RefCell<RaytraceViewportRuntime>> = Rc::clone(&runtime);
-        let scene_key: SceneHandle = ctx.get_scene().clone();
+        let scene_key: WeakSceneHandle = ctx.get_scene().downgrade();
         ctx.on_key(canvas_node, move |ev: &Event| {
             let EventKind::KeyDown(code, _) = ev.get_kind() else {
                 return;

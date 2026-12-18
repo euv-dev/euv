@@ -682,7 +682,7 @@ impl EuvFluidViewport {
             }
         };
         let rt_down: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
-        let scene_down: SceneHandle = ctx.get_scene().clone();
+        let scene_down: WeakSceneHandle = ctx.get_scene().downgrade();
         ctx.on_pointer_down(canvas_node, move |ev: &Event| {
             let _: Vec<(EventHandler, Event)> = scene_down.with_write(
                 |tree: &mut SceneTree| tree.update_focus(Some(canvas_node)),
@@ -712,7 +712,7 @@ impl EuvFluidViewport {
             }
         });
         let rt_move: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
-        let scene_move: SceneHandle = ctx.get_scene().clone();
+        let scene_move: WeakSceneHandle = ctx.get_scene().downgrade();
         ctx.on_pointer_move(canvas_node, move |ev: &Event| {
             if let EventKind::PointerMove(pos) = ev.get_kind() {
                 let status_opt: Option<String> = rt_move.try_borrow_mut().ok().and_then(
@@ -760,7 +760,7 @@ impl EuvFluidViewport {
             }
         });
         let rt_key: Rc<RefCell<FluidViewportRuntime>> = Rc::clone(&runtime);
-        let scene_key: SceneHandle = ctx.get_scene().clone();
+        let scene_key: WeakSceneHandle = ctx.get_scene().downgrade();
         ctx.on_key(canvas_node, move |ev: &Event| {
             let EventKind::KeyDown(code, _) = ev.get_kind() else {
                 return;

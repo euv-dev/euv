@@ -30,7 +30,7 @@ use std::thread::Builder;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::{BorrowMutError, Cell, RefCell, RefMut},
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     env::consts::{ARCH, OS},
     fmt::{self, Formatter},
     hint::spin_loop,

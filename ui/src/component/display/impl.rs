@@ -752,7 +752,7 @@ impl EuvVirtualList {
         let (vlist_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let window_cleanup: Rc<RefCell<VecDeque<(usize, Scope, NodeId)>>> = Rc::clone(&window);
             let pending_cleanup: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&pending_retired_nodes);
-            let scene_cleanup: SceneHandle = scene_for_rows.clone();
+            let scene_cleanup: WeakSceneHandle = scene_for_rows.downgrade();
             ReactiveRuntime::on_cleanup(move || {
                 if let Ok(mut guard) = window_cleanup.try_borrow_mut() {
                     while let Some((_, row_scope, _)) = guard.pop_front() {
@@ -1111,7 +1111,7 @@ impl EuvVirtualList {
             });
         });
         let scene_for_rows: SceneHandle = ctx.get_scene().clone();
-        let scene_for_cleanup: SceneHandle = ctx.get_scene().clone();
+        let scene_for_cleanup: WeakSceneHandle = ctx.get_scene().downgrade();
         let spare_for_cleanup: Rc<RefCell<Vec<(NodeId, TextValue)>>> = Rc::clone(&spare_pool_rc);
         let (vlist_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             ReactiveRuntime::on_cleanup(move || {

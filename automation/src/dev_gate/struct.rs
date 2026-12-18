@@ -40,6 +40,8 @@ pub(crate) struct DevBridgeObservationSlot {
     pub(crate) last_read_seq: u64,
     /// Cumulative count of coalesced frames dropped before being read.
     pub(crate) dropped_total: u64,
+    /// Bounded compact ref and semantic-diff tracker synchronized with published observation sequences.
+    pub(crate) compact_tracker: AiCompactTracker,
 }
 
 /// Shared security and short-lived session capability registry evaluated off-thread by the HTTP worker.

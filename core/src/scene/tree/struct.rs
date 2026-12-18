@@ -307,11 +307,35 @@ pub(crate) struct SceneHandleInner {
 #[derive(Debug)]
 pub(crate) struct SceneBorrowGuard;
 
+/// Owned scene payloads detached during `App::drop` so drops, scopes, and lifecycle hooks run outside any tree borrow.
+#[derive(Default)]
+pub(crate) struct SceneDropPayload {
+    /// Reactive scopes collected from live nodes in the scene arena.
+    pub(crate) scopes: Vec<Scope>,
+    /// Lifecycle observers collected from live nodes in the scene arena.
+    pub(crate) observers: Vec<(NodeId, Rc<dyn Lifecycle>)>,
+    /// Unboxed node extras removed from live nodes for post-borrow drop.
+    pub(crate) extras: Vec<NodeExtras>,
+    /// Pending interaction callbacks drained from the scene tree.
+    pub(crate) interaction_events: Vec<(EventHandler, Event)>,
+    /// Mounted error boundary trippers drained and marked disposed outside the borrow.
+    pub(crate) error_boundaries: HashMap<NodeId, Rc<ErrorBoundaryTripper>>,
+    /// Whether an active embedded WebView node was cleared during teardown.
+    pub(crate) had_webview: bool,
+}
+
 /// Shared handle wrapping a `SceneTree` so reactive `Effect` closures can patch nodes directly.
 #[derive(Clone, CustomDebug)]
 pub struct SceneHandle {
     /// Shared interior-mutable scene storage and deferred mutation queue.
     pub(crate) inner: Rc<SceneHandleInner>,
+}
+
+/// Non-owning weak handle referencing a `SceneTree` so callbacks avoid forming reference cycles.
+#[derive(Clone, CustomDebug, Default)]
+pub struct WeakSceneHandle {
+    /// Weak reference to shared scene storage and deferred mutation queue.
+    pub(crate) inner: Weak<SceneHandleInner>,
 }
 
 /// Ambient framework-managed UI context binding the active `SceneHandle`, responsive signals, and platform metadata.

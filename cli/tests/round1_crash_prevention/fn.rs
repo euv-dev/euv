@@ -124,9 +124,17 @@ fn verify_summary_reports_diagnostic_counts_and_json_schema_stays_stable() {
     assert!(summary.contains("failures="));
     let json: Value = from_str(&to_string(&report).unwrap()).unwrap();
     assert_eq!(json["schema_version"], "euv-verify-protocol/v1");
-    assert_eq!(json.as_object().unwrap().len(), 10);
-    let expected_keys: [&str; 10] = [
+    assert!(
+        !json["verifier_version"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .is_empty()
+    );
+    assert_eq!(json.as_object().unwrap().len(), 11);
+    let expected_keys: [&str; 11] = [
         "schema_version",
+        "verifier_version",
         "commit_sha",
         "platform",
         "execution_mode",

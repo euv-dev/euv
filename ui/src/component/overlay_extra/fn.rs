@@ -862,7 +862,7 @@ fn attach_sliding_overlay_handlers(
     let drag_down_start: Rc<Cell<f32>> = Rc::clone(&drag_start);
     let drag_down_base: Rc<Cell<f32>> = Rc::clone(&drag_base_ext);
     let drag_down_moved: Rc<Cell<bool>> = Rc::clone(&drag_moved);
-    let handle_down: SceneHandle = ctx.get_scene().clone();
+    let handle_down: WeakSceneHandle = ctx.get_scene().downgrade();
     ctx.on_pointer_down(grabber, move |ui_event: &Event| {
         if let EventKind::PointerDown(sample_point) = ui_event.get_kind() {
             handle_down.with_write(
@@ -895,7 +895,7 @@ fn attach_sliding_overlay_handlers(
         }
     });
     for target_node in [grabber, panel, scrim].into_iter() {
-        let h_move: SceneHandle = ctx.get_scene().clone();
+        let h_move: WeakSceneHandle = ctx.get_scene().downgrade();
         let da_move: Rc<Cell<bool>> = Rc::clone(&drag_active);
         let st_move: Rc<Cell<f32>> = Rc::clone(&drag_start);
         let be_move: Rc<Cell<f32>> = Rc::clone(&drag_base_ext);
@@ -947,7 +947,7 @@ fn attach_sliding_overlay_handlers(
                 );
             }
         });
-        let h_cancel: SceneHandle = ctx.get_scene().clone();
+        let h_cancel: WeakSceneHandle = ctx.get_scene().downgrade();
         let da_cancel: Rc<Cell<bool>> = Rc::clone(&drag_active);
         let dm_cancel: Rc<Cell<bool>> = Rc::clone(&drag_moved);
         ctx.on_pointer_cancel(target_node, move |_: &Event| {
@@ -962,7 +962,7 @@ fn attach_sliding_overlay_handlers(
                 (),
             );
         });
-        let h_up: SceneHandle = ctx.get_scene().clone();
+        let h_up: WeakSceneHandle = ctx.get_scene().downgrade();
         let da_up: Rc<Cell<bool>> = Rc::clone(&drag_active);
         let st_up: Rc<Cell<f32>> = Rc::clone(&drag_start);
         ctx.on_pointer_up(target_node, move |event_payload: &Event| {

@@ -2304,3 +2304,176 @@ fn trailing_slot_builders_focus_blur_theme_and_percent_width_normalization() {
     );
     clear_provided_theme();
 }
+
+#[test]
+fn scroll_area_and_app_drop_release_scene_handle_without_rc_cycle() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    clear_provided_theme();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let scene: SceneHandle = SceneHandle::new_tree();
+    let weak_scene: WeakSceneHandle = scene.downgrade();
+    let ctx: Context = Context::new(scene.clone(), PlatformKind::Headless);
+    let sentinel: Rc<u8> = Rc::new(1);
+    let weak_sentinel: Weak<u8> = Rc::downgrade(&sentinel);
+    let (area, scroll_handler): (NodeId, EventHandler) = Context::with(ctx.clone(), || {
+        let child: NodeId = view! { text { "Scroll Item" } };
+        let mut child_ctx: Context = Context::current();
+        child_ctx.on_click(child, move |_: &Event| {
+            let _: u8 = *sentinel;
+        });
+        let scroll_id: NodeId = EuvScrollArea::new(tokens).child(child).mount();
+        let handler: EventHandler = child_ctx.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(scroll_id)
+                    .and_then(|node: &SceneNode| {
+                        node.get_handlers()
+                            .handler_for(&EventKind::Scroll(Point::default()))
+                    })
+                    .unwrap()
+            },
+            Rc::new(RefCell::new(|_: &Event| {})),
+        );
+        (scroll_id, handler)
+    });
+    assert_eq!(scene.strong_count(), 2);
+    scene.with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(area, Point::new(42.0, 90.0));
+        },
+        (),
+    );
+    if let Ok(mut cb) = scroll_handler.try_borrow_mut() {
+        cb(&Event::new(area, EventKind::Scroll(Point::default())));
+    }
+    let clamped: Point = scene.with_read(
+        |tree: &SceneTree| {
+            tree.get_node(area)
+                .map(|node: &SceneNode| node.get_layout_box().get_scroll_offset())
+                .unwrap_or_default()
+        },
+        Point::default(),
+    );
+    assert!((clamped.get_x() - 0.0).abs() <= 0.01);
+    drop(ctx);
+    drop(scene);
+    assert!(weak_scene.upgrade().is_none());
+    assert!(weak_sentinel.upgrade().is_none());
+    if let Ok(mut cb) = scroll_handler.try_borrow_mut() {
+        cb(&Event::new(area, EventKind::Scroll(Point::default())));
+    }
+    drop(scroll_handler);
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let mounted_theme: UiThemeState = theme.clone();
+    let app_tokens: ThemeTokens = theme.current_tokens();
+    let inp_sig: Signal<String> = Signal::new("hello world".to_string());
+    let ta_sig: Signal<String> = Signal::new("notes".to_string());
+    let tog_sig: Signal<bool> = Signal::new(false);
+    let sheet_open: Signal<bool> = Signal::new(false);
+    let drawer_open: Signal<bool> = Signal::new(false);
+    let child_sentinel: Rc<u8> = Rc::new(2);
+    let weak_child: Weak<u8> = Rc::downgrade(&child_sentinel);
+    let detached_sentinel: Rc<u8> = Rc::new(3);
+    let weak_detached: Weak<u8> = Rc::downgrade(&detached_sentinel);
+    let mut app: App = headless_app(640, 800);
+    let _: NodeId = app.mount(move || {
+        provide_theme(mounted_theme);
+        let detached_child: NodeId = view! { text { "Detached" } };
+        let mut mount_ctx: Context = Context::current();
+        mount_ctx.on_click(detached_child, move |_: &Event| {
+            let _: u8 = *detached_sentinel;
+        });
+        let _: NodeId = EuvScrollArea::new(app_tokens).child(detached_child).mount();
+        let live_child: NodeId = view! { text { "Live" } };
+        mount_ctx.on_click(live_child, move |_: &Event| {
+            let _: u8 = *child_sentinel;
+        });
+        let live_area: NodeId = EuvScrollArea::new(app_tokens).child(live_child).mount();
+        let footer: NodeId = EuvFooter::new("Footer".to_string(), app_tokens).mount();
+        let toggle: NodeId = EuvToggle::new(tog_sig, "Toggle".to_string(), app_tokens).mount();
+        let input: NodeId = EuvInput::new(inp_sig, "Ctx field".to_string(), app_tokens).mount();
+        let textarea: NodeId =
+            EuvTextarea::new(ta_sig, "Ctx notes".to_string(), app_tokens).mount();
+        let s_body: NodeId = view! { text { "S" } };
+        let d_body: NodeId = view! { text { "D" } };
+        let sheet: NodeId = EuvSheet::new(sheet_open, "S".to_string(), s_body, app_tokens).mount();
+        let drawer: NodeId =
+            EuvDrawer::new(drawer_open, "D".to_string(), d_body, app_tokens).mount();
+        let col_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        view! {
+            column {
+                style: col_st
+                { input }
+                { textarea }
+                { live_area }
+                { toggle }
+                { footer }
+                { sheet }
+                { drawer }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let inp_node: NodeId = find_a11y_node(&app, A11yRole::TextInput, "Ctx field").unwrap();
+    let inp_pt: Point = node_center(&app, inp_node);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            inp_pt,
+            PointerButton::Secondary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            inp_pt,
+            PointerButton::Secondary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(find_a11y_node(&app, A11yRole::Menu, INPUT_CTX_MENU_A11Y).is_some());
+    let sel_all: NodeId = find_a11y_node(&app, A11yRole::MenuItem, INPUT_CTX_LABEL_SELECT_ALL)
+        .expect("select all menu item missing");
+    click_node(&mut app, sel_all);
+    assert!(find_a11y_node(&app, A11yRole::Menu, INPUT_CTX_MENU_A11Y).is_none());
+    let ctx_menu_handler: EventHandler = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(inp_node)
+                .and_then(|node: &SceneNode| {
+                    node.get_handlers()
+                        .handler_for(&EventKind::ContextMenu(Point::default()))
+                })
+                .unwrap()
+        },
+        Rc::new(RefCell::new(|_: &Event| {})),
+    );
+    let weak_app_scene: WeakSceneHandle = app.get_scene().downgrade();
+    assert!(weak_app_scene.upgrade().is_some());
+    drop(app);
+    assert!(weak_app_scene.upgrade().is_none());
+    assert!(weak_child.upgrade().is_none());
+    assert!(weak_detached.upgrade().is_none());
+    if let Ok(mut cb) = ctx_menu_handler.try_borrow_mut() {
+        cb(&Event::new(
+            inp_node,
+            EventKind::ContextMenu(Point::new(10.0, 10.0)),
+        ));
+    }
+    drop(ctx_menu_handler);
+    EuvOverlayStack::clear();
+    clear_provided_theme();
+}

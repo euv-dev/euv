@@ -162,7 +162,7 @@ pub(crate) struct ChromeScrollObserver {
     #[get(type(copy))]
     pub(crate) auto_hide_signal: Option<Signal<bool>>,
     /// Shared scene handle for reading scroll offsets.
-    pub(crate) scene: SceneHandle,
+    pub(crate) scene: WeakSceneHandle,
     /// Shared hysteresis tracker state.
     pub(crate) state: Rc<Cell<ChromeScrollAutoHideState>>,
     /// Context-level immersive fullscreen signal.

@@ -1272,3 +1272,441 @@ fn diagnostics_covers_accessors_labels_multiline_caret_portals_and_all_ai_action
     );
     assert!(h_auto.assert_no_ghost_diff(1).is_err());
 }
+
+#[test]
+fn compact_snapshot_preserves_stable_refs_emits_semantic_diffs_and_truncates() {
+    let mut app: App = diag_app(480, 320);
+    let long_initial: String = format!("Prefix\t{}", "x".repeat(130));
+    let text_sig: Signal<String> = Signal::new(long_initial);
+    let text_mount: Signal<String> = text_sig;
+    let root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let root_mount: Rc<Cell<NodeId>> = Rc::clone(&root_cell);
+    let save_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let save_mount: Rc<Cell<NodeId>> = Rc::clone(&save_cell);
+    let rem_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let rem_mount: Rc<Cell<NodeId>> = Rc::clone(&rem_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(480.0))
+                .height(Length::Number(320.0))
+                .background(COLOR_WHITE),
+        );
+        root_mount.set(root);
+        let wrapper: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(460.0))
+                .height(Length::Number(220.0)),
+        );
+        let mut hid_style: Style = Style::default();
+        let _: &mut LayoutStyle = hid_style.get_mut_layout().set_display(Display::None);
+        let hidden: NodeId = ctx.text("HiddenNode".to_string(), hid_style);
+        let save_btn: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(80.0))
+                .height(Length::Number(24.0)),
+        );
+        ctx.set_a11y(
+            save_btn,
+            with_test_id(A11yRole::Button, "Save \"Now\"\n\\fast", "cmp.save"),
+        );
+        save_mount.set(save_btn);
+        let dyn_txt: NodeId = ctx.reactive_text(Style::default(), move || text_mount.get());
+        ctx.set_a11y(dyn_txt, with_test_id(A11yRole::Group, "   ", "cmp.dyn"));
+        let mut inp_state: InputNodeState = InputNodeState::default();
+        let _: &mut InputNodeState = inp_state
+            .set_value("abc".to_string())
+            .set_placeholder("Type here".to_string())
+            .set_disabled(true);
+        let inp: NodeId = ctx.input(
+            inp_state,
+            Style::default()
+                .width(Length::Number(120.0))
+                .height(Length::Number(24.0)),
+        );
+        ctx.set_a11y(inp, with_test_id(A11yRole::TextInput, "Field", "cmp.inp"));
+        let mut pwd_state: InputNodeState = InputNodeState::default();
+        let _: &mut InputNodeState = pwd_state
+            .set_password(true)
+            .set_value("secret-123".to_string());
+        let pwd: NodeId = ctx.input(
+            pwd_state,
+            Style::default()
+                .width(Length::Number(120.0))
+                .height(Length::Number(24.0)),
+        );
+        ctx.set_a11y(pwd, with_test_id(A11yRole::TextInput, "Pass", "cmp.pwd"));
+        let rem: NodeId = ctx.text("RemoveMe".to_string(), Style::default());
+        ctx.set_a11y(rem, with_test_id(A11yRole::Group, "RemoveMe", "cmp.rem"));
+        rem_mount.set(rem);
+        let mut sc_style: Style = Style::default()
+            .column()
+            .width(Length::Number(120.0))
+            .height(Length::Number(40.0));
+        let _: &mut LayoutStyle = sc_style.get_mut_layout().set_overflow(Overflow::Scroll);
+        let sc: NodeId = ctx.scroll_view(sc_style);
+        let sc_child: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(200.0))
+                .flex_shrink(0.0),
+        );
+        let sc_txt: NodeId = ctx.text("InsideScroll".to_string(), Style::default());
+        ctx.append(sc_child, sc_txt);
+        ctx.append(sc, sc_child);
+        ctx.append(wrapper, hidden);
+        ctx.append(wrapper, save_btn);
+        ctx.append(wrapper, dyn_txt);
+        ctx.append(wrapper, inp);
+        ctx.append(wrapper, pwd);
+        ctx.append(wrapper, rem);
+        ctx.append(wrapper, sc);
+        ctx.append(root, wrapper);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let save_id: NodeId = save_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: &mut FocusManager = tree
+                .get_mut_focus()
+                .set_focused(Some(save_id))
+                .set_hovered(Some(save_id))
+                .set_pressed(Some(save_id));
+            if let Some(node) = tree.get_node_mut(save_id) {
+                let _: &mut InteractionState = node
+                    .get_mut_interaction()
+                    .set_focused(true)
+                    .set_hovered(true)
+                    .set_pressed(true);
+            }
+        },
+        (),
+    );
+    let mut tracker: AiCompactTracker = AiCompactTracker::default();
+    let full_snap: AiRuntimeSnapshot = AiSchemaProtocol::snapshot_with_hooks(&app, true, None);
+    let full_json: String = to_string(&full_snap).unwrap();
+    let c1: AiCompactSnapshot =
+        AiSchemaProtocol::compact_snapshot(&app, None, &mut tracker, None, 0, true);
+    let rev1: u64 = c1.get_seq();
+    assert!(!c1.get_is_diff());
+    assert!(!c1.get_requires_full_snapshot());
+    assert_eq!(c1.get_base_seq(), 0);
+    assert!(!c1.get_truncated());
+    assert_eq!(c1.get_remaining_count(), 0);
+    assert_eq!(c1.get_total_nodes(), c1.get_nodes().len());
+    assert!(c1.get_text().len() * 4 < full_json.len());
+    assert!(!c1.get_text().contains("HiddenNode"));
+    assert!(!c1.get_text().contains("secret-123"));
+    assert!(!c1.get_text().contains('\t'));
+    assert!(c1.get_text().contains(AI_SCHEMA_REDACTED_VALUE));
+    assert!(c1.get_text().contains("redacted"));
+    assert!(c1.get_text().contains("disabled"));
+    assert!(c1.get_text().contains("focused"));
+    assert!(c1.get_text().contains("hovered"));
+    assert!(c1.get_text().contains("pressed"));
+    assert!(c1.get_text().contains("scroll=0,0"));
+    assert!(c1.get_text().contains("val=\"abc\""));
+    assert!(c1.get_text().contains("ph=\"Type here\""));
+    assert!(c1.get_text().contains("#cmp.save"));
+    assert!(c1.get_text().contains("Save \\\"Now\\\" \\\\fast"));
+    assert!(c1.get_text().contains("..."));
+    assert!(c1.get_text().contains("  e"));
+    let save_node: &AiCompactNode = c1
+        .get_nodes()
+        .iter()
+        .find(|item: &&AiCompactNode| item.get_line().contains("#cmp.save"))
+        .unwrap();
+    let save_ref: String = save_node.get_ref_id().clone();
+    assert_eq!(save_node.get_depth(), 0);
+    assert_eq!(
+        tracker.resolve_ref(&save_ref),
+        Some((save_node.get_node_index(), save_node.get_generation()))
+    );
+    assert_eq!(tracker.resolve_ref("e99999"), None);
+    let rem_ref: String = c1
+        .get_nodes()
+        .iter()
+        .find(|item: &&AiCompactNode| item.get_line().contains("#cmp.rem"))
+        .unwrap()
+        .get_ref_id()
+        .clone();
+    let trunc: AiCompactSnapshot =
+        AiSchemaProtocol::compact_snapshot(&app, None, &mut tracker, None, 2, false);
+    assert!(trunc.get_truncated());
+    assert_eq!(trunc.get_remaining_count(), c1.get_total_nodes() - 2);
+    assert_eq!(trunc.get_text().lines().count(), 2);
+    assert!(trunc.get_nodes().is_empty());
+    let same: AiCompactSnapshot =
+        AiSchemaProtocol::compact_snapshot(&app, None, &mut tracker, Some(rev1), 0, false);
+    assert!(same.get_is_diff());
+    assert!(!same.get_requires_full_snapshot());
+    assert_eq!(same.get_added_count(), 0);
+    assert_eq!(same.get_changed_count(), 0);
+    assert_eq!(same.get_removed_count(), 0);
+    assert!(same.get_text().is_empty());
+    for bad_base in [0u64, 999_999u64] {
+        let miss: AiCompactSnapshot =
+            AiSchemaProtocol::compact_snapshot(&app, None, &mut tracker, Some(bad_base), 0, false);
+        assert!(!miss.get_is_diff());
+        assert!(miss.get_requires_full_snapshot());
+        assert_eq!(miss.get_base_seq(), bad_base);
+        assert!(miss.get_text().contains("#cmp.save"));
+    }
+    let _: bool = text_sig.set("Updated label".to_string());
+    let root_id: NodeId = root_cell.get();
+    let rem_id: NodeId = rem_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: bool = tree.mutate_style(rem_id, |st: &mut Style| {
+                let _: &mut LayoutStyle = st.get_mut_layout().set_display(Display::None);
+            });
+            let added: NodeId = tree.create_text("BrandNew".to_string(), Style::default());
+            tree.append_child(root_id, added);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let diff: AiCompactSnapshot =
+        AiSchemaProtocol::compact_snapshot(&app, None, &mut tracker, Some(rev1), 0, true);
+    assert!(diff.get_is_diff());
+    assert!(!diff.get_requires_full_snapshot());
+    assert!(diff.get_added_count() >= 1);
+    assert!(diff.get_changed_count() >= 1);
+    assert!(diff.get_removed_count() >= 1);
+    assert!(diff.get_text().contains("+ "));
+    assert!(diff.get_text().contains("~ "));
+    assert!(diff.get_text().contains("- "));
+    assert!(diff.get_text().contains("BrandNew"));
+    assert!(diff.get_text().contains("Updated label"));
+    assert_eq!(
+        tracker.resolve_ref(&save_ref),
+        Some((save_node.get_node_index(), save_node.get_generation()))
+    );
+    assert_eq!(tracker.resolve_ref(&rem_ref), None);
+    let diff_trunc: AiCompactSnapshot =
+        AiSchemaProtocol::compact_snapshot(&app, None, &mut tracker, Some(rev1), 1, false);
+    assert!(diff_trunc.get_truncated());
+    assert_eq!(diff_trunc.get_text().lines().count(), 1);
+    let total_changes: usize =
+        diff.get_added_count() + diff.get_changed_count() + diff.get_removed_count();
+    assert_eq!(diff_trunc.get_remaining_count(), total_changes - 1);
+    let mut ring: AiCompactTracker = AiCompactTracker::default();
+    for seq in 1..=18u64 {
+        ring.record_snapshot(&full_snap, seq);
+    }
+    let evicted: AiCompactSnapshot = ring.render_recorded(&full_snap, 18, (Some(1), 0, false));
+    assert!(evicted.get_requires_full_snapshot());
+    let retained: AiCompactSnapshot = ring.render_recorded(&full_snap, 18, (Some(17), 0, false));
+    assert!(retained.get_is_diff());
+    assert!(!retained.get_requires_full_snapshot());
+    let stateless_resp: AiSchemaResponse = AiSchemaProtocol::handle(
+        &mut app,
+        AiSchemaRequest::CompactSnapshot {
+            diff_since_seq: Some(1),
+            max_nodes: 0,
+            include_refs: false,
+        },
+    );
+    assert!(stateless_resp.get_ok());
+    assert_eq!(stateless_resp.get_data()["requires_full_snapshot"], true);
+    let mut delta: AiDeltaTracker = AiDeltaTracker::default();
+    let d1: AiSchemaResponse = AiSchemaProtocol::handle_with_hooks_and_delta(
+        &mut app,
+        AiSchemaRequest::CompactSnapshot {
+            diff_since_seq: None,
+            max_nodes: 0,
+            include_refs: false,
+        },
+        None,
+        Some(&mut delta),
+    );
+    assert!(d1.get_ok());
+    let d1_seq: u64 = d1.get_data()["seq"].as_u64().unwrap();
+    let d2: AiSchemaResponse = AiSchemaProtocol::handle_with_hooks_and_delta(
+        &mut app,
+        AiSchemaRequest::CompactSnapshot {
+            diff_since_seq: Some(d1_seq),
+            max_nodes: 0,
+            include_refs: false,
+        },
+        None,
+        Some(&mut delta),
+    );
+    assert!(d2.get_ok());
+    assert_eq!(d2.get_data()["is_diff"], true);
+    assert_eq!(d2.get_data()["requires_full_snapshot"], false);
+    let no_tree: AiRuntimeSnapshot = AiSchemaProtocol::snapshot_with_hooks(&app, false, None);
+    let empty_c: AiCompactSnapshot = ring.capture(&no_tree, 50, None, 0, false);
+    assert_eq!(empty_c.get_total_nodes(), 0);
+    assert!(empty_c.get_text().is_empty());
+}
+
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
+#[test]
+fn dev_bridge_serves_compact_and_diff_observation_and_snapshot_routes() {
+    let mut app: App = diag_app(320, 200);
+    let label_sig: Signal<String> = Signal::new("StateOne".to_string());
+    let label_mount: Signal<String> = label_sig;
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(320.0))
+                .height(Length::Number(200.0))
+                .background(COLOR_WHITE),
+        );
+        let txt: NodeId = ctx.reactive_text(Style::default(), move || label_mount.get());
+        ctx.append(root, txt);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let mut bridge: DevAutomationBridge = DevAutomationBridge::start_read_only("127.0.0.1:0");
+    let addr: String = bridge.bound_address().unwrap().to_string();
+    fn send_http(
+        addr: &str,
+        bridge_ref: &mut DevAutomationBridge,
+        app_ref: &mut App,
+        raw_req: String,
+    ) -> String {
+        let addr_clone: String = addr.to_string();
+        let handle: JoinHandle<String> = Builder::new()
+            .name("compact-http-test".to_string())
+            .spawn(move || {
+                let mut stream: TcpStream = TcpStream::connect(&addr_clone).unwrap();
+                stream.write_all(raw_req.as_bytes()).unwrap();
+                stream.flush().unwrap();
+                let mut buf: Vec<u8> = Vec::new();
+                let _: usize = stream.read_to_end(&mut buf).unwrap();
+                String::from_utf8_lossy(&buf).into_owned()
+            })
+            .unwrap();
+        for _ in 0..80usize {
+            let _: usize = bridge_ref.poll(app_ref);
+            if handle.is_finished() {
+                break;
+            }
+            sleep(Duration::from_millis(5));
+        }
+        handle.join().unwrap()
+    }
+    assert!(bridge.consume_compact_observation(None, 0, false).is_none());
+    let empty_obs: String = send_http(
+        &addr,
+        &mut bridge,
+        &mut app,
+        format!(
+            "GET /ai/observation?compact=true HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    let (_, empty_body): (&str, &str) = empty_obs.split_once("\r\n\r\n").unwrap();
+    assert_eq!(from_str::<Value>(empty_body).unwrap()["ok"], false);
+    let seq1: u64 = bridge.publish_observation(&app, true);
+    let local_c1: AiCompactSnapshot = bridge.consume_compact_observation(None, 0, true).unwrap();
+    assert_eq!(local_c1.get_seq(), seq1);
+    assert!(!local_c1.get_is_diff());
+    assert_eq!(local_c1.get_dropped_since_last_read(), 0);
+    assert!(!local_c1.get_gap_detected());
+    let _: bool = label_sig.set("StateTwo".to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: u64 = bridge.publish_observation(&app, true);
+    let _: bool = label_sig.set("StateThree".to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let seq3: u64 = bridge.publish_observation(&app, true);
+    let diff_resp: String = send_http(
+        &addr,
+        &mut bridge,
+        &mut app,
+        format!(
+            "GET /ai/observation?diff_since_seq={seq1}&max_nodes=10&include_refs=false HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(diff_resp.contains("200 OK"), "{diff_resp}");
+    let (_, diff_body): (&str, &str) = diff_resp.split_once("\r\n\r\n").unwrap();
+    let diff_json: Value = from_str(diff_body).unwrap();
+    assert_eq!(diff_json["ok"], true);
+    assert_eq!(diff_json["data"]["seq"], seq3);
+    assert_eq!(diff_json["data"]["base_seq"], seq1);
+    assert_eq!(diff_json["data"]["is_diff"], true);
+    assert_eq!(diff_json["data"]["dropped_since_last_read"], 1);
+    assert_eq!(diff_json["data"]["gap_detected"], true);
+    assert!(diff_json["data"]["text"].as_str().unwrap().contains("~ "));
+    assert!(
+        diff_json["data"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("StateThree")
+    );
+    let legacy_obs: String = send_http(
+        &addr,
+        &mut bridge,
+        &mut app,
+        format!("GET /ai/observation HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+    );
+    let (_, legacy_body): (&str, &str) = legacy_obs.split_once("\r\n\r\n").unwrap();
+    let legacy_json: Value = from_str(legacy_body).unwrap();
+    assert_eq!(legacy_json["data"]["observation_seq"], seq3);
+    assert!(legacy_json["data"].get("is_diff").is_none());
+    let snap_c: String = send_http(
+        &addr,
+        &mut bridge,
+        &mut app,
+        format!(
+            "GET /ai/snapshot?compact=true&include_refs=true HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(snap_c.contains("200 OK"), "{snap_c}");
+    let (_, snap_c_body): (&str, &str) = snap_c.split_once("\r\n\r\n").unwrap();
+    let snap_c_json: Value = from_str(snap_c_body).unwrap();
+    let snap_rev: u64 = snap_c_json["data"]["seq"].as_u64().unwrap();
+    assert_eq!(snap_c_json["data"]["is_diff"], false);
+    assert!(!snap_c_json["data"]["nodes"].as_array().unwrap().is_empty());
+    let snap_v2_c: String = send_http(
+        &addr,
+        &mut bridge,
+        &mut app,
+        format!(
+            "GET /ai/snapshot/v2?compact=true&diff_since_seq={snap_rev} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(snap_v2_c.contains("200 OK"), "{snap_v2_c}");
+    let (_, snap_v2_body): (&str, &str) = snap_v2_c.split_once("\r\n\r\n").unwrap();
+    let snap_v2_json: Value = from_str(snap_v2_body).unwrap();
+    assert_eq!(snap_v2_json["data"]["is_diff"], true);
+    assert_eq!(snap_v2_json["data"]["requires_full_snapshot"], false);
+    for legacy_path in ["/ai/snapshot", "/ai/snapshot/v2"] {
+        let resp: String = send_http(
+            &addr,
+            &mut bridge,
+            &mut app,
+            format!("GET {legacy_path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+        );
+        assert!(resp.contains("200 OK"), "{legacy_path}: {resp}");
+        let (_, body): (&str, &str) = resp.split_once("\r\n\r\n").unwrap();
+        assert!(
+            from_str::<Value>(body).unwrap()["data"]
+                .get("is_diff")
+                .is_none()
+        );
+    }
+    let query_body: &str = "{\"op\":\"CompactSnapshot\",\"max_nodes\":3}";
+    let query_resp: String = send_http(
+        &addr,
+        &mut bridge,
+        &mut app,
+        format!(
+            "POST /ai/query HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{query_body}",
+            query_body.len()
+        ),
+    );
+    assert!(query_resp.contains("200 OK"), "{query_resp}");
+    let (_, q_body): (&str, &str) = query_resp.split_once("\r\n\r\n").unwrap();
+    assert_eq!(from_str::<Value>(q_body).unwrap()["ok"], true);
+}

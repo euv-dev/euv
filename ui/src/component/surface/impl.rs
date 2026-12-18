@@ -322,7 +322,7 @@ impl EuvScrollArea {
             }
         };
         let mut ctx: Context = Context::current();
-        let scene_clamp: SceneHandle = ctx.get_scene().clone();
+        let scene_clamp: WeakSceneHandle = ctx.get_scene().downgrade();
         ctx.on_scroll(root, move |_: &Event| {
             scene_clamp.with_write(
                 |tree: &mut SceneTree| {
@@ -546,7 +546,7 @@ impl EuvFooter {
                 }
             }
         };
-        let handle: SceneHandle = ctx.get_scene().clone();
+        let handle: WeakSceneHandle = ctx.get_scene().downgrade();
         let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
@@ -813,7 +813,7 @@ impl EuvToggle {
             }
             _ => {}
         });
-        let handle: SceneHandle = ctx.get_scene().clone();
+        let handle: WeakSceneHandle = ctx.get_scene().downgrade();
         let app_state_sig: Signal<AppState> = ctx.get_app_state();
         let prev_state: Cell<(bool, bool, ThemeKey)> = Cell::new((init_on, false, init_tok.key()));
         let a11y_fallback: String = a11y_label.clone();

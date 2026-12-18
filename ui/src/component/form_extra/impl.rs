@@ -995,7 +995,7 @@ impl EuvSlider {
             }
         };
         let dragging: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-        let scene_down: SceneHandle = ctx.get_scene().clone();
+        let scene_down: WeakSceneHandle = ctx.get_scene().downgrade();
         let drag_down: Rc<Cell<bool>> = dragging.clone();
         ctx.on_pointer_down(track, move |ui_event: &Event| {
             drag_down.set(true);
@@ -1010,7 +1010,7 @@ impl EuvSlider {
                 let _: bool = value.set_if_changed(next);
             }
         });
-        let scene_move: SceneHandle = ctx.get_scene().clone();
+        let scene_move: WeakSceneHandle = ctx.get_scene().downgrade();
         let drag_move: Rc<Cell<bool>> = dragging.clone();
         ctx.on_pointer_move(track, move |interaction_event: &Event| {
             if !drag_move.get() {
