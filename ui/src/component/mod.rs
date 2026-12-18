@@ -39,12 +39,16 @@ pub use {
 };
 
 pub(crate) use {
-    form::attach_input_context_menu,
+    form::{
+        attach_input_context_menu, collect_trailing_action_nodes, mount_input_trailing_slot,
+        trailing_slot_button_height, update_trailing_action_radii,
+    },
     html_preview::{render_html_preview, render_html_preview_in_tree},
     overlay_extra::{
         FLOATING_PORTAL_GAP, FLOATING_PORTAL_MAX_HEIGHT, FloatingPortalAnchor,
-        attach_floating_portal_close_keys, bind_floating_portal_effect,
-        mount_floating_portal_backdrop,
+        attach_floating_portal_close_keys, bind_floating_portal_effect, bind_live_theme_effect,
+        bind_modal_open_effect, bind_overlay_card_theme_effect, is_node_hidden,
+        mount_floating_portal_backdrop, read_node_paint_state, safe_area_edges,
     },
     shadcn_complete::contains_ascii_ignore_case,
 };

@@ -9,6 +9,8 @@ pub(crate) struct Engine3dWorkerSlot {
     pub(crate) pending: AtomicUsize,
     /// Non-zero while this worker thread can accept dispatches; cleared before a panicking worker exits.
     pub(crate) alive: AtomicUsize,
+    /// Set to `true` only while this worker is actively spinning/executing and cleared via a `SeqCst` Dekker barrier before `park()`, so callers skip `unpark()` during active spins and default to waking non-spinning workers.
+    pub(crate) spinning: AtomicBool,
 }
 
 /// Shared lock-free dispatch state coordinating caller and persistent 3D background workers.
@@ -618,8 +620,6 @@ pub(crate) struct DeferredFrameContext {
     pub(crate) inv_sun_dir: Vec3,
     /// Precomputed 16-tap Vogel-disk blue-noise soft-shadow `(dir, inv_dir)` ray table hoisted once per frame.
     pub(crate) soft_shadow_rays: [(Vec3, Vec3); 16],
-    /// Monotonic frame index driving deterministic blue-noise temporal rotation across TSR/TAA frames.
-    pub(crate) frame_index: usize,
     /// Active ray-tracing quality tier.
     pub(crate) raytrace_mode: RayTracingMode,
     /// Maximum reflection/GI bounce depth (`0..=3`).

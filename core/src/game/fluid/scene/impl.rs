@@ -521,7 +521,11 @@ impl GameScene for GyroLiquidGameScene {
         };
         #[cfg(not(target_arch = "wasm32"))]
         let t0: Instant = Instant::now();
-        let safe_dt: f32 = dt.clamp(1.0e-5, FLUID_MAX_STEP_DT);
+        let safe_dt: f32 = if dt.is_finite() {
+            dt.clamp(1.0e-5, FLUID_MAX_STEP_DT)
+        } else {
+            1.0e-5
+        };
         let sensor_opt: Option<DeviceMotionSample> = node_style.resolve_active_sensor_sample();
         if let Some(sample) = sensor_opt {
             node_style.set_sensor_active(sample.get_sensor_active());

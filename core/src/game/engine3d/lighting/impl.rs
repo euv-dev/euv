@@ -410,12 +410,23 @@ impl LightClusterGrid3D {
     ) {
         let near_p: f32 = camera.get_near().max(0.15);
         let far_p: f32 = camera.get_far().max(near_p + 1.0);
-        let log_scale: f32 = (LIGHT_CLUSTER_GRID_Z as f32) / (far_p / near_p).ln().max(1.0e-4);
-        self.set_near_plane(near_p);
-        self.set_far_plane(far_p);
-        self.set_log_depth_scale(log_scale);
-        let depth_ratio: f32 = far_p / near_p;
-        {
+        let prev_near: f32 = self.get_near_plane();
+        let prev_far: f32 = self.get_far_plane();
+        let slices_cached: bool = {
+            let Self {
+                depth_slice_max, ..
+            } = self;
+            prev_near == near_p && prev_far == far_p && depth_slice_max[0] > 0.0
+        };
+        let log_scale: f32 = if slices_cached {
+            self.get_log_depth_scale()
+        } else {
+            let computed_scale: f32 =
+                (LIGHT_CLUSTER_GRID_Z as f32) / (far_p / near_p).ln().max(1.0e-4);
+            self.set_near_plane(near_p);
+            self.set_far_plane(far_p);
+            self.set_log_depth_scale(computed_scale);
+            let depth_ratio: f32 = far_p / near_p;
             let Self {
                 depth_slice_max, ..
             } = self;
@@ -423,7 +434,8 @@ impl LightClusterGrid3D {
                 let frac: f32 = ((slice_idx + 1) as f32) / (LIGHT_CLUSTER_GRID_Z as f32);
                 *slot = near_p * depth_ratio.powf(frac);
             }
-        }
+            computed_scale
+        };
         let cam_pos: Vec3 = camera.get_position();
         let cam_fwd: Vec3 = camera.forward();
         let cam_right: Vec3 = camera.right();
@@ -508,8 +520,18 @@ impl LightClusterGrid3D {
                         ],
                         inv_cone_span: [1.0 / span, 0.0, 0.0, 0.0],
                     });
-                    let cone_center: Vec3 = light_pos.add(light_dir.scale(range * 0.45));
-                    let cone_bound_rad: f32 = range * 0.45;
+                    let (cone_dist, cone_bound_rad): (f32, f32) = if outer_cos > 0.707_106_77 {
+                        let rad: f32 = range / (2.0 * outer_cos);
+                        (rad, rad)
+                    } else if outer_cos > 0.0 {
+                        (
+                            range * outer_cos,
+                            range * (1.0 - outer_cos * outer_cos).max(0.0).sqrt(),
+                        )
+                    } else {
+                        (0.0, range)
+                    };
+                    let cone_center: Vec3 = light_pos.add(light_dir.scale(cone_dist));
                     assignments += Self::bin_sphere_into_froxels(
                         (cam_pos, cam_right, cam_up, cam_fwd),
                         (inv_half_w, inv_half_h, near_p, far_p, log_scale),

@@ -32,16 +32,23 @@ impl AudioBus {
         if self.get_muted() {
             return;
         }
-        let eff_vol: f32 = (volume.clamp(0.0, 1.0) * self.get_master_volume()).clamp(0.0, 1.0);
-        if eff_vol <= 0.001 {
+        let eff_vol: f32 =
+            (safe_clamp_f32(volume, 0.0, 1.0) * self.get_master_volume()).clamp(0.0, 1.0);
+        if !eff_vol.is_finite() || eff_vol <= 0.001 {
             return;
         }
-        self.get_mut_queue().push(AudioCommand::new(
-            cue,
-            eff_vol,
-            pan.clamp(-1.0, 1.0),
-            pitch.clamp(0.25, 4.0),
-        ));
+        let safe_pan: f32 = if pan.is_finite() {
+            pan.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let safe_pitch: f32 = if pitch.is_finite() {
+            pitch.clamp(0.25, 4.0)
+        } else {
+            1.0
+        };
+        self.get_mut_queue()
+            .push(AudioCommand::new(cue, eff_vol, safe_pan, safe_pitch));
         let next_total: u64 = self.get_total_played().saturating_add(1);
         self.set_total_played(next_total);
     }
@@ -98,7 +105,7 @@ impl AudioBus {
         let delta: Vec3 = source.get_position().sub(listener.get_position());
         let dist: f32 = delta.length();
         let max_d: f32 = source.get_max_distance().max(1.0);
-        if dist >= max_d {
+        if !dist.is_finite() || dist >= max_d {
             return;
         }
         let min_d: f32 = source.get_min_distance().clamp(0.25, max_d);

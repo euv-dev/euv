@@ -522,6 +522,68 @@ fn finish_memo_commit(
     true
 }
 
+/// Evaluates `compute` against `value_slot`, isolating panics when inside or owned by an error boundary.
+///
+/// # Arguments
+///
+/// - `MemoId` - Memo identifier being recomputed.
+/// - `&MemoComputeFn` - Type-erased recomputation closure.
+/// - `&mut SignalSlot` - Mutable cached value slot passed to `compute`.
+///
+/// # Returns
+///
+/// - `Option<bool>` - `Some(changed)` on success, or `None` when re-entrantly borrowed or faulted.
+fn run_memo_compute_isolated(
+    id: MemoId,
+    compute: &MemoComputeFn,
+    value_slot: &mut SignalSlot,
+) -> Option<bool> {
+    let tripper_opt: Option<Rc<ErrorBoundaryTripper>> =
+        current_active_error_boundary().or_else(|| {
+            let slot: SlotId = id.slot();
+            with_runtime(
+                |runtime_ref: &mut ReactiveRuntime| {
+                    runtime_ref
+                        .get_memos()
+                        .get(slot.as_usize())
+                        .filter(|entry: &&MemoEntry| {
+                            entry.get_generation() == slot.get_generation()
+                        })
+                        .and_then(|entry: &MemoEntry| entry.owner_boundary.clone())
+                },
+                None,
+            )
+        });
+    let Some(tripper) = tripper_opt else {
+        return if let Ok(mut func) = compute.try_borrow_mut() {
+            Some(func(value_slot))
+        } else {
+            None
+        };
+    };
+    let exec_res: Result<Option<bool>, String> =
+        with_active_error_boundary(tripper.clone(), || {
+            run_isolated(|| {
+                if let Ok(mut func) = compute.try_borrow_mut() {
+                    Some(func(value_slot))
+                } else {
+                    None
+                }
+            })
+        });
+    match exec_res {
+        Ok(res) => res,
+        Err(err_msg) => {
+            if is_scene_borrowed() {
+                queue_pending_paint_fault(tripper, err_msg);
+            } else {
+                tripper.trip(FaultOrigin::ReactiveEffect, err_msg);
+            }
+            None
+        }
+    }
+}
+
 /// Reads a typed `Memo<T>` using fused runtime borrows (1 borrow on `Clean`, 2 borrows on `Dirty` or unchanged `Check`).
 ///
 /// # Arguments
@@ -617,10 +679,7 @@ where
         }
     };
     let mut guard: TrackingGuard = TrackingGuard::new();
-    let eval_result: Option<bool> = match compute.try_borrow_mut() {
-        Ok(mut func) => Some(func(&mut value_slot)),
-        Err(_) => None,
-    };
+    let eval_result: Option<bool> = run_memo_compute_isolated(id, &compute, &mut value_slot);
     guard.disarm();
     match eval_result {
         Some(changed) => with_runtime(
@@ -734,23 +793,20 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
         }
     };
     let mut guard: TrackingGuard = TrackingGuard::new();
-    let changed: bool = match compute.try_borrow_mut() {
-        Ok(mut func) => func(&mut value_slot),
-        Err(_) => {
-            guard.disarm();
-            with_runtime(
-                |runtime_ref_primary: &mut ReactiveRuntime| {
-                    runtime_ref_primary.abort_tracking();
-                    if let Some(entry) = runtime_ref_primary.get_mut_memos().get_mut(idx)
-                        && entry.get_generation() == slot.get_generation()
-                    {
-                        entry.set_value(value_slot);
-                    }
-                },
-                (),
-            );
-            return false;
-        }
+    let Some(changed) = run_memo_compute_isolated(id, &compute, &mut value_slot) else {
+        guard.disarm();
+        with_runtime(
+            |runtime_ref_primary: &mut ReactiveRuntime| {
+                runtime_ref_primary.abort_tracking();
+                if let Some(entry) = runtime_ref_primary.get_mut_memos().get_mut(idx)
+                    && entry.get_generation() == slot.get_generation()
+                {
+                    entry.set_value(value_slot);
+                }
+            },
+            (),
+        );
+        return false;
     };
     guard.disarm();
     with_runtime(

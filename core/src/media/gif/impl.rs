@@ -489,7 +489,7 @@ impl GifDecoder {
             return Ok(());
         }
         if out_indices.capacity() < expected_pixels {
-            out_indices.reserve(expected_pixels - out_indices.capacity());
+            out_indices.reserve(expected_pixels);
         }
         let clear_code: u16 = 1_u16 << min_code_size;
         let eoi_code: u16 = clear_code + 1;

@@ -1004,6 +1004,10 @@ impl WindowController for WebPlatform {
                     );
                     el.remove();
                 }
+                if self.get_windows().is_empty() {
+                    self.cancel_pending_raf();
+                    let _: bool = web_webview_destroy();
+                }
                 Ok(())
             }
             WindowCommand::SetCursor(id, cursor) => {
@@ -1022,6 +1026,10 @@ impl WindowController for WebPlatform {
                     CursorIcon::Move => WEB_CURSOR_MOVE,
                     CursorIcon::EwResize => WEB_CURSOR_EW_RESIZE,
                     CursorIcon::NsResize => WEB_CURSOR_NS_RESIZE,
+                    CursorIcon::ColResize => WEB_CURSOR_COL_RESIZE,
+                    CursorIcon::RowResize => WEB_CURSOR_ROW_RESIZE,
+                    CursorIcon::EResize => WEB_CURSOR_E_RESIZE,
+                    CursorIcon::WResize => WEB_CURSOR_W_RESIZE,
                 };
                 if rec.get_active_cursor() == css_cursor {
                     return Ok(());
@@ -1624,5 +1632,18 @@ impl WebPlatform {
     #[must_use]
     pub fn has_webgpu() -> bool {
         web_has_webgpu()
+    }
+}
+
+/// Deterministic teardown closing all remaining Web canvases and cancelling pending animation frames when dropped.
+impl Drop for WebPlatform {
+    /// Closes every open Web canvas window, cancels pending `requestAnimationFrame`, and removes the pooled WebView `<iframe>`.
+    fn drop(&mut self) {
+        let ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+        for id in ids.into_iter() {
+            let _: Result<(), PlatformError> = self.apply_command(WindowCommand::Close(id));
+        }
+        self.cancel_pending_raf();
+        let _: bool = web_webview_destroy();
     }
 }

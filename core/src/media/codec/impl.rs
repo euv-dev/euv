@@ -234,12 +234,28 @@ impl MediaCodecRegistry {
         let h_usize: usize = height as usize;
         let top_down: bool = height_i < 0;
         let bytes_per_pixel: usize = (bpp / 8) as usize;
-        let row_stride: usize = (w_usize * bytes_per_pixel + 3) & !3;
-        let needed: usize = data_offset.saturating_add(row_stride.saturating_mul(h_usize));
+        let Some(row_raw) = w_usize
+            .checked_mul(bytes_per_pixel)
+            .and_then(|v: usize| v.checked_add(3))
+        else {
+            return Err(ERR_BMP_TRUNCATED.to_string());
+        };
+        let row_stride: usize = row_raw & !3;
+        let Some(total_src) = row_stride.checked_mul(h_usize) else {
+            return Err(ERR_BMP_TRUNCATED.to_string());
+        };
+        let Some(needed) = data_offset.checked_add(total_src) else {
+            return Err(ERR_BMP_TRUNCATED.to_string());
+        };
         if bytes.len() < needed {
-            return Err("truncated BMP pixel payload".to_string());
+            return Err(ERR_BMP_TRUNCATED.to_string());
         }
-        let total_bytes: usize = w_usize * h_usize * 4;
+        let Some(total_bytes) = w_usize
+            .checked_mul(h_usize)
+            .and_then(|v: usize| v.checked_mul(4))
+        else {
+            return Err(ERR_BMP_TRUNCATED.to_string());
+        };
         let mut rgba: Vec<u8> = Vec::with_capacity(total_bytes);
         let dst_ptr: *mut u8 = rgba.as_mut_ptr();
         let dst_row_bytes: usize = w_usize * 4;

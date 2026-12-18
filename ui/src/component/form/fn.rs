@@ -538,3 +538,322 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
         );
     });
 }
+
+/// Collects an optional primary trailing node followed by ordered extra trailing action nodes.
+///
+/// # Arguments
+///
+/// - `Option<NodeId>` - Optional primary trailing action node mounted first.
+/// - `&[NodeId]` - Ordered trailing action nodes appended after the primary node.
+///
+/// # Returns
+///
+/// - `Vec<NodeId>` - Combined ordered list of trailing action nodes.
+#[must_use]
+pub(crate) fn collect_trailing_action_nodes(
+    primary: Option<NodeId>,
+    extra: &[NodeId],
+) -> Vec<NodeId> {
+    let cap: usize = extra.len() + usize::from(primary.is_some());
+    let mut nodes: Vec<NodeId> = Vec::with_capacity(cap);
+    if let Some(first_node) = primary {
+        nodes.push(first_node);
+    }
+    nodes.extend_from_slice(extra);
+    nodes
+}
+
+/// Computes the clamped inner height for controls placed inside an input trailing slot.
+///
+/// # Arguments
+///
+/// - `f32` - Effective outer control height in logical pixels.
+///
+/// # Returns
+///
+/// - `f32` - Maximum allowed trailing control height respecting `CONTROL_INSET` on top and bottom.
+#[must_use]
+pub(crate) fn trailing_slot_button_height(control_height: f32) -> f32 {
+    (control_height - 2.0 * CONTROL_INSET).max(INPUT_TRAILING_MIN_BTN_HEIGHT)
+}
+
+/// Updates rectangular corner radii (and hover radii) of trailing action nodes concentrically on theme change.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Active mutable scene tree.
+/// - `&[NodeId]` - Mounted trailing action node handles.
+/// - `f32` - Outer input frame corner radius in logical pixels.
+pub(crate) fn update_trailing_action_radii(
+    tree: &mut SceneTree,
+    trailing_ids: &[NodeId],
+    outer_radius: f32,
+) {
+    let slot_radius: f32 = concentric_radius(outer_radius.max(0.0), CONTROL_INSET);
+    for &action_id in trailing_ids {
+        if let Some(action_node) = tree.get_node_mut(action_id) {
+            let mut changed: bool = false;
+            let paint: &mut PaintStyle = action_node.get_mut_style().get_mut_paint();
+            let cur_r: f32 = paint.get_radius().get_top_left();
+            if (0.01..RADIUS_PILL * 0.5).contains(&cur_r) && (cur_r - slot_radius).abs() > 0.01 {
+                let _: &mut PaintStyle = paint.set_radius(CornerRadius::all(slot_radius));
+                changed = true;
+            }
+            if let Some(hov) = action_node.get_mut_hover_style().as_mut() {
+                let hov_r: f32 = hov.get_radius().get_top_left();
+                if (0.01..RADIUS_PILL * 0.5).contains(&hov_r) && (hov_r - slot_radius).abs() > 0.01
+                {
+                    let _: &mut PaintStyle = hov.set_radius(CornerRadius::all(slot_radius));
+                    changed = true;
+                }
+            }
+            if changed {
+                tree.mark_dirty(action_id, DIRTY_PAINT);
+            }
+        }
+    }
+}
+
+/// Normalizes a mounted trailing action node so it stays inline, never crushes the input, and uses concentric radii.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Active mutable scene tree.
+/// - `NodeId` - Trailing action node handle to normalize.
+/// - `f32` - Maximum inner button height in logical pixels.
+/// - `f32` - Concentric rectangular corner radius in logical pixels.
+pub(crate) fn normalize_trailing_action_node(
+    tree: &mut SceneTree,
+    action_id: NodeId,
+    inner_btn_h: f32,
+    slot_radius: f32,
+) {
+    if let Some(action_node) = tree.get_node_mut(action_id) {
+        let lay: &mut LayoutStyle = action_node.get_mut_style().get_mut_layout();
+        let was_fill: bool = lay.get_flex_grow() > 0.0;
+        let orig_w: Length = lay.get_width();
+        let orig_h: Length = lay.get_height();
+        let was_square_icon: bool = matches!(
+            (orig_w, orig_h),
+            (Length::Number(w), Length::Number(h)) if (w - h).abs() <= 0.5 && w > inner_btn_h
+        );
+        let _: &mut LayoutStyle = lay
+            .set_flex_grow(0.0)
+            .set_flex_shrink(0.0)
+            .set_flex_basis(Length::Auto)
+            .set_max_height(Length::Number(inner_btn_h));
+        if matches!(orig_w, Length::Percent(pct) if pct > 0.0) {
+            let _: &mut LayoutStyle = lay.set_width(Length::Auto);
+        }
+        if was_fill {
+            let _: &mut LayoutStyle = lay.set_min_width(Length::Auto);
+        }
+        if let Length::Number(explicit_h) = orig_h {
+            let _: &mut LayoutStyle = lay.set_height(Length::Number(explicit_h.min(inner_btn_h)));
+        }
+        if let Length::Number(explicit_min_h) = lay.get_min_height() {
+            let _: &mut LayoutStyle =
+                lay.set_min_height(Length::Number(explicit_min_h.min(inner_btn_h)));
+        }
+        if was_square_icon {
+            let _: &mut LayoutStyle = lay
+                .set_width(Length::Number(inner_btn_h))
+                .set_max_width(Length::Number(inner_btn_h));
+        }
+        let paint: &mut PaintStyle = action_node.get_mut_style().get_mut_paint();
+        let cur_r: f32 = paint.get_radius().get_top_left();
+        if (0.01..RADIUS_PILL * 0.5).contains(&cur_r) {
+            let _: &mut PaintStyle = paint.set_radius(CornerRadius::all(slot_radius));
+        }
+        if let Some(hov) = action_node.get_mut_hover_style().as_mut() {
+            let hov_r: f32 = hov.get_radius().get_top_left();
+            if (0.01..RADIUS_PILL * 0.5).contains(&hov_r) {
+                let _: &mut PaintStyle = hov.set_radius(CornerRadius::all(slot_radius));
+            }
+        }
+        tree.mark_dirty(action_id, DIRTY_LAYOUT | DIRTY_PAINT);
+    }
+}
+
+/// Mounts a non-wrapping inline trailing action slot row containing normalized action nodes.
+///
+/// # Arguments
+///
+/// - `&Context` - Active framework build context.
+/// - `&[NodeId]` - Ordered trailing action nodes to normalize and append.
+/// - `f32` - Maximum inner button height in logical pixels.
+/// - `f32` - Outer input frame corner radius in logical pixels.
+/// - `AlignItems` - Cross-axis alignment inside the slot (`Center` for single-line, `End` for multiline).
+/// - `Edges` - Slot padding preserving `CONTROL_INSET` on the right edge.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted trailing slot row node handle.
+#[must_use]
+pub(crate) fn mount_input_trailing_slot(
+    ctx: &Context,
+    trailing_nodes: &[NodeId],
+    inner_btn_h: f32,
+    outer_radius: f32,
+    align_items: AlignItems,
+    padding: Edges,
+) -> NodeId {
+    let slot_radius: f32 = concentric_radius(outer_radius.max(0.0), CONTROL_INSET);
+    let slot_style: Style = style! {
+        Height::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::NoWrap)
+        Flex::AlignItems(align_items)
+        Flex::Shrink(FlexFactor::None)
+        Space::Gap(Length::Number(CONTROL_INSET))
+        Space::Padding(padding)
+        Interact::StopEvent(Toggle::On)
+    };
+    let slot_node: NodeId = view! {
+        row {
+            style: slot_style
+        }
+    };
+    let nodes_to_mount: Vec<NodeId> = trailing_nodes.to_vec();
+    ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+        for action_id in nodes_to_mount {
+            normalize_trailing_action_node(tree, action_id, inner_btn_h, slot_radius);
+            tree.append_child(slot_node, action_id);
+        }
+    });
+    slot_node
+}
+
+/// Mounts the shared single-row toggle shell, reactive theme/checked effect, hover style, and accessibility bindings for `EuvSwitch` and `EuvCheckbox`.
+///
+/// # Arguments
+///
+/// - `Signal<bool>` - Reactive checked state signal.
+/// - `String` - Visible and accessible label text.
+/// - `ThemeTokens` - Fallback base theme tokens resolved live via the ambient theme signal.
+/// - `A11yRole` - Accessibility role applied to the interactive row (`Switch` or `Checkbox`).
+/// - `NodeId` - Mounted visual indicator container node placed before the label.
+/// - `NodeId` - Primary owned child node inside the indicator (thumb or check-mark canvas).
+/// - `UpdateFn` - Callback updating indicator-specific paint/layout whenever `checked` or the live theme changes.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted root toggle row node handle.
+#[must_use]
+pub(crate) fn mount_toggle_control_row<UpdateFn>(
+    checked: Signal<bool>,
+    label_owned: String,
+    base_tokens: ThemeTokens,
+    role: A11yRole,
+    indicator: NodeId,
+    inner_mark: NodeId,
+    on_update: UpdateFn,
+) -> NodeId
+where
+    UpdateFn: Fn(&mut SceneTree, bool, bool, ThemeTokens) + 'static,
+{
+    let ctx: Context = Context::current();
+    let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+    let theme_palette: ThemePalette = init_tok.get_palette();
+    let theme_geometry: ThemeGeometry = init_tok.get_geometry();
+    let init_on: bool = checked.get_untracked();
+    let a11y_label: String = label_owned.clone();
+    let has_label: bool = !label_owned.trim().is_empty();
+    let mut label_node: NodeId = NodeId::default();
+    let on_toggle = move |_: &Event| {
+        let _: bool = checked.set(!checked.get_untracked());
+    };
+    let row_style: Style = style! {
+        Flex::Wrap(FlexWrap::NoWrap)
+        Flex::AlignItems(AlignItems::Center)
+        Space::Padding(if has_label {
+            Edges::symmetric(SPACE_XS, SPACE_SM)
+            } else {
+                Edges::all(SPACE_XS)
+        })
+        Paint::Radius(Length::Number(theme_geometry.get_radius_sm()))
+        if has_label { Space::Gap(Length::Number(SPACE_SM)) } else { Space::Gap(Length::Number(0.0)) }
+        Interact::Cursor(CursorIcon::Pointer)
+    };
+    let label_style: Style = style! {
+        Layout::Display(if has_label { Display::Flex } else { Display::None })
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Text::Size(Length::Number(13.5))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(theme_palette.get_foreground())
+    };
+    let row: NodeId = view! {
+        row {
+            style: row_style
+            on_click: on_toggle
+            { indicator }
+            text {
+                node_ref: label_node
+                style: label_style
+                { label_owned }
+            }
+        }
+    };
+    let handle: SceneHandle = ctx.get_scene().clone();
+    let prev_state: Cell<(bool, ThemeKey)> = Cell::new((init_on, init_tok.key()));
+    let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
+    let update_cb: Rc<UpdateFn> = Rc::new(on_update);
+    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let is_on: bool = checked.get();
+            let tok: ThemeTokens = use_live_tokens(base_tokens);
+            let (prev_on, prev_key): (bool, ThemeKey) = prev_state.replace((is_on, tok.key()));
+            if prev_on == is_on && prev_key == tok.key() {
+                return;
+            }
+            let live_p: ThemePalette = tok.get_palette();
+            let theme_changed: bool = prev_key != tok.key();
+            let fallback_label: Rc<str> = Rc::clone(&a11y_fallback);
+            let updater: Rc<UpdateFn> = Rc::clone(&update_cb);
+            handle.mutate(move |tree: &mut SceneTree| {
+                updater(tree, is_on, prev_on, tok);
+                if theme_changed && let Some(lbl_node) = tree.get_node_mut(label_node) {
+                    let _: &mut TextStyle = lbl_node
+                        .get_mut_style()
+                        .get_mut_text()
+                        .set_color(live_p.get_foreground());
+                    tree.mark_dirty(label_node, DIRTY_PAINT);
+                }
+                if let Some(row_node) = tree.get_node_mut(row) {
+                    if theme_changed {
+                        let hover_bg: Color = live_p
+                            .interaction_colors(InteractionRole::GhostSurface, false, true, false)
+                            .get_bg();
+                        let mut hover_paint: PaintStyle = row_node.style_ref().get_paint();
+                        let _: &mut PaintStyle = hover_paint.set_background(Some(hover_bg));
+                        let _: &mut SceneNode = row_node.set_hover_style(Some(hover_paint));
+                    }
+                    if let Some(a11y) = row_node.get_mut_a11y().as_mut() {
+                        let _: &mut A11yProps = a11y.set_checked(Some(is_on));
+                    } else {
+                        let mut a11y: A11yProps = A11yProps::new(role, fallback_label.to_string());
+                        let _: &mut A11yProps = a11y.set_checked(Some(is_on));
+                        let _: &mut SceneNode = row_node.set_a11y(Some(a11y));
+                    }
+                }
+            });
+        })
+    });
+    let init_hover_bg: Color = theme_palette
+        .interaction_colors(InteractionRole::GhostSurface, false, true, false)
+        .get_bg();
+    ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+        if let Some(row_node) = tree.get_node_mut(row) {
+            let mut a11y: A11yProps = A11yProps::new(role, a11y_label);
+            let _: &mut A11yProps = a11y.set_checked(Some(init_on));
+            let _: &mut SceneNode = row_node.set_a11y(Some(a11y));
+            let mut hover_paint: PaintStyle = row_node.style_ref().get_paint();
+            let _: &mut PaintStyle = hover_paint.set_background(Some(init_hover_bg));
+            let _: &mut SceneNode = row_node.set_hover_style(Some(hover_paint));
+        }
+        mark_theme_owned(tree, &[row, indicator, inner_mark, label_node]);
+        tree.attach_scope(indicator, scope);
+    });
+    row
+}

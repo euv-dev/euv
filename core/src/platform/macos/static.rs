@@ -49,5 +49,11 @@ pub(crate) static MACOS_CA_GRAVITY_TOP_LEFT_NS: OnceLock<usize> = OnceLock::new(
 /// Guard ensuring the CoreFoundation `AppleInterfaceThemeChangedNotification` distributed observer is installed once.
 pub(crate) static MACOS_THEME_OBSERVER_INSTALLED: AtomicBool = AtomicBool::new(false);
 
+/// Encoded active [`CursorIcon`] code re-applied from `-[EuvImeView cursorUpdate:]` so AppKit does not revert custom cursors.
+pub(crate) static MACOS_ACTIVE_CURSOR_CODE: AtomicU8 = AtomicU8::new(0);
+
+/// Raw `NSWindow*` pointers queued by `windowShouldClose:` / `windowWillClose:` for orderly close dispatch on the next poll tick.
+pub(crate) static MACOS_PENDING_CLOSE_WINDOWS: RwLock<Vec<usize>> = RwLock::const_new(Vec::new());
+
 /// Flag raised by the macOS distributed notification callback when OS light/dark appearance changes.
 pub(crate) static MACOS_SYSTEM_THEME_DIRTY: AtomicBool = AtomicBool::new(false);

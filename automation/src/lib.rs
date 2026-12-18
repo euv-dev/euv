@@ -42,7 +42,12 @@ use std::{
     },
 };
 #[cfg(not(target_arch = "wasm32"))]
-use std::{env::temp_dir, fs, path::PathBuf, time::Instant};
+use std::{
+    env::temp_dir,
+    fs,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(any(debug_assertions, feature = "devtools"))]
 use std::{

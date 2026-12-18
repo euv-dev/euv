@@ -717,7 +717,295 @@ pub(crate) fn mount_settings_adaptive_render_card(
     card_node
 }
 
-/// Mounts a concise Hot Update & Proxy status card using `EuvDescriptions` and linking to the Dynamic OTA studio.
+/// Maps a `ReleaseUpdatePhase` to its concise badge label and semantic tone.
+///
+/// # Arguments
+///
+/// - `ReleaseUpdatePhase` - Current updater phase.
+///
+/// # Returns
+///
+/// - `(&'static str, EuvTone)` - Badge text and semantic color tone.
+fn release_phase_badge(phase: ReleaseUpdatePhase) -> (&'static str, EuvTone) {
+    match phase {
+        ReleaseUpdatePhase::Idle => (SETTINGS_UPD_PHASE_IDLE, EuvTone::Primary),
+        ReleaseUpdatePhase::Checking => (SETTINGS_UPD_PHASE_CHECKING, EuvTone::Primary),
+        ReleaseUpdatePhase::UpToDate => (SETTINGS_UPD_PHASE_UP_TO_DATE, EuvTone::Success),
+        ReleaseUpdatePhase::Available => (SETTINGS_UPD_PHASE_AVAILABLE, EuvTone::Warning),
+        ReleaseUpdatePhase::Downloading => (SETTINGS_UPD_PHASE_DOWNLOADING, EuvTone::Primary),
+        ReleaseUpdatePhase::Verifying => (SETTINGS_UPD_PHASE_VERIFYING, EuvTone::Primary),
+        ReleaseUpdatePhase::ReadyToInstall => (SETTINGS_UPD_PHASE_READY, EuvTone::Success),
+        ReleaseUpdatePhase::AppliedWasm => (SETTINGS_UPD_PHASE_APPLIED, EuvTone::Success),
+        ReleaseUpdatePhase::Installing => (SETTINGS_UPD_PHASE_INSTALLING, EuvTone::Success),
+        ReleaseUpdatePhase::Failed => (SETTINGS_UPD_PHASE_FAILED, EuvTone::Destructive),
+    }
+}
+
+/// Builds the reactive child nodes inside the Settings App Updates body for one snapshot.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+/// - `ThemeTokens` - Active resolved design tokens.
+/// - `&ReleaseUpdateSnapshot` - Current updater snapshot.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted column node describing status, progress, and update actions.
+fn build_settings_update_body(
+    state: &ShowcaseState,
+    tokens: ThemeTokens,
+    snap: &ReleaseUpdateSnapshot,
+) -> NodeId {
+    let palette: ThemePalette = tokens.get_palette();
+    let cur_label: String = format!("v{}", snap.get_current_version());
+    let target_label: String = ReleaseTarget::current().label();
+    let latest_label: String = if snap.get_latest_version().is_empty() {
+        SETTINGS_UPD_NOT_CHECKED.to_string()
+    } else {
+        format!("v{}", snap.get_latest_version())
+    };
+    let wasm_label: String = if snap.get_wasm_version() == 0 {
+        SETTINGS_UPD_BUILTIN.to_string()
+    } else {
+        format!("v{}", snap.get_wasm_version())
+    };
+    let meta_desc: NodeId = EuvDescriptions::new(
+        vec![
+            EuvDescriptionItem::new(SETTINGS_UPD_CUR_KEY.to_string(), cur_label),
+            EuvDescriptionItem::new(SETTINGS_UPD_TARGET_KEY.to_string(), target_label),
+            EuvDescriptionItem::new(SETTINGS_UPD_LATEST_KEY.to_string(), latest_label),
+            EuvDescriptionItem::new(SETTINGS_UPD_WASM_KEY.to_string(), wasm_label),
+        ],
+        tokens,
+    )
+    .columns(2)
+    .bordered(true)
+    .mount();
+    let phase: ReleaseUpdatePhase = snap.get_phase();
+    let (badge_label, badge_tone): (&'static str, EuvTone) = release_phase_badge(phase);
+    let mut status_nodes: Vec<NodeId> =
+        vec![EuvBadge::new(badge_label.to_string(), badge_tone, tokens).mount()];
+    if snap.get_sha256_verified() {
+        status_nodes.push(
+            EuvBadge::new(SETTINGS_UPD_SHA256_OK.to_string(), EuvTone::Success, tokens).mount(),
+        );
+    }
+    let summary_text: String = if !snap.get_error().is_empty() {
+        snap.get_error().clone()
+    } else {
+        snap.get_detail().clone()
+    };
+    let summary_style: Style = style! {
+        Text::Size(Length::Number(13.0))
+        Text::Color(if phase == ReleaseUpdatePhase::Failed {
+            palette.readable_foreground_with(palette.get_destructive(), palette.get_card())
+            } else {
+                palette.readable_foreground_with(palette.get_muted_foreground(), palette.get_card())
+        })
+    };
+    if !summary_text.is_empty() {
+        status_nodes.push(view! {
+            text {
+                style: summary_style
+                { summary_text }
+            }
+        });
+    }
+    let mut progress_nodes: Vec<NodeId> = Vec::new();
+    if matches!(
+        phase,
+        ReleaseUpdatePhase::Downloading | ReleaseUpdatePhase::Verifying
+    ) {
+        let prog_bar: NodeId = view! {
+            EuvProgress {
+                value: snap.progress_fraction()
+                tokens: tokens
+            }
+        };
+        let prog_caption: String = if phase == ReleaseUpdatePhase::Verifying {
+            SETTINGS_UPD_NOTIFY_NOTE.to_string()
+        } else if snap.get_total_bytes() > 0 {
+            format!(
+                "{} · {} / {} ({}%)",
+                snap.get_asset_name(),
+                ReleaseInfo::format_bytes(snap.get_downloaded_bytes()),
+                ReleaseInfo::format_bytes(snap.get_total_bytes()),
+                snap.progress_percent().unwrap_or(0),
+            )
+        } else {
+            format!(
+                "{} · {}",
+                snap.get_asset_name(),
+                ReleaseInfo::format_bytes(snap.get_downloaded_bytes()),
+            )
+        };
+        let caption_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
+            Text::Color(palette.get_muted_foreground())
+        };
+        progress_nodes.push(prog_bar);
+        progress_nodes.push(view! {
+            text {
+                style: caption_style
+                { prog_caption }
+            }
+        });
+    }
+    let mut action_buttons: Vec<NodeId> = Vec::new();
+    let busy: bool = snap.is_busy();
+    if !busy {
+        let st_check: ShowcaseState = state.clone();
+        let on_check = move |_: &Event| {
+            st_check.start_release_update_check();
+        };
+        let check_label: &str = if phase == ReleaseUpdatePhase::Failed && snap.release().is_none() {
+            SETTINGS_UPD_BTN_RETRY
+        } else {
+            SETTINGS_UPD_BTN_CHECK
+        };
+        let install_ready: bool = matches!(
+            phase,
+            ReleaseUpdatePhase::ReadyToInstall | ReleaseUpdatePhase::Installing
+        ) && !snap.get_local_path().is_empty();
+        let check_btn: NodeId = if install_ready {
+            view! {
+                EuvButton {
+                    label: check_label.to_string()
+                    tokens: tokens
+                    outline()
+                    on_click: on_check
+                }
+            }
+        } else {
+            view! {
+                EuvButton {
+                    label: check_label.to_string()
+                    tokens: tokens
+                    on_click: on_check
+                }
+            }
+        };
+        action_buttons.push(check_btn);
+        if snap.get_selection().wasm().is_some() {
+            let st_wasm: ShowcaseState = state.clone();
+            let on_wasm = move |_: &Event| {
+                st_wasm.start_release_download(ReleaseUpdateKind::WasmDynamic);
+            };
+            action_buttons.push(view! {
+                EuvButton {
+                    label: SETTINGS_UPD_BTN_WASM.to_string()
+                    tokens: tokens
+                    secondary()
+                    on_click: on_wasm
+                }
+            });
+        }
+        if let Some(inst) = snap.get_selection().installer() {
+            let st_inst: ShowcaseState = state.clone();
+            let on_inst = move |_: &Event| {
+                st_inst.start_release_download(ReleaseUpdateKind::Installer);
+            };
+            let inst_label: String = format!("{SETTINGS_UPD_BTN_INSTALLER} ({})", inst.get_name(),);
+            action_buttons.push(view! {
+                EuvButton {
+                    label: inst_label
+                    tokens: tokens
+                    outline()
+                    on_click: on_inst
+                }
+            });
+        }
+    } else {
+        let st_cancel: ShowcaseState = state.clone();
+        let on_cancel = move |_: &Event| {
+            st_cancel.cancel_release_download();
+        };
+        action_buttons.push(view! {
+            EuvButton {
+                label: SETTINGS_UPD_BTN_CANCEL.to_string()
+                tokens: tokens
+                outline()
+                on_click: on_cancel
+            }
+        });
+    }
+    if matches!(
+        phase,
+        ReleaseUpdatePhase::ReadyToInstall | ReleaseUpdatePhase::Installing
+    ) && !snap.get_local_path().is_empty()
+    {
+        let st_run: ShowcaseState = state.clone();
+        let on_run = move |_: &Event| {
+            st_run.install_ready_release();
+        };
+        action_buttons.push(view! {
+            EuvButton {
+                label: SETTINGS_UPD_BTN_INSTALL_NOW.to_string()
+                tokens: tokens
+                on_click: on_run
+            }
+        });
+    }
+    if snap.get_wasm_version() > 0 {
+        let st_restore: ShowcaseState = state.clone();
+        let on_restore = move |_: &Event| {
+            st_restore.restore_release_wasm();
+        };
+        action_buttons.push(view! {
+            EuvButton {
+                label: SETTINGS_UPD_BTN_RESTORE.to_string()
+                tokens: tokens
+                outline()
+                on_click: on_restore
+            }
+        });
+    }
+    if let Some(rel) = snap.release()
+        && !rel.get_html_url().is_empty()
+    {
+        let rel_url: String = rel.get_html_url().clone();
+        let on_rel = move |_: &Event| {
+            let _: bool = SystemCapabilities::open_external_url(&rel_url);
+        };
+        action_buttons.push(view! {
+            EuvButton {
+                label: SETTINGS_UPD_BTN_OPEN_RELEASE.to_string()
+                tokens: tokens
+                outline()
+                on_click: on_rel
+            }
+        });
+    }
+    let body_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_SM))
+    };
+    let status_row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Wrap(FlexWrap::Wrap)
+        Space::Gap(Length::Number(SPACE_XS))
+    };
+    let mut actions_row: EuvActionRow = EuvActionRow::new();
+    let _: &mut EuvActionRow = actions_row.set_children(action_buttons);
+    let actions_node: NodeId = actions_row.mount();
+    view! {
+        column {
+            style: body_style
+            { meta_desc }
+            row {
+                style: status_row_style
+                ..status_nodes
+            }
+            ..progress_nodes
+            { actions_node }
+        }
+    }
+}
+
+/// Mounts the App Updates & Hot Update settings card wired to `ReleaseUpdateController` and proxy config.
 ///
 /// # Arguments
 ///
@@ -728,6 +1016,8 @@ pub(crate) fn mount_settings_adaptive_render_card(
 ///
 /// - `NodeId` - Mounted hot-update status card handle.
 pub(crate) fn mount_settings_hot_update_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
     let config_spec: HotUpdateProxyConfig = UpdateClientConfig::resolve_proxy_env();
     let proxy_label: &str = config_spec
         .proxy_url_str()
@@ -749,6 +1039,33 @@ pub(crate) fn mount_settings_hot_update_card(state: &ShowcaseState, tokens: Them
     .columns(3)
     .bordered(true)
     .mount();
+    let mut ctx: Context = Context::current();
+    let host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+    };
+    let update_host: NodeId = ctx.view(host_style);
+    let snap_sig: Signal<ReleaseUpdateSnapshot> = state.get_release_update_snapshot();
+    let st_bind: ShowcaseState = state.clone();
+    ctx.bind_children(update_host, move || {
+        let snap: ReleaseUpdateSnapshot = snap_sig.get();
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        vec![build_settings_update_body(&st_bind, live_tok, &snap)]
+    });
+    let slot_box_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Space::Padding(Edges::all(SPACE_SM))
+        Paint::Background(palette.get_muted())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(Length::Number(geometry.get_radius_md()))
+    };
+    let slot_text_style: Style = style! {
+        Text::Size(Length::Number(12.0))
+        Text::Color(palette.readable_foreground_with(
+            palette.get_muted_foreground(),
+            palette.get_muted(),
+        ))
+    };
     let route_sig: Signal<String> = state.get_route();
     let on_open_dynamic = move |_: &Event| {
         let _: bool = route_sig.set_if_changed(ROUTE_DYNAMIC.to_string());
@@ -758,6 +1075,17 @@ pub(crate) fn mount_settings_hot_update_card(state: &ShowcaseState, tokens: Them
             title: SETTINGS_HOT_UPDATE_TITLE.to_string()
             tokens: tokens
             subtitle: SETTINGS_HOT_UPDATE_SUB
+            { update_host }
+            slot {
+                id: RELEASE_HOT_UPDATE_SLOT
+                row {
+                    style: slot_box_style
+                    text {
+                        style: slot_text_style
+                        { SETTINGS_UPD_SLOT_FALLBACK }
+                    }
+                }
+            }
             { ota_desc }
             EuvActionRow {
                 EuvButton {

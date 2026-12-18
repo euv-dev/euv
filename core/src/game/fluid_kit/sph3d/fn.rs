@@ -592,11 +592,11 @@ pub(crate) fn clamp_sph_position(
     let dmax: Vec3 = config.get_domain_max();
     let mut cur: Vec3 = sph_project_vec3(pos, mode);
     cur = Vec3::new(
-        cur.get_x().clamp(dmin.get_x(), dmax.get_x()),
-        cur.get_y().clamp(dmin.get_y(), dmax.get_y()),
+        safe_clamp_f32(cur.get_x(), dmin.get_x(), dmax.get_x()),
+        safe_clamp_f32(cur.get_y(), dmin.get_y(), dmax.get_y()),
         match mode {
             FluidDomainMode::Dim2 => 0.0,
-            FluidDomainMode::Dim3 => cur.get_z().clamp(dmin.get_z(), dmax.get_z()),
+            FluidDomainMode::Dim3 => safe_clamp_f32(cur.get_z(), dmin.get_z(), dmax.get_z()),
         },
     );
     for &collider in colliders.iter() {

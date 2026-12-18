@@ -153,6 +153,8 @@ pub(crate) struct ScrollChildIndex {
     pub(crate) occupied: bool,
     /// Owning `SceneTree` address preventing cross-tree aliasing.
     pub(crate) tree_ptr: usize,
+    /// Tree topology revision at build time so middle-child replacement/reordering invalidates the index.
+    pub(crate) topology_revision: u64,
     /// Clipped container handle whose direct children are indexed.
     pub(crate) container_id: NodeId,
     /// Direct child count at build time for O(1) structural validation.

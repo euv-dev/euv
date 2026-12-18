@@ -1283,6 +1283,45 @@ impl SceneTree {
         }
         self.clear_subtree_hover(parent);
         let parent_idx: usize = parent.as_usize();
+        if !self.get_full_damage_pending() {
+            let old_count: usize = self.get_topology()[parent_idx].get_child_count() as usize;
+            let keep_set: Option<HashSet<NodeId>> = if old_count > 64 && new_children.len() > 64 {
+                Some(new_children.iter().copied().collect())
+            } else {
+                None
+            };
+            let mut cur_child: u32 = self.get_topology()[parent_idx].get_first_child();
+            while cur_child != NODE_INDEX_NONE {
+                let child_slot: usize = cur_child as usize;
+                let next_child: u32 = self
+                    .get_topology()
+                    .get(child_slot)
+                    .map_or(NODE_INDEX_NONE, NodeTopology::get_next_sibling);
+                let old_id_opt: Option<NodeId> =
+                    self.get_nodes()
+                        .get(child_slot)
+                        .and_then(|node: &SceneNode| {
+                            if node.get_alive() {
+                                Some(NodeId::new(cur_child, node.get_generation()))
+                            } else {
+                                None
+                            }
+                        });
+                if let Some(old_child) = old_id_opt {
+                    let is_kept: bool = match keep_set.as_ref() {
+                        Some(set) => set.contains(&old_child),
+                        None => new_children.contains(&old_child),
+                    };
+                    if !is_kept {
+                        self.record_subtree_logical_damage(old_child);
+                        if self.get_full_damage_pending() {
+                            break;
+                        }
+                    }
+                }
+                cur_child = next_child;
+            }
+        }
         self.unlink_all_children_at(parent_idx);
         for child in new_children.iter().copied() {
             if child == parent || self.get_node(child).is_none() {
@@ -1291,7 +1330,19 @@ impl SceneTree {
             let child_idx: usize = child.as_usize();
             let prev_parent: u32 = self.get_topology()[child_idx].get_parent();
             if prev_parent != NODE_INDEX_NONE {
+                let prev_parent_id: Option<NodeId> = self
+                    .get_nodes()
+                    .get(child_idx)
+                    .and_then(SceneNode::parent_id);
+                if prev_parent as usize != parent_idx {
+                    self.record_subtree_logical_damage(child);
+                }
                 self.unlink_child_at(prev_parent as usize, child_idx);
+                if let Some(old_parent_id) = prev_parent_id
+                    && old_parent_id != parent
+                {
+                    self.mark_dirty(old_parent_id, DIRTY_CHILDREN_CHANGE_MASK);
+                }
             }
             self.link_child_tail_at(parent_idx, parent, child_idx);
         }
@@ -1329,10 +1380,21 @@ impl SceneTree {
         if self.get_topology()[old_idx].get_parent() != parent_idx as u32 {
             return false;
         }
+        self.record_subtree_logical_damage(old_child);
         self.clear_subtree_hover(old_child);
         let prev_parent: u32 = self.get_topology()[new_idx].get_parent();
         if prev_parent != NODE_INDEX_NONE {
+            let prev_parent_id: Option<NodeId> =
+                self.get_nodes().get(new_idx).and_then(SceneNode::parent_id);
+            if prev_parent as usize != parent_idx {
+                self.record_subtree_logical_damage(new_child);
+            }
             self.unlink_child_at(prev_parent as usize, new_idx);
+            if let Some(old_parent_id) = prev_parent_id
+                && old_parent_id != parent
+            {
+                self.mark_dirty(old_parent_id, DIRTY_CHILDREN_CHANGE_MASK);
+            }
         }
         let old_topo: NodeTopology = self.get_topology()[old_idx];
         let prev: u32 = old_topo.get_prev_sibling();
@@ -1803,7 +1865,6 @@ impl SceneTree {
         }
         let parent_idx: usize = parent.as_usize();
         let old_children: Vec<NodeId> = self.children_vec(parent);
-        self.unlink_all_children_at(parent_idx);
         if new_children.is_empty() {
             for old_child in old_children.into_iter() {
                 self.dispose_subtree(old_child);
@@ -1822,6 +1883,7 @@ impl SceneTree {
                 }
             }
         }
+        self.unlink_all_children_at(parent_idx);
         for child in new_children.into_iter() {
             if child == parent
                 || self.get_node(child).is_none()
@@ -1832,7 +1894,19 @@ impl SceneTree {
             let child_idx: usize = child.as_usize();
             let prev_parent: u32 = self.get_topology()[child_idx].get_parent();
             if prev_parent != NODE_INDEX_NONE {
+                let prev_parent_id: Option<NodeId> = self
+                    .get_nodes()
+                    .get(child_idx)
+                    .and_then(SceneNode::parent_id);
+                if prev_parent as usize != parent_idx {
+                    self.record_subtree_logical_damage(child);
+                }
                 self.unlink_child_at(prev_parent as usize, child_idx);
+                if let Some(old_parent_id) = prev_parent_id
+                    && old_parent_id != parent
+                {
+                    self.mark_dirty(old_parent_id, DIRTY_CHILDREN_CHANGE_MASK);
+                }
             }
             self.link_child_tail_at(parent_idx, parent, child_idx);
         }
@@ -1925,7 +1999,9 @@ impl SceneTree {
         let border_shrank: bool = prev.get_border().get_width() > next.get_border().get_width();
         let focus_removed: bool =
             prev.focus_ring_border().is_some() && next.focus_ring_border().is_none();
-        let opacity_toggled_zero: bool = (prev.get_opacity() > 0.0) != (next.get_opacity() > 0.0);
+        let opacity_toggled_zero: bool = (prev.get_opacity() > 0.001)
+            != (next.get_opacity() > 0.001)
+            || (prev.get_opacity() > 0.0) != (next.get_opacity() > 0.0);
         let flag_value: bool = shadow_changed || transform_changed;
         let is_matched: bool = border_shrank || focus_removed;
         let ab: bool = flag_value || is_matched;
@@ -1968,22 +2044,38 @@ impl SceneTree {
             None
         };
         let pre_paint: bool = Self::needs_pre_paint_damage(prev.paint_ref(), next.paint_ref());
-        if pre_paint {
-            let opacity_toggled_zero: bool =
-                (prev.paint_ref().get_opacity() > 0.0) != (next.paint_ref().get_opacity() > 0.0);
-            if opacity_toggled_zero && has_children {
-                self.record_subtree_logical_damage(id);
-            } else {
-                self.record_node_logical_damage(id);
-            }
+        let display_hiding: bool = prev.layout_ref().get_display() != Display::None
+            && next.layout_ref().get_display() == Display::None;
+        let position_changed: bool =
+            prev.layout_ref().get_position() != next.layout_ref().get_position();
+        let overflow_tightened: bool = prev.layout_ref().get_overflow() == Overflow::Visible
+            && next.layout_ref().get_overflow() != Overflow::Visible;
+        let transform_changed: bool =
+            prev.paint_ref().get_transform() != next.paint_ref().get_transform();
+        let opacity_changed: bool =
+            prev.paint_ref().get_opacity().to_bits() != next.paint_ref().get_opacity().to_bits();
+        let opacity_toggled_zero: bool = (prev.paint_ref().get_opacity() > 0.001)
+            != (next.paint_ref().get_opacity() > 0.001)
+            || (prev.paint_ref().get_opacity() > 0.0) != (next.paint_ref().get_opacity() > 0.0);
+        let subtree_damage_needed: bool = has_children
+            && (display_hiding
+                || position_changed
+                || overflow_tightened
+                || transform_changed
+                || opacity_toggled_zero
+                || (opacity_changed && prev.layout_ref().get_overflow() == Overflow::Visible));
+        let layout_changed_pre: bool = display_hiding || position_changed;
+        let single_damage_pre: bool = pre_paint || layout_changed_pre;
+        if subtree_damage_needed {
+            self.record_subtree_logical_damage(id);
+        } else if single_damage_pre || overflow_tightened {
+            self.record_node_logical_damage(id);
         }
         let hiding_now: bool = next.layout_ref().get_display() == Display::None
             || next.paint_ref().get_opacity() <= 0.001
             || next.paint_ref().get_pointer_events() == PointerEvents::None;
         let prev_z: i32 = prev.layout_ref().get_z_index();
         let next_z: i32 = next.layout_ref().get_z_index();
-        let transform_changed: bool =
-            prev.paint_ref().get_transform() != next.paint_ref().get_transform();
         let next_paint: PaintStyle = *next.paint_ref();
         let layout_or_text_changed: bool = (dirty_mask & (DIRTY_LAYOUT | DIRTY_TEXT)) != 0;
         let next_sigs: Option<(u64, u64)> = if layout_or_text_changed {
@@ -2119,21 +2211,47 @@ impl SceneTree {
     /// - `NodeId` - Target text node handle.
     /// - `String` - Replacement text string.
     pub fn set_text(&mut self, id: NodeId, text: String) {
+        let pre_damage: bool = self.get_node(id).is_some_and(|node: &SceneNode| {
+            let layout: &LayoutStyle = node.style_ref().layout_ref();
+            let lb: LayoutBox = node.get_layout_box();
+            let rb: Rect = lb.get_bounds();
+            let cs: Size = lb.get_content_size();
+            matches!(node.get_kind(), NodeKind::Text(current) if *current != text)
+                && Self::has_definite_text_box(layout)
+                && layout.get_overflow() == Overflow::Visible
+                && node.style_ref().text_ref().get_overflow() != TextOverflow::Clip
+                && (cs.get_width() > rb.get_width() || cs.get_height() > rb.get_height())
+        });
+        if pre_damage {
+            self.record_node_logical_damage(id);
+        }
         let (changed, fixed_size): (bool, bool) = match self.get_node_mut(id) {
             Some(node) => {
                 let layout: &LayoutStyle = node.style_ref().layout_ref();
+                let text_ov: TextOverflow = node.style_ref().text_ref().get_overflow();
+                let ov_visible: bool = layout.get_overflow() == Overflow::Visible;
                 let has_fixed: bool = Self::has_definite_text_box(layout);
-                match node.get_mut_kind() {
+                let clear_cs: bool = has_fixed
+                    && (text_ov == TextOverflow::Wrap || text.as_bytes().contains(&b'\n'));
+                let mut clear_from_old: bool = false;
+                let did_change: bool = match node.get_mut_kind() {
                     NodeKind::Text(current) => {
                         if *current == text {
-                            (false, has_fixed)
+                            false
                         } else {
+                            clear_from_old = has_fixed && current.as_bytes().contains(&b'\n');
                             *current = text;
-                            (true, has_fixed)
+                            true
                         }
                     }
-                    _ => (false, false),
+                    _ => false,
+                };
+                if did_change && (clear_cs || clear_from_old) {
+                    let _: &mut LayoutBox =
+                        node.get_mut_layout_box().set_content_size(Size::default());
                 }
+                let keep_fixed: bool = has_fixed && !(ov_visible && pre_damage);
+                (did_change, keep_fixed)
             }
             None => (false, false),
         };
@@ -2183,22 +2301,48 @@ impl SceneTree {
     /// - `NodeId` - Target text node handle.
     /// - `&str` - Replacement text slice.
     pub fn set_text_str(&mut self, id: NodeId, text: &str) {
+        let pre_damage: bool = self.get_node(id).is_some_and(|node: &SceneNode| {
+            let layout: &LayoutStyle = node.style_ref().layout_ref();
+            let lb: LayoutBox = node.get_layout_box();
+            let rb: Rect = lb.get_bounds();
+            let cs: Size = lb.get_content_size();
+            matches!(node.get_kind(), NodeKind::Text(current) if current.as_str() != text)
+                && Self::has_definite_text_box(layout)
+                && layout.get_overflow() == Overflow::Visible
+                && node.style_ref().text_ref().get_overflow() != TextOverflow::Clip
+                && (cs.get_width() > rb.get_width() || cs.get_height() > rb.get_height())
+        });
+        if pre_damage {
+            self.record_node_logical_damage(id);
+        }
         let (changed, fixed_size): (bool, bool) = match self.get_node_mut(id) {
             Some(node) => {
                 let layout: &LayoutStyle = node.style_ref().layout_ref();
+                let text_ov: TextOverflow = node.style_ref().text_ref().get_overflow();
+                let ov_visible: bool = layout.get_overflow() == Overflow::Visible;
                 let has_fixed: bool = Self::has_definite_text_box(layout);
-                match node.get_mut_kind() {
+                let clear_cs: bool = has_fixed
+                    && (text_ov == TextOverflow::Wrap || text.as_bytes().contains(&b'\n'));
+                let mut clear_from_old: bool = false;
+                let did_change: bool = match node.get_mut_kind() {
                     NodeKind::Text(current) => {
                         if current.as_str() == text {
-                            (false, has_fixed)
+                            false
                         } else {
+                            clear_from_old = has_fixed && current.as_bytes().contains(&b'\n');
                             current.clear();
                             current.push_str(text);
-                            (true, has_fixed)
+                            true
                         }
                     }
-                    _ => (false, false),
+                    _ => false,
+                };
+                if did_change && (clear_cs || clear_from_old) {
+                    let _: &mut LayoutBox =
+                        node.get_mut_layout_box().set_content_size(Size::default());
                 }
+                let keep_fixed: bool = has_fixed && !(ov_visible && pre_damage);
+                (did_change, keep_fixed)
             }
             None => (false, false),
         };
@@ -2222,17 +2366,42 @@ impl SceneTree {
     where
         CallbackFn: FnOnce(&mut String),
     {
+        let pre_damage: bool = self.get_node(id).is_some_and(|node: &SceneNode| {
+            let layout: &LayoutStyle = node.style_ref().layout_ref();
+            let lb: LayoutBox = node.get_layout_box();
+            let rb: Rect = lb.get_bounds();
+            let cs: Size = lb.get_content_size();
+            Self::has_definite_text_box(layout)
+                && layout.get_overflow() == Overflow::Visible
+                && node.style_ref().text_ref().get_overflow() != TextOverflow::Clip
+                && (cs.get_width() > rb.get_width() || cs.get_height() > rb.get_height())
+        });
+        if pre_damage {
+            self.record_node_logical_damage(id);
+        }
         let (updated, fixed_size): (bool, bool) = match self.get_node_mut(id) {
             Some(node) => {
                 let layout: &LayoutStyle = node.style_ref().layout_ref();
+                let text_ov: TextOverflow = node.style_ref().text_ref().get_overflow();
+                let ov_visible: bool = layout.get_overflow() == Overflow::Visible;
                 let has_fixed: bool = Self::has_definite_text_box(layout);
-                match node.get_mut_kind() {
+                let mut clear_from_nl: bool = false;
+                let did_update: bool = match node.get_mut_kind() {
                     NodeKind::Text(current) => {
+                        let old_nl: bool = has_fixed && current.as_bytes().contains(&b'\n');
                         mutate(current);
-                        (true, has_fixed)
+                        clear_from_nl =
+                            old_nl || (has_fixed && current.as_bytes().contains(&b'\n'));
+                        true
                     }
-                    _ => (false, false),
+                    _ => false,
+                };
+                if did_update && has_fixed && (text_ov == TextOverflow::Wrap || clear_from_nl) {
+                    let _: &mut LayoutBox =
+                        node.get_mut_layout_box().set_content_size(Size::default());
                 }
+                let keep_fixed: bool = has_fixed && !(ov_visible && pre_damage);
+                (did_update, keep_fixed)
             }
             None => (false, false),
         };
@@ -3101,7 +3270,8 @@ impl SceneTree {
     #[must_use]
     pub(crate) fn node_conservative_logical_rect(&self, id: NodeId) -> Option<Rect> {
         let node: &SceneNode = self.get_node(id)?;
-        let raw_bounds: Rect = node.get_layout_box().get_bounds();
+        let layout_box: LayoutBox = node.get_layout_box();
+        let mut raw_bounds: Rect = layout_box.get_bounds();
         if raw_bounds.get_width() <= 0.0 || raw_bounds.get_height() <= 0.0 {
             return Some(Rect::default());
         }
@@ -3125,6 +3295,39 @@ impl SceneTree {
         } else {
             4.0_f32.max(focus_pad)
         };
+        if matches!(node.get_kind(), NodeKind::Text(_) | NodeKind::Input(_)) {
+            let text_style: &TextStyle = style.text_ref();
+            margin = margin.max(text_style.get_font_size() * 0.5 + 4.0);
+            if style.layout_ref().get_overflow() == Overflow::Visible
+                && text_style.get_overflow() != TextOverflow::Clip
+            {
+                let cb: Rect = layout_box.get_content_bounds();
+                if cb.get_width() > 0.0 && cb.get_height() > 0.0 {
+                    raw_bounds = raw_bounds.union(cb);
+                }
+                let cs: Size = layout_box.get_content_size();
+                if cs.get_width() > 0.0 && cs.get_height() > 0.0 {
+                    let ref_rect: Rect = if cb.get_width() > 0.0 { cb } else { raw_bounds };
+                    let extra_w: f32 = (cs.get_width() - ref_rect.get_width()).max(0.0);
+                    let origin_x: f32 = match text_style.get_align() {
+                        TextAlign::Left => ref_rect.get_x(),
+                        TextAlign::Center => ref_rect.get_x() - extra_w * 0.5,
+                        TextAlign::Right => ref_rect.get_x() - extra_w,
+                    };
+                    let origin_y: f32 = if cb.get_height() > 0.0 {
+                        cb.get_y()
+                    } else {
+                        raw_bounds.get_y()
+                    };
+                    raw_bounds = raw_bounds.union(Rect::new(
+                        origin_x,
+                        origin_y,
+                        cs.get_width(),
+                        cs.get_height(),
+                    ));
+                }
+            }
+        }
         if let Some(shadow) = paint.box_shadow() {
             let blur_sigma: f32 = (shadow.get_blur_radius().max(0.5) * 0.5).clamp(0.75, 48.0);
             let blur_pad: f32 = (blur_sigma * 3.0).ceil() + 4.0;
@@ -3279,18 +3482,13 @@ impl SceneTree {
     /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Subtree root handle.
     fn record_subtree_logical_damage(&mut self, root: NodeId) {
-        if self.get_full_damage_pending() {
+        if self.get_full_damage_pending() || self.get_node(root).is_none() {
             return;
         }
-        let mut stack: Vec<NodeId> = vec![root];
+        let root_idx: usize = root.as_usize();
+        let mut cur_idx: usize = root_idx;
         let mut visited: usize = 0;
-        while let Some(current) = stack.pop() {
-            let Some(raw_bounds) = self
-                .get_node(current)
-                .map(|node: &SceneNode| node.layout_box_ref().get_bounds())
-            else {
-                continue;
-            };
+        loop {
             visited += 1;
             if visited > DIRTY_PAINT_FULL_THRESHOLD {
                 self.set_full_damage_pending(true);
@@ -3298,14 +3496,52 @@ impl SceneTree {
                 self.get_mut_extra_logical_damage().clear();
                 return;
             }
-            for child in self.children_iter(current) {
-                stack.push(child);
-            }
-            if raw_bounds.get_width() > 0.0 && raw_bounds.get_height() > 0.0 {
-                self.record_node_logical_damage(current);
+            let cur_info: Option<(NodeId, Rect)> =
+                self.get_nodes().get(cur_idx).and_then(|node: &SceneNode| {
+                    if node.get_alive() {
+                        Some((
+                            NodeId::new(cur_idx as u32, node.get_generation()),
+                            node.layout_box_ref().get_bounds(),
+                        ))
+                    } else {
+                        None
+                    }
+                });
+            if let Some((cur_id, raw_bounds)) = cur_info
+                && raw_bounds.get_width() > 0.0
+                && raw_bounds.get_height() > 0.0
+            {
+                self.record_node_logical_damage(cur_id);
                 if self.get_full_damage_pending() {
                     return;
                 }
+            }
+            let first_child: u32 = self
+                .get_topology()
+                .get(cur_idx)
+                .map_or(NODE_INDEX_NONE, NodeTopology::get_first_child);
+            if first_child != NODE_INDEX_NONE {
+                cur_idx = first_child as usize;
+                continue;
+            }
+            loop {
+                if cur_idx == root_idx {
+                    return;
+                }
+                let (next_sib, parent_u32): (u32, u32) = self
+                    .get_topology()
+                    .get(cur_idx)
+                    .map_or((NODE_INDEX_NONE, NODE_INDEX_NONE), |topo: &NodeTopology| {
+                        (topo.get_next_sibling(), topo.get_parent())
+                    });
+                if next_sib != NODE_INDEX_NONE {
+                    cur_idx = next_sib as usize;
+                    break;
+                }
+                if parent_u32 == NODE_INDEX_NONE {
+                    return;
+                }
+                cur_idx = parent_u32 as usize;
             }
         }
     }
@@ -3616,6 +3852,42 @@ impl SceneTree {
             error_boundaries, ..
         } = self;
         error_boundaries.len()
+    }
+
+    /// Returns read-only `(node_id, name, telemetry, last_fault)` snapshots for all live non-disposed error boundaries, sorted by `NodeId::get_index()`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(NodeId, String, ErrorBoundaryTelemetry, Option<FaultRecord>)>` - Ordered active error boundary snapshots.
+    #[must_use]
+    pub fn error_boundary_snapshots(
+        &self,
+    ) -> Vec<(NodeId, String, ErrorBoundaryTelemetry, Option<FaultRecord>)> {
+        let Self {
+            error_boundaries, ..
+        } = self;
+        let mut snapshots: Vec<(NodeId, String, ErrorBoundaryTelemetry, Option<FaultRecord>)> =
+            Vec::with_capacity(error_boundaries.len());
+        for (&node_id, tripper) in error_boundaries.iter() {
+            if tripper.is_disposed() {
+                continue;
+            }
+            let ErrorBoundaryTripper { boundary, .. } = tripper.as_ref();
+            if let Ok(guard) = boundary.try_borrow() {
+                snapshots.push((
+                    node_id,
+                    guard.get_name().clone(),
+                    guard.telemetry(),
+                    guard.last_fault().cloned(),
+                ));
+            }
+        }
+        snapshots.sort_by_key(
+            |entry: &(NodeId, String, ErrorBoundaryTelemetry, Option<FaultRecord>)| {
+                entry.0.get_index()
+            },
+        );
+        snapshots
     }
 
     /// Registers an error boundary tripper on `host`.
@@ -4425,14 +4697,18 @@ impl SceneTree {
         let ancestor_clear: u16 = DIRTY_SUBTREE_PAINT | DIRTY_SUBTREE_COMPOSITE;
         for step_index in 0..dirty_len {
             let nid: NodeId = self.get_dirty_paint_nodes()[step_index];
-            let mut parent_opt: Option<NodeId> = match self.get_node_mut(nid) {
+            let (alive_match, mut parent_opt): (bool, Option<NodeId>) = match self.get_node_mut(nid)
+            {
                 Some(node) => {
                     node.get_mut_dirty().remove(clear_mask);
-                    node.parent_id()
+                    (true, node.parent_id())
                 }
-                None => None,
+                None => (false, None),
             };
-            if let Some(meta) = self.get_mut_meta().get_mut(nid.get_index() as usize) {
+            if alive_match
+                && let Some(meta) = self.get_mut_meta().get_mut(nid.get_index() as usize)
+                && meta.get_generation() == nid.get_generation()
+            {
                 let next_dirty: u16 = meta.get_dirty() & !clear_mask;
                 let next_flags: u16 = meta.get_flags() & !NODE_FLAG_IN_DIRTY_PAINT_QUEUE;
                 let _: &mut NodeMeta = meta.set_dirty(next_dirty).set_flags(next_flags);
@@ -6871,7 +7147,6 @@ impl SceneHandle {
                 }
                 let parent_idx: usize = parent.as_usize();
                 let old_children: Vec<NodeId> = tree.children_vec(parent);
-                tree.unlink_all_children_at(parent_idx);
                 let mut all_scopes: Vec<Scope> = Vec::new();
                 let mut all_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> = Vec::new();
                 if new_children.is_empty() {
@@ -6901,6 +7176,7 @@ impl SceneHandle {
                         }
                     }
                 }
+                tree.unlink_all_children_at(parent_idx);
                 for child in new_children.into_iter() {
                     if child == parent || tree.get_node(child).is_none() {
                         continue;
@@ -6908,7 +7184,19 @@ impl SceneHandle {
                     let child_idx: usize = child.as_usize();
                     let prev_parent: u32 = tree.get_topology()[child_idx].get_parent();
                     if prev_parent != NODE_INDEX_NONE {
+                        let prev_parent_id: Option<NodeId> = tree
+                            .get_nodes()
+                            .get(child_idx)
+                            .and_then(SceneNode::parent_id);
+                        if prev_parent as usize != parent_idx {
+                            tree.record_subtree_logical_damage(child);
+                        }
                         tree.unlink_child_at(prev_parent as usize, child_idx);
+                        if let Some(old_parent_id) = prev_parent_id
+                            && old_parent_id != parent
+                        {
+                            tree.mark_dirty(old_parent_id, DIRTY_CHILDREN_CHANGE_MASK);
+                        }
                     }
                     tree.link_child_tail_at(parent_idx, parent, child_idx);
                 }
@@ -6960,9 +7248,6 @@ impl SceneHandle {
     pub fn remove_and_dispose_child(&self, parent: NodeId, child: NodeId) {
         let (scopes, observers): DisposedSubtreePayload = self.with_write(
             |tree: &mut SceneTree| {
-                if tree.get_node(parent).is_some() && tree.get_node(child).is_some() {
-                    tree.unlink_child_at(parent.as_usize(), child.as_usize());
-                }
                 let out: DisposedSubtreePayload = tree.dispose_subtree_collect(child);
                 tree.mark_dirty(parent, DIRTY_CHILDREN_CHANGE_MASK);
                 out
@@ -7014,6 +7299,7 @@ impl SceneHandle {
                     false
                 };
                 if changed {
+                    tree.record_subtree_logical_damage(root);
                     tree.clear_subtree_hover(root);
                     tree.mark_dirty(root, DIRTY_LAYOUT | DIRTY_PAINT);
                 }
@@ -8746,8 +9032,11 @@ impl Context {
                         fault_signal.set(Some(record));
                     });
                 });
-            let tripper: Rc<ErrorBoundaryTripper> =
-                Rc::new(ErrorBoundaryTripper::new(Rc::clone(&disposed), trip_fn));
+            let tripper: Rc<ErrorBoundaryTripper> = Rc::new(ErrorBoundaryTripper::new(
+                Rc::clone(&disposed),
+                Rc::clone(&boundary_state),
+                trip_fn,
+            ));
             handle.register_error_boundary(host, Rc::clone(&tripper));
             let cleanup_handle: SceneHandle = handle.clone();
             let cleanup_disposed: Rc<Cell<bool>> = Rc::clone(&disposed);

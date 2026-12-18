@@ -4029,12 +4029,74 @@ impl Bvh3D {
         ];
         let t_max_4: [f32; 4] = [t_max; 4];
         let mut stack: [(u32, u8); 64] = [(0, 0); 64];
+        let mut s_stack: [u32; 64] = [0; 64];
         let mut sp: usize = 0;
         let mut cur_idx: usize = 0;
         let mut cur_mask: u8 = active_mask;
         loop {
             cur_mask &= active_mask;
-            if cur_mask != 0 {
+            if cur_mask.count_ones() == 1 {
+                let ray_idx: usize = cur_mask.trailing_zeros() as usize;
+                let orig_r: [f32; 3] = [pkt.ox[ray_idx], pkt.oy[ray_idx], pkt.oz[ray_idx]];
+                let dir_r: [f32; 3] = [pkt.dx[ray_idx], pkt.dy[ray_idx], pkt.dz[ray_idx]];
+                let inv_r: [f32; 3] = [pkt.ix[ray_idx], pkt.iy[ray_idx], pkt.iz[ray_idx]];
+                let neg_r: [f32; 3] = [neg_oi[0][ray_idx], neg_oi[1][ray_idx], neg_oi[2][ray_idx]];
+                let mut s_sp: usize = 0;
+                let mut s_cur: usize = cur_idx;
+                let mut hit_single: bool = false;
+                loop {
+                    // SAFETY: Every root or pushed index lies within `bvh4_nodes`.
+                    let sn: &Bvh4Node = unsafe { bvh4_nodes.get_unchecked(s_cur) };
+                    let (_, mut smask): ([f32; 4], u32) =
+                        sn.intersect_4(inv_r, neg_r, t_min, t_max);
+                    let mut next_s: u32 = u32::MAX;
+                    while smask != 0 {
+                        let char_item: usize = smask.trailing_zeros() as usize;
+                        smask &= smask - 1;
+                        let lc: usize = sn.leaf_count[char_item] as usize;
+                        if lc > 0 {
+                            let first_pkt: usize = sn.child[char_item] as usize;
+                            for pkt_i in first_pkt..(first_pkt + lc) {
+                                // SAFETY: Leaf packet ranges are validated during BVH build.
+                                let tp: &BvhTri4 = unsafe { leaf_packets.get_unchecked(pkt_i) };
+                                let hit_tri: u32 = tp.intersect_any_4(orig_r, dir_r, t_min, t_max);
+                                if hit_tri != u32::MAX {
+                                    *cached_tri = hit_tri;
+                                    hit_single = true;
+                                    break;
+                                }
+                            }
+                            if hit_single {
+                                break;
+                            }
+                        } else if next_s == u32::MAX {
+                            next_s = sn.child[char_item];
+                        } else if s_sp < 64 {
+                            s_stack[s_sp] = sn.child[char_item];
+                            s_sp += 1;
+                        }
+                    }
+                    if hit_single {
+                        break;
+                    }
+                    if next_s != u32::MAX {
+                        s_cur = next_s as usize;
+                    } else if s_sp > 0 {
+                        s_sp -= 1;
+                        s_cur = s_stack[s_sp] as usize;
+                    } else {
+                        break;
+                    }
+                }
+                if hit_single {
+                    let bit: u8 = 1_u8 << ray_idx;
+                    occluded |= bit;
+                    active_mask &= !bit;
+                    if active_mask == 0 {
+                        return occluded;
+                    }
+                }
+            } else if cur_mask != 0 {
                 // SAFETY: Every root or pushed index lies within `bvh4_nodes`.
                 let item_count: &Bvh4Node = unsafe { bvh4_nodes.get_unchecked(cur_idx) };
                 let vcnt: usize = item_count.valid_count as usize;

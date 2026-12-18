@@ -1464,10 +1464,16 @@ pub(crate) fn active_webview_sheet_target() -> Option<(String, String)> {
     })
 }
 
-/// Clears recorded `open_external_url` and `open_webview_sheet_bridge` telemetry for isolated test runs.
+/// Clears recorded `open_external_url`, notification, installer, and `open_webview_sheet_bridge` telemetry for isolated test runs.
 pub(crate) fn clear_link_action_history() {
     if let Some(mut ext_guard) = safe_rwlock_write(&LAST_EXTERNAL_URL) {
         *ext_guard = None;
+    }
+    if let Some(mut notif_guard) = safe_rwlock_write(&LAST_PROGRESS_NOTIFICATION) {
+        *notif_guard = None;
+    }
+    if let Some(mut inst_guard) = safe_rwlock_write(&LAST_INSTALL_PACKAGE_PATH) {
+        *inst_guard = None;
     }
     LAST_WEBVIEW_SHEET.with(|cell: &RefCell<Option<(String, String)>>| {
         if let Ok(mut wv_guard) = cell.try_borrow_mut() {
@@ -1484,4 +1490,378 @@ pub(crate) fn clear_link_action_history() {
             *state_guard = WebViewNativeLifecycle::default();
         }
     });
+}
+
+/// Sanitizes a pipe-delimited native-action header field by stripping delimiters and control characters.
+///
+/// # Arguments
+///
+/// - `&str` - Raw field text.
+///
+/// # Returns
+///
+/// - `String` - Single-line text safe for `|`-delimited host bridge headers.
+#[must_use]
+pub(crate) fn sanitize_native_header_field(raw: &str) -> String {
+    raw.chars()
+        .map(|ch: char| {
+            if ch == '|' || ch == '\r' || ch == '\n' || ch == '\0' {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Formats the `arg1` header string consumed by Android/iOS/HarmonyOS `notify_progress` bridges.
+///
+/// # Arguments
+///
+/// - `&str` - Stable notification identifier.
+/// - `&str` - Notification title.
+/// - `Option<u8>` - Optional completion percentage (`0..=100`); `None` encodes `-1`.
+/// - `&str` - Lifecycle token (`"active"`, `"done"`, or `"cancel"`).
+///
+/// # Returns
+///
+/// - `String` - Formatted `"{id}|{pct}|{state}|{title}"` bridge payload.
+#[must_use]
+pub(crate) fn format_progress_notification_header(
+    id: &str,
+    title: &str,
+    progress_percent: Option<u8>,
+    state_token: &str,
+) -> String {
+    let clean_id: String = sanitize_native_header_field(id);
+    let safe_id: &str = if clean_id.is_empty() {
+        NOTIFY_PROGRESS_DEFAULT_ID
+    } else {
+        clean_id.as_str()
+    };
+    let clean_title: String = sanitize_native_header_field(title);
+    let pct: i32 = progress_percent.map_or(-1, |val: u8| i32::from(val.min(100)));
+    format!("{safe_id}|{pct}|{state_token}|{clean_title}")
+}
+
+/// Escapes `input` for safe embedding inside a double-quoted AppleScript string literal.
+///
+/// # Arguments
+///
+/// - `&str` - Raw UTF-8 text.
+///
+/// # Returns
+///
+/// - `String` - Escaped single-line AppleScript literal content.
+#[cfg(target_os = "macos")]
+#[must_use]
+pub(crate) fn escape_applescript_string(input: &str) -> String {
+    let mut out: String = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\r' | '\n' | '\0' => out.push(' '),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Escapes `input` for safe embedding inside XML text nodes or attributes.
+///
+/// # Arguments
+///
+/// - `&str` - Raw UTF-8 text.
+///
+/// # Returns
+///
+/// - `String` - XML-escaped string.
+#[cfg(target_os = "windows")]
+#[must_use]
+pub(crate) fn escape_xml_text(input: &str) -> String {
+    let mut out: String = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str(CAP_XML_AMP),
+            '<' => out.push_str(CAP_XML_LT),
+            '>' => out.push_str(CAP_XML_GT),
+            '"' => out.push_str(CAP_XML_QUOT),
+            '\'' => out.push_str(CAP_XML_APOS),
+            '\0' => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Validates whether `path` points to a supported local OS installer filename without control characters.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate local filesystem path.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `path` is non-empty, control-free, and ends with a supported installer extension.
+#[must_use]
+pub(crate) fn is_supported_installer_path(path: &str) -> bool {
+    let trimmed: &str = path.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .chars()
+            .any(|ch: char| ch == '\0' || ch == '\r' || ch == '\n')
+    {
+        return false;
+    }
+    let lower: String = trimmed.to_ascii_lowercase();
+    INSTALLER_ALLOWED_EXTS
+        .iter()
+        .any(|ext: &&str| lower.ends_with(ext))
+}
+
+/// Spawns a non-blocking desktop OS notification representing download/update progress or completion.
+///
+/// # Arguments
+///
+/// - `&str` - Stable notification identifier.
+/// - `&str` - Notification title.
+/// - `&str` - Notification body.
+/// - `Option<u8>` - Optional completion percentage (`0..=100`).
+/// - `bool` - Whether the operation is still ongoing.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a desktop notification command was spawned.
+#[cfg(not(target_arch = "wasm32"))]
+fn send_desktop_progress_notification(
+    id: &str,
+    title: &str,
+    body: &str,
+    progress_percent: Option<u8>,
+    ongoing: bool,
+) -> bool {
+    if cfg!(test) || env::var_os(ENV_EUV_HEADLESS).is_some() {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _: &str = id;
+        let allow_banner: bool = !ongoing
+            || matches!(
+                progress_percent,
+                None | Some(0) | Some(25) | Some(50) | Some(75) | Some(100)
+            );
+        if !allow_banner {
+            return true;
+        }
+        let script: String = format!(
+            "display notification \"{}\" with title \"{}\"",
+            escape_applescript_string(body),
+            escape_applescript_string(title),
+        );
+        Command::new(OS_CMD_OSASCRIPT)
+            .args([OS_CMD_OSASCRIPT_EVAL, script.as_str()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _: bool = ongoing;
+        let sync_hint: String = format!(
+            "string:x-canonical-private-synchronous:{}",
+            sanitize_native_header_field(id)
+        );
+        let mut cmd: Command = Command::new(OS_CMD_NOTIFY_SEND);
+        let _: &mut Command = cmd
+            .arg("-a")
+            .arg(OS_NOTIFY_APP_NAME)
+            .arg("-h")
+            .arg(sync_hint);
+        if let Some(pct) = progress_percent {
+            let _: &mut Command = cmd.arg("-h").arg(format!("int:value:{}", pct.min(100)));
+        }
+        cmd.arg(title)
+            .arg(body)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let step_match: bool = progress_percent.is_none_or(|pct: u8| {
+            let edge: bool = pct == 0 || pct == 100;
+            edge || pct % 10 == 0
+        });
+        let allow_toast: bool = !ongoing || step_match;
+        if !allow_toast {
+            return true;
+        }
+        let val_str: String = progress_percent.map_or_else(
+            || OS_WIN_TOAST_INDETERMINATE.to_string(),
+            |pct: u8| format!("{:.2}", f64::from(pct.min(100)) / 100.0),
+        );
+        let tag: String = sanitize_native_header_field(id)
+            .chars()
+            .filter(|ch: &char| ch.is_ascii_alphanumeric())
+            .take(16)
+            .collect();
+        let safe_tag: &str = if tag.is_empty() {
+            OS_WIN_TOAST_DEFAULT_TAG
+        } else {
+            tag.as_str()
+        };
+        let xml: String = format!(
+            "<toast><visual><binding template='ToastGeneric'><text>{}</text><text>{}</text><progress value='{}'/></binding></visual></toast>",
+            escape_xml_text(title),
+            escape_xml_text(body),
+            val_str,
+        );
+        let ps: String = format!(
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; $doc = New-Object Windows.Data.Xml.Dom.XmlDocument; $doc.LoadXml(\"{}\"); $t = New-Object Windows.UI.Notifications.ToastNotification $doc; $t.Tag = '{safe_tag}'; $t.Group = 'euv'; [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Euv').Show($t);",
+            xml.replace('"', "`\""),
+        );
+        Command::new(OS_CMD_POWERSHELL)
+            .args([
+                OS_PS_NO_PROFILE,
+                OS_PS_NON_INTERACTIVE,
+                OS_PS_WINDOW_STYLE,
+                OS_PS_HIDDEN,
+                OS_PS_COMMAND,
+                ps.as_str(),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _: (&str, &str, &str, Option<u8>, bool) = (id, title, body, progress_percent, ongoing);
+        false
+    }
+}
+
+/// Emits or updates a cross-platform OS notification-bar progress entry.
+///
+/// # Arguments
+///
+/// - `&str` - Stable notification identifier.
+/// - `&str` - Notification heading.
+/// - `&str` - Notification status body.
+/// - `Option<u8>` - Optional completion percentage (`0..=100`); `None` denotes indeterminate.
+/// - `bool` - `true` while downloading/verifying; `false` on completion or failure.
+///
+/// # Returns
+///
+/// - `bool` - `true` when dispatched to a host bridge, OS launcher, browser API, or recorded in headless/test mode.
+pub(crate) fn send_progress_notification(
+    id: &str,
+    title: &str,
+    body: &str,
+    progress_percent: Option<u8>,
+    ongoing: bool,
+) -> bool {
+    let clamped: Option<u8> = progress_percent.map(|pct: u8| pct.min(100));
+    if let Some(mut guard) = safe_rwlock_write(&LAST_PROGRESS_NOTIFICATION) {
+        *guard = Some((
+            id.to_string(),
+            title.to_string(),
+            body.to_string(),
+            clamped,
+            ongoing,
+        ));
+    }
+    let state_token: &str = if ongoing {
+        NOTIFY_PROGRESS_STATE_ACTIVE
+    } else {
+        NOTIFY_PROGRESS_STATE_DONE
+    };
+    let header: String = format_progress_notification_header(id, title, clamped, state_token);
+    let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_NOTIFY_PROGRESS, &header, body);
+    if bridge_ok {
+        return true;
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_notify_progress(id, title, body, clamped, ongoing)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let desktop_ok: bool =
+            send_desktop_progress_notification(id, title, body, clamped, ongoing);
+        desktop_ok || cfg!(test) || env::var_os(ENV_EUV_HEADLESS).is_some()
+    }
+}
+
+/// Cancels an active progress notification identified by `id`.
+///
+/// # Arguments
+///
+/// - `&str` - Stable notification identifier.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a cancel action was dispatched or recorded.
+pub(crate) fn cancel_progress_notification(id: &str) -> bool {
+    if let Some(mut guard) = safe_rwlock_write(&LAST_PROGRESS_NOTIFICATION) {
+        *guard = None;
+    }
+    let header: String =
+        format_progress_notification_header(id, "", None, NOTIFY_PROGRESS_STATE_CANCEL);
+    let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_NOTIFY_PROGRESS, &header, "");
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_cancel_progress_notification();
+        let _: bool = bridge_ok;
+        true
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        bridge_ok || cfg!(test) || env::var_os(ENV_EUV_HEADLESS).is_some()
+    }
+}
+
+/// Launches the host OS installer or handler for a downloaded local package file.
+///
+/// # Arguments
+///
+/// - `&str` - Local filesystem path to a downloaded installer (`.dmg`, `.pkg`, `.exe`, `.msi`, `.deb`, `.apk`).
+///
+/// # Returns
+///
+/// - `bool` - `true` when the path passed validation and was accepted by the host bridge or OS launcher.
+pub(crate) fn install_local_package(path: &str) -> bool {
+    let trimmed: &str = path.trim();
+    if !is_supported_installer_path(trimmed) {
+        return false;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if !Path::new(trimmed).is_file() {
+        return false;
+    }
+    if let Some(mut guard) = safe_rwlock_write(&LAST_INSTALL_PACKAGE_PATH) {
+        *guard = Some(trimmed.to_string());
+    }
+    let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_INSTALL_PACKAGE, trimmed, "");
+    if bridge_ok {
+        return true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let desktop_ok: bool = open_external_url_desktop(trimmed);
+        desktop_ok || cfg!(test) || env::var_os(ENV_EUV_HEADLESS).is_some()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
 }

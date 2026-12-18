@@ -33,6 +33,19 @@ fn record_showcase_fault_log(
     let _: bool = total_sig.set(next_total);
 }
 
+/// Triggers a simulated fault using real unwinding on `panic = "unwind"` targets or the typed fault channel on `panic = "abort"` targets.
+///
+/// # Arguments
+///
+/// - `FaultOrigin` - Runtime phase attributed to the simulated fault.
+/// - `&'static str` - Diagnostic message payload.
+fn trigger_showcase_fault(origin: FaultOrigin, message: &'static str) {
+    if ErrorBoundary::is_panic_unwind_supported() {
+        panic_any(message);
+    }
+    let _: bool = ErrorBoundary::report_active_fault(origin, message.to_string());
+}
+
 /// Mounts the interactive Error Boundary & Fault Isolation Showcase page (`/error-boundary`).
 ///
 /// # Arguments
@@ -111,6 +124,18 @@ pub(crate) fn mount_error_boundary_page(_state: &ShowcaseState, tokens: ThemeTok
             global_reset_key.get()
         )
     };
+    let mode_badge_label: &'static str = if ErrorBoundary::is_panic_unwind_supported() {
+        EB_MODE_UNWIND_BADGE
+    } else {
+        EB_MODE_ABORT_BADGE
+    };
+    let mode_badge_tone: EuvTone = if ErrorBoundary::is_panic_unwind_supported() {
+        EuvTone::Success
+    } else {
+        EuvTone::Warning
+    };
+    let mode_badge: NodeId =
+        EuvBadge::new(mode_badge_label.to_string(), mode_badge_tone, tokens).mount();
     let sibling_card: NodeId = view! {
         EuvCard {
             title: EB_SIBLING_TITLE.to_string()
@@ -118,6 +143,7 @@ pub(crate) fn mount_error_boundary_page(_state: &ShowcaseState, tokens: ThemeTok
             subtitle: EB_SIBLING_SUBTITLE
             column {
                 style: card_col_style
+                { mode_badge }
                 text {
                     style: status_text_style
                     { sibling_summary }
@@ -157,7 +183,7 @@ pub(crate) fn mount_error_boundary_page(_state: &ShowcaseState, tokens: ThemeTok
         })
         .content(move || {
             if mount_armed.get_untracked() {
-                panic_any(EB_PANIC_MOUNT_MSG);
+                trigger_showcase_fault(FaultOrigin::ComponentMount, EB_PANIC_MOUNT_MSG);
             }
             let badge: NodeId =
                 EuvBadge::new(EB_HEALTHY_BADGE.to_string(), EuvTone::Success, tokens).mount();
@@ -224,7 +250,7 @@ pub(crate) fn mount_error_boundary_page(_state: &ShowcaseState, tokens: ThemeTok
         .content(move || {
             let _: Effect = Effect::new(move || {
                 if effect_val.get() >= 3 {
-                    panic_any(EB_PANIC_EFFECT_MSG);
+                    trigger_showcase_fault(FaultOrigin::ReactiveEffect, EB_PANIC_EFFECT_MSG);
                 }
             });
             let badge: NodeId =
@@ -276,7 +302,7 @@ pub(crate) fn mount_error_boundary_page(_state: &ShowcaseState, tokens: ThemeTok
         let _: bool = event_safe_clicks.set(event_safe_clicks.get_untracked().saturating_add(1));
     };
     let on_event_crash = move |_: &Event| {
-        panic_any(EB_PANIC_EVENT_MSG);
+        trigger_showcase_fault(FaultOrigin::UserCallback, EB_PANIC_EVENT_MSG);
     };
     let event_boundary: NodeId = EuvErrorBoundary::new(EB_SCOPE_EVENT.to_string(), tokens)
         .max_retries(3)
@@ -353,7 +379,9 @@ pub(crate) fn mount_error_boundary_page(_state: &ShowcaseState, tokens: ThemeTok
                 ctx.canvas(cv_style, move |bounds: Rect, dl: &mut DisplayList| {
                     dl.push(DrawCommand::PushClip(bounds));
                     if canvas_crash_armed.get_untracked() {
-                        panic_any(EB_PANIC_CANVAS_MSG);
+                        trigger_showcase_fault(FaultOrigin::RenderHook, EB_PANIC_CANVAS_MSG);
+                        dl.push(DrawCommand::PopClip);
+                        return;
                     }
                     let bar_w: f32 = (bounds.get_width() - 24.0).max(12.0);
                     dl.push(DrawCommand::FillRoundedRect {
@@ -417,10 +445,10 @@ pub(crate) fn mount_error_boundary_page(_state: &ShowcaseState, tokens: ThemeTok
         let _: bool = outer_pings.set(outer_pings.get_untracked().saturating_add(1));
     };
     let on_crash_outer = move |_: &Event| {
-        panic_any(EB_PANIC_OUTER_MSG);
+        trigger_showcase_fault(FaultOrigin::UserCallback, EB_PANIC_OUTER_MSG);
     };
     let on_crash_inner = move |_: &Event| {
-        panic_any(EB_PANIC_INNER_MSG);
+        trigger_showcase_fault(FaultOrigin::UserCallback, EB_PANIC_INNER_MSG);
     };
     let nested_boundary: NodeId = EuvErrorBoundary::new(EB_SCOPE_OUTER.to_string(), tokens)
         .max_retries(3)

@@ -204,6 +204,176 @@ pub enum AiAction {
         #[serde(default)]
         payload: Value,
     },
+    /// Secondary (right-button) clicks the first visible node matching `selector`.
+    RightClick {
+        /// Target node locator.
+        selector: UiSelector,
+    },
+    /// Secondary (right-button) clicks exact logical coordinates `(x, y)`.
+    RightClickAt {
+        /// Logical X coordinate.
+        x: f32,
+        /// Logical Y coordinate.
+        y: f32,
+    },
+    /// Performs two consecutive clicks at exact logical coordinates `(x, y)`.
+    DoubleClickAt {
+        /// Logical X coordinate.
+        x: f32,
+        /// Logical Y coordinate.
+        y: f32,
+    },
+    /// Moves the pointer to exact logical coordinates `(x, y)`.
+    HoverAt {
+        /// Logical X coordinate.
+        x: f32,
+        /// Logical Y coordinate.
+        y: f32,
+    },
+    /// Dispatches a pointer wheel/scroll delta `(dx, dy)` at exact logical coordinates `(x, y)`.
+    WheelAt {
+        /// Logical X coordinate.
+        x: f32,
+        /// Logical Y coordinate.
+        y: f32,
+        /// Horizontal scroll delta.
+        dx: f32,
+        /// Vertical scroll delta.
+        dy: f32,
+    },
+    /// Adjusts ancestor scroll containers so the first node matching `selector` becomes visible.
+    ScrollToNode {
+        /// Target node locator.
+        selector: UiSelector,
+    },
+    /// Clears any existing content in the input matching `selector` and enters `text`.
+    ReplaceText {
+        /// Target input locator.
+        selector: UiSelector,
+        /// Replacement UTF-8 text.
+        text: String,
+    },
+    /// Dispatches a keyboard key press with explicit modifier flags.
+    PressKeyWithModifiers {
+        /// Key name string.
+        key: String,
+        /// Shift modifier state.
+        #[serde(default)]
+        shift: bool,
+        /// Control modifier state.
+        #[serde(default)]
+        ctrl: bool,
+        /// Alt / Option modifier state.
+        #[serde(default)]
+        alt: bool,
+        /// Command / Meta / Super modifier state.
+        #[serde(default)]
+        meta: bool,
+    },
+    /// Parses and dispatches a `+`-delimited keyboard shortcut chord (e.g. `"Ctrl+Shift+Z"`).
+    PressKeyChord {
+        /// Shortcut chord string.
+        chord: String,
+    },
+    /// Dispatches an IME composition preedit string and optional cursor span.
+    ImePreedit {
+        /// Preedit UTF-8 composition text.
+        text: String,
+        /// Optional `(start, end)` selection span within `text`.
+        #[serde(default)]
+        cursor: Option<(usize, usize)>,
+    },
+    /// Commits UTF-8 IME composition text into the focused input.
+    ImeCommit {
+        /// Committed UTF-8 text.
+        text: String,
+    },
+    /// Disables the active IME composition session.
+    ImeDisable,
+    /// Steps frames until a visible node matches `selector` or times out.
+    WaitForSelector {
+        /// Expected visible node locator.
+        selector: UiSelector,
+        /// Maximum frames to step (`0` defaults to `1`).
+        #[serde(default)]
+        max_frames: usize,
+    },
+    /// Steps frames until `expected` text appears on `selector` (or anywhere in the scene when omitted).
+    WaitForText {
+        /// Optional scoping selector.
+        #[serde(default)]
+        selector: Option<UiSelector>,
+        /// Expected exact string or substring.
+        expected: String,
+        /// True to require exact match; false for substring match.
+        #[serde(default)]
+        exact: bool,
+        /// Maximum frames to step (`0` defaults to `1`).
+        #[serde(default)]
+        max_frames: usize,
+    },
+    /// Steps frames until animations/motion settle and the runtime reaches idle or stable output.
+    WaitForIdle {
+        /// Maximum frames to step (`0` defaults to `1`).
+        #[serde(default)]
+        max_frames: usize,
+    },
+    /// Updates display scale factor (DPR) while preserving current logical viewport dimensions.
+    SetDpr {
+        /// Target display scale factor clamped to `[0.5, 8.0]`.
+        scale: f32,
+    },
+    /// Asserts at least one visible node matches `selector`.
+    AssertVisible {
+        /// Expected visible node locator.
+        selector: UiSelector,
+    },
+    /// Asserts no visible node matches `selector`.
+    AssertNotVisible {
+        /// Expected absent node locator.
+        selector: UiSelector,
+    },
+    /// Asserts the first matching node's text or input value matches or contains `expected`.
+    AssertText {
+        /// Target node locator.
+        selector: UiSelector,
+        /// Expected exact string or substring.
+        expected: String,
+        /// True to require exact match; false for substring match.
+        #[serde(default)]
+        exact: bool,
+    },
+    /// Asserts the first matching node's screen bounds lie within `tolerance_px` of `expected`.
+    AssertBounds {
+        /// Target node locator.
+        selector: UiSelector,
+        /// Expected logical screen bounds.
+        expected: AiRect,
+        /// Allowed per-edge tolerance in logical pixels.
+        #[serde(default)]
+        tolerance_px: f32,
+    },
+    /// Asserts the unified `UiAnomalyAuditor` reports zero errors.
+    AssertNoAnomalies {
+        /// True to run `UiAnomalyAuditConfig::strict()`.
+        #[serde(default)]
+        strict: bool,
+    },
+    /// Asserts the live framebuffer has zero stale ghost pixels relative to a fresh full redraw.
+    AssertNoGhostDiff {
+        /// Maximum allowed per-channel RGBA8 difference.
+        #[serde(default)]
+        channel_tolerance: u8,
+    },
+    /// Captures a redacted diagnostic PPM screenshot only when `failed == true`.
+    CaptureFailScreenshot {
+        /// Whether a failure occurred triggering capture.
+        #[serde(default)]
+        failed: bool,
+        /// Optional explicit output file path.
+        #[serde(default)]
+        path: Option<String>,
+    },
 }
 
 /// Structured AI Schema v1/v2 request envelope accepted by `AiSchemaProtocol::handle`.
@@ -344,4 +514,60 @@ pub enum AiSchemaRequest {
     /// Captures retained forced-backtrace panic forensics records (`VerifyPanicForensicsReportV1`).
     #[serde(alias = "panic_forensics")]
     PanicForensics,
+    /// Explains why a live hit test at `(x, y)` hit its winning node or missed an optional `selector`.
+    #[serde(alias = "explain_hit_test")]
+    ExplainHitTest {
+        /// Logical X coordinate.
+        x: f32,
+        /// Logical Y coordinate.
+        y: f32,
+        /// Optional target selector to evaluate and include even when hidden or outside bounds.
+        #[serde(default)]
+        selector: Option<UiSelector>,
+    },
+    /// Captures a rich AI debug diagnostics bundle covering timings, damage, reactive metrics, error boundaries, and anomalies.
+    #[serde(alias = "diagnostics")]
+    InspectDiagnostics {
+        /// When `true`, includes the full recursive `layout_tree`.
+        #[serde(default)]
+        include_layout_tree: bool,
+        /// Optional logical X coordinate for an inline hit-test explanation.
+        #[serde(default)]
+        hit_test_x: Option<f32>,
+        /// Optional logical Y coordinate for an inline hit-test explanation.
+        #[serde(default)]
+        hit_test_y: Option<f32>,
+        /// Maximum recent event breadcrumbs to retain (`0` returns all buffered entries).
+        #[serde(default)]
+        max_events: usize,
+    },
+    /// Runs `UiAnomalyAuditor::audit_app` with optional strict and ghost-pixel diff rules.
+    #[serde(alias = "audit_anomalies")]
+    AuditAnomalies {
+        /// True to enable `UiAnomalyAuditConfig::strict()`.
+        #[serde(default)]
+        strict: bool,
+        /// True to enable `StaleGhostPixels` framebuffer comparison against a fresh redraw.
+        #[serde(default)]
+        include_ghost_diff: bool,
+        /// Maximum allowed per-channel RGBA8 difference for ghost-pixel comparison.
+        #[serde(default)]
+        channel_tolerance: u8,
+    },
+    /// Captures a redacted diagnostic PPM screenshot unconditionally or gated on failure.
+    #[serde(alias = "capture_screenshot")]
+    CaptureScreenshot {
+        /// True to skip writing when no failure occurred.
+        #[serde(default)]
+        only_on_failure: bool,
+        /// Caller-reported failure flag.
+        #[serde(default)]
+        failed: bool,
+        /// Optional explicit output file path.
+        #[serde(default)]
+        path: Option<String>,
+        /// True to treat any strict UI anomaly audit error as a failure trigger.
+        #[serde(default)]
+        strict_anomalies: bool,
+    },
 }

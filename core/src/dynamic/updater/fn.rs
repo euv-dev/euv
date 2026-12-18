@@ -1,0 +1,979 @@
+use super::*;
+
+/// Parses a `major.minor.patch` semantic version triple, stripping an optional leading `v` and trailing prerelease/build tags.
+///
+/// # Arguments
+///
+/// - `&str` - Raw version or Git tag string.
+///
+/// # Returns
+///
+/// - `Option<(u64, u64, u64)>` - Parsed `(major, minor, patch)` tuple, or `None` when malformed.
+#[must_use]
+pub(crate) fn parse_semver_triple(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed: &str = raw.trim().trim_start_matches(['v', 'V']);
+    let core: &str = trimmed.split(['-', '+']).next()?;
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let major: u64 = parts[0].parse::<u64>().ok()?;
+    let minor: u64 = parts[1].parse::<u64>().ok()?;
+    let patch: u64 = parts[2].parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+/// Returns `true` when `candidate` represents a strictly newer semantic version than `current`.
+///
+/// # Arguments
+///
+/// - `&str` - Currently installed version string.
+/// - `&str` - Candidate release tag or version string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `candidate > current`.
+#[must_use]
+pub(crate) fn is_semver_newer(current: &str, candidate: &str) -> bool {
+    match (parse_semver_triple(current), parse_semver_triple(candidate)) {
+        (Some(cur), Some(cand)) => cand > cur,
+        _ => false,
+    }
+}
+
+/// Encodes a semantic version string into a monotonic non-zero `u64` compatible with `WasmDownloadRequest`.
+///
+/// # Arguments
+///
+/// - `&str` - Version or Git tag string.
+///
+/// # Returns
+///
+/// - `u64` - Packed version integer (`>= 1`).
+#[must_use]
+pub(crate) fn semver_to_u64(raw: &str) -> u64 {
+    match parse_semver_triple(raw) {
+        Some((major, minor, patch)) => major
+            .saturating_mul(1_000_000)
+            .saturating_add(minor.saturating_mul(1_000))
+            .saturating_add(patch)
+            .max(1),
+        None => 1,
+    }
+}
+
+/// Sanitizes an arbitrary identifier into a single traversal-safe filesystem path segment.
+///
+/// # Arguments
+///
+/// - `&str` - Raw repository slug, tag, or filename.
+///
+/// # Returns
+///
+/// - `String` - Safe ASCII segment containing only alphanumerics, `.`, `-`, and `_`.
+#[must_use]
+pub(crate) fn sanitize_path_segment(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|ch: char| {
+            if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    let trimmed: &str = cleaned.trim_matches('.');
+    if trimmed.is_empty() {
+        RELEASE_FALLBACK_SEGMENT.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Returns `true` when `seg` is a non-traversal ASCII repository owner or name segment.
+///
+/// # Arguments
+///
+/// - `&str` - Single path segment from a `owner/repo` slug.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `seg` is valid.
+#[must_use]
+fn is_valid_repo_segment(seg: &str) -> bool {
+    seg != "."
+        && seg != ".."
+        && seg
+            .chars()
+            .all(|ch: char| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.')
+}
+
+/// Validates a GitHub `owner/repo` slug without whitespace or path traversal.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate repository slug.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `slug` contains exactly two valid non-empty segments.
+#[must_use]
+pub(crate) fn is_valid_repo_slug(slug: &str) -> bool {
+    let trimmed: &str = slug.trim();
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
+        return false;
+    }
+    is_valid_repo_segment(parts[0]) && is_valid_repo_segment(parts[1])
+}
+
+/// Validates that `url` begins with `http://` or `https://` and contains no control characters or whitespace.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate release asset or API URL.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `url` is safe to request.
+#[must_use]
+pub(crate) fn is_valid_release_url(url: &str) -> bool {
+    is_valid_external_url(url)
+}
+
+/// Formats a byte count into a compact human-readable label (`B`, `KB`, `MB`).
+///
+/// # Arguments
+///
+/// - `u64` - Byte count.
+///
+/// # Returns
+///
+/// - `String` - Formatted byte size string.
+#[must_use]
+pub(crate) fn format_byte_size(bytes: u64) -> String {
+    if bytes >= 1_048_576 {
+        format!("{:.2} MB", (bytes as f64) / 1_048_576.0)
+    } else if bytes >= 1_024 {
+        format!("{:.1} KB", (bytes as f64) / 1_024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// Parses a GitHub REST API `/releases/latest` JSON payload into a `ReleaseInfo`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw JSON response text.
+///
+/// # Returns
+///
+/// - `Result<ReleaseInfo, String>` - Parsed release metadata or diagnostic error.
+pub(crate) fn parse_github_release_json(json_text: &str) -> Result<ReleaseInfo, String> {
+    let root: Value = from_str::<Value>(json_text)
+        .map_err(|err: serde_json::Error| format!("invalid release JSON: {err}"))?;
+    let tag_name: String = root
+        .get(GH_KEY_TAG_NAME)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|val: &&str| !val.is_empty())
+        .ok_or_else(|| UPDATER_ERR_MISSING_TAG.to_string())?
+        .to_string();
+    let version: String = tag_name.trim_start_matches(['v', 'V']).to_string();
+    let title: String = root
+        .get(GH_KEY_NAME)
+        .and_then(Value::as_str)
+        .filter(|val: &&str| !val.trim().is_empty())
+        .unwrap_or(tag_name.as_str())
+        .to_string();
+    let notes: String = root
+        .get(GH_KEY_BODY)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let html_url: String = root
+        .get(GH_KEY_HTML_URL)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let published_at: String = root
+        .get(GH_KEY_PUBLISHED_AT)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let prerelease: bool = root
+        .get(GH_KEY_PRERELEASE)
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut assets: Vec<ReleaseAsset> = Vec::new();
+    if let Some(items) = root.get(GH_KEY_ASSETS).and_then(Value::as_array) {
+        for item in items.iter() {
+            let Some(name) = item
+                .get(GH_KEY_NAME)
+                .and_then(Value::as_str)
+                .filter(|val: &&str| !val.is_empty())
+            else {
+                continue;
+            };
+            let Some(url) = item
+                .get(GH_KEY_DOWNLOAD_URL)
+                .and_then(Value::as_str)
+                .filter(|val: &&str| is_valid_release_url(val))
+            else {
+                continue;
+            };
+            let size_bytes: u64 = item.get(GH_KEY_SIZE).and_then(Value::as_u64).unwrap_or(0);
+            let content_type: String = item
+                .get(GH_KEY_CONTENT_TYPE)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            assets.push(ReleaseAsset::new(
+                name.to_string(),
+                url.to_string(),
+                size_bytes,
+                content_type,
+            ));
+        }
+    }
+    Ok(ReleaseInfo {
+        tag_name,
+        version,
+        title,
+        notes,
+        html_url,
+        published_at,
+        prerelease,
+        assets,
+    })
+}
+
+/// Parses a standard `SHA256SUMS.txt` file into a map from filename to lowercase 64-hex digest.
+///
+/// # Arguments
+///
+/// - `&str` - Raw `SHA256SUMS.txt` text.
+///
+/// # Returns
+///
+/// - `BTreeMap<String, String>` - Mapping of asset filename to lowercase SHA-256 hex digest.
+#[must_use]
+pub(crate) fn parse_sha256sums_text(text: &str) -> BTreeMap<String, String> {
+    let mut map: BTreeMap<String, String> = BTreeMap::new();
+    for line in text.lines() {
+        let trimmed: &str = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.splitn(2, char::is_whitespace).collect();
+        if parts.len() != 2 {
+            continue;
+        }
+        let digest_raw: &str = parts[0];
+        let file_raw: &str = parts[1];
+        let digest: String = digest_raw.trim().to_ascii_lowercase();
+        let file: &str = file_raw.trim().trim_start_matches('*');
+        if digest.len() == 64
+            && digest.bytes().all(|b: u8| b.is_ascii_hexdigit())
+            && !file.is_empty()
+        {
+            let _: Option<String> = map.insert(file.to_string(), digest);
+        }
+    }
+    map
+}
+
+/// Resolves the ordered priority list of installer filename suffixes for `target`.
+///
+/// # Arguments
+///
+/// - `&ReleaseTarget` - Active platform and CPU architecture descriptor.
+///
+/// # Returns
+///
+/// - `&'static [&'static str]` - Ordered lowercase filename suffixes to match.
+#[must_use]
+pub(crate) fn installer_suffixes_for_target(target: &ReleaseTarget) -> &'static [&'static str] {
+    let arch: String = target.get_arch().to_ascii_lowercase();
+    let is_arm64: bool = arch == ARCH_AARCH64 || arch == ARCH_ARM64;
+    let is_x64: bool = arch == ARCH_X86_64 || arch == ARCH_AMD64;
+    let is_arm32: bool = arch == ARCH_ARM;
+    match target.get_platform() {
+        PlatformKind::MacOs => {
+            if is_arm64 {
+                &SUFFIXES_MACOS_ARM64
+            } else {
+                &SUFFIXES_MACOS_X64
+            }
+        }
+        PlatformKind::Windows => {
+            if is_arm64 {
+                &SUFFIXES_WIN_ARM64
+            } else {
+                &SUFFIXES_WIN_X64
+            }
+        }
+        PlatformKind::Linux | PlatformKind::Terminal | PlatformKind::TerminalCli => {
+            if is_arm64 {
+                &SUFFIXES_LINUX_ARM64
+            } else if is_x64 {
+                &SUFFIXES_LINUX_X64
+            } else {
+                &[]
+            }
+        }
+        PlatformKind::Android => {
+            if is_arm64 {
+                &SUFFIXES_ANDROID_ARM64
+            } else if is_arm32 {
+                &SUFFIXES_ANDROID_ARMV7
+            } else if is_x64 {
+                &SUFFIXES_ANDROID_X64
+            } else {
+                &[]
+            }
+        }
+        PlatformKind::Ios | PlatformKind::IpadOs => {
+            if target.get_is_simulator() {
+                if is_x64 {
+                    &SUFFIXES_IOS_SIM_X64
+                } else {
+                    &SUFFIXES_IOS_SIM_ARM64
+                }
+            } else {
+                &SUFFIXES_IOS_DEVICE
+            }
+        }
+        PlatformKind::Web => &SUFFIXES_WEB,
+        _ => &[],
+    }
+}
+
+/// Finds the first release asset whose lowercase filename ends with `suffix`.
+///
+/// # Arguments
+///
+/// - `&[ReleaseAsset]` - Release asset slice.
+/// - `&str` - Lowercase filename suffix.
+///
+/// # Returns
+///
+/// - `Option<ReleaseAsset>` - Cloned matching asset, if any.
+#[must_use]
+fn find_asset_by_suffix(assets: &[ReleaseAsset], suffix: &str) -> Option<ReleaseAsset> {
+    assets
+        .iter()
+        .find(|asset: &&ReleaseAsset| asset.get_name().to_ascii_lowercase().ends_with(suffix))
+        .cloned()
+}
+
+/// Selects the matching native installer, dynamic `.wasm` asset, and `SHA256SUMS.txt` manifest for `target`.
+///
+/// # Arguments
+///
+/// - `&[ReleaseAsset]` - Release assets returned by GitHub.
+/// - `&ReleaseTarget` - Active target platform descriptor.
+///
+/// # Returns
+///
+/// - `ReleaseAssetSelection` - Best-matching assets for `target`.
+#[must_use]
+pub(crate) fn select_release_assets(
+    assets: &[ReleaseAsset],
+    target: &ReleaseTarget,
+) -> ReleaseAssetSelection {
+    let mut installer: Option<ReleaseAsset> = None;
+    for &suffix in installer_suffixes_for_target(target) {
+        if let Some(found) = find_asset_by_suffix(assets, suffix) {
+            installer = Some(found);
+            break;
+        }
+    }
+    let wasm: Option<ReleaseAsset> = find_asset_by_suffix(assets, RELEASE_DYNAMIC_WASM_SUFFIX)
+        .or_else(|| find_asset_by_suffix(assets, RELEASE_WASM_EXT))
+        .or_else(|| find_asset_by_suffix(assets, RELEASE_WEB_WASM_TAR_SUFFIX));
+    let checksums: Option<ReleaseAsset> = assets
+        .iter()
+        .find(|asset: &&ReleaseAsset| {
+            asset
+                .get_name()
+                .eq_ignore_ascii_case(RELEASE_CHECKSUMS_FILENAME)
+        })
+        .cloned();
+    ReleaseAssetSelection {
+        installer,
+        wasm,
+        checksums,
+    }
+}
+
+/// Extracts raw `.wasm` binary bytes from either a direct `.wasm` file or a gzip-compressed POSIX USTAR `.tar.gz` archive.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Downloaded raw `.wasm` or `.tar.gz` bytes.
+///
+/// # Returns
+///
+/// - `Result<Vec<u8>, String>` - Validated `.wasm` bytes beginning with `\0asm`, or diagnostic error.
+pub(crate) fn extract_wasm_from_payload(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if bytes.starts_with(WASM_BINARY_MAGIC) {
+        return Ok(bytes.to_vec());
+    }
+    let tar_bytes: Vec<u8> = inflate_gzip(bytes)?;
+    let mut offset: usize = 0;
+    while offset.saturating_add(USTAR_BLOCK_BYTES) <= tar_bytes.len() {
+        let header: &[u8] = &tar_bytes[offset..offset + USTAR_BLOCK_BYTES];
+        if header.iter().all(|b: &u8| *b == 0) {
+            break;
+        }
+        let name_end: usize = header[..100]
+            .iter()
+            .position(|b: &u8| *b == 0)
+            .unwrap_or(100);
+        let entry_name: &str = from_utf8(&header[..name_end]).unwrap_or("");
+        let size_raw: &str = from_utf8(&header[124..136])
+            .unwrap_or("")
+            .trim_matches(|ch: char| ch == '\0' || ch == ' ');
+        let entry_size: usize = usize::from_str_radix(size_raw, 8).unwrap_or(0);
+        let data_start: usize = offset + USTAR_BLOCK_BYTES;
+        let data_end: usize = data_start.saturating_add(entry_size);
+        if data_end > tar_bytes.len() {
+            break;
+        }
+        if entry_name.to_ascii_lowercase().ends_with(RELEASE_WASM_EXT)
+            && tar_bytes[data_start..data_end].starts_with(WASM_BINARY_MAGIC)
+        {
+            return Ok(tar_bytes[data_start..data_end].to_vec());
+        }
+        let padded: usize = entry_size.div_ceil(USTAR_BLOCK_BYTES) * USTAR_BLOCK_BYTES;
+        offset = data_start.saturating_add(padded);
+    }
+    Err(UPDATER_ERR_NO_WASM_IN_TAR.to_string())
+}
+
+/// Parses the final `Content-Length` header value from a possibly redirect-chained HTTP header dump.
+///
+/// # Arguments
+///
+/// - `&str` - Raw HTTP response header text written by `curl -D`.
+///
+/// # Returns
+///
+/// - `u64` - Last parsed `Content-Length` value in bytes, or `0` when absent.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[must_use]
+pub(crate) fn parse_final_content_length(headers_text: &str) -> u64 {
+    let mut last_len: u64 = 0;
+    for line in headers_text.lines() {
+        let lower: String = line.trim().to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix(HTTP_HDR_CONTENT_LENGTH)
+            && let Ok(parsed) = rest.trim().parse::<u64>()
+        {
+            last_len = parsed;
+        }
+    }
+    last_len
+}
+
+/// Determines whether an updated OS progress notification should be emitted now without spamming the OS bar.
+///
+/// # Arguments
+///
+/// - `Option<u8>` - Previously emitted percentage.
+/// - `u64` - Timestamp (ms) of the previous notification.
+/// - `Option<u8>` - Current percentage (`None` when indeterminate).
+/// - `u64` - Current timestamp (ms).
+/// - `bool` - Forces emission for lifecycle boundaries (start, verifying, ready, failed).
+///
+/// # Returns
+///
+/// - `bool` - `true` when the notification should be emitted.
+#[must_use]
+pub(crate) fn should_emit_update_notification(
+    last_pct: Option<u8>,
+    last_ms: u64,
+    next_pct: Option<u8>,
+    now_ms: u64,
+    force: bool,
+) -> bool {
+    if force || last_ms == 0 {
+        return true;
+    }
+    let elapsed_ok: bool = now_ms.saturating_sub(last_ms) >= RELEASE_NOTIFY_INTERVAL_MS;
+    match (last_pct, next_pct) {
+        (Some(prev), Some(next)) => {
+            if next == 100 && prev < 100 {
+                true
+            } else {
+                next.abs_diff(prev) >= RELEASE_NOTIFY_MIN_PCT_STEP && elapsed_ok
+            }
+        }
+        (None, Some(_)) => true,
+        _ => elapsed_ok,
+    }
+}
+
+/// Builds deterministic `curl` CLI arguments for a streaming release transfer.
+///
+/// # Arguments
+///
+/// - `&str` - Validated `http://` or `https://` URL.
+/// - `&str` - Temporary header dump path.
+/// - `&str` - Destination `.part` file path.
+/// - `bool` - Whether to pass `-C -` to resume partial transfers.
+/// - `bool` - Whether to include the GitHub JSON `Accept` header.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Argument vector passed to `curl`.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[must_use]
+pub(crate) fn build_curl_args(
+    url: &str,
+    hdr_path: &str,
+    part_path: &str,
+    resume: bool,
+    json_accept: bool,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        UPDATER_CURL_FLAGS.to_string(),
+        UPDATER_CURL_RETRY.to_string(),
+        "2".to_string(),
+        UPDATER_CURL_CONNECT_TIMEOUT.to_string(),
+        "15".to_string(),
+        UPDATER_CURL_MAX_TIME.to_string(),
+        "600".to_string(),
+        "-A".to_string(),
+        UPDATER_USER_AGENT.to_string(),
+    ];
+    if json_accept {
+        args.push("-H".to_string());
+        args.push(UPDATER_ACCEPT_HEADER.to_string());
+    }
+    if resume {
+        args.push("-C".to_string());
+        args.push("-".to_string());
+    }
+    args.push("-D".to_string());
+    args.push(hdr_path.to_string());
+    args.push("-o".to_string());
+    args.push(part_path.to_string());
+    args.push(url.to_string());
+    args
+}
+
+/// Resolves the compile-time default target platform and architecture descriptor.
+///
+/// # Returns
+///
+/// - `ReleaseTarget` - Active runtime target descriptor.
+#[must_use]
+pub(crate) fn current_release_target() -> ReleaseTarget {
+    let platform: PlatformKind = detect_current_platform();
+    let arch: &'static str = if cfg!(target_arch = "aarch64") {
+        ARCH_AARCH64
+    } else if cfg!(target_arch = "x86_64") {
+        ARCH_X86_64
+    } else if cfg!(target_arch = "arm") {
+        ARCH_ARM
+    } else {
+        ARCH_WASM32
+    };
+    let is_simulator: bool = cfg!(target_abi = "sim");
+    ReleaseTarget::new(platform, arch.to_string(), is_simulator)
+}
+
+/// Resolves the default download staging directory for `repo_slug`.
+///
+/// # Arguments
+///
+/// - `&str` - GitHub `owner/repo` slug.
+///
+/// # Returns
+///
+/// - `PathBuf` - Default staging directory path.
+#[must_use]
+pub(crate) fn default_updates_dir(repo_slug: &str) -> PathBuf {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        env::temp_dir()
+            .join(RELEASE_UPDATES_DIR_NAME)
+            .join(sanitize_path_segment(repo_slug))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        PathBuf::from(sanitize_path_segment(repo_slug))
+    }
+}
+
+/// Streams a URL on native targets using any registered custom `ReleaseHttpHandler` or desktop `curl`.
+///
+/// # Arguments
+///
+/// - `&str` - Target `http://` or `https://` URL.
+/// - `Option<&Path>` - Optional destination file path (when `None`, returns bytes in memory).
+/// - `bool` - Whether to send GitHub REST JSON `Accept` header.
+/// - `&dyn Fn(u64, u64)` - Progress callback `(downloaded_bytes, total_bytes)`.
+/// - `&AtomicBool` - Cooperative cancellation flag.
+///
+/// # Returns
+///
+/// - `Result<Vec<u8>, String>` - Empty vector when written to `dest_path`, or response bytes when `None`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn fetch_url_native(
+    url: &str,
+    dest_path: Option<&Path>,
+    json_accept: bool,
+    on_progress: &dyn Fn(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    if !is_valid_release_url(url) {
+        return Err(UPDATER_ERR_INVALID_URL.to_string());
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err(UPDATER_ERR_CANCELLED.to_string());
+    }
+    let custom_opt: Option<ReleaseHttpHandler> = safe_rwlock_read(&EXTERNAL_RELEASE_HTTP_HANDLER)
+        .and_then(|guard: RwLockReadGuard<'_, Option<ReleaseHttpHandler>>| guard.clone());
+    if let Some(handler) = custom_opt {
+        return handler(url, dest_path, on_progress, cancel);
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    {
+        curl_download_native(url, dest_path, json_accept, on_progress, cancel)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _: (Option<&Path>, bool) = (dest_path, json_accept);
+        Err(UPDATER_ERR_NO_HTTP_HANDLER.to_string())
+    }
+}
+
+/// Executes a streaming `curl` transfer on desktop hosts with polling progress and immediate kill on cancel.
+///
+/// # Arguments
+///
+/// - `&str` - Validated `http://` or `https://` URL.
+/// - `Option<&Path>` - Optional destination file path.
+/// - `bool` - Whether to pass the GitHub JSON `Accept` header.
+/// - `&dyn Fn(u64, u64)` - Progress callback `(downloaded_bytes, total_bytes)`.
+/// - `&AtomicBool` - Cooperative cancellation flag.
+///
+/// # Returns
+///
+/// - `Result<Vec<u8>, String>` - Empty vector for file destination, or response bytes for in-memory fetch.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn curl_download_native(
+    url: &str,
+    dest_path: Option<&Path>,
+    json_accept: bool,
+    on_progress: &dyn Fn(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    let stamp: u64 = context_monotonic_wall_ms();
+    let (target_file, cleanup_target): (PathBuf, bool) = match dest_path {
+        Some(path) => (path.to_path_buf(), false),
+        None => (
+            env::temp_dir().join(format!("{RELEASE_UPDATES_DIR_NAME}-{stamp}.tmp")),
+            true,
+        ),
+    };
+    if let Some(parent) = target_file.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|err: io::Error| format!("failed to create download dir: {err}"))?;
+    }
+    let part_path: PathBuf = PathBuf::from(format!("{}{RELEASE_PART_EXT}", target_file.display()));
+    let hdr_path: PathBuf = PathBuf::from(format!("{}{RELEASE_HDR_EXT}", target_file.display()));
+    let resume: bool = !cleanup_target && part_path.is_file();
+    let args: Vec<String> = build_curl_args(
+        url,
+        &hdr_path.to_string_lossy(),
+        &part_path.to_string_lossy(),
+        resume,
+        json_accept,
+    );
+    let mut child: Child = Command::new(UPDATER_CMD_CURL)
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err: io::Error| format!("failed to spawn curl: {err}"))?;
+    let mut last_bytes: u64 = 0;
+    let mut last_total: u64 = 0;
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            let _: io::Result<()> = child.kill();
+            let _: io::Result<ExitStatus> = child.wait();
+            let _: io::Result<()> = fs::remove_file(&hdr_path);
+            if cleanup_target {
+                let _: io::Result<()> = fs::remove_file(&part_path);
+            }
+            return Err(UPDATER_ERR_CANCELLED.to_string());
+        }
+        let cur_bytes: u64 = fs::metadata(&part_path)
+            .map(|meta: fs::Metadata| meta.len())
+            .unwrap_or(0);
+        let cur_total: u64 = fs::read_to_string(&hdr_path)
+            .map(|txt: String| parse_final_content_length(&txt))
+            .unwrap_or(0)
+            .max(last_total);
+        if cur_bytes != last_bytes || cur_total != last_total {
+            last_bytes = cur_bytes;
+            last_total = cur_total;
+            on_progress(cur_bytes, cur_total);
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let _: io::Result<()> = fs::remove_file(&hdr_path);
+                if !status.success() {
+                    let mut err_buf: String = String::new();
+                    if let Some(mut stderr_pipe) = child.stderr.take() {
+                        let _: io::Result<usize> = stderr_pipe.read_to_string(&mut err_buf);
+                    }
+                    let _: io::Result<()> = fs::remove_file(&part_path);
+                    let detail: &str = err_buf.trim();
+                    return Err(format!("download failed ({status}): {detail}"));
+                }
+                break;
+            }
+            Ok(None) => sleep(Duration::from_millis(80)),
+            Err(err) => {
+                let _: io::Result<()> = child.kill();
+                let _: io::Result<()> = fs::remove_file(&hdr_path);
+                return Err(format!("download wait failed: {err}"));
+            }
+        }
+    }
+    if cleanup_target {
+        let bytes: Vec<u8> = fs::read(&part_path)
+            .map_err(|err: io::Error| format!("failed to read fetched payload: {err}"))?;
+        let _: io::Result<()> = fs::remove_file(&part_path);
+        return Ok(bytes);
+    }
+    if target_file.exists() {
+        let _: io::Result<()> = fs::remove_file(&target_file);
+    }
+    fs::rename(&part_path, &target_file)
+        .map_err(|err: io::Error| format!("failed to finalize downloaded file: {err}"))?;
+    let final_size: u64 = fs::metadata(&target_file)
+        .map(|meta: fs::Metadata| meta.len())
+        .unwrap_or(last_bytes);
+    on_progress(final_size, final_size);
+    Ok(Vec::new())
+}
+
+/// Fetches a release URL asynchronously in the browser via `window.fetch` and delivers bytes to `on_done`.
+///
+/// # Arguments
+///
+/// - `String` - Validated `http://` or `https://` URL.
+/// - `WebUpdateEventQueue` - Shared UI-thread event queue.
+/// - `Arc<AtomicBool>` - Cancellation flag checked before emitting results.
+/// - `DoneFn` - Callback invoked with downloaded response bytes.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_fetch_bytes<DoneFn>(
+    url: String,
+    queue: WebUpdateEventQueue,
+    cancel: Arc<AtomicBool>,
+    on_done: DoneFn,
+) where
+    DoneFn: FnOnce(Vec<u8>, &WebUpdateEventQueue) + 'static,
+{
+    let Some(win) = window() else {
+        if let Ok(mut guard) = queue.try_borrow_mut() {
+            guard.push(ReleaseUpdateEvent::Failed(
+                UPDATER_ERR_INVALID_URL.to_string(),
+            ));
+        }
+        return;
+    };
+    let promise: Promise = win.fetch_with_str(&url);
+    let q_ok: WebUpdateEventQueue = Rc::clone(&queue);
+    let c_ok: Arc<AtomicBool> = Arc::clone(&cancel);
+    let on_resp: JsValue = Closure::once_into_js(move |resp_val: JsValue| {
+        if c_ok.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(resp) = resp_val.dyn_into::<Response>() else {
+            if let Ok(mut guard) = q_ok.try_borrow_mut() {
+                guard.push(ReleaseUpdateEvent::Failed(
+                    UPDATER_ERR_INVALID_URL.to_string(),
+                ));
+            }
+            notify_frame_needed();
+            return;
+        };
+        if !resp.ok() {
+            let status: u16 = resp.status();
+            if let Ok(mut guard) = q_ok.try_borrow_mut() {
+                guard.push(ReleaseUpdateEvent::Failed(format!("HTTP {status}")));
+            }
+            notify_frame_needed();
+            return;
+        }
+        let Ok(buf_promise) = resp.array_buffer() else {
+            notify_frame_needed();
+            return;
+        };
+        let q_buf: WebUpdateEventQueue = Rc::clone(&q_ok);
+        let c_buf: Arc<AtomicBool> = Arc::clone(&c_ok);
+        let on_buf: JsValue = Closure::once_into_js(move |ab_val: JsValue| {
+            if c_buf.load(Ordering::Acquire) {
+                return;
+            }
+            let bytes: Vec<u8> = match ab_val.dyn_into::<ArrayBuffer>() {
+                Ok(ab) => Uint8Array::new(&ab).to_vec(),
+                Err(_) => Vec::new(),
+            };
+            on_done(bytes, &q_buf);
+            notify_frame_needed();
+        });
+        let q_berr: WebUpdateEventQueue = Rc::clone(&q_ok);
+        let on_berr: JsValue = Closure::once_into_js(move |err_val: JsValue| {
+            if let Ok(mut guard) = q_berr.try_borrow_mut() {
+                guard.push(ReleaseUpdateEvent::Failed(format!("{err_val:?}")));
+            }
+            notify_frame_needed();
+        });
+        web_attach_promise_then2(&buf_promise, &on_buf, &on_berr);
+    });
+    let on_err: JsValue = Closure::once_into_js(move |err_val: JsValue| {
+        if cancel.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(mut guard) = queue.try_borrow_mut() {
+            guard.push(ReleaseUpdateEvent::Failed(format!("{err_val:?}")));
+        }
+        notify_frame_needed();
+    });
+    web_attach_promise_then2(&promise, &on_resp, &on_err);
+}
+
+/// Attaches one-shot JavaScript `resolve` and `reject` callbacks to a browser `Promise` via `Promise.prototype.then`.
+///
+/// # Arguments
+///
+/// - `&Promise` - Browser `Promise` handle.
+/// - `&JsValue` - One-shot fulfillment callback value.
+/// - `&JsValue` - One-shot rejection callback value.
+#[cfg(target_arch = "wasm32")]
+fn web_attach_promise_then2(promise: &Promise, on_ok: &JsValue, on_err: &JsValue) {
+    let promise_ref: &JsValue = promise.as_ref();
+    if let Ok(then_val) = Reflect::get(promise_ref, &JsValue::from_str(UPDATER_JS_METHOD_THEN))
+        && let Ok(then_fn) = then_val.dyn_into::<Function>()
+    {
+        let _: Result<JsValue, JsValue> = then_fn.call2(promise_ref, on_ok, on_err);
+    }
+}
+
+/// Resolves and verifies an optional expected SHA-256 digest from `SHA256SUMS.txt` against `payload_bytes`.
+///
+/// # Arguments
+///
+/// - `&str` - Asset filename recorded in `SHA256SUMS.txt`.
+/// - `&[u8]` - Downloaded payload bytes.
+/// - `Option<&str>` - Optional `SHA256SUMS.txt` download URL.
+/// - `&AtomicBool` - Cancellation flag.
+///
+/// # Returns
+///
+/// - `Result<bool, String>` - `Ok(true)` when verified, `Ok(false)` when no checksum entry was available, or `Err` on mismatch.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn verify_optional_sha256_native(
+    asset_name: &str,
+    payload_bytes: &[u8],
+    checksums_url: Option<&str>,
+    cancel: &AtomicBool,
+) -> Result<bool, String> {
+    let Some(sums_url) = checksums_url else {
+        return Ok(false);
+    };
+    let Ok(sums_bytes) = fetch_url_native(sums_url, None, false, &noop_progress, cancel) else {
+        return Ok(false);
+    };
+    let sums_text: &str = from_utf8(&sums_bytes).unwrap_or("");
+    let map: BTreeMap<String, String> = parse_sha256sums_text(sums_text);
+    let Some(expected) = map.get(asset_name) else {
+        return Ok(false);
+    };
+    let actual: String = sha256_hex(payload_bytes);
+    if actual != *expected {
+        return Err(format!(
+            "{UPDATER_ERR_SHA256_MISMATCH}: expected {expected}, got {actual}"
+        ));
+    }
+    Ok(true)
+}
+
+/// No-op transfer progress listener used for small metadata and checksum requests.
+///
+/// # Arguments
+///
+/// - `u64` - Downloaded bytes (ignored).
+/// - `u64` - Total bytes (ignored).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn noop_progress(downloaded: u64, total: u64) {
+    let _: (u64, u64) = (downloaded, total);
+}
+
+/// Applies verified `.wasm` bytes via `WasmDynamicManager` when exporting `euv_render`, or reports verified staging.
+///
+/// # Arguments
+///
+/// - `Option<&WasmDynamicManager>` - Optional dynamic WASM manager.
+/// - `&str` - Target dynamic slot identifier.
+/// - `&str` - Staged local path or browser URL.
+/// - `&[u8]` - Verified raw `.wasm` binary bytes.
+/// - `&str` - Human-readable release version.
+/// - `u64` - Packed monotonic numeric version.
+/// - `&str` - Human-readable byte size label.
+///
+/// # Returns
+///
+/// - `String` - Concise user-facing result detail.
+pub(crate) fn apply_wasm_bytes(
+    wasm_mgr: Option<&WasmDynamicManager>,
+    slot_id: &str,
+    local_path: &str,
+    wasm_bytes: &[u8],
+    version: &str,
+    ver_u64: u64,
+    byte_label: &str,
+) -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(mgr) = wasm_mgr
+            && let Ok(parsed) = parse_wasm_binary(wasm_bytes, &WasmSandboxConfig::default())
+            && parsed.get_exports().contains_key(WASM_EXPORT_RENDER)
+            && !local_path.is_empty()
+        {
+            let target_slot: &str = if slot_id.is_empty() {
+                RELEASE_HOT_UPDATE_SLOT
+            } else {
+                slot_id
+            };
+            let file_url: String = format!("{WASM_SCHEME_FILE}{local_path}");
+            let req: WasmDownloadRequest =
+                WasmDownloadRequest::partial(file_url, target_slot.to_string(), ver_u64)
+                    .with_checksum(compute_wasm_checksum(wasm_bytes))
+                    .with_allow_downgrade(true);
+            if mgr.load_and_mount(req, "").is_ok() {
+                return format!(
+                    "Hot-applied dynamic .wasm v{version} ({byte_label}, zero restart)"
+                );
+            }
+        }
+        format!("Verified & staged .wasm v{version} ({byte_label}) at {local_path}")
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _: (Option<&WasmDynamicManager>, &str, &str, &[u8], u64) =
+            (wasm_mgr, slot_id, local_path, wasm_bytes, ver_u64);
+        format!("{UPDATER_WEB_RELOAD_DETAIL} (v{version}, {byte_label})")
+    }
+}

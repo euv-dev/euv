@@ -121,15 +121,15 @@ pub(crate) fn mount_window_viewport_card(
                 EuvInput {
                     value: clip_draft
                     placeholder: WINDOW_CLIPBOARD_PLACEHOLDER.to_string()
-                    tokens: tokens
-                }
-                EuvActionRow {
-                    EuvButton {
-                        label: WINDOW_BTN_COPY_CLIPBOARD.to_string()
-                        tokens: tokens
-                        small()
-                        on_click: on_copy
+                    trailing: view! {
+                        EuvButton {
+                            label: WINDOW_BTN_COPY_CLIPBOARD.to_string()
+                            tokens: tokens
+                            small()
+                            on_click: on_copy
+                        }
                     }
+                    tokens: tokens
                 }
                 text {
                     style: text_fourteenth_style

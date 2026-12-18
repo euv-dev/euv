@@ -430,9 +430,10 @@ impl ResourceIsolationPool {
             let mut workers: Vec<JoinHandle<()>> = Vec::with_capacity(count);
             for idx in 0..count {
                 let worker_shared: Arc<ResourcePoolShared> = Arc::clone(&shared);
+                let allow_background: bool = count == 1 || idx > 0;
                 let spawned: Result<JoinHandle<()>, io::Error> = Builder::new()
                     .name(format!("euv-resource-{idx}"))
-                    .spawn(move || run_resource_worker_loop(worker_shared));
+                    .spawn(move || run_resource_worker_loop(worker_shared, allow_background));
                 if let Ok(handle) = spawned {
                     workers.push(handle);
                 }
@@ -485,7 +486,24 @@ impl ResourceIsolationPool {
                         ResourcePriority::Media => guard.media.push_back(boxed),
                         ResourcePriority::Background => guard.background.push_back(boxed),
                     }
-                    guard.parked_workers.pop()
+                    if priority == ResourcePriority::Background {
+                        guard
+                            .parked_workers
+                            .iter()
+                            .rposition(|(allow_bg, _): &(bool, Thread)| *allow_bg)
+                            .map(|pos: usize| guard.parked_workers.swap_remove(pos).1)
+                    } else if let Some(pos) = guard
+                        .parked_workers
+                        .iter()
+                        .rposition(|(allow_bg, _): &(bool, Thread)| !*allow_bg)
+                    {
+                        Some(guard.parked_workers.swap_remove(pos).1)
+                    } else {
+                        guard
+                            .parked_workers
+                            .pop()
+                            .map(|(_, thread): (bool, Thread)| thread)
+                    }
                 } else {
                     None
                 };
@@ -584,12 +602,13 @@ impl Drop for ResourceIsolationPool {
             shared, workers, ..
         } = self;
         shared.shutdown.store(true, Ordering::Release);
-        let parked: Vec<Thread> = if let Some(mut guard) = lock_resource_queue(&shared.queues) {
-            take(&mut guard.parked_workers)
-        } else {
-            Vec::new()
-        };
-        for worker in parked.into_iter() {
+        let parked: Vec<(bool, Thread)> =
+            if let Some(mut guard) = lock_resource_queue(&shared.queues) {
+                take(&mut guard.parked_workers)
+            } else {
+                Vec::new()
+            };
+        for (_, worker) in parked.into_iter() {
             worker.unpark();
         }
         for handle in workers.drain(..) {

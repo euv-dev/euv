@@ -1,5 +1,59 @@
 use super::*;
 
+/// Configuration bundle describing a viewport-clamped topbar dropdown portal shell.
+pub(crate) struct DocsDropdownPortalSpec {
+    /// Overlay stack identifier for escape-key and dismissal coordination.
+    pub(crate) overlay_name: &'static str,
+    /// Accessibility label attached to the floating menu card.
+    pub(crate) a11y_label: &'static str,
+    /// Reactive dropdown open-state signal.
+    pub(crate) open_sig: Signal<bool>,
+    /// Reactive hovered option index signal cleared when the portal closes.
+    pub(crate) hovered_idx: Signal<Option<usize>>,
+    /// Candidate desktop and mobile trigger button node handles.
+    pub(crate) triggers: Vec<NodeId>,
+    /// Preferred floating menu width in logical pixels.
+    pub(crate) menu_width: f32,
+    /// Preferred floating menu maximum height in logical pixels before viewport clamping.
+    pub(crate) desired_max_h: f32,
+    /// Optional header control mounted above the scrollable option list.
+    pub(crate) header_node: Option<NodeId>,
+    /// Ordered mounted menu option row nodes placed inside the scroll container.
+    pub(crate) item_nodes: Vec<NodeId>,
+    /// Base theme tokens used for initial paint and live geometry resolution.
+    pub(crate) tokens: ThemeTokens,
+}
+
+/// Layout and state specification for a shared collapsible documentation tree branch.
+pub(crate) struct DocsTreeBranchSpec {
+    /// Visible branch row title and accessibility label.
+    pub(crate) title: String,
+    /// Semantic accessibility role attached to the branch row.
+    pub(crate) role: A11yRole,
+    /// Reactive pointer hover state signal for the branch row.
+    pub(crate) hovered_sig: Signal<bool>,
+    /// Reactive branch expansion state signal.
+    pub(crate) expanded_sig: Signal<bool>,
+    /// Places the disclosure chevron before the label when `true`, or after it when `false`.
+    pub(crate) chevron_before_label: bool,
+    /// Square hit-target size in logical pixels for the disclosure chevron button.
+    pub(crate) chevron_box_px: f32,
+    /// Vertical gap in logical pixels between the row and its sibling branches.
+    pub(crate) branch_gap_px: f32,
+    /// Left padding in logical pixels applied before the nested vertical guide hairline.
+    pub(crate) indent_left_px: f32,
+    /// Optional leading decorative indicator node (such as the TOC active bar).
+    pub(crate) leading_node: Option<NodeId>,
+    /// Optional trailing decorative indicator node (such as the locked-page dot).
+    pub(crate) trailing_node: Option<NodeId>,
+    /// Optional mounted child list node; `None` indicates a leaf branch with no chevron.
+    pub(crate) children_node: Option<NodeId>,
+    /// Optional reactive route signal whose changes trigger a chevron repaint.
+    pub(crate) chevron_dirty_route: Option<Signal<String>>,
+    /// Base theme tokens used for border guide styling and chevron repaints.
+    pub(crate) tokens: ThemeTokens,
+}
+
 /// Shared reactive state driving the showcase-parity `euv-docs` viewer across native desktop, headless, and WebAssembly targets.
 #[derive(Clone, Data)]
 pub struct DocsViewerState {

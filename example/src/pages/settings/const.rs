@@ -89,9 +89,65 @@ pub(crate) const SETTINGS_ADAPTIVE_KPI_EQUIVALENCE: &str = "Visual Equivalence";
 pub(crate) const SETTINGS_ADAPTIVE_EQUIVALENCE_VAL: &str = "Enforced (Zero Readback)";
 pub(crate) const SETTINGS_ADAPTIVE_MIRROR_YES: &str = "Yes (CPU Mirror)";
 pub(crate) const SETTINGS_ADAPTIVE_MIRROR_NO: &str = "No (Direct GPU)";
-/// Title for the Hot Update & Proxy settings summary card.
-pub(crate) const SETTINGS_HOT_UPDATE_TITLE: &str = "Hot Update & Proxy";
-/// Subtitle for the Hot Update & Proxy settings summary card.
-pub(crate) const SETTINGS_HOT_UPDATE_SUB: &str = "Resolved on-device OTA server and HTTP proxy endpoints from environment or device launch extras.";
+/// Title for the App Updates & Hot Update settings summary card.
+pub(crate) const SETTINGS_HOT_UPDATE_TITLE: &str = "App Updates & Hot Update";
+/// Subtitle for the App Updates & Hot Update settings summary card.
+pub(crate) const SETTINGS_HOT_UPDATE_SUB: &str = "Check GitHub Releases for dynamic .wasm hot updates or matching native platform installers with live OS notification progress.";
 /// Button label jumping from Settings into the Dynamic Hot Update studio.
 pub(crate) const SETTINGS_BTN_OPEN_HOT_UPDATE: &str = "Open Hot Update Studio";
+/// Description key for the currently installed showcase version.
+pub(crate) const SETTINGS_UPD_CUR_KEY: &str = "Current Version";
+/// Description key for the target OS and CPU architecture.
+pub(crate) const SETTINGS_UPD_TARGET_KEY: &str = "Platform Target";
+/// Description key for the latest discovered GitHub release version.
+pub(crate) const SETTINGS_UPD_LATEST_KEY: &str = "Latest Release";
+/// Description key for the currently mounted dynamic WASM release patch.
+pub(crate) const SETTINGS_UPD_WASM_KEY: &str = "Dynamic WASM";
+/// Fallback label shown before an update check runs.
+pub(crate) const SETTINGS_UPD_NOT_CHECKED: &str = "Not checked";
+/// Fallback label shown when no release WASM patch is mounted.
+pub(crate) const SETTINGS_UPD_BUILTIN: &str = "Built-in";
+/// Phase badge text while idle.
+pub(crate) const SETTINGS_UPD_PHASE_IDLE: &str = "Idle";
+/// Phase badge text while querying GitHub Releases.
+pub(crate) const SETTINGS_UPD_PHASE_CHECKING: &str = "Checking...";
+/// Phase badge text when already running the latest release.
+pub(crate) const SETTINGS_UPD_PHASE_UP_TO_DATE: &str = "Up to date";
+/// Phase badge text when a newer release is available.
+pub(crate) const SETTINGS_UPD_PHASE_AVAILABLE: &str = "Update available";
+/// Phase badge text while streaming a release asset.
+pub(crate) const SETTINGS_UPD_PHASE_DOWNLOADING: &str = "Downloading";
+/// Phase badge text while verifying SHA-256 integrity.
+pub(crate) const SETTINGS_UPD_PHASE_VERIFYING: &str = "Verifying";
+/// Phase badge text when an installer is ready to launch.
+pub(crate) const SETTINGS_UPD_PHASE_READY: &str = "Ready to install";
+/// Phase badge text after hot-applying a dynamic WASM patch.
+pub(crate) const SETTINGS_UPD_PHASE_APPLIED: &str = "WASM updated";
+/// Phase badge text while the OS installer runs.
+pub(crate) const SETTINGS_UPD_PHASE_INSTALLING: &str = "Installing";
+/// Phase badge text after a check or transfer error.
+pub(crate) const SETTINGS_UPD_PHASE_FAILED: &str = "Failed";
+/// Badge label displayed when `SHA256SUMS.txt` verification passed.
+pub(crate) const SETTINGS_UPD_SHA256_OK: &str = "SHA-256 Verified";
+/// Primary button label checking GitHub Releases.
+pub(crate) const SETTINGS_UPD_BTN_CHECK: &str = "Check for Updates";
+/// Button label shown while retrying a failed update check.
+pub(crate) const SETTINGS_UPD_BTN_RETRY: &str = "Retry Check";
+/// Button label shown while downloading and applying a dynamic `.wasm` patch.
+pub(crate) const SETTINGS_UPD_BTN_WASM: &str = "Download & Apply WASM Update";
+/// Button label shown while downloading and installing the matched native installer.
+pub(crate) const SETTINGS_UPD_BTN_INSTALLER: &str = "Download & Install";
+/// Button label launching an already-downloaded native installer.
+pub(crate) const SETTINGS_UPD_BTN_INSTALL_NOW: &str = "Install Now";
+/// Button label cancelling an active check or download.
+pub(crate) const SETTINGS_UPD_BTN_CANCEL: &str = "Cancel";
+/// Button label unmounting a dynamic WASM patch to restore built-in content.
+pub(crate) const SETTINGS_UPD_BTN_RESTORE: &str = "Restore Built-in";
+/// Button label opening the GitHub release page in the browser.
+pub(crate) const SETTINGS_UPD_BTN_OPEN_RELEASE: &str = "Open Release Page";
+/// Note indicating progress is also published to the OS notification bar.
+pub(crate) const SETTINGS_UPD_NOTIFY_NOTE: &str =
+    "Verifying SHA-256 checksum... Progress is mirrored to the system notification bar.";
+/// Fallback slot text before a dynamic `.wasm` release update is applied.
+pub(crate) const SETTINGS_UPD_SLOT_FALLBACK: &str =
+    "Release dynamic .wasm slot ready (built-in module active).";

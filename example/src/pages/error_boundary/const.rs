@@ -46,6 +46,8 @@ pub(crate) const EB_PANIC_CANVAS_MSG: &str = "Simulated Canvas Paint panic mid-D
 pub(crate) const EB_PANIC_OUTER_MSG: &str = "Simulated Outer boundary panic";
 pub(crate) const EB_PANIC_INNER_MSG: &str = "Simulated Inner nested boundary panic";
 pub(crate) const EB_HEALTHY_BADGE: &str = "Healthy";
+pub(crate) const EB_MODE_UNWIND_BADGE: &str = "Isolation: panic=unwind (Native)";
+pub(crate) const EB_MODE_ABORT_BADGE: &str = "Isolation: Typed Fault Channel (panic=abort)";
 pub(crate) const EB_INNER_HEALTHY_TEXT: &str =
     "Inner nested widget is healthy and isolated from the outer boundary.";
 pub(crate) const EB_LOG_EMPTY: &str =

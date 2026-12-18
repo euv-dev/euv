@@ -6,6 +6,9 @@ thread_local! {
         const { RefCell::new(None) };
     pub(crate) static WEB_DOCS_SYNCING_FROM_HISTORY: Cell<bool> = const { Cell::new(false) };
     pub(crate) static WEB_DOCS_LISTENERS_ATTACHED: Cell<bool> = const { Cell::new(false) };
+    /// Owned browser DOM event listener handles retained until replaced or dropped.
+    pub(crate) static WEB_DOCS_LISTENERS: RefCell<Vec<WebDocsListener>> =
+        const { RefCell::new(Vec::new()) };
     pub(crate) static WEB_DOCS_NEEDS_FRAME: Cell<bool> = const { Cell::new(false) };
     pub(crate) static WEB_DOCS_PENDING_MOVE: Cell<Option<WebDocsPendingMove>> =
         const { Cell::new(None) };

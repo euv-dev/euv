@@ -135,15 +135,11 @@ impl EuvInput {
 impl EuvInput {
     /// Renders `EuvInput` into the ambient framework-managed `Context`.
     ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Component descriptor reference.
-    ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = Context::current();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -169,11 +165,10 @@ impl EuvInput {
         let disabled: bool = self.get_disabled();
         let borderless: bool = self.get_borderless();
         let input_size: EuvInputSize = self.get_size();
-        let mut trailing_nodes: Vec<NodeId> = Vec::new();
-        if let Some(primary_trailing) = self.get_trailing() {
-            trailing_nodes.push(primary_trailing);
-        }
-        trailing_nodes.extend(self.get_trailing_actions().iter().copied());
+        let trailing_nodes: Vec<NodeId> = collect_trailing_action_nodes(
+            self.get_trailing(),
+            self.get_trailing_actions().as_slice(),
+        );
         let has_trailing: bool = !trailing_nodes.is_empty();
         let a11y_label: String = placeholder_owned.clone();
         let surface_role: SurfaceRole = if disabled {
@@ -289,6 +284,9 @@ impl EuvInput {
                                     computed_style
                                         .get_mut_paint()
                                         .set_background(Some(surf.get_bg()))
+                                        .set_radius(CornerRadius::all(
+                                            live_g.get_radius_md().max(0.0),
+                                        ))
                                         .set_border(Border::new(
                                             live_g.get_border_width(),
                                             surf.get_border(),
@@ -326,10 +324,31 @@ impl EuvInput {
             return node;
         }
         let revealed_sig: Signal<bool> = Signal::new(false);
+        let focused_sig: Signal<bool> = Signal::new(false);
         let mut wrapper_style: Style = style;
+        let effective_h: f32 = match wrapper_style.get_layout().get_height() {
+            Length::Number(explicit_h) if explicit_h.is_finite() && explicit_h > 0.0 => explicit_h,
+            _ => ctrl_h,
+        };
+        let default_outer_r: f32 = theme_geometry.get_radius_md().max(0.0);
+        let raw_outer_r: f32 = wrapper_style.get_paint().get_radius().get_top_left();
+        let outer_radius: f32 = if !borderless && raw_outer_r.is_finite() && raw_outer_r >= 0.0 {
+            raw_outer_r
+        } else {
+            default_outer_r
+        };
+        let custom_outer_r: Option<f32> =
+            if !borderless && (outer_radius - default_outer_r).abs() > 0.01 {
+                Some(outer_radius)
+            } else {
+                None
+            };
+        let inner_btn_h: f32 = trailing_slot_button_height(effective_h);
+        let slot_radius: f32 = concentric_radius(outer_radius, CONTROL_INSET);
         wrapper_style
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
+            .set_flex_wrap(FlexWrap::NoWrap)
             .set_align_items(AlignItems::Center)
             .set_min_width(Length::Number(0.0))
             .set_padding(Edges::all(0.0))
@@ -373,14 +392,28 @@ impl EuvInput {
             .interaction_colors(InteractionRole::GhostSurface, false, true, false)
             .get_bg();
         let password_controls: Option<(NodeId, NodeId)> = if password {
-            let btn_w: f32 = ctrl_h.clamp(32.0, 44.0);
+            let btn_w: f32 = if has_trailing {
+                inner_btn_h
+            } else {
+                effective_h.clamp(32.0, 44.0)
+            };
+            let btn_h: Length = if has_trailing {
+                Length::Number(inner_btn_h)
+            } else {
+                Length::Percent(100.0)
+            };
+            let toggle_r: f32 = if has_trailing {
+                slot_radius
+            } else {
+                theme_geometry.get_radius_sm().max(0.0)
+            };
             let mut toggle_style: Style = style! {
                 Width::Size(Length::Number(btn_w))
-                Height::Size(Length::Percent(100.0))
+                Height::Size(btn_h)
                 Flex::Shrink(FlexFactor::None)
                 Flex::AlignItems(AlignItems::Center)
                 Flex::JustifyContent(JustifyContent::Center)
-                Paint::Radius(Length::Number(theme_geometry.get_radius_sm().max(0.0)))
+                Paint::Radius(Length::Number(toggle_r))
                 Paint::Background(COLOR_TRANSPARENT)
                 Interact::StopEvent(Toggle::On)
             };
@@ -425,58 +458,20 @@ impl EuvInput {
             None
         };
         let trailing_slot: Option<NodeId> = if has_trailing {
-            let inner_btn_h: f32 = (ctrl_h - 2.0 * CONTROL_INSET).max(24.0);
-            let slot_radius: f32 =
-                concentric_radius(theme_geometry.get_radius_md().max(0.0), CONTROL_INSET);
-            let slot_style: Style = style! {
-                Height::Size(Length::Percent(100.0))
-                Flex::Direction(FlexDirection::Row)
-                Flex::AlignItems(AlignItems::Center)
-                Flex::Shrink(FlexFactor::None)
-                Space::Gap(Length::Number(CONTROL_INSET))
-                Space::Padding(Edges::new(0.0, CONTROL_INSET, 0.0, 0.0))
-                Interact::StopEvent(Toggle::On)
-            };
-            let slot_node: NodeId = view! {
-                row {
-                    style: slot_style
-                }
-            };
-            let nodes_to_mount: Vec<NodeId> = trailing_nodes.clone();
-            ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-                for action_id in nodes_to_mount {
-                    if let Some(action_node) = tree.get_node_mut(action_id) {
-                        let lay: &mut LayoutStyle = action_node.get_mut_style().get_mut_layout();
-                        let _: &mut LayoutStyle = lay
-                            .set_flex_shrink(0.0)
-                            .set_max_height(Length::Number(inner_btn_h));
-                        if let Length::Number(explicit_h) = lay.get_height() {
-                            let _: &mut LayoutStyle =
-                                lay.set_height(Length::Number(explicit_h.min(inner_btn_h)));
-                        }
-                        if let Length::Number(explicit_min_h) = lay.get_min_height() {
-                            let _: &mut LayoutStyle =
-                                lay.set_min_height(Length::Number(explicit_min_h.min(inner_btn_h)));
-                        }
-                        let paint: &mut PaintStyle = action_node.get_mut_style().get_mut_paint();
-                        let cur_r: f32 = paint.get_radius().get_top_left();
-                        if (0.01..RADIUS_PILL * 0.5).contains(&cur_r) {
-                            let _: &mut PaintStyle =
-                                paint.set_radius(CornerRadius::all(slot_radius));
-                        }
-                        if let Some(hov) = action_node.get_mut_hover_style().as_mut() {
-                            let hov_r: f32 = hov.get_radius().get_top_left();
-                            if (0.01..RADIUS_PILL * 0.5).contains(&hov_r) {
-                                let _: &mut PaintStyle =
-                                    hov.set_radius(CornerRadius::all(slot_radius));
-                            }
-                        }
-                        tree.mark_dirty(action_id, DIRTY_LAYOUT | DIRTY_PAINT);
-                    }
-                    tree.append_child(slot_node, action_id);
-                }
-            });
-            Some(slot_node)
+            let slot_pad: Edges = Edges::new(
+                0.0,
+                CONTROL_INSET,
+                0.0,
+                if password { CONTROL_INSET } else { 0.0 },
+            );
+            Some(mount_input_trailing_slot(
+                &ctx,
+                trailing_nodes.as_slice(),
+                inner_btn_h,
+                outer_radius,
+                AlignItems::Center,
+                slot_pad,
+            ))
         } else {
             None
         };
@@ -498,16 +493,27 @@ impl EuvInput {
             let mut mount_ctx: Context = ctx.clone();
             mount_ctx.append(root_node, slot_node);
         }
+        if !borderless && !disabled {
+            ctx.on_focus(input_node, move |_: &Event| {
+                let _: bool = focused_sig.set_if_changed(true);
+            });
+            ctx.on_blur(input_node, move |_: &Event| {
+                let _: bool = focused_sig.set_if_changed(false);
+            });
+        }
         let handle: SceneHandle = ctx.get_scene().clone();
         let trailing_for_theme: Vec<NodeId> = trailing_nodes.clone();
         let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
+        let prev_focused: Cell<bool> = Cell::new(false);
         let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let next_val: String = sig.get();
                 let is_revealed: bool = if password { revealed_sig.get() } else { true };
+                let is_focused: bool = !borderless && !disabled && focused_sig.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
                 let theme_changed: bool = prev_key.replace(live_tok.key()) != live_tok.key();
+                let focus_changed: bool = prev_focused.replace(is_focused) != is_focused;
                 let fallback_label: Rc<str> = a11y_fallback.clone();
                 let next_a11y_val: String = if password {
                     String::new()
@@ -555,19 +561,23 @@ impl EuvInput {
                             in_node.set_a11y(Some(next_a11y));
                         }
                     }
+                    let live_outer_r: f32 =
+                        custom_outer_r.unwrap_or_else(|| live_g.get_radius_md().max(0.0));
                     if let Some(wrap_node) = tree.get_node_mut(root_node) {
-                        if theme_changed {
-                            if !borderless {
-                                wrap_node
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_background(Some(surf.get_bg()))
-                                    .set_radius(CornerRadius::all(live_g.get_radius_md()))
-                                    .set_border(Border::new(
-                                        live_g.get_border_width(),
-                                        surf.get_border(),
-                                    ));
-                            }
+                        if (theme_changed || focus_changed) && !borderless {
+                            let border_col: Color = if is_focused {
+                                live_p.get_ring()
+                            } else {
+                                surf.get_border()
+                            };
+                            wrap_node
+                                .get_mut_style()
+                                .get_mut_paint()
+                                .set_background(Some(surf.get_bg()))
+                                .set_radius(CornerRadius::all(live_outer_r))
+                                .set_border(Border::new(live_g.get_border_width(), border_col));
+                            root_changed = true;
+                        } else if theme_changed {
                             root_changed = true;
                         }
                         if let Some(a11y) = wrap_node.get_mut_a11y().as_mut() {
@@ -576,27 +586,7 @@ impl EuvInput {
                         }
                     }
                     if theme_changed && !trailing_ids.is_empty() {
-                        let live_slot_r: f32 =
-                            concentric_radius(live_g.get_radius_md().max(0.0), CONTROL_INSET);
-                        for action_id in trailing_ids.iter().copied() {
-                            if let Some(action_node) = tree.get_node_mut(action_id) {
-                                let paint: &mut PaintStyle =
-                                    action_node.get_mut_style().get_mut_paint();
-                                let cur_r: f32 = paint.get_radius().get_top_left();
-                                if (0.01..RADIUS_PILL * 0.5).contains(&cur_r) {
-                                    let _: &mut PaintStyle =
-                                        paint.set_radius(CornerRadius::all(live_slot_r));
-                                }
-                                if let Some(hov) = action_node.get_mut_hover_style().as_mut() {
-                                    let hov_r: f32 = hov.get_radius().get_top_left();
-                                    if (0.01..RADIUS_PILL * 0.5).contains(&hov_r) {
-                                        let _: &mut PaintStyle =
-                                            hov.set_radius(CornerRadius::all(live_slot_r));
-                                    }
-                                }
-                                tree.mark_dirty(action_id, DIRTY_PAINT);
-                            }
-                        }
+                        update_trailing_action_radii(tree, trailing_ids.as_slice(), live_outer_r);
                     }
                     if let Some((toggle_btn, toggle_icon)) = password_controls {
                         if let Some(btn_node) = tree.get_node_mut(toggle_btn) {
@@ -794,44 +784,20 @@ impl EuvSwitch {
     /// state-dependent colors are owned by a reactive `Effect` tracking both `checked` and the live ambient theme, so
     /// toggling after a theme switch never reverts to stale colors.
     ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Component descriptor reference.
-    ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
         let theme_geometry: ThemeGeometry = init_tok.get_geometry();
         let checked: Signal<bool> = self.get_checked();
         let Self { label, .. } = self;
-        let label_owned: String = label.clone();
-        let a11y_label: String = label_owned.clone();
         let init_on: bool = checked.get_untracked();
         let (init_track, init_thumb): (Color, Color) = Self::state_colors(theme_palette, init_on);
-        let mut track: NodeId = NodeId::default();
         let mut thumb: NodeId = NodeId::default();
-        let mut label_node: NodeId = NodeId::default();
-        let on_toggle = move |_: &Event| {
-            let _: bool = checked.set(!checked.get_untracked());
-        };
-        let has_label: bool = !label_owned.trim().is_empty();
-        let row_quaternary_style: Style = style! {
-            Flex::AlignItems(AlignItems::Center)
-            Space::Padding(if has_label {
-                Edges::symmetric(SPACE_XS, SPACE_SM)
-                } else {
-                    Edges::all(SPACE_XS)
-            })
-            Paint::Radius(Length::Number(theme_geometry.get_radius_sm()))
-            if has_label { Space::Gap(Length::Number(SPACE_SM)) } else { Space::Gap(Length::Number(0.0)) }
-            Interact::Cursor(CursorIcon::Pointer)
-        };
-        let row_fifth_style: Style = style! {
+        let track_style: Style = style! {
             Width::Size(Length::Number(SWITCH_TRACK_WIDTH))
             Height::Size(Length::Number(SWITCH_TRACK_HEIGHT))
             Flex::Shrink(FlexFactor::None)
@@ -841,59 +807,36 @@ impl EuvSwitch {
             Paint::Radius(Length::Number(RADIUS_PILL))
             Paint::Background(init_track)
         };
-        let view_style: Style = style! {
+        let thumb_style: Style = style! {
             Width::Size(Length::Number(SWITCH_THUMB_SIZE))
             Height::Size(Length::Number(SWITCH_THUMB_SIZE))
             Paint::Radius(Length::Number(RADIUS_PILL))
             Paint::Background(init_thumb)
             Paint::Shadow(theme_geometry.get_shadow_xs())
         };
-        let text_tertiary_style: Style = style! {
-            Layout::Display(if has_label { Display::Flex } else { Display::None })
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Text::Size(Length::Number(13.5))
-            Text::Weight(FontWeight::Medium)
-            Text::Color(theme_palette.get_foreground())
-        };
-        let row: NodeId = view! {
+        let track: NodeId = view! {
             row {
-                style: row_quaternary_style
-                on_click: on_toggle
-                row {
-                    node_ref: track
-                    style: row_fifth_style
-                    view {
-                        node_ref: thumb
-                        style: view_style
-                    }
-                }
-                text {
-                    node_ref: label_node
-                    style: text_tertiary_style
-                    { label_owned }
+                style: track_style
+                view {
+                    node_ref: thumb
+                    style: thumb_style
                 }
             }
         };
-        let handle: SceneHandle = ctx.get_scene().clone();
-        let prev_state: Cell<(bool, ThemeKey)> = Cell::new((init_on, init_tok.key()));
-        let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            Effect::new(move || {
-                let is_on: bool = checked.get();
-                let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let (prev_on, prev_key): (bool, ThemeKey) = prev_state.replace((is_on, tok.key()));
-                if prev_on == is_on && prev_key == tok.key() {
-                    return;
-                }
-                let live_p: ThemePalette = tok.get_palette();
-                let (track_bg, thumb_bg): (Color, Color) = Self::state_colors(live_p, is_on);
+        mount_toggle_control_row(
+            checked,
+            label.clone(),
+            base_tokens,
+            A11yRole::Switch,
+            track,
+            thumb,
+            move |tree: &mut SceneTree, is_on: bool, prev_on: bool, tok: ThemeTokens| {
+                let (track_bg, thumb_bg): (Color, Color) =
+                    Self::state_colors(tok.get_palette(), is_on);
                 let thumb_shadow: Shadow = tok.get_geometry().get_shadow_xs();
-                let theme_changed: bool = prev_key != tok.key();
-                let fallback_label: Rc<str> = a11y_fallback.clone();
-                handle.mutate(move |tree: &mut SceneTree| {
-                    if let Some(item_count) = tree.get_node_mut(track) {
-                        let computed_style: &mut Style = item_count.get_mut_style();
+                if let Some(track_node) = tree.get_node_mut(track) {
+                    let computed_style: &mut Style = track_node.get_mut_style();
+                    let _: &mut LayoutStyle =
                         computed_style
                             .get_mut_layout()
                             .set_justify_content(if is_on {
@@ -901,74 +844,27 @@ impl EuvSwitch {
                             } else {
                                 JustifyContent::Start
                             });
-                        computed_style
-                            .get_mut_paint()
-                            .set_background(Some(track_bg));
-                        let dirty: u16 = if prev_on == is_on {
-                            DIRTY_PAINT
-                        } else {
-                            let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            layout_dirty | DIRTY_PAINT
-                        };
-                        tree.mark_dirty(track, dirty);
-                    }
-                    if let Some(node_entry) = tree.get_node_mut(thumb) {
-                        node_entry
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_background(Some(thumb_bg))
-                            .set_shadow(Some(thumb_shadow));
-                        tree.mark_dirty(thumb, DIRTY_PAINT);
-                    }
-                    if theme_changed && let Some(normal_vec) = tree.get_node_mut(label_node) {
-                        normal_vec
-                            .get_mut_style()
-                            .get_mut_text()
-                            .set_color(live_p.get_foreground());
-                        tree.mark_dirty(label_node, DIRTY_PAINT);
-                    }
-                    if let Some(total_len) = tree.get_node_mut(row) {
-                        if theme_changed {
-                            let hover_bg: Color = live_p
-                                .interaction_colors(
-                                    InteractionRole::GhostSurface,
-                                    false,
-                                    true,
-                                    false,
-                                )
-                                .get_bg();
-                            let mut hover_paint: PaintStyle = total_len.style_ref().get_paint();
-                            let _: &mut PaintStyle = hover_paint.set_background(Some(hover_bg));
-                            let _: &mut SceneNode = total_len.set_hover_style(Some(hover_paint));
-                        }
-                        if let Some(a11y) = total_len.get_mut_a11y().as_mut() {
-                            a11y.set_checked(Some(is_on));
-                        } else {
-                            let mut a11y: A11yProps =
-                                A11yProps::new(A11yRole::Switch, fallback_label.to_string());
-                            a11y.set_checked(Some(is_on));
-                            total_len.set_a11y(Some(a11y));
-                        }
-                    }
-                });
-            })
-        });
-        let init_hover_bg: Color = theme_palette
-            .interaction_colors(InteractionRole::GhostSurface, false, true, false)
-            .get_bg();
-        ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-            if let Some(item_count_primary) = tree.get_node_mut(row) {
-                let mut a11y: A11yProps = A11yProps::new(A11yRole::Switch, a11y_label);
-                a11y.set_checked(Some(init_on));
-                item_count_primary.set_a11y(Some(a11y));
-                let mut hover_paint: PaintStyle = item_count_primary.style_ref().get_paint();
-                let _: &mut PaintStyle = hover_paint.set_background(Some(init_hover_bg));
-                let _: &mut SceneNode = item_count_primary.set_hover_style(Some(hover_paint));
-            }
-            mark_theme_owned(tree, &[row, track, thumb, label_node]);
-            tree.attach_scope(track, scope);
-        });
-        row
+                    let _: &mut PaintStyle = computed_style
+                        .get_mut_paint()
+                        .set_background(Some(track_bg));
+                    let dirty: u16 = if prev_on == is_on {
+                        DIRTY_PAINT
+                    } else {
+                        let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        layout_dirty | DIRTY_PAINT
+                    };
+                    tree.mark_dirty(track, dirty);
+                }
+                if let Some(thumb_node) = tree.get_node_mut(thumb) {
+                    let _: &mut PaintStyle = thumb_node
+                        .get_mut_style()
+                        .get_mut_paint()
+                        .set_background(Some(thumb_bg))
+                        .set_shadow(Some(thumb_shadow));
+                    tree.mark_dirty(thumb, DIRTY_PAINT);
+                }
+            },
+        )
     }
 }
 
@@ -1001,32 +897,20 @@ impl EuvCheckbox {
     /// The indicator box is a rounded square (`radius_sm`, never circular) whose fill, border, and check-mark colors
     /// are owned by a reactive `Effect` tracking both `checked` and the live ambient theme.
     ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Component descriptor reference.
-    ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
         let theme_geometry: ThemeGeometry = init_tok.get_geometry();
         let checked: Signal<bool> = self.get_checked();
         let Self { label, .. } = self;
-        let label_owned: String = label.clone();
-        let a11y_label: String = label_owned.clone();
         let init_on: bool = checked.get_untracked();
         let init_bg: Color = Self::box_fill(theme_palette, init_on);
         let box_radius: f32 = Self::box_radius(theme_geometry);
-        let mut indicator: NodeId = NodeId::default();
         let mut mark: NodeId = NodeId::default();
-        let mut label_node: NodeId = NodeId::default();
-        let on_toggle = move |_: &Event| {
-            let _: bool = checked.set(!checked.get_untracked());
-        };
         let paint_check = move |bounds: Rect, display_list: &mut DisplayList| {
             if checked.get_untracked() {
                 let check_fg: Color = live_tokens_untracked(base_tokens)
@@ -1053,19 +937,7 @@ impl EuvCheckbox {
                 });
             }
         };
-        let has_label: bool = !label_owned.trim().is_empty();
-        let row_secondary_style: Style = style! {
-            Flex::AlignItems(AlignItems::Center)
-            Space::Padding(if has_label {
-                Edges::symmetric(SPACE_XS, SPACE_SM)
-                } else {
-                    Edges::all(SPACE_XS)
-            })
-            Paint::Radius(Length::Number(theme_geometry.get_radius_sm()))
-            if has_label { Space::Gap(Length::Number(SPACE_SM)) } else { Space::Gap(Length::Number(0.0)) }
-            Interact::Cursor(CursorIcon::Pointer)
-        };
-        let row_tertiary_style: Style = style! {
+        let box_style: Style = style! {
             Flex::JustifyContent(JustifyContent::Center)
             Flex::AlignItems(AlignItems::Center)
             Width::Size(Length::Number(CHECKBOX_BOX_SIZE))
@@ -1079,113 +951,39 @@ impl EuvCheckbox {
             Width::Size(Length::Number(12.0))
             Height::Size(Length::Number(12.0))
         };
-        let text_secondary_style: Style = style! {
-            Layout::Display(if has_label { Display::Flex } else { Display::None })
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Text::Size(Length::Number(13.5))
-            Text::Weight(FontWeight::Medium)
-            Text::Color(theme_palette.get_foreground())
-        };
-        let row: NodeId = view! {
+        let indicator: NodeId = view! {
             row {
-                style: row_secondary_style
-                on_click: on_toggle
-                row {
-                    node_ref: indicator
-                    style: row_tertiary_style
-                    canvas {
-                        node_ref: mark
-                        style: canvas_style
-                        painter: paint_check
-                    }
-                }
-                text {
-                    node_ref: label_node
-                    style: text_secondary_style
-                    { label_owned }
+                style: box_style
+                canvas {
+                    node_ref: mark
+                    style: canvas_style
+                    painter: paint_check
                 }
             }
         };
-        let handle: SceneHandle = ctx.get_scene().clone();
-        let prev_state: Cell<(bool, ThemeKey)> = Cell::new((init_on, init_tok.key()));
-        let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            Effect::new(move || {
-                let is_on: bool = checked.get();
-                let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let (prev_on, prev_key): (bool, ThemeKey) = prev_state.replace((is_on, tok.key()));
-                if prev_on == is_on && prev_key == tok.key() {
-                    return;
-                }
+        mount_toggle_control_row(
+            checked,
+            label.clone(),
+            base_tokens,
+            A11yRole::Checkbox,
+            indicator,
+            mark,
+            move |tree: &mut SceneTree, is_on: bool, _prev_on: bool, tok: ThemeTokens| {
                 let live_p: ThemePalette = tok.get_palette();
                 let live_g: ThemeGeometry = tok.get_geometry();
                 let fill: Color = Self::box_fill(live_p, is_on);
-                let theme_changed: bool = prev_key != tok.key();
-                let fallback_label: Rc<str> = a11y_fallback.clone();
-                handle.mutate(move |tree: &mut SceneTree| {
-                    if let Some(item_count) = tree.get_node_mut(indicator) {
-                        item_count
-                            .get_mut_style()
-                            .get_mut_paint()
-                            .set_background(Some(fill))
-                            .set_border(Border::new(
-                                live_g.get_border_width(),
-                                live_p.get_primary(),
-                            ))
-                            .set_radius(CornerRadius::all(Self::box_radius(live_g)));
-                        tree.mark_dirty(indicator, DIRTY_PAINT);
-                    }
-                    tree.mark_dirty(mark, DIRTY_PAINT);
-                    if theme_changed && let Some(node_entry) = tree.get_node_mut(label_node) {
-                        node_entry
-                            .get_mut_style()
-                            .get_mut_text()
-                            .set_color(live_p.get_foreground());
-                        tree.mark_dirty(label_node, DIRTY_PAINT);
-                    }
-                    if let Some(normal_vec) = tree.get_node_mut(row) {
-                        if theme_changed {
-                            let hover_bg: Color = live_p
-                                .interaction_colors(
-                                    InteractionRole::GhostSurface,
-                                    false,
-                                    true,
-                                    false,
-                                )
-                                .get_bg();
-                            let mut hover_paint: PaintStyle = normal_vec.style_ref().get_paint();
-                            let _: &mut PaintStyle = hover_paint.set_background(Some(hover_bg));
-                            let _: &mut SceneNode = normal_vec.set_hover_style(Some(hover_paint));
-                        }
-                        if let Some(a11y) = normal_vec.get_mut_a11y().as_mut() {
-                            a11y.set_checked(Some(is_on));
-                        } else {
-                            let mut a11y: A11yProps =
-                                A11yProps::new(A11yRole::Checkbox, fallback_label.to_string());
-                            a11y.set_checked(Some(is_on));
-                            normal_vec.set_a11y(Some(a11y));
-                        }
-                    }
-                });
-            })
-        });
-        let init_hover_bg: Color = theme_palette
-            .interaction_colors(InteractionRole::GhostSurface, false, true, false)
-            .get_bg();
-        ctx.get_scene().mutate(move |tree: &mut SceneTree| {
-            if let Some(total_len) = tree.get_node_mut(row) {
-                let mut a11y: A11yProps = A11yProps::new(A11yRole::Checkbox, a11y_label);
-                a11y.set_checked(Some(init_on));
-                total_len.set_a11y(Some(a11y));
-                let mut hover_paint: PaintStyle = total_len.style_ref().get_paint();
-                let _: &mut PaintStyle = hover_paint.set_background(Some(init_hover_bg));
-                let _: &mut SceneNode = total_len.set_hover_style(Some(hover_paint));
-            }
-            mark_theme_owned(tree, &[row, indicator, mark, label_node]);
-            tree.attach_scope(indicator, scope);
-        });
-        row
+                if let Some(box_node) = tree.get_node_mut(indicator) {
+                    let _: &mut PaintStyle = box_node
+                        .get_mut_style()
+                        .get_mut_paint()
+                        .set_background(Some(fill))
+                        .set_border(Border::new(live_g.get_border_width(), live_p.get_primary()))
+                        .set_radius(CornerRadius::all(Self::box_radius(live_g)));
+                    tree.mark_dirty(indicator, DIRTY_PAINT);
+                }
+                tree.mark_dirty(mark, DIRTY_PAINT);
+            },
+        )
     }
 }
 

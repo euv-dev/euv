@@ -196,7 +196,6 @@ impl FluidViewportRuntime {
             mac,
             render_width: FLUID_VP_DEFAULT_W,
             render_height: FLUID_VP_DEFAULT_H,
-            sph_scalar_scratch: Vec::new(),
             rgba_scratch: Vec::new(),
             cached_image: None,
             telemetry_line: String::new(),
@@ -453,24 +452,16 @@ impl FluidViewportRuntime {
                 if buf.len() < bytes_len {
                     buf.resize(bytes_len, 255);
                 }
-                let mut scalar_buf: Vec<f32> = take(self.get_mut_sph_scalar_scratch());
                 let stats: SphSolverStats = {
                     let Self { sph, .. } = self;
                     if let Some(sph_ref) = sph.as_ref() {
-                        rasterize_sph_basin_hd(
-                            sph_ref,
-                            out_w,
-                            out_h,
-                            &mut scalar_buf,
-                            &mut buf[..bytes_len],
-                        );
+                        rasterize_sph_basin_hd(sph_ref, out_w, out_h, &mut buf[..bytes_len]);
                         sph_ref.stats()
                     } else {
                         SphSolverStats::default()
                     }
                 };
                 let image: ImageBuffer = ImageBuffer::new(out_w, out_h, buf[..bytes_len].to_vec());
-                self.set_sph_scalar_scratch(scalar_buf);
                 self.set_rgba_scratch(buf);
                 let line: String = format!(
                     "{out_w}x{out_h} · {} · {} particles · KE {:.2} J",

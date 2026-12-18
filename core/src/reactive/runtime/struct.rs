@@ -191,6 +191,12 @@ pub(crate) struct MemoEntry {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) depth: u32,
+    /// Optional enclosing scene error boundary tripper captured at memo creation.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) owner_boundary: Option<Rc<ErrorBoundaryTripper>>,
 }
 
 /// Storage entry for a reactive side effect inside the reactive arena.

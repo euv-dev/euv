@@ -39,3 +39,35 @@ pub(crate) enum WebDocsDeferredEvent {
     /// Deferred browser color-scheme transition.
     ThemeChanged(ThemeMode),
 }
+
+/// Owned browser DOM event listener handle removed and dropped cleanly without `Closure::forget`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) enum WebDocsListener {
+    /// Listener attached to the active browser `Window` for one or more DOM event names.
+    Window {
+        /// Target browser window.
+        target: Window,
+        /// Registered DOM event names removed on drop.
+        events: &'static [&'static str],
+        /// Owned JavaScript-callable closure kept alive until drop.
+        closure: Closure<dyn FnMut(web_sys::Event)>,
+    },
+    /// Listener attached to the active browser `Document` for one or more DOM event names.
+    Document {
+        /// Target browser document.
+        target: Document,
+        /// Registered DOM event names removed on drop.
+        events: &'static [&'static str],
+        /// Owned JavaScript-callable closure kept alive until drop.
+        closure: Closure<dyn FnMut(web_sys::Event)>,
+    },
+    /// Listener attached to a browser `MediaQueryList` for one or more DOM event names.
+    MediaQuery {
+        /// Target media query list.
+        target: MediaQueryList,
+        /// Registered DOM event names removed on drop.
+        events: &'static [&'static str],
+        /// Owned JavaScript-callable closure kept alive until drop.
+        closure: Closure<dyn FnMut(web_sys::Event)>,
+    },
+}

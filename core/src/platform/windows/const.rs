@@ -100,6 +100,36 @@ pub(crate) const WM_ACTIVATEAPP: u32 = 0x001C;
 /// Win32 `WM_CANCELMODE` message constant sent when OS dialogs or mode transitions cancel active pointer drags.
 pub(crate) const WM_CANCELMODE: u32 = 0x001F;
 
+/// Win32 `WM_SETCURSOR` message constant allowing the window procedure to preserve custom client-area cursors.
+pub(crate) const WM_SETCURSOR: u32 = 0x0020;
+
+/// Win32 `HTCLIENT` hit-test code carried in the low word of `WM_SETCURSOR`'s `l_param`.
+pub(crate) const WIN32_HTCLIENT: u32 = 1;
+
+/// Win32 predefined `IDC_ARROW` cursor resource identifier.
+pub(crate) const WIN32_IDC_ARROW: usize = 32_512;
+
+/// Win32 predefined `IDC_IBEAM` cursor resource identifier.
+pub(crate) const WIN32_IDC_IBEAM: usize = 32_513;
+
+/// Win32 predefined `IDC_CROSS` cursor resource identifier.
+pub(crate) const WIN32_IDC_CROSS: usize = 32_515;
+
+/// Win32 predefined `IDC_SIZEWE` horizontal resize cursor resource identifier.
+pub(crate) const WIN32_IDC_SIZEWE: usize = 32_644;
+
+/// Win32 predefined `IDC_SIZENS` vertical resize cursor resource identifier.
+pub(crate) const WIN32_IDC_SIZENS: usize = 32_645;
+
+/// Win32 predefined `IDC_SIZEALL` move cursor resource identifier.
+pub(crate) const WIN32_IDC_SIZEALL: usize = 32_646;
+
+/// Win32 predefined `IDC_NO` forbidden cursor resource identifier.
+pub(crate) const WIN32_IDC_NO: usize = 32_648;
+
+/// Win32 predefined `IDC_HAND` pointing hand cursor resource identifier.
+pub(crate) const WIN32_IDC_HAND: usize = 32_649;
+
 /// Win32 `WM_CAPTURECHANGED` message constant sent when mouse capture is lost during a drag.
 pub(crate) const WM_CAPTURECHANGED: u32 = 0x0215;
 

@@ -544,8 +544,10 @@ fn scene_error_boundary_edge_paths_cover_empty_stale_disposed_sync_fault_and_sty
     );
     assert!(!empty_tree_hit);
     let dead_disposed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let dead_boundary: Rc<RefCell<ErrorBoundary>> = Rc::new(RefCell::new(ErrorBoundary::default()));
     let dead_tripper: Rc<ErrorBoundaryTripper> = Rc::new(ErrorBoundaryTripper::new(
         Rc::clone(&dead_disposed),
+        dead_boundary,
         Rc::new(|_: FaultOrigin, _: String| {}),
     ));
     let dead_node: NodeId = NodeId::new(999_999, 1);
@@ -631,4 +633,969 @@ fn scene_error_boundary_edge_paths_cover_empty_stale_disposed_sync_fault_and_sty
             .find_enclosing_error_boundary(host_cell.get())
             .is_none()
     );
+}
+
+#[test]
+fn drag_cursor_stays_anchored_to_pressed_node_and_resolves_hit_on_release() {
+    reset_reactive_runtime();
+    let (mut app, wid): (App, WindowId) = headless_test_app();
+    let sibling_hovered: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let sibling_hovered_enter: Rc<Cell<bool>> = Rc::clone(&sibling_hovered);
+    let sibling_id_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sibling_id_capture: Rc<Cell<NodeId>> = Rc::clone(&sibling_id_cell);
+    let _: NodeId = app.mount(move || -> NodeId {
+        let mut ctx: Context = current_context();
+        let mut root_st: Style = Style::default();
+        let _: &mut LayoutStyle = root_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Row)
+            .set_width(Length::Number(320.0))
+            .set_height(Length::Number(120.0));
+        let root: NodeId = ctx.view(root_st);
+        let mut gutter_st: Style = Style::default();
+        let _: &mut LayoutStyle = gutter_st
+            .get_mut_layout()
+            .set_width(Length::Number(6.0))
+            .set_height(Length::Number(120.0));
+        let _: &mut PaintStyle = gutter_st
+            .get_mut_paint()
+            .set_cursor(CursorIcon::ColResize)
+            .set_stop_event_propagation(true);
+        let gutter: NodeId = ctx.view(gutter_st);
+        ctx.on_pointer_down(gutter, move |_: &Event| {});
+        ctx.on_pointer_move(gutter, move |_: &Event| {});
+        let mut pane_st: Style = Style::default();
+        let _: &mut LayoutStyle = pane_st
+            .get_mut_layout()
+            .set_width(Length::Number(300.0))
+            .set_height(Length::Number(120.0));
+        let _: &mut PaintStyle = pane_st.get_mut_paint().set_cursor(CursorIcon::Pointer);
+        let pane: NodeId = ctx.view(pane_st);
+        ctx.on_pointer_enter(pane, move |_: &Event| {
+            sibling_hovered_enter.set(true);
+        });
+        sibling_id_capture.set(pane);
+        ctx.append(root, gutter);
+        ctx.append(root, pane);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(3.0, 40.0),
+    ));
+    assert_eq!(app.get_last_cursor(), CursorIcon::ColResize);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(180.0, 40.0),
+    ));
+    assert_eq!(app.get_last_cursor(), CursorIcon::ColResize);
+    assert!(!sibling_hovered.get());
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(3.0, 40.0)));
+    assert_eq!(app.get_last_cursor(), CursorIcon::ColResize);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(3.0, 40.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(180.0, 40.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(180.0, 40.0),
+    ));
+    assert_eq!(app.get_last_cursor(), CursorIcon::Pointer);
+    assert_ne!(sibling_id_cell.get(), NodeId::default());
+    drop(app);
+}
+
+#[test]
+fn cursor_icon_round_trip_and_platform_mappings_cover_all_fourteen_variants() {
+    let all: [CursorIcon; 14] = [
+        CursorIcon::Default,
+        CursorIcon::Pointer,
+        CursorIcon::Text,
+        CursorIcon::Crosshair,
+        CursorIcon::Move,
+        CursorIcon::NotAllowed,
+        CursorIcon::EwResize,
+        CursorIcon::NsResize,
+        CursorIcon::ColResize,
+        CursorIcon::RowResize,
+        CursorIcon::EResize,
+        CursorIcon::WResize,
+        CursorIcon::Grab,
+        CursorIcon::Grabbing,
+    ];
+    for cursor in all {
+        let mut paint: PaintStyle = PaintStyle::default();
+        let _: &mut PaintStyle = paint.set_cursor(cursor);
+        let compact: CompactPaintStyle = CompactPaintStyle::from_paint(&paint, 0);
+        assert_eq!(compact.cursor(), cursor);
+        let _: i32 = HarmonyPlatform::cursor_to_pointer_style(cursor);
+    }
+    let harmony: HarmonyPlatform = HarmonyPlatform::default();
+    drop(harmony);
+    #[cfg(target_os = "macos")]
+    {
+        for cursor in all {
+            let (primary, fallback): (&str, &str) = macos_cursor_selectors(cursor);
+            assert!(primary.ends_with('\0'));
+            assert!(fallback.ends_with('\0'));
+            let code: u8 = macos_encode_cursor(cursor);
+            assert_eq!(macos_decode_cursor(code), cursor);
+        }
+        assert_eq!(macos_decode_cursor(255), CursorIcon::Default);
+        let (col_primary, col_fallback): (&str, &str) =
+            macos_cursor_selectors(CursorIcon::ColResize);
+        assert_eq!(col_primary, OBJC_SEL_COLUMN_RESIZE_CURSOR);
+        assert_eq!(col_fallback, OBJC_SEL_RESIZE_LEFT_RIGHT_CURSOR);
+        assert!(macos_drain_pending_close_windows().is_empty());
+        assert!(!macos_record_pending_close_window(0));
+        assert!(macos_record_pending_close_window(0x1234));
+        assert!(!macos_record_pending_close_window(0x1234));
+        assert_eq!(macos_drain_pending_close_windows(), vec![0x1234]);
+        assert!(macos_drain_pending_close_windows().is_empty());
+        unsafe {
+            assert_eq!(
+                macos_delegate_window_should_close(null_mut(), null_mut(), null_mut()),
+                0
+            );
+            macos_delegate_window_will_close(null_mut(), null_mut(), null_mut());
+        }
+        let mac: MacOsPlatform = MacOsPlatform::default();
+        drop(mac);
+    }
+    #[cfg(windows)]
+    {
+        for cursor in all {
+            let rid: usize = win32_cursor_resource_id(cursor);
+            assert!(rid >= WIN32_IDC_ARROW);
+        }
+        assert_eq!(
+            win32_cursor_resource_id(CursorIcon::ColResize),
+            WIN32_IDC_SIZEWE
+        );
+        assert_eq!(
+            win32_cursor_resource_id(CursorIcon::RowResize),
+            WIN32_IDC_SIZENS
+        );
+        let win_plat: WindowsPlatform = WindowsPlatform::default();
+        drop(win_plat);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for cursor in all {
+            let shape: Option<u32> = linux_x11_cursor_shape(cursor);
+            if cursor == CursorIcon::Default {
+                assert!(shape.is_none());
+            } else {
+                assert!(shape.is_some());
+            }
+        }
+        linux_x11_set_cursor(0, 0, CursorIcon::ColResize);
+        static CREATED: AtomicUsize = AtomicUsize::new(0);
+        static DEFINED: AtomicUsize = AtomicUsize::new(0);
+        static UNDEFINED: AtomicUsize = AtomicUsize::new(0);
+        static FREED: AtomicUsize = AtomicUsize::new(0);
+        static FLUSHED: AtomicUsize = AtomicUsize::new(0);
+        unsafe extern "C" fn mock_create(_dpy: *mut c_void, shape: u32) -> u64 {
+            let _: usize = CREATED.fetch_add(1, Ordering::AcqRel);
+            u64::from(shape)
+        }
+        unsafe extern "C" fn mock_define(_dpy: *mut c_void, _win: u64, _cur: u64) -> i32 {
+            let _: usize = DEFINED.fetch_add(1, Ordering::AcqRel);
+            0
+        }
+        unsafe extern "C" fn mock_undef(_dpy: *mut c_void, _win: u64) -> i32 {
+            let _: usize = UNDEFINED.fetch_add(1, Ordering::AcqRel);
+            0
+        }
+        unsafe extern "C" fn mock_free(_dpy: *mut c_void, _cur: u64) -> i32 {
+            let _: usize = FREED.fetch_add(1, Ordering::AcqRel);
+            0
+        }
+        unsafe extern "C" fn mock_flush(_dpy: *mut c_void) -> i32 {
+            let _: usize = FLUSHED.fetch_add(1, Ordering::AcqRel);
+            0
+        }
+        let mut syms: LinuxX11Syms = LinuxX11Syms::default();
+        syms.create_font_cursor = mock_create as *const () as usize;
+        syms.define_cursor = mock_define as *const () as usize;
+        syms.undefine_cursor = mock_undef as *const () as usize;
+        syms.free_cursor = mock_free as *const () as usize;
+        syms.flush = mock_flush as *const () as usize;
+        linux_x11_set_cursor_with_syms(&syms, 1, 42, CursorIcon::ColResize);
+        linux_x11_set_cursor_with_syms(&syms, 1, 42, CursorIcon::Default);
+        assert_eq!(CREATED.load(Ordering::Acquire), 1);
+        assert_eq!(DEFINED.load(Ordering::Acquire), 1);
+        assert_eq!(FREED.load(Ordering::Acquire), 1);
+        assert_eq!(UNDEFINED.load(Ordering::Acquire), 1);
+        assert_eq!(FLUSHED.load(Ordering::Acquire), 2);
+        let linux_plat: LinuxPlatform = LinuxPlatform::default();
+        drop(linux_plat);
+    }
+    #[cfg(target_os = "android")]
+    {
+        let mut android: AndroidPlatform = AndroidPlatform::default();
+        android.reset_session();
+        drop(android);
+    }
+    #[cfg(target_os = "ios")]
+    {
+        let mut ios: IosPlatform = IosPlatform::default();
+        ios.reset_session();
+        drop(ios);
+    }
+}
+
+fn build_stored_gzip_tar_with_wasm(entry_name: &str, wasm_bytes: &[u8]) -> Vec<u8> {
+    let mut tar: Vec<u8> = Vec::new();
+    let mut header: [u8; 512] = [0u8; 512];
+    let name_bytes: &[u8] = entry_name.as_bytes();
+    let copy_len: usize = name_bytes.len().min(100);
+    header[..copy_len].copy_from_slice(&name_bytes[..copy_len]);
+    let size_oct: String = format!("{:011o}\0", wasm_bytes.len());
+    header[124..136].copy_from_slice(size_oct.as_bytes());
+    tar.extend_from_slice(&header);
+    tar.extend_from_slice(wasm_bytes);
+    let pad: usize = (512 - (wasm_bytes.len() % 512)) % 512;
+    tar.resize(tar.len() + pad + 1024, 0u8);
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &byte in tar.iter() {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ 0xEDB8_8320;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    crc = !crc;
+    let mut gz: Vec<u8> = vec![0x1F, 0x8B, 0x08, 0x00, 0, 0, 0, 0, 0, 0xFF];
+    let len16: u16 = tar.len() as u16;
+    let nlen16: u16 = !len16;
+    gz.push(0x01);
+    gz.extend_from_slice(&len16.to_le_bytes());
+    gz.extend_from_slice(&nlen16.to_le_bytes());
+    gz.extend_from_slice(&tar);
+    gz.extend_from_slice(&crc.to_le_bytes());
+    gz.extend_from_slice(&(tar.len() as u32).to_le_bytes());
+    gz
+}
+
+fn poll_controller_until<Pred>(
+    ctrl: &mut ReleaseUpdateController,
+    mgr: Option<&WasmDynamicManager>,
+    pred: Pred,
+) -> ReleaseUpdateSnapshot
+where
+    Pred: Fn(&ReleaseUpdateSnapshot) -> bool,
+{
+    for _ in 0..400 {
+        let _: Option<ReleaseUpdateSnapshot> = ctrl.poll(mgr, RELEASE_HOT_UPDATE_SLOT);
+        let snap: ReleaseUpdateSnapshot = ctrl.snapshot();
+        if pred(&snap) {
+            return snap;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    ctrl.snapshot()
+}
+
+#[test]
+fn error_boundary_isolates_reused_callbacks_scope_dispose_lifecycle_memo_and_report_fault() {
+    reset_reactive_runtime();
+    assert_eq!(
+        ErrorBoundary::is_panic_unwind_supported(),
+        cfg!(panic = "unwind")
+    );
+    let (mut app, wid): (App, WindowId) = headless_test_app();
+    let faults_move: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let faults_move_cb: Rc<Cell<u32>> = Rc::clone(&faults_move);
+    let faults_canvas: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let faults_canvas_cb: Rc<Cell<u32>> = Rc::clone(&faults_canvas);
+    let faults_memo: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let faults_memo_cb: Rc<Cell<u32>> = Rc::clone(&faults_memo);
+    let trigger_memo: Signal<bool> = Signal::new(false);
+    let dispose_flag: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let dispose_flag_cb: Rc<Cell<bool>> = Rc::clone(&dispose_flag);
+    let cleanup_second_ran: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let cleanup_second_cb: Rc<Cell<bool>> = Rc::clone(&cleanup_second_ran);
+    let unmount_host_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let unmount_host_set: Rc<Cell<NodeId>> = Rc::clone(&unmount_host_cell);
+    let unmount_child_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let unmount_child_set: Rc<Cell<NodeId>> = Rc::clone(&unmount_child_cell);
+    let memo_cell: Rc<Cell<Option<Memo<i32>>>> = Rc::new(Cell::new(None));
+    let memo_set: Rc<Cell<Option<Memo<i32>>>> = Rc::clone(&memo_cell);
+    struct PanicLifecycle {
+        destroyed: Rc<Cell<bool>>,
+    }
+    impl Lifecycle for PanicLifecycle {
+        fn on_unmount(&self, _node: NodeId) {
+            panic_any("simulated unmount panic");
+        }
+        fn on_destroy(&self) {
+            self.destroyed.set(true);
+            panic_any("simulated destroy panic");
+        }
+    }
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(640.0))
+                .height(Length::Number(400.0)),
+        );
+        let cfg_move: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("move-iso")
+            .with_on_error(Rc::new(
+                move |_: &FaultRecord, _: ErrorBoundaryTelemetry| {
+                    faults_move_cb.set(faults_move_cb.get().saturating_add(1));
+                },
+            ));
+        let move_host: NodeId = ctx.mount_error_boundary(
+            cfg_move,
+            move || {
+                let mut inner_ctx: Context = current_context();
+                let mut box_style: Style = Style::default();
+                let _: &mut LayoutStyle = box_style
+                    .get_mut_layout()
+                    .set_width(Length::Number(120.0))
+                    .set_height(Length::Number(60.0));
+                let target: NodeId = inner_ctx.view(box_style);
+                inner_ctx.on_pointer_move(target, |_: &Event| {
+                    panic_any("simulated pointer move panic");
+                });
+                target
+            },
+            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
+                current_context().text("move-fallback".to_string(), Style::default())
+            },
+        );
+        ctx.append(root, move_host);
+        let cfg_canvas: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("canvas-report")
+            .with_on_error(Rc::new(
+                move |_: &FaultRecord, _: ErrorBoundaryTelemetry| {
+                    faults_canvas_cb.set(faults_canvas_cb.get().saturating_add(1));
+                },
+            ));
+        let canvas_host: NodeId = ctx.mount_error_boundary(
+            cfg_canvas,
+            move || {
+                let mut inner_ctx: Context = current_context();
+                let mut c_style: Style = Style::default();
+                let _: &mut LayoutStyle = c_style
+                    .get_mut_layout()
+                    .set_width(Length::Number(120.0))
+                    .set_height(Length::Number(60.0));
+                inner_ctx.canvas(c_style, |_: Rect, _: &mut DisplayList| {
+                    let _: bool = ErrorBoundary::report_active_fault(
+                        FaultOrigin::RenderHook,
+                        "deferred canvas fault report".to_string(),
+                    );
+                })
+            },
+            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
+                current_context().text("canvas-report-fallback".to_string(), Style::default())
+            },
+        );
+        ctx.append(root, canvas_host);
+        let cfg_memo: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("memo-iso")
+            .with_on_error(Rc::new(
+                move |_: &FaultRecord, _: ErrorBoundaryTelemetry| {
+                    faults_memo_cb.set(faults_memo_cb.get().saturating_add(1));
+                },
+            ));
+        let memo_set_inner: Rc<Cell<Option<Memo<i32>>>> = Rc::clone(&memo_set);
+        let memo_host: NodeId = ctx.mount_error_boundary(
+            cfg_memo,
+            move || {
+                let mut inner_ctx: Context = current_context();
+                let derived: Memo<i32> = Memo::new(move || {
+                    if trigger_memo.get() {
+                        panic_any("simulated memo panic");
+                    }
+                    7
+                });
+                memo_set_inner.set(Some(derived));
+                inner_ctx.text(format!("memo={}", derived.get()), Style::default())
+            },
+            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
+                current_context().text("memo-fallback".to_string(), Style::default())
+            },
+        );
+        ctx.append(root, memo_host);
+        let lifecycle_parent: NodeId = ctx.view(Style::default());
+        let lifecycle_child: NodeId = ctx.view(Style::default());
+        let hook: Rc<dyn Lifecycle> = Rc::new(PanicLifecycle {
+            destroyed: Rc::clone(&dispose_flag_cb),
+        });
+        ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+            tree.attach_lifecycle(lifecycle_child, hook);
+        });
+        ctx.append(lifecycle_parent, lifecycle_child);
+        ctx.append(root, lifecycle_parent);
+        unmount_host_set.set(lifecycle_parent);
+        unmount_child_set.set(lifecycle_child);
+        let (scope, _): (Scope, ()) = Scope::run(|_: Scope| {
+            on_cleanup(|| {
+                panic_any("simulated first cleanup panic");
+            });
+            on_cleanup(move || {
+                cleanup_second_cb.set(true);
+            });
+        });
+        scope.dispose();
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(cleanup_second_ran.get());
+    assert!(faults_canvas.get() >= 1);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(20.0, 20.0),
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(faults_move.get() >= 1);
+    let _: bool = trigger_memo.set(true);
+    if let Some(derived) = memo_cell.get() {
+        let _: i32 = derived.get();
+    }
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(faults_memo.get() >= 1);
+    let host_to_clear: NodeId = unmount_host_cell.get();
+    let child_to_clear: NodeId = unmount_child_cell.get();
+    app.get_scene()
+        .remove_and_dispose_child(host_to_clear, child_to_clear);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(dispose_flag.get());
+    assert!(!ErrorBoundary::report_active_fault(
+        FaultOrigin::UserCallback,
+        "no-op outside boundary".to_string(),
+    ));
+}
+
+#[test]
+fn capabilities_progress_notification_and_installer_validation() {
+    let ok_active: bool = SystemCapabilities::notify_progress(
+        "dl-test",
+        "Updating \"App\"",
+        "Step 1 <ok> & done",
+        Some(42),
+        true,
+    );
+    assert!(ok_active);
+    let rec: ProgressNotificationRecord =
+        SystemCapabilities::last_progress_notification().expect("notification recorded");
+    assert_eq!(rec.0, "dl-test");
+    assert_eq!(rec.3, Some(42));
+    assert!(rec.4);
+    assert!(SystemCapabilities::notify_progress(
+        "dl-test",
+        "Clamped",
+        "Body",
+        Some(180),
+        false
+    ));
+    assert_eq!(
+        SystemCapabilities::last_progress_notification()
+            .and_then(|r: ProgressNotificationRecord| r.3),
+        Some(100)
+    );
+    assert!(SystemCapabilities::notify_progress(
+        "dl-test",
+        "Indeterminate",
+        "Body",
+        None,
+        true
+    ));
+    assert!(SystemCapabilities::cancel_progress_notification("dl-test"));
+    assert!(SystemCapabilities::last_progress_notification().is_none());
+    assert!(!SystemCapabilities::install_local_package(""));
+    assert!(!SystemCapabilities::install_local_package("bad\npath.dmg"));
+    assert!(!SystemCapabilities::install_local_package(
+        "/tmp/not-an-installer.txt"
+    ));
+    assert!(!SystemCapabilities::install_local_package(
+        "/tmp/euv-does-not-exist-999999.dmg"
+    ));
+    let tmp_apk: PathBuf = env::temp_dir().join("euv-cap-test-pkg.apk");
+    let _: io::Result<()> = fs::write(&tmp_apk, b"fake-apk");
+    let tmp_str: String = tmp_apk.to_string_lossy().into_owned();
+    assert!(SystemCapabilities::install_local_package(&tmp_str));
+    assert_eq!(
+        SystemCapabilities::last_install_package_path().as_deref(),
+        Some(tmp_str.as_str())
+    );
+    let _: io::Result<()> = fs::remove_file(&tmp_apk);
+}
+
+#[test]
+fn release_updater_covers_parsing_selection_verification_lifecycle_and_local_curl() {
+    reset_reactive_runtime();
+    assert!(ReleaseInfo::is_newer("0.73.24", "v0.73.25"));
+    assert!(!ReleaseInfo::is_newer("0.73.25", "0.73.25"));
+    assert!(!ReleaseInfo::is_newer("0.73.26", "0.73.25"));
+    assert!(!ReleaseInfo::is_newer("bad", "1.0.0"));
+    assert!(!ReleaseInfo::is_newer("1.0.0.1", "2.0.0"));
+    assert_eq!(ReleaseInfo::version_code("v1.2.3-rc1"), 1_002_003);
+    assert_eq!(ReleaseInfo::version_code("invalid"), 1);
+    assert_eq!(ReleaseInfo::format_bytes(512), "512 B");
+    assert_eq!(ReleaseInfo::format_bytes(2048), "2.0 KB");
+    assert_eq!(ReleaseInfo::format_bytes(2_097_152), "2.00 MB");
+    let cur_target: ReleaseTarget = ReleaseTarget::current();
+    assert!(!cur_target.label().is_empty());
+    let sim_target: ReleaseTarget =
+        ReleaseTarget::new(PlatformKind::Ios, "aarch64".to_string(), true);
+    assert!(sim_target.label().contains("sim"));
+    assert!(ReleaseInfo::from_github_json("{not-json").is_err());
+    assert!(ReleaseInfo::from_github_json(r#"{"name":"no tag"}"#).is_err());
+    let raw_json: String = json!({
+        "tag_name": "v0.74.0",
+        "name": "",
+        "body": "Notes",
+        "html_url": "https://github.com/euv-dev/euv/releases/tag/v0.74.0",
+        "published_at": "2026-12-18T00:00:00Z",
+        "prerelease": false,
+        "assets": [
+            {"name": "EuvShowcase-0.74.0-macos-arm64.dmg", "browser_download_url": "https://example.invalid/mac-arm64.dmg", "size": 100, "content_type": "application/octet-stream"},
+            {"name": "EuvShowcase-0.74.0-macos-x86_64.dmg", "browser_download_url": "https://example.invalid/mac-x64.dmg", "size": 100, "content_type": "application/octet-stream"},
+            {"name": "EuvShowcase-0.74.0-windows-x86_64-setup.exe", "browser_download_url": "https://example.invalid/win-x64.exe", "size": 100, "content_type": "application/octet-stream"},
+            {"name": "EuvShowcase-0.74.0-windows-aarch64-setup.exe", "browser_download_url": "https://example.invalid/win-arm64.exe", "size": 100, "content_type": "application/octet-stream"},
+            {"name": "euv-showcase-0.74.0-linux-amd64.deb", "browser_download_url": "https://example.invalid/lin-amd64.deb", "size": 100, "content_type": "application/octet-stream"},
+            {"name": "euv-showcase-0.74.0-linux-arm64.deb", "browser_download_url": "https://example.invalid/lin-arm64.deb", "size": 100, "content_type": "application/octet-stream"},
+            {"name": "EuvShowcase-0.74.0-android-arm64.apk", "browser_download_url": "https://example.invalid/and-arm64.apk", "size": 100, "content_type": "application/octet-stream"},
+            {"name": "EuvShowcase-0.74.0-android-armeabi-v7a.apk", "browser_download_url": "https://example.invalid/and-armv7.apk", "size": 100, "content_type": "application/octet-stream"},
+            {"name": "EuvShowcase-0.74.0-android-x86_64.apk", "browser_download_url": "https://example.invalid/and-x64.apk", "size": 100, "content_type": "application/octet-stream"},
+            {"name": "EuvShowcase-0.74.0-ios-sim.tar.gz", "browser_download_url": "https://example.invalid/ios-sim.tar.gz", "size": 100, "content_type": "application/gzip"},
+            {"name": "EuvShowcase-0.74.0-ios-sim-x86_64.tar.gz", "browser_download_url": "https://example.invalid/ios-sim-x64.tar.gz", "size": 100, "content_type": "application/gzip"},
+            {"name": "EuvShowcase-0.74.0-ios-arm64.tar.gz", "browser_download_url": "https://example.invalid/ios-arm64.tar.gz", "size": 100, "content_type": "application/gzip"},
+            {"name": "euv-0.74.0-web-wasm.tar.gz", "browser_download_url": "https://example.invalid/web-wasm.tar.gz", "size": 100, "content_type": "application/gzip"},
+            {"name": "euv-0.74.0-dynamic.wasm", "browser_download_url": "https://example.invalid/dynamic.wasm", "size": 64, "content_type": "application/wasm"},
+            {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/SHA256SUMS.txt", "size": 64, "content_type": "text/plain"},
+            {"name": "", "browser_download_url": "https://example.invalid/empty", "size": 0},
+            {"name": "bad-scheme.dmg", "browser_download_url": "javascript:alert(1)", "size": 10}
+        ]
+    })
+    .to_string();
+    let info: ReleaseInfo = ReleaseInfo::from_github_json(&raw_json).expect("valid release JSON");
+    assert_eq!(info.get_version(), "0.74.0");
+    assert_eq!(info.get_title(), "v0.74.0");
+    assert_eq!(info.get_assets().len(), 15);
+    let cases: [(PlatformKind, &str, bool, Option<&str>); 16] = [
+        (
+            PlatformKind::MacOs,
+            "aarch64",
+            false,
+            Some("EuvShowcase-0.74.0-macos-arm64.dmg"),
+        ),
+        (
+            PlatformKind::MacOs,
+            "x86_64",
+            false,
+            Some("EuvShowcase-0.74.0-macos-x86_64.dmg"),
+        ),
+        (
+            PlatformKind::Windows,
+            "x86_64",
+            false,
+            Some("EuvShowcase-0.74.0-windows-x86_64-setup.exe"),
+        ),
+        (
+            PlatformKind::Windows,
+            "aarch64",
+            false,
+            Some("EuvShowcase-0.74.0-windows-aarch64-setup.exe"),
+        ),
+        (
+            PlatformKind::Linux,
+            "x86_64",
+            false,
+            Some("euv-showcase-0.74.0-linux-amd64.deb"),
+        ),
+        (
+            PlatformKind::Linux,
+            "aarch64",
+            false,
+            Some("euv-showcase-0.74.0-linux-arm64.deb"),
+        ),
+        (PlatformKind::Linux, "riscv64", false, None),
+        (
+            PlatformKind::Android,
+            "aarch64",
+            false,
+            Some("EuvShowcase-0.74.0-android-arm64.apk"),
+        ),
+        (
+            PlatformKind::Android,
+            "arm",
+            false,
+            Some("EuvShowcase-0.74.0-android-armeabi-v7a.apk"),
+        ),
+        (
+            PlatformKind::Android,
+            "x86_64",
+            false,
+            Some("EuvShowcase-0.74.0-android-x86_64.apk"),
+        ),
+        (PlatformKind::Android, "riscv64", false, None),
+        (
+            PlatformKind::Ios,
+            "aarch64",
+            true,
+            Some("EuvShowcase-0.74.0-ios-sim.tar.gz"),
+        ),
+        (
+            PlatformKind::Ios,
+            "x86_64",
+            true,
+            Some("EuvShowcase-0.74.0-ios-sim-x86_64.tar.gz"),
+        ),
+        (
+            PlatformKind::Ios,
+            "aarch64",
+            false,
+            Some("EuvShowcase-0.74.0-ios-arm64.tar.gz"),
+        ),
+        (
+            PlatformKind::Web,
+            "wasm32",
+            false,
+            Some("euv-0.74.0-web-wasm.tar.gz"),
+        ),
+        (PlatformKind::HarmonyOs, "aarch64", false, None),
+    ];
+    for (plat, arch, is_sim, expected) in cases {
+        let sel: ReleaseAssetSelection =
+            info.select_assets(&ReleaseTarget::new(plat, arch.to_string(), is_sim));
+        assert_eq!(
+            sel.installer()
+                .map(|a: &ReleaseAsset| a.get_name().as_str()),
+            expected
+        );
+        assert_eq!(
+            sel.wasm().map(|a: &ReleaseAsset| a.get_name().as_str()),
+            Some("euv-0.74.0-dynamic.wasm")
+        );
+        assert!(sel.checksums().is_some());
+    }
+    let sums: BTreeMap<String, String> = ReleaseInfo::parse_sha256sums(
+        "# comment\n\nABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789  *file.dmg\nshort bad.dmg\nonlyone\n",
+    );
+    assert_eq!(sums.len(), 1);
+    assert_eq!(
+        sums.get("file.dmg").map(String::as_str),
+        Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+    );
+    let mut empty_snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    assert_eq!(empty_snap.progress_fraction(), 0.0);
+    assert_eq!(empty_snap.progress_percent(), None);
+    assert!(!empty_snap.is_busy());
+    empty_snap.set_phase(ReleaseUpdatePhase::Verifying);
+    assert_eq!(empty_snap.progress_fraction(), 1.0);
+    assert!(empty_snap.is_busy());
+    let widget_wasm: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm("euv v0.74.0", 74_000, 0x2563EB);
+    let tar_gz_wasm: Vec<u8> = build_stored_gzip_tar_with_wasm("app.wasm", &widget_wasm);
+    let dmg_bytes: Vec<u8> = b"fake-dmg-payload".to_vec();
+    let wasm_sha: String = DynamicCrypto::sha256_hex(&widget_wasm);
+    let dmg_sha: String = DynamicCrypto::sha256_hex(&dmg_bytes);
+    let sums_good: Vec<u8> = format!(
+        "{wasm_sha}  euv-0.74.0-dynamic.wasm\n{dmg_sha}  EuvShowcase-0.74.0-macos-arm64.dmg\n"
+    )
+    .into_bytes();
+    let sums_bad: Vec<u8> = format!("{}  euv-0.74.0-dynamic.wasm\n", "0".repeat(64)).into_bytes();
+    let mode_flag: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let mode_cb: Arc<AtomicU8> = Arc::clone(&mode_flag);
+    let json_bytes: Vec<u8> = raw_json.into_bytes();
+    let tar_json_bytes: Vec<u8> = json!({
+        "tag_name": "v0.74.0",
+        "assets": [
+            {"name": "euv-0.74.0-web-wasm.tar.gz", "browser_download_url": "https://example.invalid/web-wasm.tar.gz", "size": tar_gz_wasm.len()}
+        ]
+    })
+    .to_string()
+    .into_bytes();
+    let wasm_cb: Vec<u8> = widget_wasm.clone();
+    let tar_cb: Vec<u8> = tar_gz_wasm;
+    let dmg_cb: Vec<u8> = dmg_bytes;
+    let sums_good_cb: Vec<u8> = sums_good;
+    let sums_bad_cb: Vec<u8> = sums_bad;
+    ReleaseUpdateController::register_http_handler(Some(Arc::new(
+        move |url: &str, dest: Option<&Path>, on_prog: &dyn Fn(u64, u64), cancel: &AtomicBool| {
+            let mode: u8 = mode_cb.load(Ordering::Acquire);
+            if mode == 1 {
+                return Err("network down".to_string());
+            }
+            if mode == 2 && url.ends_with("/releases/latest") {
+                return Ok(b"{broken".to_vec());
+            }
+            if mode == 3 && dest.is_some() {
+                for _ in 0..200 {
+                    if cancel.load(Ordering::Acquire) {
+                        return Err("download cancelled".to_string());
+                    }
+                    on_prog(10, 100);
+                    thread::sleep(Duration::from_millis(5));
+                }
+                return Err("download cancelled".to_string());
+            }
+            let data: &[u8] = if url.ends_with("/releases/latest") {
+                if mode == 5 {
+                    &tar_json_bytes
+                } else {
+                    &json_bytes
+                }
+            } else if url.ends_with("dynamic.wasm") {
+                &wasm_cb
+            } else if url.ends_with("web-wasm.tar.gz") {
+                &tar_cb
+            } else if url.ends_with("mac-arm64.dmg") {
+                &dmg_cb
+            } else if url.ends_with("SHA256SUMS.txt") {
+                if mode == 4 {
+                    &sums_bad_cb
+                } else {
+                    &sums_good_cb
+                }
+            } else {
+                return Err(format!("unexpected url {url}"));
+            };
+            if let Some(path) = dest {
+                if let Some(parent) = path.parent() {
+                    let _: io::Result<()> = fs::create_dir_all(parent);
+                }
+                on_prog(data.len() as u64 / 2, data.len() as u64);
+                fs::write(path, data).map_err(|e: io::Error| e.to_string())?;
+                on_prog(data.len() as u64, data.len() as u64);
+                Ok(Vec::new())
+            } else {
+                Ok(data.to_vec())
+            }
+        },
+    )));
+    let stage_dir: PathBuf = env::temp_dir().join("euv-updater-test-stage");
+    let _: io::Result<()> = fs::remove_dir_all(&stage_dir);
+    let mut bad_ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("../invalid/repo".to_string(), "0.73.25".to_string());
+    assert!(!bad_ctrl.start_check());
+    assert_eq!(bad_ctrl.snapshot().get_phase(), ReleaseUpdatePhase::Failed);
+    let hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    let mgr: WasmDynamicManager = WasmDynamicManager::new(
+        hub,
+        Rc::new(RegistryWasmFetcher::default()),
+        WasmSandboxConfig::default(),
+    );
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.73.25".to_string());
+    ctrl.set_api_base_url("https://example.invalid/".to_string());
+    ctrl.set_download_dir(stage_dir.clone());
+    ctrl.set_target(ReleaseTarget::new(
+        PlatformKind::MacOs,
+        "aarch64".to_string(),
+        false,
+    ));
+    assert!(!ctrl.cancel());
+    assert!(!ctrl.install_ready_package());
+    assert!(!ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
+    mode_flag.store(1, Ordering::Release);
+    assert!(ctrl.start_check());
+    let s_err: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, Some(&mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
+    assert_eq!(s_err.get_phase(), ReleaseUpdatePhase::Failed);
+    mode_flag.store(2, Ordering::Release);
+    assert!(ctrl.start_check());
+    let s_bad_json: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, Some(&mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
+    assert_eq!(s_bad_json.get_phase(), ReleaseUpdatePhase::Failed);
+    mode_flag.store(0, Ordering::Release);
+    assert!(ctrl.start_check());
+    let s_avail: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, Some(&mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
+    assert_eq!(s_avail.get_phase(), ReleaseUpdatePhase::Available);
+    assert!(s_avail.has_update());
+    mode_flag.store(4, Ordering::Release);
+    assert!(ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
+    assert!(!ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
+    let s_sha_fail: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, Some(&mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
+    assert_eq!(s_sha_fail.get_phase(), ReleaseUpdatePhase::Failed);
+    assert!(s_sha_fail.get_error().contains("SHA-256"));
+    mode_flag.store(0, Ordering::Release);
+    assert!(ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
+    let s_wasm_ok: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, Some(&mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
+    assert_eq!(s_wasm_ok.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert!(s_wasm_ok.get_sha256_verified());
+    assert_eq!(
+        s_wasm_ok.active_kind(),
+        Some(ReleaseUpdateKind::WasmDynamic)
+    );
+    assert!(s_wasm_ok.get_wasm_version() >= 74_000);
+    ctrl.clear_wasm_update();
+    assert_eq!(ctrl.snapshot().get_wasm_version(), 0);
+    assert_eq!(ctrl.snapshot().get_phase(), ReleaseUpdatePhase::Available);
+    ctrl.set_auto_install(false);
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    let s_ready: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, Some(&mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
+    assert_eq!(s_ready.get_phase(), ReleaseUpdatePhase::ReadyToInstall);
+    assert!(ctrl.install_ready_package());
+    assert_eq!(ctrl.snapshot().get_phase(), ReleaseUpdatePhase::Installing);
+    ctrl.set_auto_install(true);
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    let s_inst: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, Some(&mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
+    assert_eq!(s_inst.get_phase(), ReleaseUpdatePhase::Installing);
+    mode_flag.store(3, Ordering::Release);
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    assert!(ctrl.cancel());
+    assert_eq!(ctrl.snapshot().get_phase(), ReleaseUpdatePhase::Available);
+    mode_flag.store(5, Ordering::Release);
+    assert!(ctrl.start_check());
+    let s_tar_avail: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, Some(&mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
+    assert_eq!(s_tar_avail.get_phase(), ReleaseUpdatePhase::Available);
+    assert!(ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
+    let s_tar_ok: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, Some(&mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
+    assert_eq!(s_tar_ok.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    let mut utd_ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.74.0".to_string());
+    utd_ctrl.set_api_base_url("https://example.invalid".to_string());
+    mode_flag.store(0, Ordering::Release);
+    assert!(utd_ctrl.start_check());
+    let s_utd: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut utd_ctrl, None, |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
+    assert_eq!(s_utd.get_phase(), ReleaseUpdatePhase::UpToDate);
+    assert!(!s_utd.has_update());
+    ReleaseUpdateController::register_http_handler(None);
+    if let Ok(listener) = TcpListener::bind("127.0.0.1:0")
+        && let Ok(addr) = listener.local_addr()
+    {
+        let body: String = r#"{"tag_name":"v0.99.0","assets":[]}"#.to_string();
+        let resp: String = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let srv: thread::JoinHandle<()> = thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut req_buf: [u8; 512] = [0u8; 512];
+                let _: io::Result<usize> = stream.read(&mut req_buf);
+                let _: io::Result<()> = stream.write_all(resp.as_bytes());
+            }
+        });
+        let mut live_ctrl: ReleaseUpdateController =
+            ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.73.25".to_string());
+        live_ctrl.set_api_base_url(format!("http://{addr}"));
+        live_ctrl.set_download_dir(stage_dir.clone());
+        assert!(live_ctrl.start_check());
+        let s_live: ReleaseUpdateSnapshot =
+            poll_controller_until(&mut live_ctrl, None, |s: &ReleaseUpdateSnapshot| {
+                !s.is_busy()
+            });
+        let _: thread::Result<()> = srv.join();
+        assert_eq!(s_live.get_phase(), ReleaseUpdatePhase::Available);
+        assert_eq!(s_live.get_latest_version(), "0.99.0");
+    }
+    let _: io::Result<()> = fs::remove_dir_all(&stage_dir);
+}
+
+#[test]
+fn scene_tree_error_boundary_snapshots_returns_sorted_active_entries_excluding_disposed() {
+    reset_reactive_runtime();
+    let (mut app, _wid): (App, WindowId) = headless_test_app();
+    let healthy_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let healthy_mount: Rc<Cell<NodeId>> = Rc::clone(&healthy_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(320.0))
+                .height(Length::Number(200.0)),
+        );
+        let healthy_cfg: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("eb-one");
+        let healthy_id: NodeId = ctx.mount_error_boundary(
+            healthy_cfg,
+            || -> NodeId {
+                let mut inner: Context = current_context();
+                inner.text("ok".to_string(), Style::default())
+            },
+            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
+                let mut inner: Context = current_context();
+                inner.text("fb".to_string(), Style::default())
+            },
+        );
+        let tripped_cfg: SceneErrorBoundaryConfig =
+            SceneErrorBoundaryConfig::named("eb-two").with_max_consecutive_faults(1);
+        let tripped_id: NodeId = ctx.mount_error_boundary(
+            tripped_cfg,
+            || -> NodeId {
+                panic!("trip-snapshot");
+            },
+            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
+                let mut inner: Context = current_context();
+                inner.text("fb2".to_string(), Style::default())
+            },
+        );
+        healthy_mount.set(healthy_id);
+        ctx.append(root, healthy_id);
+        ctx.append(root, tripped_id);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let snaps: Vec<(NodeId, String, ErrorBoundaryTelemetry, Option<FaultRecord>)> = app
+        .get_scene()
+        .with_read(SceneTree::error_boundary_snapshots, Vec::new());
+    assert_eq!(snaps.len(), 2);
+    assert!(snaps[0].0.get_index() < snaps[1].0.get_index());
+    assert_eq!(snaps[0].1, "eb-one");
+    assert_eq!(snaps[0].2.get_state(), ErrorBoundaryState::Healthy);
+    assert_eq!(snaps[1].1, "eb-two");
+    assert_eq!(snaps[1].2.get_state(), ErrorBoundaryState::Tripped);
+    assert!(snaps[1].3.is_some());
+    let dispose_id: NodeId = healthy_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.dispose_subtree(dispose_id);
+        },
+        (),
+    );
+    let after: Vec<(NodeId, String, ErrorBoundaryTelemetry, Option<FaultRecord>)> = app
+        .get_scene()
+        .with_read(SceneTree::error_boundary_snapshots, Vec::new());
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].1, "eb-two");
 }

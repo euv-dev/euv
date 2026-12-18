@@ -204,6 +204,11 @@ pub struct GlyphAtlas {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) evictions: u64,
+    /// Monotonic epoch incremented whenever existing arena slot indices are invalidated by clear, snapshot restore, or eviction.
+    #[get(pub(crate), type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) slot_epoch: u64,
     /// Guard pinning arena slot indices for the duration of a single frame's `prepare_frame_range`.
     #[get(pub(crate), type(copy))]
     #[get_mut(skip)]

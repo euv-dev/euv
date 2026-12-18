@@ -18,10 +18,26 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
     let email_val: Signal<String> = Signal::new(FORMS_EMAIL_INITIAL.to_string());
     let secret_val: Signal<String> = Signal::new(String::new());
     let locked_val: Signal<String> = Signal::new(FORMS_LOCKED_INITIAL.to_string());
+    let on_reset_handle = move |_: &Event| {
+        let _: bool = username.set_if_changed(DEFAULT_USERNAME.to_string());
+    };
+    let on_fix_email = move |_: &Event| {
+        let _: bool = email_val.set_if_changed(FORMS_EMAIL_PLACEHOLDER.to_string());
+    };
+    let reset_handle_btn: NodeId = EuvButton::new(FORMS_BTN_RESET_HANDLE.to_string(), tokens)
+        .ghost()
+        .small()
+        .on_click(on_reset_handle)
+        .mount();
+    let fix_email_btn: NodeId = EuvButton::new(FORMS_BTN_FIX_EMAIL.to_string(), tokens)
+        .small()
+        .on_click(on_fix_email)
+        .mount();
     let handle_input: NodeId = view! {
         EuvInput {
             value: username
             placeholder: PLACEHOLDER_USERNAME.to_string()
+            trailing: reset_handle_btn
             tokens: tokens
         }
     };
@@ -38,6 +54,7 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
         EuvInput {
             value: email_val
             placeholder: FORMS_EMAIL_PLACEHOLDER.to_string()
+            trailing: fix_email_btn
             tokens: tokens
         }
     };
@@ -56,12 +73,6 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
             disabled: true
             tokens: tokens
         }
-    };
-    let on_reset_handle = move |_: &Event| {
-        let _: bool = username.set_if_changed(DEFAULT_USERNAME.to_string());
-    };
-    let on_fix_email = move |_: &Event| {
-        let _: bool = email_val.set_if_changed(FORMS_EMAIL_PLACEHOLDER.to_string());
     };
     let email_error_sig: Signal<Option<String>> = {
         let init_email: String = email_val.get_untracked();
@@ -153,21 +164,6 @@ pub(crate) fn mount_forms_text_card(state: &ShowcaseState, tokens: ThemeTokens) 
                 text {
                     style: text_fifth_style
                     { validation_status }
-                }
-                EuvActionRow {
-                    EuvButton {
-                        label: FORMS_BTN_FIX_EMAIL.to_string()
-                        tokens: tokens
-                        small()
-                        on_click: on_fix_email
-                    }
-                    EuvButton {
-                        label: FORMS_BTN_RESET_HANDLE.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_reset_handle
-                    }
                 }
             }
         }

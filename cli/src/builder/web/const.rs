@@ -118,6 +118,12 @@ pub(crate) const WEB_PROFILE_RELEASE: &str = "release";
 /// Cargo profile output folder name for debug builds.
 pub(crate) const WEB_PROFILE_DEBUG: &str = "debug";
 
+/// Standalone dynamic-update `.wasm` filename emitted alongside `--raw-wasm` release bundles.
+pub(crate) const WEB_DYNAMIC_WASM_FILE: &str = "dynamic.wasm";
+
+/// Default accent color encoded into emitted dynamic-update `.wasm` banner widgets.
+pub(crate) const WEB_DYNAMIC_WASM_ACCENT: u32 = 0x2563EB;
+
 /// Default Cargo target directory folder name.
 pub(crate) const WEB_TARGET_DIR_NAME: &str = "target";
 

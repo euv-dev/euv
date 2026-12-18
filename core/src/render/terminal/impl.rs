@@ -1569,11 +1569,33 @@ impl TerminalRenderer {
                 let handler_opt: Option<EventHandler> = tree
                     .get_node(target)
                     .and_then(|node: &SceneNode| node.get_handlers().handler_for(&click_kind));
-                if let Some(handler) = handler_opt
-                    && let Ok(mut handler_cb) = handler.try_borrow_mut()
-                {
+                if let Some(handler) = handler_opt {
                     let click_ev: Event = Event::new(target, click_kind);
-                    handler_cb(&click_ev);
+                    let tripper_opt: Option<Rc<ErrorBoundaryTripper>> =
+                        if tree.has_error_boundaries() {
+                            tree.find_enclosing_error_boundary(target)
+                        } else {
+                            None
+                        };
+                    if let Some(tripper) = tripper_opt {
+                        let exec_res: Result<(), String> =
+                            with_active_error_boundary(tripper.clone(), || {
+                                run_isolated(|| {
+                                    if let Ok(mut handler_cb) = handler.try_borrow_mut() {
+                                        handler_cb(&click_ev);
+                                    }
+                                })
+                            });
+                        if let Err(err_msg) = exec_res {
+                            if is_scene_borrowed() {
+                                queue_pending_paint_fault(tripper, err_msg);
+                            } else {
+                                tripper.trip(FaultOrigin::UserCallback, err_msg);
+                            }
+                        }
+                    } else if let Ok(mut handler_cb) = handler.try_borrow_mut() {
+                        handler_cb(&click_ev);
+                    }
                 }
                 return TerminalNavAction::Activated(target);
             }

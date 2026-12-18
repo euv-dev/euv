@@ -832,6 +832,7 @@ impl BridgeWorkerState {
                 | AiSchemaRequest::ExecuteBatch { .. }
                 | AiSchemaRequest::RunTestScript { .. }
                 | AiSchemaRequest::RunE2eFlow { .. }
+                | AiSchemaRequest::CaptureScreenshot { .. }
         )
     }
 
@@ -1036,6 +1037,96 @@ impl BridgeWorkerState {
                 return denied;
             }
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::AccessibilityTree));
+        }
+        if path == HTTP_PATH_AI_DIAGNOSTICS {
+            if let Some(denied) =
+                Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+            {
+                return denied;
+            }
+            let include_layout: bool = query
+                .split('&')
+                .find_map(|pair: &str| pair.strip_prefix(HTTP_QUERY_LAYOUT_PREFIX))
+                .is_some_and(|val: &str| val == HTTP_QUERY_TRUE);
+            let hit_x: Option<f32> = query
+                .split('&')
+                .find_map(|pair: &str| pair.strip_prefix(HTTP_QUERY_X_PREFIX))
+                .and_then(|val: &str| val.parse::<f32>().ok());
+            let hit_y: Option<f32> = query
+                .split('&')
+                .find_map(|pair: &str| pair.strip_prefix(HTTP_QUERY_Y_PREFIX))
+                .and_then(|val: &str| val.parse::<f32>().ok());
+            return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::InspectDiagnostics {
+                include_layout_tree: include_layout,
+                hit_test_x: hit_x,
+                hit_test_y: hit_y,
+                max_events: 0,
+            }));
+        }
+        if path == HTTP_PATH_AI_HIT_TEST {
+            if let Some(denied) =
+                Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+            {
+                return denied;
+            }
+            let body_val: Option<Value> = if body.is_empty() {
+                None
+            } else {
+                from_str::<Value>(body).ok()
+            };
+            let pos_x: f32 = query
+                .split('&')
+                .find_map(|pair: &str| pair.strip_prefix(HTTP_QUERY_X_PREFIX))
+                .and_then(|val: &str| val.parse::<f32>().ok())
+                .or_else(|| {
+                    body_val
+                        .as_ref()
+                        .and_then(|obj: &Value| obj.get("x"))
+                        .and_then(Value::as_f64)
+                        .map(|num: f64| num as f32)
+                })
+                .unwrap_or(0.0);
+            let pos_y: f32 = query
+                .split('&')
+                .find_map(|pair: &str| pair.strip_prefix(HTTP_QUERY_Y_PREFIX))
+                .and_then(|val: &str| val.parse::<f32>().ok())
+                .or_else(|| {
+                    body_val
+                        .as_ref()
+                        .and_then(|obj: &Value| obj.get("y"))
+                        .and_then(Value::as_f64)
+                        .map(|num: f64| num as f32)
+                })
+                .unwrap_or(0.0);
+            let selector: Option<UiSelector> = body_val
+                .as_ref()
+                .and_then(|obj: &Value| obj.get(HTTP_FIELD_SELECTOR))
+                .and_then(|sel_val: &Value| from_value::<UiSelector>(sel_val.clone()).ok());
+            return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::ExplainHitTest {
+                x: pos_x,
+                y: pos_y,
+                selector,
+            }));
+        }
+        if path == HTTP_PATH_AI_ANOMALIES {
+            if let Some(denied) =
+                Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+            {
+                return denied;
+            }
+            let strict: bool = query
+                .split('&')
+                .find_map(|pair: &str| pair.strip_prefix(HTTP_QUERY_STRICT_PREFIX))
+                .is_some_and(|val: &str| val == HTTP_QUERY_TRUE);
+            let include_ghost: bool = query
+                .split('&')
+                .find_map(|pair: &str| pair.strip_prefix(HTTP_QUERY_GHOST_PREFIX))
+                .is_some_and(|val: &str| val == HTTP_QUERY_TRUE);
+            return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::AuditAnomalies {
+                strict,
+                include_ghost_diff: include_ghost,
+                channel_tolerance: ANOMALY_DEFAULT_GHOST_CHANNEL_TOLERANCE,
+            }));
         }
         if path == HTTP_PATH_VERIFY_PROTOCOL {
             if let Some(denied) =

@@ -1,6 +1,9 @@
 mod host_config;
 
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use euv::{
     AdaptiveUploadPlan, App, Color, Context, DamageRegion, DeviceMotionSample, DirectGpuScenePass,
@@ -8,7 +11,8 @@ use euv::{
     ImeEvent, IosPlatform, IosPresentTelemetry, KeyCode, KeyEvent, MIN_REFRESH_RATE_HZ, MemoryPressure,
     MobileFailoverAction, MobileFailoverController, MobilePresentPath, MobileSurfaceFault,
     MobileUploadStrategy, Modifiers, NativeGpuDriver, NetworkStatus, PixelDirtyRect, PlatformKind,
-    PointerEvent, PresentOutcome, ReactiveRuntime, RenderMode, SafeAreaInsets, SystemCapabilities,
+    PointerEvent, PresentOutcome, ReactiveRuntime, ReleaseUpdateController, RenderMode,
+    SafeAreaInsets, SystemCapabilities,
     SystemEvent, ThemeMode, WindowEvent, WindowId,
 };
 use euv_example::ShowcaseState;
@@ -20,6 +24,55 @@ unsafe extern "C" {
         arg2: *const c_char,
     ) -> i32;
     fn euv_ios_request_frame_wakeup();
+    fn euv_ios_http_download(url: *const c_char, dest_path: *const c_char) -> i32;
+}
+
+static IOS_HTTP_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn guard_ios<R, F: FnOnce() -> R>(default: R, f: F) -> R {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(default)
+}
+
+fn ios_http_download_handler(
+    url: &str,
+    dest_path: Option<&Path>,
+    on_progress: &dyn Fn(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err("download cancelled".to_string());
+    }
+    let (out_path, is_temp): (PathBuf, bool) = match dest_path {
+        Some(p) => (p.to_path_buf(), false),
+        None => {
+            let seq: u64 = IOS_HTTP_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            (std::env::temp_dir().join(format!("euv-ios-http-{seq}.tmp")), true)
+        }
+    };
+    let (Ok(c_url), Ok(c_dest)) = (
+        CString::new(url),
+        CString::new(out_path.to_string_lossy().as_ref()),
+    ) else {
+        return Err("invalid download URL or path".to_string());
+    };
+    on_progress(0, 0);
+    let ok: i32 = unsafe { euv_ios_http_download(c_url.as_ptr(), c_dest.as_ptr()) };
+    if cancel.load(Ordering::Acquire) {
+        let _ = std::fs::remove_file(&out_path);
+        return Err("download cancelled".to_string());
+    }
+    if ok == 0 {
+        let _ = std::fs::remove_file(&out_path);
+        return Err(format!("iOS HTTPS download failed for {url}"));
+    }
+    if is_temp {
+        let bytes: Vec<u8> = std::fs::read(&out_path).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&out_path);
+        return Ok(bytes);
+    }
+    let final_len: u64 = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+    on_progress(final_len, final_len);
+    Ok(Vec::new())
 }
 
 fn ios_frame_wakeup_bridge() {
@@ -59,7 +112,7 @@ fn normalize_ios_dt(dt: f32) -> f32 {
 
 pub struct EuvIosHandle {
     app: App,
-    _state: ShowcaseState,
+    state: ShowcaseState,
     wid: WindowId,
     width: u32,
     height: u32,
@@ -92,8 +145,35 @@ pub extern "C" fn euv_ios_create(
     safe_bottom: f32,
     safe_left: f32,
 ) -> *mut EuvIosHandle {
+    guard_ios(std::ptr::null_mut(), || {
+        euv_ios_create_inner(
+            phys_width,
+            phys_height,
+            scale,
+            is_ipad,
+            refresh_hz,
+            safe_top,
+            safe_right,
+            safe_bottom,
+            safe_left,
+        )
+    })
+}
+
+fn euv_ios_create_inner(
+    phys_width: u32,
+    phys_height: u32,
+    scale: f32,
+    is_ipad: i32,
+    refresh_hz: f32,
+    safe_top: f32,
+    safe_right: f32,
+    safe_bottom: f32,
+    safe_left: f32,
+) -> *mut EuvIosHandle {
     SystemCapabilities::register_native_action_bridge(ios_native_action_bridge);
     Context::register_frame_wakeup(ios_frame_wakeup_bridge);
+    ReleaseUpdateController::register_http_handler(Some(Arc::new(ios_http_download_handler)));
     ReactiveRuntime::reset();
     let platform: PlatformKind = if is_ipad != 0 {
         PlatformKind::IpadOs
@@ -130,7 +210,7 @@ pub extern "C" fn euv_ios_create(
     let is_sim: bool = IosPlatform::is_simulator_target();
     let handle: Box<EuvIosHandle> = Box::new(EuvIosHandle {
         app,
-        _state: state,
+        state,
         wid,
         width: 0,
         height: 0,
@@ -399,6 +479,15 @@ pub unsafe extern "C" fn euv_ios_resize(
     phys_height: u32,
     scale: f32,
 ) {
+    guard_ios((), || unsafe { euv_ios_resize_inner(handle, phys_width, phys_height, scale) });
+}
+
+unsafe fn euv_ios_resize_inner(
+    handle: *mut EuvIosHandle,
+    phys_width: u32,
+    phys_height: u32,
+    scale: f32,
+) {
     if handle.is_null() {
         return;
     }
@@ -435,6 +524,15 @@ pub unsafe extern "C" fn euv_ios_touch_down(
     x: f32,
     y: f32,
 ) {
+    guard_ios((), || unsafe { euv_ios_touch_down_inner(handle, pointer_id, x, y) });
+}
+
+unsafe fn euv_ios_touch_down_inner(
+    handle: *mut EuvIosHandle,
+    pointer_id: u64,
+    x: f32,
+    y: f32,
+) {
     if handle.is_null() {
         return;
     }
@@ -447,6 +545,15 @@ pub unsafe extern "C" fn euv_ios_touch_down(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn euv_ios_touch_move(
+    handle: *mut EuvIosHandle,
+    pointer_id: u64,
+    x: f32,
+    y: f32,
+) {
+    guard_ios((), || unsafe { euv_ios_touch_move_inner(handle, pointer_id, x, y) });
+}
+
+unsafe fn euv_ios_touch_move_inner(
     handle: *mut EuvIosHandle,
     pointer_id: u64,
     x: f32,
@@ -469,6 +576,15 @@ pub unsafe extern "C" fn euv_ios_touch_up(
     x: f32,
     y: f32,
 ) {
+    guard_ios((), || unsafe { euv_ios_touch_up_inner(handle, pointer_id, x, y) });
+}
+
+unsafe fn euv_ios_touch_up_inner(
+    handle: *mut EuvIosHandle,
+    pointer_id: u64,
+    x: f32,
+    y: f32,
+) {
     if handle.is_null() {
         return;
     }
@@ -481,6 +597,10 @@ pub unsafe extern "C" fn euv_ios_touch_up(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn euv_ios_touch_cancel(handle: *mut EuvIosHandle, pointer_id: u64) {
+    guard_ios((), || unsafe { euv_ios_touch_cancel_inner(handle, pointer_id) });
+}
+
+unsafe fn euv_ios_touch_cancel_inner(handle: *mut EuvIosHandle, pointer_id: u64) {
     if handle.is_null() {
         return;
     }
@@ -510,6 +630,10 @@ pub unsafe extern "C" fn euv_ios_touch_sync(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn euv_ios_text_input(handle: *mut EuvIosHandle, text: *const c_char) {
+    guard_ios((), || unsafe { euv_ios_text_input_inner(handle, text) });
+}
+
+unsafe fn euv_ios_text_input_inner(handle: *mut EuvIosHandle, text: *const c_char) {
     if handle.is_null() || text.is_null() {
         return;
     }
@@ -524,6 +648,10 @@ pub unsafe extern "C" fn euv_ios_text_input(handle: *mut EuvIosHandle, text: *co
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn euv_ios_key_down(handle: *mut EuvIosHandle, key_tag: i32) {
+    guard_ios((), || unsafe { euv_ios_key_down_inner(handle, key_tag) });
+}
+
+unsafe fn euv_ios_key_down_inner(handle: *mut EuvIosHandle, key_tag: i32) {
     if handle.is_null() {
         return;
     }
@@ -553,10 +681,27 @@ pub unsafe extern "C" fn euv_ios_step(
     out_dw: *mut u32,
     out_dh: *mut u32,
 ) -> i32 {
+    guard_ios(0, || unsafe {
+        euv_ios_step_inner(handle, dt, out_ptr, out_w, out_h, out_dx, out_dy, out_dw, out_dh)
+    })
+}
+
+unsafe fn euv_ios_step_inner(
+    handle: *mut EuvIosHandle,
+    dt: f32,
+    out_ptr: *mut *const u8,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_dx: *mut u32,
+    out_dy: *mut u32,
+    out_dw: *mut u32,
+    out_dh: *mut u32,
+) -> i32 {
     if handle.is_null() {
         return 0;
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
+    let _: bool = h.state.poll_async_loads();
     let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {
         return 0;
     };
@@ -782,7 +927,11 @@ pub unsafe extern "C" fn euv_ios_needs_frame(handle: *mut EuvIosHandle) -> i32 {
     if !h.app.get_running() {
         return 0;
     }
-    if h.width == 0 || h.height == 0 || h.app.has_pending_work() {
+    if h.width == 0
+        || h.height == 0
+        || h.app.has_pending_work()
+        || h.state.has_pending_async_work()
+    {
         1
     } else {
         0
@@ -822,6 +971,18 @@ pub unsafe extern "C" fn euv_ios_step_direct_gpu(
     out_w: *mut u32,
     out_h: *mut u32,
 ) -> i32 {
+    guard_ios(0, || unsafe {
+        euv_ios_step_direct_gpu_inner(handle, dt, force, out_w, out_h)
+    })
+}
+
+unsafe fn euv_ios_step_direct_gpu_inner(
+    handle: *mut EuvIosHandle,
+    dt: f32,
+    force: i32,
+    out_w: *mut u32,
+    out_h: *mut u32,
+) -> i32 {
     if handle.is_null() {
         return 0;
     }
@@ -835,6 +996,7 @@ pub unsafe extern "C" fn euv_ios_step_direct_gpu(
     if !h.app.get_renderer().get_config().get_direct_gpu_present() {
         h.app.get_mut_renderer().set_direct_gpu_present(true);
     }
+    let _: bool = h.state.poll_async_loads();
     let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {
         return 0;
     };
@@ -1092,6 +1254,32 @@ pub unsafe extern "C" fn euv_ios_step_upload_plan(
     out_rects_len: *mut usize,
     out_strategy: *mut i32,
 ) -> i32 {
+    guard_ios(0, || unsafe {
+        euv_ios_step_upload_plan_inner(
+            handle,
+            dt,
+            force,
+            out_ptr,
+            out_w,
+            out_h,
+            out_rects_ptr,
+            out_rects_len,
+            out_strategy,
+        )
+    })
+}
+
+unsafe fn euv_ios_step_upload_plan_inner(
+    handle: *mut EuvIosHandle,
+    dt: f32,
+    force: i32,
+    out_ptr: *mut *const u8,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_rects_ptr: *mut *const PixelDirtyRect,
+    out_rects_len: *mut usize,
+    out_strategy: *mut i32,
+) -> i32 {
     if handle.is_null() {
         return 0;
     }
@@ -1099,6 +1287,7 @@ pub unsafe extern "C" fn euv_ios_step_upload_plan(
     if h.app.get_renderer().get_config().get_direct_gpu_present() {
         h.app.get_mut_renderer().set_direct_gpu_present(false);
     }
+    let _: bool = h.state.poll_async_loads();
     let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {
         return 0;
     };

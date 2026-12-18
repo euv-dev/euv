@@ -1182,5 +1182,11 @@ pub enum Commands {
         /// Emit raw `VerifyProtocolReportV1` JSON to stdout instead of the tabular summary.
         #[arg(long, default_value_t = false)]
         json: bool,
+        /// Fetch rich live AI diagnostics from `GET /ai/diagnostics` on `--live-url`.
+        #[arg(long, default_value_t = false)]
+        diagnostics: bool,
+        /// Forward a raw JSON `AiSchemaRequest` payload to `POST /ai/query` on `--live-url`.
+        #[arg(long)]
+        query: Option<String>,
     },
 }

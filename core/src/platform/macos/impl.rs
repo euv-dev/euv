@@ -202,8 +202,15 @@ impl MacOsPlatform {
         if objc_send_bool1(layer_obj, objc_sel(OBJC_SEL_RESPONDS_TO_SELECTOR), tx_sel) {
             driver.set_present_with_transaction(objc_send_bool0(layer_obj, tx_sel));
         }
-        let MacOsWindowRecord { metal_driver, .. } = rec;
+        let MacOsWindowRecord {
+            metal_driver,
+            cached_glyph_atlas,
+            cached_image_atlas,
+            ..
+        } = rec;
         *metal_driver = Some(Arc::new(RwLock::new(driver)));
+        *cached_glyph_atlas = (0, 0, 0);
+        *cached_image_atlas = (0, 0, 0);
         rec.set_presentation_path(MacOsPresentationPath::GpuDirect);
         rec.set_cpu_mirror_active(false);
         let mut tel: MacOsPresentTelemetry = rec.get_last_telemetry();
@@ -733,8 +740,15 @@ impl WindowController for MacOsPlatform {
                 macos_with_autorelease_pool(|| {
                     macos_clear_ime_for_window(record.get_ns_window());
                     {
-                        let MacOsWindowRecord { metal_driver, .. } = &mut record;
+                        let MacOsWindowRecord {
+                            metal_driver,
+                            cached_glyph_atlas,
+                            cached_image_atlas,
+                            ..
+                        } = &mut record;
                         *metal_driver = None;
+                        *cached_glyph_atlas = (0, 0, 0);
+                        *cached_image_atlas = (0, 0, 0);
                     }
                     if record.get_ns_view() != 0
                         && MACOS_PRIMARY_CONTENT_VIEW.load(Ordering::Acquire) as usize
@@ -748,13 +762,12 @@ impl WindowController for MacOsPlatform {
                         let _: *mut c_void =
                             objc_send_ptr1(win_ptr, objc_sel(OBJC_SEL_SET_DELEGATE), null_mut());
                         let _: *mut c_void = objc_send_ptr0(win_ptr, objc_sel(OBJC_SEL_CLOSE));
-                        let _: *mut c_void =
-                            objc_send_ptr0(win_ptr, objc_sel(OBJC_SEL_OBJC_RELEASE));
+                        let _: *mut c_void = objc_send_ptr0(win_ptr, objc_sel(OBJC_SEL_RELEASE));
                     }
                     if record.get_ns_delegate() != 0 {
                         let _: *mut c_void = objc_send_ptr0(
                             record.get_ns_delegate() as *mut c_void,
-                            objc_sel(OBJC_SEL_OBJC_RELEASE),
+                            objc_sel(OBJC_SEL_RELEASE),
                         );
                     }
                     if self.get_windows().is_empty() {
@@ -829,23 +842,8 @@ impl WindowController for MacOsPlatform {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
                 }
-                let cls: *mut c_void = objc_class(OBJC_CLS_NS_CURSOR);
-                if !cls.is_null() {
-                    let sel_name: &'static str = match cursor {
-                        CursorIcon::Pointer => OBJC_SEL_POINTING_HAND_CURSOR,
-                        CursorIcon::Text => OBJC_SEL_IBEAM_CURSOR,
-                        CursorIcon::Grab => OBJC_SEL_OPEN_HAND_CURSOR,
-                        CursorIcon::Grabbing => OBJC_SEL_CLOSED_HAND_CURSOR,
-                        CursorIcon::NotAllowed => OBJC_SEL_NOT_ALLOWED_CURSOR,
-                        CursorIcon::Default
-                        | CursorIcon::Crosshair
-                        | CursorIcon::Move
-                        | CursorIcon::EwResize
-                        | CursorIcon::NsResize => OBJC_SEL_ARROW_CURSOR,
-                    };
-                    let ns_cursor: *mut c_void = objc_send_ptr0(cls, objc_sel(sel_name));
-                    let _: *mut c_void = objc_send_ptr0(ns_cursor, objc_sel(OBJC_SEL_SET_CURSOR));
-                }
+                MACOS_ACTIVE_CURSOR_CODE.store(macos_encode_cursor(cursor), Ordering::Release);
+                macos_apply_cursor(cursor);
                 Ok(())
             }
             WindowCommand::SetIme(id, enabled, cursor_rect) => {
@@ -1320,6 +1318,19 @@ impl PlatformBackend for MacOsPlatform {
                 if self.get_pending_events().last() != Some(&WindowEvent::PointerLeave(id)) {
                     self.get_mut_pending_events()
                         .push(WindowEvent::PointerLeave(id));
+                }
+            }
+            let pending_close_addrs: Vec<usize> = macos_drain_pending_close_windows();
+            for close_addr in pending_close_addrs.into_iter() {
+                if let Some((&wid, _)) =
+                    self.get_windows()
+                        .iter()
+                        .find(|(_, rec): &(&WindowId, &MacOsWindowRecord)| {
+                            rec.get_ns_window() == close_addr
+                        })
+                    && !closed_ids.contains(&wid)
+                {
+                    closed_ids.push(wid);
                 }
             }
             for id in closed_ids.into_iter() {
@@ -1876,5 +1887,24 @@ impl MacOsPlatform {
             ui_point,
             logical_size,
         )
+    }
+}
+
+/// Deterministic teardown closing all remaining macOS windows and platform-level handles when dropped.
+impl Drop for MacOsPlatform {
+    /// Closes every open macOS window and releases cached `CVDisplayLink` and `CGColorSpace` resources.
+    fn drop(&mut self) {
+        let ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+        for id in ids.into_iter() {
+            let _: Result<(), PlatformError> = self.apply_command(WindowCommand::Close(id));
+        }
+        if self.get_display_link() != 0 {
+            macos_destroy_display_link(self.get_display_link());
+            self.set_display_link(0);
+        }
+        if self.get_cached_color_space() != 0 {
+            macos_release_color_space(self.get_cached_color_space());
+            self.set_cached_color_space(0);
+        }
     }
 }

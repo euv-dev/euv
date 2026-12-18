@@ -1548,7 +1548,7 @@ impl DamageRegion {
     ///
     /// - `([Rect; 8], usize)` - Stack array of clamped disjoint damage rectangles and active count `0..=8`.
     #[must_use]
-    pub(crate) fn normalized_rects(&self, width: u32, height: u32) -> ([Rect; 8], usize) {
+    pub fn normalized_rects(&self, width: u32, height: u32) -> ([Rect; 8], usize) {
         let Self {
             full_damage,
             rect: bounds,

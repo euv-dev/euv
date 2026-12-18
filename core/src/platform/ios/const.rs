@@ -64,6 +64,12 @@ pub(crate) const UIKIT_SEL_SET_PRESENTS_WITH_TRANSACTION: &str = "setPresentsWit
 /// Objective-C selector for `setPaused:` on `CADisplayLink`.
 pub(crate) const UIKIT_SEL_SET_PAUSED: &str = "setPaused:\0";
 
+/// Objective-C selector for `invalidate` on `CADisplayLink`.
+pub(crate) const UIKIT_SEL_INVALIDATE: &str = "invalidate\0";
+
+/// Objective-C selector for `release` on retained UIKit/QuartzCore objects.
+pub(crate) const UIKIT_SEL_RELEASE: &str = "release\0";
+
 /// Objective-C selector for `maximumFramesPerSecond` on `UIScreen`.
 pub(crate) const UIKIT_SEL_MAX_FPS: &str = "maximumFramesPerSecond\0";
 

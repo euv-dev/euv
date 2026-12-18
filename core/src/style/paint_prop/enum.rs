@@ -18,6 +18,14 @@ pub enum CursorIcon {
     EwResize,
     /// Vertical resize cursor.
     NsResize,
+    /// Split-column horizontal resize cursor.
+    ColResize,
+    /// Split-row vertical resize cursor.
+    RowResize,
+    /// East-edge horizontal resize cursor.
+    EResize,
+    /// West-edge horizontal resize cursor.
+    WResize,
     /// Grab hand cursor.
     Grab,
     /// Active grabbing hand cursor.

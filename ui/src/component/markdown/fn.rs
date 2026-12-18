@@ -739,8 +739,8 @@ pub(crate) fn compute_code_gutter_width(line_count: usize, font_size: f32) -> f3
 /// - `&str` - Raw source code string.
 /// - `CodeLang` - Pre-resolved syntax highlighting language.
 /// - `CodeThemePalette` - Resolved Eva Light/Dark Bold palette.
-/// - `&[usize]` - Legacy line number slice retained for call-site compatibility (ignored so code rows stay unshaded).
-/// - `(bool, f32, TextSelectMode)` - Tuple of `(show_nums, code_font_size, text_select)`.
+/// - `bool` - Whether to emit visible line-number gutter rows.
+/// - `f32` - Monospace code font size in logical pixels.
 ///
 /// # Returns
 ///
@@ -750,10 +750,9 @@ pub(crate) fn build_code_split_nodes_in_tree(
     code: &str,
     code_lang: CodeLang,
     eva: CodeThemePalette,
-    _highlight_lines: &[usize],
-    opts: (bool, f32, TextSelectMode),
+    show_nums: bool,
+    code_font_size: f32,
 ) -> (f32, f32, usize, Vec<NodeId>, Vec<NodeId>) {
-    let (show_nums, code_font_size, _text_select): (bool, f32, TextSelectMode) = opts;
     let mono_cell_w: f32 = code_font_size * MONOSPACE_ADVANCE_RATIO;
     let line_h: f32 = (code_font_size * 1.62).max(20.0);
     let mut base_span_style: Style = Style::default();
@@ -1034,7 +1033,6 @@ pub(crate) fn mount_code_split_body_in_tree(
 /// - `&str` - Raw source code string.
 /// - `CodeLang` - Pre-resolved syntax highlighting language.
 /// - `CodeThemePalette` - Resolved Eva Light/Dark Bold palette.
-/// - `&[usize]` - 1-based highlighted line numbers.
 /// - `(bool, f32, TextSelectMode)` - Tuple of `(show_nums, code_font_size, text_select)`.
 ///
 /// # Returns
@@ -1044,10 +1042,9 @@ pub(crate) fn mount_code_split_body(
     code: &str,
     code_lang: CodeLang,
     eva: CodeThemePalette,
-    highlight_lines: &[usize],
     opts: (bool, f32, TextSelectMode),
 ) -> (NodeId, NodeId) {
-    let (show_nums, _code_font_size, text_select): (bool, f32, TextSelectMode) = opts;
+    let (show_nums, code_font_size, text_select): (bool, f32, TextSelectMode) = opts;
     let ctx: Context = Context::current();
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
@@ -1057,7 +1054,14 @@ pub(crate) fn mount_code_split_body(
                 usize,
                 Vec<NodeId>,
                 Vec<NodeId>,
-            ) = build_code_split_nodes_in_tree(tree, code, code_lang, eva, highlight_lines, opts);
+            ) = build_code_split_nodes_in_tree(
+                tree,
+                code,
+                code_lang,
+                eva,
+                show_nums,
+                code_font_size,
+            );
             let (body_row, _, code_col): (NodeId, NodeId, NodeId) = mount_code_split_body_in_tree(
                 tree,
                 eva,
@@ -3041,6 +3045,40 @@ pub(crate) fn markdown_heading_slug(text: &str) -> String {
     out
 }
 
+/// Returns the substring of `src` immediately following a case-insensitive quoted JSON `key`.
+///
+/// # Arguments
+///
+/// - `&'a str` - Raw JSON-like chart spec slice.
+/// - `&str` - Lowercase key name to locate.
+///
+/// # Returns
+///
+/// - `Option<&'a str>` - Remaining slice immediately after the closing quote of `key`.
+fn find_json_key_tail<'a>(src: &'a str, key: &str) -> Option<&'a str> {
+    let lower: String = src.to_ascii_lowercase();
+    let needle: String = format!("\"{key}\"");
+    let pos: usize = lower.find(&needle)?;
+    Some(&src[pos + needle.len()..])
+}
+
+/// Returns the raw inner slice between `[` and `]` for the first array following a JSON `key`.
+///
+/// # Arguments
+///
+/// - `&'a str` - Raw JSON-like chart spec slice.
+/// - `&str` - Lowercase key name preceding the array.
+///
+/// # Returns
+///
+/// - `Option<&'a str>` - Inner bracketed array text without surrounding brackets.
+fn find_json_array_body<'a>(src: &'a str, key: &str) -> Option<&'a str> {
+    let rest: &str = find_json_key_tail(src, key)?;
+    let lb: usize = rest.find('[')?;
+    let rb: usize = rest[lb + 1..].find(']')?;
+    Some(&rest[lb + 1..lb + 1 + rb])
+}
+
 /// Extracts a quoted or bare scalar value immediately following a JSON key in `src`.
 ///
 /// # Arguments
@@ -3052,10 +3090,7 @@ pub(crate) fn markdown_heading_slug(text: &str) -> String {
 ///
 /// - `Option<String>` - Extracted trimmed scalar string value when present.
 fn extract_json_string_field(src: &str, key: &str) -> Option<String> {
-    let lower: String = src.to_ascii_lowercase();
-    let needle: String = format!("\"{key}\"");
-    let pos: usize = lower.find(&needle)?;
-    let after_key: &str = src[pos + needle.len()..].trim_start();
+    let after_key: &str = find_json_key_tail(src, key)?.trim_start();
     let after_colon: &str = after_key.strip_prefix(':')?.trim_start();
     if let Some(after_q) = after_colon.strip_prefix('"') {
         let end: usize = after_q.find('"')?;
@@ -3079,20 +3114,10 @@ fn extract_json_string_field(src: &str, key: &str) -> Option<String> {
 ///
 /// - `Vec<String>` - Parsed array string elements.
 fn extract_json_string_array(src: &str, key: &str) -> Vec<String> {
-    let lower: String = src.to_ascii_lowercase();
-    let needle: String = format!("\"{key}\"");
-    let Some(pos) = lower.find(&needle) else {
+    let Some(body) = find_json_array_body(src, key) else {
         return Vec::new();
     };
-    let rest: &str = &src[pos + needle.len()..];
-    let Some(lb) = rest.find('[') else {
-        return Vec::new();
-    };
-    let Some(rb) = rest[lb + 1..].find(']') else {
-        return Vec::new();
-    };
-    rest[lb + 1..lb + 1 + rb]
-        .split(',')
+    body.split(',')
         .map(|text_value: &str| {
             text_value
                 .trim()
@@ -3115,20 +3140,10 @@ fn extract_json_string_array(src: &str, key: &str) -> Vec<String> {
 ///
 /// - `Vec<f32>` - Parsed numeric series values.
 fn extract_json_number_array(src: &str, key: &str) -> Vec<f32> {
-    let lower: String = src.to_ascii_lowercase();
-    let needle: String = format!("\"{key}\"");
-    let Some(pos) = lower.find(&needle) else {
+    let Some(body) = find_json_array_body(src, key) else {
         return Vec::new();
     };
-    let rest: &str = &src[pos + needle.len()..];
-    let Some(lb) = rest.find('[') else {
-        return Vec::new();
-    };
-    let Some(rb) = rest[lb + 1..].find(']') else {
-        return Vec::new();
-    };
-    rest[lb + 1..lb + 1 + rb]
-        .split(',')
+    body.split(',')
         .filter_map(|text_value: &str| text_value.trim().parse::<f32>().ok())
         .collect()
 }
@@ -3893,41 +3908,7 @@ pub(crate) fn parse_markdown_blocks_depth(source: &str, depth: usize) -> Vec<Euv
             continue;
         }
         if let Some(details_summary) = parse_container_details_open(trimmed) {
-            idx += 1;
-            let mut body: Vec<String> = Vec::new();
-            let mut in_fence: Option<(u8, usize)> = None;
-            let mut container_depth: usize = 1;
-            while idx < total {
-                let line_raw: &str = body_lines[idx];
-                let lt: &str = line_raw.trim();
-                if let Some((framebuffer_secondary, fl)) = in_fence {
-                    if is_code_fence_close(lt, framebuffer_secondary, fl) {
-                        in_fence = None;
-                    }
-                    body.push(line_raw.to_string());
-                    idx += 1;
-                    continue;
-                }
-                if let Some((framebuffer_next, fl, _)) = parse_code_fence_open(lt) {
-                    in_fence = Some((framebuffer_next, fl));
-                    body.push(line_raw.to_string());
-                    idx += 1;
-                    continue;
-                }
-                if lt == MD_CALLOUT_FENCE {
-                    container_depth = container_depth.saturating_sub(1);
-                    if container_depth == 0 {
-                        idx += 1;
-                        break;
-                    }
-                } else if parse_container_details_open(lt).is_some()
-                    || parse_container_callout_open(lt).is_some()
-                {
-                    container_depth += 1;
-                }
-                body.push(line_raw.to_string());
-                idx += 1;
-            }
+            let body: Vec<String> = collect_container_block_lines(body_lines, &mut idx);
             let children: Vec<EuvMarkdownBlock> = parse_nested_markdown_blocks(&body, depth);
             blocks.push(EuvMarkdownBlock::Details {
                 summary: details_summary,
@@ -3938,41 +3919,7 @@ pub(crate) fn parse_markdown_blocks_depth(source: &str, depth: usize) -> Vec<Euv
             continue;
         }
         if let Some((callout_kind, callout_title)) = parse_container_callout_open(trimmed) {
-            idx += 1;
-            let mut c_lines: Vec<String> = Vec::new();
-            let mut in_fence: Option<(u8, usize)> = None;
-            let mut container_depth: usize = 1;
-            while idx < total {
-                let line_raw: &str = body_lines[idx];
-                let lt: &str = line_raw.trim();
-                if let Some((framebuffer_alt, fl)) = in_fence {
-                    if is_code_fence_close(lt, framebuffer_alt, fl) {
-                        in_fence = None;
-                    }
-                    c_lines.push(line_raw.to_string());
-                    idx += 1;
-                    continue;
-                }
-                if let Some((framebuffer_inner, fl, _)) = parse_code_fence_open(lt) {
-                    in_fence = Some((framebuffer_inner, fl));
-                    c_lines.push(line_raw.to_string());
-                    idx += 1;
-                    continue;
-                }
-                if lt == MD_CALLOUT_FENCE {
-                    container_depth = container_depth.saturating_sub(1);
-                    if container_depth == 0 {
-                        idx += 1;
-                        break;
-                    }
-                } else if parse_container_details_open(lt).is_some()
-                    || parse_container_callout_open(lt).is_some()
-                {
-                    container_depth += 1;
-                }
-                c_lines.push(line_raw.to_string());
-                idx += 1;
-            }
+            let c_lines: Vec<String> = collect_container_block_lines(body_lines, &mut idx);
             let children: Vec<EuvMarkdownBlock> = parse_nested_markdown_blocks(&c_lines, depth);
             blocks.push(EuvMarkdownBlock::Quote {
                 kind: callout_kind,
@@ -4920,18 +4867,80 @@ pub(crate) fn paint_lightbox_plus_icon(bounds: Rect, display_list: &mut DisplayL
     });
 }
 
-/// Creates a lightweight initially hidden full-viewport `NodeKind::Portal` reserved for `EuvMarkdown` image lightbox previews.
+/// Collects lines inside a `:::` fenced container block while tracking nested containers and ignoring fences inside code blocks.
+///
+/// # Arguments
+///
+/// - `&[&str]` - Full Markdown body line slice.
+/// - `&mut usize` - Cursor positioned on the opening `:::` line; advanced past the matching closing fence.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Inner container lines excluding the outer opening and closing fences.
+#[must_use]
+fn collect_container_block_lines(body_lines: &[&str], idx: &mut usize) -> Vec<String> {
+    let total: usize = body_lines.len();
+    *idx += 1;
+    let mut out: Vec<String> = Vec::new();
+    let mut in_fence: Option<(u8, usize)> = None;
+    let mut container_depth: usize = 1;
+    while *idx < total {
+        let line_raw: &str = body_lines[*idx];
+        let lt: &str = line_raw.trim();
+        if let Some((fence_ch, fence_len)) = in_fence {
+            if is_code_fence_close(lt, fence_ch, fence_len) {
+                in_fence = None;
+            }
+            out.push(line_raw.to_string());
+            *idx += 1;
+            continue;
+        }
+        if let Some((fence_ch, fence_len, _)) = parse_code_fence_open(lt) {
+            in_fence = Some((fence_ch, fence_len));
+            out.push(line_raw.to_string());
+            *idx += 1;
+            continue;
+        }
+        if lt == MD_CALLOUT_FENCE {
+            container_depth = container_depth.saturating_sub(1);
+            if container_depth == 0 {
+                *idx += 1;
+                break;
+            }
+        } else if parse_container_details_open(lt).is_some()
+            || parse_container_callout_open(lt).is_some()
+        {
+            container_depth += 1;
+        }
+        out.push(line_raw.to_string());
+        *idx += 1;
+    }
+    out
+}
+
+/// Creates an initially hidden full-viewport `NodeKind::Portal` configured for Markdown fullscreen or lightbox overlays.
 ///
 /// # Arguments
 ///
 /// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `Color` - Portal background color.
+/// - `i32` - Layer Z-index applied to the portal.
+/// - `bool` - `true` to center children on both axes; `false` for top-start stretched layout.
+/// - `Option<f32>` - Optional initial paint opacity override.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted hidden portal node handle.
-pub(crate) fn create_image_lightbox_portal(tree: &mut SceneTree) -> NodeId {
+#[must_use]
+pub(crate) fn create_hidden_fullscreen_portal(
+    tree: &mut SceneTree,
+    background: Color,
+    z_index: i32,
+    centered: bool,
+    opacity: Option<f32>,
+) -> NodeId {
     let mut portal_st: Style = Style::default();
-    portal_st
+    let _: &mut LayoutStyle = portal_st
         .get_mut_layout()
         .set_display(Display::None)
         .set_flex_direction(FlexDirection::Column)
@@ -4944,22 +4953,323 @@ pub(crate) fn create_image_lightbox_portal(tree: &mut SceneTree) -> NodeId {
         .set_height(Length::Percent(100.0))
         .set_padding(Edges::all(0.0))
         .set_margin(Edges::all(0.0))
-        .set_justify_content(JustifyContent::Center)
-        .set_align_items(AlignItems::Center)
+        .set_justify_content(if centered {
+            JustifyContent::Center
+        } else {
+            JustifyContent::Start
+        })
+        .set_align_items(if centered {
+            AlignItems::Center
+        } else {
+            AlignItems::Stretch
+        })
         .set_overflow(Overflow::Hidden)
-        .set_z_index(Z_INDEX_MODAL);
-    portal_st
-        .get_mut_paint()
-        .set_background(Some(
-            Color::hex(MD_LIGHTBOX_SCRIM_RGB).with_alpha(MD_LIGHTBOX_SCRIM_ALPHA),
-        ))
+        .set_z_index(z_index);
+    let paint: &mut PaintStyle = portal_st.get_mut_paint();
+    let _: &mut PaintStyle = paint
+        .set_background(Some(background))
         .set_border(Border::default())
         .set_radius(CornerRadius::all(0.0))
-        .set_opacity(0.0)
         .set_pointer_events(PointerEvents::None)
         .set_stop_scroll_propagation(true)
         .set_stop_event_propagation(true);
-    let portal_id: NodeId = tree.create_portal(portal_st);
+    if let Some(op) = opacity {
+        let _: &mut PaintStyle = paint.set_opacity(op);
+    }
+    tree.create_portal(portal_st)
+}
+
+/// Builds a lazily initialized click handler that opens and tracks a Markdown fullscreen overlay portal.
+///
+/// # Arguments
+///
+/// - `Context` - Live application context captured during mount.
+/// - `(NodeId, NodeId)` - Tuple of `(scope_owner_root, fullscreen_portal)` node handles.
+/// - `&'static str` - Overlay stack registration name.
+/// - `ResolveBgFn` - Callback resolving the live fullscreen backdrop color on each open.
+/// - `BuildCardFn` - Callback mounting the fullscreen modal card given `(&Context, fs_open)`.
+///
+/// # Returns
+///
+/// - `EventHandler` - Click handler binding fullscreen context, Escape dismissal, viewport sizing, and exit synchronization.
+#[must_use]
+pub(crate) fn build_markdown_fullscreen_open_handler<ResolveBgFn, BuildCardFn>(
+    ctx_fs: Context,
+    nodes: (NodeId, NodeId),
+    overlay_name: &'static str,
+    resolve_bg: ResolveBgFn,
+    build_card: BuildCardFn,
+) -> EventHandler
+where
+    ResolveBgFn: Fn() -> Color + 'static,
+    BuildCardFn: Fn(&Context, Signal<bool>) -> NodeId + 'static,
+{
+    let (root, fs_portal): (NodeId, NodeId) = nodes;
+    let fs_open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+    let resolve_bg_rc: Rc<ResolveBgFn> = Rc::new(resolve_bg);
+    let build_card_rc: Rc<BuildCardFn> = Rc::new(build_card);
+    Rc::new(RefCell::new(move |_: &Event| {
+        bind_fullscreen_context(&ctx_fs);
+        if let Some(sig) = fs_open_slot.get() {
+            if sig.get_untracked() {
+                let _: bool = sig.set_if_changed(false);
+            }
+            let _: bool = sig.set_if_changed(true);
+            return;
+        }
+        let fs_open: Signal<bool> = Signal::new(true);
+        fs_open_slot.set(Some(fs_open));
+        let handle_ov: SceneHandle = ctx_fs.get_scene().clone();
+        let handle_vp: SceneHandle = ctx_fs.get_scene().clone();
+        let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let in_enter_guard: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
+        let ctx_build: Context = ctx_fs.clone();
+        let resolve_bg_eff: Rc<ResolveBgFn> = Rc::clone(&resolve_bg_rc);
+        let build_card_eff: Rc<BuildCardFn> = Rc::clone(&build_card_rc);
+        let on_fs_key: EventHandler = Rc::new(RefCell::new(move |ui_event: &Event| {
+            if matches!(
+                ui_event.get_kind(),
+                EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
+            ) && fs_open.get_untracked()
+            {
+                let _: bool = fs_open.set_if_changed(false);
+            }
+        }));
+        ctx_fs.get_scene().with_write(
+            |tree_ref: &mut SceneTree| {
+                if let Some(node) = tree_ref.get_node_mut(fs_portal) {
+                    let _: &mut EventHandlers =
+                        node.get_mut_handlers().set_on_key_down(Some(on_fs_key));
+                }
+            },
+            (),
+        );
+        let (ov_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            ReactiveRuntime::on_cleanup(move || {
+                if fs_cleanup.replace(false) {
+                    exit_fullscreen();
+                }
+            });
+            let _: Effect = EuvOverlayStack::bind_signal(fs_open, overlay_name, Z_INDEX_FULLSCREEN);
+            let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
+            let _: Effect = Effect::new(move || {
+                let box_size: Size = vp_sig.get();
+                if !fs_open.get() {
+                    return;
+                }
+                let vw: f32 = box_size.get_width().max(1.0);
+                let vh: f32 = box_size.get_height().max(1.0);
+                handle_vp.with_write(
+                    |tree_ref: &mut SceneTree| {
+                        if let Some(node_entry) = tree_ref.get_node_mut(fs_portal) {
+                            let _: &mut LayoutStyle = node_entry
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_width(Length::Number(vw))
+                                .set_height(Length::Number(vh));
+                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                            tree_ref.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                            Context::notify_frame_needed();
+                        }
+                    },
+                    (),
+                );
+            });
+            let global_fs_sig: Signal<bool> = EuvFullscreenContext::use_active();
+            let ctx_fs_sig: Signal<bool> = ctx_build.immersive_fullscreen_signal();
+            let saw_global_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let saw_ctx_fs: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+            let saw_global_reset: Rc<Cell<bool>> = Rc::clone(&saw_global_fs);
+            let saw_ctx_reset: Rc<Cell<bool>> = Rc::clone(&saw_ctx_fs);
+            let fs_acquired_sync: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
+            let enter_guard_sync: Rc<Cell<bool>> = Rc::clone(&in_enter_guard);
+            let _: Effect = Effect::new(move || {
+                let g_active: bool = global_fs_sig.get();
+                let c_active: bool = ctx_fs_sig.get();
+                if enter_guard_sync.get() {
+                    if g_active {
+                        saw_global_fs.set(true);
+                    }
+                    if c_active {
+                        saw_ctx_fs.set(true);
+                    }
+                    return;
+                }
+                if !fs_acquired_sync.get() {
+                    saw_global_fs.set(false);
+                    saw_ctx_fs.set(false);
+                    return;
+                }
+                if g_active {
+                    saw_global_fs.set(true);
+                }
+                if c_active {
+                    saw_ctx_fs.set(true);
+                }
+                let external_exit: bool =
+                    (saw_global_fs.get() && !g_active) || (saw_ctx_fs.get() && !c_active);
+                if external_exit {
+                    let _: bool = fs_open.set_if_changed(false);
+                }
+            });
+            Effect::new(move || {
+                let is_open: bool = fs_open.get();
+                if is_open == prev_open.replace(is_open) {
+                    return;
+                }
+                if is_open {
+                    in_enter_guard.set(true);
+                    saw_global_reset.set(false);
+                    saw_ctx_reset.set(false);
+                    let live_bg: Color = resolve_bg_eff();
+                    let vp_now: Size = vp_sig.get_untracked();
+                    let vw: f32 = vp_now.get_width().max(1.0);
+                    let vh: f32 = vp_now.get_height().max(1.0);
+                    let modal_card: NodeId =
+                        Context::with(ctx_build.clone(), || build_card_eff(&ctx_build, fs_open));
+                    let portal_shown: bool = modal_card != NodeId::default()
+                        && handle_ov.with_write(
+                            |tree_ref: &mut SceneTree| {
+                                if tree_ref.get_node(fs_portal).is_none()
+                                    || tree_ref.get_node(modal_card).is_none()
+                                {
+                                    return false;
+                                }
+                                tree_ref.cancel_subtree_transitions(fs_portal);
+                                tree_ref.replace_children(fs_portal, vec![modal_card]);
+                                if let Some(node_entry) = tree_ref.get_node_mut(fs_portal) {
+                                    let computed_style: &mut Style = node_entry.get_mut_style();
+                                    let _: &mut LayoutStyle = computed_style
+                                        .get_mut_layout()
+                                        .set_display(Display::Flex)
+                                        .set_width(Length::Number(vw))
+                                        .set_height(Length::Number(vh));
+                                    let _: &mut PaintStyle = computed_style
+                                        .get_mut_paint()
+                                        .set_background(Some(live_bg))
+                                        .set_pointer_events(PointerEvents::Auto);
+                                }
+                                animate_fullscreen_portal_enter(tree_ref, fs_portal);
+                                let _: Vec<(EventHandler, Event)> =
+                                    tree_ref.update_focus(Some(fs_portal));
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree_ref.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                Context::notify_frame_needed();
+                                true
+                            },
+                            false,
+                        );
+                    let entered: bool = portal_shown
+                        && (fs_acquired.get()
+                            || enter_fullscreen_for_portal(&ctx_build, fs_portal));
+                    if entered {
+                        fs_acquired.set(true);
+                    } else {
+                        handle_ov.dismiss_portal_immediate(fs_portal);
+                        if fs_acquired.replace(false) {
+                            exit_fullscreen();
+                        }
+                        prev_open.set(false);
+                        let _: bool = fs_open.set_if_changed(false);
+                    }
+                    in_enter_guard.set(false);
+                    Context::notify_frame_needed();
+                } else {
+                    in_enter_guard.set(false);
+                    if fs_acquired.replace(false) {
+                        exit_fullscreen();
+                    }
+                    animate_fullscreen_portal_exit(&ctx_build, fs_portal, true);
+                }
+            })
+        });
+        ctx_fs.get_scene().with_write(
+            |tree_ref: &mut SceneTree| {
+                tree_ref.attach_scope(root, ov_scope);
+            },
+            (),
+        );
+    }))
+}
+
+/// Mounts a decoded aspect-ratio-preserving Markdown `NodeKind::Image` with optional alt accessibility metadata and lightbox trigger.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `Context` - Live application context for optional lightbox trigger wiring.
+/// - `ImageBuffer` - Decoded RGBA8 image buffer.
+/// - `(f32, f32, f32)` - Tuple of `(display_width, max_display_height, corner_radius)`.
+/// - `(&str, ThemeTokens, bool, Option<NodeId>)` - Tuple of `(alt_text, tokens, pointer_cursor, lightbox_portal)`.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted image node handle.
+#[must_use]
+pub(crate) fn mount_markdown_image_node(
+    tree: &mut SceneTree,
+    ctx: Context,
+    buf: ImageBuffer,
+    dims: (f32, f32, f32),
+    meta: (&str, ThemeTokens, bool, Option<NodeId>),
+) -> NodeId {
+    let (dw, dh, radius): (f32, f32, f32) = dims;
+    let (alt, tokens, pointer_cursor, lb_portal_opt): (&str, ThemeTokens, bool, Option<NodeId>) =
+        meta;
+    let ratio: f32 = (buf.get_width().max(1) as f32) / (buf.get_height().max(1) as f32);
+    let mut img_st: Style = Style::default();
+    let _: &mut LayoutStyle = img_st
+        .get_mut_layout()
+        .set_width(Length::Number(dw))
+        .set_height(Length::Auto)
+        .set_max_width(Length::Percent(100.0))
+        .set_max_height(Length::Number(dh))
+        .set_aspect_ratio(Some(ratio))
+        .set_flex_shrink(0.0);
+    let paint: &mut PaintStyle = img_st.get_mut_paint();
+    let _: &mut PaintStyle = paint.set_radius(CornerRadius::all(radius));
+    if pointer_cursor {
+        let _: &mut PaintStyle = paint.set_cursor(CursorIcon::Pointer);
+    }
+    let buf_slot: Rc<RefCell<Option<ImageBuffer>>> = Rc::new(RefCell::new(Some(buf.clone())));
+    let img_node: NodeId = tree.create_image(buf, img_st);
+    if !alt.is_empty()
+        && let Some(node) = tree.get_node_mut(img_node)
+    {
+        *node.get_mut_a11y() = Some(A11yProps::new(A11yRole::Image, alt.to_string()));
+    }
+    if let Some(lb_portal) = lb_portal_opt {
+        attach_image_lightbox_trigger(
+            tree,
+            ctx,
+            img_node,
+            lb_portal,
+            buf_slot,
+            (alt.to_string(), tokens),
+        );
+    }
+    img_node
+}
+
+/// Creates a lightweight initially hidden full-viewport `NodeKind::Portal` reserved for `EuvMarkdown` image lightbox previews.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted hidden portal node handle.
+pub(crate) fn create_image_lightbox_portal(tree: &mut SceneTree) -> NodeId {
+    let portal_id: NodeId = create_hidden_fullscreen_portal(
+        tree,
+        Color::hex(MD_LIGHTBOX_SCRIM_RGB).with_alpha(MD_LIGHTBOX_SCRIM_ALPHA),
+        Z_INDEX_MODAL,
+        true,
+        Some(0.0),
+    );
     if let Some(node) = tree.get_node_mut(portal_id) {
         node.get_mut_interaction().set_focusable(true);
         *node.get_mut_a11y() = Some(A11yProps::new(

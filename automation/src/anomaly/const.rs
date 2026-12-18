@@ -26,6 +26,14 @@ pub const ANOMALY_DEFAULT_MAX_ROW_ALIGNMENT_DRIFT: f32 = 4.0;
 pub const ANOMALY_DEFAULT_MAX_TOP_BLANK_VOID: f32 = 140.0;
 /// Default maximum bounds drift in logical pixels tolerated across consecutive idle frames.
 pub const ANOMALY_DEFAULT_IDLE_JITTER_TOLERANCE: f32 = 0.5;
+/// Default per-channel RGBA8 tolerance used when comparing live and fresh-reference framebuffers for ghost pixels.
+pub const ANOMALY_DEFAULT_GHOST_CHANNEL_TOLERANCE: u8 = 1;
+/// Default maximum empty vertical interior void in logical pixels allowed inside a styled card.
+pub const ANOMALY_DEFAULT_MAX_INTERIOR_BLANK_VOID: f32 = 180.0;
+/// Default minimum fraction of card inner height a blank vertical span must occupy before flagging `InteriorBlankVoid`.
+pub const ANOMALY_DEFAULT_MIN_INTERIOR_VOID_RATIO: f32 = 0.45;
+/// Default maximum vertical gap in logical pixels between a single-line input and a stacked orphan action button directly beneath it.
+pub const ANOMALY_DEFAULT_MAX_ORPHAN_INPUT_BTN_GAP: f32 = 20.0;
 
 pub(crate) const RULE_CODE_CONTRAST_FLOOR: &str = "contrast_floor";
 pub(crate) const RULE_CODE_SIBLING_OVERLAP: &str = "sibling_overlap";
@@ -42,7 +50,10 @@ pub(crate) const RULE_CODE_VIEWPORT_HORIZONTAL_OVERFLOW: &str = "viewport_horizo
 pub(crate) const RULE_CODE_ROW_CONTROL_ALIGNMENT_DRIFT: &str = "row_control_alignment_drift";
 pub(crate) const RULE_CODE_TEXT_NATIVE_BOX_OVERFLOW: &str = "text_native_box_overflow";
 pub(crate) const RULE_CODE_IDLE_LAYOUT_JITTER: &str = "idle_layout_jitter";
+pub(crate) const RULE_CODE_STALE_GHOST_PIXELS: &str = "stale_ghost_pixels";
+pub(crate) const RULE_CODE_INTERIOR_BLANK_VOID: &str = "interior_blank_void";
 pub(crate) const RULE_CODE_EXCESSIVE_BLANK_VOID: &str = "excessive_blank_void";
+pub(crate) const RULE_CODE_ORPHAN_INPUT_ACTION_BUTTON: &str = "orphan_input_action_button";
 pub(crate) const CMD_LABEL_IMAGE: &str = "Image";
 pub(crate) const CMD_LABEL_LINE: &str = "Line";
 pub(crate) const CMD_LABEL_CIRCLE: &str = "Circle";
@@ -71,5 +82,14 @@ pub(crate) const ANOMALY_CANVAS_LINE_MIN_ALPHA: u8 = 60;
 pub(crate) const ANOMALY_SHIELD_FILL_ALPHA: u8 = 160;
 pub(crate) const ANOMALY_CHROME_MIN_Z_INDEX: i32 = 50;
 pub(crate) const ANOMALY_Z_ORDER_OVERLAP_TOL: f32 = 2.0;
-pub(crate) const ANOMALY_FNV1A_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
-pub(crate) const ANOMALY_FNV1A_PRIME: u64 = 0x00000100000001b3;
+pub(crate) const ANOMALY_CONTAINER_ROW: &str = "row";
+pub(crate) const ANOMALY_CONTAINER_COLUMN: &str = "column";
+pub(crate) const ANOMALY_VOID_LABEL_LEADING: &str = "leading";
+pub(crate) const ANOMALY_VOID_LABEL_BETWEEN: &str = "between-items";
+pub(crate) const ANOMALY_VOID_LABEL_TRAILING: &str = "trailing";
+pub(crate) const ANOMALY_GHOST_FULL_VIEWPORT_LABEL: &str = "full-viewport";
+pub(crate) const ANOMALY_ORPHAN_MAX_INPUT_H: f32 = 64.0;
+pub(crate) const ANOMALY_ORPHAN_MAX_BUTTON_H: f32 = 52.0;
+pub(crate) const ANOMALY_INTERIOR_VOID_MIN_CARD_W: f32 = 160.0;
+pub(crate) const ANOMALY_INTERIOR_VOID_MIN_BG_ALPHA: u8 = 120;
+pub(crate) const ANOMALY_INTERIOR_VOID_EXTRA_H: f32 = 48.0;

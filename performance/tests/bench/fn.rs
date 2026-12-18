@@ -32,16 +32,19 @@ fn benchmark_suite_produces_valid_metrics_and_json() {
         bench_ui_datatable_filter_select(6),
         bench_ui_echart_clipped_render(10),
         bench_ui_input_trailing_and_chat_mount(4),
+        bench_ui_error_boundary_happy_path(12),
+        bench_app_close_teardown(4),
+        bench_text_update_damage_repaint(6),
     ];
     let report: BenchReport = BenchReport::new(metrics);
-    assert_eq!(report.get_metrics().len(), 29);
+    assert_eq!(report.get_metrics().len(), 32);
     for matrix_elems in report.get_metrics().iter() {
         assert!(matrix_elems.get_iterations() > 0);
         assert!(matrix_elems.get_ns_per_op() > 0.0);
         assert!(matrix_elems.get_ops_per_sec() > 0.0);
     }
     let json: String = BenchReport::to_json(&report);
-    let expected_names: [&str; 29] = [
+    let expected_names: [&str; 32] = [
         "reactive_signal_memo_diamond",
         "reactive_selector_o1_switch",
         "layout_clean_subtree_cache",
@@ -71,6 +74,9 @@ fn benchmark_suite_produces_valid_metrics_and_json() {
         "ui_datatable_filter_select",
         "ui_echart_clipped_render",
         "ui_input_trailing_and_chat_mount",
+        "ui_error_boundary_happy_path",
+        "app_close_teardown",
+        "render_text_update_damage_repaint",
     ];
     for expected in expected_names.iter() {
         assert!(json.contains(expected));
@@ -86,6 +92,18 @@ fn benchmark_suite_produces_valid_metrics_and_json() {
     let chat_filt: BenchReport =
         BenchReport::run_filtered(Some("ui_input_trailing_and_chat_mount"));
     assert_eq!(chat_filt.get_metrics().len(), 1);
+    let eb_filt: BenchReport = BenchReport::run_filtered(Some("ui_error_boundary_happy_path"));
+    assert_eq!(eb_filt.get_metrics().len(), 1);
+    let close_filt: BenchReport = BenchReport::run_filtered(Some("app_close_teardown"));
+    assert_eq!(close_filt.get_metrics().len(), 1);
+    let dmg_filt: BenchReport =
+        BenchReport::run_filtered(Some("render_text_update_damage_repaint"));
+    assert_eq!(dmg_filt.get_metrics().len(), 1);
+    assert!(
+        dmg_filt.get_metrics()[0]
+            .get_detail()
+            .contains("ghost_px=0")
+    );
 }
 
 #[test]

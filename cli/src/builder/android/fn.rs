@@ -449,6 +449,7 @@ pub(crate) fn render_android_manifest_xml(
 {wearos_feature}\
     <uses-permission android:name=\"android.permission.VIBRATE\" />\n\
     <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />\n\
+    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />\n\
     <uses-permission android:name=\"android.permission.INTERNET\" />\n\
     <uses-permission android:name=\"android.permission.CAMERA\" />\n\
     <uses-permission android:name=\"android.permission.RECORD_AUDIO\" />\n\
@@ -972,7 +973,7 @@ opt-level = 3\n\
 lto = \"thin\"\n\
 codegen-units = 1\n\
 incremental = false\n\
-panic = \"abort\"\n\
+panic = \"unwind\"\n\
 strip = \"symbols\"\n"
     )
 }
@@ -1009,17 +1010,17 @@ fn write_android_resources(
     }
     fs::write(
         res_dir.join(DIR_VALUES).join(FILE_IC_LAUNCHER_BG_XML),
-        ANDROID_IC_LAUNCHER_BG_XML,
+        ANDROID_ADAPTIVE_BG_XML_BODY,
     )?;
     let anydpi_dir: PathBuf = res_dir.join(DIR_MIPMAP_ANYDPI_V26);
     fs::create_dir_all(&anydpi_dir)?;
     fs::write(
         anydpi_dir.join(FILE_IC_LAUNCHER_XML),
-        ANDROID_ADAPTIVE_LAUNCHER_XML,
+        ANDROID_ADAPTIVE_ICON_XML_BODY,
     )?;
     fs::write(
         anydpi_dir.join(FILE_IC_LAUNCHER_ROUND_XML),
-        ANDROID_ADAPTIVE_LAUNCHER_XML,
+        ANDROID_ADAPTIVE_ICON_XML_BODY,
     )?;
     for (density_dir, size_px) in ANDROID_MIPMAP_DENSITIES.iter().copied() {
         let icon_path: PathBuf = res_dir.join(density_dir).join(ANDROID_LAUNCHER_ICON_FILE);

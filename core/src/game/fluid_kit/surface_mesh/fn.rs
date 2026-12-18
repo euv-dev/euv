@@ -94,11 +94,11 @@ pub(crate) fn compute_anisotropic_scales(
         let mut var_z: f32 = 0.0;
         let mut w_sum: f32 = 0.0;
         for dz in -1_i32..=1_i32 {
-            let cz: i32 = bcz + dz;
+            let cz: i32 = bcz.wrapping_add(dz);
             for dy in -1_i32..=1_i32 {
-                let cy: i32 = bcy + dy;
+                let cy: i32 = bcy.wrapping_add(dy);
                 for dx in -1_i32..=1_i32 {
-                    let cx: i32 = bcx + dx;
+                    let cx: i32 = bcx.wrapping_add(dx);
                     let h: usize = ((cx.wrapping_mul(73856093)
                         ^ cy.wrapping_mul(19349663)
                         ^ cz.wrapping_mul(83492791)) as usize)
@@ -172,7 +172,7 @@ pub(crate) fn build_metaball_scalar_field_3d(
     let origin: Vec3 = bounds.get_min().sub(Vec3::splat(pad_m));
     let upper: Vec3 = bounds.get_max().add(Vec3::splat(pad_m));
     let span: Vec3 = upper.sub(origin);
-    let max_dim: usize = config.get_max_grid_dim();
+    let max_dim: usize = config.get_max_grid_dim().max(4);
     let max_extent: f32 = span
         .get_x()
         .max(span.get_y())
@@ -260,9 +260,9 @@ pub(crate) fn sample_scalar_gradient_normal(
     let nz: usize = grid.get_nz();
     let voxel: f32 = grid.get_voxel_size();
     let rel: Vec3 = world_pos.sub(grid.get_origin()).scale(1.0 / voxel);
-    let gx: f32 = rel.get_x().clamp(0.0, (nx - 1) as f32);
-    let gy: f32 = rel.get_y().clamp(0.0, (ny - 1) as f32);
-    let gz: f32 = rel.get_z().clamp(0.0, (nz - 1) as f32);
+    let gx: f32 = rel.get_x().clamp(0.0, nx.saturating_sub(1) as f32);
+    let gy: f32 = rel.get_y().clamp(0.0, ny.saturating_sub(1) as f32);
+    let gz: f32 = rel.get_z().clamp(0.0, nz.saturating_sub(1) as f32);
     let eps: f32 = 0.5;
     let shape: (usize, usize, usize) = (nx, ny, nz);
     let (fx_p, _, _): (f32, f32, f32) =

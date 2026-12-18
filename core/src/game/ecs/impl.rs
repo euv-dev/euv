@@ -368,6 +368,31 @@ impl GameWorld {
         }
     }
 
+    /// Synchronizes only the hot SoA `transforms` and `velocities` arrays from `entities`, falling back to `sync_soa_from_entities` if `cold_meta` length diverges.
+    pub(crate) fn sync_soa_kinematics_from_entities(&mut self) {
+        if self.get_cold_meta().len() != self.get_entities().len() {
+            self.sync_soa_from_entities();
+            return;
+        }
+        let Self {
+            entities,
+            transforms,
+            velocities,
+            ..
+        } = self;
+        let len: usize = entities.len();
+        if transforms.len() != len {
+            transforms.resize(len, EntityTransform::default());
+        }
+        if velocities.len() != len {
+            velocities.resize(len, Velocity2D::default());
+        }
+        for (idx, ent) in entities.iter().enumerate() {
+            transforms[idx] = ent.get_transform();
+            velocities[idx] = ent.get_velocity();
+        }
+    }
+
     /// Writes updated SoA `transforms` and `velocities` back into the `entities` mirror.
     ///
     /// # Arguments

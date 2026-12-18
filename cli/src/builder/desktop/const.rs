@@ -170,8 +170,15 @@ pub(crate) const DEB_FORMAT_VERSION: &[u8] = b"2.0\n";
 /// Debian control archive member name inside `.deb` archives.
 pub(crate) const DEB_MEMBER_CONTROL: &str = "control.tar.gz";
 
-/// Debian data archive member name inside `.deb` archives.
+/// Debian data archive member name inside `.deb` archives (gzip fallback).
 pub(crate) const DEB_MEMBER_DATA: &str = "data.tar.gz";
+
+/// Debian data archive member name inside `.deb` archives (xz compressed).
+pub(crate) const DEB_MEMBER_DATA_XZ: &str = "data.tar.xz";
+
+/// macOS `hdiutil` LZFSE compressed disk image format flag (`ULFO`, macOS 10.11+).
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_DMG_FORMAT_ULFO: &str = "ULFO";
 
 /// Default Debian maintainer string embedded in generated `.deb` control metadata.
 pub(crate) const DEB_DEFAULT_MAINTAINER: &str = "EUV Developers <dev@devhub.vip>";

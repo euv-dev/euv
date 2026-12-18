@@ -360,21 +360,24 @@ impl WindowsPlatform {
         framebuffer: &Framebuffer,
         damage: DamageRegion,
     ) -> Result<WindowsPresentTelemetry, PlatformError> {
-        let dirty_rect: Option<Rect> = if damage.get_full_damage() {
+        let (hwnd, should_reveal, force_full): (usize, bool, bool) = self
+            .get_windows()
+            .get(&id)
+            .map(|rec: &WindowsWindowRecord| {
+                let is_gdi: bool =
+                    rec.get_presentation_path() == WindowsPresentationPath::SoftwareGdi;
+                (
+                    rec.get_hwnd(),
+                    !rec.get_revealed() && rec.get_config().get_visible(),
+                    !rec.get_revealed() || !is_gdi,
+                )
+            })
+            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+        let dirty_rect: Option<Rect> = if damage.get_full_damage() || force_full {
             None
         } else {
             damage.bounds_rect()
         };
-        let (hwnd, should_reveal): (usize, bool) = self
-            .get_windows()
-            .get(&id)
-            .map(|rec: &WindowsWindowRecord| {
-                (
-                    rec.get_hwnd(),
-                    !rec.get_revealed() && rec.get_config().get_visible(),
-                )
-            })
-            .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
         let upload_bytes: u64 = if let Some(red_val) = dirty_rect {
             let fb_w: u32 = framebuffer.get_width();
             let fb_h: u32 = framebuffer.get_height();
@@ -566,10 +569,16 @@ impl WindowController for WindowsPlatform {
                 win32_toggle_maximize(rec.get_hwnd());
                 Ok(())
             }
+            WindowCommand::SetCursor(id, cursor) => {
+                if !self.get_windows().contains_key(&id) {
+                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                win32_apply_cursor(cursor);
+                Ok(())
+            }
             WindowCommand::SetPosition(id, _, _)
             | WindowCommand::SetResizable(id, _)
             | WindowCommand::SetDecorations(id, _)
-            | WindowCommand::SetCursor(id, _)
             | WindowCommand::SetIme(id, _, _)
             | WindowCommand::SetStatusBarStyle(id, _) => {
                 if !self.get_windows().contains_key(&id) {
@@ -1171,5 +1180,20 @@ impl PlatformStorage for WindowsPlatform {
     /// - `Result<(), PlatformError>` - Clear status.
     fn storage_clear(&mut self) -> Result<(), PlatformError> {
         self.persistent_storage().clear()
+    }
+}
+
+/// Deterministic teardown closing all remaining Win32 windows and wake-event handles when dropped.
+impl Drop for WindowsPlatform {
+    /// Closes every open Win32 window and releases the kernel wake event if still open.
+    fn drop(&mut self) {
+        let ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+        for id in ids.into_iter() {
+            let _: Result<(), PlatformError> = self.apply_command(WindowCommand::Close(id));
+        }
+        if self.get_wake_event() != 0 {
+            win32_close_handle(self.get_wake_event());
+            self.set_wake_event(0);
+        }
     }
 }

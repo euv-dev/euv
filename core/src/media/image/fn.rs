@@ -2205,10 +2205,13 @@ pub(crate) fn decode_openexr_hdr(bytes: &[u8]) -> Result<DecodedHdrImage, String
             u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
                 as usize;
         pos += 4;
-        if pos + attr_size > bytes.len() {
+        let Some(attr_end) = pos.checked_add(attr_size) else {
+            return Err(ERR_EXR_INVALID.to_string());
+        };
+        if attr_end > bytes.len() {
             return Err(ERR_EXR_INVALID.to_string());
         }
-        let payload: &[u8] = &bytes[pos..(pos + attr_size)];
+        let payload: &[u8] = &bytes[pos..attr_end];
         if attr_name == EXR_ATTR_CHANNELS {
             let mut cpos: usize = 0;
             while cpos < payload.len() && payload[cpos] != 0 {
@@ -2248,16 +2251,25 @@ pub(crate) fn decode_openexr_hdr(bytes: &[u8]) -> Result<DecodedHdrImage, String
     if header_bad || compression > 3 {
         return Err(ERR_EXR_INVALID.to_string());
     }
-    let width: u32 = (win[2] - win[0] + 1) as u32;
-    let height: u32 = (win[3] - win[1] + 1) as u32;
-    if width > IMAGE_MAX_DIMENSION || height > IMAGE_MAX_DIMENSION {
+    let width_i64: i64 = (win[2] as i64) - (win[0] as i64) + 1;
+    let height_i64: i64 = (win[3] as i64) - (win[1] as i64) + 1;
+    let max_dim_i64: i64 = IMAGE_MAX_DIMENSION as i64;
+    if width_i64 > max_dim_i64 || height_i64 > max_dim_i64 {
         return Err(ERR_EXR_INVALID.to_string());
     }
+    let width: u32 = width_i64 as u32;
+    let height: u32 = height_i64 as u32;
     let w_usize: usize = width as usize;
     let h_usize: usize = height as usize;
     let lines_per_block: usize = if compression == 3 { 16 } else { 1 };
     let block_count: usize = h_usize.div_ceil(lines_per_block);
-    if pos + block_count * 8 > bytes.len() {
+    let Some(table_end) = block_count
+        .checked_mul(8)
+        .and_then(|n: usize| pos.checked_add(n))
+    else {
+        return Err(ERR_EXR_INVALID.to_string());
+    };
+    if table_end > bytes.len() {
         return Err(ERR_EXR_INVALID.to_string());
     }
     let mut offsets: Vec<usize> = Vec::with_capacity(block_count);
@@ -2273,7 +2285,10 @@ pub(crate) fn decode_openexr_hdr(bytes: &[u8]) -> Result<DecodedHdrImage, String
             bytes[base + 6],
             bytes[base + 7],
         ]);
-        offsets.push(off as usize);
+        let Ok(off_usize) = usize::try_from(off) else {
+            return Err(ERR_EXR_INVALID.to_string());
+        };
+        offsets.push(off_usize);
     }
     let mut bytes_per_pixel_line: usize = 0;
     for ch in channels.iter() {
@@ -2289,7 +2304,10 @@ pub(crate) fn decode_openexr_hdr(bytes: &[u8]) -> Result<DecodedHdrImage, String
         pixels[px_idx * 4 + 3] = 1.0;
     }
     for &chunk_off in offsets.iter() {
-        if chunk_off + 8 > bytes.len() {
+        let Some(payload_start) = chunk_off.checked_add(8) else {
+            return Err(ERR_EXR_INVALID.to_string());
+        };
+        if payload_start > bytes.len() {
             return Err(ERR_EXR_INVALID.to_string());
         }
         let y_coord: i32 = i32::from_le_bytes([
@@ -2304,11 +2322,13 @@ pub(crate) fn decode_openexr_hdr(bytes: &[u8]) -> Result<DecodedHdrImage, String
             bytes[chunk_off + 6],
             bytes[chunk_off + 7],
         ]) as usize;
-        let payload_start: usize = chunk_off + 8;
-        if payload_start + packed_size > bytes.len() {
+        let Some(payload_end) = payload_start.checked_add(packed_size) else {
+            return Err(ERR_EXR_INVALID.to_string());
+        };
+        if payload_end > bytes.len() {
             return Err(ERR_EXR_INVALID.to_string());
         }
-        let row_start: usize = (y_coord - win[1]).max(0) as usize;
+        let row_start: usize = ((y_coord as i64) - (win[1] as i64)).max(0) as usize;
         let block_lines: usize = lines_per_block.min(h_usize.saturating_sub(row_start));
         let expected_raw: usize = block_lines.saturating_mul(bytes_per_pixel_line);
         let packed: &[u8] = &bytes[payload_start..(payload_start + packed_size)];

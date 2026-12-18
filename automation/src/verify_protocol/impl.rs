@@ -403,6 +403,10 @@ impl Default for UiConsistencySuiteReport {
             single_fullscreen_button_violations: MeasuredValue::unobservable(
                 VERIFY_REASON_SUITE_SKIPPED,
             ),
+            orphan_input_button_violations: MeasuredValue::unobservable(
+                VERIFY_REASON_SUITE_SKIPPED,
+            ),
+            interior_blank_void_count: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
         }
     }
 }
@@ -478,6 +482,7 @@ impl Default for VisualQualitySuiteReport {
             reference_psnr_db: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
             gpu_validation_errors: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
             console_errors: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
+            stale_ghost_pixel_count: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
         }
     }
 }

@@ -12,652 +12,23 @@ impl EuvDrawer {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = Context::current();
-        let base_tokens: ThemeTokens = self.get_tokens();
-        let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let theme_palette: ThemePalette = init_tok.get_palette();
-        let geometry: ThemeGeometry = init_tok.get_geometry();
-        let card_s: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
-        let vp_sig: Signal<Size> = ctx.get_viewport_size();
-        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
-        let app_state_sig: Signal<AppState> = ctx.get_app_state();
-        let init_safe: SafeAreaInsets = safe_sig.get_untracked();
-        let init_vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
-        let init_def_w: f32 = (init_vp_w * 0.80).clamp(240.0, 340.0);
-        let open: Signal<bool> = self.get_open();
-        let body: NodeId = self.get_body();
         let Self { title, .. } = self;
-        let title_owned: String = title.clone();
-        let init_open: bool = open.get_untracked();
-        let expanded: Signal<bool> = Signal::new(false);
-        let drag_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-        let drag_start_x: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
-        let drag_base_w: Rc<Cell<f32>> = Rc::new(Cell::new(init_def_w));
-        let drag_moved: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-        let mut panel: NodeId = NodeId::default();
-        let mut grabber: NodeId = NodeId::default();
-        let mut grabber_pill: NodeId = NodeId::default();
-        let mut drawer_scroll: NodeId = NodeId::default();
-        let mut title_node: NodeId = NodeId::default();
-        let portal_quaternary_style: Style = style! {
-            Flex::Direction(FlexDirection::Row)
-            Layout::Display(if init_open { Display::Flex } else { Display::None })
-            Layout::Position(Position::Fixed)
-            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Flex::JustifyContent(JustifyContent::End)
-            Paint::Background(theme_palette.get_overlay())
-            Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
-            Interact::StopScroll(Toggle::On)
-            Layout::ZIndex(ZIndex::Layer(Z_INDEX_DRAWER))
-        };
-        let row_fifth_style: Style = style! {
-            Width::Size(Length::Number(init_def_w))
-            Width::Max(Length::Percent(94.0))
-            Height::Size(Length::Percent(100.0))
-            Paint::Background(card_s.get_bg())
-            Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
-            Paint::Shadow(geometry.get_shadow_lg())
-            Layout::Overflow(Overflow::Hidden)
-        };
-        let row_sixth_style: Style = style! {
-            Width::Size(Length::Number(22.0))
-            Height::Size(Length::Percent(100.0))
-            Flex::Shrink(FlexFactor::None)
-            Flex::JustifyContent(JustifyContent::Center)
-            Flex::AlignItems(AlignItems::Center)
-            Interact::Cursor(CursorIcon::EwResize)
-            Interact::StopScroll(Toggle::On)
-            Interact::StopEvent(Toggle::On)
-        };
-        let view_secondary_style: Style = style! {
-            Width::Size(Length::Number(4.0))
-            Height::Size(Length::Number(46.0))
-            Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(theme_palette.get_muted_foreground().with_alpha(128))
-        };
-        let scroll_secondary_style: Style = style! {
-            Flex::Direction(FlexDirection::Column)
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Height::Min(Length::Number(0.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Padding(Edges::new(
-                SPACE_XL + init_safe.get_top(),
-                SPACE_XL + init_safe.get_right(),
-                SPACE_XL + init_safe.get_bottom(),
-                SPACE_SM
-            ))
-            Space::Gap(Length::Number(SPACE_MD))
-            Interact::StopScroll(Toggle::On)
-        };
-        let text_eighth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(geometry.get_font_heading()))
-            Text::Weight(FontWeight::Bold)
-            Text::Color(card_s.get_fg())
-        };
-        let scrim: NodeId = view! {
-            portal {
-                style: portal_quaternary_style
-                row {
-                    node_ref: panel
-                    style: row_fifth_style
-                    row {
-                        node_ref: grabber
-                        style: row_sixth_style
-                        view {
-                            node_ref: grabber_pill
-                            style: view_secondary_style
-                        }
-                    }
-                    scroll {
-                        node_ref: drawer_scroll
-                        style: scroll_secondary_style
-                        text {
-                            node_ref: title_node
-                            style: text_eighth_style
-                            { title_owned }
-                        }
-                        { body }
-                    }
-                }
-            }
-        };
-        let drag_down_active: Rc<Cell<bool>> = drag_active.clone();
-        let drag_down_x: Rc<Cell<f32>> = drag_start_x.clone();
-        let drag_down_w: Rc<Cell<f32>> = drag_base_w.clone();
-        let drag_down_moved: Rc<Cell<bool>> = drag_moved.clone();
-        let handle_down: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_down(grabber, move |ui_event: &Event| {
-            if let EventKind::PointerDown(sample_point) = ui_event.get_kind() {
-                handle_down.with_write(
-                    |tree: &mut SceneTree| {
-                        tree.cancel_subtree_transitions(panel);
-                    },
-                    (),
-                );
-                let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
-                let def_w: f32 = (vp_w * 0.80).clamp(240.0, 340.0);
-                let cur_w: f32 = handle_down
-                    .node_screen_bounds(panel)
-                    .map(|rect_bounds: Rect| rect_bounds.get_width())
-                    .filter(|width_val: &f32| *width_val > 40.0)
-                    .unwrap_or(def_w);
-                drag_down_active.set(true);
-                drag_down_x.set(sample_point.get_x());
-                drag_down_w.set(cur_w);
-                drag_down_moved.set(false);
-            }
-        });
-        for target_node in [grabber, panel, scrim].into_iter() {
-            let h_move: SceneHandle = ctx.get_scene().clone();
-            let da_move: Rc<Cell<bool>> = drag_active.clone();
-            let sx_move: Rc<Cell<f32>> = drag_start_x.clone();
-            let bw_move: Rc<Cell<f32>> = drag_base_w.clone();
-            let dm_move: Rc<Cell<bool>> = drag_moved.clone();
-            ctx.on_pointer_move(target_node, move |interaction_event: &Event| {
-                if !da_move.get() {
-                    return;
-                }
-                if let EventKind::PointerMove(target_point) = interaction_event.get_kind() {
-                    let dx: f32 = target_point.get_x() - sx_move.get();
-                    if dx.abs() > 4.0 {
-                        dm_move.set(true);
-                    }
-                    let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
-                    let def_w: f32 = (vp_w * 0.80).clamp(240.0, 340.0);
-                    let max_w: f32 = (vp_w * 0.92).clamp(def_w + 40.0, 560.0);
-                    let raw_w: f32 = bw_move.get() - dx;
-                    let (next_w, tx): (f32, f32) = if raw_w >= def_w {
-                        (raw_w.min(max_w), 0.0)
-                    } else {
-                        (def_w, (def_w - raw_w).max(0.0))
-                    };
-                    h_move.with_write(
-                        |tree: &mut SceneTree| {
-                            if let Some(item_count) = tree.get_node_mut(panel) {
-                                let computed_style: &mut Style = item_count.get_mut_style();
-                                computed_style
-                                    .get_mut_layout()
-                                    .set_width(Length::Number(next_w));
-                                computed_style
-                                    .get_mut_paint()
-                                    .set_transform(Transform2D::new(tx, 0.0, 1.0, 1.0, 0.0));
-                                let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                tree.mark_dirty(panel, layout_dirty | DIRTY_PAINT);
-                            }
-                        },
-                        (),
-                    );
-                }
-            });
-            let h_cancel: SceneHandle = ctx.get_scene().clone();
-            let da_cancel: Rc<Cell<bool>> = drag_active.clone();
-            let dm_cancel: Rc<Cell<bool>> = drag_moved.clone();
-            ctx.on_pointer_cancel(target_node, move |_: &Event| {
-                if !da_cancel.replace(false) {
-                    return;
-                }
-                dm_cancel.set(false);
-                h_cancel.with_write(
-                    |tree: &mut SceneTree| {
-                        let cur_tx: f32 = tree
-                            .get_node(panel)
-                            .map(|scene_node: &SceneNode| {
-                                scene_node
-                                    .style_ref()
-                                    .get_paint()
-                                    .get_transform()
-                                    .get_translate_x()
-                            })
-                            .unwrap_or(0.0);
-                        if cur_tx.abs() > 0.5 {
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    panel,
-                                    Point::new(cur_tx, 0.0),
-                                    Point::new(0.0, 0.0),
-                                    1.0,
-                                    1.0,
-                                    motion_duration(MOTION_EMPHASIZED_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        } else if let Some(node_entry) = tree.get_node_mut(panel) {
-                            node_entry
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_transform(Transform2D::default());
-                            tree.mark_dirty(panel, DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
-            let h_up: SceneHandle = ctx.get_scene().clone();
-            let da_up: Rc<Cell<bool>> = drag_active.clone();
-            let sx_up: Rc<Cell<f32>> = drag_start_x.clone();
-            ctx.on_pointer_up(target_node, move |event_payload: &Event| {
-                if !da_up.replace(false) {
-                    return;
-                }
-                let dx: f32 = match event_payload.get_kind() {
-                    EventKind::PointerUp(vertex_point) => vertex_point.get_x() - sx_up.get(),
-                    _ => 0.0,
-                };
-                let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
-                let def_w: f32 = (vp_w * 0.80).clamp(240.0, 340.0);
-                let max_w: f32 = (vp_w * 0.92).clamp(def_w + 40.0, 560.0);
-                let is_exp: bool = expanded.get_untracked();
-                if dx > 52.0 {
-                    if is_exp && dx < 150.0 {
-                        let _: bool = expanded.set_if_changed(false);
-                    } else {
-                        let _: bool = open.set_if_changed(false);
-                        return;
-                    }
-                } else if dx < -40.0 {
-                    let _: bool = expanded.set_if_changed(true);
-                }
-                let target_w: f32 = if expanded.get_untracked() {
-                    max_w
-                } else {
-                    def_w
-                };
-                h_up.with_write(
-                    |tree: &mut SceneTree| {
-                        let cur_tx: f32 = tree
-                            .get_node(panel)
-                            .map(|normal_vec: &SceneNode| {
-                                normal_vec
-                                    .style_ref()
-                                    .get_paint()
-                                    .get_transform()
-                                    .get_translate_x()
-                            })
-                            .unwrap_or(0.0);
-                        if let Some(total_len) = tree.get_node_mut(panel) {
-                            total_len
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_width(Length::Number(target_w));
-                            let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(panel, layout_dirty | DIRTY_PAINT);
-                        }
-                        if cur_tx.abs() > 0.5 {
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    panel,
-                                    Point::new(cur_tx, 0.0),
-                                    Point::new(0.0, 0.0),
-                                    1.0,
-                                    1.0,
-                                    motion_duration(MOTION_EMPHASIZED_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        } else if let Some(item_count_primary) = tree.get_node_mut(panel) {
-                            item_count_primary
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_transform(Transform2D::default());
-                            tree.mark_dirty(panel, DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
-        }
-        let scrim_down_moved: Rc<Cell<bool>> = drag_moved.clone();
-        ctx.on_pointer_down(scrim, move |dispatched_event: &Event| {
-            if dispatched_event.get_target() == scrim {
-                scrim_down_moved.set(false);
-            }
-        });
-        let click_moved: Rc<Cell<bool>> = drag_moved.clone();
-        ctx.on_click(scrim, move |event_item: &Event| {
-            if click_moved.replace(false) {
-                return;
-            }
-            if event_item.get_target() == scrim {
-                let _: bool = open.set_if_changed(false);
-            }
-        });
-        for key_target in [scrim, panel].into_iter() {
-            ctx.on_key(key_target, move |ui_event_primary: &Event| {
-                if matches!(
-                    ui_event_primary.get_kind(),
-                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-                ) && open.get_untracked()
-                {
-                    let _: bool = open.set_if_changed(false);
-                }
-            });
-        }
-        let handle: SceneHandle = ctx.get_scene().clone();
-        let handle_dim: SceneHandle = handle.clone();
-        let handle_safe: SceneHandle = handle.clone();
-        let handle_state: SceneHandle = handle.clone();
-        let handle_theme: SceneHandle = handle.clone();
-        let da_close: Rc<Cell<bool>> = drag_active.clone();
-        let dm_close: Rc<Cell<bool>> = drag_moved.clone();
-        let da_state: Rc<Cell<bool>> = drag_active;
-        let dm_state: Rc<Cell<bool>> = drag_moved;
-        let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(init_open));
-        let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
-        let has_live_theme: bool = UiThemeState::active().is_some();
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let _: Effect = EuvOverlayStack::bind_signal(open, DRAWER_OVERLAY_NAME, Z_INDEX_DRAWER);
-            let _: Effect = Effect::new(move || {
-                let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let prev_key: ThemeKey = prev_theme.replace(tok.key());
-                if prev_key == tok.key() {
-                    return;
-                }
-                let live_p: ThemePalette = tok.get_palette();
-                let live_g: ThemeGeometry = tok.get_geometry();
-                let live_card: SurfaceColors = live_p.surface(SurfaceRole::Card);
-                handle_theme.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(item_count_secondary) = tree.get_node_mut(scrim) {
-                            item_count_secondary
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_p.get_overlay()));
-                            tree.mark_dirty(scrim, DIRTY_PAINT);
-                        }
-                        if let Some(item_count_next) = tree.get_node_mut(panel) {
-                            item_count_next
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_card.get_bg()))
-                                .set_border(Border::new(
-                                    live_g.get_border_width(),
-                                    live_card.get_border(),
-                                ))
-                                .set_shadow(Some(live_g.get_shadow_lg()));
-                            tree.mark_dirty(panel, DIRTY_PAINT);
-                        }
-                        if let Some(item_count_alt) = tree.get_node_mut(grabber_pill) {
-                            item_count_alt
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(
-                                    live_p.get_muted_foreground().with_alpha(128),
-                                ));
-                            tree.mark_dirty(grabber_pill, DIRTY_PAINT);
-                        }
-                        if let Some(item_count_inner) = tree.get_node_mut(title_node) {
-                            item_count_inner
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(live_card.get_fg());
-                            tree.mark_dirty(title_node, DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
-            let _: Effect = Effect::new(move || {
-                let safe: SafeAreaInsets = safe_sig.get();
-                handle_safe.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(item_count_local) = tree.get_node_mut(drawer_scroll) {
-                            item_count_local
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_padding(Edges::new(
-                                    SPACE_XL + safe.get_top(),
-                                    SPACE_XL + safe.get_right(),
-                                    SPACE_XL + safe.get_bottom(),
-                                    SPACE_SM,
-                                ));
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(drawer_scroll, dirty_l | DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
-            let _: Effect = Effect::new(move || {
-                if app_state_sig.get() != AppState::Active && da_state.replace(false) {
-                    dm_state.set(false);
-                    handle_state.with_write(
-                        |tree: &mut SceneTree| {
-                            if let Some(item_count_cur) = tree.get_node_mut(panel) {
-                                item_count_cur
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_transform(Transform2D::default());
-                                tree.mark_dirty(panel, DIRTY_PAINT);
-                            }
-                        },
-                        (),
-                    );
-                }
-            });
-            let _: Effect = Effect::new(move || {
-                let vp_w: f32 = vp_sig.get().get_width().max(320.0);
-                let is_exp: bool = expanded.get();
-                if !open.get_untracked() {
-                    return;
-                }
-                let def_w: f32 = (vp_w * 0.80).clamp(240.0, 340.0);
-                let max_w: f32 = (vp_w * 0.92).clamp(def_w + 40.0, 560.0);
-                let target_w: f32 = if is_exp { max_w } else { def_w };
-                handle_dim.with_write(
-                    |tree: &mut SceneTree| {
-                        let next_len: Length = Length::Number(target_w);
-                        let changed: bool = if let Some(item_count_slot) = tree.get_node_mut(panel)
-                        {
-                            if item_count_slot.style_ref().get_layout().get_width() != next_len {
-                                item_count_slot
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_width(next_len);
-                                item_count_slot
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_transform(Transform2D::default());
-                                true
-                            } else {
-                                false
-                            }
-                        } else {
-                            false
-                        };
-                        if changed {
-                            tree.cancel_subtree_transitions(panel);
-                            let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(panel, layout_dirty | DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
-            Effect::new(move || {
-                let is_open: bool = open.get();
-                let was_open: bool = prev_open.replace(is_open);
-                if is_open == was_open {
-                    return;
-                }
-                if is_open {
-                    let _: bool = expanded.set_if_changed(false);
-                    let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
-                    let def_w: f32 = (vp_w * 0.80).clamp(240.0, 340.0);
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let was_visible: bool = tree.get_node(scrim).is_some_and(
-                                |scene_node_primary: &SceneNode| {
-                                    scene_node_primary.style_ref().get_layout().get_display()
-                                        != Display::None
-                                },
-                            );
-                            let start_scrim_op: f32 = if was_visible {
-                                tree.get_node(scrim)
-                                    .map(|scene_node_secondary: &SceneNode| {
-                                        scene_node_secondary.style_ref().get_paint().get_opacity()
-                                    })
-                                    .unwrap_or(0.0)
-                            } else {
-                                0.0
-                            };
-                            let start_tx: f32 = if was_visible {
-                                tree.get_node(panel)
-                                    .map(|scene_node_next: &SceneNode| {
-                                        scene_node_next
-                                            .style_ref()
-                                            .get_paint()
-                                            .get_transform()
-                                            .get_translate_x()
-                                    })
-                                    .unwrap_or(def_w)
-                            } else {
-                                def_w
-                            };
-                            tree.cancel_subtree_transitions(scrim);
-                            if let Some(item_count_2) = tree.get_node_mut(scrim) {
-                                let element_style: &mut Style = item_count_2.get_mut_style();
-                                element_style.get_mut_layout().set_display(Display::Flex);
-                                element_style
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::Auto)
-                                    .set_transform(Transform2D::default());
-                            }
-                            if let Some(item_count_3) = tree.get_node_mut(panel) {
-                                let resolved_style: &mut Style = item_count_3.get_mut_style();
-                                resolved_style
-                                    .get_mut_layout()
-                                    .set_width(Length::Number(def_w));
-                                resolved_style.get_mut_paint().set_opacity(1.0);
-                            }
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(scrim, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(
-                                NodeTransition::fade(
-                                    scrim,
-                                    start_scrim_op,
-                                    1.0,
-                                    motion_duration(MOTION_EMPHASIZED_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    panel,
-                                    Point::new(start_tx, 0.0),
-                                    Point::new(0.0, 0.0),
-                                    1.0,
-                                    1.0,
-                                    motion_duration(MOTION_EMPHASIZED_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        },
-                        (),
-                    );
-                } else {
-                    da_close.set(false);
-                    dm_close.set(false);
-                    let _: bool = expanded.set_if_changed(false);
-                    let vp_w: f32 = vp_sig.get_untracked().get_width().max(320.0);
-                    let def_w: f32 = (vp_w * 0.80).clamp(240.0, 340.0);
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let is_hidden: bool =
-                                tree.get_node(scrim)
-                                    .is_none_or(|scene_node_alt: &SceneNode| {
-                                        scene_node_alt.style_ref().get_layout().get_display()
-                                            == Display::None
-                                    });
-                            if is_hidden {
-                                if let Some(item_count_4) = tree.get_node_mut(scrim) {
-                                    item_count_4
-                                        .get_mut_style()
-                                        .get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None);
-                                }
-                                return;
-                            }
-                            let cur_scrim_op: f32 = tree
-                                .get_node(scrim)
-                                .map(|scene_node_inner: &SceneNode| {
-                                    scene_node_inner.style_ref().get_paint().get_opacity()
-                                })
-                                .unwrap_or(1.0);
-                            let (cur_tx, panel_w): (f32, f32) = tree
-                                .get_node(panel)
-                                .map(|scene_node_local: &SceneNode| {
-                                    let tx: f32 = scene_node_local
-                                        .style_ref()
-                                        .get_paint()
-                                        .get_transform()
-                                        .get_translate_x();
-                                    let bounds_w: f32 =
-                                        scene_node_local.get_layout_box().get_bounds().get_width();
-                                    let lay_w: f32 =
-                                        match scene_node_local.style_ref().get_layout().get_width()
-                                        {
-                                            Length::Number(px) if px > 40.0 => px,
-                                            _ => def_w,
-                                        };
-                                    let span_width: f32 =
-                                        if bounds_w > 40.0 { bounds_w } else { lay_w };
-                                    (tx, span_width)
-                                })
-                                .unwrap_or((0.0, def_w));
-                            tree.cancel_subtree_transitions(scrim);
-                            if let Some(item_count_5) = tree.get_node_mut(scrim) {
-                                item_count_5
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None);
-                                tree.mark_dirty(scrim, DIRTY_PAINT);
-                            }
-                            let rem_frac: f32 =
-                                ((panel_w - cur_tx).max(0.0) / panel_w.max(1.0)).clamp(0.25, 1.0);
-                            let exit_base: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
-                            let exit_dur: f32 =
-                                (exit_base * rem_frac).clamp(exit_base.min(0.08), exit_base);
-                            tree.start_transition(
-                                NodeTransition::fade(scrim, cur_scrim_op, 0.0, exit_dur, true)
-                                    .with_easing(MOTION_EASE_EXIT),
-                            );
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    panel,
-                                    Point::new(cur_tx, 0.0),
-                                    Point::new(panel_w, 0.0),
-                                    1.0,
-                                    1.0,
-                                    exit_dur,
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
-                        },
-                        (),
-                    );
-                }
-            })
-        });
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                if has_live_theme {
-                    mark_theme_owned(tree, &[scrim, panel, grabber_pill, title_node]);
-                }
-                tree.attach_scope(scrim, scope);
+        render_sliding_overlay(
+            self.get_open(),
+            title.clone(),
+            self.get_body(),
+            self.get_tokens(),
+            SlidingOverlaySpec {
+                overlay_name: DRAWER_OVERLAY_NAME,
+                is_horizontal: true,
+                default_ratio: 0.80,
+                default_min: 240.0,
+                default_max: 340.0,
+                expanded_ratio: 0.92,
+                expanded_min_delta: 40.0,
+                expanded_max: 560.0,
             },
-            (),
-        );
-        scrim
+        )
     }
 }
 
@@ -673,661 +44,23 @@ impl EuvSheet {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let mut ctx: Context = Context::current();
-        let base_tokens: ThemeTokens = self.get_tokens();
-        let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-        let theme_palette: ThemePalette = init_tok.get_palette();
-        let geometry: ThemeGeometry = init_tok.get_geometry();
-        let card_s: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
-        let vp_sig: Signal<Size> = ctx.get_viewport_size();
-        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
-        let app_state_sig: Signal<AppState> = ctx.get_app_state();
-        let init_safe: SafeAreaInsets = safe_sig.get_untracked();
-        let init_vp_h: f32 = vp_sig.get_untracked().get_height().max(320.0);
-        let init_def_h: f32 = (init_vp_h * 0.44).clamp(240.0, 360.0);
-        let open: Signal<bool> = self.get_open();
-        let body: NodeId = self.get_body();
         let Self { title, .. } = self;
-        let title_owned: String = title.clone();
-        let init_open: bool = open.get_untracked();
-        let expanded: Signal<bool> = Signal::new(false);
-        let drag_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-        let drag_start_y: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
-        let drag_base_h: Rc<Cell<f32>> = Rc::new(Cell::new(init_def_h));
-        let drag_moved: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-        let mut panel: NodeId = NodeId::default();
-        let mut grabber: NodeId = NodeId::default();
-        let mut grabber_pill: NodeId = NodeId::default();
-        let mut sheet_scroll: NodeId = NodeId::default();
-        let mut title_node: NodeId = NodeId::default();
-        let sheet_r: f32 = geometry.get_radius_xl();
-        let mut sheet_panel_base: Style = style! {
-            Flex::Direction(FlexDirection::Column)
-        };
-        sheet_panel_base
-            .get_mut_paint()
-            .set_radius(CornerRadius::new(sheet_r, sheet_r, 0.0, 0.0));
-        let portal_tertiary_style: Style = style! {
-            Flex::Direction(FlexDirection::Column)
-            Layout::Display(if init_open { Display::Flex } else { Display::None })
-            Layout::Position(Position::Fixed)
-            Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Flex::JustifyContent(JustifyContent::End)
-            Paint::Background(theme_palette.get_overlay())
-            Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
-            Interact::StopScroll(Toggle::On)
-            Layout::ZIndex(ZIndex::Layer(Z_INDEX_DRAWER))
-        };
-        let column_seventh_style: Style = style! {
-            sheet_panel_base
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(init_def_h))
-            Height::Max(Length::Percent(90.0))
-            Paint::Background(card_s.get_bg())
-            Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
-            Paint::Shadow(geometry.get_shadow_lg())
-            Layout::Overflow(Overflow::Hidden)
-        };
-        let row_quaternary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(28.0))
-            Flex::Shrink(FlexFactor::None)
-            Flex::JustifyContent(JustifyContent::Center)
-            Flex::AlignItems(AlignItems::Center)
-            Interact::Cursor(CursorIcon::NsResize)
-            Interact::StopScroll(Toggle::On)
-            Interact::StopEvent(Toggle::On)
-        };
-        let view_style: Style = style! {
-            Width::Size(Length::Number(46.0))
-            Height::Size(Length::Number(5.0))
-            Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(theme_palette.get_muted_foreground().with_alpha(128))
-        };
-        let scroll_style: Style = style! {
-            Flex::Direction(FlexDirection::Column)
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Height::Min(Length::Number(0.0))
-            Width::Size(Length::Percent(100.0))
-            Space::Padding(Edges::new(
-                SPACE_SM,
-                SPACE_XL + init_safe.get_right(),
-                SPACE_XL + init_safe.get_bottom(),
-                SPACE_XL + init_safe.get_left()
-            ))
-            Space::Gap(Length::Number(SPACE_MD))
-            Interact::StopScroll(Toggle::On)
-        };
-        let text_seventh_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(geometry.get_font_heading()))
-            Text::Weight(FontWeight::Bold)
-            Text::Color(card_s.get_fg())
-        };
-        let scrim: NodeId = view! {
-            portal {
-                style: portal_tertiary_style
-                column {
-                    node_ref: panel
-                    style: column_seventh_style
-                    row {
-                        node_ref: grabber
-                        style: row_quaternary_style
-                        view {
-                            node_ref: grabber_pill
-                            style: view_style
-                        }
-                    }
-                    scroll {
-                        node_ref: sheet_scroll
-                        style: scroll_style
-                        text {
-                            node_ref: title_node
-                            style: text_seventh_style
-                            { title_owned }
-                        }
-                        { body }
-                    }
-                }
-            }
-        };
-        let drag_down_active: Rc<Cell<bool>> = drag_active.clone();
-        let drag_down_y: Rc<Cell<f32>> = drag_start_y.clone();
-        let drag_down_h: Rc<Cell<f32>> = drag_base_h.clone();
-        let drag_down_moved: Rc<Cell<bool>> = drag_moved.clone();
-        let handle_down: SceneHandle = ctx.get_scene().clone();
-        ctx.on_pointer_down(grabber, move |ui_event: &Event| {
-            if let EventKind::PointerDown(sample_point) = ui_event.get_kind() {
-                handle_down.with_write(
-                    |tree: &mut SceneTree| {
-                        tree.cancel_subtree_transitions(panel);
-                    },
-                    (),
-                );
-                let vp_h: f32 = vp_sig.get_untracked().get_height().max(320.0);
-                let def_h: f32 = (vp_h * 0.44).clamp(240.0, 360.0);
-                let cur_h: f32 = handle_down
-                    .node_screen_bounds(panel)
-                    .map(|rect_bounds: Rect| rect_bounds.get_height())
-                    .filter(|span_height: &f32| *span_height > 40.0)
-                    .unwrap_or(def_h);
-                drag_down_active.set(true);
-                drag_down_y.set(sample_point.get_y());
-                drag_down_h.set(cur_h);
-                drag_down_moved.set(false);
-            }
-        });
-        for target_node in [grabber, panel, scrim].into_iter() {
-            let h_move: SceneHandle = ctx.get_scene().clone();
-            let da_move: Rc<Cell<bool>> = drag_active.clone();
-            let sy_move: Rc<Cell<f32>> = drag_start_y.clone();
-            let bh_move: Rc<Cell<f32>> = drag_base_h.clone();
-            let dm_move: Rc<Cell<bool>> = drag_moved.clone();
-            ctx.on_pointer_move(target_node, move |interaction_event: &Event| {
-                if !da_move.get() {
-                    return;
-                }
-                if let EventKind::PointerMove(target_point) = interaction_event.get_kind() {
-                    let dy: f32 = target_point.get_y() - sy_move.get();
-                    if dy.abs() > 4.0 {
-                        dm_move.set(true);
-                    }
-                    let vp_h: f32 = vp_sig.get_untracked().get_height().max(320.0);
-                    let def_h: f32 = (vp_h * 0.44).clamp(240.0, 360.0);
-                    let max_h: f32 = (vp_h * 0.86).clamp(def_h + 60.0, 760.0);
-                    let raw_h: f32 = bh_move.get() - dy;
-                    let (next_h, ty): (f32, f32) = if raw_h >= def_h {
-                        (raw_h.min(max_h), 0.0)
-                    } else {
-                        (def_h, (def_h - raw_h).max(0.0))
-                    };
-                    h_move.with_write(
-                        |tree: &mut SceneTree| {
-                            if let Some(item_count) = tree.get_node_mut(panel) {
-                                let computed_style: &mut Style = item_count.get_mut_style();
-                                computed_style
-                                    .get_mut_layout()
-                                    .set_height(Length::Number(next_h));
-                                computed_style
-                                    .get_mut_paint()
-                                    .set_transform(Transform2D::new(0.0, ty, 1.0, 1.0, 0.0));
-                                let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                tree.mark_dirty(panel, layout_dirty | DIRTY_PAINT);
-                            }
-                        },
-                        (),
-                    );
-                }
-            });
-            let h_cancel: SceneHandle = ctx.get_scene().clone();
-            let da_cancel: Rc<Cell<bool>> = drag_active.clone();
-            let dm_cancel: Rc<Cell<bool>> = drag_moved.clone();
-            ctx.on_pointer_cancel(target_node, move |_: &Event| {
-                if !da_cancel.replace(false) {
-                    return;
-                }
-                dm_cancel.set(false);
-                h_cancel.with_write(
-                    |tree: &mut SceneTree| {
-                        let cur_ty: f32 = tree
-                            .get_node(panel)
-                            .map(|scene_node: &SceneNode| {
-                                scene_node
-                                    .style_ref()
-                                    .get_paint()
-                                    .get_transform()
-                                    .get_translate_y()
-                            })
-                            .unwrap_or(0.0);
-                        if cur_ty.abs() > 0.5 {
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    panel,
-                                    Point::new(0.0, cur_ty),
-                                    Point::new(0.0, 0.0),
-                                    1.0,
-                                    1.0,
-                                    motion_duration(MOTION_EMPHASIZED_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        } else if let Some(node_entry) = tree.get_node_mut(panel) {
-                            node_entry
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_transform(Transform2D::default());
-                            tree.mark_dirty(panel, DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
-            let h_up: SceneHandle = ctx.get_scene().clone();
-            let da_up: Rc<Cell<bool>> = drag_active.clone();
-            let sy_up: Rc<Cell<f32>> = drag_start_y.clone();
-            ctx.on_pointer_up(target_node, move |event_payload: &Event| {
-                if !da_up.replace(false) {
-                    return;
-                }
-                let dy: f32 = match event_payload.get_kind() {
-                    EventKind::PointerUp(vertex_point) => vertex_point.get_y() - sy_up.get(),
-                    _ => 0.0,
-                };
-                let vp_h: f32 = vp_sig.get_untracked().get_height().max(320.0);
-                let def_h: f32 = (vp_h * 0.44).clamp(240.0, 360.0);
-                let max_h: f32 = (vp_h * 0.86).clamp(def_h + 60.0, 760.0);
-                let is_exp: bool = expanded.get_untracked();
-                if dy > 52.0 {
-                    if is_exp && dy < 150.0 {
-                        let _: bool = expanded.set_if_changed(false);
-                    } else {
-                        let _: bool = open.set_if_changed(false);
-                        return;
-                    }
-                } else if dy < -40.0 {
-                    let _: bool = expanded.set_if_changed(true);
-                }
-                let target_h: f32 = if expanded.get_untracked() {
-                    max_h
-                } else {
-                    def_h
-                };
-                h_up.with_write(
-                    |tree: &mut SceneTree| {
-                        let cur_ty: f32 = tree
-                            .get_node(panel)
-                            .map(|normal_vec: &SceneNode| {
-                                normal_vec
-                                    .style_ref()
-                                    .get_paint()
-                                    .get_transform()
-                                    .get_translate_y()
-                            })
-                            .unwrap_or(0.0);
-                        if let Some(total_len) = tree.get_node_mut(panel) {
-                            total_len
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_height(Length::Number(target_h));
-                            let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(panel, layout_dirty | DIRTY_PAINT);
-                        }
-                        if cur_ty.abs() > 0.5 {
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    panel,
-                                    Point::new(0.0, cur_ty),
-                                    Point::new(0.0, 0.0),
-                                    1.0,
-                                    1.0,
-                                    motion_duration(MOTION_EMPHASIZED_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        } else if let Some(item_count_primary) = tree.get_node_mut(panel) {
-                            item_count_primary
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_transform(Transform2D::default());
-                            tree.mark_dirty(panel, DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
-        }
-        let scrim_down_moved: Rc<Cell<bool>> = drag_moved.clone();
-        ctx.on_pointer_down(scrim, move |dispatched_event: &Event| {
-            if dispatched_event.get_target() == scrim {
-                scrim_down_moved.set(false);
-            }
-        });
-        let click_moved: Rc<Cell<bool>> = drag_moved.clone();
-        ctx.on_click(scrim, move |event_item: &Event| {
-            if click_moved.replace(false) {
-                return;
-            }
-            if event_item.get_target() == scrim {
-                let _: bool = open.set_if_changed(false);
-            }
-        });
-        for key_target in [scrim, panel].into_iter() {
-            ctx.on_key(key_target, move |ui_event_primary: &Event| {
-                if matches!(
-                    ui_event_primary.get_kind(),
-                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-                ) && open.get_untracked()
-                {
-                    let _: bool = open.set_if_changed(false);
-                }
-            });
-        }
-        let handle: SceneHandle = ctx.get_scene().clone();
-        let handle_dim: SceneHandle = handle.clone();
-        let handle_safe: SceneHandle = handle.clone();
-        let handle_state: SceneHandle = handle.clone();
-        let handle_theme: SceneHandle = handle.clone();
-        let da_close: Rc<Cell<bool>> = drag_active.clone();
-        let dm_close: Rc<Cell<bool>> = drag_moved.clone();
-        let da_state: Rc<Cell<bool>> = drag_active;
-        let dm_state: Rc<Cell<bool>> = drag_moved;
-        let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(init_open));
-        let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
-        let has_live_theme: bool = UiThemeState::active().is_some();
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let _: Effect = EuvOverlayStack::bind_signal(open, SHEET_OVERLAY_NAME, Z_INDEX_DRAWER);
-            let _: Effect = Effect::new(move || {
-                let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let prev_key: ThemeKey = prev_theme.replace(tok.key());
-                if prev_key == tok.key() {
-                    return;
-                }
-                let live_p: ThemePalette = tok.get_palette();
-                let live_g: ThemeGeometry = tok.get_geometry();
-                let live_card: SurfaceColors = live_p.surface(SurfaceRole::Card);
-                handle_theme.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(item_count_secondary) = tree.get_node_mut(scrim) {
-                            item_count_secondary
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_p.get_overlay()));
-                            tree.mark_dirty(scrim, DIRTY_PAINT);
-                        }
-                        if let Some(item_count_next) = tree.get_node_mut(panel) {
-                            item_count_next
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_card.get_bg()))
-                                .set_border(Border::new(
-                                    live_g.get_border_width(),
-                                    live_card.get_border(),
-                                ))
-                                .set_shadow(Some(live_g.get_shadow_lg()));
-                            tree.mark_dirty(panel, DIRTY_PAINT);
-                        }
-                        if let Some(item_count_alt) = tree.get_node_mut(grabber_pill) {
-                            item_count_alt
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(
-                                    live_p.get_muted_foreground().with_alpha(128),
-                                ));
-                            tree.mark_dirty(grabber_pill, DIRTY_PAINT);
-                        }
-                        if let Some(item_count_inner) = tree.get_node_mut(title_node) {
-                            item_count_inner
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(live_card.get_fg());
-                            tree.mark_dirty(title_node, DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
-            let _: Effect = Effect::new(move || {
-                let safe: SafeAreaInsets = safe_sig.get();
-                handle_safe.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(item_count_local) = tree.get_node_mut(sheet_scroll) {
-                            item_count_local
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_padding(Edges::new(
-                                    SPACE_XS,
-                                    SPACE_XL + safe.get_right(),
-                                    SPACE_XL + safe.get_bottom(),
-                                    SPACE_XL + safe.get_left(),
-                                ));
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(sheet_scroll, dirty_l | DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
-            let _: Effect = Effect::new(move || {
-                if app_state_sig.get() != AppState::Active && da_state.replace(false) {
-                    dm_state.set(false);
-                    handle_state.with_write(
-                        |tree: &mut SceneTree| {
-                            if let Some(item_count_cur) = tree.get_node_mut(panel) {
-                                item_count_cur
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_transform(Transform2D::default());
-                                tree.mark_dirty(panel, DIRTY_PAINT);
-                            }
-                        },
-                        (),
-                    );
-                }
-            });
-            let _: Effect = Effect::new(move || {
-                let vp_h: f32 = vp_sig.get().get_height().max(320.0);
-                let is_exp: bool = expanded.get();
-                if !open.get_untracked() {
-                    return;
-                }
-                let def_h: f32 = (vp_h * 0.44).clamp(240.0, 360.0);
-                let max_h: f32 = (vp_h * 0.86).clamp(def_h + 60.0, 760.0);
-                let target_h: f32 = if is_exp { max_h } else { def_h };
-                handle_dim.with_write(
-                    |tree: &mut SceneTree| {
-                        let next_len: Length = Length::Number(target_h);
-                        let changed: bool = if let Some(item_count_slot) = tree.get_node_mut(panel)
-                        {
-                            if item_count_slot.style_ref().get_layout().get_height() != next_len {
-                                item_count_slot
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_height(next_len);
-                                item_count_slot
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_transform(Transform2D::default());
-                                true
-                            } else {
-                                false
-                            }
-                        } else {
-                            false
-                        };
-                        if changed {
-                            tree.cancel_subtree_transitions(panel);
-                            let layout_dirty: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(panel, layout_dirty | DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
-            Effect::new(move || {
-                let is_open: bool = open.get();
-                let was_open: bool = prev_open.replace(is_open);
-                if is_open == was_open {
-                    return;
-                }
-                if is_open {
-                    let _: bool = expanded.set_if_changed(false);
-                    let vp_h: f32 = vp_sig.get_untracked().get_height().max(320.0);
-                    let def_h: f32 = (vp_h * 0.44).clamp(240.0, 360.0);
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let was_visible: bool = tree.get_node(scrim).is_some_and(
-                                |scene_node_primary: &SceneNode| {
-                                    scene_node_primary.style_ref().get_layout().get_display()
-                                        != Display::None
-                                },
-                            );
-                            let start_scrim_op: f32 = if was_visible {
-                                tree.get_node(scrim)
-                                    .map(|scene_node_secondary: &SceneNode| {
-                                        scene_node_secondary.style_ref().get_paint().get_opacity()
-                                    })
-                                    .unwrap_or(0.0)
-                            } else {
-                                0.0
-                            };
-                            let start_ty: f32 = if was_visible {
-                                tree.get_node(panel)
-                                    .map(|scene_node_next: &SceneNode| {
-                                        scene_node_next
-                                            .style_ref()
-                                            .get_paint()
-                                            .get_transform()
-                                            .get_translate_y()
-                                    })
-                                    .unwrap_or(def_h)
-                            } else {
-                                def_h
-                            };
-                            tree.cancel_subtree_transitions(scrim);
-                            if let Some(item_count_2) = tree.get_node_mut(scrim) {
-                                let element_style: &mut Style = item_count_2.get_mut_style();
-                                element_style.get_mut_layout().set_display(Display::Flex);
-                                element_style
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::Auto)
-                                    .set_transform(Transform2D::default());
-                            }
-                            if let Some(item_count_3) = tree.get_node_mut(panel) {
-                                let resolved_style: &mut Style = item_count_3.get_mut_style();
-                                resolved_style
-                                    .get_mut_layout()
-                                    .set_height(Length::Number(def_h));
-                                resolved_style.get_mut_paint().set_opacity(1.0);
-                            }
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(scrim, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(
-                                NodeTransition::fade(
-                                    scrim,
-                                    start_scrim_op,
-                                    1.0,
-                                    motion_duration(MOTION_EMPHASIZED_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    panel,
-                                    Point::new(0.0, start_ty),
-                                    Point::new(0.0, 0.0),
-                                    1.0,
-                                    1.0,
-                                    motion_duration(MOTION_EMPHASIZED_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                        },
-                        (),
-                    );
-                } else {
-                    da_close.set(false);
-                    dm_close.set(false);
-                    let _: bool = expanded.set_if_changed(false);
-                    let vp_h: f32 = vp_sig.get_untracked().get_height().max(320.0);
-                    let def_h: f32 = (vp_h * 0.44).clamp(240.0, 360.0);
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let is_hidden: bool =
-                                tree.get_node(scrim)
-                                    .is_none_or(|scene_node_alt: &SceneNode| {
-                                        scene_node_alt.style_ref().get_layout().get_display()
-                                            == Display::None
-                                    });
-                            if is_hidden {
-                                if let Some(item_count_4) = tree.get_node_mut(scrim) {
-                                    item_count_4
-                                        .get_mut_style()
-                                        .get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None);
-                                }
-                                return;
-                            }
-                            let cur_scrim_op: f32 = tree
-                                .get_node(scrim)
-                                .map(|scene_node_inner: &SceneNode| {
-                                    scene_node_inner.style_ref().get_paint().get_opacity()
-                                })
-                                .unwrap_or(1.0);
-                            let (cur_ty, panel_h): (f32, f32) = tree
-                                .get_node(panel)
-                                .map(|scene_node_local: &SceneNode| {
-                                    let ty: f32 = scene_node_local
-                                        .style_ref()
-                                        .get_paint()
-                                        .get_transform()
-                                        .get_translate_y();
-                                    let bounds_h: f32 =
-                                        scene_node_local.get_layout_box().get_bounds().get_height();
-                                    let lay_h: f32 = match scene_node_local
-                                        .style_ref()
-                                        .get_layout()
-                                        .get_height()
-                                    {
-                                        Length::Number(px) if px > 40.0 => px,
-                                        _ => def_h,
-                                    };
-                                    let half_extent: f32 =
-                                        if bounds_h > 40.0 { bounds_h } else { lay_h };
-                                    (ty, half_extent)
-                                })
-                                .unwrap_or((0.0, def_h));
-                            tree.cancel_subtree_transitions(scrim);
-                            if let Some(item_count_5) = tree.get_node_mut(scrim) {
-                                item_count_5
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None);
-                                tree.mark_dirty(scrim, DIRTY_PAINT);
-                            }
-                            let rem_frac: f32 =
-                                ((panel_h - cur_ty).max(0.0) / panel_h.max(1.0)).clamp(0.25, 1.0);
-                            let exit_base: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
-                            let exit_dur: f32 =
-                                (exit_base * rem_frac).clamp(exit_base.min(0.08), exit_base);
-                            tree.start_transition(
-                                NodeTransition::fade(scrim, cur_scrim_op, 0.0, exit_dur, true)
-                                    .with_easing(MOTION_EASE_EXIT),
-                            );
-                            tree.start_transition(
-                                NodeTransition::slide_fade(
-                                    panel,
-                                    Point::new(0.0, cur_ty),
-                                    Point::new(0.0, panel_h),
-                                    1.0,
-                                    1.0,
-                                    exit_dur,
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
-                        },
-                        (),
-                    );
-                }
-            })
-        });
-        ctx.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                if has_live_theme {
-                    mark_theme_owned(tree, &[scrim, panel, grabber_pill, title_node]);
-                }
-                tree.attach_scope(scrim, scope);
+        render_sliding_overlay(
+            self.get_open(),
+            title.clone(),
+            self.get_body(),
+            self.get_tokens(),
+            SlidingOverlaySpec {
+                overlay_name: SHEET_OVERLAY_NAME,
+                is_horizontal: false,
+                default_ratio: 0.44,
+                default_min: 240.0,
+                default_max: 360.0,
+                expanded_ratio: 0.86,
+                expanded_min_delta: 60.0,
+                expanded_max: 760.0,
             },
-            (),
-        );
-        scrim
+        )
     }
 }
 
@@ -1393,38 +126,17 @@ impl EuvPopover {
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = handle.clone();
-        let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
         let has_live_theme: bool = UiThemeState::active().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(open, POPOVER_OVERLAY_NAME, Z_INDEX_DRAWER - 10);
-            let _: Effect = Effect::new(move || {
-                let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let prev_key: ThemeKey = prev_theme.replace(tok.key());
-                if prev_key == tok.key() {
-                    return;
-                }
-                let live_p: ThemePalette = tok.get_palette();
-                let live_g: ThemeGeometry = tok.get_geometry();
-                let live_card: SurfaceColors = live_p.surface(SurfaceRole::Card);
-                handle_theme.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(item_count) = tree.get_node_mut(card) {
-                            item_count
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_card.get_bg()))
-                                .set_border(Border::new(
-                                    live_g.get_border_width(),
-                                    live_card.get_border(),
-                                ))
-                                .set_shadow(Some(live_g.get_shadow_md()));
-                            tree.mark_dirty(card, DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
+            let _: Effect = bind_overlay_card_theme_effect(
+                base_tokens,
+                init_tok.key(),
+                handle_theme,
+                (None, card, None, None),
+                false,
+            );
             bind_floating_portal_effect(
                 ctx.clone(),
                 handle,
@@ -1580,21 +292,18 @@ impl EuvTooltip {
         let handle_theme: SceneHandle = handle_tip.clone();
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
-        let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
         let has_live_theme: bool = UiThemeState::active().is_some();
         let tip_ctx: Context = ctx.clone();
         let run_tip_scope = move |_: Scope| -> Effect {
-            let theme_eff_fn = move || {
-                let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let prev_key: ThemeKey = prev_theme.replace(tok.key());
-                if prev_key == tok.key() {
-                    return;
-                }
-                let (next_bg, next_fg): (Color, Color) = Self::tip_colors(tok.get_palette());
-                let next_shadow: Shadow = tok.get_geometry().get_shadow_md();
-                let write_theme = move |tree: &mut SceneTree| {
+            let _: Effect = bind_live_theme_effect(
+                base_tokens,
+                init_tok.key(),
+                handle_theme,
+                move |tree: &mut SceneTree, tok: ThemeTokens| {
+                    let (next_bg, next_fg): (Color, Color) = Self::tip_colors(tok.get_palette());
+                    let next_shadow: Shadow = tok.get_geometry().get_shadow_md();
                     if let Some(item_count) = tree.get_node_mut(tip) {
-                        item_count
+                        let _: &mut PaintStyle = item_count
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(next_bg))
@@ -1602,13 +311,12 @@ impl EuvTooltip {
                         tree.mark_dirty(tip, DIRTY_PAINT);
                     }
                     if let Some(node_entry) = tree.get_node_mut(tip_text) {
-                        node_entry.get_mut_style().get_mut_text().set_color(next_fg);
+                        let _: &mut TextStyle =
+                            node_entry.get_mut_style().get_mut_text().set_color(next_fg);
                         tree.mark_dirty(tip_text, DIRTY_PAINT);
                     }
-                };
-                handle_theme.with_write(write_theme, ());
-            };
-            let _: Effect = Effect::new(theme_eff_fn);
+                },
+            );
             let cursor_eff_fn = move || {
                 let is_open: bool = hovered.get();
                 let pos_opt: Option<Point> = cursor_pos.get();
@@ -1625,10 +333,16 @@ impl EuvTooltip {
                 if !is_open {
                     handle_cursor.with_write(
                         |tree: &mut SceneTree| {
+                            tree.cancel_subtree_transitions(tip);
+                            tree.clear_subtree_hover(tip);
                             if let Some(node) = tree.get_node_mut(tip) {
-                                node.get_mut_style()
-                                    .get_mut_layout()
-                                    .set_display(Display::None);
+                                let style: &mut Style = node.get_mut_style();
+                                let _: &mut LayoutStyle =
+                                    style.get_mut_layout().set_display(Display::None);
+                                let _: &mut PaintStyle = style
+                                    .get_mut_paint()
+                                    .set_opacity(1.0)
+                                    .set_transform(Transform2D::default());
                                 let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                 tree.mark_dirty(tip, dirty_l | DIRTY_PAINT);
                             }
@@ -1684,14 +398,21 @@ impl EuvTooltip {
                             top_y = (pt.get_y() - tip_h - 10.0).max(min_y);
                         }
                         top_y = top_y.clamp(min_y, (max_bottom - tip_h).max(min_y));
+                        tree.cancel_subtree_transitions(tip);
                         if let Some(node) = tree.get_node_mut(tip) {
-                            let lay: &mut LayoutStyle = node.get_mut_style().get_mut_layout();
-                            lay.set_display(Display::Flex)
+                            let style: &mut Style = node.get_mut_style();
+                            let _: &mut LayoutStyle = style
+                                .get_mut_layout()
+                                .set_display(Display::Flex)
                                 .set_position(Position::Fixed)
                                 .set_left(Some(left_x))
                                 .set_top(Some(top_y))
                                 .set_right(None)
                                 .set_bottom(None);
+                            let _: &mut PaintStyle = style
+                                .get_mut_paint()
+                                .set_opacity(1.0)
+                                .set_transform(Transform2D::default());
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(tip, dirty_l | DIRTY_PAINT);
                         }
@@ -2316,49 +1037,43 @@ impl EuvNotification {
         let handle_safe: SceneHandle = handle.clone();
         let handle_theme: SceneHandle = handle.clone();
         let prev_vis: Rc<Cell<bool>> = Rc::new(Cell::new(init_vis));
-        let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
         let has_live_theme: bool = UiThemeState::active().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let _: Effect = Effect::new(move || {
-                let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let prev_key: ThemeKey = prev_theme.replace(tok.key());
-                if prev_key == tok.key() {
-                    return;
-                }
-                let live_p: ThemePalette = tok.get_palette();
-                let live_g: ThemeGeometry = tok.get_geometry();
-                let live_card: SurfaceColors = live_p.surface(SurfaceRole::Card);
-                let live_accent: Color = Self::tone_border(live_p, tone);
-                let (next_title_fg, next_msg_fg): (Color, Color) = Self::text_colors(live_p);
-                handle_theme.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(item_count) = tree.get_node_mut(card) {
-                            item_count
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_card.get_bg()))
-                                .set_border(Border::new(live_g.get_border_width(), live_accent))
-                                .set_shadow(Some(live_g.get_shadow_lg()));
-                            tree.mark_dirty(card, DIRTY_PAINT);
-                        }
-                        if let Some(node_entry) = tree.get_node_mut(title_node) {
-                            node_entry
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(next_title_fg);
-                            tree.mark_dirty(title_node, DIRTY_PAINT);
-                        }
-                        if let Some(normal_vec) = tree.get_node_mut(msg_node) {
-                            normal_vec
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(next_msg_fg);
-                            tree.mark_dirty(msg_node, DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
+            let _: Effect = bind_live_theme_effect(
+                base_tokens,
+                init_tok.key(),
+                handle_theme,
+                move |tree: &mut SceneTree, tok: ThemeTokens| {
+                    let live_p: ThemePalette = tok.get_palette();
+                    let live_g: ThemeGeometry = tok.get_geometry();
+                    let live_card: SurfaceColors = live_p.surface(SurfaceRole::Card);
+                    let live_accent: Color = Self::tone_border(live_p, tone);
+                    let (next_title_fg, next_msg_fg): (Color, Color) = Self::text_colors(live_p);
+                    if let Some(item_count) = tree.get_node_mut(card) {
+                        let _: &mut PaintStyle = item_count
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(live_card.get_bg()))
+                            .set_border(Border::new(live_g.get_border_width(), live_accent))
+                            .set_shadow(Some(live_g.get_shadow_lg()));
+                        tree.mark_dirty(card, DIRTY_PAINT);
+                    }
+                    if let Some(node_entry) = tree.get_node_mut(title_node) {
+                        let _: &mut TextStyle = node_entry
+                            .get_mut_style()
+                            .get_mut_text()
+                            .set_color(next_title_fg);
+                        tree.mark_dirty(title_node, DIRTY_PAINT);
+                    }
+                    if let Some(normal_vec) = tree.get_node_mut(msg_node) {
+                        let _: &mut TextStyle = normal_vec
+                            .get_mut_style()
+                            .get_mut_text()
+                            .set_color(next_msg_fg);
+                        tree.mark_dirty(msg_node, DIRTY_PAINT);
+                    }
+                },
+            );
             let _: Effect = Effect::new(move || {
                 let safe: SafeAreaInsets = safe_sig.get();
                 handle_safe.with_write(
@@ -2385,26 +1100,9 @@ impl EuvNotification {
                 if is_vis {
                     handle.with_write(
                         |tree: &mut SceneTree| {
-                            let was_shown: bool =
-                                tree.get_node(card).is_some_and(|scene_node: &SceneNode| {
-                                    scene_node.style_ref().get_layout().get_display()
-                                        != Display::None
-                                });
+                            let was_shown: bool = !is_node_hidden(tree, card);
                             let (op, tx, ty, scale_factor): (f32, f32, f32, f32) = if was_shown {
-                                tree.get_node(card)
-                                    .map(|scene_node_primary: &SceneNode| {
-                                        let paint_style: PaintStyle =
-                                            scene_node_primary.style_ref().get_paint();
-                                        let transform_val: Transform2D =
-                                            paint_style.get_transform();
-                                        (
-                                            paint_style.get_opacity(),
-                                            transform_val.get_translate_x(),
-                                            transform_val.get_translate_y(),
-                                            transform_val.get_scale_x(),
-                                        )
-                                    })
-                                    .unwrap_or((0.0, 36.0, 0.0, 0.95))
+                                read_node_paint_state(tree, card, (0.0, 36.0, 0.0, 0.95))
                             } else {
                                 (0.0, 36.0, 0.0, 0.95)
                             };
@@ -2437,37 +1135,20 @@ impl EuvNotification {
                 } else {
                     handle.with_write(
                         |tree: &mut SceneTree| {
-                            let is_hidden: bool = tree.get_node(card).is_none_or(
-                                |scene_node_secondary: &SceneNode| {
-                                    scene_node_secondary.style_ref().get_layout().get_display()
-                                        == Display::None
-                                },
-                            );
-                            if is_hidden {
+                            if is_node_hidden(tree, card) {
                                 if let Some(item_count_secondary) = tree.get_node_mut(card) {
-                                    item_count_secondary
+                                    let _: &mut PaintStyle = item_count_secondary
                                         .get_mut_style()
                                         .get_mut_paint()
                                         .set_pointer_events(PointerEvents::None);
                                 }
+                                tree.clear_subtree_hover(card);
                                 return;
                             }
-                            let (op, tx, ty, dpi_scale): (f32, f32, f32, f32) = tree
-                                .get_node(card)
-                                .map(|scene_node_next: &SceneNode| {
-                                    let node_paint_style: PaintStyle =
-                                        scene_node_next.style_ref().get_paint();
-                                    let object_transform: Transform2D =
-                                        node_paint_style.get_transform();
-                                    (
-                                        node_paint_style.get_opacity(),
-                                        object_transform.get_translate_x(),
-                                        object_transform.get_translate_y(),
-                                        object_transform.get_scale_x(),
-                                    )
-                                })
-                                .unwrap_or((1.0, 0.0, 0.0, 1.0));
+                            let (op, tx, ty, dpi_scale): (f32, f32, f32, f32) =
+                                read_node_paint_state(tree, card, (1.0, 0.0, 0.0, 1.0));
                             tree.cancel_subtree_transitions(card);
+                            tree.clear_subtree_hover(card);
                             if let Some(item_count_next) = tree.get_node_mut(card) {
                                 item_count_next
                                     .get_mut_style()
@@ -2583,209 +1264,21 @@ impl EuvLoading {
                 let _: bool = active.set_if_changed(false);
             }
         });
-        for key_target in [portal, card].into_iter() {
-            ctx.on_key(key_target, move |interaction_event: &Event| {
-                if matches!(
-                    interaction_event.get_kind(),
-                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-                ) && active.get_untracked()
-                {
-                    let _: bool = active.set_if_changed(false);
-                }
-            });
-        }
+        attach_floating_portal_close_keys(&mut ctx, active, &[portal, card]);
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = handle.clone();
-        let prev_active: Rc<Cell<bool>> = Rc::new(Cell::new(init_active));
-        let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
         let has_live_theme: bool = UiThemeState::active().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect =
                 EuvOverlayStack::bind_signal(active, LOADING_OVERLAY_NAME, Z_INDEX_MODAL);
-            let _: Effect = Effect::new(move || {
-                let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let prev_key: ThemeKey = prev_theme.replace(tok.key());
-                if prev_key == tok.key() {
-                    return;
-                }
-                let live_p: ThemePalette = tok.get_palette();
-                let live_g: ThemeGeometry = tok.get_geometry();
-                let live_card: SurfaceColors = live_p.surface(SurfaceRole::Card);
-                handle_theme.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(item_count) = tree.get_node_mut(portal) {
-                            item_count
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_p.get_overlay()));
-                            tree.mark_dirty(portal, DIRTY_PAINT);
-                        }
-                        if let Some(node_entry) = tree.get_node_mut(card) {
-                            node_entry
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_card.get_bg()))
-                                .set_border(Border::new(
-                                    live_g.get_border_width(),
-                                    live_card.get_border(),
-                                ))
-                                .set_shadow(Some(live_g.get_shadow_lg()));
-                            tree.mark_dirty(card, DIRTY_PAINT);
-                        }
-                        if let Some(normal_vec) = tree.get_node_mut(label_node) {
-                            normal_vec
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(live_card.get_fg());
-                            tree.mark_dirty(label_node, DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
-            Effect::new(move || {
-                let is_on: bool = active.get();
-                let was_on: bool = prev_active.replace(is_on);
-                if is_on == was_on {
-                    return;
-                }
-                if is_on {
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let was_visible: bool =
-                                tree.get_node(portal).is_some_and(|scene_node: &SceneNode| {
-                                    scene_node.style_ref().get_layout().get_display()
-                                        != Display::None
-                                });
-                            let start_bg_op: f32 = if was_visible {
-                                tree.get_node(portal)
-                                    .map(|total_len: &SceneNode| {
-                                        total_len.style_ref().get_paint().get_opacity()
-                                    })
-                                    .unwrap_or(0.0)
-                            } else {
-                                0.0
-                            };
-                            let (c_op, c_tx, c_ty, c_sc): (f32, f32, f32, f32) = if was_visible {
-                                tree.get_node(card)
-                                    .map(|scene_node_primary: &SceneNode| {
-                                        let paint_style: PaintStyle =
-                                            scene_node_primary.style_ref().get_paint();
-                                        let transform_val: Transform2D =
-                                            paint_style.get_transform();
-                                        (
-                                            paint_style.get_opacity(),
-                                            transform_val.get_translate_x(),
-                                            transform_val.get_translate_y(),
-                                            transform_val.get_scale_x(),
-                                        )
-                                    })
-                                    .unwrap_or((0.0, 0.0, 18.0, 0.93))
-                            } else {
-                                (0.0, 0.0, 18.0, 0.93)
-                            };
-                            tree.cancel_subtree_transitions(portal);
-                            if let Some(item_count_primary) = tree.get_node_mut(portal) {
-                                let computed_style: &mut Style = item_count_primary.get_mut_style();
-                                computed_style.get_mut_layout().set_display(Display::Flex);
-                                computed_style
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::Auto)
-                                    .set_transform(Transform2D::default());
-                            }
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(portal, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(
-                                NodeTransition::fade(
-                                    portal,
-                                    start_bg_op,
-                                    1.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                            tree.start_transition(
-                                NodeTransition::modal_enter(card)
-                                    .with_duration(motion_duration(MOTION_STANDARD_SECS))
-                                    .with_easing(MOTION_EASE_ENTER)
-                                    .with_opacity(c_op, 1.0)
-                                    .with_offset(Point::new(c_tx, c_ty), Point::new(0.0, 0.0))
-                                    .with_scale(c_sc, 1.0),
-                            );
-                        },
-                        (),
-                    );
-                } else {
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let is_hidden: bool = tree.get_node(portal).is_none_or(
-                                |scene_node_secondary: &SceneNode| {
-                                    scene_node_secondary.style_ref().get_layout().get_display()
-                                        == Display::None
-                                },
-                            );
-                            if is_hidden {
-                                if let Some(item_count_secondary) = tree.get_node_mut(portal) {
-                                    item_count_secondary
-                                        .get_mut_style()
-                                        .get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None);
-                                }
-                                return;
-                            }
-                            let cur_bg_op: f32 = tree
-                                .get_node(portal)
-                                .map(|scene_node_next: &SceneNode| {
-                                    scene_node_next.style_ref().get_paint().get_opacity()
-                                })
-                                .unwrap_or(1.0);
-                            let (c_op, c_tx, c_ty, c_sc): (f32, f32, f32, f32) = tree
-                                .get_node(card)
-                                .map(|scene_node_alt: &SceneNode| {
-                                    let node_paint_style: PaintStyle =
-                                        scene_node_alt.style_ref().get_paint();
-                                    let object_transform: Transform2D =
-                                        node_paint_style.get_transform();
-                                    (
-                                        node_paint_style.get_opacity(),
-                                        object_transform.get_translate_x(),
-                                        object_transform.get_translate_y(),
-                                        object_transform.get_scale_x(),
-                                    )
-                                })
-                                .unwrap_or((1.0, 0.0, 0.0, 1.0));
-                            tree.cancel_subtree_transitions(portal);
-                            if let Some(item_count_next) = tree.get_node_mut(portal) {
-                                item_count_next
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None);
-                                tree.mark_dirty(portal, DIRTY_PAINT);
-                            }
-                            tree.start_transition(
-                                NodeTransition::fade(
-                                    portal,
-                                    cur_bg_op,
-                                    0.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    true,
-                                )
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
-                            tree.start_transition(
-                                NodeTransition::modal_exit(card)
-                                    .with_duration(motion_duration(MOTION_STANDARD_SECS))
-                                    .with_easing(MOTION_EASE_EXIT)
-                                    .with_opacity(c_op, 0.0)
-                                    .with_offset(Point::new(c_tx, c_ty), Point::new(0.0, 10.0))
-                                    .with_scale(c_sc, 0.96),
-                            );
-                        },
-                        (),
-                    );
-                }
-            })
+            let _: Effect = bind_overlay_card_theme_effect(
+                base_tokens,
+                init_tok.key(),
+                handle_theme,
+                (Some(portal), card, Some(label_node), None),
+                true,
+            );
+            bind_modal_open_effect(handle, active, portal, card, init_active)
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {

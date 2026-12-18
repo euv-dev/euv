@@ -8653,3 +8653,320 @@ fn round1_inline_game_focus_isolation_virtual_tilt_and_parallel_soa_parity() {
     reset_reactive_runtime();
     let _: bool = take_frame_needed();
 }
+
+#[test]
+fn game_physics2d_particles_camera_input_tilemap_pacing_audio_safety_regressions() {
+    let mut world: GameWorld = GameWorld::default();
+    let e_a: EntityId = world.spawn(EntityTag::Player, Point::new(5.0, 5.0));
+    if let Some(ent) = world.get_entity_mut(e_a) {
+        ent.set_body(Some(RigidBody2D::dynamic(1.0, f32::NAN, 0.0)));
+        ent.set_collider(Some(Collider2D::circle(
+            12.0,
+            COLLISION_LAYER_PLAYER,
+            COLLISION_LAYER_ALL,
+            false,
+        )));
+    }
+    let e_huge: EntityId = world.spawn(EntityTag::Enemy, Point::new(0.0, 0.0));
+    if let Some(ent) = world.get_entity_mut(e_huge) {
+        ent.set_body(Some(RigidBody2D::dynamic(1.0, 0.5, 0.0)));
+        ent.set_collider(Some(Collider2D::axis_aligned_box(
+            1.0e12,
+            1.0e12,
+            COLLISION_LAYER_ENEMY,
+            COLLISION_LAYER_ALL,
+            false,
+        )));
+    }
+    let e_bad: EntityId = world.spawn(EntityTag::Enemy, Point::new(0.0, 0.0));
+    if let Some(ent) = world.get_entity_mut(e_bad) {
+        ent.set_body(Some(RigidBody2D::dynamic(1.0, 0.5, 0.0)));
+        ent.set_collider(Some(Collider2D::circle(
+            f32::NAN,
+            COLLISION_LAYER_ENEMY,
+            COLLISION_LAYER_ALL,
+            false,
+        )));
+    }
+    let mut bad_cfg: PhysicsConfig = PhysicsConfig::default();
+    bad_cfg.set_gravity(Point::new(f32::NAN, f32::INFINITY));
+    bad_cfg.set_cell_size(f32::NAN);
+    bad_cfg.set_position_correction(f32::NAN);
+    bad_cfg.set_arena_bounds(Some(Rect::new(0.0, 0.0, 4.0, 4.0)));
+    let mut phys: PhysicsWorld2D = PhysicsWorld2D::with_config(bad_cfg);
+    let _: &[CollisionEvent] = phys.step_in_place(&mut world, 1.0 / 60.0);
+    if let Some(ent) = world.get_entity(e_a) {
+        let pos: Point = ent.get_transform().get_position();
+        assert!(pos.get_x().is_finite() && pos.get_y().is_finite());
+    }
+    assert!(
+        PhysicsWorld2D::raycast(
+            &world,
+            Point::new(f32::NAN, 0.0),
+            Point::new(1.0, 0.0),
+            100.0,
+            COLLISION_LAYER_ALL,
+        )
+        .is_none()
+    );
+    assert!(
+        PhysicsWorld2D::raycast(
+            &world,
+            Point::new(0.0, 0.0),
+            Point::new(f32::INFINITY, 0.0),
+            f32::NAN,
+            COLLISION_LAYER_ALL,
+        )
+        .is_none()
+    );
+    let mut particles: ParticleSystem = ParticleSystem::with_capacity(64);
+    assert!(particles.pos_x.is_empty());
+    particles.emit_burst(
+        Point::new(f32::NAN, 10.0),
+        8,
+        ParticleEmitterConfig::default(),
+    );
+    assert!(particles.pos_x.is_empty());
+    let mut emitter: ParticleEmitterConfig = ParticleEmitterConfig::default();
+    emitter.set_base_angle(f32::NAN);
+    emitter.set_spread_rad(f32::INFINITY);
+    emitter.set_min_speed(100.0);
+    emitter.set_max_speed(20.0);
+    emitter.set_min_life(0.8);
+    emitter.set_max_life(0.2);
+    emitter.set_drag(f32::NAN);
+    particles.emit_burst(Point::new(1.0, 2.0), 4, emitter);
+    assert_eq!(particles.get_active_count(), 4);
+    assert_eq!(particles.update(0.0), 4);
+    assert_eq!(particles.update(f32::NAN), 4);
+    let mut cam: Camera2D = Camera2D::at(Point::new(f32::NAN, f32::INFINITY), f32::NAN);
+    assert_eq!(cam.get_position(), Point::new(0.0, 0.0));
+    assert_eq!(cam.get_zoom(), 1.0);
+    cam.add_trauma(f32::NAN);
+    assert!(cam.get_trauma().is_finite());
+    cam.follow(
+        Point::new(f32::NAN, 1.0),
+        8.0,
+        0.016,
+        Size::new(100.0, 100.0),
+    );
+    assert_eq!(cam.get_position(), Point::new(0.0, 0.0));
+    cam.follow(Point::new(50.0, 50.0), 8.0, 0.0, Size::new(100.0, 100.0));
+    assert_eq!(cam.get_position(), Point::new(0.0, 0.0));
+    cam.set_trauma(f32::NAN);
+    assert_eq!(cam.shake_offset(), Point::new(0.0, 0.0));
+    let mut input: InputState = InputState::new();
+    input.set_virtual_stick(f32::NAN, f32::INFINITY);
+    assert_eq!(input.get_virtual_axis(), Point::new(0.0, 0.0));
+    input.set_virtual_stick(0.5, -0.5);
+    input.set_virtual_fire(true);
+    input.set_virtual_dash(true);
+    input.set_virtual_boost(true);
+    input.set_virtual_drift(true);
+    input.ingest(&WindowEvent::Scroll(
+        WindowId::new(1),
+        Point::new(f32::NAN, 2.0),
+    ));
+    assert_eq!(input.get_scroll_delta(), Point::new(0.0, 0.0));
+    input.ingest(&WindowEvent::Focused(WindowId::new(1), false));
+    assert_eq!(input.get_virtual_axis(), Point::new(0.0, 0.0));
+    assert!(!input.get_virtual_fire());
+    assert!(!input.get_virtual_dash());
+    assert!(!input.get_virtual_boost());
+    assert!(!input.get_virtual_drift());
+    let mut tilemap: TileMap = TileMap::empty(4, 4, 16.0);
+    let solid: u16 = tilemap.add_palette_entry(TilePaletteEntry::new(
+        Color::hex(0x111111),
+        Color::hex(0x222222),
+        true,
+    ));
+    tilemap.set_tile(0, 0, solid);
+    assert!(!tilemap.is_solid_at_world(Point::new(f32::NAN, 1.0)));
+    assert!(!tilemap.is_solid_at_world(Point::new(1.0, f32::INFINITY)));
+    let zero_tm: TileMap = TileMap::empty(4, 4, 0.0);
+    assert!(!zero_tm.is_solid_at_world(Point::new(1.0, 1.0)));
+    let mut pacer: FramePacingController = FramePacingController::new(60.0, true, None, 2);
+    let _: PacingDecision = pacer.evaluate(FramePacingTrigger::Vsync, 20_000_000);
+    let _: PacingDecision = pacer.evaluate(FramePacingTrigger::Vsync, 10_000_000);
+    assert_eq!(pacer.get_last_vsync_ns(), 20_000_000);
+    pacer.rebase_clock(0);
+    assert_eq!(pacer.get_last_vsync_ns(), 0);
+    let pool: RenderBufferPool = RenderBufferPool::with_capacity(1);
+    pool.preallocate(8, 8);
+    pool.preallocate(8, 8);
+    assert_eq!(pool.stats().get_backing_allocations(), 1);
+    let mut lease: PooledFrameLease = pool.acquire(4, 4, 1).unwrap();
+    lease.get_mut_pixels().resize(64, 7);
+    let shared_ref: Arc<Vec<u8>> = lease.shared_pixels();
+    lease.submit_in_flight();
+    assert_eq!(pool.retire_fence(1), 1);
+    pool.preallocate(16, 16);
+    assert_eq!(shared_ref[0], 7);
+    let mut bus: AudioBus = AudioBus::default();
+    bus.play(SoundCue::Laser, f32::NAN, 0.0, 1.0);
+    assert!(bus.get_queue().is_empty());
+    bus.play(SoundCue::Laser, 0.5, f32::NAN, f32::INFINITY);
+    assert_eq!(bus.get_queue().len(), 1);
+    assert_eq!(bus.get_queue()[0].get_pan(), 0.0);
+    assert_eq!(bus.get_queue()[0].get_pitch(), 1.0);
+    let listener: AudioListener3D =
+        AudioListener3D::new(Vec3::zero(), Vec3::zero(), Vec3::new(1.0, 0.0, 0.0));
+    let bad_src: SpatialAudioSource3D =
+        SpatialAudioSource3D::new(SoundCue::Bounce, Vec3::new(f32::NAN, 0.0, 0.0));
+    bus.play_spatial_3d(&listener, &bad_src);
+    assert_eq!(bus.get_queue().len(), 1);
+    let mut backend: AudioOutputBackend =
+        AudioOutputBackend::new_pull_mixer(AudioOutputConfig::default());
+    let _: usize = backend.ingest_bus(&mut bus);
+    if let Some(mut guard) = safe_rwlock_write(backend.get_core()) {
+        guard.set_muted(true);
+        let sample: (f32, f32) = guard.render_next_stereo_frame();
+        assert_eq!(sample, (0.0, 0.0));
+    }
+    struct UnitScene;
+    impl GameScene for UnitScene {
+        fn fixed_update(&mut self, _dt: f32, _input: &InputState) {}
+        fn update(&mut self, _dt: f32, _input: &InputState) {}
+        fn render(&mut self, _alpha: f32, _ctx: &mut GameRenderContext<'_>) {}
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut inflight: DeferredGameScene<UnitScene, u32> = DeferredGameScene::new(
+            DeferredSceneConfig::new("Loading").with_entry_defer_frames(1),
+            || -> u32 {
+                sleep(Duration::from_millis(5));
+                42
+            },
+            |_val: u32| -> UnitScene { UnitScene },
+        );
+        let mut dl: DisplayList = DisplayList::default();
+        {
+            let mut rctx: GameRenderContext<'_> =
+                GameRenderContext::new(Rect::new(0.0, 0.0, 64.0, 64.0), &mut dl);
+            inflight.render(0.0, &mut rctx);
+        }
+        assert!(inflight.hydrate_now());
+        assert!(inflight.is_ready());
+    }
+}
+
+#[test]
+fn game_engine3d_culling_lighting_renderer_bvh_and_shader_regressions() {
+    let mut hiz: HiZPyramid = HiZPyramid::new(128, 72);
+    let cam: Camera3D = Camera3D::default();
+    let vp: Mat4 = cam.view_projection(128.0 / 72.0);
+    let inv_box: AxisAlignedBox3D =
+        AxisAlignedBox3D::new(Vec3::new(5.0, 5.0, 5.0), Vec3::new(1.0, 1.0, 1.0));
+    assert!(!hiz.is_bounds_micro_or_occluded(inv_box, &vp, 0.1, 4.0));
+    let nan_box: AxisAlignedBox3D =
+        AxisAlignedBox3D::new(Vec3::new(f32::NAN, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0));
+    assert!(!hiz.is_bounds_micro_or_occluded(nan_box, &vp, 0.1, 4.0));
+    let depth_buf: Vec<f32> = vec![0.5; 128 * 72];
+    hiz.build_from_depth_buffer(&depth_buf, 128, 72);
+    let fwd_box: AxisAlignedBox3D = AxisAlignedBox3D::new(
+        cam.get_position()
+            .add(cam.forward().scale(20.0))
+            .sub(Vec3::splat(1.0)),
+        cam.get_position()
+            .add(cam.forward().scale(20.0))
+            .add(Vec3::splat(1.0)),
+    );
+    let expected_cull: bool = HiZPyramid::projected_screen_area_px(fwd_box, &vp, 128.0, 72.0, 0.1)
+        < 4.0
+        || hiz.is_bounds_occluded(fwd_box, &vp, 0.1);
+    assert_eq!(
+        hiz.is_bounds_micro_or_occluded(fwd_box, &vp, 0.1, 4.0),
+        expected_cull
+    );
+    let mut grid: LightClusterGrid3D = LightClusterGrid3D::default();
+    let spots: [SpotLight3D; 3] = [
+        SpotLight3D {
+            position: cam.get_position().add(cam.forward().scale(5.0)),
+            direction: cam.forward(),
+            color: Vec3::splat(1.0),
+            intensity: 4.0,
+            range: 20.0,
+            inner_cos: 0.9,
+            outer_cos: 0.85,
+        },
+        SpotLight3D {
+            position: cam.get_position().add(cam.forward().scale(8.0)),
+            direction: cam.forward(),
+            color: Vec3::splat(1.0),
+            intensity: 4.0,
+            range: 20.0,
+            inner_cos: 0.6,
+            outer_cos: 0.4,
+        },
+        SpotLight3D {
+            position: cam.get_position().add(cam.forward().scale(10.0)),
+            direction: cam.forward(),
+            color: Vec3::splat(1.0),
+            intensity: 4.0,
+            range: 20.0,
+            inner_cos: 0.1,
+            outer_cos: -0.2,
+        },
+    ];
+    grid.build_clusters(&cam, 16.0 / 9.0, &[], &spots);
+    let first_slice: f32 = grid.depth_slice_max[0];
+    grid.build_clusters(&cam, 16.0 / 9.0, &[], &spots);
+    assert_eq!(grid.depth_slice_max[0], first_slice);
+    assert!(grid.get_total_assignments() > 0);
+    let mut world: World3D = World3D::create_open_world_city();
+    let mut sun: DirectionalLight3D = world.get_sun();
+    let _: &mut DirectionalLight3D = sun.set_direction(Vec3::new(0.0, 1.0, 0.0));
+    let _: &mut World3D = world.set_sun(sun);
+    if let Some(first_static) = world
+        .get_objects()
+        .iter()
+        .find(|obj: &&SceneObject3D| !obj.get_is_dynamic())
+        .cloned()
+    {
+        let mut far_obj: SceneObject3D = first_static.clone();
+        far_obj.set_solid_collider(true);
+        far_obj.set_world_bounds(AxisAlignedBox3D::new(
+            Vec3::new(1.0e6, 0.0, 1.0e6),
+            Vec3::new(1.0e6 + 4.0, 4.0, 1.0e6 + 4.0),
+        ));
+        let mut nan_obj: SceneObject3D = first_static;
+        nan_obj.set_solid_collider(true);
+        nan_obj.set_world_bounds(nan_box);
+        world.get_mut_objects().push(far_obj);
+        world.get_mut_objects().push(nan_obj);
+        world.set_bvh_dirty(true);
+        world.ensure_bvh();
+    }
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let mut nan_cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Low);
+    nan_cfg.set_resolution_scale(f32::NAN);
+    nan_cfg.set_anti_aliasing(AntiAliasingMode::Off);
+    nan_cfg.set_ray_tracing(RayTracingMode::ShadowsOnly);
+    let pool: RenderBufferPool = RenderBufferPool::with_capacity(2);
+    let lease: PooledFrameLease = renderer
+        .render_world_into_pool(&mut world, 64, 36, &nan_cfg, &pool, 1)
+        .unwrap();
+    assert!(lease.get_width() <= 4096 && lease.get_height() <= 4096);
+    drop(lease);
+    let mut tsr_cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Low);
+    tsr_cfg.set_resolution_scale(0.65);
+    let tsr0: ImageBuffer = renderer.render_world_tsr(&mut world, 64, 36, &tsr_cfg);
+    let ptr0: *const u8 = tsr0.get_pixels().as_ptr();
+    drop(tsr0);
+    let tsr1: ImageBuffer = renderer.render_world_tsr(&mut world, 64, 36, &tsr_cfg);
+    assert_eq!(tsr1.get_pixels().as_ptr(), ptr0);
+    let mut gi_cfg: RenderQualityConfig =
+        RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    gi_cfg.set_anti_aliasing(AntiAliasingMode::Off);
+    let gi_img: ImageBuffer = renderer.render_world(&mut world, 48, 27, &gi_cfg);
+    assert_eq!(
+        gi_img.get_pixels().len(),
+        (gi_img.get_width() as usize) * (gi_img.get_height() as usize) * 4
+    );
+    assert!(WGSL_ENGINE3D_PBR_SHADER.contains("vec3<f32>(2.2)"));
+    assert!(MSL_ENGINE3D_PBR_SHADER.contains("float3(2.2f)"));
+    assert!(GLSL_ES3_ENGINE3D_FRAGMENT_SHADER.contains("vec3(2.2)"));
+    assert!(HLSL_ENGINE3D_PBR_SHADER.contains("float3(2.2, 2.2, 2.2)"));
+    assert!(GLSL_ES3_PBR_SCENE_FRAG_SHADER.contains("min(pow((ior - 1.0)"));
+    assert!(HLSL_PBR_SCENE_SHADER.contains("min(pow((ior - 1.0)"));
+}

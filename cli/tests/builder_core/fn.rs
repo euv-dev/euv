@@ -987,7 +987,7 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     let deb_text: String = String::from_utf8_lossy(&deb_bytes).into_owned();
     assert!(deb_text.contains("debian-binary"));
     assert!(deb_text.contains("control.tar.gz"));
-    assert!(deb_text.contains("data.tar.gz"));
+    assert!(deb_text.contains("data.tar.xz") || deb_text.contains("data.tar.gz"));
     let desktop_entry: String = render_linux_desktop_entry(&spec);
     assert!(desktop_entry.contains("Exec=/usr/bin/euv-example"));
     assert!(desktop_entry.contains("Icon=euv-showcase"));
@@ -1004,6 +1004,7 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     );
     assert!(iss_x64.contains("ArchitecturesAllowed=x64compatible"));
     assert!(iss_x64.contains("AppId={{dev.euv.showcase}}"));
+    assert!(iss_x64.contains("Compression=lzma2/ultra64"));
     let iss_arm: String = Cli::render_windows_inno_script(
         &win_arm_spec,
         &single_bin,

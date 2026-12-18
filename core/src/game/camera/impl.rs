@@ -33,9 +33,18 @@ impl Camera2D {
     /// - `Self` - Configured 2D camera.
     #[must_use]
     pub fn at(center: Point, zoom: f32) -> Self {
+        let safe_pos: Point = if center.get_x().is_finite() && center.get_y().is_finite() {
+            center
+        } else {
+            Point::new(0.0, 0.0)
+        };
         Self {
-            position: center,
-            zoom: zoom.clamp(0.25, 4.0),
+            position: safe_pos,
+            zoom: if zoom.is_finite() {
+                zoom.clamp(0.25, 4.0)
+            } else {
+                1.0
+            },
             ..Self::default()
         }
     }
@@ -47,7 +56,8 @@ impl Camera2D {
     /// - `&Self` - Mutable camera.
     /// - `f32` - Trauma impulse amount.
     pub fn add_trauma(&mut self, amount: f32) {
-        let next: f32 = (self.get_trauma() + amount.max(0.0)).clamp(0.0, 1.0);
+        let cur: f32 = safe_clamp_f32(self.get_trauma(), 0.0, 1.0);
+        let next: f32 = (cur + amount.max(0.0)).clamp(0.0, 1.0);
         self.set_trauma(next);
     }
 
@@ -61,8 +71,14 @@ impl Camera2D {
     /// - `f32` - Elapsed frame delta in seconds.
     /// - `Size` - Viewport logical size for optional world-bounds clamping.
     pub fn follow(&mut self, target: Point, responsiveness: f32, dt_secs: f32, viewport: Size) {
-        let alpha: f32 =
-            (1.0 - (-responsiveness.max(0.1) * dt_secs.max(0.0)).exp()).clamp(0.0, 1.0);
+        if !dt_secs.is_finite()
+            || dt_secs <= 0.0
+            || !target.get_x().is_finite()
+            || !target.get_y().is_finite()
+        {
+            return;
+        }
+        let alpha: f32 = (1.0 - (-responsiveness.max(0.1) * dt_secs).exp()).clamp(0.0, 1.0);
         let cur: Point = self.get_position();
         let mut nx: f32 = cur.get_x() + (target.get_x() - cur.get_x()) * alpha;
         let mut ny: f32 = cur.get_y() + (target.get_y() - cur.get_y()) * alpha;
@@ -103,7 +119,7 @@ impl Camera2D {
     #[must_use]
     pub fn shake_offset(&self) -> Point {
         let blend_factor: f32 = self.get_trauma();
-        if blend_factor <= 0.001 {
+        if !blend_factor.is_finite() || blend_factor <= 0.001 {
             return Point::new(0.0, 0.0);
         }
         let mag: f32 = blend_factor * blend_factor * self.get_max_shake();
@@ -210,7 +226,7 @@ impl Camera2D {
     /// - `Self` - Render-time interpolated 2D camera.
     #[must_use]
     pub fn lerp(self, other: Self, alpha: f32) -> Self {
-        let entry_index: f32 = alpha.clamp(0.0, 1.0);
+        let entry_index: f32 = safe_clamp_f32(alpha, 0.0, 1.0);
         let p0: Point = self.get_position();
         let p1: Point = other.get_position();
         let Self { world_bounds, .. } = other;

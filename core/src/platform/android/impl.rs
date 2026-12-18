@@ -399,9 +399,12 @@ impl AndroidPlatform {
     ///
     /// - `&Self` - Mutable Android platform.
     pub fn reset_session(&mut self) {
-        self.set_attached_native_window(0);
+        let ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+        for id in ids.into_iter() {
+            let _: Result<(), PlatformError> = self.apply_command(WindowCommand::Close(id));
+        }
+        self.detach_native_window();
         self.set_pump_paused(false);
-        self.get_mut_windows().clear();
         self.get_mut_pending_events().clear();
     }
 
@@ -531,6 +534,9 @@ impl WindowController for AndroidPlatform {
             WindowCommand::Close(id) => {
                 if self.get_mut_windows().remove(&id).is_none() {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                if self.get_windows().is_empty() {
+                    self.detach_native_window();
                 }
                 Ok(())
             }
@@ -912,5 +918,19 @@ impl AndroidPlatform {
     #[must_use]
     pub fn decode_touch_batch(bytes: &[u8]) -> Vec<AndroidTouchBatchEntry> {
         android_decode_touch_batch(bytes)
+    }
+}
+
+/// Deterministic teardown releasing all remaining Android window bindings when dropped.
+impl Drop for AndroidPlatform {
+    /// Closes every remaining Android window and detaches the active native surface pointer.
+    fn drop(&mut self) {
+        let ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+        for id in ids.into_iter() {
+            let _: Result<(), PlatformError> = self.apply_command(WindowCommand::Close(id));
+        }
+        if self.get_attached_native_window() != 0 {
+            self.detach_native_window();
+        }
     }
 }

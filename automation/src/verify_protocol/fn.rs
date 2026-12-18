@@ -444,10 +444,14 @@ fn probe_ui_consistency_suite(
     let mut total_clipping: u64 = 0;
     let mut total_blur_violations: u64 = 0;
     let mut fullscreen_btn_violations: u64 = 0;
+    let mut total_orphan_buttons: u64 = 0;
+    let mut total_interior_voids: u64 = 0;
     let audit_cfg: UiAnomalyAuditConfig = if multi_viewport {
         UiAnomalyAuditConfig::strict()
     } else {
         UiAnomalyAuditConfig::default()
+            .with_orphan_input_action_button(true)
+            .with_interior_blank_void(true)
     };
     let full_matrix: [(PlatformKind, u32, u32, ThemeMode); 7] = [
         (PlatformKind::Ios, 320, 568, ThemeMode::Dark),
@@ -539,6 +543,14 @@ fn probe_ui_consistency_suite(
                     fs_btn,
                     A11yProps::new(A11yRole::Button, VERIFY_PROBE_BTN_LABEL.to_string()),
                 );
+                let input_sig: Signal<String> = Signal::new(VERIFY_PROBE_INPUT_VAL.to_string());
+                let send_btn: NodeId = EuvButton::new(VERIFY_PROBE_SEND_LABEL.to_string(), tokens)
+                    .small()
+                    .mount();
+                let inline_input: NodeId =
+                    EuvInput::new(input_sig, VERIFY_PROBE_INPUT_HINT.to_string(), tokens)
+                        .trailing(send_btn)
+                        .mount();
                 let root_node: NodeId = view! {
                     column {
                         style: root_style
@@ -573,6 +585,7 @@ fn probe_ui_consistency_suite(
                                 label: VERIFY_PROBE_BUTTON_TXT.to_string()
                                 tokens: tokens
                             }
+                            { inline_input }
                         }
                     }
                 };
@@ -596,6 +609,12 @@ fn probe_ui_consistency_suite(
                         | UiAnomalyRule::ViewportHorizontalOverflow => {
                             total_clipping += 1;
                         }
+                        UiAnomalyRule::OrphanInputActionButton => {
+                            total_orphan_buttons += 1;
+                        }
+                        UiAnomalyRule::InteriorBlankVoid => {
+                            total_interior_voids += 1;
+                        }
                         UiAnomalyRule::SafeAreaCollision
                         | UiAnomalyRule::ContrastFloor
                         | UiAnomalyRule::SiblingControlHeightParity
@@ -604,7 +623,8 @@ fn probe_ui_consistency_suite(
                         | UiAnomalyRule::DualScrollRegion
                         | UiAnomalyRule::RowControlAlignmentDrift
                         | UiAnomalyRule::IdleLayoutJitter
-                        | UiAnomalyRule::ExcessiveBlankVoid => {}
+                        | UiAnomalyRule::ExcessiveBlankVoid
+                        | UiAnomalyRule::StaleGhostPixels => {}
                     }
                 }
             }
@@ -762,6 +782,30 @@ fn probe_ui_consistency_suite(
             None,
         ));
     }
+    if total_orphan_buttons > 0 {
+        suite_failed = true;
+        failures.push(VerifyFailure::new(
+            VERIFY_SUITE_KEY_UI.to_string(),
+            VERIFY_RULE_UI_ORPHAN_INPUT_BTN.to_string(),
+            VerifySeverity::Error,
+            VERIFY_EXPECTED_ZERO.to_string(),
+            total_orphan_buttons.to_string(),
+            VERIFY_ROUTE_UI.to_string(),
+            None,
+        ));
+    }
+    if total_interior_voids > 0 {
+        suite_failed = true;
+        failures.push(VerifyFailure::new(
+            VERIFY_SUITE_KEY_UI.to_string(),
+            VERIFY_RULE_UI_INTERIOR_VOID.to_string(),
+            VerifySeverity::Error,
+            VERIFY_EXPECTED_ZERO.to_string(),
+            total_interior_voids.to_string(),
+            VERIFY_ROUTE_UI.to_string(),
+            None,
+        ));
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let elapsed_ms: u64 = elapsed_ms_since(started);
     #[cfg(target_arch = "wasm32")]
@@ -785,6 +829,8 @@ fn probe_ui_consistency_suite(
         theme_pairs_checked: MeasuredValue::measured(theme_pairs),
         min_wcag_contrast_ratio: MeasuredValue::measured(min_wcag),
         single_fullscreen_button_violations: MeasuredValue::measured(fullscreen_btn_violations),
+        orphan_input_button_violations: MeasuredValue::measured(total_orphan_buttons),
+        interior_blank_void_count: MeasuredValue::measured(total_interior_voids),
     };
     (report, min_wcag)
 }
@@ -1995,7 +2041,117 @@ fn probe_3d_temporal_flicker_variance() -> f64 {
     compute_temporal_luminance_variance(frames.as_slice())
 }
 
-/// Runs Suite 4 (`visual_quality`): HiDPI sharpness, WCAG floor, 3D temporal anti-flicker, SSIM/PSNR, and truthful live-only GPU/console slots.
+/// Exercises incremental reactive text shrinking and clearing at 1x and 2x scale, verifying zero stale ghost pixels remain relative to a fresh full redraw.
+///
+/// # Returns
+///
+/// - `(MeasuredValue<u64>, Option<(Framebuffer, u64)>)` - Total mismatched pixels across scales paired with the first failing framebuffer when non-zero.
+#[must_use]
+fn probe_ghost_text_transition() -> (MeasuredValue<u64>, Option<(Framebuffer, u64)>) {
+    let mut total_mismatched: u64 = 0;
+    let mut failing_fb: Option<(Framebuffer, u64)> = None;
+    for scale in [1.0_f32, 2.0_f32] {
+        reset_verify_reactive_runtime();
+        let Ok(mut app) = create_probe_app(
+            PlatformKind::Headless,
+            360,
+            160,
+            scale,
+            SafeAreaInsets::default(),
+        ) else {
+            return (
+                MeasuredValue::unobservable(VERIFY_REASON_LIVE_NO_FRAMEBUFFER),
+                None,
+            );
+        };
+        app.set_partial_layout_damage(true);
+        let primary_sig: Signal<String> = Signal::new(VERIFY_PROBE_GHOST_LONG.to_string());
+        let secondary_sig: Signal<String> = Signal::new(VERIFY_PROBE_GHOST_SECOND.to_string());
+        let p_for_mount: Signal<String> = primary_sig;
+        let s_for_mount: Signal<String> = secondary_sig;
+        let _: NodeId = app.mount(move || {
+            let mut ctx: Context = Context::current();
+            let root: NodeId = ctx.view(style! {
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Space::Padding(Edges::all(12.0))
+                Space::Gap(Length::Number(8.0))
+                Paint::Background(COLOR_WHITE)
+            });
+            let line_style: Style = style! {
+                Text::Size(Length::Number(14.0))
+                Text::Color(Color::hex(0x18181B))
+            };
+            let first: NodeId = ctx.reactive_text(line_style, move || p_for_mount.get());
+            let second: NodeId = ctx.reactive_text(line_style, move || s_for_mount.get());
+            ctx.append(root, first);
+            ctx.append(root, second);
+            root
+        });
+        if app.step_frame().is_err() {
+            return (
+                MeasuredValue::unobservable(VERIFY_REASON_LIVE_NO_FRAMEBUFFER),
+                None,
+            );
+        }
+        let Ok(diff_rep) = UiAnomalyAuditor::audit_update_no_ghost_pixels(
+            &mut app,
+            ANOMALY_DEFAULT_GHOST_CHANNEL_TOLERANCE,
+            move |_live: &mut App| {
+                let _: bool = primary_sig.set(VERIFY_PROBE_GHOST_SHORT.to_string());
+                let _: bool = secondary_sig.set(String::new());
+            },
+        ) else {
+            return (
+                MeasuredValue::unobservable(VERIFY_REASON_LIVE_NO_FRAMEBUFFER),
+                None,
+            );
+        };
+        let mismatches: u64 = diff_rep.get_total_mismatched_pixels() as u64;
+        total_mismatched = total_mismatched.saturating_add(mismatches);
+        if mismatches > 0
+            && failing_fb.is_none()
+            && let Some(fb) = app.get_renderer().framebuffer().cloned()
+        {
+            failing_fb = Some((fb, diff_rep.get_frame_id()));
+        }
+    }
+    (MeasuredValue::measured(total_mismatched), failing_fb)
+}
+
+/// Captures a fail-only diagnostic PPM once from `current` on native targets, reusing any already-written path.
+///
+/// # Arguments
+///
+/// - `Option<&Framebuffer>` - Optional failing framebuffer snapshot.
+/// - `&mut Option<String>` - Cached artifact path slot.
+///
+/// # Returns
+///
+/// - `Option<String>` - Written artifact path on native targets, or `None` on wasm32 or missing framebuffer.
+#[must_use]
+fn capture_cached_fail_artifact(
+    current: Option<&Framebuffer>,
+    cache: &mut Option<String>,
+) -> Option<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if cache.is_none()
+            && let Some(fb) = current
+        {
+            *cache = write_fail_only_diagnostic_ppm(fb, 0);
+        }
+        cache.clone()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _: (Option<&Framebuffer>, &Option<String>) = (current, cache);
+        None
+    }
+}
+
+/// Runs Suite 4 (`visual_quality`): HiDPI sharpness, WCAG floor, 3D temporal anti-flicker, SSIM/PSNR, ghost-text transition check, and truthful live-only GPU/console slots.
 ///
 /// # Arguments
 ///
@@ -2049,6 +2205,7 @@ fn probe_visual_quality_suite(
             reference_psnr_db: MeasuredValue::unobservable(VERIFY_REASON_NOT_IN_3D_SUITE),
             gpu_validation_errors: MeasuredValue::unobservable(VERIFY_REASON_HEADLESS_NO_GPU),
             console_errors: MeasuredValue::unobservable(VERIFY_REASON_HEADLESS_NO_CONSOLE),
+            stale_ghost_pixel_count: MeasuredValue::unobservable(VERIFY_REASON_NOT_IN_3D_SUITE),
         };
     }
     let wcag_floor: f64 = cached_wcag_floor.unwrap_or_else(|| audit_all_thirty_four_themes().1);
@@ -2063,6 +2220,7 @@ fn probe_visual_quality_suite(
         }
         None => (0.0, 0.0, 0.0),
     };
+    let mut fail_artifact: Option<String> = None;
     if sharpness < VERIFY_DEFAULT_MIN_HIDPI_SHARPNESS_SCORE {
         suite_failed = true;
         failures.push(VerifyFailure::new(
@@ -2072,7 +2230,7 @@ fn probe_visual_quality_suite(
             format!(">= {:.2}", VERIFY_DEFAULT_MIN_HIDPI_SHARPNESS_SCORE),
             format!("{sharpness:.4}"),
             VERIFY_ROUTE_VISUAL.to_string(),
-            None,
+            capture_cached_fail_artifact(current.as_ref(), &mut fail_artifact),
         ));
     }
     if wcag_floor < VERIFY_DEFAULT_MIN_WCAG_CONTRAST {
@@ -2096,7 +2254,7 @@ fn probe_visual_quality_suite(
             format!(">= {:.4}", VERIFY_DEFAULT_MIN_REFERENCE_SSIM),
             format!("{ssim:.4}"),
             VERIFY_ROUTE_VISUAL.to_string(),
-            None,
+            capture_cached_fail_artifact(current.as_ref(), &mut fail_artifact),
         ));
     }
     if psnr_db < VERIFY_DEFAULT_MIN_REFERENCE_PSNR_DB {
@@ -2107,6 +2265,45 @@ fn probe_visual_quality_suite(
             VerifySeverity::Error,
             format!(">= {:.2}", VERIFY_DEFAULT_MIN_REFERENCE_PSNR_DB),
             format!("{psnr_db:.4}"),
+            VERIFY_ROUTE_VISUAL.to_string(),
+            capture_cached_fail_artifact(current.as_ref(), &mut fail_artifact),
+        ));
+    }
+    let (stale_ghost_pixel_count, ghost_fail_fb): (MeasuredValue<u64>, Option<(Framebuffer, u64)>) =
+        probe_ghost_text_transition();
+    if let Some(&ghost_px) = stale_ghost_pixel_count.as_measured()
+        && ghost_px > 0
+    {
+        suite_failed = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        let ghost_artifact: Option<String> = ghost_fail_fb
+            .as_ref()
+            .and_then(|(fb, fid): &(Framebuffer, u64)| write_fail_only_diagnostic_ppm(fb, *fid));
+        #[cfg(target_arch = "wasm32")]
+        let ghost_artifact: Option<String> = {
+            let _: &Option<(Framebuffer, u64)> = &ghost_fail_fb;
+            None
+        };
+        failures.push(VerifyFailure::new(
+            VERIFY_SUITE_KEY_VISUAL.to_string(),
+            VERIFY_RULE_VIS_GHOST_PIXELS.to_string(),
+            VerifySeverity::Error,
+            VERIFY_EXPECTED_ZERO.to_string(),
+            ghost_px.to_string(),
+            VERIFY_ROUTE_VISUAL.to_string(),
+            ghost_artifact,
+        ));
+    } else if !stale_ghost_pixel_count.is_measured() {
+        suite_failed = true;
+        failures.push(VerifyFailure::new(
+            VERIFY_SUITE_KEY_VISUAL.to_string(),
+            VERIFY_RULE_VIS_GHOST_PIXELS.to_string(),
+            VerifySeverity::Error,
+            VERIFY_EXPECTED_ZERO.to_string(),
+            stale_ghost_pixel_count
+                .unobservable_reason()
+                .unwrap_or(VERIFY_REASON_LIVE_NO_FRAMEBUFFER)
+                .to_string(),
             VERIFY_ROUTE_VISUAL.to_string(),
             None,
         ));
@@ -2133,6 +2330,7 @@ fn probe_visual_quality_suite(
         reference_psnr_db: MeasuredValue::measured(psnr_db),
         gpu_validation_errors: MeasuredValue::unobservable(VERIFY_REASON_HEADLESS_NO_GPU),
         console_errors: MeasuredValue::unobservable(VERIFY_REASON_HEADLESS_NO_CONSOLE),
+        stale_ghost_pixel_count,
     }
 }
 
@@ -2157,7 +2355,7 @@ pub(crate) fn evaluate_against_baseline(
     let suites: &VerifySuitesReport = report.get_suites();
     let ui: &UiConsistencySuiteReport = suites.get_ui_consistency();
     if ui.get_status() != VerifySuiteStatus::Skipped {
-        let ui_zero_checks: [(&str, &MeasuredValue<u64>); 5] = [
+        let ui_zero_checks: [(&str, &MeasuredValue<u64>); 7] = [
             (VERIFY_RULE_UI_ANOMALY_ERROR, ui.get_anomaly_error_count()),
             (VERIFY_RULE_UI_OVERLAP, ui.get_overlap_count()),
             (VERIFY_RULE_UI_CLIPPING, ui.get_clipping_overflow_count()),
@@ -2168,6 +2366,14 @@ pub(crate) fn evaluate_against_baseline(
             (
                 VERIFY_RULE_UI_FULLSCREEN_BTN,
                 ui.get_single_fullscreen_button_violations(),
+            ),
+            (
+                VERIFY_RULE_UI_ORPHAN_INPUT_BTN,
+                ui.get_orphan_input_button_violations(),
+            ),
+            (
+                VERIFY_RULE_UI_INTERIOR_VOID,
+                ui.get_interior_blank_void_count(),
             ),
         ];
         for (rule_id, metric) in ui_zero_checks.into_iter() {
@@ -2468,6 +2674,19 @@ pub(crate) fn evaluate_against_baseline(
                 None,
             ));
         }
+        if let Some(&ghost_px) = vis.get_stale_ghost_pixel_count().as_measured()
+            && ghost_px > 0
+        {
+            reg_failures.push(VerifyFailure::new(
+                VERIFY_SUITE_KEY_VISUAL.to_string(),
+                VERIFY_RULE_VIS_GHOST_PIXELS.to_string(),
+                VerifySeverity::Error,
+                VERIFY_EXPECTED_ZERO.to_string(),
+                ghost_px.to_string(),
+                VERIFY_ROUTE_VISUAL.to_string(),
+                None,
+            ));
+        }
     }
     reg_failures
 }
@@ -2636,6 +2855,17 @@ pub(crate) fn validate_verify_report_structure(
                 _ => {}
             }
         }
+    }
+    if suites.get_visual_quality().get_status() != VerifySuiteStatus::Skipped
+        && filter != VerifySuiteFilter::ThreeD
+        && mode == VerifyExecutionMode::HeadlessCpu
+        && report.get_verdict() == VerifyVerdict::Pass
+        && !suites
+            .get_visual_quality()
+            .get_stale_ghost_pixel_count()
+            .is_measured()
+    {
+        errs.push(VERIFY_ERR_GHOST_UNOBS.to_string());
     }
     if let Some(base_doc) = baseline {
         let base_fails: Vec<VerifyFailure> = evaluate_against_baseline(report, base_doc);
@@ -2881,7 +3111,45 @@ pub(crate) fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyPr
     report
 }
 
-/// Saves a fail-only raw PPM framebuffer diagnostic artifact when a live verification run fails.
+/// Encodes packed RGBA8 pixels into a binary PPM (`P6`) byte vector and writes it to `out_path`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Packed RGBA8 pixel bytes (`width * height * 4`).
+/// - `u32` - Physical width in pixels.
+/// - `u32` - Physical height in pixels.
+/// - `&Path` - Destination filesystem path.
+///
+/// # Returns
+///
+/// - `Option<String>` - Written file path string on success, or `None` when empty or write fails.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn write_rgba_as_ppm(pixels: &[u8], width: u32, height: u32, out_path: &Path) -> Option<String> {
+    if width == 0 || height == 0 || pixels.len() < (width as usize) * (height as usize) * 4 {
+        return None;
+    }
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+        && fs::create_dir_all(parent).is_err()
+    {
+        return None;
+    }
+    let header: String = format!("P6\n{width} {height}\n255\n");
+    let mut buf: Vec<u8> =
+        Vec::with_capacity(header.len() + (width as usize) * (height as usize) * 3);
+    buf.extend_from_slice(header.as_bytes());
+    for px in pixels.as_chunks::<4>().0 {
+        buf.push(px[0]);
+        buf.push(px[1]);
+        buf.push(px[2]);
+    }
+    fs::write(out_path, buf)
+        .ok()
+        .map(|_: ()| out_path.display().to_string())
+}
+
+/// Saves a fail-only raw PPM framebuffer diagnostic artifact when a verification check fails.
 ///
 /// # Arguments
 ///
@@ -2893,28 +3161,42 @@ pub(crate) fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyPr
 /// - `Option<String>` - Written file path on native targets, or `None` when unavailable.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-fn write_fail_only_diagnostic_ppm(fb: &Framebuffer, frame_id: u64) -> Option<String> {
-    let width: u32 = fb.get_width();
-    let height: u32 = fb.get_height();
-    let pixels: &[u8] = fb.get_pixels().as_slice();
-    if width == 0 || height == 0 || pixels.len() < (width as usize) * (height as usize) * 4 {
-        return None;
-    }
+pub(crate) fn write_fail_only_diagnostic_ppm(fb: &Framebuffer, frame_id: u64) -> Option<String> {
     let out_path: PathBuf = temp_dir().join(format!(
         "{VERIFY_DIAG_FAIL_PNG_PREFIX}-f{frame_id}.{VERIFY_PNG_EXT}"
     ));
-    let header: String = format!("P6\n{width} {height}\n255\n");
-    let mut buf: Vec<u8> =
-        Vec::with_capacity(header.len() + (width as usize) * (height as usize) * 3);
-    buf.extend_from_slice(header.as_bytes());
-    for px in pixels.as_chunks::<4>().0 {
-        buf.push(px[0]);
-        buf.push(px[1]);
-        buf.push(px[2]);
-    }
-    fs::write(&out_path, buf)
-        .ok()
-        .map(|_: ()| out_path.display().to_string())
+    write_rgba_as_ppm(
+        fb.get_pixels().as_slice(),
+        fb.get_width(),
+        fb.get_height(),
+        &out_path,
+    )
+}
+
+/// Saves a redacted binary PPM diagnostic screenshot from `app`'s active framebuffer to `explicit_path` or a temp path.
+///
+/// # Arguments
+///
+/// - `&App` - Live application runtime.
+/// - `Option<&Path>` - Optional explicit output path; defaults to system temp directory.
+///
+/// # Returns
+///
+/// - `Option<String>` - Written file path string on success, or `None` when no framebuffer exists.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn write_redacted_diagnostic_ppm(
+    app: &App,
+    explicit_path: Option<&Path>,
+) -> Option<String> {
+    let (pixels, width, height, _masked): (Vec<u8>, u32, u32, Vec<AiRedactedRegion>) =
+        AiSchemaProtocol::capture_redacted_rgba(app)?;
+    let fallback: PathBuf = temp_dir().join(format!(
+        "{VERIFY_DIAG_FAIL_PNG_PREFIX}-f{}.{VERIFY_PNG_EXT}",
+        app.get_renderer().get_frame_index()
+    ));
+    let target: &Path = explicit_path.unwrap_or(&fallback);
+    write_rgba_as_ppm(pixels.as_slice(), width, height, target)
 }
 
 /// Builds a truthful failure report when the isolated headless worker cannot run.
@@ -3024,8 +3306,28 @@ pub(crate) fn run_live_verify_protocol_with_config(
                 .get_active_route()
                 .clone()
         });
-    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default()
+        .with_orphan_input_action_button(true)
+        .with_interior_blank_void(true);
     let anomaly_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(app, &audit_cfg);
+    let live_orphan_buttons: u64 = anomaly_report
+        .findings_for_rule(UiAnomalyRule::OrphanInputActionButton)
+        .len() as u64;
+    let live_interior_voids: u64 = anomaly_report
+        .findings_for_rule(UiAnomalyRule::InteriorBlankVoid)
+        .len() as u64;
+    let live_ghost_diff: Option<GhostPixelDiffReport> = if suite_filter.includes_visual()
+        && suite_filter != VerifySuiteFilter::ThreeD
+        && app.get_renderer().framebuffer().is_some()
+    {
+        UiAnomalyAuditor::audit_framebuffer_ghost_pixels(
+            app,
+            ANOMALY_DEFAULT_GHOST_CHANNEL_TOLERANCE,
+        )
+        .ok()
+    } else {
+        None
+    };
     #[cfg(not(target_arch = "wasm32"))]
     let mut report: VerifyProtocolReportV1 = {
         let worker_config: VerifyRunConfig = config.clone();
@@ -3052,6 +3354,9 @@ pub(crate) fn run_live_verify_protocol_with_config(
     if suite_filter.includes_ui() {
         let ui: &mut UiConsistencySuiteReport = report.get_mut_suites().get_mut_ui_consistency();
         apply_live_ui_anomaly_counts(ui, live_errors, live_warnings);
+        let _: &mut UiConsistencySuiteReport = ui
+            .set_orphan_input_button_violations(MeasuredValue::measured(live_orphan_buttons))
+            .set_interior_blank_void_count(MeasuredValue::measured(live_interior_voids));
         if live_errors > 0 {
             let _: &mut UiConsistencySuiteReport = ui.set_status(VerifySuiteStatus::Fail);
             #[cfg(not(target_arch = "wasm32"))]
@@ -3083,12 +3388,38 @@ pub(crate) fn run_live_verify_protocol_with_config(
         );
     }
     if suite_filter.includes_visual() {
+        let ghost_metric: MeasuredValue<u64> = if suite_filter == VerifySuiteFilter::ThreeD {
+            MeasuredValue::unobservable(VERIFY_REASON_NOT_IN_3D_SUITE)
+        } else if let Some(ref diff_rep) = live_ghost_diff {
+            MeasuredValue::measured(diff_rep.get_total_mismatched_pixels() as u64)
+        } else {
+            MeasuredValue::unobservable(VERIFY_REASON_LIVE_NO_FRAMEBUFFER)
+        };
+        let ghost_failed_px: u64 = ghost_metric.as_measured().copied().unwrap_or(0);
         let vis: &mut VisualQualitySuiteReport = report.get_mut_suites().get_mut_visual_quality();
         let _: &mut VisualQualitySuiteReport = vis
             .set_gpu_validation_errors(MeasuredValue::unobservable(VERIFY_REASON_LIVE_NO_GPU_ERR))
             .set_console_errors(MeasuredValue::unobservable(
                 VERIFY_REASON_LIVE_NO_CONSOLE_ERR,
+            ))
+            .set_stale_ghost_pixel_count(ghost_metric);
+        if ghost_failed_px > 0 {
+            let _: &mut VisualQualitySuiteReport = vis.set_status(VerifySuiteStatus::Fail);
+            #[cfg(not(target_arch = "wasm32"))]
+            let artifact: Option<String> = write_redacted_diagnostic_ppm(app, None);
+            #[cfg(target_arch = "wasm32")]
+            let artifact: Option<String> = None;
+            report.get_mut_failures().push(VerifyFailure::new(
+                VERIFY_SUITE_KEY_VISUAL.to_string(),
+                VERIFY_RULE_VIS_GHOST_PIXELS.to_string(),
+                VerifySeverity::Error,
+                VERIFY_EXPECTED_ZERO.to_string(),
+                ghost_failed_px.to_string(),
+                active_route,
+                artifact,
             ));
+            let _: &mut VerifyProtocolReportV1 = report.set_verdict(VerifyVerdict::Fail);
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -3487,6 +3818,24 @@ pub(crate) fn capture_runtime_telemetry(app: &App) -> VerifyRuntimeTelemetryV1 {
     } else {
         MeasuredValue::unobservable(VERIFY_REASON_NO_ALLOCATOR)
     };
+    let rstats: ReactiveStats = ReactiveRuntime::global_stats();
+    let (error_boundary_count, tripped_error_boundaries): (usize, usize) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let snaps: Vec<(NodeId, String, ErrorBoundaryTelemetry, Option<FaultRecord>)> =
+                    tree.error_boundary_snapshots();
+                let tripped: usize = snaps
+                    .iter()
+                    .filter(
+                        |entry: &&(NodeId, String, ErrorBoundaryTelemetry, Option<FaultRecord>)| {
+                            entry.2.get_state() == ErrorBoundaryState::Tripped
+                        },
+                    )
+                    .count();
+                (snaps.len(), tripped)
+            },
+            (0, 0),
+        );
     VerifyRuntimeTelemetryV1 {
         schema_version: VERIFY_RUNTIME_TELEMETRY_SCHEMA_V1.to_string(),
         frame_id: telemetry.get_frame_id(),
@@ -3503,6 +3852,11 @@ pub(crate) fn capture_runtime_telemetry(app: &App) -> VerifyRuntimeTelemetryV1 {
         pixels_shaded: telemetry.get_pixels_shaded(),
         gpu_validation_errors: MeasuredValue::unobservable(VERIFY_REASON_LIVE_NO_GPU_ERR),
         console_errors: MeasuredValue::unobservable(VERIFY_REASON_LIVE_NO_CONSOLE_ERR),
+        error_boundary_count,
+        tripped_error_boundaries,
+        reactive_live_signals: rstats.get_live_signals(),
+        reactive_live_effects: rstats.get_live_effects(),
+        dirty_area_ratio: telemetry.get_dirty_area_ratio(),
     }
 }
 
@@ -3521,7 +3875,22 @@ pub(crate) fn capture_panic_forensics_report() -> VerifyPanicForensicsReportV1 {
     )
 }
 
-/// Transport-agnostic pure-Rust JSON dispatcher serving all 6 AI protocol commands across every target platform (macOS, Windows, Linux, Web/WASM, iOS, Android, HarmonyOS, Terminal).
+/// Serializes the canonical error envelope when a protocol operation requires an attached live `App`.
+///
+/// # Returns
+///
+/// - `String` - Normalized JSON error payload.
+#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[must_use]
+fn no_live_app_json() -> String {
+    let resp: AiSchemaResponse = AiSchemaResponse::failure_with_code(
+        VERIFY_ERR_NO_LIVE_APP,
+        VERIFY_ERR_MSG_NO_LIVE_APP.to_string(),
+    );
+    to_string(&resp).unwrap_or_default()
+}
+
+/// Transport-agnostic pure-Rust JSON dispatcher serving AI protocol commands across every target platform (macOS, Windows, Linux, Web/WASM, iOS, Android, HarmonyOS, Terminal).
 ///
 /// # Arguments
 ///
@@ -3564,13 +3933,7 @@ pub(crate) fn dispatch_ai_protocol_json(
                 let snap: VerifyDisplaySnapshotV1 = capture_display_snapshot(live_app);
                 to_string(&snap).unwrap_or_default()
             }
-            None => {
-                let resp: AiSchemaResponse = AiSchemaResponse::failure_with_code(
-                    VERIFY_ERR_NO_LIVE_APP,
-                    VERIFY_ERR_MSG_NO_LIVE_APP.to_string(),
-                );
-                to_string(&resp).unwrap_or_default()
-            }
+            None => no_live_app_json(),
         },
         VERIFY_OP_EVENT_TRACE => {
             let route_opt: Option<String> =
@@ -3584,13 +3947,7 @@ pub(crate) fn dispatch_ai_protocol_json(
                 let tele: VerifyRuntimeTelemetryV1 = capture_runtime_telemetry(live_app);
                 to_string(&tele).unwrap_or_default()
             }
-            None => {
-                let resp: AiSchemaResponse = AiSchemaResponse::failure_with_code(
-                    VERIFY_ERR_NO_LIVE_APP,
-                    VERIFY_ERR_MSG_NO_LIVE_APP.to_string(),
-                );
-                to_string(&resp).unwrap_or_default()
-            }
+            None => no_live_app_json(),
         },
         VERIFY_OP_PANIC_FORENSICS => {
             let feed: VerifyPanicForensicsReportV1 = capture_panic_forensics_report();
@@ -3623,13 +3980,53 @@ pub(crate) fn dispatch_ai_protocol_json(
                     }
                 }
             }
-            None => {
-                let resp: AiSchemaResponse = AiSchemaResponse::failure_with_code(
-                    VERIFY_ERR_NO_LIVE_APP,
-                    VERIFY_ERR_MSG_NO_LIVE_APP.to_string(),
-                );
-                to_string(&resp).unwrap_or_default()
+            None => no_live_app_json(),
+        },
+        VERIFY_OP_DIAGNOSTICS
+        | VERIFY_OP_EXPLAIN_HIT_TEST
+        | VERIFY_OP_AUDIT_ANOMALIES
+        | VERIFY_OP_CAPTURE_SCREENSHOT => match app {
+            Some(live_app) => match from_value::<AiSchemaRequest>(parsed.clone()) {
+                Ok(req) => {
+                    let resp: AiSchemaResponse =
+                        AiSchemaProtocol::handle_with_hooks(live_app, req, hooks);
+                    to_string(&resp).unwrap_or_default()
+                }
+                Err(err) => {
+                    let resp: AiSchemaResponse = AiSchemaResponse::failure_with_code(
+                        VERIFY_ERR_INVALID_PROTOCOL_REQ,
+                        err.to_string(),
+                    );
+                    to_string(&resp).unwrap_or_default()
+                }
+            },
+            None => no_live_app_json(),
+        },
+        VERIFY_OP_SCHEMA_REQUEST => match app {
+            Some(live_app) => {
+                let Some(req_val) = parsed.get(VERIFY_REQUEST_ARG_KEY) else {
+                    let resp: AiSchemaResponse = AiSchemaResponse::failure_with_code(
+                        VERIFY_ERR_INVALID_PROTOCOL_REQ,
+                        VERIFY_ERR_MSG_MISSING_REQUEST.to_string(),
+                    );
+                    return to_string(&resp).unwrap_or_default();
+                };
+                match from_value::<AiSchemaRequest>(req_val.clone()) {
+                    Ok(req) => {
+                        let resp: AiSchemaResponse =
+                            AiSchemaProtocol::handle_with_hooks(live_app, req, hooks);
+                        to_string(&resp).unwrap_or_default()
+                    }
+                    Err(err) => {
+                        let resp: AiSchemaResponse = AiSchemaResponse::failure_with_code(
+                            VERIFY_ERR_INVALID_PROTOCOL_REQ,
+                            err.to_string(),
+                        );
+                        to_string(&resp).unwrap_or_default()
+                    }
+                }
             }
+            None => no_live_app_json(),
         },
         _ => {
             let resp: AiSchemaResponse = AiSchemaResponse::failure_with_code(
@@ -3743,6 +4140,9 @@ pub(crate) fn install_wasm_ai_protocol_bridge() {
         let req: String = format!("{{\"op\":\"dispatch_action\",\"action\":{req_json}}}");
         dispatch_headless_ai_protocol_json(&req)
     });
+    let diagnostics_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
+        dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_DIAGNOSTICS)
+    });
     let _: Result<bool, JsValue> = Reflect::set(
         bridge_obj.as_ref(),
         &JsValue::from_str(VERIFY_WASM_FN_INVOKE),
@@ -3779,6 +4179,11 @@ pub(crate) fn install_wasm_ai_protocol_bridge() {
         action_cb.as_ref(),
     );
     let _: Result<bool, JsValue> = Reflect::set(
+        bridge_obj.as_ref(),
+        &JsValue::from_str(VERIFY_WASM_FN_DIAGNOSTICS),
+        diagnostics_cb.as_ref(),
+    );
+    let _: Result<bool, JsValue> = Reflect::set(
         browser_win.as_ref(),
         &JsValue::from_str(VERIFY_WASM_GLOBAL_BRIDGE),
         bridge_obj.as_ref(),
@@ -3790,6 +4195,7 @@ pub(crate) fn install_wasm_ai_protocol_bridge() {
     telemetry_cb.forget();
     panics_cb.forget();
     action_cb.forget();
+    diagnostics_cb.forget();
 }
 
 /// Zero-cost no-op `install_wasm_ai_protocol_bridge` stub for non-WASM targets or default production builds without `devtools`.

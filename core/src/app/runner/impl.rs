@@ -4282,11 +4282,11 @@ impl App {
         let mut programmatic_scroll_moved: bool = false;
         let use_native_text_metrics: bool = self.platform_kind() != PlatformKind::Headless;
         let (
-            scene_rev,
+            mut scene_rev,
             has_transitions_after,
             tree_composite_only,
             had_clipped_scroll_update,
-            layout_stats,
+            mut layout_stats,
             layout_us,
             reactive_us,
             early_skip_layout,
@@ -4301,7 +4301,8 @@ impl App {
             frame_arena.stashed_scroll_nodes.clear();
             scene.with_write(
                 |tree: &mut SceneTree| {
-                    let overflowed: bool = tree.take_full_damage_overflow();
+                    let mut had_external_damage: bool = damage.bounds_rect().is_some()
+                        || !tree.get_extra_logical_damage().is_empty();
                     let mut all_dirty_in_clipped_scroll: bool = false;
                     let mut any_clipped_scroll_dirty: bool = false;
                     if allow_partial_layout && !tree.get_full_damage_pending() {
@@ -4394,6 +4395,7 @@ impl App {
                     let clipped_scroll_update: bool = !frame_arena.stashed_scroll_nodes.is_empty();
                     let (tree_damage, layout_pending): (DamageRegion, bool) =
                         tree.collect_surgical_paint_damage(scale, allow_partial_layout);
+                    let overflowed: bool = tree.take_full_damage_overflow();
                     for &(nid, _) in frame_arena.stashed_scroll_nodes.iter() {
                         if let Some(node) = tree.get_node_mut(nid) {
                             node.get_mut_dirty().insert(DIRTY_SUBTREE_LAYOUT);
@@ -4435,6 +4437,7 @@ impl App {
                         && let Some(prev_rect) = last_frame_dmg.bounds_rect()
                     {
                         damage.add_rect(prev_rect);
+                        had_external_damage = true;
                     }
                     if has_active_game && !damage.get_full_damage() {
                         for host in game_hosts.iter() {
@@ -4444,12 +4447,8 @@ impl App {
                             );
                         }
                         for red_val in frame_arena.game_damage_rects.iter() {
-                            damage.add_rect(Rect::new(
-                                (red_val.get_x() * scale).floor(),
-                                (red_val.get_y() * scale).floor(),
-                                (red_val.get_width() * scale).ceil() + 2.0,
-                                (red_val.get_height() * scale).ceil() + 2.0,
-                            ));
+                            damage.add_rect(SceneTree::scale_logical_to_phys_rect(*red_val, scale));
+                            had_external_damage = true;
                         }
                     }
                     let damage_rect_opt: Option<Rect> = damage.resolve(phys_w, phys_h);
@@ -4533,11 +4532,9 @@ impl App {
                                 && scroll_node.get_dirty().intersects(DIRTY_SCROLL)
                                 && let Some(logical_rect) = tree.node_conservative_logical_rect(sid)
                             {
-                                damage.add_rect(Rect::new(
-                                    (logical_rect.get_x() * scale).floor(),
-                                    (logical_rect.get_y() * scale).floor(),
-                                    (logical_rect.get_width() * scale).ceil() + 2.0,
-                                    (logical_rect.get_height() * scale).ceil() + 2.0,
+                                damage.add_rect(SceneTree::scale_logical_to_phys_rect(
+                                    logical_rect,
+                                    scale,
                                 ));
                                 added_scroll_rect = true;
                             }
@@ -4577,26 +4574,26 @@ impl App {
                             for &(sid, _) in frame_arena.stashed_scroll_nodes.iter() {
                                 if let Some(logical_rect) = tree.node_conservative_logical_rect(sid)
                                 {
-                                    tight_scroll.add_rect(Rect::new(
-                                        (logical_rect.get_x() * scale).floor(),
-                                        (logical_rect.get_y() * scale).floor(),
-                                        (logical_rect.get_width() * scale).ceil() + 2.0,
-                                        (logical_rect.get_height() * scale).ceil() + 2.0,
+                                    tight_scroll.add_rect(SceneTree::scale_logical_to_phys_rect(
+                                        logical_rect,
+                                        scale,
                                     ));
                                 }
                             }
                             if tight_scroll.bounds_rect().is_some() {
-                                damage = tight_scroll;
+                                if had_external_damage {
+                                    Self::merge_damage(&mut damage, tight_scroll, phys_w, phys_h);
+                                } else {
+                                    damage = tight_scroll;
+                                }
                             }
                         } else if contained_in_scroll {
                             for &(sid, _) in frame_arena.stashed_scroll_nodes.iter() {
                                 if let Some(logical_rect) = tree.node_conservative_logical_rect(sid)
                                 {
-                                    damage.add_rect(Rect::new(
-                                        (logical_rect.get_x() * scale).floor(),
-                                        (logical_rect.get_y() * scale).floor(),
-                                        (logical_rect.get_width() * scale).ceil() + 2.0,
-                                        (logical_rect.get_height() * scale).ceil() + 2.0,
+                                    damage.add_rect(SceneTree::scale_logical_to_phys_rect(
+                                        logical_rect,
+                                        scale,
                                     ));
                                 }
                             }
@@ -4642,6 +4639,60 @@ impl App {
         if programmatic_scroll_moved {
             self.clear_hover_chain();
             self.flush_reactive_and_scene_updates();
+            let post_scroll_rev: u64 = self
+                .get_scene()
+                .with_read(SceneTree::get_revision, scene_rev);
+            if post_scroll_rev != scene_rev {
+                let Self {
+                    scene,
+                    layout_engine,
+                    ..
+                } = self;
+                scene_rev = scene.with_write(
+                    |tree: &mut SceneTree| {
+                        let (extra_dmg, extra_layout): (DamageRegion, bool) =
+                            tree.collect_surgical_paint_damage(scale, allow_partial_layout);
+                        let _: bool = tree.take_full_damage_overflow();
+                        if extra_dmg.get_full_damage() {
+                            damage = DamageRegion::full();
+                            if full_reason == FullRedrawReason::None {
+                                full_reason = FullRedrawReason::LayoutFallback;
+                            }
+                        } else if extra_dmg.bounds_rect().is_some() {
+                            Self::merge_damage(&mut damage, extra_dmg, phys_w, phys_h);
+                        }
+                        if extra_layout || tree.root_has_layout_dirty() {
+                            let (sub_stats, sub_report): (LayoutStats, LayoutDamageReport) =
+                                with_native_text_metrics(use_native_text_metrics, scale, || {
+                                    if allow_partial_layout && !damage.get_full_damage() {
+                                        layout_engine.compute_with_damage(tree, viewport, scale)
+                                    } else {
+                                        let st: LayoutStats = layout_engine.compute(tree, viewport);
+                                        (st, LayoutDamageReport::default())
+                                    }
+                                });
+                            if sub_stats.get_nodes_computed() > 0 && !damage.get_full_damage() {
+                                if sub_report.fallback_kind != LAYOUT_FALLBACK_NONE {
+                                    damage = DamageRegion::full();
+                                    if full_reason == FullRedrawReason::None {
+                                        full_reason = FullRedrawReason::LayoutFallback;
+                                    }
+                                } else if sub_report.damage.bounds_rect().is_some() {
+                                    Self::merge_damage(
+                                        &mut damage,
+                                        sub_report.damage,
+                                        phys_w,
+                                        phys_h,
+                                    );
+                                }
+                            }
+                            layout_stats = sub_stats;
+                        }
+                        tree.get_revision()
+                    },
+                    post_scroll_rev,
+                );
+            }
         }
         if let Some((webview_bounds, webview_alpha)) = webview_sync_rect {
             let _: bool = sync_webview_sheet_frame(webview_bounds, webview_alpha);
@@ -4754,7 +4805,11 @@ impl App {
                 1.0
             };
         set_active_scene_workload_scale(active_scene_scale);
-        let (mut frame_stats, composite_only, frame_dirty_set, frame_dirty_strategy): (
+        let prev_frame_index: u64 = self.get_renderer().get_frame_index();
+        let prev_stats: FrameStats = self.get_renderer().get_last_stats();
+        let prev_active_mode: RenderMode = prev_stats.get_active_mode();
+        let prev_gpu_direct: bool = prev_stats.get_gpu_direct_draw();
+        let (mut frame_stats, composite_only, mut frame_dirty_set, mut frame_dirty_strategy): (
             FrameStats,
             bool,
             DirtyRectSet,
@@ -4781,6 +4836,33 @@ impl App {
                     } else {
                         DIRTY_RECT_FULL_FRAME_THRESHOLD
                     };
+                    for &nid in tree.portal_nodes() {
+                        if let Some(p_node) = tree.get_node(nid)
+                            && tree.is_node_visible(nid)
+                            && tree.node_effective_opacity(nid) > 0.001
+                        {
+                            let bounds: Rect = tree
+                                .node_screen_bounds(nid)
+                                .unwrap_or_else(|| p_node.get_layout_box().get_bounds());
+                            if bounds.get_width() > 0.0 && bounds.get_height() > 0.0 {
+                                let blur_radius: f32 = tree.backdrop_blur_radius(nid);
+                                let is_new_or_moved: bool = !frame_arena.visible_portals.iter().any(
+                                    |existing: &PortalBackdropRegion| {
+                                        existing.get_bounds() == bounds
+                                            && existing.get_blur_radius().to_bits()
+                                                == blur_radius.to_bits()
+                                    },
+                                );
+                                if is_new_or_moved {
+                                    frame_arena.visible_portals.push(PortalBackdropRegion::new(
+                                        bounds,
+                                        blur_radius,
+                                        true,
+                                    ));
+                                }
+                            }
+                        }
+                    }
                     let mut dirty_set: DirtyRectSet =
                         DirtyRectSet::from_damage_region(damage, phys_w, phys_h);
                     let effect_report: EffectDamageReport = if !dirty_set.get_full_frame() {
@@ -4844,17 +4926,31 @@ impl App {
             if paint_faults > 0 {
                 flush_effects();
                 let _: usize = self.get_scene().flush_deferred_writes();
-                let recovery_layout: LayoutStats = {
+                damage = DamageRegion::full();
+                full_reason = FullRedrawReason::Forced;
+                frame_dirty_set = DirtyRectSet::full();
+                frame_dirty_strategy = DirtyRectStrategy::FullFrame;
+                let (recovery_layout, recovery_rev): (LayoutStats, u64) = {
                     let Self {
                         scene,
                         layout_engine,
                         ..
                     } = self;
                     scene.with_write(
-                        |tree: &mut SceneTree| layout_engine.compute(tree, viewport),
-                        LayoutStats::default(),
+                        |tree: &mut SceneTree| {
+                            let st: LayoutStats =
+                                with_native_text_metrics(use_native_text_metrics, scale, || {
+                                    layout_engine.compute(tree, viewport)
+                                });
+                            let _: (DamageRegion, bool) =
+                                tree.collect_surgical_paint_damage(scale, false);
+                            let _: bool = tree.take_full_damage_overflow();
+                            (st, tree.get_revision())
+                        },
+                        (LayoutStats::default(), scene_rev),
                     )
                 };
+                scene_rev = recovery_rev;
                 let Self {
                     scene, renderer, ..
                 } = self;
@@ -4871,6 +4967,15 @@ impl App {
                     Ok(frame_stats),
                 )?;
                 let _: usize = drain_pending_paint_faults();
+            }
+        }
+        if prev_frame_index > 0
+            && frame_stats.get_active_mode() == RenderMode::Software
+            && (prev_active_mode != RenderMode::Software || prev_gpu_direct)
+        {
+            damage = DamageRegion::full();
+            if full_reason == FullRedrawReason::None {
+                full_reason = FullRedrawReason::Forced;
             }
         }
         self.set_last_dirty_rect_set(frame_dirty_set);
@@ -4916,23 +5021,19 @@ impl App {
                         }
                         Ok(_) => {
                             renderer.invalidate_gpu_surface_resources();
+                            let _: bool = renderer.recover_gpu_present_fault(DamageRegion::full());
+                            frame_stats.set_active_mode(RenderMode::Software);
+                            frame_stats.set_gpu_direct_draw(false);
                             if let Some(fb) = renderer.framebuffer() {
-                                platform.present_framebuffer_region(window_id, fb, damage)
+                                platform.present_framebuffer_region(
+                                    window_id,
+                                    fb,
+                                    DamageRegion::full(),
+                                )
                             } else {
-                                let _: bool =
-                                    renderer.recover_gpu_present_fault(DamageRegion::full());
-                                frame_stats.set_gpu_direct_draw(false);
-                                if let Some(fb) = renderer.framebuffer() {
-                                    platform.present_framebuffer_region(
-                                        window_id,
-                                        fb,
-                                        DamageRegion::full(),
-                                    )
-                                } else {
-                                    Err(PlatformError::SurfaceError(
-                                        ERR_GPU_PRESENT_NO_FRAME.to_string(),
-                                    ))
-                                }
+                                Err(PlatformError::SurfaceError(
+                                    ERR_GPU_PRESENT_NO_FRAME.to_string(),
+                                ))
                             }
                         }
                         Err(PlatformError::SurfaceError(msg)) => {
@@ -6204,10 +6305,9 @@ impl App {
             let Self { frame_arena, .. } = self;
             take(&mut frame_arena.callbacks)
         };
+        let has_boundaries: bool = self.get_scene().has_error_boundaries();
         for (handler, event) in callbacks.drain(..) {
-            if let Ok(mut func) = handler.try_borrow_mut() {
-                func(&event);
-            }
+            self.invoke_single_callback(has_boundaries, handler, event);
         }
         let Self { frame_arena, .. } = self;
         if frame_arena.callbacks.capacity() < callbacks.capacity() {
@@ -6886,11 +6986,7 @@ impl App {
             },
             (None, Vec::new(), false),
         );
-        for (handler, event) in focus_callbacks {
-            if let Ok(mut func) = handler.try_borrow_mut() {
-                func(&event);
-            }
-        }
+        self.invoke_callbacks(focus_callbacks);
         let Some(owner_id) = owner_node else {
             return false;
         };
@@ -8069,46 +8165,20 @@ impl App {
                     } else {
                         None
                     };
-                    if is_scrollbar_gesture {
+                    if is_scrollbar_gesture || (!is_touch && !in_viewport) {
                         Self::sync_hover_chain(tree, None, show_desktop_scrollbar, out);
-                    } else if !is_touch {
+                    } else if !is_touch && pressed_opt.is_none() {
                         Self::sync_hover_chain(tree, hit, show_desktop_scrollbar, out);
                     }
-                    let mut resolved_cursor: CursorIcon = CursorIcon::Default;
-                    let mut has_selectable_text: bool = false;
-                    let mut cursor_walk: Option<NodeId> = hit;
-                    while let Some(aid) = cursor_walk {
-                        if let Some(node) = tree.get_node(aid) {
-                            if matches!(node.get_kind(), NodeKind::Input(_)) {
-                                resolved_cursor = CursorIcon::Text;
-                                break;
-                            }
-                            let char_item: CursorIcon = node.style_ref().get_paint().get_cursor();
-                            if char_item != CursorIcon::Default {
-                                resolved_cursor = char_item;
-                                break;
-                            }
-                            if matches!(node.get_kind(), NodeKind::Text(_))
-                                && tree.is_node_selectable(aid)
-                            {
-                                has_selectable_text = true;
-                            }
-                            let is_cursor_barrier: bool =
-                                matches!(node.get_kind(), NodeKind::Portal)
-                                    || node.style_ref().layout_ref().get_position()
-                                        == Position::Fixed
-                                    || node.style_ref().paint_ref().get_stop_event_propagation();
-                            if is_cursor_barrier {
-                                break;
-                            }
-                            cursor_walk = node.parent_id();
-                        } else {
-                            break;
-                        }
-                    }
-                    if resolved_cursor == CursorIcon::Default && has_selectable_text {
-                        resolved_cursor = CursorIcon::Text;
-                    }
+                    let cursor_start: Option<NodeId> = if is_scrollbar_gesture {
+                        None
+                    } else if !is_touch {
+                        pressed_opt.or(hit)
+                    } else {
+                        hit
+                    };
+                    let resolved_cursor: CursorIcon =
+                        Self::resolve_cursor_for_node(tree, cursor_start);
                     if let Some(pid) = pressed_opt
                         && let Some(node) = tree.get_node(pid)
                         && let Some(span_height) = node
@@ -8144,12 +8214,66 @@ impl App {
                 CursorIcon::Default,
             )
         };
+        self.sync_cursor(next_cursor);
+        self.invoke_reused_callbacks();
+    }
+
+    /// Walks ancestors from `start` until a non-default cursor, text input, selectable text, or event barrier is reached.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Active retained scene tree.
+    /// - `Option<NodeId>` - Starting hit or captured-drag node identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `CursorIcon` - Effective cursor icon for `start`.
+    #[must_use]
+    fn resolve_cursor_for_node(tree: &SceneTree, start: Option<NodeId>) -> CursorIcon {
+        let mut resolved_cursor: CursorIcon = CursorIcon::Default;
+        let mut has_selectable_text: bool = false;
+        let mut cursor_walk: Option<NodeId> = start;
+        while let Some(aid) = cursor_walk {
+            let Some(node) = tree.get_node(aid) else {
+                break;
+            };
+            if matches!(node.get_kind(), NodeKind::Input(_)) {
+                return CursorIcon::Text;
+            }
+            let node_cursor: CursorIcon = node.style_ref().get_paint().get_cursor();
+            if node_cursor != CursorIcon::Default {
+                resolved_cursor = node_cursor;
+                break;
+            }
+            if matches!(node.get_kind(), NodeKind::Text(_)) && tree.is_node_selectable(aid) {
+                has_selectable_text = true;
+            }
+            let is_cursor_barrier: bool = matches!(node.get_kind(), NodeKind::Portal)
+                || node.style_ref().layout_ref().get_position() == Position::Fixed
+                || node.style_ref().paint_ref().get_stop_event_propagation();
+            if is_cursor_barrier {
+                break;
+            }
+            cursor_walk = node.parent_id();
+        }
+        if resolved_cursor == CursorIcon::Default && has_selectable_text {
+            CursorIcon::Text
+        } else {
+            resolved_cursor
+        }
+    }
+
+    /// Updates `last_cursor` and queues `WindowCommand::SetCursor` only when `next_cursor` differs.
+    ///
+    /// # Arguments
+    ///
+    /// - `CursorIcon` - Target cursor icon.
+    fn sync_cursor(&mut self, next_cursor: CursorIcon) {
         if next_cursor != self.get_last_cursor() {
             self.set_last_cursor(next_cursor);
             let wid: WindowId = self.get_window_state().get_id();
             self.queue_window_command(WindowCommand::SetCursor(wid, next_cursor));
         }
-        self.invoke_reused_callbacks();
     }
 
     /// Recovers from stale single-pointer or cross-device contacts abandoned by OS interruptions before registering a new `PointerDown`.
@@ -8916,6 +9040,14 @@ impl App {
         } else {
             0.0
         });
+        if ptr.get_device() == PointerDevice::Mouse && !active_thumb_drag {
+            let down_start: Option<NodeId> = plan.press_target.or(plan.origin_hit);
+            let down_cursor: CursorIcon = self.get_scene().with_read(
+                |tree: &SceneTree| Self::resolve_cursor_for_node(tree, down_start),
+                CursorIcon::Default,
+            );
+            self.sync_cursor(down_cursor);
+        }
         if let Some((sb_id, track_delta)) = scrollbar_track_scroll {
             if self.platform_kind() == PlatformKind::Headless {
                 let _: ScrollDispatchOutcome =
@@ -9210,10 +9342,10 @@ impl App {
         let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
         let scene: SceneHandle = self.get_scene().clone();
         let hit_layout: &LayoutEngine = self.get_layout_engine();
-        let (callbacks, tapped_focused_input, hover_cleared): (
+        let (callbacks, tapped_focused_input, up_cursor): (
             Vec<(EventHandler, Event)>,
             bool,
-            bool,
+            CursorIcon,
         ) = scene.with_write(
             |tree: &mut SceneTree| {
                 let hit: Option<NodeId> = if in_viewport {
@@ -9347,18 +9479,19 @@ impl App {
                         None
                     };
                     Self::sync_hover_chain(tree, next_up_hover, show_desktop_scrollbar, &mut out);
-                    (out, retapped_input, next_up_hover.is_none())
+                    let up_cursor: CursorIcon = if ptr.get_device() == PointerDevice::Mouse
+                        && in_viewport
+                    {
+                        Self::resolve_cursor_for_node(tree, hit)
+                    } else {
+                        CursorIcon::Default
+                    };
+                    (out, retapped_input, up_cursor)
                 },
-                (Vec::new(), false, false),
+                (Vec::new(), false, CursorIcon::Default),
             );
-        if hover_cleared
-            && self.get_last_cursor() != CursorIcon::Default
-            && self.get_active_pointers().is_empty()
-            && !self.get_scrollbar_dragging()
-        {
-            self.set_last_cursor(CursorIcon::Default);
-            let wid: WindowId = self.get_window_state().get_id();
-            self.queue_window_command(WindowCommand::SetCursor(wid, CursorIcon::Default));
+        if self.get_active_pointers().is_empty() && !self.get_scrollbar_dragging() {
+            self.sync_cursor(up_cursor);
         }
         if tapped_focused_input {
             self.sync_ime_focus_forced(true);
@@ -10560,40 +10693,48 @@ impl App {
         self.invoke_callbacks(callbacks);
     }
 
+    /// Invokes one UI event callback, isolating panics inside the target node's enclosing error boundary when present.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether the active scene currently has at least one registered error boundary.
+    /// - `EventHandler` - Event handler closure to invoke.
+    /// - `Event` - Event payload passed to `handler`.
+    fn invoke_single_callback(&self, has_boundaries: bool, handler: EventHandler, event: Event) {
+        if !has_boundaries {
+            if let Ok(mut func) = handler.try_borrow_mut() {
+                func(&event);
+            }
+            return;
+        }
+        let tripper_opt: Option<Rc<ErrorBoundaryTripper>> = self
+            .get_scene()
+            .find_enclosing_error_boundary(event.get_target());
+        if let Some(tripper) = tripper_opt {
+            let exec_res: Result<(), String> = with_active_error_boundary(tripper.clone(), || {
+                run_isolated(|| {
+                    if let Ok(mut func) = handler.try_borrow_mut() {
+                        func(&event);
+                    }
+                })
+            });
+            if let Err(err_msg) = exec_res {
+                tripper.trip(FaultOrigin::UserCallback, err_msg);
+            }
+        } else if let Ok(mut func) = handler.try_borrow_mut() {
+            func(&event);
+        }
+    }
+
     /// Invokes collected UI event callbacks outside any `SceneTree` borrow, isolating panics inside mounted error boundaries.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - App runner reference.
     /// - `Vec<(EventHandler, Event)>` - Collected callback/event pairs.
     fn invoke_callbacks(&self, callbacks: Vec<(EventHandler, Event)>) {
-        if !self.get_scene().has_error_boundaries() {
-            for (handler, event) in callbacks.into_iter() {
-                if let Ok(mut func) = handler.try_borrow_mut() {
-                    func(&event);
-                }
-            }
-            return;
-        }
+        let has_boundaries: bool = self.get_scene().has_error_boundaries();
         for (handler, event) in callbacks.into_iter() {
-            let tripper_opt: Option<Rc<ErrorBoundaryTripper>> = self
-                .get_scene()
-                .find_enclosing_error_boundary(event.get_target());
-            if let Some(tripper) = tripper_opt {
-                let exec_res: Result<(), String> =
-                    with_active_error_boundary(tripper.clone(), || {
-                        run_isolated(|| {
-                            if let Ok(mut func) = handler.try_borrow_mut() {
-                                func(&event);
-                            }
-                        })
-                    });
-                if let Err(err_msg) = exec_res {
-                    tripper.trip(FaultOrigin::UserCallback, err_msg);
-                }
-            } else if let Ok(mut func) = handler.try_borrow_mut() {
-                func(&event);
-            }
+            self.invoke_single_callback(has_boundaries, handler, event);
         }
     }
 }

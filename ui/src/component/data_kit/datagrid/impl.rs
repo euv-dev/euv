@@ -533,18 +533,28 @@ impl EuvDataGrid {
             };
             let variant: EuvButtonVariant = if is_multi {
                 EuvButtonVariant::Primary
+            } else if searchable {
+                EuvButtonVariant::Secondary
             } else {
                 EuvButtonVariant::Outline
             };
-            vec![view! {
-                EuvButton {
-                    label: label
-                    variant: variant
-                    size: EuvButtonSize::Small
-                    tokens: live
-                    on_click: on_toggle_multi
-                }
-            }]
+            let btn_style: Option<Style> = if searchable {
+                let geo: ThemeGeometry = live.get_geometry();
+                let slot_h: f32 = trailing_slot_button_height(geo.get_control_md());
+                let slot_r: f32 = concentric_radius(geo.get_radius_md().max(0.0), CONTROL_INSET);
+                Some(style! {
+                    Height::Size(Length::Number(slot_h))
+                    Paint::Radius(Length::Number(slot_r))
+                })
+            } else {
+                None
+            };
+            let mut btn: EuvButton = EuvButton::new(label, live)
+                .variant(variant)
+                .size(EuvButtonSize::Small)
+                .on_click(on_toggle_multi);
+            let _: &mut EuvButton = btn.set_style(btn_style);
+            vec![btn.mount()]
         };
         let sel_summary_builder = move || -> Vec<NodeId> {
             let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -1020,7 +1030,8 @@ impl EuvDataGrid {
         let search_box_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(180.0))
+            Flex::Basis(Length::Number(0.0))
+            Width::Min(Length::Number(0.0))
         };
         let chips_row_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
@@ -1074,6 +1085,18 @@ impl EuvDataGrid {
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
         };
+        let multi_btn_slot_style: Style = style! {
+            Flex::Direction(FlexDirection::Row)
+            Flex::Wrap(FlexWrap::NoWrap)
+            Flex::Shrink(FlexFactor::None)
+            Flex::AlignItems(AlignItems::Center)
+        };
+        let multi_btn_host: NodeId = view! {
+            row {
+                style: multi_btn_slot_style
+                bind_children: multi_btn_builder
+            }
+        };
         view! {
             column {
                 bind_style: root_style
@@ -1087,6 +1110,7 @@ impl EuvDataGrid {
                             EuvInput {
                                 value: filter_sig
                                 placeholder: DATAGRID_SEARCH_PLACEHOLDER.to_string()
+                                trailing: multi_btn_host
                                 tokens: base_tokens
                             }
                         }
@@ -1095,9 +1119,8 @@ impl EuvDataGrid {
                         style: chips_row_style
                         bind_children: sel_summary_builder
                     }
-                    row {
-                        style: chips_row_style
-                        bind_children: multi_btn_builder
+                    if !searchable {
+                        { multi_btn_host }
                     }
                 }
                 row {

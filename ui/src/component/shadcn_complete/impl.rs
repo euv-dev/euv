@@ -814,18 +814,11 @@ impl EuvDataTable {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(SPACE_SM))
         };
-        let row_eighteenth_style: Style = style! {
-            Flex::Wrap(FlexWrap::Wrap)
-            Width::Size(Length::Percent(100.0))
-            Flex::JustifyContent(JustifyContent::SpaceBetween)
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(SPACE_SM))
-        };
-        let column_seventeenth_style: Style = style! {
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(160.0))
-        };
+        let sort_btn: NodeId = EuvButton::new(DATATABLE_SORT_LABEL.to_string(), init_tok)
+            .secondary()
+            .small()
+            .on_click(on_toggle_sort)
+            .mount();
         let scroll_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
             Flex::AlignItems(AlignItems::Start)
@@ -844,22 +837,11 @@ impl EuvDataTable {
         let wrap: NodeId = view! {
             column {
                 style: column_sixteenth_style
-                row {
-                    style: row_eighteenth_style
-                    column {
-                        style: column_seventeenth_style
-                        EuvInput {
-                            value: filter
-                            placeholder: DATATABLE_FILTER_PLACEHOLDER.to_string()
-                            tokens: init_tok
-                        }
-                    }
-                    EuvButton {
-                        label: DATATABLE_SORT_LABEL.to_string()
-                        tokens: init_tok
-                        outline()
-                        on_click: on_toggle_sort
-                    }
+                EuvInput {
+                    value: filter
+                    placeholder: DATATABLE_FILTER_PLACEHOLDER.to_string()
+                    trailing: sort_btn
+                    tokens: init_tok
                 }
                 scroll {
                     style: scroll_style
@@ -1496,15 +1478,56 @@ impl EuvInputGroup {
         self.set_suffix(suffix.into());
         self
     }
+
+    /// Attaches an inline trailing action node forwarded into the embedded `EuvInput`.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Mounted trailing action node placed inside the input row.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated input group.
+    #[must_use]
+    pub fn trailing(mut self, node: NodeId) -> Self {
+        let _: &mut Self = self.set_trailing(Some(node));
+        self
+    }
+
+    /// Appends one inline trailing action node forwarded into the embedded `EuvInput`.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Mounted trailing action node placed inside the input row.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated input group.
+    #[must_use]
+    pub fn trailing_action(mut self, node: NodeId) -> Self {
+        self.get_mut_trailing_actions().push(node);
+        self
+    }
+
+    /// Replaces the inline trailing action nodes forwarded into the embedded `EuvInput`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<NodeId>` - Ordered trailing action nodes placed inside the input row.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated input group.
+    #[must_use]
+    pub fn trailing_actions(mut self, nodes: Vec<NodeId>) -> Self {
+        let _: &mut Self = self.set_trailing_actions(nodes);
+        self
+    }
 }
 
 /// Component rendering implementation for [`EuvInputGroup`].
 impl EuvInputGroup {
     /// Renders `EuvInputGroup` into the ambient framework-managed `Context`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Component descriptor reference.
     ///
     /// # Returns
     ///
@@ -1516,14 +1539,19 @@ impl EuvInputGroup {
             prefix,
             placeholder,
             suffix,
+            trailing,
+            trailing_actions,
             ..
         } = self.clone();
+        let merged_trailing: Vec<NodeId> =
+            collect_trailing_action_nodes(trailing, trailing_actions.as_slice());
         let root_style = move || -> Style {
             let live_tokens: ThemeTokens = use_live_tokens(base_tokens);
             let live_palette: ThemePalette = live_tokens.get_palette();
             let live_geometry: ThemeGeometry = live_tokens.get_geometry();
             style! {
                 Flex::Direction(FlexDirection::Row)
+                Flex::Wrap(FlexWrap::NoWrap)
                 Width::Size(Length::Percent(100.0))
                 Flex::AlignItems(AlignItems::Center)
                 Paint::Background(live_palette.get_card())
@@ -1567,8 +1595,13 @@ impl EuvInputGroup {
         let column_fourteenth_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(40.0))
+            Flex::Basis(Length::Number(0.0))
+            Width::Min(Length::Number(0.0))
         };
+        let inner_input: NodeId = EuvInput::new(value, placeholder, base_tokens)
+            .borderless(true)
+            .trailing_actions(merged_trailing)
+            .mount();
         view! {
             row {
                 bind_style: root_style
@@ -1586,12 +1619,7 @@ impl EuvInputGroup {
                 }
                 column {
                     style: column_fourteenth_style
-                    EuvInput {
-                        value: value
-                        placeholder: placeholder
-                        tokens: base_tokens
-                        borderless: true
-                    }
+                    { inner_input }
                 }
                 if !suffix.is_empty() {
                     view {

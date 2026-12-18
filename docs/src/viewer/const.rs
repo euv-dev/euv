@@ -60,6 +60,32 @@ pub(crate) const DOCS_DROPDOWN_EDGE_MARGIN: f32 = 8.0;
 pub(crate) const DOCS_DROPDOWN_Z_INDEX: i32 = Z_INDEX_DRAWER + 50;
 pub(crate) const DOCS_LOCALE_OVERLAY_NAME: &str = "DocsLocaleDropdown";
 pub(crate) const DOCS_SCHEME_OVERLAY_NAME: &str = "DocsSchemeDropdown";
+/// Large compact card title font size in logical pixels for viewer summaries and directory headers.
+pub(crate) const DOCS_FONT_LG: f32 = 15.0;
+/// Secondary label font size in logical pixels for dropdown items, top-level tree labels, and card body text.
+pub(crate) const DOCS_FONT_MD: f32 = 13.0;
+/// Nested tree and topbar pill label font size in logical pixels.
+pub(crate) const DOCS_FONT_SM: f32 = 12.5;
+/// Caption, badge, filter chip, and inline error font size in logical pixels.
+pub(crate) const DOCS_FONT_XS: f32 = 12.0;
+/// Topbar secondary pill icon size in logical pixels.
+pub(crate) const DOCS_ICON_LG: f32 = 15.0;
+/// Medium inline icon size in logical pixels for TOC headers and dropdown checkmarks.
+pub(crate) const DOCS_ICON_MD: f32 = 13.0;
+/// Small inline icon and color-swatch size in logical pixels.
+pub(crate) const DOCS_ICON_SM: f32 = 12.0;
+/// Base subtitle and section-index title font size in logical pixels.
+pub(crate) const DOCS_FONT_BASE: f32 = 14.0;
+/// Footer segment icon size in logical pixels.
+pub(crate) const DOCS_ICON_BASE: f32 = 14.0;
+/// Height in logical pixels shared by directory filter pills and compact disclosure toggle buttons.
+pub(crate) const DOCS_DIR_PILL_HEIGHT: f32 = 28.0;
+/// Error boundary scope name isolating the docs viewer sidebar navigation tree.
+pub(crate) const DOCS_BOUNDARY_SIDEBAR: &str = "docs:sidebar";
+/// Error boundary scope prefix isolating mounted documentation route pages.
+pub(crate) const DOCS_BOUNDARY_ROUTE_PREFIX: &str = "docs:route:";
+/// Error boundary scope prefix isolating rendered Markdown document bodies.
+pub(crate) const DOCS_BOUNDARY_MARKDOWN_PREFIX: &str = "docs:markdown:";
 pub(crate) const DOCS_DEFAULT_FOOTER: &str = "MIT Licensed | Built with euv + euv-ui";
 pub(crate) const DOCS_HTML_FILE_SUFFIX: &str = ".html";
 pub(crate) const DOCS_DEFAULT_REPO_URL: &str = "https://github.com/euv-dev/euv";

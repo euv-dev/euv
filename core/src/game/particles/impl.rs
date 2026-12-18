@@ -52,17 +52,17 @@ impl ParticleSystem {
         let cap: usize = capacity.max(16);
         Self {
             capacity: cap,
-            pos_x: vec![0.0; cap],
-            pos_y: vec![0.0; cap],
-            vel_x: vec![0.0; cap],
-            vel_y: vec![0.0; cap],
-            age: vec![0.0; cap],
-            lifetime: vec![0.0; cap],
-            drag: vec![0.0; cap],
-            start_size: vec![0.0; cap],
-            end_size: vec![0.0; cap],
-            start_color: vec![COLOR_TRANSPARENT; cap],
-            end_color: vec![COLOR_TRANSPARENT; cap],
+            pos_x: Vec::new(),
+            pos_y: Vec::new(),
+            vel_x: Vec::new(),
+            vel_y: Vec::new(),
+            age: Vec::new(),
+            lifetime: Vec::new(),
+            drag: Vec::new(),
+            start_size: Vec::new(),
+            end_size: Vec::new(),
+            start_color: Vec::new(),
+            end_color: Vec::new(),
             min_remaining_life: f32::INFINITY,
             cursor: 0,
             rng_state: 0x9E37_79B9_7F4A_7C15,
@@ -89,6 +89,21 @@ impl ParticleSystem {
         ((next >> 40) as f32) * (1.0 / ((1_u32 << 24) as f32))
     }
 
+    /// Returns `value` when finite, or `fallback` otherwise.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Candidate scalar value.
+    /// - `f32` - Replacement scalar used when `value` is `NaN` or infinite.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Finite scalar value.
+    #[inline(always)]
+    fn finite_or(value: f32, fallback: f32) -> f32 {
+        if value.is_finite() { value } else { fallback }
+    }
+
     /// Emits `count` particles at `origin` using `config` into the compacted active prefix without heap allocations.
     ///
     /// # Arguments
@@ -98,6 +113,11 @@ impl ParticleSystem {
     /// - `usize` - Number of particles to emit.
     /// - `ParticleEmitterConfig` - Emission parameters.
     pub fn emit_burst(&mut self, origin: Point, count: usize, config: ParticleEmitterConfig) {
+        let ox: f32 = origin.get_x();
+        let oy: f32 = origin.get_y();
+        if count == 0 || !ox.is_finite() || !oy.is_finite() {
+            return;
+        }
         let Self {
             capacity,
             pos_x,
@@ -118,7 +138,7 @@ impl ParticleSystem {
             ..
         } = self;
         let cap: usize = *capacity;
-        if cap == 0 || count == 0 {
+        if cap == 0 {
             return;
         }
         if pos_x.len() < cap {
@@ -134,19 +154,21 @@ impl ParticleSystem {
             start_color.resize(cap, Color::default());
             end_color.resize(cap, Color::default());
         }
-        let base_angle: f32 = config.get_base_angle();
-        let spread_rad: f32 = config.get_spread_rad();
-        let min_speed: f32 = config.get_min_speed();
-        let speed_span: f32 = config.get_max_speed() - min_speed;
-        let min_life: f32 = config.get_min_life();
-        let life_span: f32 = config.get_max_life() - min_life;
-        let s_size: f32 = config.get_start_size();
-        let e_size: f32 = config.get_end_size();
+        let base_angle: f32 = Self::finite_or(config.get_base_angle(), 0.0);
+        let spread_rad: f32 = Self::finite_or(config.get_spread_rad(), 0.0);
+        let lo_speed: f32 = Self::finite_or(config.get_min_speed(), 0.0);
+        let hi_speed: f32 = Self::finite_or(config.get_max_speed(), lo_speed);
+        let min_speed: f32 = lo_speed.min(hi_speed);
+        let speed_span: f32 = lo_speed.max(hi_speed) - min_speed;
+        let lo_life: f32 = Self::finite_or(config.get_min_life(), 0.02).max(0.02);
+        let hi_life: f32 = Self::finite_or(config.get_max_life(), lo_life).max(0.02);
+        let min_life: f32 = lo_life.min(hi_life);
+        let life_span: f32 = lo_life.max(hi_life) - min_life;
+        let s_size: f32 = Self::finite_or(config.get_start_size(), 0.0).max(0.0);
+        let e_size: f32 = Self::finite_or(config.get_end_size(), 0.0).max(0.0);
         let s_col: Color = config.get_start_color();
         let e_col: Color = config.get_end_color();
-        let p_drag: f32 = config.get_drag();
-        let ox: f32 = origin.get_x();
-        let oy: f32 = origin.get_y();
+        let p_drag: f32 = Self::finite_or(config.get_drag(), 0.0).max(0.0);
         let mut cur_rng: u64 = *rng_state;
         let mut live: usize = *active_count;
         let mut cur_slot: usize = *cursor;
@@ -216,8 +238,8 @@ impl ParticleSystem {
             ..
         } = self;
         let mut item_count: usize = *active_count;
-        if item_count == 0 {
-            return 0;
+        if item_count == 0 || !dt_secs.is_finite() || dt_secs <= 0.0 {
+            return item_count;
         }
         let gx_dt: f32 = gravity.get_x() * dt_secs;
         let gy_dt: f32 = gravity.get_y() * dt_secs;

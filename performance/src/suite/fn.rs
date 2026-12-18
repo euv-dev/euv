@@ -2469,6 +2469,287 @@ pub(crate) fn bench_ui_input_trailing_and_chat_mount(iterations: usize) -> Bench
     )
 }
 
+/// Benchmarks the steady-state healthy frame and event-dispatch overhead of `EuvErrorBoundary`.
+///
+/// # Arguments
+///
+/// - `usize` - Number of no-op click dispatch and frame-step iterations to measure.
+///
+/// # Returns
+///
+/// - `BenchMetric` - Measured happy-path error-boundary dispatch latency.
+#[must_use]
+pub(crate) fn bench_ui_error_boundary_happy_path(iterations: usize) -> BenchMetric {
+    let count: usize = iterations.max(1);
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let faults: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let faults_cb: Rc<Cell<u32>> = Rc::clone(&faults);
+    let mut cfg: AppConfig = AppConfig::default();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 240);
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = match App::headless(cfg) {
+        Ok(app) => app,
+        Err(_) => {
+            return build_metric(
+                BENCH_UI_ERROR_BOUNDARY_HAPPY_NAME,
+                count,
+                Duration::ZERO,
+                BENCH_EB_ZERO_FAULTS.to_string(),
+            );
+        }
+    };
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || -> NodeId {
+        let on_err = move |_rec: &FaultRecord, _tel: ErrorBoundaryTelemetry| {
+            faults_cb.set(faults_cb.get().saturating_add(1));
+        };
+        let content_fn = move || -> NodeId {
+            EuvButton::new(BENCH_EB_LABEL.to_string(), tokens)
+                .small()
+                .mount()
+        };
+        EuvErrorBoundary::new(BENCH_EB_NAME.to_string(), tokens)
+            .on_error(on_err)
+            .content(content_fn)
+            .mount()
+    });
+    let _: Result<FrameStats, PlatformError> = app.step_frame();
+    let ptr: PointerEvent = PointerEvent::mouse(24.0, 20.0);
+    let start: Instant = Instant::now();
+    for _ in 0..count {
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
+        let _: Result<FrameStats, PlatformError> = app.step_frame();
+    }
+    let elapsed: Duration = start.elapsed();
+    let fault_count: u32 = faults.get();
+    drop(app);
+    build_metric(
+        BENCH_UI_ERROR_BOUNDARY_HAPPY_NAME,
+        count,
+        elapsed,
+        format!("faults={fault_count}"),
+    )
+}
+
+/// Benchmarks deterministic `CloseRequested` short-circuiting and `App::drop` teardown cost.
+///
+/// # Arguments
+///
+/// - `usize` - Number of mount-step-close-drop cycles to measure.
+///
+/// # Returns
+///
+/// - `BenchMetric` - Measured window close and drop teardown latency.
+#[must_use]
+pub(crate) fn bench_app_close_teardown(iterations: usize) -> BenchMetric {
+    let count: usize = iterations.max(1);
+    let mut total_elapsed: Duration = Duration::ZERO;
+    let mut stopped_count: usize = 0;
+    for _ in 0..count {
+        ReactiveRuntime::reset();
+        let mut cfg: AppConfig = AppConfig::default();
+        let mut win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = win.set_size(320, 200);
+        let _: &mut AppConfig = cfg.set_window(win);
+        if let Ok(mut app) = App::headless(cfg) {
+            let wid: WindowId = app.get_window_state().get_id();
+            let _: NodeId = app.mount(|| -> NodeId {
+                view! {
+                    text {
+                        { BENCH_CLOSE_LABEL }
+                    }
+                }
+            });
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let start: Instant = Instant::now();
+            app.dispatch_window_event(WindowEvent::CloseRequested(wid));
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            if !app.get_running() {
+                stopped_count = stopped_count.saturating_add(1);
+            }
+            drop(app);
+            total_elapsed = total_elapsed.saturating_add(start.elapsed());
+        }
+    }
+    build_metric(
+        BENCH_APP_CLOSE_TEARDOWN_NAME,
+        count,
+        total_elapsed,
+        format!("stopped={stopped_count}"),
+    )
+}
+
+/// Benchmarks incremental partial-damage software text repainting and verifies zero stale ghost pixels against a fresh full redraw.
+///
+/// # Arguments
+///
+/// - `usize` - Number of alternating long/short reactive text update frames to measure.
+///
+/// # Returns
+///
+/// - `BenchMetric` - Measured frame latency, allocation stats, dirty area ratio, and ghost-pixel verification detail.
+#[must_use]
+pub(crate) fn bench_text_update_damage_repaint(iterations: usize) -> BenchMetric {
+    let count: usize = iterations.max(1);
+    ReactiveRuntime::reset();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(640, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg
+        .set_window(win)
+        .set_clear_color(Color::rgb(250, 250, 252));
+    let Ok(mut app) = App::headless(cfg) else {
+        return build_metric(
+            BENCH_TEXT_UPDATE_DAMAGE_NAME,
+            count,
+            Duration::ZERO,
+            String::new(),
+        );
+    };
+    app.set_partial_layout_damage(true);
+    let label_sig: Signal<String> = Signal::new(BENCH_TEXT_DMG_LONG.to_string());
+    let label_for_mount: Signal<String> = label_sig;
+    let _: NodeId = app.mount(move || -> NodeId {
+        let mut ctx: Context = Context::current();
+        let root_style: Style = Style::default()
+            .column()
+            .width(Length::Number(640.0))
+            .height(Length::Number(480.0))
+            .padding(Edges::all(12.0))
+            .background(Color::rgb(250, 250, 252));
+        let root: NodeId = ctx.view(root_style);
+        let mut hdr_style: Style = Style::default()
+            .width(Length::Percent(100.0))
+            .height(Length::Number(28.0));
+        let _: &mut TextStyle = hdr_style
+            .get_mut_text()
+            .set_font_size(16.0)
+            .set_color(Color::rgb(17, 24, 39));
+        let hdr: NodeId = ctx.text(BENCH_TEXT_DMG_HEADER.to_string(), hdr_style);
+        ctx.append(root, hdr);
+        let mut dyn_style: Style = Style::default()
+            .width(Length::Percent(100.0))
+            .height(Length::Number(24.0))
+            .background(Color::rgb(250, 250, 252));
+        let _: &mut TextStyle = dyn_style
+            .get_mut_text()
+            .set_font_size(14.0)
+            .set_color(Color::rgb(24, 24, 27));
+        let dyn_node: NodeId = ctx.reactive_text(dyn_style, move || label_for_mount.get());
+        ctx.append(root, dyn_node);
+        let mut row_style: Style = Style::default()
+            .width(Length::Percent(100.0))
+            .height(Length::Number(22.0));
+        let _: &mut TextStyle = row_style
+            .get_mut_text()
+            .set_font_size(12.0)
+            .set_color(Color::rgb(71, 85, 105));
+        for row_idx in 0..16usize {
+            let row_node: NodeId = ctx.text(format!("{BENCH_TEXT_DMG_ROW} #{row_idx}"), row_style);
+            ctx.append(root, row_node);
+        }
+        root
+    });
+    for _ in 0..2usize {
+        let _: Result<FrameStats, PlatformError> = app.step_frame();
+    }
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+    let start: Instant = Instant::now();
+    let mut dirty_ratio_sum: f64 = 0.0;
+    let mut full_redraws: usize = 0;
+    let mut total_shaded: usize = 0;
+    for step_idx in 0..count {
+        let next_text: &str = if step_idx % 2 == 0 {
+            BENCH_TEXT_DMG_SHORT
+        } else {
+            BENCH_TEXT_DMG_LONG
+        };
+        let _: bool = label_sig.set(next_text.to_string());
+        if let Ok(stats) = app.step_frame() {
+            total_shaded = total_shaded.saturating_add(stats.get_pixels_shaded());
+        }
+        let tele: FrameTelemetry = app.last_frame_telemetry();
+        dirty_ratio_sum += f64::from(tele.get_dirty_area_ratio());
+        if tele.get_full_redraw_reason() != FullRedrawReason::None {
+            full_redraws = full_redraws.saturating_add(1);
+        }
+    }
+    let elapsed: Duration = start.elapsed();
+    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+    drop(alloc_guard);
+    let _: bool = label_sig.set(BENCH_TEXT_DMG_SHORT.to_string());
+    let _: Result<FrameStats, PlatformError> = app.step_frame();
+    let ws: WindowState = app.get_window_state();
+    let viewport: Size = Size::new(ws.get_logical_width(), ws.get_logical_height());
+    let scale: f32 = ws.get_scale_factor().max(0.5);
+    let clear_color: Color = app.get_config().get_clear_color();
+    let ghost_px: usize = match app.get_renderer().framebuffer() {
+        Some(actual_fb) => {
+            let phys_w: u32 = actual_fb.get_width();
+            let phys_h: u32 = actual_fb.get_height();
+            let mut sw_cfg: RenderConfig = app.get_renderer().get_config();
+            let _: &mut RenderConfig = sw_cfg
+                .set_mode(RenderMode::Software)
+                .set_direct_gpu_present(false);
+            let font_provider: NativeSystemFont = app
+                .get_renderer()
+                .get_font_service()
+                .get_font_provider()
+                .clone();
+            let expected_fb: Option<Framebuffer> =
+                SystemFontInfo::with_native_text_metrics(false, scale, || {
+                    let dl_opt: Option<DisplayList> = app.get_scene().with_read(
+                        |tree: &SceneTree| {
+                            let mut dl: DisplayList = DisplayList::default();
+                            PaintPass::build(tree, viewport, scale, clear_color, &mut dl);
+                            Some(dl)
+                        },
+                        None,
+                    );
+                    let dl: DisplayList = dl_opt?;
+                    let mut sw: SoftwareRenderer =
+                        SoftwareRenderer::with_font_provider(phys_w, phys_h, sw_cfg, font_provider);
+                    let (_, _): (usize, usize) = sw.render_with_physical_size(
+                        &dl,
+                        DamageRegion::full(),
+                        Some((phys_w, phys_h)),
+                    );
+                    Some(sw.get_framebuffer().clone())
+                });
+            match expected_fb {
+                Some(ref_fb) => actual_fb
+                    .get_pixels()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(ref_fb.get_pixels().as_chunks::<4>().0.iter())
+                    .filter(|(left, right): &(&[u8; 4], &[u8; 4])| {
+                        left[0].abs_diff(right[0]) > 1
+                            || left[1].abs_diff(right[1]) > 1
+                            || left[2].abs_diff(right[2]) > 1
+                            || left[3].abs_diff(right[3]) > 1
+                    })
+                    .count(),
+                None => usize::MAX,
+            }
+        }
+        None => usize::MAX,
+    };
+    let mean_dirty: f64 = dirty_ratio_sum / (count as f64);
+    build_metric(
+        BENCH_TEXT_UPDATE_DAMAGE_NAME,
+        count,
+        elapsed,
+        format!(
+            "dirty_ratio={mean_dirty:.4} full_redraws={full_redraws} total_shaded={total_shaded} ghost_px={ghost_px}"
+        ),
+    )
+    .with_allocations(alloc_snap)
+}
+
 /// Runs the complete reproducible benchmark and stress-test suite across reactivity, layout, virtual lists, WASM OTA, high-DPI rendering, input, UI, and game physics.
 ///
 /// # Returns
@@ -2483,14 +2764,14 @@ pub(crate) fn run_full_benchmark_suite() -> BenchReport {
 ///
 /// # Arguments
 ///
-/// - `Option<&str>` - Optional case-sensitive substring filter; `None` executes all 28 benchmarks.
+/// - `Option<&str>` - Optional case-sensitive substring filter; `None` executes all 34 benchmarks.
 ///
 /// # Returns
 ///
 /// - `BenchReport` - Aggregated results for all matching benchmarks.
 #[must_use]
 pub(crate) fn run_filtered_benchmark_suite(filter: Option<&str>) -> BenchReport {
-    let entries: [BenchCase; 31] = [
+    let entries: [BenchCase; 34] = [
         BenchCase {
             name: BENCH_REACTIVE_NAME,
             runner: || bench_reactive_signals_and_memos(10_000),
@@ -2610,6 +2891,18 @@ pub(crate) fn run_filtered_benchmark_suite(filter: Option<&str>) -> BenchReport 
         BenchCase {
             name: BENCH_UI_TRAILING_CHAT_NAME,
             runner: || bench_ui_input_trailing_and_chat_mount(12),
+        },
+        BenchCase {
+            name: BENCH_UI_ERROR_BOUNDARY_HAPPY_NAME,
+            runner: || bench_ui_error_boundary_happy_path(120),
+        },
+        BenchCase {
+            name: BENCH_APP_CLOSE_TEARDOWN_NAME,
+            runner: || bench_app_close_teardown(24),
+        },
+        BenchCase {
+            name: BENCH_TEXT_UPDATE_DAMAGE_NAME,
+            runner: || bench_text_update_damage_repaint(120),
         },
         BenchCase {
             name: TTFF_BENCH_NAME,

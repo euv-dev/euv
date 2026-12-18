@@ -39,6 +39,30 @@ impl ErrorBoundary {
         )
     }
 
+    /// Returns `true` when the active build supports Rust stack unwinding (`panic = "unwind"`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `catch_unwind` can intercept panics; `false` under `panic = "abort"`.
+    #[must_use]
+    pub const fn is_panic_unwind_supported() -> bool {
+        cfg!(panic = "unwind")
+    }
+
+    /// Reports a fault directly to the innermost enclosing error boundary without requiring stack unwinding.
+    ///
+    /// # Arguments
+    ///
+    /// - `FaultOrigin` - Runtime execution phase where the fault originated.
+    /// - `String` - Human-readable fault diagnostic message.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an active enclosing error boundary accepted the fault.
+    pub fn report_active_fault(origin: FaultOrigin, message: String) -> bool {
+        report_active_error_boundary_fault(origin, message)
+    }
+
     /// Creates a named `ErrorBoundary` with explicit consecutive-fault trip threshold and history capacity.
     ///
     /// # Arguments
@@ -556,14 +580,23 @@ impl ErrorBoundaryTripper {
     /// # Arguments
     ///
     /// - `Rc<Cell<bool>>` - Shared host disposal flag.
+    /// - `Rc<RefCell<ErrorBoundary>>` - Shared error boundary state machine.
     /// - `ErrorBoundaryTripFn` - Fault-reporting callback.
     ///
     /// # Returns
     ///
     /// - `Self` - Constructed tripper.
     #[must_use]
-    pub(crate) fn new(disposed: Rc<Cell<bool>>, trip_fn: ErrorBoundaryTripFn) -> Self {
-        Self { disposed, trip_fn }
+    pub(crate) fn new(
+        disposed: Rc<Cell<bool>>,
+        boundary: Rc<RefCell<ErrorBoundary>>,
+        trip_fn: ErrorBoundaryTripFn,
+    ) -> Self {
+        Self {
+            disposed,
+            boundary,
+            trip_fn,
+        }
     }
 
     /// Marks this boundary tripper as disposed so stale effects or events become O(1) no-ops.
@@ -607,7 +640,9 @@ impl ErrorBoundaryTripper {
         if disposed.get() {
             return;
         }
-        trip_fn(origin, message);
+        let _: Result<(), String> = run_isolated(|| {
+            trip_fn(origin, message);
+        });
     }
 }
 

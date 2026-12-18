@@ -3,7 +3,7 @@ use super::*;
 /// Machine-readable rule codes for `UiAnomalyRule`.
 impl UiAnomalyRule {
     /// Complete ordered catalog of all UI anomaly rules.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 19] = [
         Self::EdgeFlushInset,
         Self::ClippedOrOverflowingContent,
         Self::SafeAreaCollision,
@@ -20,6 +20,9 @@ impl UiAnomalyRule {
         Self::TextNativeBoxOverflow,
         Self::IdleLayoutJitter,
         Self::ExcessiveBlankVoid,
+        Self::StaleGhostPixels,
+        Self::OrphanInputActionButton,
+        Self::InteriorBlankVoid,
     ];
     /// Returns the stable snake_case machine code for this anomaly rule.
     ///
@@ -49,6 +52,9 @@ impl UiAnomalyRule {
             Self::TextNativeBoxOverflow => RULE_CODE_TEXT_NATIVE_BOX_OVERFLOW,
             Self::IdleLayoutJitter => RULE_CODE_IDLE_LAYOUT_JITTER,
             Self::ExcessiveBlankVoid => RULE_CODE_EXCESSIVE_BLANK_VOID,
+            Self::StaleGhostPixels => RULE_CODE_STALE_GHOST_PIXELS,
+            Self::OrphanInputActionButton => RULE_CODE_ORPHAN_INPUT_ACTION_BUTTON,
+            Self::InteriorBlankVoid => RULE_CODE_INTERIOR_BLANK_VOID,
         }
     }
 }
@@ -217,6 +223,10 @@ impl Default for UiAnomalyAuditConfig {
             max_control_height_delta: ANOMALY_DEFAULT_MAX_CONTROL_HEIGHT_DELTA,
             max_row_alignment_drift: ANOMALY_DEFAULT_MAX_ROW_ALIGNMENT_DRIFT,
             max_top_blank_void: ANOMALY_DEFAULT_MAX_TOP_BLANK_VOID,
+            max_interior_blank_void: ANOMALY_DEFAULT_MAX_INTERIOR_BLANK_VOID,
+            min_interior_void_ratio: ANOMALY_DEFAULT_MIN_INTERIOR_VOID_RATIO,
+            max_orphan_input_button_gap: ANOMALY_DEFAULT_MAX_ORPHAN_INPUT_BTN_GAP,
+            ghost_channel_tolerance: ANOMALY_DEFAULT_GHOST_CHANNEL_TOLERANCE,
             check_edge_flush_inset: true,
             check_clipped_overflow: true,
             check_safe_area_collision: true,
@@ -231,6 +241,9 @@ impl Default for UiAnomalyAuditConfig {
             check_row_control_alignment_drift: true,
             check_text_native_box_overflow: true,
             check_excessive_blank_void: false,
+            check_stale_ghost_pixels: false,
+            check_orphan_input_action_button: true,
+            check_interior_blank_void: false,
             fail_on_warnings: false,
         }
     }
@@ -246,8 +259,11 @@ impl UiAnomalyAuditConfig {
     #[must_use]
     pub fn strict() -> Self {
         let mut config_spec: Self = Self::default();
-        config_spec.set_fail_on_warnings(true);
-        config_spec.set_check_excessive_blank_void(true);
+        let _: &mut Self = config_spec
+            .set_fail_on_warnings(true)
+            .set_check_excessive_blank_void(true)
+            .set_check_orphan_input_action_button(true)
+            .set_check_interior_blank_void(true);
         config_spec
     }
 
@@ -425,6 +441,138 @@ impl UiAnomalyAuditConfig {
     pub fn with_max_top_blank_void(mut self, void_px: f32) -> Self {
         self.set_max_top_blank_void(void_px);
         self
+    }
+
+    /// Enables or disables `StaleGhostPixels` live-vs-fresh framebuffer diffing during `audit_app`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether to run the ghost-pixel framebuffer reference check.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_stale_ghost_pixels(mut self, enabled: bool) -> Self {
+        let _: &mut Self = self.set_check_stale_ghost_pixels(enabled);
+        self
+    }
+
+    /// Overrides the per-channel RGBA8 tolerance for `StaleGhostPixels`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Maximum allowed per-channel absolute difference.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_ghost_channel_tolerance(mut self, tolerance: u8) -> Self {
+        let _: &mut Self = self.set_ghost_channel_tolerance(tolerance);
+        self
+    }
+
+    /// Enables or disables `OrphanInputActionButton` auditing during tree walks.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether to flag action buttons placed on a separate line below single-line inputs.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_orphan_input_action_button(mut self, enabled: bool) -> Self {
+        let _: &mut Self = self.set_check_orphan_input_action_button(enabled);
+        self
+    }
+
+    /// Overrides the maximum vertical gap for `OrphanInputActionButton`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Maximum vertical gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_max_orphan_input_button_gap(mut self, gap_px: f32) -> Self {
+        let _: &mut Self = self.set_max_orphan_input_button_gap(gap_px);
+        self
+    }
+
+    /// Enables or disables `InteriorBlankVoid` auditing inside styled container cards.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether to flag oversized empty vertical voids inside cards.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_interior_blank_void(mut self, enabled: bool) -> Self {
+        let _: &mut Self = self.set_check_interior_blank_void(enabled);
+        self
+    }
+
+    /// Overrides the maximum allowed interior vertical blank void in logical pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Maximum interior blank void height in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_max_interior_blank_void(mut self, void_px: f32) -> Self {
+        let _: &mut Self = self.set_max_interior_blank_void(void_px);
+        self
+    }
+
+    /// Overrides the minimum card inner-height ratio required to emit `InteriorBlankVoid`.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Minimum fraction in `(0.0, 1.0]`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_min_interior_void_ratio(mut self, ratio: f32) -> Self {
+        let _: &mut Self = self.set_min_interior_void_ratio(ratio);
+        self
+    }
+}
+
+/// Optional node-index accessor for `GhostDiffRegion`.
+impl GhostDiffRegion {
+    /// Returns the optional originating scene node index for this inspected region.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Originating node arena index if tied to a node.
+    #[must_use]
+    pub fn node_index(&self) -> Option<u32> {
+        let Self { node_index, .. } = self;
+        *node_index
+    }
+}
+
+/// Convenience predicates for `GhostPixelDiffReport`.
+impl GhostPixelDiffReport {
+    /// Returns `true` when zero mismatched pixels and zero `StaleGhostPixels` findings occurred.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the live framebuffer matched the fresh reference within tolerance.
+    #[must_use]
+    pub fn is_clean(&self) -> bool {
+        self.get_total_mismatched_pixels() == 0 && self.get_findings().is_empty()
     }
 }
 
@@ -687,6 +835,30 @@ impl fmt::Display for UiAnomalyReport {
 
 /// Unified UI logic anomaly audit engine across `App`, `SceneTree`, `DisplayList`, and `Framebuffer`.
 impl UiAnomalyAuditor {
+    /// Resolves the logical viewport size and merged window/signal safe-area insets for `app`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Active application runtime.
+    ///
+    /// # Returns
+    ///
+    /// - `(Size, SafeAreaInsets)` - Logical viewport size paired with effective safe-area insets.
+    #[must_use]
+    pub(crate) fn effective_viewport_and_safe_area(app: &App) -> (Size, SafeAreaInsets) {
+        let ws: WindowState = app.get_window_state();
+        let viewport: Size = Size::new(ws.get_logical_width(), ws.get_logical_height());
+        let ws_sa: SafeAreaInsets = ws.get_safe_area();
+        let sig_sa: SafeAreaInsets = app.safe_area_signal().get_untracked();
+        let safe_area: SafeAreaInsets = SafeAreaInsets::new(
+            ws_sa.get_top().max(sig_sa.get_top()),
+            ws_sa.get_right().max(sig_sa.get_right()),
+            ws_sa.get_bottom().max(sig_sa.get_bottom()),
+            ws_sa.get_left().max(sig_sa.get_left()),
+        );
+        (viewport, safe_area)
+    }
+
     /// Audits a live `App` across all enabled scene-tree rules (Rules 1-7) and active `DisplayList` Z-order (Rule 9).
     ///
     /// # Arguments
@@ -700,15 +872,8 @@ impl UiAnomalyAuditor {
     #[must_use]
     pub fn audit_app(app: &App, config: &UiAnomalyAuditConfig) -> UiAnomalyReport {
         let ws: WindowState = app.get_window_state();
-        let viewport: Size = Size::new(ws.get_logical_width(), ws.get_logical_height());
-        let ws_sa: SafeAreaInsets = ws.get_safe_area();
-        let sig_sa: SafeAreaInsets = app.safe_area_signal().get_untracked();
-        let safe_area: SafeAreaInsets = SafeAreaInsets::new(
-            ws_sa.get_top().max(sig_sa.get_top()),
-            ws_sa.get_right().max(sig_sa.get_right()),
-            ws_sa.get_bottom().max(sig_sa.get_bottom()),
-            ws_sa.get_left().max(sig_sa.get_left()),
-        );
+        let (viewport, safe_area): (Size, SafeAreaInsets) =
+            Self::effective_viewport_and_safe_area(app);
         let clear_color: Color = app.get_config().get_clear_color();
         let frame_id: u64 = app.get_renderer().get_frame_index();
         let use_native: bool = app.platform_kind() != PlatformKind::Headless;
@@ -778,6 +943,12 @@ impl UiAnomalyAuditor {
                     }
                 });
             }
+        }
+        if config.get_check_stale_ghost_pixels()
+            && let Ok(ghost_report) =
+                Self::audit_framebuffer_ghost_pixels(app, config.get_ghost_channel_tolerance())
+        {
+            findings.extend(ghost_report.findings);
         }
         UiAnomalyReport::from_findings(frame_id, scene_rev, viewport, nodes_scanned, findings)
     }
@@ -1016,7 +1187,7 @@ impl UiAnomalyAuditor {
                 ));
             };
             let px: &[u8] = frame_pixels.get_pixels();
-            (Self::fnv1a_bytes(px), px.to_vec())
+            (AiSchemaProtocol::fnv1a_bytes_64(px), px.to_vec())
         };
         let before_rev: u64 = app
             .get_scene()
@@ -1053,7 +1224,7 @@ impl UiAnomalyAuditor {
             };
             let px: &[u8] = framebuffer_primary.get_pixels();
             let diff: usize = Self::count_changed_rgba_pixels(&before_pixels, px);
-            (Self::fnv1a_bytes(px), diff)
+            (AiSchemaProtocol::fnv1a_bytes_64(px), diff)
         };
         let after_rev: u64 = app
             .get_scene()
@@ -2255,6 +2426,22 @@ impl UiAnomalyAuditor {
                 config.get_max_top_blank_void(),
             );
             findings.extend(void_findings);
+        }
+        if config.get_check_orphan_input_action_button() {
+            let orphan_findings: Vec<UiAnomalyFinding> = Self::audit_orphan_input_action_buttons(
+                tree,
+                config.get_max_orphan_input_button_gap(),
+            );
+            findings.extend(orphan_findings);
+        }
+        if config.get_check_interior_blank_void() {
+            let interior_findings: Vec<UiAnomalyFinding> = Self::audit_interior_blank_voids(
+                tree,
+                base_bg,
+                config.get_max_interior_blank_void(),
+                config.get_min_interior_void_ratio(),
+            );
+            findings.extend(interior_findings);
         }
     }
 
@@ -4035,23 +4222,1048 @@ impl UiAnomalyAuditor {
         )
     }
 
-    /// Computes a deterministic 64-bit FNV-1a digest over `bytes`.
+    /// Renders a fresh full-redraw software reference `Framebuffer` from `app`'s current `SceneTree` bypassing incremental fragment caches and prior frame pixels.
     ///
     /// # Arguments
     ///
-    /// - `&[u8]` - Input byte slice.
+    /// - `&App` - Application runtime after layout/render.
     ///
     /// # Returns
     ///
-    /// - `u64` - Deterministic FNV-1a hash.
+    /// - `Option<Framebuffer>` - Freshly rasterized RGBA8 framebuffer matching `app`'s physical backing size, or `None` when dimensions are zero or scene read fails.
     #[must_use]
-    fn fnv1a_bytes(bytes: &[u8]) -> u64 {
-        let mut hash: u64 = ANOMALY_FNV1A_OFFSET_BASIS;
-        for &byte in bytes {
-            hash ^= byte as u64;
-            hash = hash.wrapping_mul(ANOMALY_FNV1A_PRIME);
+    pub fn render_fresh_reference_framebuffer(app: &App) -> Option<Framebuffer> {
+        let ws: WindowState = app.get_window_state();
+        let (phys_w, phys_h): (u32, u32) = match app.get_renderer().framebuffer() {
+            Some(fb) if fb.get_width() > 0 && fb.get_height() > 0 => {
+                (fb.get_width(), fb.get_height())
+            }
+            _ => (ws.get_physical_width(), ws.get_physical_height()),
+        };
+        if phys_w == 0 || phys_h == 0 {
+            return None;
         }
-        hash
+        let scale: f32 = ws.get_scale_factor();
+        let safe_scale: f32 = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        let viewport: Size = Size::new(ws.get_logical_width(), ws.get_logical_height());
+        let clear_color: Color = app.get_config().get_clear_color();
+        let use_native: bool = app.platform_kind() != PlatformKind::Headless;
+        let mut sw_cfg: RenderConfig = app.get_renderer().get_config();
+        let _: &mut RenderConfig = sw_cfg
+            .set_mode(RenderMode::Software)
+            .set_direct_gpu_present(false);
+        let font_provider: NativeSystemFont = app
+            .get_renderer()
+            .get_font_service()
+            .get_font_provider()
+            .clone();
+        SystemFontInfo::with_native_text_metrics(use_native, safe_scale, || {
+            let dl_opt: Option<DisplayList> = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let mut dl: DisplayList = DisplayList::default();
+                    PaintPass::build(tree, viewport, safe_scale, clear_color, &mut dl);
+                    Some(dl)
+                },
+                None,
+            );
+            let dl: DisplayList = dl_opt?;
+            let mut sw: SoftwareRenderer =
+                SoftwareRenderer::with_font_provider(phys_w, phys_h, sw_cfg, font_provider);
+            let (_, _): (usize, usize) =
+                sw.render_with_physical_size(&dl, DamageRegion::full(), Some((phys_w, phys_h)));
+            Some(sw.get_framebuffer().clone())
+        })
+    }
+
+    /// Collects visible logical screen rectangles for all `Text` and `Input` nodes in `app`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Application runtime to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(Option<u32>, String, Rect)>` - Tuple `(node_index, label_preview, screen_rect)` entries.
+    #[must_use]
+    pub(crate) fn collect_text_watch_rects(app: &App) -> Vec<(Option<u32>, String, Rect)> {
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut out: Vec<(Option<u32>, String, Rect)> = Vec::new();
+                Self::collect_text_watch_rects_node(
+                    tree,
+                    tree.get_root(),
+                    Point::new(0.0, 0.0),
+                    &mut out,
+                );
+                out
+            },
+            Vec::new(),
+        )
+    }
+
+    /// Recursively gathers visible `Text` and `Input` screen rectangles for ghost-pixel inspection.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Current scene node handle.
+    /// - `Point` - Accumulated ancestor scroll offset.
+    /// - `&mut Vec<(Option<u32>, String, Rect)>` - Output list of watched rectangles.
+    fn collect_text_watch_rects_node(
+        tree: &SceneTree,
+        node_id: NodeId,
+        scroll_offset: Point,
+        out: &mut Vec<(Option<u32>, String, Rect)>,
+    ) {
+        let Some(node) = tree.get_node(node_id) else {
+            return;
+        };
+        let layout: LayoutStyle = node.style_ref().get_layout();
+        let paint: PaintStyle = node.style_ref().get_paint();
+        if layout.get_display() == Display::None || paint.get_opacity() <= 0.0 {
+            return;
+        }
+        let is_top: bool =
+            matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed;
+        let eff_scroll: Point = if is_top {
+            Point::new(0.0, 0.0)
+        } else {
+            scroll_offset
+        };
+        let layout_box: LayoutBox = node.get_layout_box();
+        let raw_b: Rect = layout_box.get_bounds();
+        let screen: Rect = Rect::new(
+            raw_b.get_x() - eff_scroll.get_x(),
+            raw_b.get_y() - eff_scroll.get_y(),
+            raw_b.get_width(),
+            raw_b.get_height(),
+        );
+        if screen.get_width() > 0.0 && screen.get_height() > 0.0 {
+            match node.get_kind() {
+                NodeKind::Text(content) => {
+                    out.push((
+                        Some(node_id.get_index()),
+                        Self::truncate_preview(content),
+                        screen,
+                    ));
+                }
+                NodeKind::Input(input_state) => {
+                    let preview: String = if input_state.get_password() {
+                        AI_SCHEMA_REDACTED_VALUE.to_string()
+                    } else {
+                        Self::truncate_preview(input_state.get_value())
+                    };
+                    out.push((Some(node_id.get_index()), preview, screen));
+                }
+                _ => {}
+            }
+        }
+        let child_scroll: Point = Point::new(
+            eff_scroll.get_x() + layout_box.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + layout_box.get_scroll_offset().get_y(),
+        );
+        for child_id in tree.children_iter(node_id) {
+            Self::collect_text_watch_rects_node(tree, child_id, child_scroll, out);
+        }
+    }
+
+    /// Computes `(mismatched_pixels, stale_from_before_pixels, max_channel_delta)` over physical pixel bounds `[x0..x1, y0..y1)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&[u8]>` - Optional pre-update RGBA8 pixel slice.
+    /// - `&[u8]` - Actual post-update RGBA8 pixel slice.
+    /// - `&[u8]` - Expected fresh-reference RGBA8 pixel slice.
+    /// - `(u32, u32, u32, u32, u32)` - Tuple `(stride_w, x0, y0, x1, y1)` clamped to framebuffer bounds.
+    /// - `u8` - Maximum allowed per-channel absolute difference.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, usize, u8)` - Tuple `(mismatched_pixels, stale_from_before_pixels, max_channel_delta)`.
+    #[must_use]
+    fn diff_rgba_physical_rect(
+        before: Option<&[u8]>,
+        actual: &[u8],
+        expected: &[u8],
+        span: (u32, u32, u32, u32, u32),
+        channel_tolerance: u8,
+    ) -> (usize, usize, u8) {
+        let (stride_w, x0, y0, x1, y1): (u32, u32, u32, u32, u32) = span;
+        let mut mismatched: usize = 0;
+        let mut stale: usize = 0;
+        let mut max_delta: u8 = 0;
+        let has_before: bool = before
+            .map(|buf: &[u8]| buf.len() == actual.len())
+            .unwrap_or(false);
+        let before_slice: &[u8] = if has_before {
+            before.unwrap_or(&[])
+        } else {
+            &[]
+        };
+        let row_stride: usize = (stride_w as usize).saturating_mul(4);
+        for py in y0..y1 {
+            let row_off: usize = (py as usize).saturating_mul(row_stride);
+            for px in x0..x1 {
+                let off: usize = row_off.saturating_add((px as usize).saturating_mul(4));
+                if off + 4 > actual.len() || off + 4 > expected.len() {
+                    continue;
+                }
+                let d0: u8 = actual[off].abs_diff(expected[off]);
+                let d1: u8 = actual[off + 1].abs_diff(expected[off + 1]);
+                let d2: u8 = actual[off + 2].abs_diff(expected[off + 2]);
+                let d3: u8 = actual[off + 3].abs_diff(expected[off + 3]);
+                let delta: u8 = d0.max(d1).max(d2).max(d3);
+                if delta > max_delta {
+                    max_delta = delta;
+                }
+                if delta > channel_tolerance {
+                    mismatched = mismatched.saturating_add(1);
+                    if has_before {
+                        let b0: u8 = actual[off].abs_diff(before_slice[off]);
+                        let b1: u8 = actual[off + 1].abs_diff(before_slice[off + 1]);
+                        let b2: u8 = actual[off + 2].abs_diff(before_slice[off + 2]);
+                        let b3: u8 = actual[off + 3].abs_diff(before_slice[off + 3]);
+                        let before_delta: u8 = b0.max(b1).max(b2).max(b3);
+                        if before_delta <= channel_tolerance || before_delta < delta {
+                            stale = stale.saturating_add(1);
+                        }
+                    }
+                }
+            }
+        }
+        (mismatched, stale, max_delta)
+    }
+
+    /// Compares `actual` against a fresh `expected` framebuffer across `watch_rects` and the full surface to detect stale ghost pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&Framebuffer>` - Optional pre-update framebuffer used to prove mismatched pixels retained prior ink.
+    /// - `&Framebuffer` - Live rendered framebuffer under verification.
+    /// - `&Framebuffer` - Expected fresh full-redraw reference framebuffer.
+    /// - `&[(Option<u32>, String, Rect)]` - Watched logical `(node_index, label, bounds)` rectangles.
+    /// - `(f32, u8, u64)` - Tuple `(scale_factor, channel_tolerance, frame_id)`.
+    ///
+    /// # Returns
+    ///
+    /// - `GhostPixelDiffReport` - Per-region and full-frame ghost-pixel diagnostic report.
+    #[must_use]
+    pub fn compare_framebuffers_for_ghost_pixels(
+        before: Option<&Framebuffer>,
+        actual: &Framebuffer,
+        expected: &Framebuffer,
+        watch_rects: &[(Option<u32>, String, Rect)],
+        opts: (f32, u8, u64),
+    ) -> GhostPixelDiffReport {
+        let (raw_scale, channel_tolerance, frame_id): (f32, u8, u64) = opts;
+        let scale: f32 = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale
+        } else {
+            1.0
+        };
+        let aw: u32 = actual.get_width();
+        let ah: u32 = actual.get_height();
+        let ew: u32 = expected.get_width();
+        let eh: u32 = expected.get_height();
+        let mut regions: Vec<GhostDiffRegion> = Vec::new();
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        if aw != ew || ah != eh {
+            let total_px: usize = (aw.max(ew) as usize).saturating_mul(ah.max(eh) as usize);
+            let bounds: AiRect = AiRect::new(
+                0.0,
+                0.0,
+                (aw.max(ew) as f32) / scale,
+                (ah.max(eh) as f32) / scale,
+            );
+            findings.push(UiAnomalyFinding::new(
+                UiAnomalyRule::StaleGhostPixels,
+                UiAnomalySeverity::Error,
+                None,
+                None,
+                bounds,
+                format!(
+                    "Framebuffer dimensions diverged from fresh reference: actual={aw}x{ah} expected={ew}x{eh}"
+                ),
+            ));
+            return GhostPixelDiffReport {
+                frame_id,
+                physical_width: aw,
+                physical_height: ah,
+                scale_factor: scale,
+                inspected_rects: watch_rects.len(),
+                total_mismatched_pixels: total_px,
+                total_stale_pixels: 0,
+                max_channel_delta: u8::MAX,
+                regions,
+                findings,
+            };
+        }
+        let before_px: Option<&[u8]> = before.and_then(|fb: &Framebuffer| {
+            if fb.get_width() == aw && fb.get_height() == ah {
+                Some(fb.get_pixels().as_slice())
+            } else {
+                None
+            }
+        });
+        let actual_px: &[u8] = actual.get_pixels().as_slice();
+        let expected_px: &[u8] = expected.get_pixels().as_slice();
+        let mut flagged_region_diff: bool = false;
+        for (node_idx, label, rect) in watch_rects.iter() {
+            let pad: f32 = 2.0;
+            let x0: u32 = (((rect.get_x() - pad) * scale).floor().max(0.0) as u32).min(aw);
+            let y0: u32 = (((rect.get_y() - pad) * scale).floor().max(0.0) as u32).min(ah);
+            let x1: u32 = (((rect.right() + pad) * scale).ceil().max(0.0) as u32).min(aw);
+            let y1: u32 = (((rect.bottom() + pad) * scale).ceil().max(0.0) as u32).min(ah);
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let (mismatched, stale, max_delta): (usize, usize, u8) = Self::diff_rgba_physical_rect(
+                before_px,
+                actual_px,
+                expected_px,
+                (aw, x0, y0, x1, y1),
+                channel_tolerance,
+            );
+            let ai_rect: AiRect = AiRect::from_rect(*rect);
+            if mismatched > 0 {
+                flagged_region_diff = true;
+                regions.push(GhostDiffRegion::new(
+                    *node_idx,
+                    label.clone(),
+                    ai_rect,
+                    mismatched,
+                    stale,
+                    max_delta,
+                ));
+                findings.push(UiAnomalyFinding::new(
+                    UiAnomalyRule::StaleGhostPixels,
+                    UiAnomalySeverity::Error,
+                    *node_idx,
+                    None,
+                    ai_rect,
+                    format!(
+                        "Stale/ghost pixels detected in region '{}': mismatched_pixels={mismatched} stale_from_before={stale} max_channel_delta={max_delta} (tol={channel_tolerance})",
+                        label
+                    ),
+                ));
+            }
+        }
+        let (full_mismatched, full_stale, full_max_delta): (usize, usize, u8) =
+            Self::diff_rgba_physical_rect(
+                before_px,
+                actual_px,
+                expected_px,
+                (aw, 0, 0, aw, ah),
+                channel_tolerance,
+            );
+        if full_mismatched > 0 && !flagged_region_diff {
+            let full_bounds: AiRect =
+                AiRect::new(0.0, 0.0, (aw as f32) / scale, (ah as f32) / scale);
+            regions.push(GhostDiffRegion::new(
+                None,
+                ANOMALY_GHOST_FULL_VIEWPORT_LABEL.to_string(),
+                full_bounds,
+                full_mismatched,
+                full_stale,
+                full_max_delta,
+            ));
+            findings.push(UiAnomalyFinding::new(
+                UiAnomalyRule::StaleGhostPixels,
+                UiAnomalySeverity::Error,
+                None,
+                None,
+                full_bounds,
+                format!(
+                    "Stale/ghost pixels detected outside watched text rects: mismatched_pixels={full_mismatched} stale_from_before={full_stale} max_channel_delta={full_max_delta} (tol={channel_tolerance})"
+                ),
+            ));
+        }
+        GhostPixelDiffReport {
+            frame_id,
+            physical_width: aw,
+            physical_height: ah,
+            scale_factor: scale,
+            inspected_rects: watch_rects.len(),
+            total_mismatched_pixels: full_mismatched,
+            total_stale_pixels: full_stale,
+            max_channel_delta: full_max_delta,
+            regions,
+            findings,
+        }
+    }
+
+    /// Compares `app`'s current software/readback framebuffer against a fresh full-redraw reference framebuffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&App` - Application runtime after rendering.
+    /// - `u8` - Maximum allowed per-channel RGBA8 difference.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GhostPixelDiffReport, AutomationError>` - Ghost-pixel diff report or runtime error when no framebuffer is attached.
+    pub fn audit_framebuffer_ghost_pixels(
+        app: &App,
+        channel_tolerance: u8,
+    ) -> Result<GhostPixelDiffReport, AutomationError> {
+        let Some(actual) = app.get_renderer().framebuffer() else {
+            return Err(AutomationError::RuntimeError(
+                ERR_NO_FRAMEBUFFER.to_string(),
+            ));
+        };
+        let Some(expected) = Self::render_fresh_reference_framebuffer(app) else {
+            return Err(AutomationError::RuntimeError(
+                ERR_NO_FRAMEBUFFER.to_string(),
+            ));
+        };
+        let watch_rects: Vec<(Option<u32>, String, Rect)> = Self::collect_text_watch_rects(app);
+        let scale: f32 = app.get_window_state().get_scale_factor();
+        let frame_id: u64 = app.get_renderer().get_frame_index();
+        Ok(Self::compare_framebuffers_for_ghost_pixels(
+            None,
+            actual,
+            &expected,
+            &watch_rects,
+            (scale, channel_tolerance, frame_id),
+        ))
+    }
+
+    /// Snapshots pre-update text bounds and framebuffer, runs `mutate`, steps one frame, and verifies zero stale ghost pixels remain relative to a fresh full redraw.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut App` - Mutable application runtime with a software/readback framebuffer.
+    /// - `u8` - Maximum allowed per-channel RGBA8 difference.
+    /// - `MutateFn` - Closure updating reactive state or scene content.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GhostPixelDiffReport, AutomationError>` - Diff report inspecting union of pre- and post-update text rects plus full viewport.
+    pub fn audit_update_no_ghost_pixels<MutateFn>(
+        app: &mut App,
+        channel_tolerance: u8,
+        mutate: MutateFn,
+    ) -> Result<GhostPixelDiffReport, AutomationError>
+    where
+        MutateFn: FnOnce(&mut App),
+    {
+        let Some(before_fb) = app.get_renderer().framebuffer().cloned() else {
+            return Err(AutomationError::RuntimeError(
+                ERR_NO_FRAMEBUFFER.to_string(),
+            ));
+        };
+        let mut watch_rects: Vec<(Option<u32>, String, Rect)> = Self::collect_text_watch_rects(app);
+        mutate(app);
+        let _: FrameStats = app
+            .step_frame()
+            .map_err(|err: PlatformError| AutomationError::RuntimeError(err.to_string()))?;
+        let Some(after_fb) = app.get_renderer().framebuffer().cloned() else {
+            return Err(AutomationError::RuntimeError(
+                ERR_NO_FRAMEBUFFER.to_string(),
+            ));
+        };
+        let Some(expected_fb) = Self::render_fresh_reference_framebuffer(app) else {
+            return Err(AutomationError::RuntimeError(
+                ERR_NO_FRAMEBUFFER.to_string(),
+            ));
+        };
+        let after_rects: Vec<(Option<u32>, String, Rect)> = Self::collect_text_watch_rects(app);
+        for (node_idx, label, rect) in after_rects.into_iter() {
+            let duplicate: bool =
+                watch_rects
+                    .iter()
+                    .any(|(prev_idx, _, prev_rect): &(Option<u32>, String, Rect)| {
+                        *prev_idx == node_idx
+                            && (prev_rect.get_x() - rect.get_x()).abs() <= 0.5
+                            && (prev_rect.get_y() - rect.get_y()).abs() <= 0.5
+                            && (prev_rect.get_width() - rect.get_width()).abs() <= 0.5
+                            && (prev_rect.get_height() - rect.get_height()).abs() <= 0.5
+                    });
+            if !duplicate {
+                watch_rects.push((node_idx, label, rect));
+            }
+        }
+        let scale: f32 = app.get_window_state().get_scale_factor();
+        let frame_id: u64 = app.get_renderer().get_frame_index();
+        Ok(Self::compare_framebuffers_for_ghost_pixels(
+            Some(&before_fb),
+            &after_fb,
+            &expected_fb,
+            &watch_rects,
+            (scale, channel_tolerance, frame_id),
+        ))
+    }
+
+    /// Returns `true` when `node_id` is a single-line input control or compact single-line wrapper containing one.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Candidate child node handle.
+    /// - `Rect` - Screen-space bounding rectangle of `node_id`.
+    /// - `usize` - Remaining recursion depth bound.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `node_id` represents a single-line input control.
+    #[must_use]
+    fn is_single_line_input_control(
+        tree: &SceneTree,
+        node_id: NodeId,
+        screen: Rect,
+        depth: usize,
+    ) -> bool {
+        let Some(node) = tree.get_node(node_id) else {
+            return false;
+        };
+        if screen.get_width() <= 0.0 || screen.get_height() <= 0.0 {
+            return false;
+        }
+        match node.get_kind() {
+            NodeKind::Input(input_state) => !input_state.get_multiline(),
+            NodeKind::View if depth > 0 && screen.get_height() <= ANOMALY_ORPHAN_MAX_INPUT_H => {
+                let mut found_input: usize = 0;
+                for child_id in tree.children_iter(node_id) {
+                    let Some(child) = tree.get_node(child_id) else {
+                        continue;
+                    };
+                    let cb: Rect = child.get_layout_box().get_bounds();
+                    if Self::is_single_line_input_control(tree, child_id, cb, depth - 1) {
+                        found_input = found_input.saturating_add(1);
+                    }
+                }
+                found_input == 1
+            }
+            _ => false,
+        }
+    }
+
+    /// Returns `true` when `node_id` is a compact single action button eligible for inline input trailing-slot placement.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Candidate sibling node handle.
+    /// - `Rect` - Screen-space bounding rectangle of `node_id`.
+    /// - `usize` - Remaining wrapper depth bound.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `node_id` represents a single compact action button.
+    #[must_use]
+    fn is_compact_action_button(
+        tree: &SceneTree,
+        node_id: NodeId,
+        screen: Rect,
+        depth: usize,
+    ) -> bool {
+        let Some(node) = tree.get_node(node_id) else {
+            return false;
+        };
+        if screen.get_width() < 16.0
+            || screen.get_height() < 16.0
+            || screen.get_height() > ANOMALY_ORPHAN_MAX_BUTTON_H
+        {
+            return false;
+        }
+        if matches!(
+            node.get_kind(),
+            NodeKind::Input(_) | NodeKind::ScrollView | NodeKind::Portal | NodeKind::Fragment
+        ) {
+            return false;
+        }
+        if let Some(a11y) = node.a11y_props_ref() {
+            match a11y.get_role() {
+                A11yRole::Button => return true,
+                A11yRole::Checkbox
+                | A11yRole::Switch
+                | A11yRole::Slider
+                | A11yRole::TextInput
+                | A11yRole::Link
+                | A11yRole::Tab => return false,
+                _ => {}
+            }
+        }
+        let paint: &PaintStyle = node.style_ref().paint_ref();
+        let clickable: bool = paint.get_cursor() == CursorIcon::Pointer
+            || node
+                .get_handlers()
+                .handler_for(&EventKind::Click(Point::default()))
+                .is_some();
+        if clickable && matches!(node.get_kind(), NodeKind::View) {
+            let mut inner_buttons: usize = 0;
+            for cid in tree.children_iter(node_id) {
+                if let Some(cn) = tree.get_node(cid)
+                    && Self::is_interactive_node(cn)
+                {
+                    inner_buttons = inner_buttons.saturating_add(1);
+                }
+            }
+            return inner_buttons == 0;
+        }
+        if depth > 0
+            && matches!(node.get_kind(), NodeKind::View)
+            && tree.child_count(node_id) == 1
+            && let Some(only_child) = tree.first_child(node_id)
+            && let Some(cn) = tree.get_node(only_child)
+        {
+            return Self::is_compact_action_button(
+                tree,
+                only_child,
+                cn.get_layout_box().get_bounds(),
+                depth - 1,
+            );
+        }
+        false
+    }
+
+    /// Audits a laid-out `SceneTree` for wrapped or stacked orphan action buttons placed on a separate line directly below a single-line input.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Laid-out retained scene tree.
+    /// - `f32` - Maximum vertical gap in logical pixels between input bottom and button top.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - Detected `OrphanInputActionButton` findings.
+    #[must_use]
+    pub fn audit_orphan_input_action_buttons(
+        tree: &SceneTree,
+        max_gap_px: f32,
+    ) -> Vec<UiAnomalyFinding> {
+        let gap_limit: f32 = if max_gap_px.is_finite() && max_gap_px > 0.0 {
+            max_gap_px
+        } else {
+            ANOMALY_DEFAULT_MAX_ORPHAN_INPUT_BTN_GAP
+        };
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        Self::scan_orphan_input_buttons(
+            tree,
+            tree.get_root(),
+            Point::new(0.0, 0.0),
+            gap_limit,
+            &mut findings,
+        );
+        findings
+    }
+
+    /// Recursively inspects sibling containers for action buttons dropped onto a line directly below a single-line input.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Container node handle.
+    /// - `Point` - Accumulated ancestor scroll offset.
+    /// - `f32` - Maximum vertical gap in logical pixels.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn scan_orphan_input_buttons(
+        tree: &SceneTree,
+        node_id: NodeId,
+        scroll_offset: Point,
+        max_gap_px: f32,
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        let Some(node) = tree.get_node(node_id) else {
+            return;
+        };
+        let layout: LayoutStyle = node.style_ref().get_layout();
+        let paint: PaintStyle = node.style_ref().get_paint();
+        if layout.get_display() == Display::None || paint.get_opacity() <= 0.0 {
+            return;
+        }
+        let is_top: bool =
+            matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed;
+        let eff_scroll: Point = if is_top {
+            Point::new(0.0, 0.0)
+        } else {
+            scroll_offset
+        };
+        let layout_box: LayoutBox = node.get_layout_box();
+        let child_scroll: Point = Point::new(
+            eff_scroll.get_x() + layout_box.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + layout_box.get_scroll_offset().get_y(),
+        );
+        let is_row: bool = layout.get_display() == Display::Flex
+            && matches!(
+                layout.get_flex_direction(),
+                FlexDirection::Row | FlexDirection::RowReverse
+            );
+        if tree.child_count(node_id) >= 2 {
+            let mut visible_children: Vec<(NodeId, Rect, bool, bool)> = Vec::new();
+            let mut input_count: usize = 0;
+            for cid in tree.children_iter(node_id) {
+                let Some(cn) = tree.get_node(cid) else {
+                    continue;
+                };
+                let c_lay: LayoutStyle = cn.style_ref().get_layout();
+                let c_paint: PaintStyle = cn.style_ref().get_paint();
+                if c_lay.get_display() == Display::None
+                    || c_paint.get_opacity() <= 0.0
+                    || c_lay.get_position() != Position::Relative
+                {
+                    continue;
+                }
+                let raw: Rect = cn.get_layout_box().get_bounds();
+                if raw.get_width() <= 0.0 || raw.get_height() <= 0.0 {
+                    continue;
+                }
+                let screen: Rect = Rect::new(
+                    raw.get_x() - child_scroll.get_x(),
+                    raw.get_y() - child_scroll.get_y(),
+                    raw.get_width(),
+                    raw.get_height(),
+                );
+                let is_input: bool = Self::is_single_line_input_control(tree, cid, screen, 2);
+                let is_any_input: bool = is_input || matches!(cn.get_kind(), NodeKind::Input(_));
+                if is_any_input {
+                    input_count = input_count.saturating_add(1);
+                }
+                let is_btn: bool =
+                    !is_any_input && Self::is_compact_action_button(tree, cid, screen, 1);
+                visible_children.push((cid, screen, is_input, is_btn));
+            }
+            if input_count > 0 && (is_row || input_count == 1) {
+                for pair in visible_children.windows(2) {
+                    let (inp_id, inp_rect, inp_ok, _): (NodeId, Rect, bool, bool) = pair[0];
+                    let (btn_id, btn_rect, _, btn_ok): (NodeId, Rect, bool, bool) = pair[1];
+                    if !inp_ok || !btn_ok {
+                        continue;
+                    }
+                    let v_gap: f32 = btn_rect.get_y() - inp_rect.bottom();
+                    let below_input: bool = v_gap >= -2.0 && v_gap <= max_gap_px;
+                    let horiz_overlap: bool = btn_rect.right() > inp_rect.get_x() - 4.0
+                        && btn_rect.get_x() < inp_rect.right() + 4.0;
+                    let compact_width: bool = is_row || btn_rect.get_width() < 240.0;
+                    if below_input && horiz_overlap && compact_width {
+                        let parent_kind: &str = if is_row {
+                            ANOMALY_CONTAINER_ROW
+                        } else {
+                            ANOMALY_CONTAINER_COLUMN
+                        };
+                        findings.push(UiAnomalyFinding::new(
+                            UiAnomalyRule::OrphanInputActionButton,
+                            UiAnomalySeverity::Error,
+                            Some(btn_id.get_index()),
+                            Some(inp_id.get_index()),
+                            AiRect::from_rect(btn_rect),
+                            format!(
+                                "Orphan action button #{} sits on a separate line {:.1}px directly below single-line input #{} inside {} container #{}; move it into the input's inline trailing slot",
+                                btn_id.get_index(),
+                                v_gap.max(0.0),
+                                inp_id.get_index(),
+                                parent_kind,
+                                node_id.get_index()
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        for child_id in tree.children_iter(node_id) {
+            Self::scan_orphan_input_buttons(tree, child_id, child_scroll, max_gap_px, findings);
+        }
+    }
+
+    /// Collects vertical `[y0, y1]` intervals of visible leaf content descendants inside a card's inner rectangle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Current descendant node handle.
+    /// - `Point` - Accumulated ancestor scroll offset.
+    /// - `(f32, f32)` - Card inner vertical clamp `(inner_top, inner_bottom)`.
+    /// - `&mut Vec<(f32, f32)>` - Output interval buffer.
+    fn collect_card_content_y_spans(
+        tree: &SceneTree,
+        node_id: NodeId,
+        scroll_offset: Point,
+        inner_y: (f32, f32),
+        spans: &mut Vec<(f32, f32)>,
+    ) {
+        let Some(node) = tree.get_node(node_id) else {
+            return;
+        };
+        let layout: LayoutStyle = node.style_ref().get_layout();
+        let paint: PaintStyle = node.style_ref().get_paint();
+        if layout.get_display() == Display::None
+            || paint.get_opacity() <= 0.0
+            || matches!(node.get_kind(), NodeKind::Portal)
+            || layout.get_position() == Position::Fixed
+        {
+            return;
+        }
+        let layout_box: LayoutBox = node.get_layout_box();
+        let raw: Rect = layout_box.get_bounds();
+        let y0: f32 = raw.get_y() - scroll_offset.get_y();
+        let y1: f32 = y0 + raw.get_height();
+        let child_count: usize = tree.child_count(node_id);
+        let is_leaf_content: bool = match node.get_kind() {
+            NodeKind::Text(txt) => !txt.trim().is_empty(),
+            NodeKind::Input(_) | NodeKind::Image(_) | NodeKind::Canvas(_) => true,
+            NodeKind::View => {
+                child_count == 0
+                    && (paint.get_border().get_width() > 0.0
+                        || paint
+                            .background_color()
+                            .map(|col: Color| col.get_alpha() >= ANOMALY_INTERIOR_VOID_MIN_BG_ALPHA)
+                            .unwrap_or(false))
+            }
+            _ => false,
+        };
+        if is_leaf_content && raw.get_width() > 0.0 && raw.get_height() > 0.0 {
+            let cy0: f32 = y0.max(inner_y.0).min(inner_y.1);
+            let cy1: f32 = y1.max(inner_y.0).min(inner_y.1);
+            if cy1 > cy0 {
+                spans.push((cy0, cy1));
+            }
+        }
+        if child_count == 0 {
+            return;
+        }
+        let child_scroll: Point = Point::new(
+            scroll_offset.get_x() + layout_box.get_scroll_offset().get_x(),
+            scroll_offset.get_y() + layout_box.get_scroll_offset().get_y(),
+        );
+        for cid in tree.children_iter(node_id) {
+            Self::collect_card_content_y_spans(tree, cid, child_scroll, inner_y, spans);
+        }
+    }
+
+    /// Returns `true` when `root` contains any visible `ScrollView`, `Image`, or `Canvas` descendant.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Card node handle whose descendants are inspected.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether a dynamic media/scroll surface fills or manages this subtree.
+    #[must_use]
+    fn subtree_has_media_or_scroll(tree: &SceneTree, root: NodeId) -> bool {
+        let mut stack: Vec<NodeId> = tree.children_iter(root).collect();
+        while let Some(cid) = stack.pop() {
+            let Some(node) = tree.get_node(cid) else {
+                continue;
+            };
+            let layout: LayoutStyle = node.style_ref().get_layout();
+            if layout.get_display() == Display::None
+                || node.style_ref().get_paint().get_opacity() <= 0.0
+            {
+                continue;
+            }
+            if matches!(
+                node.get_kind(),
+                NodeKind::ScrollView | NodeKind::Canvas(_) | NodeKind::Image(_)
+            ) || layout.get_overflow() == Overflow::Scroll
+            {
+                return true;
+            }
+            stack.extend(tree.children_iter(cid));
+        }
+        false
+    }
+
+    /// Audits a laid-out `SceneTree` for large unexplained interior vertical blank voids inside styled container cards.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Laid-out retained scene tree.
+    /// - `Color` - Opaque surface clear color for ancestor background compositing.
+    /// - `f32` - Maximum allowed empty vertical interior gap in logical pixels.
+    /// - `f32` - Minimum fraction of card inner height occupied by the gap before flagging.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<UiAnomalyFinding>` - Detected `InteriorBlankVoid` findings.
+    #[must_use]
+    pub fn audit_interior_blank_voids(
+        tree: &SceneTree,
+        base_bg: Color,
+        max_void_px: f32,
+        min_ratio: f32,
+    ) -> Vec<UiAnomalyFinding> {
+        let void_limit: f32 = if max_void_px.is_finite() && max_void_px > 0.0 {
+            max_void_px
+        } else {
+            ANOMALY_DEFAULT_MAX_INTERIOR_BLANK_VOID
+        };
+        let ratio_limit: f32 = if min_ratio.is_finite() && min_ratio > 0.0 && min_ratio <= 1.0 {
+            min_ratio
+        } else {
+            ANOMALY_DEFAULT_MIN_INTERIOR_VOID_RATIO
+        };
+        let mut findings: Vec<UiAnomalyFinding> = Vec::new();
+        Self::scan_interior_blank_voids(
+            tree,
+            tree.get_root(),
+            Point::new(0.0, 0.0),
+            base_bg,
+            (void_limit, ratio_limit),
+            &mut findings,
+        );
+        findings
+    }
+
+    /// Recursively evaluates styled card nodes for oversized leading, between-item, or trailing vertical blank voids.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Current scene node handle.
+    /// - `Point` - Accumulated ancestor scroll offset.
+    /// - `Color` - Effective inherited background color.
+    /// - `(f32, f32)` - Thresholds `(max_void_px, min_ratio)`.
+    /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
+    fn scan_interior_blank_voids(
+        tree: &SceneTree,
+        node_id: NodeId,
+        scroll_offset: Point,
+        parent_bg: Color,
+        thresholds: (f32, f32),
+        findings: &mut Vec<UiAnomalyFinding>,
+    ) {
+        let (max_void_px, min_ratio): (f32, f32) = thresholds;
+        let Some(node) = tree.get_node(node_id) else {
+            return;
+        };
+        let layout: LayoutStyle = node.style_ref().get_layout();
+        let paint: PaintStyle = node.style_ref().get_paint();
+        if layout.get_display() == Display::None || paint.get_opacity() <= 0.0 {
+            return;
+        }
+        let is_top: bool =
+            matches!(node.get_kind(), NodeKind::Portal) || layout.get_position() == Position::Fixed;
+        let eff_scroll: Point = if is_top {
+            Point::new(0.0, 0.0)
+        } else {
+            scroll_offset
+        };
+        let layout_box: LayoutBox = node.get_layout_box();
+        let raw: Rect = layout_box.get_bounds();
+        let screen: Rect = Rect::new(
+            raw.get_x() - eff_scroll.get_x(),
+            raw.get_y() - eff_scroll.get_y(),
+            raw.get_width(),
+            raw.get_height(),
+        );
+        let eff_bg: Color = Self::composite_node_background(&paint, paint.get_opacity(), parent_bg);
+        let child_scroll: Point = Point::new(
+            eff_scroll.get_x() + layout_box.get_scroll_offset().get_x(),
+            eff_scroll.get_y() + layout_box.get_scroll_offset().get_y(),
+        );
+        let has_distinct_bg: bool = paint
+            .background_color()
+            .map(|col: Color| {
+                col.get_alpha() >= ANOMALY_INTERIOR_VOID_MIN_BG_ALPHA && eff_bg != parent_bg
+            })
+            .unwrap_or(false);
+        let is_card: bool = node_id != tree.get_root()
+            && matches!(node.get_kind(), NodeKind::View)
+            && layout.get_overflow() != Overflow::Scroll
+            && screen.get_width() >= ANOMALY_INTERIOR_VOID_MIN_CARD_W
+            && screen.get_height() >= max_void_px + ANOMALY_INTERIOR_VOID_EXTRA_H
+            && (paint.get_border().get_width() > 0.0 || has_distinct_bg)
+            && tree.child_count(node_id) > 0
+            && !Self::subtree_has_media_or_scroll(tree, node_id);
+        let mut flagged_here: bool = false;
+        if is_card {
+            let bw: f32 = paint.get_border().get_width().max(0.0);
+            let pad: Edges = layout.get_padding();
+            let inner_x: f32 = screen.get_x() + bw + pad.get_left().max(0.0);
+            let inner_top: f32 = screen.get_y() + bw + pad.get_top().max(0.0);
+            let inner_w: f32 = (screen.get_width()
+                - bw * 2.0
+                - pad.get_left().max(0.0)
+                - pad.get_right().max(0.0))
+            .max(0.0);
+            let inner_h: f32 = (screen.get_height()
+                - bw * 2.0
+                - pad.get_top().max(0.0)
+                - pad.get_bottom().max(0.0))
+            .max(0.0);
+            let inner_bottom: f32 = inner_top + inner_h;
+            if inner_w > 0.0 && inner_h > max_void_px {
+                let mut spans: Vec<(f32, f32)> = Vec::new();
+                for cid in tree.children_iter(node_id) {
+                    Self::collect_card_content_y_spans(
+                        tree,
+                        cid,
+                        child_scroll,
+                        (inner_top, inner_bottom),
+                        &mut spans,
+                    );
+                }
+                if !spans.is_empty() {
+                    spans.sort_by(|lhs: &(f32, f32), rhs: &(f32, f32)| lhs.0.total_cmp(&rhs.0));
+                    let mut merged: Vec<(f32, f32)> = Vec::with_capacity(spans.len());
+                    for (s0, s1) in spans.into_iter() {
+                        if let Some(last) = merged.last_mut()
+                            && s0 <= last.1 + 1.0
+                        {
+                            last.1 = last.1.max(s1);
+                        } else {
+                            merged.push((s0, s1));
+                        }
+                    }
+                    let mut best: (f32, f32, &'static str) =
+                        (0.0, inner_top, ANOMALY_VOID_LABEL_TRAILING);
+                    let lead_h: f32 = (merged[0].0 - inner_top).max(0.0);
+                    if lead_h > best.0 {
+                        best = (lead_h, inner_top, ANOMALY_VOID_LABEL_LEADING);
+                    }
+                    for pair in merged.windows(2) {
+                        let gap_h: f32 = (pair[1].0 - pair[0].1).max(0.0);
+                        if gap_h > best.0 {
+                            best = (gap_h, pair[0].1, ANOMALY_VOID_LABEL_BETWEEN);
+                        }
+                    }
+                    let last_end: f32 = merged[merged.len() - 1].1;
+                    let trail_h: f32 = (inner_bottom - last_end).max(0.0);
+                    if trail_h > best.0 {
+                        best = (trail_h, last_end, ANOMALY_VOID_LABEL_TRAILING);
+                    }
+                    let ratio: f32 = best.0 / inner_h;
+                    if best.0 > max_void_px && ratio >= min_ratio {
+                        flagged_here = true;
+                        findings.push(UiAnomalyFinding::new(
+                            UiAnomalyRule::InteriorBlankVoid,
+                            UiAnomalySeverity::Error,
+                            Some(node_id.get_index()),
+                            None,
+                            AiRect::new(inner_x, best.1, inner_w, best.0),
+                            format!(
+                                "Card #{} contains an oversized {} interior blank void of {:.1}px ({:.0}% of {:.1}px inner height; max {:.1}px, min_ratio {:.2})",
+                                node_id.get_index(),
+                                best.2,
+                                best.0,
+                                ratio * 100.0,
+                                inner_h,
+                                max_void_px,
+                                min_ratio
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        if !flagged_here {
+            for cid in tree.children_iter(node_id) {
+                Self::scan_interior_blank_voids(
+                    tree,
+                    cid,
+                    child_scroll,
+                    eff_bg,
+                    thresholds,
+                    findings,
+                );
+            }
+        }
     }
 
     /// Counts how many RGBA8 pixels differ between `before` and `after`.

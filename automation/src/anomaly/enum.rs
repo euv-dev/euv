@@ -36,6 +36,12 @@ pub enum UiAnomalyRule {
     IdleLayoutJitter,
     /// Main body content begins below an unexpectedly large empty top blank void.
     ExcessiveBlankVoid,
+    /// Stale ghost pixels or un-cleared previous text bounds remain in the framebuffer after a text or state update.
+    StaleGhostPixels,
+    /// Wrapped or stacked orphan action button sits on a separate line directly below a single-line input instead of inside its inline trailing slot.
+    OrphanInputActionButton,
+    /// Large unexplained interior blank void exists inside a styled container card between or after visible content.
+    InteriorBlankVoid,
 }
 
 /// Severity classification assigned to each `UiAnomalyFinding`.

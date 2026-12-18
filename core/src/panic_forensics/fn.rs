@@ -34,28 +34,26 @@ fn runtime_context_lock() -> &'static RwLock<InlineRuntimeContextState> {
     PANIC_RUNTIME_CONTEXT.get_or_init(|| RwLock::new(InlineRuntimeContextState::new_default()))
 }
 
-/// Acquires the runtime context for reading, waiting safely when bounded retries encounter contention.
-/// Guards never span await points, so the final blocking fallback cannot wait on a same-thread holder.
+/// Acquires the runtime context for reading without blocking inside a Tokio runtime or panic hook.
 ///
 /// # Returns
 ///
-/// - `RwLockReadGuard<'static, InlineRuntimeContextState>` - Acquired runtime context read guard.
+/// - `Option<RwLockReadGuard<'static, InlineRuntimeContextState>>` - Acquired read guard, or `None` under contention.
 #[cfg(any(debug_assertions, feature = "devtools"))]
-fn read_runtime_context() -> RwLockReadGuard<'static, InlineRuntimeContextState> {
-    safe_rwlock_read(runtime_context_lock())
-        .unwrap_or_else(|| runtime_context_lock().blocking_read())
+fn read_runtime_context() -> Option<RwLockReadGuard<'static, InlineRuntimeContextState>> {
+    try_safe_rwlock_read(runtime_context_lock())
+        .or_else(|| safe_rwlock_read(runtime_context_lock()))
 }
 
-/// Acquires the runtime context for writing, waiting safely when bounded retries encounter contention.
-/// Guards never span await points, so the final blocking fallback cannot wait on a same-thread holder.
+/// Acquires the runtime context for writing without blocking inside a Tokio runtime or panic hook.
 ///
 /// # Returns
 ///
-/// - `RwLockWriteGuard<'static, InlineRuntimeContextState>` - Acquired runtime context write guard.
+/// - `Option<RwLockWriteGuard<'static, InlineRuntimeContextState>>` - Acquired write guard, or `None` under contention.
 #[cfg(any(debug_assertions, feature = "devtools"))]
-fn write_runtime_context() -> RwLockWriteGuard<'static, InlineRuntimeContextState> {
-    safe_rwlock_write(runtime_context_lock())
-        .unwrap_or_else(|| runtime_context_lock().blocking_write())
+fn write_runtime_context() -> Option<RwLockWriteGuard<'static, InlineRuntimeContextState>> {
+    try_safe_rwlock_write(runtime_context_lock())
+        .or_else(|| safe_rwlock_write(runtime_context_lock()))
 }
 
 /// Returns the lazily initialized global panic forensics ring RwLock.
@@ -68,24 +66,22 @@ fn panic_ring_lock() -> &'static RwLock<VecDeque<PanicForensicsRecord>> {
     &PANIC_FORENSICS_RING
 }
 
-/// Acquires the panic ring for reading without reporting contention as an empty snapshot.
-/// Ring guards never span await points, so the final blocking fallback cannot wait on a same-thread holder.
+/// Acquires the panic ring for reading without ever invoking `blocking_read` inside a runtime or panic hook.
 ///
 /// # Returns
 ///
-/// - `RwLockReadGuard<'static, VecDeque<PanicForensicsRecord>>` - Acquired panic ring read guard.
-fn read_panic_ring() -> RwLockReadGuard<'static, VecDeque<PanicForensicsRecord>> {
-    safe_rwlock_read(panic_ring_lock()).unwrap_or_else(|| panic_ring_lock().blocking_read())
+/// - `Option<RwLockReadGuard<'static, VecDeque<PanicForensicsRecord>>>` - Acquired read guard, or `None` under contention.
+fn read_panic_ring() -> Option<RwLockReadGuard<'static, VecDeque<PanicForensicsRecord>>> {
+    try_safe_rwlock_read(panic_ring_lock()).or_else(|| safe_rwlock_read(panic_ring_lock()))
 }
 
-/// Acquires the panic ring for writing without dropping records when bounded retries encounter contention.
-/// Ring guards never span await points, so the final blocking fallback cannot wait on a same-thread holder.
+/// Acquires the panic ring for writing without ever invoking `blocking_write` inside a runtime or panic hook.
 ///
 /// # Returns
 ///
-/// - `RwLockWriteGuard<'static, VecDeque<PanicForensicsRecord>>` - Acquired panic ring write guard.
-fn write_panic_ring() -> RwLockWriteGuard<'static, VecDeque<PanicForensicsRecord>> {
-    safe_rwlock_write(panic_ring_lock()).unwrap_or_else(|| panic_ring_lock().blocking_write())
+/// - `Option<RwLockWriteGuard<'static, VecDeque<PanicForensicsRecord>>>` - Acquired write guard, or `None` under contention.
+fn write_panic_ring() -> Option<RwLockWriteGuard<'static, VecDeque<PanicForensicsRecord>>> {
+    try_safe_rwlock_write(panic_ring_lock()).or_else(|| safe_rwlock_write(panic_ring_lock()))
 }
 
 /// Formats the current system wall-clock time as an RFC3339 UTC timestamp string without external crates.
@@ -216,8 +212,9 @@ fn extract_hook_message(info: &PanicHookInfo<'_>) -> String {
 /// - `&str` - Concise event detail summary.
 #[cfg(any(debug_assertions, feature = "devtools"))]
 pub(crate) fn record_runtime_breadcrumb(kind: &str, detail: &str) {
-    let mut guard: RwLockWriteGuard<'static, InlineRuntimeContextState> = write_runtime_context();
-    guard.push_breadcrumb(kind, detail);
+    if let Some(mut guard) = write_runtime_context() {
+        guard.push_breadcrumb(kind, detail);
+    }
 }
 
 /// Updates viewport, scale factor, active route, theme, overlays, and frame sequence when `devtools` is enabled (zero-cost no-op in default production builds).
@@ -240,8 +237,9 @@ pub(crate) fn update_runtime_context(
 ) {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
-        let mut guard: RwLockWriteGuard<'static, InlineRuntimeContextState> =
-            write_runtime_context();
+        let Some(mut guard) = write_runtime_context() else {
+            return;
+        };
         if let Some(route_val) = active_route {
             guard.route_len = copy_utf8_truncated(route_val, &mut guard.route_buf);
             guard.push_breadcrumb(PANIC_BREADCRUMB_KIND_ROUTE, route_val);
@@ -333,7 +331,13 @@ pub(crate) fn record_window_event_breadcrumb(event: &WindowEvent) {
 pub(crate) fn snapshot_runtime_context() -> PanicRuntimeContext {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
-        read_runtime_context().to_owned_context()
+        read_runtime_context()
+            .map(
+                |guard: RwLockReadGuard<'static, InlineRuntimeContextState>| {
+                    guard.to_owned_context()
+                },
+            )
+            .unwrap_or_default()
     }
     #[cfg(not(any(debug_assertions, feature = "devtools")))]
     {
@@ -350,7 +354,13 @@ pub(crate) fn snapshot_runtime_context() -> PanicRuntimeContext {
 pub(crate) fn snapshot_runtime_breadcrumbs() -> Vec<RuntimeEventBreadcrumb> {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
-        read_runtime_context().snapshot_breadcrumbs()
+        read_runtime_context()
+            .map(
+                |guard: RwLockReadGuard<'static, InlineRuntimeContextState>| {
+                    guard.snapshot_breadcrumbs()
+                },
+            )
+            .unwrap_or_default()
     }
     #[cfg(not(any(debug_assertions, feature = "devtools")))]
     {
@@ -362,9 +372,9 @@ pub(crate) fn snapshot_runtime_breadcrumbs() -> Vec<RuntimeEventBreadcrumb> {
 pub(crate) fn reset_runtime_breadcrumbs() {
     #[cfg(any(debug_assertions, feature = "devtools"))]
     {
-        let mut guard: RwLockWriteGuard<'static, InlineRuntimeContextState> =
-            write_runtime_context();
-        *guard = InlineRuntimeContextState::new_default();
+        if let Some(mut guard) = write_runtime_context() {
+            *guard = InlineRuntimeContextState::new_default();
+        }
     }
 }
 
@@ -429,11 +439,12 @@ fn store_and_emit_panic_record(record: PanicForensicsRecord) {
             web_sys::console::error_1(&JsValue::from_str(&line_msg));
         }
     }
-    let mut ring: RwLockWriteGuard<'static, VecDeque<PanicForensicsRecord>> = write_panic_ring();
-    while ring.len() >= PANIC_FORENSICS_RING_CAPACITY {
-        let _: Option<PanicForensicsRecord> = ring.pop_front();
+    if let Some(mut ring) = write_panic_ring() {
+        while ring.len() >= PANIC_FORENSICS_RING_CAPACITY {
+            let _: Option<PanicForensicsRecord> = ring.pop_front();
+        }
+        ring.push_back(record);
     }
-    ring.push_back(record);
 }
 
 /// Captures a `PanicForensicsRecord` from a live `PanicHookInfo` with unconditional forced backtrace and runtime breadcrumbs.
@@ -514,7 +525,9 @@ pub(crate) fn is_panic_forensics_installed() -> bool {
 /// - `Option<PanicForensicsRecord>` - Most recent panic forensics record.
 #[must_use]
 pub(crate) fn latest_panic_forensics() -> Option<PanicForensicsRecord> {
-    read_panic_ring().back().cloned()
+    read_panic_ring().and_then(
+        |ring: RwLockReadGuard<'static, VecDeque<PanicForensicsRecord>>| ring.back().cloned(),
+    )
 }
 
 /// Returns a cloned snapshot of all retained `PanicForensicsRecord` entries in chronological order.
@@ -524,7 +537,13 @@ pub(crate) fn latest_panic_forensics() -> Option<PanicForensicsRecord> {
 /// - `Vec<PanicForensicsRecord>` - All retained panic forensics records.
 #[must_use]
 pub(crate) fn all_panic_forensics() -> Vec<PanicForensicsRecord> {
-    read_panic_ring().iter().cloned().collect()
+    read_panic_ring()
+        .map(
+            |ring: RwLockReadGuard<'static, VecDeque<PanicForensicsRecord>>| {
+                ring.iter().cloned().collect()
+            },
+        )
+        .unwrap_or_default()
 }
 
 /// Drains and returns all retained `PanicForensicsRecord` entries in chronological order.
@@ -534,7 +553,13 @@ pub(crate) fn all_panic_forensics() -> Vec<PanicForensicsRecord> {
 /// - `Vec<PanicForensicsRecord>` - Drained panic forensics records.
 #[must_use]
 pub(crate) fn drain_panic_forensics() -> Vec<PanicForensicsRecord> {
-    write_panic_ring().drain(..).collect()
+    write_panic_ring()
+        .map(
+            |mut ring: RwLockWriteGuard<'static, VecDeque<PanicForensicsRecord>>| {
+                ring.drain(..).collect()
+            },
+        )
+        .unwrap_or_default()
 }
 
 /// Returns the current number of retained `PanicForensicsRecord` entries.
@@ -544,5 +569,7 @@ pub(crate) fn drain_panic_forensics() -> Vec<PanicForensicsRecord> {
 /// - `usize` - Number of retained panic records.
 #[must_use]
 pub(crate) fn panic_forensics_count() -> usize {
-    read_panic_ring().len()
+    read_panic_ring()
+        .map(|ring: RwLockReadGuard<'static, VecDeque<PanicForensicsRecord>>| ring.len())
+        .unwrap_or(0)
 }

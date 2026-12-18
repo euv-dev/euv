@@ -101,19 +101,63 @@ impl EuvForm {
     }
 }
 
-/// Component rendering implementation for [`EuvTextarea`].
+/// Fluent configuration builders for `EuvTextarea`.
 impl EuvTextarea {
-    /// Renders `EuvTextarea` into the ambient framework-managed `Context`.
+    /// Attaches an inline trailing action node inside the right side of the textarea box.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Component descriptor reference.
+    /// - `NodeId` - Mounted trailing action node placed to the right of the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated textarea descriptor.
+    #[must_use]
+    pub fn trailing(mut self, node: NodeId) -> Self {
+        let _: &mut Self = self.set_trailing(Some(node));
+        self
+    }
+
+    /// Appends one inline trailing action node to the textarea's right-side action slot.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Mounted trailing action node placed to the right of the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated textarea descriptor.
+    #[must_use]
+    pub fn trailing_action(mut self, node: NodeId) -> Self {
+        self.get_mut_trailing_actions().push(node);
+        self
+    }
+
+    /// Replaces the textarea's right-side inline action slot with an ordered list of mounted action nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<NodeId>` - Ordered trailing action nodes rendered on the right side of the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated textarea descriptor.
+    #[must_use]
+    pub fn trailing_actions(mut self, nodes: Vec<NodeId>) -> Self {
+        let _: &mut Self = self.set_trailing_actions(nodes);
+        self
+    }
+}
+
+/// Component rendering implementation for [`EuvTextarea`].
+impl EuvTextarea {
+    /// Renders `EuvTextarea` into the ambient framework-managed `Context`.
     ///
     /// # Returns
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = Context::current();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = tok.get_palette();
@@ -122,6 +166,11 @@ impl EuvTextarea {
         let sig: Signal<String> = self.get_value();
         let initial: String = sig.get_untracked();
         let caret: usize = initial.len();
+        let trailing_nodes: Vec<NodeId> = collect_trailing_action_nodes(
+            self.get_trailing(),
+            self.get_trailing_actions().as_slice(),
+        );
+        let has_trailing: bool = !trailing_nodes.is_empty();
         let Self { placeholder, .. } = self;
         let placeholder_owned: String = placeholder.clone();
         let a11y_label: String = placeholder_owned.clone();
@@ -132,6 +181,7 @@ impl EuvTextarea {
         };
         let input_st: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Height::Size(Length::Number(96.0))
             Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
             Paint::Background(card_surface.get_bg())
@@ -144,71 +194,245 @@ impl EuvTextarea {
             Text::LineHeight(LineHeight::Number(1.45))
         }
         .with_overrides(self.get_style());
-        let node: NodeId = view! {
+        if !has_trailing {
+            let node: NodeId = view! {
+                input {
+                    value: initial.clone()
+                    placeholder: placeholder_owned
+                    caret: caret
+                    multiline: true
+                    style: input_st
+                    role: A11yRole::TextInput
+                    a11y_label: a11y_label.clone()
+                    a11y_value: initial
+                    on_change: on_change_cb
+                }
+            };
+            attach_input_context_menu(node, base_tokens);
+            let handle: SceneHandle = ctx.get_scene().clone();
+            let prev_key: Cell<ThemeKey> = Cell::new(tok.key());
+            let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let next_val: String = sig.get();
+                    let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                    let theme_changed: bool = prev_key.replace(live_tok.key()) != live_tok.key();
+                    handle.with_write(
+                        |tree: &mut SceneTree| {
+                            let mut changed: bool = false;
+                            if let Some(item_count) = tree.get_node_mut(node) {
+                                if let NodeKind::Input(input_state) = item_count.get_mut_kind()
+                                    && input_state.get_value() != &next_val
+                                {
+                                    let len: usize = next_val.len();
+                                    let _: &mut InputNodeState =
+                                        input_state.set_value(next_val.clone());
+                                    let _: &mut InputNodeState = input_state.set_caret(len);
+                                    changed = true;
+                                }
+                                if theme_changed {
+                                    let live_palette: ThemePalette = live_tok.get_palette();
+                                    let live_geo: ThemeGeometry = live_tok.get_geometry();
+                                    let surf: SurfaceColors =
+                                        live_palette.surface(SurfaceRole::Card);
+                                    let computed_style: &mut Style = item_count.get_mut_style();
+                                    let _: &mut TextStyle =
+                                        computed_style.get_mut_text().set_color(surf.get_fg());
+                                    let _: &mut PaintStyle = computed_style
+                                        .get_mut_paint()
+                                        .set_background(Some(surf.get_bg()))
+                                        .set_border(Border::new(
+                                            live_geo.get_border_width(),
+                                            surf.get_border(),
+                                        ))
+                                        .set_focus_ring(Some(Border::new(
+                                            live_geo.get_ring_width(),
+                                            live_palette.get_ring(),
+                                        )));
+                                    changed = true;
+                                }
+                                if let Some(a11y) = item_count.get_mut_a11y().as_mut() {
+                                    let _: &mut A11yProps = a11y.set_value(next_val);
+                                } else {
+                                    let mut next_a11y: A11yProps =
+                                        A11yProps::new(A11yRole::TextInput, a11y_label.clone());
+                                    let _: &mut A11yProps = next_a11y.set_value(next_val);
+                                    let _: &mut SceneNode = item_count.set_a11y(Some(next_a11y));
+                                }
+                            }
+                            if changed {
+                                tree.mark_dirty(node, DIRTY_PAINT);
+                            }
+                        },
+                        (),
+                    );
+                })
+            });
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    mark_theme_owned(tree, &[node]);
+                    tree.attach_scope(node, scope);
+                },
+                (),
+            );
+            return node;
+        }
+        let default_outer_r: f32 = geometry.get_radius_md().max(0.0);
+        let raw_outer_r: f32 = input_st.get_paint().get_radius().get_top_left();
+        let outer_radius: f32 = if raw_outer_r.is_finite() && raw_outer_r >= 0.0 {
+            raw_outer_r
+        } else {
+            default_outer_r
+        };
+        let custom_outer_r: Option<f32> = if (outer_radius - default_outer_r).abs() > 0.01 {
+            Some(outer_radius)
+        } else {
+            None
+        };
+        let mut wrapper_style: Style = input_st;
+        let _: &mut LayoutStyle = wrapper_style
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Row)
+            .set_flex_wrap(FlexWrap::NoWrap)
+            .set_align_items(AlignItems::Stretch)
+            .set_min_width(Length::Number(0.0))
+            .set_padding(Edges::all(0.0))
+            .set_overflow(Overflow::Hidden);
+        let _: &mut PaintStyle = wrapper_style.get_mut_paint().set_focus_ring(None);
+        let mut inner_style: Style = Style::default();
+        let _: &mut LayoutStyle = inner_style
+            .get_mut_layout()
+            .set_flex_grow(1.0)
+            .set_flex_shrink(1.0)
+            .set_flex_basis(Length::Number(0.0))
+            .set_min_width(Length::Number(0.0))
+            .set_height(Length::Percent(100.0))
+            .set_padding(Edges::new(SPACE_SM, SPACE_SM, SPACE_SM, SPACE_MD))
+            .set_overflow(Overflow::Scroll);
+        let _: &mut Style = inner_style.set_text(input_st.get_text());
+        let _: &mut PaintStyle = inner_style
+            .get_mut_paint()
+            .set_background(Some(COLOR_TRANSPARENT))
+            .set_focus_ring(None);
+        let input_node: NodeId = view! {
             input {
                 value: initial.clone()
                 placeholder: placeholder_owned
                 caret: caret
                 multiline: true
-                style: input_st
+                style: inner_style
                 role: A11yRole::TextInput
                 a11y_label: a11y_label.clone()
-                a11y_value: initial
+                a11y_value: initial.clone()
                 on_change: on_change_cb
             }
         };
-        attach_input_context_menu(node, base_tokens);
+        attach_input_context_menu(input_node, base_tokens);
+        let inner_btn_h: f32 = trailing_slot_button_height(geometry.get_control_md());
+        let slot_node: NodeId = mount_input_trailing_slot(
+            &ctx,
+            trailing_nodes.as_slice(),
+            inner_btn_h,
+            outer_radius,
+            AlignItems::End,
+            Edges::new(CONTROL_INSET, CONTROL_INSET, CONTROL_INSET, 0.0),
+        );
+        let root_node: NodeId = view! {
+            row {
+                style: wrapper_style
+                role: A11yRole::Group
+                a11y_label: a11y_label.clone()
+                a11y_value: initial
+                { input_node }
+                { slot_node }
+            }
+        };
+        let focused_sig: Signal<bool> = Signal::new(false);
+        ctx.on_focus(input_node, move |_: &Event| {
+            let _: bool = focused_sig.set_if_changed(true);
+        });
+        ctx.on_blur(input_node, move |_: &Event| {
+            let _: bool = focused_sig.set_if_changed(false);
+        });
         let handle: SceneHandle = ctx.get_scene().clone();
         let prev_key: Cell<ThemeKey> = Cell::new(tok.key());
+        let prev_focused: Cell<bool> = Cell::new(false);
+        let trailing_for_theme: Vec<NodeId> = trailing_nodes;
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let next_val: String = sig.get();
+                let is_focused: bool = focused_sig.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
                 let theme_changed: bool = prev_key.replace(live_tok.key()) != live_tok.key();
+                let focus_changed: bool = prev_focused.replace(is_focused) != is_focused;
                 handle.with_write(
                     |tree: &mut SceneTree| {
-                        let mut changed: bool = false;
-                        if let Some(item_count) = tree.get_node_mut(node) {
-                            if let NodeKind::Input(input_state) = item_count.get_mut_kind()
+                        let live_palette: ThemePalette = live_tok.get_palette();
+                        let live_geo: ThemeGeometry = live_tok.get_geometry();
+                        let surf: SurfaceColors = live_palette.surface(SurfaceRole::Card);
+                        let mut input_changed: bool = false;
+                        if let Some(in_node) = tree.get_node_mut(input_node) {
+                            if let NodeKind::Input(input_state) = in_node.get_mut_kind()
                                 && input_state.get_value() != &next_val
                             {
                                 let len: usize = next_val.len();
                                 let _: &mut InputNodeState =
                                     input_state.set_value(next_val.clone());
                                 let _: &mut InputNodeState = input_state.set_caret(len);
-                                changed = true;
+                                input_changed = true;
                             }
                             if theme_changed {
-                                let live_palette: ThemePalette = live_tok.get_palette();
-                                let live_geo: ThemeGeometry = live_tok.get_geometry();
-                                let surf: SurfaceColors = live_palette.surface(SurfaceRole::Card);
-                                let computed_style: &mut Style = item_count.get_mut_style();
-                                let _: &mut TextStyle =
-                                    computed_style.get_mut_text().set_color(surf.get_fg());
-                                let _: &mut PaintStyle = computed_style
-                                    .get_mut_paint()
-                                    .set_background(Some(surf.get_bg()))
-                                    .set_border(Border::new(
-                                        live_geo.get_border_width(),
-                                        surf.get_border(),
-                                    ))
-                                    .set_focus_ring(Some(Border::new(
-                                        live_geo.get_ring_width(),
-                                        live_palette.get_ring(),
-                                    )));
-                                changed = true;
+                                let _: &mut TextStyle = in_node
+                                    .get_mut_style()
+                                    .get_mut_text()
+                                    .set_color(surf.get_fg());
+                                input_changed = true;
                             }
-                            if let Some(a11y) = item_count.get_mut_a11y().as_mut() {
-                                let _: &mut A11yProps = a11y.set_value(next_val);
+                            if let Some(a11y) = in_node.get_mut_a11y().as_mut() {
+                                let _: &mut A11yProps = a11y.set_value(next_val.clone());
                             } else {
                                 let mut next_a11y: A11yProps =
                                     A11yProps::new(A11yRole::TextInput, a11y_label.clone());
-                                let _: &mut A11yProps = next_a11y.set_value(next_val);
-                                let _: &mut SceneNode = item_count.set_a11y(Some(next_a11y));
+                                let _: &mut A11yProps = next_a11y.set_value(next_val.clone());
+                                let _: &mut SceneNode = in_node.set_a11y(Some(next_a11y));
                             }
                         }
-                        if changed {
-                            tree.mark_dirty(node, DIRTY_PAINT);
+                        if input_changed {
+                            tree.mark_dirty(input_node, DIRTY_PAINT);
+                        }
+                        let live_outer_r: f32 =
+                            custom_outer_r.unwrap_or_else(|| live_geo.get_radius_md().max(0.0));
+                        let mut root_changed: bool = false;
+                        if let Some(wrap_node) = tree.get_node_mut(root_node) {
+                            if theme_changed || focus_changed {
+                                let border_col: Color = if is_focused {
+                                    live_palette.get_ring()
+                                } else {
+                                    surf.get_border()
+                                };
+                                let _: &mut PaintStyle = wrap_node
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_background(Some(surf.get_bg()))
+                                    .set_radius(CornerRadius::all(live_outer_r))
+                                    .set_border(Border::new(
+                                        live_geo.get_border_width(),
+                                        border_col,
+                                    ));
+                                root_changed = true;
+                            }
+                            if let Some(a11y) = wrap_node.get_mut_a11y().as_mut() {
+                                let _: &mut A11yProps = a11y.set_value(next_val);
+                            }
+                        }
+                        if root_changed {
+                            tree.mark_dirty(root_node, DIRTY_PAINT);
+                        }
+                        if theme_changed {
+                            update_trailing_action_radii(
+                                tree,
+                                trailing_for_theme.as_slice(),
+                                live_outer_r,
+                            );
                         }
                     },
                     (),
@@ -217,12 +441,12 @@ impl EuvTextarea {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                mark_theme_owned(tree, &[node]);
-                tree.attach_scope(node, scope);
+                mark_theme_owned(tree, &[root_node, input_node]);
+                tree.attach_scope(root_node, scope);
             },
             (),
         );
-        node
+        root_node
     }
 }
 
@@ -321,17 +545,19 @@ impl EuvNumberInput {
         };
         let value_text = move || -> String { sig.get().to_string() };
         let row_seventeenth_style: Style = style! {
+            Flex::Wrap(FlexWrap::NoWrap)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
         };
         let row_eighteenth_style: Style = style! {
             Width::Size(Length::Number(72.0))
             Height::Size(Length::Number(geometry.get_control_sm()))
+            Flex::Shrink(FlexFactor::None)
             Flex::JustifyContent(JustifyContent::Center)
             Flex::AlignItems(AlignItems::Center)
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), card_surface.get_border()))
-            Paint::Radius(Length::Number(geometry.get_radius_sm()))
+            Paint::Radius(Length::Number(geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
         };
         let text_ninth_style: Style = style! {
@@ -1185,8 +1411,11 @@ impl EuvSelect {
                                     } else {
                                         FontWeight::Normal
                                     });
-                                let mut dirty_txt: u16 = DIRTY_LAYOUT | DIRTY_TEXT;
-                                dirty_txt |= DIRTY_PAINT;
+                                let dirty_txt: u16 = if old_sel != cur_sel || old_key != tok.key() {
+                                    (DIRTY_LAYOUT | DIRTY_TEXT) | DIRTY_PAINT
+                                } else {
+                                    DIRTY_PAINT
+                                };
                                 tree.mark_dirty(txt_id, dirty_txt);
                             }
                         }
@@ -1948,15 +2177,11 @@ impl EuvTagInput {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(SPACE_XS))
         };
-        let row_secondary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(SPACE_XS))
-        };
-        let column_secondary_style: Style = style! {
-            Flex::Grow(FlexFactor::One)
-            Width::Min(Length::Number(80.0))
-        };
+        let add_btn: NodeId = EuvButton::new(TAG_ADD_LABEL.to_string(), init_tok)
+            .secondary()
+            .small()
+            .on_click(on_add_tag)
+            .mount();
         view! {
             column {
                 style: column_style
@@ -1964,22 +2189,11 @@ impl EuvTagInput {
                     style: row_style
                     bind_children: build_chips
                 }
-                row {
-                    style: row_secondary_style
-                    column {
-                        style: column_secondary_style
-                        EuvInput {
-                            value: draft
-                            placeholder: resolved_ph
-                            tokens: init_tok
-                        }
-                    }
-                    EuvButton {
-                        label: TAG_ADD_LABEL.to_string()
-                        tokens: init_tok
-                        outline()
-                        on_click: on_add_tag
-                    }
+                EuvInput {
+                    value: draft
+                    placeholder: resolved_ph
+                    trailing: add_btn
+                    tokens: init_tok
                 }
             }
         }

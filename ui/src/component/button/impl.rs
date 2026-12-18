@@ -760,7 +760,12 @@ impl EuvButton {
                                 let _: &mut A11yProps = props.set_disabled(inactive_now);
                                 let _: &mut SceneNode = node.set_a11y(Some(props));
                             }
-                            tree.mark_dirty(btn_node, DIRTY_PAINT | DIRTY_LAYOUT);
+                            let dirty_flags: u16 = if old_loading != loading_now {
+                                DIRTY_PAINT | DIRTY_LAYOUT
+                            } else {
+                                DIRTY_PAINT
+                            };
+                            tree.mark_dirty(btn_node, dirty_flags);
                         }
                         if let Some(txt) = tree.get_node_mut(txt_node) {
                             let _: &mut TextStyle =

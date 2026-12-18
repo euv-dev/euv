@@ -3,8 +3,10 @@ mod host_config;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
+use std::time::Duration;
 use euv::{
     ANDROID_GLSL_ES3_SCENE_3D_MESH_FRAG, ANDROID_GLSL_ES3_SCENE_3D_MESH_VERT,
     ANDROID_GLSL_ES3_SCENE_3D_SKY_FRAG, ANDROID_GLSL_ES3_SCENE_BOAT_FRAG,
@@ -24,7 +26,8 @@ use euv::{
     MobileFailoverAction, MobileFailoverController, MobilePresentPath, MobileSurfaceFault,
     MobileUploadStrategy, Modifiers, NativeGpuDriver, NativeSystemFont, NetworkStatus, PBR_MAX_LOCAL_LIGHTS,
     PBR_PSO_VARIANT_ALPHA_BLEND, PixelDirtyRect, Point, PointerEvent, PresentOutcome, PrimKind,
-    QuantizedSkinVertex3D, QuantizedVertex3D, RasterizedGlyph, ReactiveRuntime, Rect, RenderMode,
+    QuantizedSkinVertex3D, QuantizedVertex3D, RasterizedGlyph, ReactiveRuntime, Rect,
+    ReleaseUpdateController, RenderMode,
     SafeAreaInsets, SystemCapabilities, SystemEvent, SystemFontInfo, TextStyle, ThemeMode,
     WindowEvent, WindowId,
 };
@@ -103,6 +106,130 @@ static ACTION_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static GLYPH_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static CLUSTER_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static WAKE_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static HTTP_DOWNLOAD_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static HTTP_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn guard_jni<R, F: FnOnce() -> R>(default: R, f: F) -> R {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(default)
+}
+
+fn android_call_http_download(url: &str, dest_path: &str) -> bool {
+    let cls_ptr: JClass = BRIDGE_CLASS_REF.load(Ordering::Acquire);
+    let mid_ptr: JMethodId = HTTP_DOWNLOAD_METHOD.load(Ordering::Acquire);
+    let vm_raw: *mut c_void = JAVA_VM_REF.load(Ordering::Acquire);
+    if cls_ptr.is_null() || mid_ptr.is_null() || vm_raw.is_null() {
+        return false;
+    }
+    let (Ok(c_url), Ok(c_dest)) = (CString::new(url), CString::new(dest_path)) else {
+        return false;
+    };
+    let vm: *mut *const JniInvokeInterface = vm_raw.cast();
+    unsafe {
+        let invoke: &JniInvokeInterface = &*(*vm);
+        let mut env_out: *mut c_void = std::ptr::null_mut();
+        let status: i32 = (invoke.get_env)(vm, &mut env_out, JNI_VERSION_1_6);
+        let mut attached: bool = false;
+        let env: JniEnv = if status == JNI_OK && !env_out.is_null() {
+            env_out.cast()
+        } else if status == JNI_EDETACHED {
+            let mut a_env: JniEnv = std::ptr::null_mut();
+            if (invoke.attach_current_thread)(vm, &mut a_env, std::ptr::null_mut()) != JNI_OK
+                || a_env.is_null()
+            {
+                return false;
+            }
+            attached = true;
+            a_env
+        } else {
+            return false;
+        };
+        let table: &JniNativeInterface = &*(*env);
+        let j_url: JObject = (table.new_string_utf)(env, c_url.as_ptr());
+        let j_dest: JObject = if !jni_clear_pending_exception(env) {
+            (table.new_string_utf)(env, c_dest.as_ptr())
+        } else {
+            std::ptr::null_mut()
+        };
+        let mut ok: bool = false;
+        if !jni_clear_pending_exception(env) && !j_url.is_null() && !j_dest.is_null() {
+            let args: [JValue; 2] = [JValue { l: j_url }, JValue { l: j_dest }];
+            let ret: u8 = (table.call_static_boolean_method_a)(env, cls_ptr, mid_ptr, args.as_ptr());
+            let threw: bool = jni_clear_pending_exception(env);
+            ok = !threw && ret != 0;
+        }
+        if !j_url.is_null() {
+            (table.delete_local_ref)(env, j_url);
+        }
+        if !j_dest.is_null() {
+            (table.delete_local_ref)(env, j_dest);
+        }
+        if attached {
+            let _: i32 = (invoke.detach_current_thread)(vm);
+        }
+        ok
+    }
+}
+
+fn android_http_download_handler(
+    url: &str,
+    dest_path: Option<&Path>,
+    on_progress: &dyn Fn(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err("download cancelled".to_string());
+    }
+    let (out_path, is_temp): (PathBuf, bool) = match dest_path {
+        Some(p) => (p.to_path_buf(), false),
+        None => {
+            let seq: u64 = HTTP_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            (std::env::temp_dir().join(format!("euv-http-{seq}.tmp")), true)
+        }
+    };
+    let part_path: PathBuf = PathBuf::from(format!("{}.part", out_path.display()));
+    let _ = std::fs::remove_file(&part_path);
+    let url_owned: String = url.to_string();
+    let part_str: String = part_path.to_string_lossy().into_owned();
+    let done_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let ok_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let d_clone: Arc<AtomicBool> = Arc::clone(&done_flag);
+    let o_clone: Arc<AtomicBool> = Arc::clone(&ok_flag);
+    std::thread::spawn(move || {
+        let ok: bool = android_call_http_download(&url_owned, &part_str);
+        o_clone.store(ok, Ordering::Release);
+        d_clone.store(true, Ordering::Release);
+    });
+    let mut last_len: u64 = 0;
+    while !done_flag.load(Ordering::Acquire) {
+        if cancel.load(Ordering::Acquire) {
+            return Err("download cancelled".to_string());
+        }
+        let cur_len: u64 = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+        if cur_len != last_len {
+            last_len = cur_len;
+            on_progress(cur_len, 0);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if cancel.load(Ordering::Acquire) {
+        let _ = std::fs::remove_file(&part_path);
+        return Err("download cancelled".to_string());
+    }
+    if !ok_flag.load(Ordering::Acquire) {
+        let _ = std::fs::remove_file(&part_path);
+        return Err(format!("Android HTTPS download failed for {url}"));
+    }
+    if is_temp {
+        let bytes: Vec<u8> = std::fs::read(&part_path).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&part_path);
+        return Ok(bytes);
+    }
+    let _ = std::fs::remove_file(&out_path);
+    std::fs::rename(&part_path, &out_path).map_err(|e| e.to_string())?;
+    let final_len: u64 = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(last_len);
+    on_progress(final_len, final_len);
+    Ok(Vec::new())
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn JNI_OnLoad(
@@ -3538,7 +3665,7 @@ impl EglPresenter {
 
 pub struct EuvAndroidHandle {
     app: App,
-    _state: ShowcaseState,
+    state: ShowcaseState,
     wid: WindowId,
     native_window: *mut ANativeWindow,
     egl: Option<EglPresenter>,
@@ -3688,6 +3815,34 @@ pub extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeCreate(
     safe_bottom: f32,
     safe_left: f32,
 ) -> i64 {
+    guard_jni(0, || {
+        native_create_inner(
+            env,
+            cls,
+            phys_width,
+            phys_height,
+            scale,
+            refresh_hz,
+            safe_top,
+            safe_right,
+            safe_bottom,
+            safe_left,
+        )
+    })
+}
+
+fn native_create_inner(
+    env: JniEnv,
+    cls: JClass,
+    phys_width: i32,
+    phys_height: i32,
+    scale: f32,
+    refresh_hz: f32,
+    safe_top: f32,
+    safe_right: f32,
+    safe_bottom: f32,
+    safe_left: f32,
+) -> i64 {
     if !env.is_null() && !cls.is_null() {
         let _init_guard = BRIDGE_INIT_LOCK.lock().ok();
         unsafe {
@@ -3723,6 +3878,13 @@ pub extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeCreate(
                     c"()Z".as_ptr(),
                 );
                 let _: bool = jni_clear_pending_exception(env);
+                let http_mid: JMethodId = (table.get_static_method_id)(
+                    env,
+                    global_cls,
+                    c"httpDownload".as_ptr(),
+                    c"(Ljava/lang/String;Ljava/lang/String;)Z".as_ptr(),
+                );
+                let _: bool = jni_clear_pending_exception(env);
                 if !global_cls.is_null() {
                     BRIDGE_CLASS_REF.store(global_cls, Ordering::Release);
                     if !act_mid.is_null() {
@@ -3740,6 +3902,12 @@ pub extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeCreate(
                     if !wake_mid.is_null() {
                         WAKE_METHOD.store(wake_mid, Ordering::Release);
                         Context::register_frame_wakeup(android_request_frame_wakeup);
+                    }
+                    if !http_mid.is_null() {
+                        HTTP_DOWNLOAD_METHOD.store(http_mid, Ordering::Release);
+                        ReleaseUpdateController::register_http_handler(Some(Arc::new(
+                            android_http_download_handler,
+                        )));
                     }
                 }
             }
@@ -3788,7 +3956,7 @@ pub extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeCreate(
     };
     let handle = Box::new(EuvAndroidHandle {
         app,
-        _state: state,
+        state,
         wid,
         native_window: std::ptr::null_mut(),
         egl: None,
@@ -4093,6 +4261,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeNeedsFrame(
         || h.height == 0
         || h.pending_retry_present
         || h.app.has_pending_work()
+        || h.state.has_pending_async_work()
         || Context::is_frame_needed()
     {
         1
@@ -4137,6 +4306,26 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTransitionT
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepSurfaceWithTimestamp(
     env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    dt: f32,
+    force_present: i32,
+    choreographer_frame_time_ns: i64,
+) -> i32 {
+    guard_jni(0, || unsafe {
+        native_step_surface_with_timestamp_inner(
+            env,
+            cls,
+            ptr,
+            dt,
+            force_present,
+            choreographer_frame_time_ns,
+        )
+    })
+}
+
+unsafe fn native_step_surface_with_timestamp_inner(
+    env: JniEnv,
     _cls: JObject,
     ptr: i64,
     dt: f32,
@@ -4175,6 +4364,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepSurface
             }
         }
     }
+    let _: bool = h.state.poll_async_loads();
     let t_step = std::time::Instant::now();
     let step_res = h.app.step_game_frame(dt.clamp(1.0e-5, 0.05));
     h.last_step_us = t_step.elapsed().as_micros() as u64;
@@ -4551,6 +4741,17 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeGetLastPres
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeResize(
     env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    phys_width: i32,
+    phys_height: i32,
+    scale: f32,
+) {
+    guard_jni((), || unsafe { native_resize_inner(env, cls, ptr, phys_width, phys_height, scale) });
+}
+
+unsafe fn native_resize_inner(
+    env: JniEnv,
     _cls: JObject,
     ptr: i64,
     phys_width: i32,
@@ -4601,6 +4802,17 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeSetSafeArea
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTouchDown(
     env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    pointer_id: i32,
+    x: f32,
+    y: f32,
+) {
+    guard_jni((), || unsafe { native_touch_down_inner(env, cls, ptr, pointer_id, x, y) });
+}
+
+unsafe fn native_touch_down_inner(
+    env: JniEnv,
     _cls: JObject,
     ptr: i64,
     pointer_id: i32,
@@ -4620,6 +4832,17 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTouchDown(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTouchMove(
+    env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    pointer_id: i32,
+    x: f32,
+    y: f32,
+) {
+    guard_jni((), || unsafe { native_touch_move_inner(env, cls, ptr, pointer_id, x, y) });
+}
+
+unsafe fn native_touch_move_inner(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4641,6 +4864,17 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTouchMove(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTouchUp(
     env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    pointer_id: i32,
+    x: f32,
+    y: f32,
+) {
+    guard_jni((), || unsafe { native_touch_up_inner(env, cls, ptr, pointer_id, x, y) });
+}
+
+unsafe fn native_touch_up_inner(
+    env: JniEnv,
     _cls: JObject,
     ptr: i64,
     pointer_id: i32,
@@ -4660,6 +4894,15 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTouchUp(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTouchCancel(
+    env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    pointer_id: i32,
+) {
+    guard_jni((), || unsafe { native_touch_cancel_inner(env, cls, ptr, pointer_id) });
+}
+
+unsafe fn native_touch_cancel_inner(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -4681,6 +4924,19 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTouchCancel
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeFlushTouchBatch(
+    env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    direct_buf: JObject,
+    count: i32,
+    active_mask: i64,
+) {
+    guard_jni((), || unsafe {
+        native_flush_touch_batch_inner(env, cls, ptr, direct_buf, count, active_mask)
+    });
+}
+
+unsafe fn native_flush_touch_batch_inner(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -5056,6 +5312,15 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDeviceMotio
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTextInput(
     env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    utf8_bytes: JByteArray,
+) {
+    guard_jni((), || unsafe { native_text_input_inner(env, cls, ptr, utf8_bytes) });
+}
+
+unsafe fn native_text_input_inner(
+    env: JniEnv,
     _cls: JObject,
     ptr: i64,
     utf8_bytes: JByteArray,
@@ -5086,6 +5351,15 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeTextInput(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeKeyDown(
+    env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    key_tag: i32,
+) {
+    guard_jni((), || unsafe { native_key_down_inner(env, cls, ptr, key_tag) });
+}
+
+unsafe fn native_key_down_inner(
     env: JniEnv,
     _cls: JObject,
     ptr: i64,
@@ -5144,6 +5418,19 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeCopyFramebu
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepFrameDirect(
     env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    dt: f32,
+    out_rgba: JObject,
+    max_bytes: i32,
+) -> i32 {
+    guard_jni(0, || unsafe {
+        native_step_frame_direct_inner(env, cls, ptr, dt, out_rgba, max_bytes)
+    })
+}
+
+unsafe fn native_step_frame_direct_inner(
+    env: JniEnv,
     _cls: JObject,
     ptr: i64,
     dt: f32,
@@ -5156,6 +5443,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepFrameDi
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
     let step_res = {
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+        let _: bool = h.state.poll_async_loads();
         h.app.step_game_frame(dt.clamp(1.0e-5, 0.05))
     };
     let Ok(stats) = step_res else {
@@ -5190,6 +5478,17 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepFrameDi
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepFrame(
     env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    dt: f32,
+    out_pixels: JIntArray,
+    max_len: i32,
+) -> i32 {
+    guard_jni(0, || unsafe { native_step_frame_inner(env, cls, ptr, dt, out_pixels, max_len) })
+}
+
+unsafe fn native_step_frame_inner(
+    env: JniEnv,
     _cls: JObject,
     ptr: i64,
     dt: f32,
@@ -5202,6 +5501,7 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeStepFrame(
     let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
     let step_res = {
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+        let _: bool = h.state.poll_async_loads();
         h.app.step_game_frame(dt.clamp(1.0e-5, 0.05))
     };
     let Ok(stats) = step_res else {

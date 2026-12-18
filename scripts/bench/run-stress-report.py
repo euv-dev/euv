@@ -51,6 +51,9 @@ BENCH_BUDGETS_MS: dict[str, float] = {
     "font_text_wrap_measure_cache": 0.1,
     "game3d_cinematic_max_rt_125pct": 4.167,
     "cold_start_ttff_stages": 15.0,
+    "ui_error_boundary_happy_path": 2.0,
+    "app_close_teardown": 5.0,
+    "render_text_update_damage_repaint": 3.0,
 }
 
 # Hard cold-start white-screen latency budgets (t0 boot -> first non-blank presented frame).
@@ -318,6 +321,18 @@ def verify_all_gates(
         )
     if "cold_start_ttff_stages" not in metrics_map:
         failures.append("MISSING benchmark: cold_start_ttff_stages")
+    text_dmg_item = metrics_map.get("render_text_update_damage_repaint")
+    if not text_dmg_item:
+        failures.append("MISSING benchmark: render_text_update_damage_repaint")
+    elif "ghost_px=0" not in str(text_dmg_item.get("detail", "")):
+        failures.append(
+            f"render_text_update_damage_repaint: ghost pixels detected ({text_dmg_item.get('detail')})"
+        )
+    eb_item = metrics_map.get("ui_error_boundary_happy_path")
+    if eb_item and "faults=0" not in str(eb_item.get("detail", "")):
+        failures.append(
+            f"ui_error_boundary_happy_path: unexpected faults ({eb_item.get('detail')})"
+        )
 
     print("\n=== Stress Verification Matrix Invariants ===")
     entries = {e["name"]: e for e in stress_payload.get("entries", [])}

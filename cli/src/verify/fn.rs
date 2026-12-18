@@ -72,44 +72,38 @@ pub(crate) fn fetch_live_verify_report(
     fetch_live_verify_report_with_flags(live_url, suite, false, false)
 }
 
-/// Queries a live `DevAutomationBridge` with explicit viewport and fail-fast flags.
+/// Sends an HTTP/1.1 JSON request to a live `DevAutomationBridge` endpoint and returns the decoded JSON payload.
 ///
 /// # Arguments
 ///
 /// - `&str` - Base HTTP URL of the live bridge.
-/// - `VerifySuiteFilter` - Suite filter forwarded in the query string.
-/// - `bool` - Whether the bridge should sweep all canonical responsive viewports.
-/// - `bool` - Whether the bridge should stop after the first failed suite.
+/// - `&str` - HTTP method (`"GET"` or `"POST"`).
+/// - `&str` - Endpoint path and optional query suffix starting with `'/'`.
+/// - `Option<&str>` - Optional JSON request body for `POST`.
 ///
 /// # Returns
 ///
-/// - `io::Result<VerifyProtocolReportV1>` - Parsed live protocol report or transport/parse error.
-pub(crate) fn fetch_live_verify_report_with_flags(
+/// - `io::Result<Value>` - Parsed JSON body (checking envelope `ok == false`).
+fn send_live_bridge_json(
     live_url: &str,
-    suite: VerifySuiteFilter,
-    viewports: bool,
-    fail_fast: bool,
-) -> io::Result<VerifyProtocolReportV1> {
+    method: &str,
+    suffix: &str,
+    body: Option<&str>,
+) -> io::Result<Value> {
     let (host_port, prefix): (String, String) = parse_verify_http_url(live_url)?;
-    let viewports_value: &str = if viewports {
-        VERIFY_HTTP_QUERY_TRUE
-    } else {
-        VERIFY_HTTP_QUERY_FALSE
-    };
-    let fail_fast_value: &str = if fail_fast {
-        VERIFY_HTTP_QUERY_TRUE
-    } else {
-        VERIFY_HTTP_QUERY_FALSE
-    };
-    let path: String = format!(
-        "{prefix}{VERIFY_HTTP_PATH}?{VERIFY_HTTP_QUERY_SUITE}={}&{VERIFY_HTTP_QUERY_VIEWPORTS}={viewports_value}&{VERIFY_HTTP_QUERY_FAIL_FAST}={fail_fast_value}",
-        suite.as_str()
-    );
+    let path: String = format!("{prefix}{suffix}");
     let mut stream: TcpStream = TcpStream::connect(&host_port)?;
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let req: String =
-        format!("GET {path} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n\r\n");
+    let req: String = match body {
+        Some(payload) => format!(
+            "{method} {path} HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        ),
+        None => {
+            format!("{method} {path} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n\r\n")
+        }
+    };
     stream.write_all(req.as_bytes())?;
     stream.flush()?;
     let mut raw: Vec<u8> = Vec::new();
@@ -133,6 +127,61 @@ pub(crate) fn fetch_live_verify_report_with_flags(
             .unwrap_or(VERIFY_ERR_BRIDGE_FAILED);
         return Err(Error::other(msg.to_string()));
     }
+    Ok(root_val)
+}
+
+/// Writes `content` to `out_path`, creating missing parent directories first.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination output file path.
+/// - `&str` - UTF-8 payload to write.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - Success or filesystem error.
+fn write_verify_json_out(out_path: &Path, content: &str) -> io::Result<()> {
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(out_path, content)
+}
+
+/// Queries a live `DevAutomationBridge` with explicit viewport and fail-fast flags.
+///
+/// # Arguments
+///
+/// - `&str` - Base HTTP URL of the live bridge.
+/// - `VerifySuiteFilter` - Suite filter forwarded in the query string.
+/// - `bool` - Whether the bridge should sweep all canonical responsive viewports.
+/// - `bool` - Whether the bridge should stop after the first failed suite.
+///
+/// # Returns
+///
+/// - `io::Result<VerifyProtocolReportV1>` - Parsed live protocol report or transport/parse error.
+pub(crate) fn fetch_live_verify_report_with_flags(
+    live_url: &str,
+    suite: VerifySuiteFilter,
+    viewports: bool,
+    fail_fast: bool,
+) -> io::Result<VerifyProtocolReportV1> {
+    let viewports_value: &str = if viewports {
+        VERIFY_HTTP_QUERY_TRUE
+    } else {
+        VERIFY_HTTP_QUERY_FALSE
+    };
+    let fail_fast_value: &str = if fail_fast {
+        VERIFY_HTTP_QUERY_TRUE
+    } else {
+        VERIFY_HTTP_QUERY_FALSE
+    };
+    let suffix: String = format!(
+        "{VERIFY_HTTP_PATH}?{VERIFY_HTTP_QUERY_SUITE}={}&{VERIFY_HTTP_QUERY_VIEWPORTS}={viewports_value}&{VERIFY_HTTP_QUERY_FAIL_FAST}={fail_fast_value}",
+        suite.as_str()
+    );
+    let root_val: Value = send_live_bridge_json(live_url, VERIFY_HTTP_METHOD_GET, &suffix, None)?;
     let payload_val: Value = match root_val.get(VERIFY_JSON_KEY_DATA) {
         Some(inner) => inner.clone(),
         None => root_val,
@@ -226,7 +275,7 @@ pub(crate) fn format_verify_report_table(report: &VerifyProtocolReportV1) -> Str
         report.get_elapsed_ms(),
     );
     out.push_str(&format!(
-        "  {:<22} {:<6} {:>6}ms  anomalies={} warnings={} themes={} min_wcag={} blur_err={}\n",
+        "  {:<22} {:<6} {:>6}ms  anomalies={} warnings={} themes={} min_wcag={} blur_err={} orphan_btn={} blank_void={}\n",
         VERIFY_ROW_UI,
         suite_status_tag(ui.get_status()),
         ui.get_elapsed_ms(),
@@ -235,6 +284,8 @@ pub(crate) fn format_verify_report_table(report: &VerifyProtocolReportV1) -> Str
         fmt_measured_u64(ui.get_theme_pairs_checked()),
         fmt_measured_f64(ui.get_min_wcag_contrast_ratio()),
         fmt_measured_u64(ui.get_blur_zorder_violation_count()),
+        fmt_measured_u64(ui.get_orphan_input_button_violations()),
+        fmt_measured_u64(ui.get_interior_blank_void_count()),
     ));
     out.push_str(&format!(
         "  {:<22} {:<6} {:>6}ms  hover={} scroll={} grab_px={} webview_f0={} portal_rgb={} 3d_boost={} 3d_npc={}\n",
@@ -262,7 +313,7 @@ pub(crate) fn format_verify_report_table(report: &VerifyProtocolReportV1) -> Str
         fmt_measured_f64(perf.get_idle_present_fps()),
     ));
     out.push_str(&format!(
-        "  {:<22} {:<6} {:>6}ms  sharpness={} wcag={} flicker_3d={} ssim={} psnr={}dB\n",
+        "  {:<22} {:<6} {:>6}ms  sharpness={} wcag={} flicker_3d={} ssim={} psnr={}dB ghost_px={}\n",
         VERIFY_ROW_VISUAL,
         suite_status_tag(vis.get_status()),
         vis.get_elapsed_ms(),
@@ -271,6 +322,7 @@ pub(crate) fn format_verify_report_table(report: &VerifyProtocolReportV1) -> Str
         fmt_measured_f64(vis.get_temporal_3d_flicker_variance()),
         fmt_measured_f64(vis.get_reference_ssim()),
         fmt_measured_f64(vis.get_reference_psnr_db()),
+        fmt_measured_u64(vis.get_stale_ghost_pixel_count()),
     ));
     let skipped_suites: usize = [
         ui.get_status(),
@@ -407,7 +459,7 @@ pub(crate) fn format_verify_comparison_table(
     let c_perf: &PerfNonRegressionSuiteReport = curr.get_suites().get_perf_non_regression();
     let p_vis: &VisualQualitySuiteReport = prev.get_suites().get_visual_quality();
     let c_vis: &VisualQualitySuiteReport = curr.get_suites().get_visual_quality();
-    let rows: [String; 13] = [
+    let rows: [String; 16] = [
         format!(
             "  {VERIFY_DIFF_HEADER} {} -> {}",
             prev.get_commit_sha(),
@@ -427,6 +479,16 @@ pub(crate) fn format_verify_comparison_table(
             VERIFY_METRIC_UI_WCAG,
             p_ui.get_min_wcag_contrast_ratio(),
             c_ui.get_min_wcag_contrast_ratio(),
+        ),
+        format_u64_diff_row(
+            VERIFY_METRIC_UI_ORPHAN_BTN,
+            p_ui.get_orphan_input_button_violations(),
+            c_ui.get_orphan_input_button_violations(),
+        ),
+        format_u64_diff_row(
+            VERIFY_METRIC_UI_INTERIOR_VOID,
+            p_ui.get_interior_blank_void_count(),
+            c_ui.get_interior_blank_void_count(),
         ),
         format_f64_diff_row(
             VERIFY_METRIC_PERF_P50,
@@ -473,6 +535,11 @@ pub(crate) fn format_verify_comparison_table(
             p_vis.get_reference_psnr_db(),
             c_vis.get_reference_psnr_db(),
         ),
+        format_u64_diff_row(
+            VERIFY_METRIC_VIS_GHOST_PX,
+            p_vis.get_stale_ghost_pixel_count(),
+            c_vis.get_stale_ghost_pixel_count(),
+        ),
     ];
     rows.join("\n")
 }
@@ -496,7 +563,44 @@ pub(crate) fn execute_verify_command(options: &VerifyCliOptions) -> io::Result<S
         viewports,
         fail_fast,
         json,
+        diagnostics,
+        query,
     } = options;
+    if query.is_some() || *diagnostics {
+        let Some(url_str) = live_url.as_deref() else {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                VERIFY_ERR_DIAG_REQUIRES_LIVE,
+            ));
+        };
+        let response_val: Value = match query.as_deref() {
+            Some(raw_query) => {
+                let _: Value = from_str::<Value>(raw_query).map_err(|err: serde_json::Error| {
+                    Error::new(
+                        ErrorKind::InvalidInput,
+                        format!("{VERIFY_ERR_INVALID_QUERY_JSON}: {err}"),
+                    )
+                })?;
+                send_live_bridge_json(
+                    url_str,
+                    VERIFY_HTTP_METHOD_POST,
+                    VERIFY_HTTP_QUERY_PATH,
+                    Some(raw_query),
+                )?
+            }
+            None => {
+                send_live_bridge_json(url_str, VERIFY_HTTP_METHOD_GET, VERIFY_HTTP_DIAG_PATH, None)?
+            }
+        };
+        let pretty: String =
+            to_string_pretty(&response_val).map_err(|err: serde_json::Error| {
+                Error::new(ErrorKind::InvalidData, err.to_string())
+            })?;
+        if let Some(out_path) = json_out.as_ref() {
+            write_verify_json_out(out_path, &pretty)?;
+        }
+        return Ok(pretty);
+    }
     let resolved_baseline: Option<VerifyBaselineV1> = match baseline.as_ref() {
         Some(explicit_path) => Some(load_verify_baseline(explicit_path)?),
         None => None,
@@ -527,12 +631,7 @@ pub(crate) fn execute_verify_command(options: &VerifyCliOptions) -> io::Result<S
     let pretty_json: String = to_string_pretty(&report)
         .map_err(|err: serde_json::Error| Error::new(ErrorKind::InvalidData, err.to_string()))?;
     if let Some(out_path) = json_out.as_ref() {
-        if let Some(parent) = out_path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(out_path, &pretty_json)?;
+        write_verify_json_out(out_path, &pretty_json)?;
     }
     let rendered: String = if *json {
         pretty_json

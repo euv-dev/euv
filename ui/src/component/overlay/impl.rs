@@ -24,13 +24,7 @@ impl EuvModal {
         let title_owned: String = title.clone();
         let init_open: bool = open.get_untracked();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
-        let init_safe: SafeAreaInsets = safe_sig.get_untracked();
-        let init_safe_pad: Edges = Edges::new(
-            init_safe.get_top().max(0.0),
-            init_safe.get_right().max(0.0),
-            init_safe.get_bottom().max(0.0),
-            init_safe.get_left().max(0.0),
-        );
+        let init_safe_pad: Edges = safe_area_edges(safe_sig.get_untracked());
         let mut dialog: NodeId = NodeId::default();
         let mut title_node: NodeId = NodeId::default();
         let portal_secondary_style: Style = style! {
@@ -87,229 +81,34 @@ impl EuvModal {
                 let _: bool = open.set_if_changed(false);
             }
         });
-        for key_target in [backdrop, dialog].into_iter() {
-            ctx.on_key(key_target, move |interaction_event: &Event| {
-                if matches!(
-                    interaction_event.get_kind(),
-                    EventKind::KeyDown(KeyCode::Escape | KeyCode::Back, _)
-                ) && open.get_untracked()
-                {
-                    let _: bool = open.set_if_changed(false);
-                }
-            });
-        }
+        attach_floating_portal_close_keys(&mut ctx, open, &[backdrop, dialog]);
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_theme: SceneHandle = handle.clone();
         let handle_safe: SceneHandle = handle.clone();
-        let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(init_open));
-        let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
         let has_live_theme: bool = active_theme_state().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = EuvOverlayStack::bind_signal(open, MODAL_OVERLAY_NAME, Z_INDEX_MODAL);
             let _: Effect = Effect::new(move || {
-                let safe_area: SafeAreaInsets = safe_sig.get();
-                let next_pad: Edges = Edges::new(
-                    safe_area.get_top().max(0.0),
-                    safe_area.get_right().max(0.0),
-                    safe_area.get_bottom().max(0.0),
-                    safe_area.get_left().max(0.0),
-                );
+                let next_pad: Edges = safe_area_edges(safe_sig.get());
                 handle_safe.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(node) = tree.get_node_mut(backdrop) {
-                            node.get_mut_style().get_mut_layout().set_padding(next_pad);
+                            let _: &mut LayoutStyle =
+                                node.get_mut_style().get_mut_layout().set_padding(next_pad);
                             tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
                     },
                     (),
                 );
             });
-            let _: Effect = Effect::new(move || {
-                let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let prev_key: ThemeKey = prev_theme.replace(tok.key());
-                if prev_key == tok.key() {
-                    return;
-                }
-                let live_p: ThemePalette = tok.get_palette();
-                let live_g: ThemeGeometry = tok.get_geometry();
-                let live_card: SurfaceColors = live_p.surface(SurfaceRole::Card);
-                handle_theme.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(item_count) = tree.get_node_mut(backdrop) {
-                            item_count
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_p.get_overlay()));
-                            tree.mark_dirty(backdrop, DIRTY_PAINT);
-                        }
-                        if let Some(node_entry) = tree.get_node_mut(dialog) {
-                            node_entry
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_card.get_bg()))
-                                .set_border(Border::new(
-                                    live_g.get_border_width(),
-                                    live_card.get_border(),
-                                ))
-                                .set_shadow(Some(live_g.get_shadow_lg()));
-                            tree.mark_dirty(dialog, DIRTY_PAINT);
-                        }
-                        if let Some(normal_vec) = tree.get_node_mut(title_node) {
-                            normal_vec
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(live_card.get_fg());
-                            tree.mark_dirty(title_node, DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
-            Effect::new(move || {
-                let is_open: bool = open.get();
-                let was_open: bool = prev_open.replace(is_open);
-                if is_open == was_open {
-                    return;
-                }
-                if is_open {
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let was_visible: bool =
-                                tree.get_node(backdrop)
-                                    .is_some_and(|scene_node: &SceneNode| {
-                                        scene_node.style_ref().get_layout().get_display()
-                                            != Display::None
-                                    });
-                            let start_bg_op: f32 = if was_visible {
-                                tree.get_node(backdrop)
-                                    .map(|target_node: &SceneNode| {
-                                        target_node.style_ref().get_paint().get_opacity()
-                                    })
-                                    .unwrap_or(0.0)
-                            } else {
-                                0.0
-                            };
-                            let (dlg_op, dlg_tx, dlg_ty, dlg_sc): (f32, f32, f32, f32) =
-                                if was_visible {
-                                    tree.get_node(dialog)
-                                        .map(|total_len: &SceneNode| {
-                                            let paint_style: PaintStyle =
-                                                total_len.style_ref().get_paint();
-                                            let transform_val: Transform2D =
-                                                paint_style.get_transform();
-                                            (
-                                                paint_style.get_opacity(),
-                                                transform_val.get_translate_x(),
-                                                transform_val.get_translate_y(),
-                                                transform_val.get_scale_x(),
-                                            )
-                                        })
-                                        .unwrap_or((0.0, 0.0, 18.0, 0.93))
-                                } else {
-                                    (0.0, 0.0, 18.0, 0.93)
-                                };
-                            tree.cancel_subtree_transitions(backdrop);
-                            if let Some(item_count_primary) = tree.get_node_mut(backdrop) {
-                                let computed_style: &mut Style = item_count_primary.get_mut_style();
-                                computed_style.get_mut_layout().set_display(Display::Flex);
-                                computed_style
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::Auto)
-                                    .set_transform(Transform2D::default());
-                            }
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree.mark_dirty(backdrop, dirty_l | DIRTY_PAINT);
-                            tree.start_transition(
-                                NodeTransition::fade(
-                                    backdrop,
-                                    start_bg_op,
-                                    1.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    false,
-                                )
-                                .with_easing(MOTION_EASE_ENTER),
-                            );
-                            tree.start_transition(
-                                NodeTransition::modal_enter(dialog)
-                                    .with_duration(motion_duration(MOTION_STANDARD_SECS))
-                                    .with_easing(MOTION_EASE_ENTER)
-                                    .with_opacity(dlg_op, 1.0)
-                                    .with_offset(Point::new(dlg_tx, dlg_ty), Point::new(0.0, 0.0))
-                                    .with_scale(dlg_sc, 1.0),
-                            );
-                        },
-                        (),
-                    );
-                } else {
-                    handle.with_write(
-                        |tree: &mut SceneTree| {
-                            let is_hidden: bool = tree.get_node(backdrop).is_none_or(
-                                |scene_node_primary: &SceneNode| {
-                                    scene_node_primary.style_ref().get_layout().get_display()
-                                        == Display::None
-                                },
-                            );
-                            if is_hidden {
-                                if let Some(item_count_secondary) = tree.get_node_mut(backdrop) {
-                                    item_count_secondary
-                                        .get_mut_style()
-                                        .get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None);
-                                }
-                                return;
-                            }
-                            let cur_bg_op: f32 = tree
-                                .get_node(backdrop)
-                                .map(|scene_node_secondary: &SceneNode| {
-                                    scene_node_secondary.style_ref().get_paint().get_opacity()
-                                })
-                                .unwrap_or(1.0);
-                            let (dlg_op, dlg_tx, dlg_ty, dlg_sc): (f32, f32, f32, f32) = tree
-                                .get_node(dialog)
-                                .map(|scene_node_next: &SceneNode| {
-                                    let node_paint_style: PaintStyle =
-                                        scene_node_next.style_ref().get_paint();
-                                    let object_transform: Transform2D =
-                                        node_paint_style.get_transform();
-                                    (
-                                        node_paint_style.get_opacity(),
-                                        object_transform.get_translate_x(),
-                                        object_transform.get_translate_y(),
-                                        object_transform.get_scale_x(),
-                                    )
-                                })
-                                .unwrap_or((1.0, 0.0, 0.0, 1.0));
-                            tree.cancel_subtree_transitions(backdrop);
-                            if let Some(item_count_next) = tree.get_node_mut(backdrop) {
-                                item_count_next
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None);
-                                tree.mark_dirty(backdrop, DIRTY_PAINT);
-                            }
-                            tree.start_transition(
-                                NodeTransition::fade(
-                                    backdrop,
-                                    cur_bg_op,
-                                    0.0,
-                                    motion_duration(MOTION_STANDARD_SECS),
-                                    true,
-                                )
-                                .with_easing(MOTION_EASE_EXIT),
-                            );
-                            tree.start_transition(
-                                NodeTransition::modal_exit(dialog)
-                                    .with_duration(motion_duration(MOTION_STANDARD_SECS))
-                                    .with_easing(MOTION_EASE_EXIT)
-                                    .with_opacity(dlg_op, 0.0)
-                                    .with_offset(Point::new(dlg_tx, dlg_ty), Point::new(0.0, 10.0))
-                                    .with_scale(dlg_sc, 0.96),
-                            );
-                        },
-                        (),
-                    );
-                }
-            })
+            let _: Effect = bind_overlay_card_theme_effect(
+                base_tokens,
+                init_tok.key(),
+                handle_theme,
+                (Some(backdrop), dialog, Some(title_node), None),
+                true,
+            );
+            bind_modal_open_effect(handle, open, backdrop, dialog, init_open)
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
@@ -403,38 +202,32 @@ impl EuvToast {
         let handle_safe: SceneHandle = handle.clone();
         let handle_theme: SceneHandle = handle.clone();
         let prev_vis: Rc<Cell<bool>> = Rc::new(Cell::new(init_vis));
-        let prev_theme: Cell<ThemeKey> = Cell::new(init_tok.key());
         let has_live_theme: bool = active_theme_state().is_some();
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let _: Effect = Effect::new(move || {
-                let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let prev_key: ThemeKey = prev_theme.replace(tok.key());
-                if prev_key == tok.key() {
-                    return;
-                }
-                let live_surface: SurfaceColors = Self::surface_colors(tok.get_palette(), tone);
-                let live_shadow: Shadow = tok.get_geometry().get_shadow_md();
-                handle_theme.with_write(
-                    |tree: &mut SceneTree| {
-                        if let Some(item_count) = tree.get_node_mut(toast) {
-                            item_count
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_surface.get_bg()))
-                                .set_shadow(Some(live_shadow));
-                            tree.mark_dirty(toast, DIRTY_PAINT);
-                        }
-                        if let Some(node_entry) = tree.get_node_mut(msg_node) {
-                            node_entry
-                                .get_mut_style()
-                                .get_mut_text()
-                                .set_color(live_surface.get_fg());
-                            tree.mark_dirty(msg_node, DIRTY_PAINT);
-                        }
-                    },
-                    (),
-                );
-            });
+            let _: Effect = bind_live_theme_effect(
+                base_tokens,
+                init_tok.key(),
+                handle_theme,
+                move |tree: &mut SceneTree, tok: ThemeTokens| {
+                    let live_surface: SurfaceColors = Self::surface_colors(tok.get_palette(), tone);
+                    let live_shadow: Shadow = tok.get_geometry().get_shadow_md();
+                    if let Some(item_count) = tree.get_node_mut(toast) {
+                        let _: &mut PaintStyle = item_count
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(live_surface.get_bg()))
+                            .set_shadow(Some(live_shadow));
+                        tree.mark_dirty(toast, DIRTY_PAINT);
+                    }
+                    if let Some(node_entry) = tree.get_node_mut(msg_node) {
+                        let _: &mut TextStyle = node_entry
+                            .get_mut_style()
+                            .get_mut_text()
+                            .set_color(live_surface.get_fg());
+                        tree.mark_dirty(msg_node, DIRTY_PAINT);
+                    }
+                },
+            );
             let _: Effect = Effect::new(move || {
                 let safe: SafeAreaInsets = safe_sig.get();
                 handle_safe.with_write(
@@ -461,26 +254,9 @@ impl EuvToast {
                 if is_vis {
                     handle.with_write(
                         |tree: &mut SceneTree| {
-                            let was_shown: bool =
-                                tree.get_node(toast).is_some_and(|scene_node: &SceneNode| {
-                                    scene_node.style_ref().get_layout().get_display()
-                                        != Display::None
-                                });
+                            let was_shown: bool = !is_node_hidden(tree, toast);
                             let (op, tx, ty, scale_factor): (f32, f32, f32, f32) = if was_shown {
-                                tree.get_node(toast)
-                                    .map(|target_node: &SceneNode| {
-                                        let paint_style: PaintStyle =
-                                            target_node.style_ref().get_paint();
-                                        let transform_val: Transform2D =
-                                            paint_style.get_transform();
-                                        (
-                                            paint_style.get_opacity(),
-                                            transform_val.get_translate_x(),
-                                            transform_val.get_translate_y(),
-                                            transform_val.get_scale_x(),
-                                        )
-                                    })
-                                    .unwrap_or((0.0, 0.0, 22.0, 0.92))
+                                read_node_paint_state(tree, toast, (0.0, 0.0, 22.0, 0.92))
                             } else {
                                 (0.0, 0.0, 22.0, 0.92)
                             };
@@ -512,30 +288,11 @@ impl EuvToast {
                 } else {
                     handle.with_write(
                         |tree: &mut SceneTree| {
-                            let is_hidden: bool = tree.get_node(toast).is_none_or(
-                                |scene_node_primary: &SceneNode| {
-                                    scene_node_primary.style_ref().get_layout().get_display()
-                                        == Display::None
-                                },
-                            );
-                            if is_hidden {
+                            if is_node_hidden(tree, toast) {
                                 return;
                             }
-                            let (op, tx, ty, dpi_scale): (f32, f32, f32, f32) = tree
-                                .get_node(toast)
-                                .map(|scene_node_secondary: &SceneNode| {
-                                    let node_paint_style: PaintStyle =
-                                        scene_node_secondary.style_ref().get_paint();
-                                    let object_transform: Transform2D =
-                                        node_paint_style.get_transform();
-                                    (
-                                        node_paint_style.get_opacity(),
-                                        object_transform.get_translate_x(),
-                                        object_transform.get_translate_y(),
-                                        object_transform.get_scale_x(),
-                                    )
-                                })
-                                .unwrap_or((1.0, 0.0, 0.0, 1.0));
+                            let (op, tx, ty, dpi_scale): (f32, f32, f32, f32) =
+                                read_node_paint_state(tree, toast, (1.0, 0.0, 0.0, 1.0));
                             tree.cancel_subtree_transitions(toast);
                             tree.start_transition(
                                 NodeTransition::slide_fade(

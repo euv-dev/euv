@@ -650,6 +650,11 @@ pub struct ShowcaseState {
     pub(crate) wasm_registry: RegistryWasmFetcher,
     /// Dynamic WASM download, verification, sandbox execution, cache, and rollback manager.
     pub(crate) wasm_manager: WasmDynamicManager,
+    /// Non-blocking GitHub Release updater checking, downloading, verifying, and applying updates.
+    pub(crate) release_updater: Rc<RefCell<ReleaseUpdateController>>,
+    /// Latest immutable UI-facing snapshot of `release_updater`.
+    #[get(type(copy))]
+    pub(crate) release_update_snapshot: Signal<ReleaseUpdateSnapshot>,
     /// Controlled global Command Palette modal visibility flag.
     #[get(type(copy))]
     pub(crate) cmd_palette_open: Signal<bool>,

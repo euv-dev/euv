@@ -409,6 +409,80 @@ pub(crate) fn web_open_external_url(url: &str) -> bool {
         .is_ok()
 }
 
+/// Emits a tagged browser `Notification` (when already granted) and reflects download percentage in `document.title`.
+///
+/// # Arguments
+///
+/// - `&str` - Stable notification tag replacing prior updates.
+/// - `&str` - Notification title.
+/// - `&str` - Notification body text.
+/// - `Option<u8>` - Optional completion percentage (`0..=100`).
+/// - `bool` - Whether the operation is still ongoing.
+///
+/// # Returns
+///
+/// - `bool` - `true` when browser notification or tab-title update succeeded.
+pub(crate) fn web_notify_progress(
+    id: &str,
+    title: &str,
+    body: &str,
+    progress_percent: Option<u8>,
+    ongoing: bool,
+) -> bool {
+    let mut updated: bool = false;
+    if let Some(doc) = window().and_then(|win: Window| win.document()) {
+        let next_title: String = if ongoing {
+            match progress_percent {
+                Some(pct) => format!("[{pct}%] {title}"),
+                None => format!("[...] {title}"),
+            }
+        } else {
+            title.to_string()
+        };
+        doc.set_title(&next_title);
+        updated = true;
+    }
+    if let Ok(ctor_val) = Reflect::get(&global(), &JsValue::from_str(WEB_JS_NOTIFICATION))
+        && let Ok(ctor) = ctor_val.dyn_into::<Function>()
+        && let Ok(perm) = Reflect::get(ctor.as_ref(), &JsValue::from_str(WEB_JS_PERMISSION))
+        && perm.as_string().as_deref() == Some(WEB_JS_GRANTED)
+    {
+        let opts: Object = Object::new();
+        let _: Result<bool, JsValue> = Reflect::set(
+            &opts,
+            &JsValue::from_str(WEB_JS_BODY),
+            &JsValue::from_str(body),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            &opts,
+            &JsValue::from_str(WEB_JS_TAG),
+            &JsValue::from_str(id),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            &opts,
+            &JsValue::from_str(WEB_JS_SILENT),
+            &JsValue::from_bool(ongoing),
+        );
+        let args: Array = Array::of2(&JsValue::from_str(title), &opts.into());
+        if Reflect::construct(&ctor, &args).is_ok() {
+            updated = true;
+        }
+    }
+    updated
+}
+
+/// Clears any ongoing progress prefix from `document.title` when a download is cancelled.
+pub(crate) fn web_cancel_progress_notification() {
+    if let Some(doc) = window().and_then(|win: Window| win.document()) {
+        let cur: String = doc.title();
+        if cur.starts_with('[')
+            && let Some(pos) = cur.find("] ")
+        {
+            doc.set_title(&cur[pos + 2..]);
+        }
+    }
+}
+
 /// Mounts or reuses the pooled embedded WebView sheet `<iframe>` inside `document.body` on WebAssembly.
 ///
 /// # Arguments
@@ -584,6 +658,26 @@ pub(crate) fn web_webview_close() -> bool {
         }));
     });
     true
+}
+
+/// Removes the pooled embedded WebView `<iframe>` overlay from the DOM during full platform teardown on WebAssembly.
+///
+/// # Returns
+///
+/// - `bool` - `true` when an embedded `<iframe>` existed and was removed.
+pub(crate) fn web_webview_destroy() -> bool {
+    let Some(doc) = window().and_then(|win: Window| win.document()) else {
+        return false;
+    };
+    WEB_WEBVIEW_FRAME_CACHE.with(|cache: &Cell<Option<WebWebViewFrameCache>>| {
+        cache.set(None);
+    });
+    if let Some(iframe_el) = doc.get_element_by_id(WEB_WEBVIEW_IFRAME_ID) {
+        drop(iframe_el.set_attribute(WEB_ATTR_SRC, WEB_WEBVIEW_BLANK_URL));
+        iframe_el.remove();
+        return true;
+    }
+    false
 }
 
 /// Queries live browser visual-viewport CSS size and offsets, comparing against the layout viewport so mobile virtual keyboards never stretch the canvas.
@@ -2027,8 +2121,10 @@ pub(crate) fn web_reconcile_gl2_context(rec: &mut WebWindowRecord) -> WebGl2Cont
     rec.set_gl2_max_tex_dim(max_tex_dim);
     rec.set_gl2_tex_width(0);
     rec.set_gl2_tex_height(0);
-    rec.set_cached_glyph_r8_rev(0);
-    rec.set_cached_image_rgba8_rev(0);
+    let restored_glyph_rev: u64 = u64::from(rec.cached_glyph_r8_atlas.is_some());
+    let restored_image_rev: u64 = u64::from(rec.cached_image_rgba8_atlas.is_some());
+    rec.set_cached_glyph_r8_rev(restored_glyph_rev);
+    rec.set_cached_image_rgba8_rev(restored_image_rev);
     for tile in rec.tiled_canvases.drain(..) {
         tile.canvas.remove();
     }
@@ -5360,6 +5456,7 @@ pub(crate) fn web_present_gl2_region(
         gl2_tex_width,
         gl2_tex_height,
         active_tile_grid,
+        presentation_mode,
         ..
     } = rec;
     let (Some(gl), Some(program), Some(texture)) =
@@ -5401,14 +5498,16 @@ pub(crate) fn web_present_gl2_region(
     }
     web_sync_canvas_tiled_attr(canvas.as_ref(), active_tile_grid, 1, 1);
     let tex_dims_changed: bool = *gl2_tex_width != fb_w || *gl2_tex_height != fb_h;
+    let mode_switched: bool = *presentation_mode != WebPresentationMode::GpuUpload;
     let resolved_rect: Option<Rect> = damage.resolve(fb_w, fb_h);
-    if resolved_rect.is_none() && !drawing_resized && !tex_dims_changed {
+    if resolved_rect.is_none() && !drawing_resized && !tex_dims_changed && !mode_switched {
         return Ok(Some(0));
     }
     gl.active_texture(WebGl2RenderingContext::TEXTURE0);
     gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(texture));
     web_configure_gl2_unpack_state(gl);
-    let surface_dirty: bool = drawing_resized || tex_dims_changed;
+    let geom_dirty: bool = drawing_resized || tex_dims_changed;
+    let surface_dirty: bool = geom_dirty || mode_switched;
     let needs_full_upload: bool = damage.get_full_damage() || surface_dirty;
     let mut upload_bytes: u64 = 0;
     if needs_full_upload {
@@ -5487,6 +5586,11 @@ pub(crate) fn web_present_gl2_region(
                 .saturating_mul(4);
         }
     }
+    gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, None);
+    gl.bind_vertex_array(None);
+    gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
+    gl.disable(WebGl2RenderingContext::BLEND);
+    gl.disable(WebGl2RenderingContext::DEPTH_TEST);
     let draw_w: i32 = gl.drawing_buffer_width().max(1);
     let draw_h: i32 = gl.drawing_buffer_height().max(1);
     gl.viewport(0, 0, draw_w, draw_h);

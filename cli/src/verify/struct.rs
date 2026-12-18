@@ -27,4 +27,10 @@ pub struct VerifyCliOptions {
     /// Print raw JSON report to stdout instead of the tabular summary.
     #[get(type(copy))]
     pub(crate) json: bool,
+    /// Query `GET /ai/diagnostics` from `--live-url` and print pretty JSON.
+    #[get(type(copy))]
+    pub(crate) diagnostics: bool,
+    /// Send a raw `AiSchemaRequest` JSON body to `POST /ai/query` on `--live-url`.
+    #[get(skip)]
+    pub(crate) query: Option<String>,
 }

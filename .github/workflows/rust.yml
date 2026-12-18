@@ -643,12 +643,16 @@ jobs:
             --out-dir dist/web \
             --archive "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz"
           test "$(cat "dist/web/VERSION")" = "$VERSION"
-          ls -lh "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz"
+          test -s "dist/web/dynamic.wasm"
+          cp "dist/web/dynamic.wasm" "dist/release-assets/euv-${VERSION}-dynamic.wasm"
+          ls -lh "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz" "dist/release-assets/euv-${VERSION}-dynamic.wasm"
       - name: upload web wasm release asset
         uses: actions/upload-artifact@v4
         with:
           name: release-asset-web-wasm
-          path: dist/release-assets/euv-${{ needs.setup.outputs.version }}-web-wasm.tar.gz
+          path: |
+            dist/release-assets/euv-${{ needs.setup.outputs.version }}-web-wasm.tar.gz
+            dist/release-assets/euv-${{ needs.setup.outputs.version }}-dynamic.wasm
           if-no-files-found: error
 
   package-ios-sim:
@@ -882,6 +886,7 @@ jobs:
           LINUX_X86_64_ASSET="euv-${VERSION}-linux-x86_64.tar.gz"
           LINUX_ARM64_ASSET="euv-${VERSION}-linux-aarch64.tar.gz"
           WASM_ASSET="euv-${VERSION}-web-wasm.tar.gz"
+          DYNAMIC_WASM_ASSET="euv-${VERSION}-dynamic.wasm"
           SRC_ASSET="${{ github.event.repository.name }}-${VERSION}.tar.gz"
           CHECKSUMS_ASSET="SHA256SUMS.txt"
           EXPECTED_ASSETS=(
@@ -904,6 +909,7 @@ jobs:
             "$LINUX_X86_64_ASSET"
             "$LINUX_ARM64_ASSET"
             "$WASM_ASSET"
+            "$DYNAMIC_WASM_ASSET"
             "$SRC_ASSET"
           )
           UPLOAD_PATHS=()
@@ -955,6 +961,7 @@ jobs:
             printf '| Linux Portable | `x86_64` | `%s` | [Download tar.gz](%s/%s) |\n' "$LINUX_X86_64_ASSET" "$BASE_URL" "$LINUX_X86_64_ASSET"
             printf '| Linux Portable | `aarch64` | `%s` | [Download tar.gz](%s/%s) |\n' "$LINUX_ARM64_ASSET" "$BASE_URL" "$LINUX_ARM64_ASSET"
             printf '| WebAssembly | `wasm32` | `%s` | [Download Web WASM](%s/%s) |\n' "$WASM_ASSET" "$BASE_URL" "$WASM_ASSET"
+            printf '| Dynamic Hot-Update Module | `wasm32` | `%s` | [Download Dynamic WASM](%s/%s) |\n' "$DYNAMIC_WASM_ASSET" "$BASE_URL" "$DYNAMIC_WASM_ASSET"
             printf '| Source Archive | `src` | `%s` | [Download Source](%s/%s) |\n' "$SRC_ASSET" "$BASE_URL" "$SRC_ASSET"
             printf '| SHA-256 Checksums | `all` | `%s` | [Download SHA256SUMS](%s/%s) |\n\n' "$CHECKSUMS_ASSET" "$BASE_URL" "$CHECKSUMS_ASSET"
             printf '### Rust Crates\n\n'

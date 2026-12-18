@@ -306,7 +306,17 @@ impl RenderBufferPool {
             let mut grew: u64 = 0;
             for slot in guard.get_mut_slots().iter_mut() {
                 if !slot.get_in_flight() && slot.get_pixels().capacity() < needed {
-                    slot.get_mut_pixels().reserve_exact(needed);
+                    let is_shared: bool = slot
+                        .pixels
+                        .as_ref()
+                        .is_some_and(|arc: &Arc<Vec<u8>>| Arc::strong_count(arc) > 1);
+                    if is_shared {
+                        slot.pixels = Some(Arc::new(Vec::with_capacity(needed)));
+                    } else {
+                        let pixels: &mut Vec<u8> = slot.get_mut_pixels();
+                        let cur_len: usize = pixels.len();
+                        pixels.reserve_exact(needed.saturating_sub(cur_len));
+                    }
                     grew += 1;
                 }
             }
@@ -703,6 +713,7 @@ impl PooledFrameLease {
         let width: u32 = self.get_width();
         let height: u32 = self.get_height();
         let fence_id: u64 = self.get_fence_id();
+        let generation: u64 = self.get_generation();
         let pixels: Option<Arc<Vec<u8>>> = {
             let Self { pixels, .. } = self;
             pixels.take()
@@ -710,7 +721,9 @@ impl PooledFrameLease {
         let Self { state, .. } = self;
         if let Ok(mut guard) = state.try_borrow_mut() {
             let completed: u64 = guard.get_completed_fence();
-            if let Some(slot) = guard.get_mut_slots().get_mut(slot_index) {
+            if let Some(slot) = guard.get_mut_slots().get_mut(slot_index)
+                && slot.get_generation() == generation
+            {
                 if let Some(returned) = pixels {
                     slot.pixels = Some(returned);
                 }
@@ -853,9 +866,9 @@ impl GpuSharedSurface {
             if !world_dirty && hud_dirty {
                 self.set_hud_only_reuses(self.get_hud_only_reuses().saturating_add(1));
             }
+            self.set_presented_world_revision(self.get_world_revision());
+            self.set_presented_hud_revision(self.get_hud_revision());
         }
-        self.set_presented_world_revision(self.get_world_revision());
-        self.set_presented_hud_revision(self.get_hud_revision());
         SharedGpuCompositeReceipt::new(
             handle,
             bound,

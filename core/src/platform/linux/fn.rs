@@ -228,6 +228,10 @@ pub(crate) fn linux_x11_syms() -> &'static LinuxX11Syms {
                 resource_manager_string: linux_dlsym(x11, SYM_X_RESOURCE_MANAGER_STRING) as usize,
                 connection_number: linux_dlsym(x11, SYM_X_CONNECTION_NUMBER) as usize,
                 set_error_handler: linux_dlsym(x11, SYM_X_SET_ERROR_HANDLER) as usize,
+                create_font_cursor: linux_dlsym(x11, SYM_X_CREATE_FONT_CURSOR) as usize,
+                define_cursor: linux_dlsym(x11, SYM_X_DEFINE_CURSOR) as usize,
+                undefine_cursor: linux_dlsym(x11, SYM_X_UNDEFINE_CURSOR) as usize,
+                free_cursor: linux_dlsym(x11, SYM_X_FREE_CURSOR) as usize,
             };
             if syms.set_error_handler != 0 {
                 let set_handler: unsafe extern "C" fn(
@@ -4103,6 +4107,7 @@ pub(crate) fn linux_egl_present_submission(
                         pixels,
                         dirty_rects,
                     );
+                    surface.set_glyph_r8_rev(grev);
                 } else {
                     let old_tex: u32 = surface.get_glyph_r8_tex();
                     if old_tex != 0 {
@@ -4118,10 +4123,16 @@ pub(crate) fn linux_egl_present_submission(
                         1,
                     );
                     surface.set_glyph_r8_tex(new_tex);
-                    surface.set_glyph_r8_w(gw);
-                    surface.set_glyph_r8_h(gh);
+                    if new_tex != 0 {
+                        surface.set_glyph_r8_w(gw);
+                        surface.set_glyph_r8_h(gh);
+                        surface.set_glyph_r8_rev(grev);
+                    } else {
+                        surface.set_glyph_r8_w(0);
+                        surface.set_glyph_r8_h(0);
+                        surface.set_glyph_r8_rev(0);
+                    }
                 }
-                surface.set_glyph_r8_rev(grev);
             }
         }
         if let Some(img_atlas) = submission.image_atlas_rgba8_ref() {
@@ -4152,6 +4163,7 @@ pub(crate) fn linux_egl_present_submission(
                         pixels,
                         dirty_rects,
                     );
+                    surface.set_image_rev(irev);
                 } else {
                     let old_tex: u32 = surface.get_image_tex();
                     if old_tex != 0 {
@@ -4167,10 +4179,16 @@ pub(crate) fn linux_egl_present_submission(
                         4,
                     );
                     surface.set_image_tex(new_tex);
-                    surface.set_image_w(iw);
-                    surface.set_image_h(ih);
+                    if new_tex != 0 {
+                        surface.set_image_w(iw);
+                        surface.set_image_h(ih);
+                        surface.set_image_rev(irev);
+                    } else {
+                        surface.set_image_w(0);
+                        surface.set_image_h(0);
+                        surface.set_image_rev(0);
+                    }
                 }
-                surface.set_image_rev(irev);
             }
         }
         let active_external_tex: u32 = if let Some(pass) = submission.gpu_scene_pass_ref() {
@@ -6457,5 +6475,102 @@ pub(crate) fn linux_x11_destroy(display: usize, window: u64) {
         let func: unsafe extern "C" fn(*mut c_void, u64) -> i32 =
             transmute(syms.destroy_window as *const c_void);
         let _: i32 = func(display as *mut c_void, window);
+    }
+}
+
+/// Maps a [`CursorIcon`] to its standard X11 cursor font glyph ID (`None` resets via `XUndefineCursor`).
+///
+/// # Arguments
+///
+/// - `CursorIcon` - Requested EUV cursor icon.
+///
+/// # Returns
+///
+/// - `Option<u32>` - X11 `XC_*` glyph index, or `None` for the inherited default pointer.
+#[must_use]
+pub(crate) const fn linux_x11_cursor_shape(cursor: CursorIcon) -> Option<u32> {
+    match cursor {
+        CursorIcon::Default => None,
+        CursorIcon::Pointer => Some(X11_XC_HAND2),
+        CursorIcon::Text => Some(X11_XC_XTERM),
+        CursorIcon::Crosshair => Some(X11_XC_CROSSHAIR),
+        CursorIcon::Move | CursorIcon::Grabbing => Some(X11_XC_FLEUR),
+        CursorIcon::Grab => Some(X11_XC_HAND1),
+        CursorIcon::NotAllowed => Some(X11_XC_CIRCLE),
+        CursorIcon::EwResize | CursorIcon::ColResize => Some(X11_XC_SB_H_DOUBLE_ARROW),
+        CursorIcon::NsResize | CursorIcon::RowResize => Some(X11_XC_SB_V_DOUBLE_ARROW),
+        CursorIcon::EResize => Some(X11_XC_RIGHT_SIDE),
+        CursorIcon::WResize => Some(X11_XC_LEFT_SIDE),
+    }
+}
+
+/// Applies `cursor` to an X11 window via cached `XCreateFontCursor` / `XDefineCursor` / `XUndefineCursor`.
+///
+/// # Arguments
+///
+/// - `usize` - X11 `Display*`.
+/// - `u64` - X11 `Window`.
+/// - `CursorIcon` - Target cursor icon.
+pub(crate) fn linux_x11_set_cursor(display: usize, window: u64, cursor: CursorIcon) {
+    linux_x11_set_cursor_with_syms(linux_x11_syms(), display, window, cursor);
+}
+
+/// Applies `cursor` to an X11 window using the supplied dynamic symbol table `syms`.
+///
+/// # Arguments
+///
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `usize` - X11 `Display*`.
+/// - `u64` - X11 `Window`.
+/// - `CursorIcon` - Target cursor icon.
+pub(crate) fn linux_x11_set_cursor_with_syms(
+    syms: &LinuxX11Syms,
+    display: usize,
+    window: u64,
+    cursor: CursorIcon,
+) {
+    if display == 0 || window == 0 {
+        return;
+    }
+    let dpy: *mut c_void = display as *mut c_void;
+    match linux_x11_cursor_shape(cursor) {
+        None => {
+            if syms.undefine_cursor != 0 {
+                // SAFETY: Valid `XUndefineCursor(Display*, Window)` call on open X11 display.
+                unsafe {
+                    let undef_fn: unsafe extern "C" fn(*mut c_void, u64) -> i32 =
+                        transmute(syms.undefine_cursor as *const c_void);
+                    let _: i32 = undef_fn(dpy, window);
+                }
+            }
+        }
+        Some(shape) => {
+            if syms.create_font_cursor != 0 && syms.define_cursor != 0 {
+                // SAFETY: Valid X11 cursor lifecycle (`XCreateFontCursor` -> `XDefineCursor` -> `XFreeCursor`).
+                unsafe {
+                    let create_fn: unsafe extern "C" fn(*mut c_void, u32) -> u64 =
+                        transmute(syms.create_font_cursor as *const c_void);
+                    let define_fn: unsafe extern "C" fn(*mut c_void, u64, u64) -> i32 =
+                        transmute(syms.define_cursor as *const c_void);
+                    let xid: u64 = create_fn(dpy, shape);
+                    if xid != 0 {
+                        let _: i32 = define_fn(dpy, window, xid);
+                        if syms.free_cursor != 0 {
+                            let free_fn: unsafe extern "C" fn(*mut c_void, u64) -> i32 =
+                                transmute(syms.free_cursor as *const c_void);
+                            let _: i32 = free_fn(dpy, xid);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if syms.flush != 0 {
+        // SAFETY: Valid `XFlush(Display*)` call.
+        unsafe {
+            let flush_fn: unsafe extern "C" fn(*mut c_void) -> i32 =
+                transmute(syms.flush as *const c_void);
+            let _: i32 = flush_fn(dpy);
+        }
     }
 }

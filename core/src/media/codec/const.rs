@@ -71,3 +71,5 @@ pub(crate) const FORMAT_LABEL_JPEG: &str = "JPEG";
 pub(crate) const FORMAT_LABEL_HDR: &str = "HDR";
 /// Error string when image bytes cannot be decoded by any supported raster codec.
 pub(crate) const ERR_DECODE_IMAGE_UNSUPPORTED: &str = "unsupported image payload";
+/// Error string when a BMP payload is truncated or has overflowing dimensions.
+pub(crate) const ERR_BMP_TRUNCATED: &str = "truncated BMP pixel payload";

@@ -469,34 +469,6 @@ impl BandWorkerPool {
 
 /// Zero-clone SipHash-free open-addressed lookup, bounded LRU eviction, and telemetry operations for `TextLayoutCache`.
 impl TextLayoutCache {
-    /// Creates a pre-allocated cache with power-of-two slot capacity.
-    ///
-    /// # Arguments
-    ///
-    /// - `usize` - Requested slot table capacity (rounded up to a power of two).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Pre-allocated empty text layout cache.
-    #[must_use]
-    pub(crate) fn with_capacity(slot_cap: usize) -> Self {
-        let cap: usize = slot_cap.max(16).next_power_of_two();
-        let entry_cap: usize = cap / 2;
-        Self {
-            slots: vec![EMPTY_TEXT_LAYOUT_SLOT; cap],
-            entries: Vec::with_capacity(entry_cap),
-            entry_keys: Vec::with_capacity(entry_cap),
-            entry_last_used: Vec::with_capacity(entry_cap),
-            entry_bytes: Vec::with_capacity(entry_cap),
-            resident_bytes: 0,
-            budget_bytes: TEXT_LAYOUT_CACHE_BUDGET_BYTES,
-            lru_clock: 0,
-            cache_hits: 0,
-            cache_misses: 0,
-            evictions: 0,
-        }
-    }
-
     /// Estimates the resident heap footprint in bytes of one cached `TextLayoutResult`.
     ///
     /// # Arguments
@@ -884,7 +856,6 @@ impl PositionedGlyphRunCache {
             entry_keys,
             entry_last_used,
             evict_keep,
-            evict_slab_scratch,
             ..
         } = self;
         if slots.is_empty() {
@@ -894,7 +865,6 @@ impl PositionedGlyphRunCache {
             entry_last_used.reserve_exact(POSITIONED_RUN_CACHE_LIMIT);
             glyph_slab.reserve_exact(POSITIONED_RUN_GLYPH_SLAB_CAP);
             evict_keep.reserve_exact(POSITIONED_RUN_CACHE_LIMIT);
-            evict_slab_scratch.reserve_exact(POSITIONED_RUN_GLYPH_SLAB_CAP);
         }
     }
 
@@ -906,18 +876,21 @@ impl PositionedGlyphRunCache {
     /// - `&GlyphAtlas` - Active glyph atlas reference.
     pub(crate) fn sync_atlas_epoch(&mut self, atlas: &GlyphAtlas) {
         let evictions: u64 = atlas.get_evictions();
+        let slot_epoch: u64 = atlas.get_slot_epoch();
         let font_rev: u64 = atlas.get_font_chain_revision();
         let atlas_len: usize = atlas.len();
         let needs_clear: bool = {
             let Self {
                 entries,
                 atlas_evictions,
+                atlas_slot_epoch,
                 font_chain_revision,
                 max_cached_slot,
                 ..
             } = self;
             !entries.is_empty()
                 && (*atlas_evictions != evictions
+                    || *atlas_slot_epoch != slot_epoch
                     || *font_chain_revision != font_rev
                     || (*max_cached_slot as usize) >= atlas_len)
         };
@@ -926,10 +899,12 @@ impl PositionedGlyphRunCache {
         }
         let Self {
             atlas_evictions,
+            atlas_slot_epoch,
             font_chain_revision,
             ..
         } = self;
         *atlas_evictions = evictions;
+        *atlas_slot_epoch = slot_epoch;
         *font_chain_revision = font_rev;
     }
 
@@ -988,7 +963,6 @@ impl PositionedGlyphRunCache {
             entry_keys,
             entry_last_used,
             evict_keep,
-            evict_slab_scratch,
             max_cached_slot,
             evictions,
             ..
@@ -1005,27 +979,15 @@ impl PositionedGlyphRunCache {
         }
         let mut cutoff: u64 = max_tick.saturating_sub(target_count as u64);
         let mut kept_est: usize = 0;
-        let mut kept_glyphs_est: usize = 0;
-        for idx in 0..count {
-            if entry_last_used[idx] > cutoff {
+        for &tick in entry_last_used.iter().take(count) {
+            if tick > cutoff {
                 kept_est += 1;
-                kept_glyphs_est = kept_glyphs_est.saturating_add(entries[idx].glyph_len as usize);
             }
         }
         if kept_est < target_count / 2 && max_tick > min_tick {
             let span: u64 = max_tick.saturating_sub(min_tick);
             cutoff = min_tick.saturating_add((span.saturating_mul(3)) / 4);
-            kept_est = 0;
-            kept_glyphs_est = 0;
-            for idx in 0..count {
-                if entry_last_used[idx] > cutoff {
-                    kept_est += 1;
-                    kept_glyphs_est =
-                        kept_glyphs_est.saturating_add(entries[idx].glyph_len as usize);
-                }
-            }
         }
-        let _: (usize, usize) = (kept_est, kept_glyphs_est);
         evict_keep.clear();
         evict_keep.resize(count, false);
         let mut kept_count: usize = 0;
@@ -1044,7 +1006,7 @@ impl PositionedGlyphRunCache {
         if evicted_now == 0 {
             return;
         }
-        evict_slab_scratch.clear();
+        let mut slab_write: usize = 0;
         let mut write_idx: usize = 0;
         let mut next_max_slot: u32 = 0;
         for (read_idx, &kept) in evict_keep.iter().enumerate() {
@@ -1052,9 +1014,15 @@ impl PositionedGlyphRunCache {
                 let mut entry: CachedPositionedGlyphRun = entries[read_idx];
                 let old_s: usize = entry.glyph_start as usize;
                 let old_e: usize = old_s.saturating_add(entry.glyph_len as usize);
-                let new_start: u32 = evict_slab_scratch.len() as u32;
-                if old_e <= glyph_slab.len() {
-                    evict_slab_scratch.extend_from_slice(&glyph_slab[old_s..old_e]);
+                let new_start: u32 = slab_write as u32;
+                if old_e <= glyph_slab.len() && old_s >= slab_write {
+                    let run_len: usize = old_e - old_s;
+                    if old_s != slab_write {
+                        glyph_slab.copy_within(old_s..old_e, slab_write);
+                    }
+                    slab_write += run_len;
+                } else {
+                    entry.glyph_len = 0;
                 }
                 entry.glyph_start = new_start;
                 entries[write_idx] = entry;
@@ -1069,8 +1037,7 @@ impl PositionedGlyphRunCache {
         entries.truncate(write_idx);
         entry_keys.truncate(write_idx);
         entry_last_used.truncate(write_idx);
-        swap(glyph_slab, evict_slab_scratch);
-        evict_slab_scratch.clear();
+        glyph_slab.truncate(slab_write);
         *max_cached_slot = next_max_slot;
         *evictions = evictions.saturating_add(evicted_now as u64);
         slots.fill(EMPTY_POSITIONED_RUN_SLOT);
@@ -1578,7 +1545,7 @@ impl SoftwareRenderer {
         ) = if allocate_cpu_fb {
             (
                 Some(Framebuffer::allocate(width, height)),
-                TextLayoutCache::with_capacity(TEXT_LAYOUT_CACHE_SLOTS),
+                TextLayoutCache::default(),
                 16,
                 256,
                 32,
@@ -2216,7 +2183,6 @@ impl SoftwareRenderer {
                 && let Some(union_clip) = union_clip_opt
             {
                 if !has_portals {
-                    self.set_base_cache_hash(0);
                     self.set_prev_base_hash(0);
                 }
                 self.set_prev_portal_bounds(None);
@@ -2311,20 +2277,21 @@ impl SoftwareRenderer {
                 self.set_prev_portal_scrim(cur_scrim);
                 self.set_prev_portal_bounds(cur_fg_bounds);
                 let prepped_start: usize = usize::from(cur_scrim.is_some());
-                let (portal_rects, portal_count): ([Rect; 8], usize) = if cur_scrim == prev_scrim {
-                    let mut portal_damage: DamageRegion = DamageRegion::default();
-                    if let Some(prev_r) = prev_bounds {
-                        portal_damage.add_rect(prev_r);
-                    }
-                    if let Some(cur_r) = cur_fg_bounds {
-                        portal_damage.add_rect(cur_r);
-                    }
-                    portal_damage.normalized_rects(phys_w, phys_h)
-                } else {
-                    let mut full_arr: [Rect; 8] = [Rect::default(); 8];
-                    full_arr[0] = root_clip;
-                    (full_arr, 1)
-                };
+                let (portal_rects, portal_count): ([Rect; 8], usize) =
+                    if cur_scrim == prev_scrim && prev_bounds.is_some() {
+                        let mut portal_damage: DamageRegion = DamageRegion::default();
+                        if let Some(prev_r) = prev_bounds {
+                            portal_damage.add_rect(prev_r);
+                        }
+                        if let Some(cur_r) = cur_fg_bounds {
+                            portal_damage.add_rect(cur_r);
+                        }
+                        portal_damage.normalized_rects(phys_w, phys_h)
+                    } else {
+                        let mut full_arr: [Rect; 8] = [Rect::default(); 8];
+                        full_arr[0] = root_clip;
+                        (full_arr, 1)
+                    };
                 if portal_count == 0 {
                     self.finish_frame_render();
                     return (tiles_updated, 1);
@@ -2376,10 +2343,8 @@ impl SoftwareRenderer {
                 } = self;
                 if let Some(frame_pixels) = framebuffer.as_ref() {
                     let src_pixels: &[u8] = frame_pixels.get_pixels().as_slice();
-                    if base_cache_pixels.len() != src_pixels.len() {
-                        base_cache_pixels.resize(src_pixels.len(), 0);
-                    }
-                    base_cache_pixels.copy_from_slice(src_pixels);
+                    base_cache_pixels.clear();
+                    base_cache_pixels.extend_from_slice(src_pixels);
                     *base_cache_width = phys_w;
                     *base_cache_height = phys_h;
                     *base_cache_hash = base_hash;
@@ -2425,7 +2390,6 @@ impl SoftwareRenderer {
             return (tiles_updated, base_shaded.saturating_add(portal_shaded));
         }
         if !has_portals {
-            self.set_base_cache_hash(0);
             self.set_prev_base_hash(0);
         }
         self.set_prev_portal_bounds(None);
@@ -5672,6 +5636,7 @@ impl SoftwareRenderer {
             let Some(active_clip) = item.get_active_clip().intersect(band_rect) else {
                 continue;
             };
+            let cmd: &DrawCommand = &commands[item.get_cmd_index()];
             let rc_len: usize = item.get_rounded_clip_len() as usize;
             let item_masks: &[RoundedClipMask] = if rc_len > 0 {
                 let start: usize = item.get_rounded_clip_start() as usize;
@@ -5679,6 +5644,20 @@ impl SoftwareRenderer {
                 &rounded_clips[start..end]
             } else {
                 &[]
+            };
+            let corner_clip: Rect = if item_masks.is_empty() {
+                active_clip
+            } else {
+                Self::command_cull_bounds(cmd, active_clip, scale)
+                    .and_then(|vis: Rect| {
+                        active_clip.intersect(Rect::new(
+                            vis.get_x() - 1.0,
+                            vis.get_y() - 1.0,
+                            vis.get_width() + 2.0,
+                            vis.get_height() + 2.0,
+                        ))
+                    })
+                    .unwrap_or(active_clip)
             };
             let mut corner_mode: u8 = 0;
             if item_masks.len() == 1 {
@@ -5706,7 +5685,7 @@ impl SoftwareRenderer {
                     if Self::save_single_cached_rounded_corners(
                         band,
                         mask,
-                        active_clip,
+                        corner_clip,
                         (fb_w, band_y0, band_y1),
                         corner_masks,
                         &mut scratch,
@@ -5718,7 +5697,7 @@ impl SoftwareRenderer {
                     scratch.saved_bytes.clear();
                     collect_rounded_clip_boxes(
                         mask,
-                        active_clip,
+                        corner_clip,
                         (fb_w, band_y0, band_y1),
                         &mut scratch.corner_boxes,
                     );
@@ -5741,7 +5720,7 @@ impl SoftwareRenderer {
                 for mask in item_masks.iter().copied() {
                     collect_rounded_clip_boxes(
                         mask,
-                        active_clip,
+                        corner_clip,
                         (fb_w, band_y0, band_y1),
                         &mut scratch.corner_boxes,
                     );
@@ -5759,7 +5738,6 @@ impl SoftwareRenderer {
                     corner_mode = 2;
                 }
             }
-            let cmd: &DrawCommand = &commands[item.get_cmd_index()];
             shaded += match cmd {
                 DrawCommand::Clear(color) => {
                     let cutouts: (Rect, Rect) =

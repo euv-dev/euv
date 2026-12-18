@@ -67,6 +67,8 @@ SUITE_METRIC_TYPES: dict[str, dict[str, str]] = {
         "theme_pairs_checked": "u64",
         "min_wcag_contrast_ratio": "f64",
         "single_fullscreen_button_violations": "u64",
+        "orphan_input_button_violations": "u64",
+        "interior_blank_void_count": "u64",
     },
     "interaction_logic": {
         "hover_invariance_violations": "u64",
@@ -97,6 +99,7 @@ SUITE_METRIC_TYPES: dict[str, dict[str, str]] = {
         "reference_psnr_db": "f64",
         "gpu_validation_errors": "u64",
         "console_errors": "u64",
+        "stale_ghost_pixel_count": "u64",
     },
 }
 
@@ -105,6 +108,13 @@ LIVE_ONLY_METRICS: dict[str, set[str]] = {
     "interaction_logic": set(),
     "perf_non_regression": {"idle_cpu_percent"},
     "visual_quality": {"gpu_validation_errors", "console_errors"},
+}
+
+LIVE_OPTIONAL_METRICS: dict[str, set[str]] = {
+    "ui_consistency": set(),
+    "interaction_logic": set(),
+    "perf_non_regression": set(),
+    "visual_quality": {"stale_ghost_pixel_count"},
 }
 
 THREE_D_METRICS: set[str] = {
@@ -454,9 +464,11 @@ def validate_report(
             if metric_name not in suite_obj:
                 continue
             is_live_only = metric_name in LIVE_ONLY_METRICS[suite_name]
+            is_live_optional = metric_name in LIVE_OPTIONAL_METRICS[suite_name]
             allow_unobs = (
                 s_status == "skipped"
                 or (is_live_only and execution_mode == "headless_cpu")
+                or (is_live_optional and execution_mode == "live_bridge")
                 or (suite_filter == "3d" and metric_name not in THREE_D_METRICS)
             )
             field_path = f"report.suites.{suite_name}.{metric_name}"
@@ -520,6 +532,8 @@ def _check_suite_invariants(
             "clipping_overflow_count",
             "blur_zorder_violation_count",
             "single_fullscreen_button_violations",
+            "orphan_input_button_violations",
+            "interior_blank_void_count",
         ):
             if zero_field in measured and measured[zero_field] != 0:
                 errors.append(
@@ -674,7 +688,7 @@ def _check_suite_invariants(
                 errors.append(
                     f"{prefix}.reference_psnr_db: {val} < floor {min_psnr}"
                 )
-        for err_field in ("gpu_validation_errors", "console_errors"):
+        for err_field in ("gpu_validation_errors", "console_errors", "stale_ghost_pixel_count"):
             if err_field in measured and measured[err_field] != 0:
                 errors.append(
                     f"{prefix}.{err_field}: expected 0, got {measured[err_field]}"
@@ -734,6 +748,8 @@ def _sample_report(execution_mode: str = "headless_cpu") -> dict[str, Any]:
                 "theme_pairs_checked": _m(34),
                 "min_wcag_contrast_ratio": _m(4.62),
                 "single_fullscreen_button_violations": _m(0),
+                "orphan_input_button_violations": _m(0),
+                "interior_blank_void_count": _m(0),
             },
             "interaction_logic": {
                 "status": "pass",
@@ -776,6 +792,7 @@ def _sample_report(execution_mode: str = "headless_cpu") -> dict[str, Any]:
                 "console_errors": (
                     _m(0) if live else _u("Browser/native console requires live_bridge mode")
                 ),
+                "stale_ghost_pixel_count": _m(0),
             },
         },
         "failures": [],
@@ -912,8 +929,36 @@ def run_self_test() -> int:
             {"gpu_validation_errors": _m(0)}
         ),
     )
+    # 16. Stale ghost pixels in visual_quality suite
+    expect_fail(
+        "visual_stale_ghost_pixels",
+        lambda r: r["suites"]["visual_quality"].update(
+            {"stale_ghost_pixel_count": _m(12)}
+        ),
+    )
+    # 17. Unobservable ghost pixel count in headless_cpu mode
+    expect_fail(
+        "headless_unobservable_ghost_pixels",
+        lambda r: r["suites"]["visual_quality"].update(
+            {"stale_ghost_pixel_count": _u("skipped")}
+        ),
+    )
+    # 18. Orphan input action button violation
+    expect_fail(
+        "ui_orphan_input_button",
+        lambda r: r["suites"]["ui_consistency"].update(
+            {"orphan_input_button_violations": _m(1)}
+        ),
+    )
+    # 19. Interior blank void violation
+    expect_fail(
+        "ui_interior_blank_void",
+        lambda r: r["suites"]["ui_consistency"].update(
+            {"interior_blank_void_count": _m(1)}
+        ),
+    )
 
-    print("OK: validate_verify_protocol.py self-test passed (3 valid + 15 rejections)")
+    print("OK: validate_verify_protocol.py self-test passed (3 valid + 19 rejections)")
     return 0
 
 

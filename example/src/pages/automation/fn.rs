@@ -750,15 +750,17 @@ pub(crate) fn mount_automation_runner_card(
                 EuvInput {
                     value: query_sig
                     placeholder: AUTOMATION_QUERY_PLACEHOLDER.to_string()
+                    trailing: view! {
+                        EuvButton {
+                            label: AUTOMATION_BTN_QUERY_NODES.to_string()
+                            tokens: tokens
+                            small()
+                            on_click: on_query
+                        }
+                    }
                     tokens: tokens
                 }
                 EuvActionRow {
-                    EuvButton {
-                        label: AUTOMATION_BTN_QUERY_NODES.to_string()
-                        tokens: tokens
-                        small()
-                        on_click: on_query
-                    }
                     EuvButton {
                         label: AUTOMATION_BTN_SANDBOX_CLICK.to_string()
                         tokens: tokens

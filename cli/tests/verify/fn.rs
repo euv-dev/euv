@@ -196,3 +196,57 @@ fn live_execute_verify_command_forwards_viewports_and_fail_fast() {
     let expected: Value = from_str(&report_json).unwrap();
     assert_eq!(parsed, expected);
 }
+
+#[test]
+fn cli_verify_formats_new_metrics_and_forwards_diagnostics_and_query_flags() {
+    let parsed_diag: Cli = Cli::try_parse_from([
+        "euv",
+        "verify",
+        "--diagnostics",
+        "--live-url",
+        "http://127.0.0.1:4174",
+    ])
+    .unwrap();
+    match parsed_diag.get_command() {
+        Commands::Verify { diagnostics, .. } => assert!(*diagnostics),
+        other => panic!("expected Commands::Verify, got {other:?}"),
+    }
+    let (report, _): (VerifyProtocolReportV1, String) = ui_report_fixture();
+    let table: String = format_verify_report_table(&report);
+    assert!(table.contains("orphan_btn="));
+    assert!(table.contains("blank_void="));
+    assert!(table.contains("ghost_px="));
+    let diff: String = format_verify_comparison_table(&report, &report);
+    assert!(diff.contains("ui.orphan_input_button_violations"));
+    assert!(diff.contains("ui.interior_blank_void_count"));
+    assert!(diff.contains("visual.stale_ghost_pixel_count"));
+    let mut offline_opts: VerifyCliOptions = VerifyCliOptions::default();
+    let _: &mut VerifyCliOptions = offline_opts.set_diagnostics(true);
+    assert!(execute_verify_command(&offline_opts).is_err());
+    let (diag_url, diag_srv): (String, JoinHandle<String>) =
+        serve_report_once("{\"protocol_version\":\"euv.ai.schema.v2\"}", "");
+    let diag_json_path: PathBuf = env::temp_dir().join("euv-cli-verify-diag-unit-test.json");
+    let mut diag_opts: VerifyCliOptions = VerifyCliOptions::default();
+    let _: &mut VerifyCliOptions = diag_opts
+        .set_live_url(Some(diag_url))
+        .set_diagnostics(true)
+        .set_json_out(Some(diag_json_path.clone()));
+    let diag_out: String = execute_verify_command(&diag_opts).unwrap();
+    assert_eq!(diag_srv.join().unwrap(), "GET /ai/diagnostics HTTP/1.1\r\n");
+    assert!(diag_out.contains("euv.ai.schema.v2"));
+    assert!(diag_json_path.exists());
+    drop(fs::remove_file(&diag_json_path));
+    let (q_url, q_srv): (String, JoinHandle<String>) = serve_report_once("{\"spec\":1}", "");
+    let mut q_opts: VerifyCliOptions = VerifyCliOptions::default();
+    let _: &mut VerifyCliOptions = q_opts
+        .set_live_url(Some(q_url))
+        .set_query(Some("{\"op\":\"DescribeSchema\"}".to_string()));
+    let q_out: String = execute_verify_command(&q_opts).unwrap();
+    assert_eq!(q_srv.join().unwrap(), "POST /ai/query HTTP/1.1\r\n");
+    assert!(q_out.contains("\"spec\": 1"));
+    let mut bad_q_opts: VerifyCliOptions = VerifyCliOptions::default();
+    let _: &mut VerifyCliOptions = bad_q_opts
+        .set_live_url(Some("http://127.0.0.1:9".to_string()))
+        .set_query(Some("{not-json".to_string()));
+    assert!(execute_verify_command(&bad_q_opts).is_err());
+}

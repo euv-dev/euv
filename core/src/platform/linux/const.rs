@@ -136,6 +136,48 @@ pub(crate) const SYM_X_LOOKUP_STRING: &str = "XLookupString\0";
 /// Dynamic symbol for `XResourceManagerString`.
 pub(crate) const SYM_X_RESOURCE_MANAGER_STRING: &str = "XResourceManagerString\0";
 
+/// Dynamic symbol for `XCreateFontCursor`.
+pub(crate) const SYM_X_CREATE_FONT_CURSOR: &str = "XCreateFontCursor\0";
+
+/// Dynamic symbol for `XDefineCursor`.
+pub(crate) const SYM_X_DEFINE_CURSOR: &str = "XDefineCursor\0";
+
+/// Dynamic symbol for `XUndefineCursor`.
+pub(crate) const SYM_X_UNDEFINE_CURSOR: &str = "XUndefineCursor\0";
+
+/// Dynamic symbol for `XFreeCursor`.
+pub(crate) const SYM_X_FREE_CURSOR: &str = "XFreeCursor\0";
+
+/// X11 standard cursor font glyph ID for `XC_circle` / forbidden indicator.
+pub(crate) const X11_XC_CIRCLE: u32 = 24;
+
+/// X11 standard cursor font glyph ID for `XC_crosshair`.
+pub(crate) const X11_XC_CROSSHAIR: u32 = 34;
+
+/// X11 standard cursor font glyph ID for `XC_fleur` (4-way move / grab).
+pub(crate) const X11_XC_FLEUR: u32 = 52;
+
+/// X11 standard cursor font glyph ID for `XC_hand1` (open grab hand).
+pub(crate) const X11_XC_HAND1: u32 = 58;
+
+/// X11 standard cursor font glyph ID for `XC_hand2` (pointing hand).
+pub(crate) const X11_XC_HAND2: u32 = 60;
+
+/// X11 standard cursor font glyph ID for `XC_left_side` (west-edge resize).
+pub(crate) const X11_XC_LEFT_SIDE: u32 = 70;
+
+/// X11 standard cursor font glyph ID for `XC_right_side` (east-edge resize).
+pub(crate) const X11_XC_RIGHT_SIDE: u32 = 96;
+
+/// X11 standard cursor font glyph ID for `XC_sb_h_double_arrow` (horizontal resize).
+pub(crate) const X11_XC_SB_H_DOUBLE_ARROW: u32 = 108;
+
+/// X11 standard cursor font glyph ID for `XC_sb_v_double_arrow` (vertical resize).
+pub(crate) const X11_XC_SB_V_DOUBLE_ARROW: u32 = 116;
+
+/// X11 standard cursor font glyph ID for `XC_xterm` (text I-beam).
+pub(crate) const X11_XC_XTERM: u32 = 152;
+
 /// Dynamic symbol for `wl_display_connect`.
 pub(crate) const SYM_WL_DISPLAY_CONNECT: &str = "wl_display_connect\0";
 

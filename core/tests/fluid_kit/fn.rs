@@ -476,3 +476,31 @@ fn liquid_surface_mesher_extracts_valid_3d_mesh_and_2d_metaball_raster() {
         liquid_pixels
     );
 }
+
+#[test]
+fn fluid_kit_nan_clamp_and_zero_dim_safety_regressions() {
+    assert_eq!(
+        mac_sample_2d_with_bounds(&[], 0, 0, 0.0, 0.0),
+        (0.0, 0.0, 0.0)
+    );
+    let mut sph_cfg: SphSolverConfig = SphSolverConfig::default();
+    sph_cfg.set_domain_min(Vec3::new(5.0, 5.0, 5.0));
+    sph_cfg.set_domain_max(Vec3::new(-5.0, -5.0, -5.0));
+    let clamped: Vec3 = clamp_sph_position(Vec3::new(f32::NAN, 0.0, 1.0), sph_cfg, &[]);
+    assert!(clamped.get_x().is_finite() && clamped.get_y().is_finite());
+    let mut ocean: OceanSurface3D = OceanSurface3D::from_preset(OceanPreset::CalmLagoon);
+    let mut ocfg: OceanConfig = ocean.get_config();
+    let mut optics: OceanOpticalConfig = ocfg.get_optics();
+    optics.set_fresnel_f0(f32::NAN);
+    ocfg.set_optics(optics);
+    ocean.set_config(ocfg);
+    let sample: OceanSurfaceSample = ocean.sample_world_xz(0.0, 0.0);
+    let opt: OceanOpticalSample = ocean.evaluate_optics(
+        &sample,
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        2.0,
+        Vec3::splat(0.5),
+    );
+    assert!(opt.get_fresnel().is_finite());
+}

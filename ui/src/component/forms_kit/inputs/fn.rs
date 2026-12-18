@@ -122,3 +122,68 @@ pub(crate) fn compute_mention_initials(avatar: &str, label: &str, handle: &str) 
         out
     }
 }
+
+/// Wraps a borderless `NodeKind::Input` and its trailing action nodes in a unified non-wrapping bordered row frame.
+///
+/// # Arguments
+///
+/// - `&Context` - Active framework build context.
+/// - `NodeId` - Mounted borderless inner `NodeKind::Input` node handle.
+/// - `&[NodeId]` - Ordered trailing action nodes to normalize and attach on the right.
+/// - `Style` - Outer bordered frame style carrying height, background, border, and corner radius.
+/// - `ThemeGeometry` - Active theme geometry providing control height and corner radius.
+/// - `bool` - Whether the inner input is multiline (aligns the trailing slot to the bottom edge).
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted unified input row wrapper node handle.
+#[must_use]
+pub(crate) fn mount_wrapped_input_frame(
+    ctx: &Context,
+    input_node: NodeId,
+    trailing_nodes: &[NodeId],
+    frame_style: Style,
+    geometry: ThemeGeometry,
+    multiline: bool,
+) -> NodeId {
+    let mut wrapper_style: Style = frame_style;
+    let _: &mut LayoutStyle = wrapper_style
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Row)
+        .set_flex_wrap(FlexWrap::NoWrap)
+        .set_align_items(if multiline {
+            AlignItems::Stretch
+        } else {
+            AlignItems::Center
+        })
+        .set_min_width(Length::Number(0.0))
+        .set_padding(Edges::all(0.0))
+        .set_overflow(Overflow::Hidden);
+    let _: &mut PaintStyle = wrapper_style.get_mut_paint().set_focus_ring(None);
+    let inner_btn_h: f32 = trailing_slot_button_height(geometry.get_control_md());
+    let outer_radius: f32 = geometry.get_radius_md().max(0.0);
+    let (align_items, slot_pad): (AlignItems, Edges) = if multiline {
+        (
+            AlignItems::End,
+            Edges::new(CONTROL_INSET, CONTROL_INSET, CONTROL_INSET, 0.0),
+        )
+    } else {
+        (AlignItems::Center, Edges::new(0.0, CONTROL_INSET, 0.0, 0.0))
+    };
+    let slot_node: NodeId = mount_input_trailing_slot(
+        ctx,
+        trailing_nodes,
+        inner_btn_h,
+        outer_radius,
+        align_items,
+        slot_pad,
+    );
+    view! {
+        row {
+            style: wrapper_style
+            role: A11yRole::Group
+            { input_node }
+            { slot_node }
+        }
+    }
+}

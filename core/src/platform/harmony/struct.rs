@@ -358,7 +358,7 @@ pub struct HarmonyWindowRecord {
 }
 
 /// Unified HarmonyOS / OpenHarmony platform backend bridging ArkUI XComponent, `OHNativeWindow`, EGL/GLES3/Vulkan, and NAPI.
-#[derive(Clone, Data, Debug)]
+#[derive(Data, Debug)]
 pub struct HarmonyPlatform {
     /// Active HarmonyOS device form-factor profile.
     #[get(type(copy))]

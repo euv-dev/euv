@@ -455,6 +455,8 @@ pub(crate) fn execute_cli(cli: &Cli) -> io::Result<String> {
             viewports,
             fail_fast,
             json,
+            diagnostics,
+            query,
         } => {
             let suite_filter: VerifySuiteFilter = match suite {
                 VerifySuiteArg::All => VerifySuiteFilter::All,
@@ -472,7 +474,9 @@ pub(crate) fn execute_cli(cli: &Cli) -> io::Result<String> {
                 .set_compare(compare.clone())
                 .set_viewports(*viewports)
                 .set_fail_fast(*fail_fast)
-                .set_json(*json);
+                .set_json(*json)
+                .set_diagnostics(*diagnostics)
+                .set_query(query.clone());
             execute_verify_command(&opts)
         }
     }

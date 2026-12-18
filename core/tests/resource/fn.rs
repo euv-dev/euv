@@ -81,7 +81,8 @@ fn resource_budgeted_channel_enforces_item_and_time_budgets() {
 #[test]
 fn resource_isolation_pool_and_cached_snapshot_offload_and_recover() {
     assert_eq!(recommended_background_worker_count(1), 1);
-    assert_eq!(recommended_background_worker_count(4), 1);
+    assert_eq!(recommended_background_worker_count(2), 2);
+    assert_eq!(recommended_background_worker_count(4), 2);
     assert_eq!(recommended_background_worker_count(6), 2);
     assert_eq!(recommended_background_worker_count(8), 2);
     assert_eq!(recommended_background_worker_count(12), 4);
@@ -149,6 +150,37 @@ fn resource_isolation_pool_and_cached_snapshot_offload_and_recover() {
     assert_eq!(snap.try_get(), Some(vec!["reloaded".to_string()]));
     let global_pool: &ResourceIsolationPool = ResourceIsolationPool::global();
     assert!(global_pool.worker_count() >= 1);
+}
+
+#[test]
+fn resource_pool_reserves_media_worker_from_background_starvation() {
+    let pool: ResourceIsolationPool = ResourceIsolationPool::with_workers(2);
+    let release_bg: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let bg_started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let media_done: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let bg_started_c: Arc<AtomicBool> = Arc::clone(&bg_started);
+    let release_bg_c: Arc<AtomicBool> = Arc::clone(&release_bg);
+    pool.submit(ResourcePriority::Background, move || {
+        bg_started_c.store(true, Ordering::Release);
+        while !release_bg_c.load(Ordering::Acquire) {
+            sleep(Duration::from_millis(2));
+        }
+    });
+    let start_deadline: Instant = Instant::now() + Duration::from_secs(2);
+    while !bg_started.load(Ordering::Acquire) && Instant::now() < start_deadline {
+        sleep(Duration::from_millis(2));
+    }
+    assert!(bg_started.load(Ordering::Acquire));
+    let media_done_c: Arc<AtomicBool> = Arc::clone(&media_done);
+    pool.submit(ResourcePriority::Media, move || {
+        media_done_c.store(true, Ordering::Release);
+    });
+    let media_deadline: Instant = Instant::now() + Duration::from_secs(2);
+    while !media_done.load(Ordering::Acquire) && Instant::now() < media_deadline {
+        sleep(Duration::from_millis(2));
+    }
+    assert!(media_done.load(Ordering::Acquire));
+    release_bg.store(true, Ordering::Release);
 }
 
 #[test]

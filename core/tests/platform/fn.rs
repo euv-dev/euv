@@ -2499,6 +2499,7 @@ fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
         let _: Result<GpuPresentReceipt, PlatformError> = mac_plat.present_gpu_frame(wid, &sub);
         let _: Option<String> = mac_plat.read_clipboard();
         macos_set_ime_state(0, 0, false, Rect::default());
+        mac_plat.get_mut_windows().clear();
         let _: *mut c_void = objc_send_ptr0(ime_view, objc_sel("release\0"));
         let _: *mut c_void = objc_send_ptr0(mock_win, objc_sel("release\0"));
         let _: *mut c_void = objc_send_ptr0(mock_view, objc_sel("release\0"));
@@ -2946,6 +2947,7 @@ fn macos_resize_syncs_metal_layer_frame_and_resets_stuck_transaction_without_whi
         MOCK_HOST_LAYER.store(0, Ordering::Release);
         MOCK_HOST_WIN.store(0, Ordering::Release);
         MOCK_LIVE_RESIZE.store(false, Ordering::Release);
+        mac_plat.get_mut_windows().clear();
         let _: *mut c_void = objc_send_ptr0(view_ptr, objc_sel("release\0"));
         let _: *mut c_void = objc_send_ptr0(mock_host_view, objc_sel("release\0"));
         let _: *mut c_void = objc_send_ptr0(mock_no_getter_layer, objc_sel("release\0"));
@@ -4155,4 +4157,271 @@ fn linux_close_teardown_clears_surfaces_and_closes_wake_pipe_on_last_window() {
     );
     assert_eq!(linux_no_pipe.get_wake_read_fd(), -1);
     assert_eq!(linux_no_pipe.get_wake_write_fd(), -1);
+}
+
+#[cfg(target_os = "linux")]
+fn make_headless_linux_record(wid: WindowId, is_wayland: bool) -> LinuxWindowRecord {
+    let cfg: WindowConfig = WindowConfig::default();
+    LinuxWindowRecord {
+        config: cfg.clone(),
+        state: WindowState::from_config(wid, &cfg, 1.0),
+        is_wayland,
+        display: 0,
+        window: 0,
+        gc: 0,
+        visual: 0,
+        depth: 24,
+        wm_delete_atom: 0,
+        revealed: false,
+        mit_shm_available: false,
+        wayland_vulkan_wsi: false,
+        xlib_vulkan_wsi: false,
+        wl_compositor: 0,
+        wl_shm: 0,
+        wl_surface_version: 0,
+        wayland_output_refresh_milli_hz: 0,
+        wayland_presentation_time_ns: 0,
+        wayland_frame_callback_pending: false,
+        presentation_mode: LinuxPresentationMode::GpuDirect,
+        cpu_mirror_active: false,
+        last_telemetry: LinuxPresentTelemetry::default(),
+        wayland_shm: None,
+        egl_gles: None,
+        xdg_wm_base: 0,
+        xdg_surface: 0,
+        xdg_toplevel: 0,
+        xdg_state: None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_wayland_shm_ring_tracks_per_slot_dirty_rects_and_commit_failure() {
+    struct RingOps {
+        next_handle: usize,
+        fail_next_commit: bool,
+    }
+    impl WaylandShmCommitOps for RingOps {
+        fn create_pool_and_buffer(
+            &mut self,
+            desc: WaylandShmBufferDescriptor,
+        ) -> Result<(usize, usize), PlatformError> {
+            assert!(desc.get_fd() >= 0 && desc.get_size() > 0);
+            let Self { next_handle, .. } = self;
+            let pool: usize = *next_handle;
+            let buffer: usize = *next_handle + 1;
+            *next_handle += 2;
+            Ok((pool, buffer))
+        }
+        fn attach_damage_commit_flush(
+            &mut self,
+            _buffer: usize,
+            _damage_rects: &[(i32, i32, i32, i32)],
+        ) -> Result<(), PlatformError> {
+            let Self {
+                fail_next_commit, ..
+            } = self;
+            if *fail_next_commit {
+                *fail_next_commit = false;
+                return Err(PlatformError::SurfaceError("mock commit fail".to_string()));
+            }
+            Ok(())
+        }
+        fn dispatch_pending(&mut self) -> Result<(), PlatformError> {
+            Ok(())
+        }
+        fn destroy_pool_and_buffer(&mut self, _pool: usize, _buffer: usize) {}
+    }
+    let mut ops: RingOps = RingOps {
+        next_handle: 10,
+        fail_next_commit: false,
+    };
+    let mut swapchain: WaylandShmSwapchain =
+        WaylandShmSwapchain::with_ring_slots(WL_SHM_FORMAT_XRGB8888, 3);
+    let fb: Framebuffer = Framebuffer::allocate(16, 16);
+    for _ in 0..3usize {
+        let _: LinuxPresentTelemetry = swapchain
+            .present_framebuffer(&fb, DamageRegion::full(), &mut ops)
+            .unwrap();
+    }
+    for slot in 0..3usize {
+        swapchain.release_slot(slot);
+    }
+    let mut d0: DamageRegion = DamageRegion::default();
+    d0.add_rect(Rect::new(0.0, 0.0, 2.0, 2.0));
+    let mut d1: DamageRegion = DamageRegion::default();
+    d1.add_rect(Rect::new(8.0, 8.0, 2.0, 2.0));
+    let _: LinuxPresentTelemetry = swapchain.present_framebuffer(&fb, d0, &mut ops).unwrap();
+    let _: LinuxPresentTelemetry = swapchain.present_framebuffer(&fb, d1, &mut ops).unwrap();
+    assert_eq!(swapchain.slots[2].pending_dirty_rects.len(), 2);
+    let tel2: LinuxPresentTelemetry = swapchain.present_framebuffer(&fb, d0, &mut ops).unwrap();
+    assert_eq!(tel2.get_committed_buffer_slot(), 2);
+    assert!(swapchain.slots[2].pending_dirty_rects.is_empty());
+    assert_eq!(swapchain.slots[0].pending_dirty_rects.len(), 2);
+    assert_eq!(swapchain.slots[1].pending_dirty_rects.len(), 1);
+    swapchain.release_slot(0);
+    ops.fail_next_commit = true;
+    assert!(swapchain.present_framebuffer(&fb, d0, &mut ops).is_err());
+    assert!(!swapchain.slots[0].has_full_copy);
+    assert!(swapchain.slots[0].pending_dirty_rects.is_empty());
+    let retry: LinuxPresentTelemetry = swapchain.present_framebuffer(&fb, d0, &mut ops).unwrap();
+    assert_eq!(retry.get_upload_bytes(), 16 * 16 * 4);
+    assert!(swapchain.slots[0].has_full_copy);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_wayland_shm_ring_overflow_resets_stale_slot_to_full_copy() {
+    struct NoopOps {
+        next_handle: usize,
+    }
+    impl WaylandShmCommitOps for NoopOps {
+        fn create_pool_and_buffer(
+            &mut self,
+            _desc: WaylandShmBufferDescriptor,
+        ) -> Result<(usize, usize), PlatformError> {
+            let Self { next_handle } = self;
+            let pool: usize = *next_handle;
+            let buffer: usize = *next_handle + 1;
+            *next_handle += 2;
+            Ok((pool, buffer))
+        }
+        fn attach_damage_commit_flush(
+            &mut self,
+            _buffer: usize,
+            _damage_rects: &[(i32, i32, i32, i32)],
+        ) -> Result<(), PlatformError> {
+            Ok(())
+        }
+        fn dispatch_pending(&mut self) -> Result<(), PlatformError> {
+            Ok(())
+        }
+        fn destroy_pool_and_buffer(&mut self, _pool: usize, _buffer: usize) {}
+    }
+    let mut ops: NoopOps = NoopOps { next_handle: 100 };
+    let mut swapchain: WaylandShmSwapchain =
+        WaylandShmSwapchain::with_ring_slots(WL_SHM_FORMAT_XRGB8888, 3);
+    let fb: Framebuffer = Framebuffer::allocate(16, 16);
+    for _ in 0..3usize {
+        let _: LinuxPresentTelemetry = swapchain
+            .present_framebuffer(&fb, DamageRegion::full(), &mut ops)
+            .unwrap();
+    }
+    let mut patch: DamageRegion = DamageRegion::default();
+    patch.add_rect(Rect::new(0.0, 0.0, 2.0, 2.0));
+    for step in 0..66usize {
+        swapchain.release_slot(step % 2);
+        let _: LinuxPresentTelemetry = swapchain.present_framebuffer(&fb, patch, &mut ops).unwrap();
+    }
+    assert!(!swapchain.slots[2].has_full_copy);
+    assert!(swapchain.slots[2].pending_dirty_rects.is_empty());
+    swapchain.release_slot(2);
+    let tel: LinuxPresentTelemetry = swapchain.present_framebuffer(&fb, patch, &mut ops).unwrap();
+    assert_eq!(tel.get_committed_buffer_slot(), 2);
+    assert_eq!(tel.get_upload_bytes(), 16 * 16 * 4);
+    assert!(swapchain.slots[2].has_full_copy);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_x11_cursor_shapes_and_dispatch_handle_missing_and_mock_syms() {
+    let all: [CursorIcon; 14] = [
+        CursorIcon::Default,
+        CursorIcon::Pointer,
+        CursorIcon::Text,
+        CursorIcon::Crosshair,
+        CursorIcon::Move,
+        CursorIcon::NotAllowed,
+        CursorIcon::EwResize,
+        CursorIcon::NsResize,
+        CursorIcon::ColResize,
+        CursorIcon::RowResize,
+        CursorIcon::EResize,
+        CursorIcon::WResize,
+        CursorIcon::Grab,
+        CursorIcon::Grabbing,
+    ];
+    for cursor in all {
+        assert_eq!(
+            linux_x11_cursor_shape(cursor).is_none(),
+            cursor == CursorIcon::Default
+        );
+    }
+    linux_x11_set_cursor(0, 0, CursorIcon::ColResize);
+    let empty: LinuxX11Syms = LinuxX11Syms::default();
+    linux_x11_set_cursor_with_syms(&empty, 1, 7, CursorIcon::Pointer);
+    linux_x11_set_cursor_with_syms(&empty, 1, 7, CursorIcon::Default);
+    static RETURN_ZERO: AtomicBool = AtomicBool::new(true);
+    static COUNTS: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+    unsafe extern "C" fn mock_create(_dpy: *mut c_void, shape: u32) -> u64 {
+        let _: usize = COUNTS[0].fetch_add(1, Ordering::AcqRel);
+        if RETURN_ZERO.swap(false, Ordering::AcqRel) {
+            0
+        } else {
+            u64::from(shape)
+        }
+    }
+    unsafe extern "C" fn mock_define(_dpy: *mut c_void, _win: u64, _cur: u64) -> i32 {
+        let _: usize = COUNTS[1].fetch_add(1, Ordering::AcqRel);
+        0
+    }
+    unsafe extern "C" fn mock_undef(_dpy: *mut c_void, _win: u64) -> i32 {
+        let _: usize = COUNTS[2].fetch_add(1, Ordering::AcqRel);
+        0
+    }
+    unsafe extern "C" fn mock_free(_dpy: *mut c_void, _cur: u64) -> i32 {
+        let _: usize = COUNTS[3].fetch_add(1, Ordering::AcqRel);
+        0
+    }
+    unsafe extern "C" fn mock_flush(_dpy: *mut c_void) -> i32 {
+        let _: usize = COUNTS[4].fetch_add(1, Ordering::AcqRel);
+        0
+    }
+    let mut syms: LinuxX11Syms = LinuxX11Syms::default();
+    syms.create_font_cursor = mock_create as *const () as usize;
+    syms.define_cursor = mock_define as *const () as usize;
+    syms.undefine_cursor = mock_undef as *const () as usize;
+    syms.free_cursor = mock_free as *const () as usize;
+    syms.flush = mock_flush as *const () as usize;
+    linux_x11_set_cursor_with_syms(&syms, 1, 7, CursorIcon::Pointer);
+    linux_x11_set_cursor_with_syms(&syms, 1, 7, CursorIcon::RowResize);
+    linux_x11_set_cursor_with_syms(&syms, 1, 7, CursorIcon::Default);
+    assert_eq!(COUNTS[0].load(Ordering::Acquire), 2);
+    assert_eq!(COUNTS[1].load(Ordering::Acquire), 1);
+    assert_eq!(COUNTS[2].load(Ordering::Acquire), 1);
+    assert_eq!(COUNTS[3].load(Ordering::Acquire), 1);
+    assert_eq!(COUNTS[4].load(Ordering::Acquire), 3);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_platform_set_cursor_and_drop_teardown_are_headless_safe() {
+    let mut linux: LinuxPlatform = LinuxPlatform::default();
+    let missing: WindowId = WindowId::new(999);
+    assert!(
+        linux
+            .apply_command(WindowCommand::SetCursor(missing, CursorIcon::Pointer))
+            .is_err()
+    );
+    let wid_x11: WindowId = WindowId::new(301);
+    let wid_wl: WindowId = WindowId::new(302);
+    let _: Option<LinuxWindowRecord> = linux
+        .get_mut_windows()
+        .insert(wid_x11, make_headless_linux_record(wid_x11, false));
+    let _: Option<LinuxWindowRecord> = linux
+        .get_mut_windows()
+        .insert(wid_wl, make_headless_linux_record(wid_wl, true));
+    assert!(
+        linux
+            .apply_command(WindowCommand::SetCursor(wid_x11, CursorIcon::ColResize))
+            .is_ok()
+    );
+    assert!(
+        linux
+            .apply_command(WindowCommand::SetCursor(wid_wl, CursorIcon::Grab))
+            .is_ok()
+    );
+    drop(linux);
+    let linux_empty: LinuxPlatform = LinuxPlatform::default();
+    drop(linux_empty);
 }

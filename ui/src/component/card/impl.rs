@@ -60,7 +60,10 @@ impl EuvCard {
             ..
         } = self;
         let mut root_st: Style = tokens.card_style();
-        let _: &mut LayoutStyle = root_st.get_mut_layout().set_width(Length::Percent(100.0));
+        let _: &mut LayoutStyle = root_st
+            .get_mut_layout()
+            .set_width(Length::Percent(100.0))
+            .set_flex_shrink(0.0);
         root_st = root_st.with_overrides(*style);
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {

@@ -84,7 +84,7 @@ pub struct IosPresentTelemetry {
 }
 
 /// Direct iOS & iPadOS UIKit / CoreGraphics / Metal platform backend.
-#[derive(Clone, Data, Debug)]
+#[derive(Data, Debug)]
 pub struct IosPlatform {
     /// Dynamically resolved platform kind (`PlatformKind::Ios` or `PlatformKind::IpadOs`).
     #[get(type(copy))]

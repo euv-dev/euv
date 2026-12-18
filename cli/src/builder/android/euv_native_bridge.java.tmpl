@@ -4,10 +4,12 @@ import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -18,16 +20,26 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.Settings;
+import android.system.Os;
 import android.util.Log;
 import android.view.Surface;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.Toast;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.ByteBuffer;
 
 public final class EuvNativeBridge {
     private static final String CHANNEL_ID = "euv_native_alerts";
+    private static final String DOWNLOAD_CHANNEL_ID = "euv_downloads";
     private static final Object HOST_LOCK = new Object();
     private static final Object NATIVE_LOAD_LOCK = new Object();
     private static final Object GLYPH_LOCK = new Object();
@@ -158,6 +170,7 @@ public final class EuvNativeBridge {
     private static WeakReference<Activity> hostActivity = new WeakReference<>(null);
     private static long activeSessionGen = 0L;
     private static int notifSeq = 100;
+    private static boolean notifPermRequested = false;
 
     public static void ensureNativeLibraryLoaded() {
         if (nativeLibLoaded) return;
@@ -178,6 +191,13 @@ public final class EuvNativeBridge {
     }
 
     public static long registerHostActivity(Activity activity) {
+        try {
+            File cacheDir = (activity != null) ? activity.getCacheDir() : null;
+            if (cacheDir != null) {
+                Os.setenv("TMPDIR", cacheDir.getAbsolutePath(), true);
+            }
+        } catch (Throwable ignored) {
+        }
         synchronized (HOST_LOCK) {
             activeSessionGen += 1L;
             hostActivity = new WeakReference<>(activity);
@@ -301,6 +321,123 @@ public final class EuvNativeBridge {
                         Toast.makeText(act, (a1.isEmpty() ? "Notification" : a1) + ": " + a2, Toast.LENGTH_SHORT).show();
                         break;
                     }
+                    case "notify_progress": {
+                        NotificationManager nm = (NotificationManager) act.getSystemService(Context.NOTIFICATION_SERVICE);
+                        if (nm == null) {
+                            break;
+                        }
+                        String[] parts = a1.split("\\|", 4);
+                        String rawId = (parts.length > 0 && !parts[0].isEmpty()) ? parts[0] : "euv-update";
+                        int pct = -1;
+                        if (parts.length > 1) {
+                            try {
+                                pct = Integer.parseInt(parts[1]);
+                            } catch (NumberFormatException ignored) {
+                                pct = -1;
+                            }
+                        }
+                        String state = (parts.length > 2) ? parts[2] : "active";
+                        String title = (parts.length > 3 && !parts[3].isEmpty()) ? parts[3] : "Updating";
+                        int nid = 40000 + (rawId.hashCode() & 0x0FFF);
+                        if ("cancel".equals(state)) {
+                            nm.cancel(nid);
+                            break;
+                        }
+                        if (!notifPermRequested
+                            && Build.VERSION.SDK_INT >= 33
+                            && act.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                            notifPermRequested = true;
+                            act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 201);
+                        }
+                        NotificationChannel ch = new NotificationChannel(
+                            DOWNLOAD_CHANNEL_ID,
+                            "Downloads & Updates",
+                            NotificationManager.IMPORTANCE_LOW
+                        );
+                        ch.setSound(null, null);
+                        ch.enableVibration(false);
+                        nm.createNotificationChannel(ch);
+                        boolean ongoing = "active".equals(state);
+                        int icon = ongoing ? android.R.drawable.stat_sys_download : android.R.drawable.stat_sys_download_done;
+                        Notification.Builder b = new Notification.Builder(act, DOWNLOAD_CHANNEL_ID)
+                            .setSmallIcon(icon)
+                            .setContentTitle(title)
+                            .setContentText(a2)
+                            .setOnlyAlertOnce(true)
+                            .setOngoing(ongoing)
+                            .setAutoCancel(!ongoing);
+                        if (ongoing) {
+                            if (pct >= 0) {
+                                b.setProgress(100, Math.min(100, pct), false);
+                            } else {
+                                b.setProgress(0, 0, true);
+                            }
+                        }
+                        nm.notify(nid, b.build());
+                        break;
+                    }
+                    case "install_package": {
+                        if (!a1.toLowerCase().endsWith(".apk")) {
+                            break;
+                        }
+                        File apkFile = new File(a1);
+                        if (!apkFile.isFile()) {
+                            break;
+                        }
+                        if (Build.VERSION.SDK_INT >= 26 && !act.getPackageManager().canRequestPackageInstalls()) {
+                            Intent permIntent = new Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + act.getPackageName())
+                            );
+                            permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            act.startActivity(permIntent);
+                            Toast.makeText(act, "Allow app installs, then tap Install Now", Toast.LENGTH_LONG).show();
+                            break;
+                        }
+                        final Activity installAct = act;
+                        final File sourceApk = apkFile;
+                        Thread installerThread = new Thread(() -> {
+                            PackageInstaller.Session session = null;
+                            try {
+                                PackageInstaller pi = installAct.getPackageManager().getPackageInstaller();
+                                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                                    PackageInstaller.SessionParams.MODE_FULL_INSTALL
+                                );
+                                params.setSize(sourceApk.length());
+                                int sessionId = pi.createSession(params);
+                                session = pi.openSession(sessionId);
+                                try (InputStream in = new FileInputStream(sourceApk);
+                                     OutputStream out = session.openWrite("base.apk", 0, sourceApk.length())) {
+                                    byte[] buf = new byte[32768];
+                                    int n;
+                                    while ((n = in.read(buf)) >= 0) {
+                                        out.write(buf, 0, n);
+                                    }
+                                    session.fsync(out);
+                                }
+                                Intent cb = new Intent(installAct, installAct.getClass());
+                                cb.setAction(installAct.getPackageName() + ".INSTALL_RESULT");
+                                cb.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+                                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                                if (Build.VERSION.SDK_INT >= 31) {
+                                    flags |= PendingIntent.FLAG_MUTABLE;
+                                }
+                                PendingIntent piIntent = PendingIntent.getActivity(installAct, 4099, cb, flags);
+                                session.commit(piIntent.getIntentSender());
+                            } catch (Throwable err) {
+                                Log.w("euv-native", "APK install failed: " + err.getMessage());
+                                if (session != null) {
+                                    try {
+                                        session.abandon();
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            }
+                        }, "euv-apk-installer");
+                        installerThread.setDaemon(true);
+                        installerThread.start();
+                        break;
+                    }
                     case "permission": {
                         if (a1.startsWith("android.permission.")) {
                             if (act.checkSelfPermission(a1) == PackageManager.PERMISSION_GRANTED) {
@@ -386,6 +523,65 @@ public final class EuvNativeBridge {
             }
         });
         return true;
+    }
+
+    public static boolean httpDownload(String urlStr, String destPath) {
+        if (urlStr == null || destPath == null || urlStr.isEmpty() || destPath.isEmpty()) {
+            return false;
+        }
+        HttpURLConnection conn = null;
+        try {
+            File outFile = new File(destPath);
+            File parent = outFile.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            String currentUrl = urlStr;
+            for (int hop = 0; hop < 6; hop++) {
+                if (!(currentUrl.startsWith("https://") || currentUrl.startsWith("http://"))) {
+                    return false;
+                }
+                conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(60000);
+                conn.setRequestProperty("User-Agent", "euv-updater/1.0");
+                if (currentUrl.contains("/releases/")) {
+                    conn.setRequestProperty("Accept", "application/vnd.github+json");
+                }
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (loc == null || loc.isEmpty()) {
+                        return false;
+                    }
+                    currentUrl = new URL(new URL(currentUrl), loc).toString();
+                    continue;
+                }
+                if (code < 200 || code >= 300) {
+                    return false;
+                }
+                try (InputStream in = conn.getInputStream();
+                     OutputStream out = new FileOutputStream(outFile)) {
+                    byte[] buf = new byte[32768];
+                    int n;
+                    while ((n = in.read(buf)) >= 0) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                return true;
+            }
+            return false;
+        } catch (Throwable err) {
+            Log.w("euv-native", "httpDownload failed: " + err.getMessage());
+            return false;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
     }
 
     public static native long nativeCreate(

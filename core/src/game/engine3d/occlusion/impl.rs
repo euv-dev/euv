@@ -327,63 +327,144 @@ impl HiZPyramid {
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when guaranteed completely hidden behind closer occluders.
+    /// Projects the eight corners of `world_bounds` incrementally in one base `mul_point4` plus seven clip-space additions.
+    ///
+    /// # Arguments
+    ///
+    /// - `AxisAlignedBox3D` - Candidate world-space axis-aligned bounding box.
+    /// - `&Mat4` - Active frame view-projection matrix.
+    /// - `f32` - Viewport width in pixels.
+    /// - `f32` - Viewport height in pixels.
+    /// - `f32` - Camera near clip distance in meters.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(f32, f32, f32, f32, f32)>` - `(min_sx, max_sx, min_sy, max_sy, nearest_inv_w)` when all corners lie past `near_plane`, or `None` when intersecting/behind the near plane or non-finite.
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
     #[must_use]
-    pub fn is_bounds_occluded(
-        &self,
+    fn project_bounds_screen(
         world_bounds: AxisAlignedBox3D,
         view_proj: &Mat4,
+        viewport_w: f32,
+        viewport_h: f32,
         near_plane: f32,
-    ) -> bool {
-        if !self.get_valid() || self.mip_count() == 0 {
-            return false;
-        }
+    ) -> Option<(f32, f32, f32, f32, f32)> {
         let min_pt: Vec3 = world_bounds.get_min();
         let max_pt: Vec3 = world_bounds.get_max();
-        let corners: [Vec3; 8] = [
-            Vec3::new(min_pt.get_x(), min_pt.get_y(), min_pt.get_z()),
-            Vec3::new(max_pt.get_x(), min_pt.get_y(), min_pt.get_z()),
-            Vec3::new(min_pt.get_x(), max_pt.get_y(), min_pt.get_z()),
-            Vec3::new(max_pt.get_x(), max_pt.get_y(), min_pt.get_z()),
-            Vec3::new(min_pt.get_x(), min_pt.get_y(), max_pt.get_z()),
-            Vec3::new(max_pt.get_x(), min_pt.get_y(), max_pt.get_z()),
-            Vec3::new(min_pt.get_x(), max_pt.get_y(), max_pt.get_z()),
-            Vec3::new(max_pt.get_x(), max_pt.get_y(), max_pt.get_z()),
+        let ex: f32 = max_pt.get_x() - min_pt.get_x();
+        let ey: f32 = max_pt.get_y() - min_pt.get_y();
+        let ez: f32 = max_pt.get_z() - min_pt.get_z();
+        if !(ex.is_finite()
+            && ey.is_finite()
+            && ez.is_finite()
+            && ex >= 0.0
+            && ey >= 0.0
+            && ez >= 0.0)
+        {
+            return None;
+        }
+        let m: [f32; 16] = view_proj.get_elements();
+        let c000: [f32; 4] = view_proj.mul_point4(min_pt);
+        let dx: [f32; 4] = [m[0] * ex, m[1] * ex, m[2] * ex, m[3] * ex];
+        let dy: [f32; 4] = [m[4] * ey, m[5] * ey, m[6] * ey, m[7] * ey];
+        let dz: [f32; 4] = [m[8] * ez, m[9] * ez, m[10] * ez, m[11] * ez];
+        let c100: [f32; 4] = [
+            c000[0] + dx[0],
+            c000[1] + dx[1],
+            c000[2] + dx[2],
+            c000[3] + dx[3],
+        ];
+        let c010: [f32; 4] = [
+            c000[0] + dy[0],
+            c000[1] + dy[1],
+            c000[2] + dy[2],
+            c000[3] + dy[3],
+        ];
+        let c110: [f32; 4] = [
+            c100[0] + dy[0],
+            c100[1] + dy[1],
+            c100[2] + dy[2],
+            c100[3] + dy[3],
+        ];
+        let c001: [f32; 4] = [
+            c000[0] + dz[0],
+            c000[1] + dz[1],
+            c000[2] + dz[2],
+            c000[3] + dz[3],
+        ];
+        let c101: [f32; 4] = [
+            c100[0] + dz[0],
+            c100[1] + dz[1],
+            c100[2] + dz[2],
+            c100[3] + dz[3],
+        ];
+        let c011: [f32; 4] = [
+            c010[0] + dz[0],
+            c010[1] + dz[1],
+            c010[2] + dz[2],
+            c010[3] + dz[3],
+        ];
+        let c111: [f32; 4] = [
+            c110[0] + dz[0],
+            c110[1] + dz[1],
+            c110[2] + dz[2],
+            c110[3] + dz[3],
         ];
         let safe_near: f32 = near_plane.max(0.15);
-        let vp_w: f32 = self.get_viewport_width() as f32;
-        let vp_h: f32 = self.get_viewport_height() as f32;
+        let half_w: f32 = viewport_w * 0.5;
+        let half_h: f32 = viewport_h * 0.5;
         let mut min_sx: f32 = f32::INFINITY;
         let mut max_sx: f32 = f32::NEG_INFINITY;
         let mut min_sy: f32 = f32::INFINITY;
         let mut max_sy: f32 = f32::NEG_INFINITY;
         let mut nearest_inv_w: f32 = 0.0;
-        for corner in corners.iter().copied() {
-            let clip: [f32; 4] = view_proj.mul_point4(corner);
-            if clip[3] <= safe_near {
-                return false;
+        for clip in [c000, c100, c010, c110, c001, c101, c011, c111] {
+            if !clip[3].is_finite() || clip[3] <= safe_near {
+                return None;
             }
             let inv_w: f32 = 1.0 / clip[3];
             if inv_w > nearest_inv_w {
                 nearest_inv_w = inv_w;
             }
-            let sx: f32 = (clip[0] * inv_w * 0.5 + 0.5) * vp_w;
-            let sy: f32 = (0.5 - clip[1] * inv_w * 0.5) * vp_h;
+            let sx: f32 = (clip[0] * inv_w).mul_add(half_w, half_w);
+            let sy: f32 = half_h - clip[1] * inv_w * half_h;
             min_sx = min_sx.min(sx);
             max_sx = max_sx.max(sx);
             min_sy = min_sy.min(sy);
             max_sy = max_sy.max(sy);
         }
-        let outside_horizontal: bool = max_sx < 0.0 || min_sx >= vp_w;
-        let outside_vertical: bool = max_sy < 0.0 || min_sy >= vp_h;
-        if outside_horizontal || outside_vertical {
+        Some((min_sx, max_sx, min_sy, max_sy, nearest_inv_w))
+    }
+
+    /// Evaluates conservative Hi-Z occlusion from pre-projected screen bounds `(min_sx, max_sx, min_sy, max_sy, nearest_inv_w)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `(f32, f32, f32, f32, f32)` - Pre-projected screen rectangle and nearest reverse-Z `1/w`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when guaranteed completely hidden behind closer occluders.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    pub(crate) fn is_projected_occluded(&self, projected: (f32, f32, f32, f32, f32)) -> bool {
+        if !self.get_valid() || self.mip_count() == 0 {
             return false;
         }
-        let clamped_x0: f32 = min_sx.clamp(0.0, (vp_w - 1.0).max(0.0));
-        let clamped_x1: f32 = max_sx.clamp(0.0, (vp_w - 1.0).max(0.0));
-        let clamped_y0: f32 = min_sy.clamp(0.0, (vp_h - 1.0).max(0.0));
-        let clamped_y1: f32 = max_sy.clamp(0.0, (vp_h - 1.0).max(0.0));
+        let (min_sx, max_sx, min_sy, max_sy, nearest_inv_w): (f32, f32, f32, f32, f32) = projected;
+        let vp_w: f32 = self.get_viewport_width() as f32;
+        let vp_h: f32 = self.get_viewport_height() as f32;
+        let out_x: bool = max_sx < 0.0 || min_sx >= vp_w;
+        let out_y: bool = max_sy < 0.0 || min_sy >= vp_h;
+        if out_x || out_y {
+            return false;
+        }
+        let max_x_bound: f32 = (vp_w - 1.0).max(0.0);
+        let max_y_bound: f32 = (vp_h - 1.0).max(0.0);
+        let clamped_x0: f32 = safe_clamp_f32(min_sx, 0.0, max_x_bound);
+        let clamped_x1: f32 = safe_clamp_f32(max_sx, 0.0, max_x_bound);
+        let clamped_y0: f32 = safe_clamp_f32(min_sy, 0.0, max_y_bound);
+        let clamped_y1: f32 = safe_clamp_f32(max_sy, 0.0, max_y_bound);
         let cell_px: usize = self.get_cell_size_px().max(1);
         let mut cx0: usize = (clamped_x0 as usize) / cell_px;
         let mut cx1: usize = (clamped_x1 as usize) / cell_px;
@@ -422,6 +503,70 @@ impl HiZPyramid {
         hiz_min_inv_w.is_finite() && test_inv_w < hiz_min_inv_w
     }
 
+    /// Tests both micro-area and conservative Hi-Z occlusion from a single incremental bounds projection.
+    ///
+    /// # Arguments
+    ///
+    /// - `AxisAlignedBox3D` - Candidate world-space bounding box.
+    /// - `&Mat4` - Active frame view-projection matrix.
+    /// - `f32` - Camera near clip distance in meters.
+    /// - `f32` - Minimum projected screen area threshold in square pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when culled by either micro-area threshold or conservative Hi-Z occlusion.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    pub(crate) fn is_bounds_micro_or_occluded(
+        &self,
+        world_bounds: AxisAlignedBox3D,
+        view_proj: &Mat4,
+        near_plane: f32,
+        min_area_px: f32,
+    ) -> bool {
+        let vp_w: f32 = self.get_viewport_width() as f32;
+        let vp_h: f32 = self.get_viewport_height() as f32;
+        let Some(proj) =
+            Self::project_bounds_screen(world_bounds, view_proj, vp_w, vp_h, near_plane)
+        else {
+            return false;
+        };
+        let area_px: f32 = (proj.1 - proj.0).max(0.0) * (proj.3 - proj.2).max(0.0);
+        area_px < min_area_px || self.is_projected_occluded(proj)
+    }
+
+    /// Returns `true` when `world_bounds` is conservatively occluded by this Hi-Z pyramid.
+    ///
+    /// # Arguments
+    ///
+    /// - `AxisAlignedBox3D` - Candidate world-space bounding box.
+    /// - `&Mat4` - Active frame view-projection matrix.
+    /// - `f32` - Camera near clip distance in meters.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when guaranteed completely hidden behind closer occluders.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    pub fn is_bounds_occluded(
+        &self,
+        world_bounds: AxisAlignedBox3D,
+        view_proj: &Mat4,
+        near_plane: f32,
+    ) -> bool {
+        if !self.get_valid() || self.mip_count() == 0 {
+            return false;
+        }
+        let vp_w: f32 = self.get_viewport_width() as f32;
+        let vp_h: f32 = self.get_viewport_height() as f32;
+        let Some(proj) =
+            Self::project_bounds_screen(world_bounds, view_proj, vp_w, vp_h, near_plane)
+        else {
+            return false;
+        };
+        self.is_projected_occluded(proj)
+    }
+
     /// Estimates the projected screen-space bounding area in square pixels of `world_bounds` for micro-cluster culling.
     ///
     /// # Arguments
@@ -444,37 +589,16 @@ impl HiZPyramid {
         viewport_h: f32,
         near_plane: f32,
     ) -> f32 {
-        let min_pt: Vec3 = world_bounds.get_min();
-        let max_pt: Vec3 = world_bounds.get_max();
-        let corners: [Vec3; 8] = [
-            Vec3::new(min_pt.get_x(), min_pt.get_y(), min_pt.get_z()),
-            Vec3::new(max_pt.get_x(), min_pt.get_y(), min_pt.get_z()),
-            Vec3::new(min_pt.get_x(), max_pt.get_y(), min_pt.get_z()),
-            Vec3::new(max_pt.get_x(), max_pt.get_y(), min_pt.get_z()),
-            Vec3::new(min_pt.get_x(), min_pt.get_y(), max_pt.get_z()),
-            Vec3::new(max_pt.get_x(), min_pt.get_y(), max_pt.get_z()),
-            Vec3::new(min_pt.get_x(), max_pt.get_y(), max_pt.get_z()),
-            Vec3::new(max_pt.get_x(), max_pt.get_y(), max_pt.get_z()),
-        ];
-        let safe_near: f32 = near_plane.max(0.15);
-        let mut min_sx: f32 = f32::INFINITY;
-        let mut max_sx: f32 = f32::NEG_INFINITY;
-        let mut min_sy: f32 = f32::INFINITY;
-        let mut max_sy: f32 = f32::NEG_INFINITY;
-        for corner in corners.iter().copied() {
-            let clip: [f32; 4] = view_proj.mul_point4(corner);
-            if clip[3] <= safe_near {
-                return f32::INFINITY;
-            }
-            let inv_w: f32 = 1.0 / clip[3];
-            let sx: f32 = (clip[0] * inv_w * 0.5 + 0.5) * viewport_w;
-            let sy: f32 = (0.5 - clip[1] * inv_w * 0.5) * viewport_h;
-            min_sx = min_sx.min(sx);
-            max_sx = max_sx.max(sx);
-            min_sy = min_sy.min(sy);
-            max_sy = max_sy.max(sy);
+        match Self::project_bounds_screen(
+            world_bounds,
+            view_proj,
+            viewport_w,
+            viewport_h,
+            near_plane,
+        ) {
+            Some(proj) => (proj.1 - proj.0).max(0.0) * (proj.3 - proj.2).max(0.0),
+            None => f32::INFINITY,
         }
-        (max_sx - min_sx).max(0.0) * (max_sy - min_sy).max(0.0)
     }
 
     /// Samples the conservative minimum reverse-Z `1/w` stored at mip `mip_level` cell `(cell_x, cell_y)`.
@@ -665,22 +789,20 @@ impl NaniteClusterDag {
                     continue;
                 }
             }
-            let screen_area: f32 = HiZPyramid::projected_screen_area_px(
-                world_bounds,
-                &view_proj,
-                vp_w,
-                vp_h,
-                near_plane,
-            );
-            if screen_area < NANITE_MIN_SCREEN_AREA_PX {
-                stats.set_clusters_micro_culled(stats.get_clusters_micro_culled() + 1);
-                continue;
-            }
-            if let Some(hiz) = hiz_opt
-                && hiz.is_bounds_occluded(world_bounds, &view_proj, near_plane)
+            if let Some(proj) =
+                HiZPyramid::project_bounds_screen(world_bounds, &view_proj, vp_w, vp_h, near_plane)
             {
-                stats.set_clusters_hiz_culled(stats.get_clusters_hiz_culled() + 1);
-                continue;
+                let screen_area: f32 = (proj.1 - proj.0).max(0.0) * (proj.3 - proj.2).max(0.0);
+                if screen_area < NANITE_MIN_SCREEN_AREA_PX {
+                    stats.set_clusters_micro_culled(stats.get_clusters_micro_culled() + 1);
+                    continue;
+                }
+                if let Some(hiz) = hiz_opt
+                    && hiz.is_projected_occluded(proj)
+                {
+                    stats.set_clusters_hiz_culled(stats.get_clusters_hiz_culled() + 1);
+                    continue;
+                }
             }
             let dist: f32 = world_bounds.center().sub(cam_pos).length().max(0.5);
             let proj_error: f32 = (node.get_cluster_error() * focal_px) / dist;

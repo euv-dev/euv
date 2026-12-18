@@ -287,7 +287,7 @@ impl FramePacingController {
                 stats.get_missed_vsync_intervals().saturating_add(missed),
             );
         }
-        self.set_last_vsync_ns(timestamp_ns);
+        self.set_last_vsync_ns(timestamp_ns.max(prev_vsync_ns));
         if self.get_in_flight_frames() >= self.get_max_in_flight_frames() {
             stats.set_in_flight_waits(stats.get_in_flight_waits().saturating_add(1));
             self.set_stats(stats);

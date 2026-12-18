@@ -122,6 +122,8 @@ pub struct ErrorBoundaryRetryHandle {
 pub(crate) struct ErrorBoundaryTripper {
     /// Shared flag preventing trips after the boundary host has been disposed.
     pub(crate) disposed: Rc<Cell<bool>>,
+    /// Shared underlying `ErrorBoundary` state machine for read-only fault diagnostics.
+    pub(crate) boundary: Rc<RefCell<ErrorBoundary>>,
     /// Isolated fault-reporting callback that transitions the boundary into fallback state.
     #[debug(skip)]
     pub(crate) trip_fn: ErrorBoundaryTripFn,

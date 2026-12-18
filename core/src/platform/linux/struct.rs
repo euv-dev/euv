@@ -53,6 +53,14 @@ pub(crate) struct LinuxX11Syms {
     pub(crate) connection_number: usize,
     /// `XSetErrorHandler` symbol address installing a non-fatal protocol error callback.
     pub(crate) set_error_handler: usize,
+    /// `XCreateFontCursor` symbol address allocating a standard X11 font cursor.
+    pub(crate) create_font_cursor: usize,
+    /// `XDefineCursor` symbol address assigning a cursor to an X11 window.
+    pub(crate) define_cursor: usize,
+    /// `XUndefineCursor` symbol address restoring the default inherited X11 cursor.
+    pub(crate) undefine_cursor: usize,
+    /// `XFreeCursor` symbol address releasing an X11 cursor XID.
+    pub(crate) free_cursor: usize,
 }
 
 /// Cached `libXrandr.so.2` function pointer table resolved once per process.
@@ -937,6 +945,8 @@ pub struct WaylandShmBufferSlot {
     pub(crate) busy: Box<AtomicBool>,
     /// True once this slot has received a complete full-frame pixel copy for its current dimensions.
     pub(crate) has_full_copy: bool,
+    /// Accumulated dirty rectangles committed to other swapchain slots since this slot was last updated.
+    pub(crate) pending_dirty_rects: Vec<(u32, u32, u32, u32)>,
 }
 
 /// Multi-buffered Wayland `wl_shm` software swapchain owning POSIX shm mappings and dirty-rect tracking.
@@ -946,8 +956,6 @@ pub struct WaylandShmSwapchain {
     pub(crate) slots: Vec<WaylandShmBufferSlot>,
     /// Wayland shm pixel format (`WL_SHM_FORMAT_XRGB8888` or `WL_SHM_FORMAT_ARGB8888`).
     pub(crate) pixel_format: u32,
-    /// Dirty rectangles from the immediately preceding submitted frame so double-buffered back slots stay coherent.
-    pub(crate) previous_dirty_rects: Vec<(u32, u32, u32, u32)>,
     /// Index (`0` or `1`) of the most recently committed buffer slot.
     pub(crate) last_committed_slot: u8,
     /// Cumulative count of successfully committed Wayland shm frames.
@@ -1296,7 +1304,7 @@ pub struct LinuxWindowRecord {
 }
 
 /// Direct Linux X11 / Wayland (`dlopen`-loaded) + Vulkan platform backend.
-#[derive(Clone, Data, Debug)]
+#[derive(Data, Debug)]
 pub struct LinuxPlatform {
     /// Monotonic window handle generator.
     #[get(pub(crate), type(copy))]

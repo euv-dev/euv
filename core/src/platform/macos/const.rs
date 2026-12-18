@@ -101,6 +101,30 @@ pub(crate) const OBJC_SEL_CLOSED_HAND_CURSOR: &str = "closedHandCursor\0";
 /// Objective-C selector for `operationNotAllowedCursor`.
 pub(crate) const OBJC_SEL_NOT_ALLOWED_CURSOR: &str = "operationNotAllowedCursor\0";
 
+/// Objective-C selector for `crosshairCursor`.
+pub(crate) const OBJC_SEL_CROSSHAIR_CURSOR: &str = "crosshairCursor\0";
+
+/// Objective-C selector for `resizeLeftRightCursor`.
+pub(crate) const OBJC_SEL_RESIZE_LEFT_RIGHT_CURSOR: &str = "resizeLeftRightCursor\0";
+
+/// Objective-C selector for `resizeUpDownCursor`.
+pub(crate) const OBJC_SEL_RESIZE_UP_DOWN_CURSOR: &str = "resizeUpDownCursor\0";
+
+/// Objective-C selector for `resizeLeftCursor`.
+pub(crate) const OBJC_SEL_RESIZE_LEFT_CURSOR: &str = "resizeLeftCursor\0";
+
+/// Objective-C selector for `resizeRightCursor`.
+pub(crate) const OBJC_SEL_RESIZE_RIGHT_CURSOR: &str = "resizeRightCursor\0";
+
+/// Objective-C selector for `columnResizeCursor` (macOS 15+, checked via `respondsToSelector:`).
+pub(crate) const OBJC_SEL_COLUMN_RESIZE_CURSOR: &str = "columnResizeCursor\0";
+
+/// Objective-C selector for `rowResizeCursor` (macOS 15+, checked via `respondsToSelector:`).
+pub(crate) const OBJC_SEL_ROW_RESIZE_CURSOR: &str = "rowResizeCursor\0";
+
+/// Objective-C selector for `cursorUpdate:` on `NSView`.
+pub(crate) const OBJC_SEL_CURSOR_UPDATE: &str = "cursorUpdate:\0";
+
 /// Objective-C selector for `set` on `NSCursor`.
 pub(crate) const OBJC_SEL_SET_CURSOR: &str = "set\0";
 
@@ -424,6 +448,9 @@ pub(crate) const NS_EVENT_MOUSE_EXITED: usize = 9;
 /// AppKit `NSTrackingMouseEnteredAndExited` option flag (`0x01`).
 pub(crate) const NS_TRACKING_MOUSE_ENTERED_AND_EXITED: usize = 0x01;
 
+/// AppKit `NSTrackingCursorUpdate` option keeping the view's custom cursor active across tracking updates.
+pub(crate) const NS_TRACKING_CURSOR_UPDATE: usize = 0x04;
+
 /// AppKit `NSTrackingActiveAlways` option flag (`0x80`).
 pub(crate) const NS_TRACKING_ACTIVE_ALWAYS: usize = 0x80;
 
@@ -563,17 +590,11 @@ pub(crate) const OBJC_SEL_WEBVIEW_RELOAD: &str = "reload\0";
 /// Objective-C selector for `stopLoading` on `WKWebView`.
 pub(crate) const OBJC_SEL_STOP_LOADING: &str = "stopLoading\0";
 
-/// Objective-C selector for `setFrame:` on `NSView`.
-pub(crate) const OBJC_SEL_SET_VIEW_FRAME: &str = "setFrame:\0";
-
 /// Objective-C selector for `setAlphaValue:` on `NSView`.
 pub(crate) const OBJC_SEL_SET_ALPHA_VALUE: &str = "setAlphaValue:\0";
 
 /// Objective-C selector for `setHidden:` on `NSView`.
 pub(crate) const OBJC_SEL_SET_HIDDEN: &str = "setHidden:\0";
-
-/// Objective-C selector for `release` on retained Cocoa objects.
-pub(crate) const OBJC_SEL_OBJC_RELEASE: &str = "release\0";
 
 /// Blank page URL loaded when hiding a pooled macOS `WKWebView` so audio, timers, and stale frames stop.
 pub(crate) const MACOS_WEBVIEW_BLANK_URL: &str = "about:blank";
@@ -614,6 +635,12 @@ pub(crate) const OBJC_SEL_WINDOW_DID_END_LIVE_RESIZE: &str = "windowDidEndLiveRe
 /// Objective-C selector for `windowDidChangeBackingProperties:` on `NSWindowDelegate`.
 pub(crate) const OBJC_SEL_WINDOW_DID_CHANGE_BACKING: &str = "windowDidChangeBackingProperties:\0";
 
+/// Objective-C selector for `windowShouldClose:` on `NSWindowDelegate`.
+pub(crate) const OBJC_SEL_WINDOW_SHOULD_CLOSE: &str = "windowShouldClose:\0";
+
+/// Objective-C selector for `windowWillClose:` on `NSWindowDelegate`.
+pub(crate) const OBJC_SEL_WINDOW_WILL_CLOSE: &str = "windowWillClose:\0";
+
 /// Objective-C selector for creating synthetic application-defined wake events on `NSEvent`.
 pub(crate) const OBJC_SEL_OTHER_EVENT: &str = "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:\0";
 
@@ -622,6 +649,9 @@ pub(crate) const OBJC_SEL_POST_EVENT_AT_START: &str = "postEvent:atStart:\0";
 
 /// Objective-C method type encoding for `void (id, SEL, NSNotification *)`.
 pub(crate) const OBJC_ENC_VOID_ID_SEL_ID: &str = "v@:@\0";
+
+/// Objective-C method type encoding for `BOOL (id, SEL, id)`.
+pub(crate) const OBJC_ENC_BOOL_ID_SEL_ID: &str = "c@:@\0";
 
 /// `NSEventTypeApplicationDefined` synthetic event type waking idle `nextEventMatchingMask:` immediately.
 pub(crate) const NS_EVENT_APPLICATION_DEFINED: usize = 15;

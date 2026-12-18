@@ -926,13 +926,11 @@ pub(crate) fn splat_and_shade_sph_row_band<WritePixelFn>(
 /// - `&SphLiquidSolver3D` - Active 2D PBF/SPH liquid solver.
 /// - `u32` - Output framebuffer width in pixels.
 /// - `u32` - Output framebuffer height in pixels.
-/// - `&mut Vec<f32>` - Reusable scalar density scratch buffer (retained for compatibility).
 /// - `&mut [u8]` - Destination RGBA8 buffer (`>= width * height * 4` bytes).
 pub(crate) fn rasterize_sph_basin_hd(
     sph: &SphLiquidSolver3D,
     width: u32,
     height: u32,
-    _scalar_scratch: &mut Vec<f32>,
     out_rgba: &mut [u8],
 ) {
     let width_px: usize = width as usize;

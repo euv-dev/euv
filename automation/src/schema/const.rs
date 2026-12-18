@@ -60,7 +60,11 @@ pub const AI_SCHEMA_JSON_SPEC: &str = r#"{
     "POST /ai/config",
     "POST /ai/batch",
     "POST /ai/script",
-    "POST /ai/e2e"
+    "POST /ai/e2e",
+    "GET /ai/diagnostics",
+    "GET /ai/hit-test",
+    "POST /ai/hit-test",
+    "GET /ai/anomalies"
   ],
   "requests": [
     { "op": "DescribeSchema" },
@@ -74,6 +78,10 @@ pub const AI_SCHEMA_JSON_SPEC: &str = r#"{
     { "op": "QueryDelta", "since_revision": 1, "fields": [] },
     { "op": "CheckActionable", "selector": { "type": "ByTestId", "value": "orders.editor.save" } },
     { "op": "HitTest", "x": 100.0, "y": 108.0 },
+    { "op": "ExplainHitTest", "x": 100.0, "y": 108.0, "selector": null },
+    { "op": "InspectDiagnostics", "include_layout_tree": false, "hit_test_x": null, "hit_test_y": null, "max_events": 64 },
+    { "op": "AuditAnomalies", "strict": false, "include_ghost_diff": false, "channel_tolerance": 1 },
+    { "op": "CaptureScreenshot", "only_on_failure": true, "failed": false, "path": null, "strict_anomalies": false },
     { "op": "ExecuteAction", "action": { "kind": "Click", "selector": { "type": "ByText", "value": "Forms" } } },
     { "op": "ExecuteBatch", "actions": [{ "kind": "ApplyConfig", "entries": { "route": "/markdown", "theme.mode": "Dark" } }], "step_after_each": false, "include_snapshot": false },
     { "op": "RunTestScript", "script": { "name": "smoke", "steps": [] } }
@@ -116,7 +124,30 @@ pub const AI_SCHEMA_JSON_SPEC: &str = r#"{
     "SetTheme",
     "SetConfig",
     "ApplyConfig",
-    "GameControl"
+    "GameControl",
+    "RightClick",
+    "RightClickAt",
+    "DoubleClickAt",
+    "HoverAt",
+    "WheelAt",
+    "ScrollToNode",
+    "ReplaceText",
+    "PressKeyWithModifiers",
+    "PressKeyChord",
+    "ImePreedit",
+    "ImeCommit",
+    "ImeDisable",
+    "WaitForSelector",
+    "WaitForText",
+    "WaitForIdle",
+    "SetDpr",
+    "AssertVisible",
+    "AssertNotVisible",
+    "AssertText",
+    "AssertBounds",
+    "AssertNoAnomalies",
+    "AssertNoGhostDiff",
+    "CaptureFailScreenshot"
   ],
   "snapshotFields": [
     "protocol_version",
@@ -224,6 +255,10 @@ pub(crate) const CURSOR_MOVE: &str = "Move";
 pub(crate) const CURSOR_NOT_ALLOWED: &str = "NotAllowed";
 pub(crate) const CURSOR_EW_RESIZE: &str = "EwResize";
 pub(crate) const CURSOR_NS_RESIZE: &str = "NsResize";
+pub(crate) const CURSOR_COL_RESIZE: &str = "ColResize";
+pub(crate) const CURSOR_ROW_RESIZE: &str = "RowResize";
+pub(crate) const CURSOR_E_RESIZE: &str = "EResize";
+pub(crate) const CURSOR_W_RESIZE: &str = "WResize";
 pub(crate) const CURSOR_GRAB: &str = "Grab";
 pub(crate) const CURSOR_GRABBING: &str = "Grabbing";
 pub(crate) const BREAKPOINT_COMPACT: &str = "Compact";
@@ -358,3 +393,50 @@ pub(crate) const ASCII_BYTE_LOWER_F: u8 = b'f';
 pub(crate) const ASCII_BYTE_UPPER_A: u8 = b'A';
 /// ASCII `'F'` byte upper bound for uppercase hex digits.
 pub(crate) const ASCII_BYTE_UPPER_F: u8 = b'F';
+pub(crate) const FULL_REDRAW_NONE: &str = "None";
+pub(crate) const FULL_REDRAW_FIRST_FRAME: &str = "FirstFrame";
+pub(crate) const FULL_REDRAW_RESIZE: &str = "Resize";
+pub(crate) const FULL_REDRAW_DPI_CHANGE: &str = "DpiChange";
+pub(crate) const FULL_REDRAW_LAYOUT_FALLBACK: &str = "LayoutFallback";
+pub(crate) const FULL_REDRAW_PORTAL_BACKDROP: &str = "PortalBackdrop";
+pub(crate) const FULL_REDRAW_DAMAGE_OVERFLOW: &str = "DamageOverflow";
+pub(crate) const FULL_REDRAW_FORCED: &str = "Forced";
+pub(crate) const ERROR_BOUNDARY_STATE_HEALTHY: &str = "Healthy";
+pub(crate) const ERROR_BOUNDARY_STATE_DEGRADED: &str = "Degraded";
+pub(crate) const ERROR_BOUNDARY_STATE_TRIPPED: &str = "Tripped";
+pub(crate) const FAULT_ORIGIN_USER_CALLBACK: &str = "UserCallback";
+pub(crate) const FAULT_ORIGIN_REACTIVE_EFFECT: &str = "ReactiveEffect";
+pub(crate) const FAULT_ORIGIN_RENDER_HOOK: &str = "RenderHook";
+pub(crate) const FAULT_ORIGIN_DISPATCHER_TASK: &str = "DispatcherTask";
+pub(crate) const FAULT_ORIGIN_ASSET_LOADER: &str = "AssetLoader";
+pub(crate) const FAULT_ORIGIN_COMPONENT_MOUNT: &str = "ComponentMount";
+pub(crate) const HIT_OUTCOME_HIT: &str = "hit";
+pub(crate) const HIT_OUTCOME_OCCLUDED: &str = "occluded";
+pub(crate) const HIT_OUTCOME_ANCESTOR: &str = "ancestor_of_hit";
+pub(crate) const HIT_OUTCOME_DESCENDANT: &str = "descendant_of_hit";
+pub(crate) const HIT_OUTCOME_POINTER_NONE: &str = "pointer_events_none";
+pub(crate) const HIT_OUTCOME_DISPLAY_NONE: &str = "display_none";
+pub(crate) const HIT_OUTCOME_ZERO_OPACITY: &str = "zero_opacity";
+pub(crate) const HIT_OUTCOME_CLIPPED_OUT: &str = "clipped_out";
+pub(crate) const HIT_OUTCOME_OUTSIDE_BOUNDS: &str = "outside_bounds";
+pub(crate) const HIT_OUTCOME_UNMEASURED: &str = "unmeasured";
+pub(crate) const HIT_REASON_WINNING: &str = "topmost hit-testable node at point";
+pub(crate) const HIT_REASON_DISPLAY_NONE_SELF: &str = "node has Display::None";
+pub(crate) const HIT_REASON_DISPLAY_NONE_ANC: &str = "ancestor has Display::None";
+pub(crate) const HIT_REASON_POINTER_NONE_SELF: &str = "pointer_events is None";
+pub(crate) const HIT_REASON_POINTER_NONE_ANC: &str = "ancestor pointer_events is None";
+pub(crate) const HIT_REASON_ZERO_OPACITY: &str = "opacity <= 0.001";
+pub(crate) const HIT_REASON_UNMEASURED: &str = "node is unmeasured or zero-sized";
+pub(crate) const HIT_REASON_CLIPPED_OUT: &str = "clipped out by ancestor clip_bounds";
+pub(crate) const HIT_REASON_OUTSIDE_BOUNDS: &str = "point outside screen_bounds";
+pub(crate) const HIT_REASON_ANCESTOR: &str = "ancestor of winning hit node";
+pub(crate) const HIT_REASON_DESCENDANT: &str = "descendant skipped before winning hit node";
+pub(crate) const HIT_REASON_OCCLUDED_UNKNOWN: &str = "occluded by a higher-priority node";
+pub(crate) const SCREENSHOT_REASON_SKIPPED: &str = "skipped_no_failure";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SCREENSHOT_REASON_CAPTURED: &str = "captured";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SCREENSHOT_REASON_NO_FB: &str = "no_framebuffer";
+#[cfg(target_arch = "wasm32")]
+pub(crate) const SCREENSHOT_REASON_UNSUPPORTED_WASM: &str = "unsupported_on_wasm32";
+pub(crate) const SCREENSHOT_RESULT_FIELD: &str = "screenshot_path";

@@ -321,18 +321,23 @@ impl InputState {
             }
             WindowEvent::PointerMove(_, ptr) => {
                 self.set_modifiers(ptr.get_modifiers());
-                let prev: Point = self.get_pointer_position();
                 let next: Point = ptr.get_position();
-                let delta: Point = self.get_pointer_delta();
-                self.set_pointer_delta(Point::new(
-                    delta.get_x() + (next.get_x() - prev.get_x()),
-                    delta.get_y() + (next.get_y() - prev.get_y()),
-                ));
-                self.set_pointer_position(next);
+                if next.get_x().is_finite() && next.get_y().is_finite() {
+                    let prev: Point = self.get_pointer_position();
+                    let delta: Point = self.get_pointer_delta();
+                    self.set_pointer_delta(Point::new(
+                        delta.get_x() + (next.get_x() - prev.get_x()),
+                        delta.get_y() + (next.get_y() - prev.get_y()),
+                    ));
+                    self.set_pointer_position(next);
+                }
             }
             WindowEvent::PointerDown(_, ptr) => {
                 self.set_modifiers(ptr.get_modifiers());
-                self.set_pointer_position(ptr.get_position());
+                let next: Point = ptr.get_position();
+                if next.get_x().is_finite() && next.get_y().is_finite() {
+                    self.set_pointer_position(next);
+                }
                 let point_coords: PointerButton = ptr.get_button();
                 if self.get_mut_buttons_down().insert(point_coords) {
                     let _: bool = self.get_mut_buttons_just_pressed().insert(point_coords);
@@ -340,22 +345,34 @@ impl InputState {
             }
             WindowEvent::PointerUp(_, ptr) => {
                 self.set_modifiers(ptr.get_modifiers());
-                self.set_pointer_position(ptr.get_position());
+                let next: Point = ptr.get_position();
+                if next.get_x().is_finite() && next.get_y().is_finite() {
+                    self.set_pointer_position(next);
+                }
                 let cursor_point: PointerButton = ptr.get_button();
                 if self.get_mut_buttons_down().remove(&cursor_point) {
                     let _: bool = self.get_mut_buttons_just_released().insert(cursor_point);
                 }
             }
             WindowEvent::Scroll(_, delta) => {
-                let cur: Point = self.get_scroll_delta();
-                self.set_scroll_delta(Point::new(
-                    cur.get_x() + delta.get_x(),
-                    cur.get_y() + delta.get_y(),
-                ));
+                if delta.get_x().is_finite() && delta.get_y().is_finite() {
+                    let cur: Point = self.get_scroll_delta();
+                    self.set_scroll_delta(Point::new(
+                        cur.get_x() + delta.get_x(),
+                        cur.get_y() + delta.get_y(),
+                    ));
+                }
             }
             WindowEvent::Focused(_, false) => {
                 self.get_mut_keys_down().clear();
                 self.get_mut_buttons_down().clear();
+                self.set_pointer_delta(Point::new(0.0, 0.0));
+                self.set_scroll_delta(Point::new(0.0, 0.0));
+                self.clear_virtual_stick();
+                self.set_virtual_fire(false);
+                self.set_virtual_dash(false);
+                self.set_virtual_boost(false);
+                self.set_virtual_drift(false);
                 self.set_modifiers(Modifiers::default());
             }
             _ => {}
@@ -489,7 +506,17 @@ impl InputState {
     /// - `f32` - Horizontal axis in `[-1.0, 1.0]`.
     /// - `f32` - Vertical axis in `[-1.0, 1.0]`.
     pub fn set_virtual_stick(&mut self, dx: f32, dy: f32) {
-        self.set_virtual_axis(Point::new(dx.clamp(-1.0, 1.0), dy.clamp(-1.0, 1.0)));
+        let sx: f32 = if dx.is_finite() {
+            dx.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let sy: f32 = if dy.is_finite() {
+            dy.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        self.set_virtual_axis(Point::new(sx, sy));
     }
 
     /// Resets the virtual analog stick to neutral `(0.0, 0.0)`.

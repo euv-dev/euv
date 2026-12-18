@@ -215,11 +215,17 @@ impl TileMap {
     /// - `bool` - Whether the tile at `world_pt` is solid.
     #[must_use]
     pub fn is_solid_at_world(&self, world_pt: Point) -> bool {
-        if world_pt.get_x() < 0.0 || world_pt.get_y() < 0.0 {
+        let wx: f32 = world_pt.get_x();
+        let wy: f32 = world_pt.get_y();
+        let ts: f32 = self.get_tile_size();
+        let non_finite: bool = !wx.is_finite() || !wy.is_finite() || !ts.is_finite();
+        let neg_pos: bool = wx < 0.0 || wy < 0.0;
+        let out_of_range: bool = neg_pos || ts <= 0.0;
+        if non_finite || out_of_range {
             return false;
         }
-        let col: usize = (world_pt.get_x() / self.get_tile_size()).floor() as usize;
-        let row: usize = (world_pt.get_y() / self.get_tile_size()).floor() as usize;
+        let col: usize = (wx / ts).floor() as usize;
+        let row: usize = (wy / ts).floor() as usize;
         let tid: u16 = self.tile_at(col, row);
         self.get_palette()
             .get(tid as usize)

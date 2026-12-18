@@ -868,16 +868,16 @@ pub(crate) fn mount_system_input_card(tokens: ThemeTokens) -> NodeId {
                 EuvInput {
                     value: key_draft
                     placeholder: SYSTEM_KEY_PLACEHOLDER.to_string()
-                    tokens: tokens
-                }
-                EuvActionRow {
-                    EuvButton {
-                        label: SYSTEM_BTN_RESET_PAD.to_string()
-                        tokens: tokens
-                        outline()
-                        small()
-                        on_click: on_reset_pad
+                    trailing: view! {
+                        EuvButton {
+                            label: SYSTEM_BTN_RESET_PAD.to_string()
+                            tokens: tokens
+                            secondary()
+                            small()
+                            on_click: on_reset_pad
+                        }
                     }
+                    tokens: tokens
                 }
                 { input_log_box }
             }

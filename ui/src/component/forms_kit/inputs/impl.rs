@@ -20,6 +20,51 @@ impl EuvAutocomplete {
         self
     }
 
+    /// Attaches an inline trailing action node inside the autocomplete input row.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Mounted trailing action node placed to the right of the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated autocomplete descriptor.
+    #[must_use]
+    pub fn trailing(mut self, node: NodeId) -> Self {
+        let _: &mut Self = self.set_trailing(Some(node));
+        self
+    }
+
+    /// Appends one inline trailing action node to the autocomplete input's right-side action slot.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Mounted trailing action node placed to the right of the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated autocomplete descriptor.
+    #[must_use]
+    pub fn trailing_action(mut self, node: NodeId) -> Self {
+        self.get_mut_trailing_actions().push(node);
+        self
+    }
+
+    /// Replaces the autocomplete input's right-side inline action slot with an ordered list of mounted action nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<NodeId>` - Ordered trailing action nodes rendered on the same row as the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated autocomplete descriptor.
+    #[must_use]
+    pub fn trailing_actions(mut self, nodes: Vec<NodeId>) -> Self {
+        let _: &mut Self = self.set_trailing_actions(nodes);
+        self
+    }
+
     /// Filters `suggestions` against `query`, returning `(option_index, Option<(match_start, match_end)>)`.
     ///
     /// # Arguments
@@ -100,6 +145,11 @@ impl EuvAutocomplete {
         let max_results: usize = self.get_max_results();
         let open_on_empty: bool = self.get_open_on_empty();
         let disabled: bool = self.get_disabled();
+        let trailing_nodes: Vec<NodeId> = collect_trailing_action_nodes(
+            self.get_trailing(),
+            self.get_trailing_actions().as_slice(),
+        );
+        let has_trailing: bool = !trailing_nodes.is_empty();
         let Self {
             suggestions,
             placeholder,
@@ -305,13 +355,52 @@ impl EuvAutocomplete {
         } else {
             resolved_placeholder.clone()
         };
-        let mut input_node: NodeId = NodeId::default();
         let mut popover_node: NodeId = NodeId::default();
-        let root: NodeId = view! {
-            column {
-                style: root_style
+        let (input_node, trigger_node): (NodeId, NodeId) = if has_trailing {
+            let mut inner_st: Style = Style::default();
+            let _: &mut LayoutStyle = inner_st
+                .get_mut_layout()
+                .set_flex_grow(1.0)
+                .set_flex_shrink(1.0)
+                .set_flex_basis(Length::Number(0.0))
+                .set_min_width(Length::Number(0.0))
+                .set_height(Length::Percent(100.0))
+                .set_padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_MD))
+                .set_overflow(Overflow::Hidden);
+            let _: &mut Style = inner_st.set_text(input_style.get_text());
+            let _: &mut PaintStyle = inner_st
+                .get_mut_paint()
+                .set_background(Some(COLOR_TRANSPARENT))
+                .set_focus_ring(None);
+            let inner_id: NodeId = view! {
                 input {
-                    node_ref: input_node
+                    style: inner_st
+                    value: init_val.clone()
+                    placeholder: resolved_placeholder
+                    caret: init_caret
+                    password: false
+                    multiline: false
+                    disabled: disabled
+                    focusable: !disabled
+                    role: A11yRole::TextInput
+                    a11y_label: a11y_lbl
+                    a11y_value: init_val
+                    a11y_disabled: disabled
+                    on_change: on_input_change
+                }
+            };
+            let frame_id: NodeId = mount_wrapped_input_frame(
+                &ctx,
+                inner_id,
+                trailing_nodes.as_slice(),
+                input_style,
+                init_geometry,
+                false,
+            );
+            (inner_id, frame_id)
+        } else {
+            let raw_id: NodeId = view! {
+                input {
                     style: input_style
                     value: init_val.clone()
                     placeholder: resolved_placeholder
@@ -326,6 +415,13 @@ impl EuvAutocomplete {
                     a11y_disabled: disabled
                     on_change: on_input_change
                 }
+            };
+            (raw_id, raw_id)
+        };
+        let root: NodeId = view! {
+            column {
+                style: root_style
+                { trigger_node }
                 portal {
                     node_ref: popover_node
                     style: popover_style
@@ -401,7 +497,7 @@ impl EuvAutocomplete {
                 vp_sig,
                 safe_sig,
                 FloatingPortalAnchor {
-                    trigger: input_node,
+                    trigger: trigger_node,
                     popup: popover_node,
                     backdrop: None,
                     match_trigger_width: true,
@@ -410,6 +506,7 @@ impl EuvAutocomplete {
                 },
                 false,
             );
+            let trailing_for_theme: Vec<NodeId> = trailing_nodes;
             Effect::new(move || {
                 let next_val: String = value_sig.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
@@ -428,17 +525,35 @@ impl EuvAutocomplete {
                             }
                             let st: &mut Style = inp.get_mut_style();
                             let _: &mut TextStyle = st.get_mut_text().set_color(c_surf.get_fg());
-                            let _: &mut PaintStyle = st
+                            if !has_trailing {
+                                let _: &mut PaintStyle = st
+                                    .get_mut_paint()
+                                    .set_background(Some(c_surf.get_bg()))
+                                    .set_border(Border::new(
+                                        live_g.get_border_width(),
+                                        c_surf.get_border(),
+                                    ));
+                            }
+                            if let Some(a11y) = inp.get_mut_a11y().as_mut() {
+                                let _: &mut A11yProps = a11y.set_value(next_val);
+                            }
+                            tree.mark_dirty(input_node, DIRTY_PAINT);
+                        }
+                        if has_trailing && let Some(frame) = tree.get_node_mut(trigger_node) {
+                            let _: &mut PaintStyle = frame
+                                .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(c_surf.get_bg()))
                                 .set_border(Border::new(
                                     live_g.get_border_width(),
                                     c_surf.get_border(),
                                 ));
-                            if let Some(a11y) = inp.get_mut_a11y().as_mut() {
-                                let _: &mut A11yProps = a11y.set_value(next_val);
-                            }
-                            tree.mark_dirty(input_node, DIRTY_PAINT);
+                            tree.mark_dirty(trigger_node, DIRTY_PAINT);
+                            update_trailing_action_radii(
+                                tree,
+                                trailing_for_theme.as_slice(),
+                                live_g.get_radius_md(),
+                            );
                         }
                         if let Some(pop) = tree.get_node_mut(popover_node) {
                             let _: &mut PaintStyle = pop
@@ -458,7 +573,7 @@ impl EuvAutocomplete {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                mark_theme_owned(tree, &[input_node, popover_node]);
+                mark_theme_owned(tree, &[trigger_node, input_node, popover_node]);
                 tree.attach_scope(root, scope);
             },
             (),
@@ -505,6 +620,51 @@ impl EuvSearchBar {
         self
     }
 
+    /// Attaches an inline trailing action node inside the search bar row.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Mounted trailing action node placed on the right side of the search bar.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated search bar descriptor.
+    #[must_use]
+    pub fn trailing(mut self, node: NodeId) -> Self {
+        let _: &mut Self = self.set_trailing(Some(node));
+        self
+    }
+
+    /// Appends one inline trailing action node to the search bar's right-side action slot.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Mounted trailing action node placed on the right side of the search bar.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated search bar descriptor.
+    #[must_use]
+    pub fn trailing_action(mut self, node: NodeId) -> Self {
+        self.get_mut_trailing_actions().push(node);
+        self
+    }
+
+    /// Replaces the search bar's right-side inline action slot with an ordered list of mounted action nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<NodeId>` - Ordered trailing action nodes rendered on the same row inside the search bar.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated search bar descriptor.
+    #[must_use]
+    pub fn trailing_actions(mut self, nodes: Vec<NodeId>) -> Self {
+        let _: &mut Self = self.set_trailing_actions(nodes);
+        self
+    }
+
     /// Resolves contrast-safe, hover-invariant colors for the search clear button.
     ///
     /// # Arguments
@@ -537,6 +697,11 @@ impl EuvSearchBar {
         let value_sig: Signal<String> = self.get_value();
         let static_loading: bool = self.get_loading();
         let disabled: bool = self.get_disabled();
+        let trailing_nodes: Vec<NodeId> = collect_trailing_action_nodes(
+            self.get_trailing(),
+            self.get_trailing_actions().as_slice(),
+        );
+        let has_trailing: bool = !trailing_nodes.is_empty();
         let Self {
             placeholder,
             loading_signal,
@@ -566,8 +731,15 @@ impl EuvSearchBar {
         let clear_idle: SurfaceColors = Self::clear_button_colors(init_palette, false);
         let root_base_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Height::Size(Length::Number(init_geometry.get_control_md()))
-            Space::Padding(Edges::symmetric(0.0, SPACE_MD))
+            Space::Padding(Edges::new(
+                0.0,
+                if has_trailing { 0.0 } else { SPACE_MD },
+                0.0,
+                SPACE_MD,
+            ))
+            Flex::Wrap(FlexWrap::NoWrap)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
             Paint::Background(card_surface.get_bg())
@@ -577,7 +749,8 @@ impl EuvSearchBar {
             if disabled { Paint::Opacity(Opacity::Number(INPUT_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
         };
-        let root_style: Style = root_base_style.with_overrides(*style);
+        let mut root_style: Style = root_base_style.with_overrides(*style);
+        let _: &mut LayoutStyle = root_style.get_mut_layout().set_flex_wrap(FlexWrap::NoWrap);
         let search_icon_style: Style = style! {
             Text::Color(muted_fg)
             Flex::Shrink(FlexFactor::None)
@@ -585,6 +758,7 @@ impl EuvSearchBar {
         let input_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
             Width::Min(Length::Number(0.0))
             Height::Size(Length::Percent(100.0))
             Paint::Background(COLOR_TRANSPARENT)
@@ -696,6 +870,21 @@ impl EuvSearchBar {
                 }
             }
         };
+        if has_trailing {
+            let eff_h: f32 = match root_style.get_layout().get_height() {
+                Length::Number(h) if h.is_finite() && h > 0.0 => h,
+                _ => init_geometry.get_control_md(),
+            };
+            let slot_node: NodeId = mount_input_trailing_slot(
+                &ctx,
+                trailing_nodes.as_slice(),
+                trailing_slot_button_height(eff_h),
+                init_geometry.get_radius_md().max(0.0),
+                AlignItems::Center,
+                Edges::new(0.0, CONTROL_INSET, 0.0, 0.0),
+            );
+            ctx.append(root, slot_node);
+        }
         attach_input_context_menu(input_node, base_tokens);
         if disabled {
             ctx.get_scene().with_write(
@@ -747,6 +936,7 @@ impl EuvSearchBar {
             ctx.on_key(input_node, on_key);
         }
         let handle_sync: SceneHandle = ctx.get_scene().clone();
+        let trailing_for_theme: Vec<NodeId> = trailing_nodes;
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
                 let next_val: String = value_sig.get();
@@ -825,6 +1015,13 @@ impl EuvSearchBar {
                                 .get_mut_text()
                                 .set_color(cl_idle.get_fg());
                             tree.mark_dirty(clear_txt_node, DIRTY_PAINT);
+                        }
+                        if !trailing_for_theme.is_empty() {
+                            update_trailing_action_radii(
+                                tree,
+                                trailing_for_theme.as_slice(),
+                                live_g.get_radius_md(),
+                            );
                         }
                     },
                     (),
@@ -908,6 +1105,51 @@ impl EuvMentionInput {
         CallbackFn: FnMut(&str) + 'static,
     {
         let _: &mut Self = self.set_on_mention(Some(Rc::new(RefCell::new(callback))));
+        self
+    }
+
+    /// Attaches an inline trailing action node inside the mention input row.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Mounted trailing action node placed to the right of the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated mention input descriptor.
+    #[must_use]
+    pub fn trailing(mut self, node: NodeId) -> Self {
+        let _: &mut Self = self.set_trailing(Some(node));
+        self
+    }
+
+    /// Appends one inline trailing action node to the mention input's right-side action slot.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Mounted trailing action node placed to the right of the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated mention input descriptor.
+    #[must_use]
+    pub fn trailing_action(mut self, node: NodeId) -> Self {
+        self.get_mut_trailing_actions().push(node);
+        self
+    }
+
+    /// Replaces the mention input's right-side inline action slot with an ordered list of mounted action nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec<NodeId>` - Ordered trailing action nodes rendered on the same row as the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated mention input descriptor.
+    #[must_use]
+    pub fn trailing_actions(mut self, nodes: Vec<NodeId>) -> Self {
+        let _: &mut Self = self.set_trailing_actions(nodes);
         self
     }
 
@@ -1040,6 +1282,11 @@ impl EuvMentionInput {
         };
         let multiline: bool = self.get_multiline();
         let disabled: bool = self.get_disabled();
+        let trailing_nodes: Vec<NodeId> = collect_trailing_action_nodes(
+            self.get_trailing(),
+            self.get_trailing_actions().as_slice(),
+        );
+        let has_trailing: bool = !trailing_nodes.is_empty();
         let Self {
             candidates,
             placeholder,
@@ -1256,13 +1503,61 @@ impl EuvMentionInput {
         } else {
             resolved_placeholder.clone()
         };
-        let mut input_node: NodeId = NodeId::default();
         let mut popover_node: NodeId = NodeId::default();
-        let root: NodeId = view! {
-            column {
-                style: root_style
+        let (input_node, trigger_node): (NodeId, NodeId) = if has_trailing {
+            let mut inner_st: Style = Style::default();
+            let inner_pad: Edges = if multiline {
+                Edges::new(SPACE_SM, SPACE_SM, SPACE_SM, SPACE_SM)
+            } else {
+                Edges::new(0.0, SPACE_SM, 0.0, SPACE_MD)
+            };
+            let _: &mut LayoutStyle = inner_st
+                .get_mut_layout()
+                .set_flex_grow(1.0)
+                .set_flex_shrink(1.0)
+                .set_flex_basis(Length::Number(0.0))
+                .set_min_width(Length::Number(0.0))
+                .set_height(Length::Percent(100.0))
+                .set_padding(inner_pad)
+                .set_overflow(if multiline {
+                    Overflow::Scroll
+                } else {
+                    Overflow::Hidden
+                });
+            let _: &mut Style = inner_st.set_text(input_style.get_text());
+            let _: &mut PaintStyle = inner_st
+                .get_mut_paint()
+                .set_background(Some(COLOR_TRANSPARENT))
+                .set_focus_ring(None);
+            let inner_id: NodeId = view! {
                 input {
-                    node_ref: input_node
+                    style: inner_st
+                    value: init_val.clone()
+                    placeholder: resolved_placeholder
+                    caret: init_caret
+                    password: false
+                    multiline: multiline
+                    disabled: disabled
+                    focusable: !disabled
+                    role: A11yRole::TextInput
+                    a11y_label: a11y_lbl
+                    a11y_value: init_val
+                    a11y_disabled: disabled
+                    on_change: on_input_change
+                }
+            };
+            let frame_id: NodeId = mount_wrapped_input_frame(
+                &ctx,
+                inner_id,
+                trailing_nodes.as_slice(),
+                input_style,
+                init_geometry,
+                multiline,
+            );
+            (inner_id, frame_id)
+        } else {
+            let raw_id: NodeId = view! {
+                input {
                     style: input_style
                     value: init_val.clone()
                     placeholder: resolved_placeholder
@@ -1277,6 +1572,13 @@ impl EuvMentionInput {
                     a11y_disabled: disabled
                     on_change: on_input_change
                 }
+            };
+            (raw_id, raw_id)
+        };
+        let root: NodeId = view! {
+            column {
+                style: root_style
+                { trigger_node }
                 portal {
                     node_ref: popover_node
                     style: popover_style
@@ -1357,7 +1659,7 @@ impl EuvMentionInput {
                 vp_sig,
                 safe_sig,
                 FloatingPortalAnchor {
-                    trigger: input_node,
+                    trigger: trigger_node,
                     popup: popover_node,
                     backdrop: None,
                     match_trigger_width: true,
@@ -1366,6 +1668,7 @@ impl EuvMentionInput {
                 },
                 init_active,
             );
+            let trailing_for_theme: Vec<NodeId> = trailing_nodes;
             Effect::new(move || {
                 let next_val: String = value_sig.get();
                 let live_tok: ThemeTokens = use_live_tokens(base_tokens);
@@ -1384,17 +1687,35 @@ impl EuvMentionInput {
                             }
                             let st: &mut Style = inp.get_mut_style();
                             let _: &mut TextStyle = st.get_mut_text().set_color(c_surf.get_fg());
-                            let _: &mut PaintStyle = st
+                            if !has_trailing {
+                                let _: &mut PaintStyle = st
+                                    .get_mut_paint()
+                                    .set_background(Some(c_surf.get_bg()))
+                                    .set_border(Border::new(
+                                        live_g.get_border_width(),
+                                        c_surf.get_border(),
+                                    ));
+                            }
+                            if let Some(a11y) = inp.get_mut_a11y().as_mut() {
+                                let _: &mut A11yProps = a11y.set_value(next_val);
+                            }
+                            tree.mark_dirty(input_node, DIRTY_PAINT);
+                        }
+                        if has_trailing && let Some(frame) = tree.get_node_mut(trigger_node) {
+                            let _: &mut PaintStyle = frame
+                                .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(c_surf.get_bg()))
                                 .set_border(Border::new(
                                     live_g.get_border_width(),
                                     c_surf.get_border(),
                                 ));
-                            if let Some(a11y) = inp.get_mut_a11y().as_mut() {
-                                let _: &mut A11yProps = a11y.set_value(next_val);
-                            }
-                            tree.mark_dirty(input_node, DIRTY_PAINT);
+                            tree.mark_dirty(trigger_node, DIRTY_PAINT);
+                            update_trailing_action_radii(
+                                tree,
+                                trailing_for_theme.as_slice(),
+                                live_g.get_radius_md(),
+                            );
                         }
                         if let Some(pop) = tree.get_node_mut(popover_node) {
                             let _: &mut PaintStyle = pop
@@ -1414,7 +1735,7 @@ impl EuvMentionInput {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                mark_theme_owned(tree, &[input_node, popover_node]);
+                mark_theme_owned(tree, &[trigger_node, input_node, popover_node]);
                 tree.attach_scope(root, scope);
             },
             (),

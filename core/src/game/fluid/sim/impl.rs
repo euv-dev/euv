@@ -288,13 +288,12 @@ impl InterpolatableState for FluidSimSnapshot {
             body.set_y(b0[idx].get_y() * omt + b1[idx].get_y() * blend_factor);
             body.set_vx(b0[idx].get_vx() * omt + b1[idx].get_vx() * blend_factor);
             body.set_vy(b0[idx].get_vy() * omt + b1[idx].get_vy() * blend_factor);
-            let mut da: f32 = b1[idx].get_angle() - b0[idx].get_angle();
-            while da > PI {
-                da -= TAU;
-            }
-            while da < -PI {
-                da += TAU;
-            }
+            let raw_angle_diff: f32 = b1[idx].get_angle() - b0[idx].get_angle();
+            let da: f32 = if raw_angle_diff.is_finite() {
+                (raw_angle_diff + PI).rem_euclid(TAU) - PI
+            } else {
+                0.0
+            };
             body.set_angle(b0[idx].get_angle() + da * blend_factor);
             obodies[idx] = body;
         }
@@ -1175,13 +1174,12 @@ impl LiquidFluidSolver {
         let gy: f32 = STANDARD_GRAVITY_MPS2 * cos_p * roll.cos();
         let gz: f32 = -STANDARD_GRAVITY_MPS2 * pitch.sin();
         let prev_roll: f32 = self.get_prev_virtual_roll_rad();
-        let mut d_roll: f32 = roll - prev_roll;
-        while d_roll > PI {
-            d_roll -= TAU;
-        }
-        while d_roll < -PI {
-            d_roll += TAU;
-        }
+        let raw_d_roll: f32 = roll - prev_roll;
+        let d_roll: f32 = if raw_d_roll.is_finite() {
+            (raw_d_roll + PI).rem_euclid(TAU) - PI
+        } else {
+            0.0
+        };
         let omega_cw: f32 = if d_roll.abs() < 1.0e-5 {
             0.0
         } else {

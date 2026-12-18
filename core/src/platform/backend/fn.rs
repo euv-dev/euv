@@ -176,11 +176,10 @@ pub(crate) fn notify_native_live_resize(action: NativeLiveResizeAction) -> bool 
     if already_active {
         return true;
     }
-    let result: Result<(), Box<dyn Any + Send>> =
-        catch_unwind(AssertUnwindSafe(|| callback(ctx_addr, action)));
+    let result: Result<(), String> = run_isolated(|| callback(ctx_addr, action));
     LIVE_RESIZE_IN_PROGRESS.with(|flag: &Cell<bool>| flag.set(false));
-    if let Err(payload) = result {
-        resume_unwind(payload);
+    if let Err(err_msg) = result {
+        let _: bool = report_active_error_boundary_fault(FaultOrigin::RenderHook, err_msg);
     }
     true
 }
@@ -634,8 +633,9 @@ pub(crate) fn upload_metal_submission_atlases(
             let stride: usize = atlas_w as usize;
             let pixels: &[u8] = atlas.get_pixels().as_slice();
             let dims_changed: bool = cached_glyph.1 != atlas_w || cached_glyph.2 != atlas_h;
+            let mut upload_ok: bool = true;
             if dirty_rects.is_empty() || dims_changed {
-                let _: bool = drv.upload_texture_dirty_rect(
+                upload_ok = drv.upload_texture_dirty_rect(
                     GpuAtlasPixelFormat::R8Unorm,
                     0,
                     (atlas_w, atlas_h),
@@ -650,7 +650,7 @@ pub(crate) fn upload_metal_submission_atlases(
                             .saturating_mul(stride)
                             .saturating_add(clamped.get_x() as usize);
                         if off < pixels.len() {
-                            let _: bool = drv.upload_texture_dirty_rect(
+                            upload_ok &= drv.upload_texture_dirty_rect(
                                 GpuAtlasPixelFormat::R8Unorm,
                                 0,
                                 (atlas_w, atlas_h),
@@ -667,7 +667,9 @@ pub(crate) fn upload_metal_submission_atlases(
                     }
                 }
             }
-            *cached_glyph = (atlas_rev, atlas_w, atlas_h);
+            if upload_ok {
+                *cached_glyph = (atlas_rev, atlas_w, atlas_h);
+            }
         }
     }
     if let Some(atlas) = submission.image_atlas_rgba8_ref() {
@@ -687,8 +689,9 @@ pub(crate) fn upload_metal_submission_atlases(
             let stride: usize = (atlas_w as usize).saturating_mul(4);
             let pixels: &[u8] = atlas.get_pixels().as_slice();
             let dims_changed: bool = cached_image.1 != atlas_w || cached_image.2 != atlas_h;
+            let mut upload_ok: bool = true;
             if dirty_rects.is_empty() || dims_changed {
-                let _: bool = drv.upload_texture_dirty_rect(
+                upload_ok = drv.upload_texture_dirty_rect(
                     GpuAtlasPixelFormat::Rgba8Unorm,
                     2,
                     (atlas_w, atlas_h),
@@ -703,7 +706,7 @@ pub(crate) fn upload_metal_submission_atlases(
                             .saturating_mul(stride)
                             .saturating_add((clamped.get_x() as usize).saturating_mul(4));
                         if off < pixels.len() {
-                            let _: bool = drv.upload_texture_dirty_rect(
+                            upload_ok &= drv.upload_texture_dirty_rect(
                                 GpuAtlasPixelFormat::Rgba8Unorm,
                                 2,
                                 (atlas_w, atlas_h),
@@ -720,7 +723,9 @@ pub(crate) fn upload_metal_submission_atlases(
                     }
                 }
             }
-            *cached_image = (atlas_rev, atlas_w, atlas_h);
+            if upload_ok {
+                *cached_image = (atlas_rev, atlas_w, atlas_h);
+            }
         }
     }
 }

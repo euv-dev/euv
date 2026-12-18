@@ -371,7 +371,7 @@ opt-level = 3\n\
 lto = \"thin\"\n\
 codegen-units = 1\n\
 incremental = false\n\
-panic = \"abort\"\n"
+panic = \"unwind\"\n"
     );
     let info_plist: String = render_ios_info_plist(version, build_number, bundle_id);
     fs::write(
@@ -451,7 +451,7 @@ opt-level = \"s\"\n\
 lto = \"thin\"\n\
 codegen-units = 1\n\
 incremental = false\n\
-panic = \"abort\"\n"
+panic = \"unwind\"\n"
     );
     let info_plist: String = render_watchos_info_plist(version, build_number, bundle_id);
     fs::write(build_dir.join(MOBILE_FILE_CARGO_TOML), cargo_toml)?;

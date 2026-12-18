@@ -554,6 +554,14 @@ pub(crate) fn build_web_bundle(config: &WebBuildConfig) -> io::Result<WebBuildRe
             .map_err(|err: serde_json::Error| Error::other(err.to_string()))?;
         fs::write(out_dir.join(WEB_BUILD_PLAN_JSON), plan_json.as_bytes())?;
         fs::write(out_dir.join(PACKAGE_VERSION_FILE), &version)?;
+        let dyn_title: String = format!("{} v{version}", config.get_package());
+        let dyn_ver: u64 = ReleaseInfo::version_code(&version);
+        let dyn_bytes: Vec<u8> = WasmSandboxConfig::build_partial_widget_wasm(
+            &dyn_title,
+            dyn_ver,
+            WEB_DYNAMIC_WASM_ACCENT,
+        );
+        fs::write(out_dir.join(WEB_DYNAMIC_WASM_FILE), &dyn_bytes)?;
         let archive_written: Option<PathBuf> = maybe_archive_web_dir(repo_root, &out_dir, config)?;
         let elapsed_ms: u64 = elapsed_millis(started);
         return Ok(WebBuildReport {
@@ -565,7 +573,7 @@ pub(crate) fn build_web_bundle(config: &WebBuildConfig) -> io::Result<WebBuildRe
             wasm_bytes,
             wasm_opt_applied: false,
             raw_wasm: true,
-            file_count: icon_paths.len() + 3,
+            file_count: icon_paths.len() + 4,
             elapsed_ms,
             manifest_path: None,
             archive_path: archive_written,

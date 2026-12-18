@@ -198,6 +198,27 @@ unsafe extern "system" {
     ///
     /// - `u16` - Class atom.
     fn RegisterClassExW(wc: *const WndClassExW) -> u16;
+    /// Loads a predefined Win32 cursor handle when `h_instance` is `0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Module handle (`0` for predefined system cursors).
+    /// - `*const u16` - Integer resource identifier cast to pointer.
+    ///
+    /// # Returns
+    ///
+    /// - `isize` - Loaded `HCURSOR` handle or `0`.
+    fn LoadCursorW(h_instance: isize, cursor_name: *const u16) -> isize;
+    /// Sets the active Win32 cursor shape.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Target `HCURSOR` handle.
+    ///
+    /// # Returns
+    ///
+    /// - `isize` - Previous `HCURSOR` handle or `0`.
+    fn SetCursor(h_cursor: isize) -> isize;
     /// Computes outer window dimensions required for a requested client rectangle.
     ///
     /// # Arguments
@@ -879,6 +900,58 @@ fn win32_push_event(hwnd: isize, payload: Win32EventPayload) {
         });
 }
 
+/// Maps a [`CursorIcon`] to its Win32 predefined `IDC_*` cursor resource identifier.
+///
+/// # Arguments
+///
+/// - `CursorIcon` - Requested EUV cursor icon.
+///
+/// # Returns
+///
+/// - `usize` - Predefined Win32 `IDC_*` integer identifier.
+#[must_use]
+pub(crate) const fn win32_cursor_resource_id(cursor: CursorIcon) -> usize {
+    match cursor {
+        CursorIcon::Pointer | CursorIcon::Grab | CursorIcon::Grabbing => WIN32_IDC_HAND,
+        CursorIcon::Text => WIN32_IDC_IBEAM,
+        CursorIcon::Crosshair => WIN32_IDC_CROSS,
+        CursorIcon::Move => WIN32_IDC_SIZEALL,
+        CursorIcon::NotAllowed => WIN32_IDC_NO,
+        CursorIcon::EwResize
+        | CursorIcon::ColResize
+        | CursorIcon::EResize
+        | CursorIcon::WResize => WIN32_IDC_SIZEWE,
+        CursorIcon::NsResize | CursorIcon::RowResize => WIN32_IDC_SIZENS,
+        CursorIcon::Default => WIN32_IDC_ARROW,
+    }
+}
+
+/// Loads and applies a predefined Win32 cursor resource identifier via `LoadCursorW` + `SetCursor`.
+///
+/// # Arguments
+///
+/// - `usize` - Predefined Win32 `IDC_*` resource identifier.
+fn win32_set_cursor_by_id(resource_id: usize) {
+    // SAFETY: `LoadCursorW(0, MAKEINTRESOURCEW(id))` and `SetCursor` use predefined shared OS cursor handles.
+    unsafe {
+        let hcursor: isize = LoadCursorW(0, resource_id as *const u16);
+        if hcursor != 0 {
+            let _: isize = SetCursor(hcursor);
+        }
+    }
+}
+
+/// Records and immediately activates the Win32 cursor matching `cursor`.
+///
+/// # Arguments
+///
+/// - `CursorIcon` - Target EUV cursor icon.
+pub(crate) fn win32_apply_cursor(cursor: CursorIcon) {
+    let resource_id: usize = win32_cursor_resource_id(cursor);
+    WIN32_ACTIVE_CURSOR_ID.with(|cell: &Cell<usize>| cell.set(resource_id));
+    win32_set_cursor_by_id(resource_id);
+}
+
 /// Native Win32 window procedure translating OS messages into queued cross-platform events.
 ///
 /// # Arguments
@@ -910,6 +983,14 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
         }
         WM_ERASEBKGND => {
             return 1;
+        }
+        WM_SETCURSOR => {
+            if ((l_param as u32) & 0xFFFF) == WIN32_HTCLIENT {
+                let resource_id: usize =
+                    WIN32_ACTIVE_CURSOR_ID.with(|cell: &Cell<usize>| cell.get());
+                win32_set_cursor_by_id(resource_id);
+                return 1;
+            }
         }
         WM_ENTERSIZEMOVE => {
             let _: bool = notify_native_live_resize(NativeLiveResizeAction::Begin {
@@ -2186,6 +2267,7 @@ pub(crate) fn win32_d3d11_present_batch(
                     gw,
                     0,
                 );
+                swapchain.set_glyph_r8_rev(glyph_atlas.get_revision());
             } else if let Some((tex, srv)) = win32_d3d11_create_texture_with_srv(
                 device,
                 gw,
@@ -2200,8 +2282,8 @@ pub(crate) fn win32_d3d11_present_batch(
                 swapchain.set_glyph_r8_srv(srv);
                 swapchain.set_glyph_r8_w(gw);
                 swapchain.set_glyph_r8_h(gh);
+                swapchain.set_glyph_r8_rev(glyph_atlas.get_revision());
             }
-            swapchain.set_glyph_r8_rev(glyph_atlas.get_revision());
         }
         if let Some(img_atlas) = batch.image_rgba8_atlas_ref()
             && img_atlas.get_width() > 0
@@ -2221,6 +2303,7 @@ pub(crate) fn win32_d3d11_present_batch(
                     pitch,
                     0,
                 );
+                swapchain.set_image_rev(img_atlas.get_revision());
             } else if let Some((tex, srv)) = win32_d3d11_create_texture_with_srv(
                 device,
                 iw,
@@ -2235,8 +2318,8 @@ pub(crate) fn win32_d3d11_present_batch(
                 swapchain.set_image_srv(srv);
                 swapchain.set_image_w(iw);
                 swapchain.set_image_h(ih);
+                swapchain.set_image_rev(img_atlas.get_revision());
             }
-            swapchain.set_image_rev(img_atlas.get_revision());
         }
         let prims: &[GpuPrimitiveInstance] = batch.get_primitives().as_slice();
         let prim_count: usize = prims.len();
@@ -4915,6 +4998,7 @@ pub(crate) fn win32_d3d11_present_submission(
                         pixels,
                         dirty_rects,
                     );
+                    swapchain.set_glyph_r8_rev(grev);
                 } else if let Some((tex, srv)) = win32_d3d11_create_texture_with_srv(
                     device,
                     gw,
@@ -4929,8 +5013,8 @@ pub(crate) fn win32_d3d11_present_submission(
                     swapchain.set_glyph_r8_srv(srv);
                     swapchain.set_glyph_r8_w(gw);
                     swapchain.set_glyph_r8_h(gh);
+                    swapchain.set_glyph_r8_rev(grev);
                 }
-                swapchain.set_glyph_r8_rev(grev);
             }
         }
         if let Some(img_atlas) = submission.image_atlas_rgba8_ref() {
@@ -4960,6 +5044,7 @@ pub(crate) fn win32_d3d11_present_submission(
                         pixels,
                         dirty_rects,
                     );
+                    swapchain.set_image_rev(irev);
                 } else if let Some((tex, srv)) = win32_d3d11_create_texture_with_srv(
                     device,
                     iw,
@@ -4974,8 +5059,8 @@ pub(crate) fn win32_d3d11_present_submission(
                     swapchain.set_image_srv(srv);
                     swapchain.set_image_w(iw);
                     swapchain.set_image_h(ih);
+                    swapchain.set_image_rev(irev);
                 }
-                swapchain.set_image_rev(irev);
             }
         }
         let active_ext_srv: usize = if let Some(pass) = submission.gpu_scene_pass_ref() {

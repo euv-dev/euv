@@ -7150,7 +7150,10 @@ fn live_resize_trampoline_lifecycle_reentrancy_unwind_and_app_modal_dispatch() {
         let caught: thread::Result<bool> = catch_unwind(AssertUnwindSafe(|| {
             notify_native_live_resize(NativeLiveResizeAction::Begin { native_window: 2 })
         }));
-        assert!(caught.is_err());
+        assert!(caught.unwrap());
+        let second_handled: bool =
+            notify_native_live_resize(NativeLiveResizeAction::End { native_window: 2 });
+        assert!(second_handled);
     }
     assert!(!notify_native_live_resize(NativeLiveResizeAction::Begin {
         native_window: 2,
@@ -10390,4 +10393,86 @@ fn hardware_renderer_reuses_rgba_scratch_across_color_glyph_frames() {
     });
     let second: (usize, usize) = hw.render(&dl2, DamageRegion::full()).unwrap();
     assert!(second.0 > 0);
+}
+
+#[test]
+fn damage_region_normalized_rects_and_partial_text_repaint_match_fresh_full_redraw() {
+    let empty: DamageRegion = DamageRegion::default();
+    assert_eq!(empty.normalized_rects(100, 80).1, 0);
+    assert_eq!(DamageRegion::full().normalized_rects(0, 80).1, 0);
+    let (full_rects, full_count): ([Rect; 8], usize) =
+        DamageRegion::full().normalized_rects(100, 80);
+    assert_eq!(full_count, 1);
+    assert_eq!(full_rects[0], Rect::new(0.0, 0.0, 100.0, 80.0));
+    let mut partial: DamageRegion = DamageRegion::default();
+    partial.add_rect(Rect::new(-10.0, 5.0, 30.0, 20.0));
+    partial.add_rect(Rect::new(80.0, 60.0, 40.0, 30.0));
+    let (rects, count): ([Rect; 8], usize) = partial.normalized_rects(100, 80);
+    assert!(count >= 1);
+    for rect in rects[..count].iter() {
+        assert!(rect.get_x() >= 0.0 && rect.get_y() >= 0.0);
+        assert!(rect.right() <= 100.0 && rect.bottom() <= 80.0);
+    }
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(360, 140).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
+    let mut app: App = App::headless(cfg).unwrap();
+    app.set_partial_layout_damage(true);
+    let text_sig: Signal<String> =
+        Signal::new("Long initial text line verifying zero stale glyph remnants".to_string());
+    let text_mount: Signal<String> = text_sig;
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(360.0))
+                .height(Length::Number(140.0))
+                .padding(Edges::all(12.0))
+                .background(COLOR_WHITE),
+        );
+        let mut t_style: Style = Style::default();
+        let _: &mut TextStyle = t_style
+            .get_mut_text()
+            .set_font_size(14.0)
+            .set_color(Color::rgb(24, 24, 27));
+        let dyn_node: NodeId = ctx.reactive_text(t_style, move || text_mount.get());
+        ctx.append(root, dyn_node);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    for next in ["Short", ""] {
+        let _: bool = text_sig.set(next.to_string());
+        let _: FrameStats = app.step_frame().unwrap();
+        let actual: &Framebuffer = app.get_renderer().framebuffer().unwrap();
+        let phys_w: u32 = actual.get_width();
+        let phys_h: u32 = actual.get_height();
+        let vp: Size = Size::new(360.0, 140.0);
+        let mut sw_cfg: RenderConfig = app.get_renderer().get_config();
+        let _: &mut RenderConfig = sw_cfg
+            .set_mode(RenderMode::Software)
+            .set_direct_gpu_present(false);
+        let fp: NativeSystemFont = app
+            .get_renderer()
+            .get_font_service()
+            .get_font_provider()
+            .clone();
+        let expected: Framebuffer = SystemFontInfo::with_native_text_metrics(false, 1.0, || {
+            let mut dl: DisplayList = DisplayList::default();
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl);
+                },
+                (),
+            );
+            let mut sw: SoftwareRenderer =
+                SoftwareRenderer::with_font_provider(phys_w, phys_h, sw_cfg, fp);
+            let (_, _): (usize, usize) =
+                sw.render_with_physical_size(&dl, DamageRegion::full(), Some((phys_w, phys_h)));
+            sw.get_framebuffer().clone()
+        });
+        assert_eq!(actual.get_pixels(), expected.get_pixels(), "next={next:?}");
+    }
 }
