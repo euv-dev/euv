@@ -257,6 +257,12 @@ pub(crate) struct EffectEntry {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) pending_while_frozen: bool,
+    /// Optional enclosing scene error boundary tripper (`None` for effects outside boundaries, zero overhead).
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) owner_boundary: Option<Rc<ErrorBoundaryTripper>>,
 }
 
 /// Ownership scope entry that disposes all owned reactive resources together.

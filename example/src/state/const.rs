@@ -52,6 +52,8 @@ pub const ROUTE_SETTINGS: &str = "/settings";
 pub const ROUTE_AI_STUDIO: &str = "/ai-studio";
 /// Route path for the Enterprise UI Component Gallery showcase page.
 pub const ROUTE_KIT_GALLERY: &str = "/kit-gallery";
+/// Route path for the zero-cost Error Boundary & fault-isolation lab page.
+pub const ROUTE_ERROR_BOUNDARY: &str = "/error-boundary";
 /// Component slot identifier for the live-updatable promotional banner.
 pub const SLOT_PROMO_BANNER: &str = "promo_banner";
 /// Component slot identifier for the independent live-updatable metrics widget.
@@ -130,6 +132,7 @@ pub(crate) const NAV_LABEL_BLENDER: &str = "Blender 3D Studio";
 pub(crate) const NAV_LABEL_WATER: &str = "Gyro Liquid Water";
 pub(crate) const NAV_LABEL_AI_STUDIO: &str = "AI & Stream Studio";
 pub(crate) const NAV_LABEL_KIT_GALLERY: &str = "UI Kit Gallery";
+pub(crate) const NAV_LABEL_ERROR_BOUNDARY: &str = "Error Boundary";
 pub(crate) const NAV_TITLE_HOME: &str = "Home";
 pub(crate) const NAV_TITLE_THEMES: &str = "Themes";
 pub(crate) const NAV_TITLE_SETTINGS: &str = "Settings";
@@ -156,6 +159,7 @@ pub(crate) const NAV_TITLE_WATER: &str = "Water";
 pub(crate) const NAV_TITLE_STRESS: &str = "Stress";
 pub(crate) const NAV_TITLE_AI_STUDIO: &str = "AI Studio";
 pub(crate) const NAV_TITLE_KIT_GALLERY: &str = "Kit Gallery";
+pub(crate) const NAV_TITLE_ERROR_BOUNDARY: &str = "Error Boundary";
 pub(crate) const WATER_PERM_DESKTOP_STATUS: &str =
     "Desktop / Native: Hardware IMU auto-bridged · Virtual Tilt ready";
 pub(crate) const WATER_PERM_WEB_GRANTED: &str = "Motion sensors enabled — tilt or rotate device";

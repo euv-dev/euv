@@ -5450,6 +5450,9 @@ pub(crate) fn win32_drain_queued_events(
                 }
             }
             Win32EventPayload::Destroyed => {
+                if let Some(rec) = windows.get_mut(&wid) {
+                    rec.set_hwnd(0);
+                }
                 events.push(WindowEvent::System(SystemEvent::Terminate));
             }
         }

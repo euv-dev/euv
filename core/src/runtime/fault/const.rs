@@ -9,3 +9,6 @@ pub(crate) const FAULT_UNKNOWN_PAYLOAD: &str = "unknown non-string panic payload
 
 /// Default boundary scope label used when no explicit name is provided.
 pub(crate) const FAULT_DEFAULT_SCOPE: &str = "runtime";
+
+/// Emergency prefix rendered when even a user-supplied error boundary fallback panics.
+pub(crate) const ERROR_BOUNDARY_EMERGENCY_PREFIX: &str = "Error boundary fallback failed: ";

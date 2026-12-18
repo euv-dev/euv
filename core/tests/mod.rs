@@ -8,6 +8,7 @@ mod blender_native;
 mod blender_runtime;
 mod building_aa;
 mod dynamic;
+mod error_boundary;
 mod fluid;
 mod fluid_kit;
 mod font;

@@ -25,7 +25,7 @@ _Retained scene graph · Reactive state · Native and WebAssembly targets_
 
 Euv builds native interfaces from Rust. `view!` creates a retained scene graph, `style!` supplies typed layout and paint rules, and signals update the nodes that read them. The `euv` crate exports the runtime and macros; add `euv-ui` for components, themes and routing.
 
-The workspace has **9 crates**. The [showcase](./example/README.md) covers **26 routes** and the [component library](./ui/README.md) offers **17 design schemes** in light and dark modes. The CLI lists **36 build targets**, including simulator and packaging variants. Run `euv targets --target all` to check which ones your host can build.
+The workspace has **9 crates**. The [showcase](./example/README.md) covers **27 routes** (including `/error-boundary` for zero-cost panic isolation) and the [component library](./ui/README.md) offers **17 design schemes** in light and dark modes. The CLI lists **36 build targets**, including simulator and packaging variants. Run `euv targets --target all` to check which ones your host can build.
 
 ```mermaid
 flowchart LR
@@ -128,38 +128,38 @@ All nine crates inherit their version and Rust edition from the [workspace manif
 
 ## Benchmarks
 
-Local release-profile measurements for the 0.73.23 workspace on **Darwin arm64** (2026-12-17 UTC). These are headless workload timings (`submission_proxy`), not display scanout frame rates or mobile device measurements. See the [full report](./performance/BENCHMARK_REPORT.md) for all 31 benchmarks and 19 stress scenarios. All 31 benchmark budgets (including the `<= 15 ms` p50 / `<= 30 ms` p95 cold-start white-screen non-blank first-frame gate), 19 stress-matrix invariants, the observability v1 schema check, and all 70 release automation tests passed.
+Local release-profile measurements for the 0.73.24 workspace on **Darwin arm64** (2026-12-18 UTC). These are headless workload timings (`submission_proxy`), not display scanout frame rates or mobile device measurements. See the [full report](./performance/BENCHMARK_REPORT.md) for all 31 benchmarks and 19 stress scenarios. All 31 benchmark budgets (including the `<= 15 ms` p50 / `<= 30 ms` p95 cold-start white-screen non-blank first-frame gate), 19 stress-matrix invariants, the observability v1 schema check, and all 70 release automation tests passed.
 
-**Standard suite.** Each time is the median of five warmed runs, using the mean time per operation from each run. The median wall time for the standard suite was 0.680 s.
+**Standard suite.** Each time is the median of five warmed runs, using the mean time per operation from each run. The median wall time for the standard suite was 0.702 s.
 
 | Operation                                | Iterations per run | Time per operation |
 | ---------------------------------------- | -----------------: | -----------------: |
-| Diamond signal propagation               |              10000 |            81.5 ns |
-| Switch the selected row                  |              10000 |            31.0 ns |
+| Diamond signal propagation               |              10000 |            81.3 ns |
+| Switch the selected row                  |              10000 |            31.1 ns |
 | Reuse a clean layout subtree             |               1000 |            12.2 ns |
-| Mount a Markdown code block              |                 40 |           78.74 µs |
-| Switch a cached route                    |                100 |          104.55 µs |
-| Filter and select a table row            |                100 |           75.00 µs |
-| Clipped EChart render                    |                120 |            6.15 µs |
-| Cold-start white-screen TTFF (non-blank) |                  8 |            1.52 ms |
-| Dense city, 960 × 540                    |                 60 |            2.46 ms |
-| Cinematic ray tracing at 125%            |                 60 |            3.84 ms |
+| Mount a Markdown code block              |                 40 |           84.96 µs |
+| Switch a cached route                    |                100 |           55.22 µs |
+| Filter and select a table row            |                100 |           76.71 µs |
+| Clipped EChart render                    |                120 |            6.26 µs |
+| Cold-start white-screen TTFF (non-blank) |                  8 |            1.49 ms |
+| Dense city, 960 × 540                    |                 60 |            2.55 ms |
+| Cinematic ray tracing at 125%            |                 60 |            4.05 ms |
 
 **Stress matrix.** These percentiles come from individual samples within one separate stress run. The scrolling test measures steady-state frames, not initial list construction.
 
 | Scenario                                         | Samples |      p50 |      p99 |
 | ------------------------------------------------ | ------: | -------: | -------: |
-| Single-row partial redraw                        |      60 |  16.9 µs |  34.9 µs |
-| Scroll a 100,000-row virtual list                |     120 |  56.2 µs |  63.9 µs |
-| Resize and reflow a window                       |      60 | 170.5 µs | 376.3 µs |
-| Scroll 80 cards at 1280 × 720                    |     240 |  89.2 µs | 123.5 µs |
-| 2D game, 40 entities                             |     240 | 134.7 µs |  1.05 ms |
-| 3D stability at 240 Hz                           |     120 |  2.49 ms |  3.51 ms |
-| 3D city with HUD                                 |     120 |  2.36 ms |  2.50 ms |
-| Cold-start white-screen to first non-blank frame |       8 | 768.8 µs |  1.17 ms |
-| Resource pool UI isolation at 240 Hz             |     120 |   0.2 µs |  20.4 µs |
+| Single-row partial redraw                        |      60 |  17.7 µs |  32.0 µs |
+| Scroll a 100,000-row virtual list                |     120 |  54.9 µs |  68.4 µs |
+| Resize and reflow a window                       |      60 | 182.9 µs | 567.8 µs |
+| Scroll 80 cards at 1280 × 720                    |     240 |  96.3 µs | 336.9 µs |
+| 2D game, 40 entities                             |     240 | 134.5 µs | 183.0 µs |
+| 3D stability at 240 Hz                           |     120 |  2.61 ms |  3.78 ms |
+| 3D city with HUD                                 |     120 |  2.50 ms |  2.94 ms |
+| Cold-start white-screen to first non-blank frame |       8 | 815.5 µs |  1.17 ms |
+| Resource pool UI isolation at 240 Hz             |     120 |   0.2 µs |  20.5 µs |
 
-For a single-row update at 1280 × 720, partial redraw reduced the median from 181.3 µs to 16.9 µs (-90.7%, -99.3% dirty ratio) with bit-exact output pixel parity. Cold-start boot to the first verified non-blank frame (`692,873` painted pixels at 1280 × 720) completed in `0.769 ms` p50 / `1.173 ms` p95 (strictly enforced by the `<= 15 ms` p50 / `<= 30 ms` p95 CI gate). The 3D city with HUD scene met the 240 Hz (`<= 4.17 ms`) budget across all 120 samples with `0.0` allocations per frame.
+For a single-row update at 1280 × 720, partial redraw reduced the median from 181.8 µs to 17.7 µs (-90.3%, -99.3% dirty ratio) with bit-exact output pixel parity. Cold-start boot to the first verified non-blank frame (`692,873` painted pixels at 1280 × 720) completed in `0.816 ms` p50 / `1.166 ms` p95 (strictly enforced by the `<= 15 ms` p50 / `<= 30 ms` p95 CI gate). Both 3D stability at 240 Hz (`0` frames over `4.17 ms`) and 3D city with HUD (`0` frames over `4.17 ms`) met the 240 Hz budget across all 120 samples with `0.0` allocations per frame.
 
 ```sh
 python3 -B scripts/bench/run-stress-report.py --runs 5 --write-report

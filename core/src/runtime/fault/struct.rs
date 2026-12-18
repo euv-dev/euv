@@ -78,3 +78,58 @@ pub struct ErrorBoundary {
     #[set(skip)]
     pub(crate) history: VecDeque<FaultRecord>,
 }
+
+/// Configuration for mounting a scene-tree panic-isolating error boundary via `Context::mount_error_boundary`.
+#[derive(Clone, CustomDebug, Data)]
+pub struct SceneErrorBoundaryConfig {
+    /// Logical boundary identifier used for diagnostics and telemetry attribution.
+    pub(crate) name: String,
+    /// Maximum consecutive panics tolerated before entering `ErrorBoundaryState::Tripped`.
+    #[get(type(copy))]
+    pub(crate) max_consecutive_faults: u32,
+    /// Maximum recent `FaultRecord` items retained in ring history.
+    #[get(type(copy))]
+    pub(crate) history_limit: usize,
+    /// Optional style overrides applied to the boundary host container.
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional external reactive key whose changes automatically recover a faulted boundary.
+    #[get(type(copy))]
+    pub(crate) reset_key: Option<Signal<u64>>,
+    /// Optional callback notified (inside panic isolation) whenever a fault is intercepted.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) on_error: Option<ErrorBoundaryNoticeFn>,
+}
+
+/// Recovery and telemetry handle passed into scene error boundary fallback builders.
+#[derive(Clone, CustomDebug)]
+pub struct ErrorBoundaryRetryHandle {
+    /// Shared underlying `ErrorBoundary` state machine.
+    pub(crate) boundary: Rc<RefCell<ErrorBoundary>>,
+    /// Reactive fault signal (`None` when healthy, `Some(record)` when faulted).
+    pub(crate) fault_signal: Signal<Option<FaultRecord>>,
+    /// Monotonic remount attempt counter bumped on explicit retry or reset.
+    pub(crate) attempt_signal: Signal<u64>,
+    /// Shared flag set to `true` once the boundary host node is disposed.
+    pub(crate) disposed: Rc<Cell<bool>>,
+}
+
+/// Lightweight handle linking effects, events, and canvas painters to their enclosing scene error boundary.
+#[derive(Clone, CustomDebug)]
+pub(crate) struct ErrorBoundaryTripper {
+    /// Shared flag preventing trips after the boundary host has been disposed.
+    pub(crate) disposed: Rc<Cell<bool>>,
+    /// Isolated fault-reporting callback that transitions the boundary into fallback state.
+    #[debug(skip)]
+    pub(crate) trip_fn: ErrorBoundaryTripFn,
+}
+
+/// Panic-safe RAII guard maintaining `ACTIVE_ERROR_BOUNDARY_STACK` and its fast-path flag across unwinds.
+#[derive(Debug)]
+pub(crate) struct ErrorBoundaryScopeGuard {
+    /// Whether this guard pushed an entry onto `ACTIVE_ERROR_BOUNDARY_STACK`.
+    pub(crate) pushed: bool,
+}

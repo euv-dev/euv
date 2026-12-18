@@ -318,6 +318,25 @@ impl DisplayList {
         arena.cur_base_digest = saved.1;
     }
 
+    /// Truncates speculative commands back to `target_len` and restores streaming digests to `saved` after an isolated canvas paint fault.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable display list.
+    /// - `usize` - Command length snapshot captured immediately before the canvas callback ran.
+    /// - `(u64, u64)` - Saved `(running_fast_hash, cur_base_digest)` captured at `target_len`.
+    #[inline]
+    pub(crate) fn rollback_to(&mut self, target_len: usize, saved: (u64, u64)) {
+        let Self {
+            commands, arena, ..
+        } = self;
+        if commands.len() > target_len {
+            commands.truncate(target_len);
+        }
+        arena.running_fast_hash = saved.0;
+        arena.cur_base_digest = saved.1;
+    }
+
     /// Attenuates color and alpha channels across `commands[start..end]` by `opacity` and mixes `opacity` into streaming digests.
     ///
     /// # Arguments
@@ -3868,7 +3887,19 @@ impl PaintPass {
                         let canvas_cmd_start: usize = display_list.len();
                         let canvas_body_saved_digest: (u64, u64) =
                             display_list.snapshot_digest_state();
-                        func(bounds, display_list);
+                        if !tree.has_error_boundaries() {
+                            func(bounds, display_list);
+                        } else if let Some(tripper) = tree.find_enclosing_error_boundary(node_id) {
+                            if let Err(paint_err) = run_isolated(|| {
+                                func(bounds, display_list);
+                            }) {
+                                display_list
+                                    .rollback_to(canvas_cmd_start, canvas_body_saved_digest);
+                                queue_pending_paint_fault(tripper, paint_err);
+                            }
+                        } else {
+                            func(bounds, display_list);
+                        }
                         display_list
                             .sanitize_clip_balance(canvas_cmd_start, canvas_body_saved_digest);
                         let canvas_cmd_end: usize = display_list.len();

@@ -7606,9 +7606,6 @@ fn macos_headless_metal_layer_delegate_and_platform_live_resize_contracts() {
         .unwrap();
     assert!(!mac_plat.get_pending_events().is_empty());
     mac_plat.apply_command(WindowCommand::Close(wid)).unwrap();
-    if !kept_mock_win.is_null() {
-        let _: *mut c_void = objc_send_ptr0(kept_mock_win, objc_sel("release\0"));
-    }
     let _: *mut c_void = objc_send_ptr0(delegate_b, objc_sel("release\0"));
 }
 

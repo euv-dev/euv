@@ -984,9 +984,26 @@ pub(crate) fn render_line_series(
             if line.get_step() != EuvChartStepMode::None {
                 build_step_polyline(&raw_top, &raw_bot, line.get_step())
             } else if line.get_smooth() && raw_top.len() >= 3 {
+                let plot_rect: Rect = ctx.get_plot_rect();
+                let all_non_negative: bool = run.iter().all(|pt: &LineRunPoint| pt.val >= 0.0);
+                let top_max_y: f32 = if all_non_negative {
+                    base_y.min(plot_rect.bottom())
+                } else {
+                    plot_rect.bottom()
+                };
                 (
-                    sample_catmull_rom(&raw_top, DRAW_CURVE_SEGMENTS),
-                    sample_catmull_rom(&raw_bot, DRAW_CURVE_SEGMENTS),
+                    sample_catmull_rom_clamped(
+                        &raw_top,
+                        DRAW_CURVE_SEGMENTS,
+                        plot_rect.get_y(),
+                        top_max_y,
+                    ),
+                    sample_catmull_rom_clamped(
+                        &raw_bot,
+                        DRAW_CURVE_SEGMENTS,
+                        plot_rect.get_y(),
+                        plot_rect.bottom(),
+                    ),
                 )
             } else {
                 (raw_top.clone(), raw_bot.clone())
@@ -2582,8 +2599,8 @@ pub(crate) fn render_themeriver_series(
         let (draw_top, draw_bot): (Vec<Point>, Vec<Point>) =
             if river.get_smooth() && times.len() >= 3 {
                 (
-                    sample_catmull_rom(&top_pts, DRAW_CURVE_SEGMENTS),
-                    sample_catmull_rom(&bot_pts, DRAW_CURVE_SEGMENTS),
+                    sample_catmull_rom_clamped(&top_pts, DRAW_CURVE_SEGMENTS, river_top, river_bot),
+                    sample_catmull_rom_clamped(&bot_pts, DRAW_CURVE_SEGMENTS, river_top, river_bot),
                 )
             } else {
                 (top_pts.clone(), bot_pts.clone())

@@ -247,6 +247,12 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) pending_interaction_events: Vec<(EventHandler, Event)>,
+    /// Sparse registry of mounted scene-tree error boundary hosts (`0` heap bytes allocated until a boundary mounts).
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) error_boundaries: HashMap<NodeId, Rc<ErrorBoundaryTripper>>,
 }
 
 /// Compact zero-allocation-on-query spatial child index for monotonic large containers (`child_count >= SPATIAL_INDEX_MIN_CHILDREN`).
@@ -290,6 +296,8 @@ pub(crate) struct SceneHandleInner {
     pub(crate) tree: RefCell<SceneTree>,
     /// Fast-path flag indicating at least one deferred mutation is queued (avoids `RefCell` touch in steady state).
     pub(crate) has_deferred: Cell<bool>,
+    /// Fast-path flag mirroring `!tree.error_boundaries.is_empty()` (1-cycle zero-borrow check for event dispatch).
+    pub(crate) has_error_boundaries: Cell<bool>,
     /// Lazily populated queue of re-entrant scene mutations deferred while `tree` is actively borrowed.
     #[debug(skip)]
     pub(crate) deferred_writes: RefCell<Vec<DeferredSceneWrite>>,

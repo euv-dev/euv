@@ -273,6 +273,9 @@ pub(crate) const OBJC_SEL_ORDER_OUT: &str = "orderOut:\0";
 /// Objective-C selector for `close`.
 pub(crate) const OBJC_SEL_CLOSE: &str = "close\0";
 
+/// Objective-C selector for `setReleasedWhenClosed:`.
+pub(crate) const OBJC_SEL_SET_RELEASED_WHEN_CLOSED: &str = "setReleasedWhenClosed:\0";
+
 /// Objective-C selector for `setLevel:`.
 pub(crate) const OBJC_SEL_SET_LEVEL: &str = "setLevel:\0";
 

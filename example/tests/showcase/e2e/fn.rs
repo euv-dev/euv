@@ -5567,7 +5567,7 @@ fn showcase_all_26_pages_headless_ui_full_events_and_audit() {
     let _: FrameStats = app.step_frame().unwrap();
     let mut auto: UiAutomator<'_> = UiAutomator::new(&mut app);
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
-    assert_eq!(SHOWCASE_ROUTES.len(), 26);
+    assert_eq!(SHOWCASE_ROUTES.len(), 27);
 
     let matrix: [(&str, u32, u32, SafeAreaInsets, ThemeMode); 2] = [
         (
@@ -5709,10 +5709,10 @@ fn showcase_all_26_pages_headless_ui_full_events_and_audit() {
         ));
     }
 
-    assert_eq!(visited_count, 52);
+    assert_eq!(visited_count, 54);
     assert!(
         failures.is_empty(),
-        "All-26-page headless UI test failures ({}):\n{}",
+        "All-27-page headless UI test failures ({}):\n{}",
         failures.len(),
         failures.join("\n")
     );

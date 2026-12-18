@@ -162,6 +162,7 @@ impl Default for SceneTree {
             dirty_layout_overflow: true,
             paint_only_revision: 0,
             pending_interaction_events: Vec::new(),
+            error_boundaries: HashMap::new(),
         }
     }
 }
@@ -3582,6 +3583,130 @@ impl SceneTree {
         }
     }
 
+    /// Returns `true` when at least one scene-tree error boundary is mounted (`0` overhead when empty).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether any error boundary is currently registered.
+    #[must_use]
+    #[inline(always)]
+    pub fn has_error_boundaries(&self) -> bool {
+        let Self {
+            error_boundaries, ..
+        } = self;
+        !error_boundaries.is_empty()
+    }
+
+    /// Returns the number of currently registered live scene-tree error boundaries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Active error boundary count.
+    #[must_use]
+    pub fn error_boundary_count(&self) -> usize {
+        let Self {
+            error_boundaries, ..
+        } = self;
+        error_boundaries.len()
+    }
+
+    /// Registers an error boundary tripper on `host`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree reference.
+    /// - `NodeId` - Host node identifier.
+    /// - `Rc<ErrorBoundaryTripper>` - Enclosing boundary tripper.
+    pub(crate) fn register_error_boundary(
+        &mut self,
+        host: NodeId,
+        tripper: Rc<ErrorBoundaryTripper>,
+    ) {
+        if self.live_generation(host).is_none() {
+            tripper.mark_disposed();
+            return;
+        }
+        let Self {
+            error_boundaries, ..
+        } = self;
+        let _: Option<Rc<ErrorBoundaryTripper>> = error_boundaries.insert(host, tripper);
+    }
+
+    /// Unregisters the error boundary attached to `host` and marks its tripper disposed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree reference.
+    /// - `NodeId` - Host node identifier.
+    pub(crate) fn unregister_error_boundary(&mut self, host: NodeId) {
+        let Self {
+            error_boundaries, ..
+        } = self;
+        if let Some(removed) = error_boundaries.remove(&host) {
+            removed.mark_disposed();
+        }
+    }
+
+    /// Walks up the intrusive parent chain from `target` to locate its innermost enclosing error boundary.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Descendant or boundary host node identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rc<ErrorBoundaryTripper>>` - Innermost enclosing boundary tripper, if any.
+    #[must_use]
+    pub(crate) fn find_enclosing_error_boundary(
+        &self,
+        target: NodeId,
+    ) -> Option<Rc<ErrorBoundaryTripper>> {
+        let Self {
+            error_boundaries,
+            meta,
+            topology,
+            ..
+        } = self;
+        if error_boundaries.is_empty() {
+            return None;
+        }
+        let max_steps: usize = topology.len().max(1);
+        let mut current: NodeId = target;
+        for _ in 0..max_steps {
+            if let Some(tripper) = error_boundaries.get(&current) {
+                return Some(tripper.clone());
+            }
+            let idx: usize = current.as_usize();
+            let Some(node_meta) = meta.get(idx) else {
+                break;
+            };
+            if (node_meta.get_flags() & NODE_FLAG_ALIVE) == 0
+                || node_meta.get_generation() != current.get_generation()
+            {
+                break;
+            }
+            let parent_idx: u32 = topology[idx].get_parent();
+            if parent_idx == NODE_INDEX_NONE {
+                break;
+            }
+            let p_usize: usize = parent_idx as usize;
+            let Some(parent_meta) = meta.get(p_usize) else {
+                break;
+            };
+            current = NodeId::new(parent_idx, parent_meta.get_generation());
+        }
+        None
+    }
+
     /// Returns `true` while one or more node transitions are still running.
     ///
     /// # Arguments
@@ -4434,6 +4559,14 @@ impl SceneTree {
             if !self.get_backdrop_blur_nodes().is_empty() {
                 self.get_mut_backdrop_blur_nodes()
                     .retain(|entry: &(NodeId, f32)| entry.0 != current);
+            }
+            {
+                let Self {
+                    error_boundaries, ..
+                } = self;
+                if let Some(removed_tripper) = error_boundaries.remove(&current) {
+                    removed_tripper.mark_disposed();
+                }
             }
             if self.active_webview_node() == Some(current) {
                 self.set_active_webview_node(None);
@@ -6415,9 +6548,83 @@ impl SceneHandle {
             inner: Rc::new(SceneHandleInner {
                 tree: RefCell::new(SceneTree::default()),
                 has_deferred: Cell::new(false),
+                has_error_boundaries: Cell::new(false),
                 deferred_writes: RefCell::new(Vec::new()),
             }),
         }
+    }
+
+    /// Returns `true` when at least one scene-tree error boundary is currently mounted (1-cycle zero-borrow check).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether any error boundary is active in this scene.
+    #[must_use]
+    #[inline(always)]
+    pub fn has_error_boundaries(&self) -> bool {
+        let Self { inner } = self;
+        inner.has_error_boundaries.get()
+    }
+
+    /// Registers an error boundary tripper on `host` and raises the fast-path `has_error_boundaries` flag.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Boundary host container node.
+    /// - `Rc<ErrorBoundaryTripper>` - Tripper invoked when a descendant panics.
+    pub(crate) fn register_error_boundary(&self, host: NodeId, tripper: Rc<ErrorBoundaryTripper>) {
+        let Self { inner } = self;
+        inner.has_error_boundaries.set(true);
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.register_error_boundary(host, tripper);
+        });
+    }
+
+    /// Unregisters the error boundary on `host` and clears `has_error_boundaries` when no boundaries remain.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Boundary host container node.
+    pub(crate) fn unregister_error_boundary(&self, host: NodeId) {
+        let remaining: bool = self.with_write(
+            |tree: &mut SceneTree| {
+                tree.unregister_error_boundary(host);
+                tree.has_error_boundaries()
+            },
+            true,
+        );
+        let Self { inner } = self;
+        inner.has_error_boundaries.set(remaining);
+    }
+
+    /// Resolves the innermost enclosing scene error boundary for `target` without allocating.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Descendant or boundary host node identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rc<ErrorBoundaryTripper>>` - Enclosing boundary tripper if `target` sits inside a boundary.
+    #[must_use]
+    pub(crate) fn find_enclosing_error_boundary(
+        &self,
+        target: NodeId,
+    ) -> Option<Rc<ErrorBoundaryTripper>> {
+        if !self.has_error_boundaries() {
+            return None;
+        }
+        self.with_read(
+            |tree: &SceneTree| tree.find_enclosing_error_boundary(target),
+            None,
+        )
     }
 
     /// Returns `true` when re-entrant scene mutations are queued awaiting flush.
@@ -8453,6 +8660,236 @@ impl Context {
         self.get_scene().mutate(move |tree: &mut SceneTree| {
             tree.attach_scope(host, scope);
         });
+    }
+
+    /// Mounts a zero-cost-happy-path panic-isolating error boundary protecting mount, reactive effects, events, and canvas paint.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable build context.
+    /// - `SceneErrorBoundaryConfig` - Boundary name, circuit-breaker limits, optional style, reset key, and error hook.
+    /// - `ContentFn` - Lazy protected subtree builder executed inside the boundary isolation domain.
+    /// - `FallbackFn` - Fallback builder invoked with `(&FaultRecord, ErrorBoundaryTelemetry, ErrorBoundaryRetryHandle)` on panic.
+    ///
+    /// # Returns
+    ///
+    /// - `NodeId` - Host container node isolating all descendant panics.
+    #[must_use]
+    pub fn mount_error_boundary<ContentFn, FallbackFn>(
+        &mut self,
+        config: SceneErrorBoundaryConfig,
+        mut content_builder: ContentFn,
+        mut fallback_builder: FallbackFn,
+    ) -> NodeId
+    where
+        ContentFn: FnMut() -> NodeId + 'static,
+        FallbackFn: FnMut(&FaultRecord, ErrorBoundaryTelemetry, ErrorBoundaryRetryHandle) -> NodeId
+            + 'static,
+    {
+        let mut host_style: Style = Style::default();
+        let _: &mut LayoutStyle = host_style
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Percent(100.0));
+        if let Some(override_style) = config.get_style() {
+            host_style = host_style.apply(override_style);
+        }
+        let host: NodeId = self.view(host_style);
+        let boundary_name: String = config.get_name().clone();
+        let max_faults: u32 = config.get_max_consecutive_faults();
+        let history_limit: usize = config.get_history_limit();
+        let reset_key: Option<Signal<u64>> = config.get_reset_key();
+        let on_error: Option<ErrorBoundaryNoticeFn> = config.on_error_callback();
+        let ctx_clone: Self = self.clone();
+        let handle: SceneHandle = self.get_scene().clone();
+        let disposed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let boundary_state: Rc<RefCell<ErrorBoundary>> = Rc::new(RefCell::new(
+            ErrorBoundary::with_limits(boundary_name.clone(), max_faults, history_limit),
+        ));
+        let (outer_scope, _): (Scope, ()) = Scope::run(|_: Scope| {
+            let fault_signal: Signal<Option<FaultRecord>> = Signal::new(None);
+            let attempt_signal: Signal<u64> = Signal::new(0);
+            let retry_handle: ErrorBoundaryRetryHandle = ErrorBoundaryRetryHandle::new(
+                Rc::clone(&boundary_state),
+                fault_signal,
+                attempt_signal,
+                Rc::clone(&disposed),
+            );
+            let trip_boundary: Rc<RefCell<ErrorBoundary>> = Rc::clone(&boundary_state);
+            let trip_name: String = boundary_name.clone();
+            let trip_on_error: Option<ErrorBoundaryNoticeFn> = on_error.clone();
+            let trip_disposed: Rc<Cell<bool>> = Rc::clone(&disposed);
+            let trip_fn: ErrorBoundaryTripFn =
+                Rc::new(move |origin: FaultOrigin, message: String| {
+                    if trip_disposed.get() {
+                        return;
+                    }
+                    let ts_ms: u64 = context_monotonic_wall_ms();
+                    let recorded: Option<(FaultRecord, ErrorBoundaryTelemetry)> = trip_boundary
+                        .try_borrow_mut()
+                        .ok()
+                        .map(|mut guard: RefMut<'_, ErrorBoundary>| {
+                            let rec: FaultRecord =
+                                guard.record_fault(origin, &trip_name, message, ts_ms);
+                            let tel: ErrorBoundaryTelemetry = guard.telemetry();
+                            (rec, tel)
+                        });
+                    let Some((record, telemetry)) = recorded else {
+                        return;
+                    };
+                    if let Some(cb) = trip_on_error.as_ref() {
+                        let _: Result<(), String> = run_isolated(|| {
+                            cb(&record, telemetry);
+                        });
+                    }
+                    untracked(|| {
+                        fault_signal.set(Some(record));
+                    });
+                });
+            let tripper: Rc<ErrorBoundaryTripper> =
+                Rc::new(ErrorBoundaryTripper::new(Rc::clone(&disposed), trip_fn));
+            handle.register_error_boundary(host, Rc::clone(&tripper));
+            let cleanup_handle: SceneHandle = handle.clone();
+            let cleanup_disposed: Rc<Cell<bool>> = Rc::clone(&disposed);
+            on_cleanup(move || {
+                cleanup_disposed.set(true);
+                cleanup_handle.unregister_error_boundary(host);
+            });
+            if let Some(key_sig) = reset_key {
+                let mut initialized: bool = false;
+                let mut last_key: u64 = 0;
+                let watcher_retry: ErrorBoundaryRetryHandle = retry_handle.clone();
+                let _: Effect = Effect::new(move || {
+                    let next_key: u64 = key_sig.get();
+                    if !initialized {
+                        initialized = true;
+                        last_key = next_key;
+                        return;
+                    }
+                    if next_key != last_key {
+                        last_key = next_key;
+                        let _: bool = watcher_retry.reset_all();
+                    }
+                });
+            }
+            let eff_boundary: Rc<RefCell<ErrorBoundary>> = Rc::clone(&boundary_state);
+            let eff_name: String = boundary_name.clone();
+            let eff_on_error: Option<ErrorBoundaryNoticeFn> = on_error.clone();
+            let eff_handle: SceneHandle = handle.clone();
+            let eff_ctx: Self = ctx_clone.clone();
+            let eff_tripper: Rc<ErrorBoundaryTripper> = Rc::clone(&tripper);
+            let eff_retry: ErrorBoundaryRetryHandle = retry_handle.clone();
+            let _: Effect = Effect::new(move || {
+                let current_fault: Option<FaultRecord> = fault_signal.get();
+                let _attempt: u64 = attempt_signal.get();
+                let render_fault: Option<FaultRecord> = if let Some(record) = current_fault {
+                    Some(record)
+                } else {
+                    let mount_ctx: Self = eff_ctx.clone();
+                    let mount_tripper: Rc<ErrorBoundaryTripper> = Rc::clone(&eff_tripper);
+                    let (child_scope, mount_res): (Scope, Result<NodeId, String>) =
+                        Scope::run(|_: Scope| {
+                            with_context(mount_ctx, || {
+                                with_active_error_boundary(mount_tripper, || {
+                                    run_isolated(&mut content_builder)
+                                })
+                            })
+                        });
+                    match mount_res {
+                        Ok(child_id) => {
+                            if let Some(sync_fault) = fault_signal.get_untracked() {
+                                child_scope.dispose();
+                                eff_handle.mutate(move |tree: &mut SceneTree| {
+                                    tree.dispose_subtree(child_id);
+                                });
+                                Some(sync_fault)
+                            } else {
+                                eff_handle.replace_children_safe(host, vec![child_id]);
+                                eff_handle.mutate(move |tree: &mut SceneTree| {
+                                    tree.attach_scope(child_id, child_scope);
+                                });
+                                if let Ok(mut guard) = eff_boundary.try_borrow_mut() {
+                                    guard.record_success();
+                                }
+                                None
+                            }
+                        }
+                        Err(mount_err) => {
+                            child_scope.dispose();
+                            let ts_ms: u64 = context_monotonic_wall_ms();
+                            let recorded: Option<(FaultRecord, ErrorBoundaryTelemetry)> =
+                                eff_boundary.try_borrow_mut().ok().map(
+                                    |mut guard: RefMut<'_, ErrorBoundary>| {
+                                        let rec: FaultRecord = guard.record_fault(
+                                            FaultOrigin::ComponentMount,
+                                            &eff_name,
+                                            mount_err,
+                                            ts_ms,
+                                        );
+                                        let tel: ErrorBoundaryTelemetry = guard.telemetry();
+                                        (rec, tel)
+                                    },
+                                );
+                            if let Some((record, telemetry)) = recorded {
+                                if let Some(cb) = eff_on_error.as_ref() {
+                                    let _: Result<(), String> = run_isolated(|| {
+                                        cb(&record, telemetry);
+                                    });
+                                }
+                                Some(record)
+                            } else {
+                                None
+                            }
+                        }
+                    }
+                };
+                if let Some(fault_record) = render_fault {
+                    let telemetry: ErrorBoundaryTelemetry = eff_boundary
+                        .try_borrow()
+                        .map(|guard: Ref<'_, ErrorBoundary>| guard.telemetry())
+                        .unwrap_or_default();
+                    let fb_ctx: Self = eff_ctx.clone();
+                    let fb_retry: ErrorBoundaryRetryHandle = eff_retry.clone();
+                    let (fb_scope, fb_res): (Scope, Result<NodeId, String>) =
+                        Scope::run(|_: Scope| {
+                            with_context(fb_ctx, || {
+                                run_isolated(|| {
+                                    fallback_builder(&fault_record, telemetry, fb_retry)
+                                })
+                            })
+                        });
+                    match fb_res {
+                        Ok(fb_id) => {
+                            eff_handle.replace_children_safe(host, vec![fb_id]);
+                            eff_handle.mutate(move |tree: &mut SceneTree| {
+                                tree.attach_scope(fb_id, fb_scope);
+                            });
+                        }
+                        Err(fb_err) => {
+                            fb_scope.dispose();
+                            let emergency_text: String =
+                                format!("{ERROR_BOUNDARY_EMERGENCY_PREFIX}{fb_err}");
+                            let emergency_id: NodeId = eff_handle.with_write(
+                                |tree: &mut SceneTree| {
+                                    tree.create_node(
+                                        NodeKind::Text(emergency_text),
+                                        Style::default(),
+                                    )
+                                },
+                                NodeId::default(),
+                            );
+                            if emergency_id != NodeId::default() {
+                                eff_handle.replace_children_safe(host, vec![emergency_id]);
+                            }
+                        }
+                    }
+                }
+            });
+        });
+        self.get_scene().mutate(move |tree: &mut SceneTree| {
+            tree.attach_scope(host, outer_scope);
+        });
+        host
     }
 
     /// Mounts a keyed reactive child list reconciling items in O(N) by key `K` so unchanged items retain their mounted `NodeId` and `Scope`.

@@ -1513,6 +1513,25 @@ fn write_macos_ime_state() -> RwLockWriteGuard<'static, MacOsImeState> {
     safe_rwlock_write(&MACOS_IME_STATE).unwrap_or_else(|| MACOS_IME_STATE.blocking_write())
 }
 
+/// Clears global macOS IME focus state if it references `ns_window` so window teardown never leaves a dangling window pointer.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `NSWindow*` handle being closed (`0` is a no-op).
+pub(crate) fn macos_clear_ime_for_window(ns_window: usize) {
+    if ns_window == 0 {
+        return;
+    }
+    let mut guard: RwLockWriteGuard<'static, MacOsImeState> = write_macos_ime_state();
+    if guard.active_window_ptr == ns_window {
+        guard.active = false;
+        guard.active_window_ptr = 0;
+        guard.marked_text.clear();
+        guard.pending_events.clear();
+        guard.consumed_keydown = false;
+    }
+}
+
 /// Updates the active macOS IME focus state and candidate-window anchor rectangle from `WindowCommand::SetIme`.
 ///
 /// # Arguments
@@ -2371,6 +2390,13 @@ pub(crate) fn macos_translate_single_event(
                         }
                         forward_to_appkit = false;
                     }
+                } else if mods.get_meta()
+                    && !mods.get_ctrl()
+                    && !mods.get_alt()
+                    && matches!(key_code, KeyCode::Character('q' | 'Q' | 'w' | 'W'))
+                {
+                    out_events.push(WindowEvent::CloseRequested(wid));
+                    forward_to_appkit = false;
                 } else {
                     out_events.push(WindowEvent::KeyDown(
                         wid,
@@ -3300,6 +3326,16 @@ pub(crate) fn macos_create_native_window(
             0,
         )
     };
+    if ns_window.is_null() {
+        return Err(PlatformError::InitializationFailed(
+            ERR_MACOS_APPKIT_MISSING.to_string(),
+        ));
+    }
+    objc_send_void_bool(
+        ns_window,
+        objc_sel(OBJC_SEL_SET_RELEASED_WHEN_CLOSED),
+        false,
+    );
     let title_ns: *mut c_void = macos_ns_string(config.get_title());
     if !title_ns.is_null() {
         let _: *mut c_void = objc_send_ptr1(ns_window, objc_sel(OBJC_SEL_SET_TITLE), title_ns);
@@ -3383,6 +3419,7 @@ pub(crate) fn macos_create_native_window(
                 objc_sel(OBJC_SEL_MAKE_FIRST_RESPONDER),
                 initialized,
             );
+            let _: *mut c_void = objc_send_ptr0(initialized, objc_sel(OBJC_SEL_OBJC_RELEASE));
             initialized
         } else {
             objc_send_ptr0(ns_window, objc_sel(OBJC_SEL_CONTENT_VIEW))
@@ -3545,6 +3582,21 @@ pub(crate) fn macos_create_device_rgb_space() -> usize {
         } else {
             CGColorSpaceCreateDeviceRGB() as usize
         }
+    }
+}
+
+/// Releases a retained CoreGraphics `CGColorSpaceRef` returned by `macos_create_device_rgb_space`.
+///
+/// # Arguments
+///
+/// - `usize` - Raw `CGColorSpaceRef` pointer (`0` is a no-op).
+pub(crate) fn macos_release_color_space(space: usize) {
+    if space == 0 {
+        return;
+    }
+    // SAFETY: `space` was returned by `CGColorSpaceCreateWithName` or `CGColorSpaceCreateDeviceRGB`.
+    unsafe {
+        CGColorSpaceRelease(space as *mut c_void);
     }
 }
 

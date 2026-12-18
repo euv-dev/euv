@@ -103,21 +103,30 @@ pub(crate) fn draw_polyline(
     }
 }
 
-/// Samples a smooth Catmull-Rom spline passing cleanly through all control points in `pts`.
+/// Samples a smooth Catmull-Rom spline while clamping every interpolated Y coordinate into `[y_min, y_max]`.
 ///
 /// # Arguments
 ///
 /// - `&[Point]` - Control vertices.
 /// - `usize` - Subdivision steps per span.
+/// - `f32` - Inclusive minimum Y boundary (top of plot in screen space).
+/// - `f32` - Inclusive maximum Y boundary (bottom or zero-baseline of plot in screen space).
 ///
 /// # Returns
 ///
-/// - `Vec<Point>` - Dense sampled curve points.
+/// - `Vec<Point>` - Dense sampled curve points guaranteed to stay within `[y_min, y_max]`.
 #[must_use]
-pub(crate) fn sample_catmull_rom(pts: &[Point], steps: usize) -> Vec<Point> {
+pub(crate) fn sample_catmull_rom_clamped(
+    pts: &[Point],
+    steps: usize,
+    y_min: f32,
+    y_max: f32,
+) -> Vec<Point> {
     if pts.len() <= 2 {
         return pts.to_vec();
     }
+    let lo_y: f32 = y_min.min(y_max);
+    let hi_y: f32 = y_min.max(y_max);
     let segs: usize = steps.max(2);
     let item_count: usize = pts.len();
     let mut out: Vec<Point> = Vec::with_capacity((item_count - 1) * segs + 1);
@@ -143,16 +152,17 @@ pub(crate) fn sample_catmull_rom(pts: &[Point], steps: usize) -> Vec<Point> {
                     + (-p0.get_x() + p2.get_x()) * blend_factor
                     + (2.0 * p0.get_x() - 5.0 * p1.get_x() + 4.0 * p2.get_x() - p3.get_x()) * t2
                     + (-p0.get_x() + 3.0 * p1.get_x() - 3.0 * p2.get_x() + p3.get_x()) * t3);
-            let pos_y: f32 = 0.5
+            let raw_y: f32 = 0.5
                 * ((2.0 * p1.get_y())
                     + (-p0.get_y() + p2.get_y()) * blend_factor
                     + (2.0 * p0.get_y() - 5.0 * p1.get_y() + 4.0 * p2.get_y() - p3.get_y()) * t2
                     + (-p0.get_y() + 3.0 * p1.get_y() - 3.0 * p2.get_y() + p3.get_y()) * t3);
+            let pos_y: f32 = raw_y.clamp(lo_y, hi_y);
             out.push(Point::new(pos_x, pos_y));
         }
     }
     if let Some(&last) = pts.last() {
-        out.push(last);
+        out.push(Point::new(last.get_x(), last.get_y().clamp(lo_y, hi_y)));
     }
     out
 }
