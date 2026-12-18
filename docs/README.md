@@ -49,7 +49,7 @@ locales:
 
 ## Overview
 
-`euv-docs` turns Markdown into a searchable site. Static HTML and the WebAssembly viewer have different build requirements. The YAML frontmatter in this file configures the bundled example site.
+`euv-docs` turns Markdown into a searchable site with `EuvErrorBoundary` isolation across routes, sidebars, and article bodies. Static HTML and the WebAssembly viewer have different build requirements. The YAML frontmatter in this file configures the bundled example site.
 
 ## Installation
 
