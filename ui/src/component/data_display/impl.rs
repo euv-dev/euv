@@ -771,7 +771,7 @@ impl EuvTree {
             let (init_bg, init_fg): (Color, Color) = Self::row_colors(palette, is_init_sel);
             let chevron_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
             let chevron_for_click: Rc<Cell<NodeId>> = Rc::clone(&chevron_cell);
-            let scene_for_click: SceneHandle = scene_for_branch.clone();
+            let scene_for_click: WeakSceneHandle = scene_for_branch.downgrade();
             let on_row_click = move |_: &Event| {
                 if has_children {
                     let _: bool = expanded.set(!expanded.get_untracked());

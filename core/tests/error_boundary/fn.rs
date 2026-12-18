@@ -1601,3 +1601,267 @@ fn scene_tree_error_boundary_snapshots_returns_sorted_active_entries_excluding_d
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].1, "eb-two");
 }
+
+#[test]
+fn weak_scene_handle_forwards_while_alive_and_noops_after_drop() {
+    let empty_weak: WeakSceneHandle = WeakSceneHandle::default();
+    assert!(empty_weak.upgrade().is_none());
+    let scene: SceneHandle = SceneHandle::new_tree();
+    assert_eq!(scene.strong_count(), 1);
+    let weak: WeakSceneHandle = scene.downgrade();
+    assert_eq!(scene.strong_count(), 1);
+    let weak_clone: WeakSceneHandle = weak.clone();
+    assert!(weak_clone.upgrade().is_some());
+    assert_eq!(scene.strong_count(), 1);
+    let root: NodeId = weak.with_read(SceneTree::get_root, NodeId::default());
+    let child: NodeId = weak.with_write(
+        |tree: &mut SceneTree| {
+            let created: NodeId = tree.create_node(NodeKind::View, Style::default());
+            tree.append_child(root, created);
+            created
+        },
+        NodeId::default(),
+    );
+    assert_ne!(child, NodeId::default());
+    weak.mutate(move |tree: &mut SceneTree| {
+        if let Some(node) = tree.get_node_mut(child) {
+            node.set_kind(NodeKind::Text("live".to_string()));
+        }
+    });
+    weak.mark_dirty(child, DIRTY_PAINT);
+    assert!(weak.node_screen_bounds(child).is_some());
+    assert_eq!(weak.with_read(SceneTree::live_node_count, 0), 2);
+    weak.remove_and_dispose_child(root, child);
+    assert_eq!(weak.with_read(SceneTree::live_node_count, 0), 1);
+    drop(scene);
+    assert!(weak.upgrade().is_none());
+    assert_eq!(weak.with_read(SceneTree::live_node_count, 77), 77);
+    assert_eq!(weak.with_write(|_: &mut SceneTree| 11, 88), 88);
+    let mutate_ran: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let mutate_flag: Rc<Cell<bool>> = Rc::clone(&mutate_ran);
+    weak.mutate(move |_: &mut SceneTree| {
+        mutate_flag.set(true);
+    });
+    assert!(!mutate_ran.get());
+    weak.mark_dirty(root, DIRTY_PAINT);
+    assert!(weak.node_screen_bounds(root).is_none());
+    weak.remove_and_dispose_child(root, child);
+}
+
+#[test]
+fn app_drop_clears_scene_cycles_observers_timers_and_deferred_writes() {
+    struct DropCounter {
+        count: Rc<Cell<u32>>,
+    }
+    impl Drop for DropCounter {
+        fn drop(&mut self) {
+            let Self { count } = self;
+            count.set(count.get().saturating_add(1));
+        }
+    }
+    struct DropLifecycle {
+        unmounts: Rc<Cell<u32>>,
+        destroys: Rc<Cell<u32>>,
+        sentinel: DropCounter,
+    }
+    impl Lifecycle for DropLifecycle {
+        fn on_unmount(&self, _node: NodeId) {
+            let Self {
+                unmounts, sentinel, ..
+            } = self;
+            let _: u32 = sentinel.count.get();
+            unmounts.set(unmounts.get().saturating_add(1));
+            panic_any("drop-unmount-panic");
+        }
+        fn on_destroy(&self) {
+            let Self { destroys, .. } = self;
+            destroys.set(destroys.get().saturating_add(1));
+            panic_any("drop-destroy-panic");
+        }
+    }
+    reset_reactive_runtime();
+    let (mut app, _wid): (App, WindowId) = headless_test_app();
+    let probe: SceneHandle = app.get_scene().clone();
+    let weak: WeakSceneHandle = probe.downgrade();
+    let tree_root: NodeId = probe.with_read(SceneTree::get_root, NodeId::default());
+    let dropped: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let unmounts: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let destroys: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let mount_cleanup_ran: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let node_scope_cleanup_ran: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let child_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let detached_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let dropped_mount: Rc<Cell<u32>> = Rc::clone(&dropped);
+    let mount_cleanup_flag: Rc<Cell<bool>> = Rc::clone(&mount_cleanup_ran);
+    let child_set: Rc<Cell<NodeId>> = Rc::clone(&child_cell);
+    let detached_set: Rc<Cell<NodeId>> = Rc::clone(&detached_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let container: NodeId = ctx.view(Style::default());
+        let child: NodeId = ctx.view(Style::default());
+        let detached: NodeId = ctx.view(Style::default());
+        ctx.append(container, child);
+        let child_scene: SceneHandle = ctx.get_scene().clone();
+        let child_ctx: Context = ctx.clone();
+        let child_drop: DropCounter = DropCounter {
+            count: Rc::clone(&dropped_mount),
+        };
+        ctx.on_scroll(child, move |_: &Event| {
+            let _: usize = child_scene.strong_count();
+            let _: usize = child_ctx.get_scene().strong_count();
+            let _: u32 = child_drop.count.get();
+        });
+        let detached_scene: SceneHandle = ctx.get_scene().clone();
+        let detached_drop: DropCounter = DropCounter {
+            count: Rc::clone(&dropped_mount),
+        };
+        ctx.on_scroll(detached, move |_: &Event| {
+            let _: usize = detached_scene.strong_count();
+            let _: u32 = detached_drop.count.get();
+        });
+        let root_scene: SceneHandle = ctx.get_scene().clone();
+        let root_drop: DropCounter = DropCounter {
+            count: Rc::clone(&dropped_mount),
+        };
+        ctx.on_scroll(tree_root, move |_: &Event| {
+            let _: usize = root_scene.strong_count();
+            let _: u32 = root_drop.count.get();
+        });
+        let cleanup_scene: SceneHandle = ctx.get_scene().clone();
+        let cleanup_drop: DropCounter = DropCounter {
+            count: Rc::clone(&dropped_mount),
+        };
+        on_cleanup(move || {
+            mount_cleanup_flag.set(true);
+            let _: usize = cleanup_scene.strong_count();
+            let _: u32 = cleanup_drop.count.get();
+        });
+        let timer_ctx: Context = ctx.clone();
+        let timer_drop: DropCounter = DropCounter {
+            count: Rc::clone(&dropped_mount),
+        };
+        let _: u64 = ctx.schedule_timeout(60_000, move || {
+            let _: usize = timer_ctx.get_scene().strong_count();
+            let _: u32 = timer_drop.count.get();
+        });
+        let eb_host: NodeId = ctx.mount_error_boundary(
+            SceneErrorBoundaryConfig::named("drop-eb"),
+            || -> NodeId {
+                let mut inner_ctx: Context = current_context();
+                inner_ctx.text("ok".to_string(), Style::default())
+            },
+            |_: &FaultRecord, _: ErrorBoundaryTelemetry, _: ErrorBoundaryRetryHandle| {
+                let mut inner_ctx: Context = current_context();
+                inner_ctx.text("fb".to_string(), Style::default())
+            },
+        );
+        ctx.append(container, eb_host);
+        child_set.set(child);
+        detached_set.set(detached);
+        container
+    });
+    let child_id: NodeId = child_cell.get();
+    let detached_id: NodeId = detached_cell.get();
+    let node_scope_flag: Rc<Cell<bool>> = Rc::clone(&node_scope_cleanup_ran);
+    let node_scope_scene: SceneHandle = probe.clone();
+    let node_scope_drop: DropCounter = DropCounter {
+        count: Rc::clone(&dropped),
+    };
+    let (node_scope, ()): (Scope, ()) = Scope::run(|_: Scope| {
+        on_cleanup(move || {
+            node_scope_flag.set(true);
+            let _: usize = node_scope_scene.strong_count();
+            let _: u32 = node_scope_drop.count.get();
+        });
+    });
+    let direct_disposed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let eb_scene: SceneHandle = probe.clone();
+    let eb_drop: DropCounter = DropCounter {
+        count: Rc::clone(&dropped),
+    };
+    let direct_tripper: Rc<ErrorBoundaryTripper> = Rc::new(ErrorBoundaryTripper::new(
+        Rc::clone(&direct_disposed),
+        Rc::new(RefCell::new(ErrorBoundary::default())),
+        Rc::new(move |_: FaultOrigin, _: String| {
+            let _: usize = eb_scene.strong_count();
+            let _: u32 = eb_drop.count.get();
+        }),
+    ));
+    probe.register_error_boundary(detached_id, direct_tripper);
+    let observer: Rc<dyn Lifecycle> = Rc::new(DropLifecycle {
+        unmounts: Rc::clone(&unmounts),
+        destroys: Rc::clone(&destroys),
+        sentinel: DropCounter {
+            count: Rc::clone(&dropped),
+        },
+    });
+    let pending_scene: SceneHandle = probe.clone();
+    let pending_drop: DropCounter = DropCounter {
+        count: Rc::clone(&dropped),
+    };
+    let pending_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+        let _: usize = pending_scene.strong_count();
+        let _: u32 = pending_drop.count.get();
+    }));
+    probe.with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(child_id, node_scope);
+            tree.attach_lifecycle(child_id, observer);
+            tree.set_active_webview_node(Some(child_id));
+            tree.pending_interaction_events
+                .push((pending_handler, Event::new(child_id, EventKind::Blur)));
+        },
+        (),
+    );
+    let deferred_scene: SceneHandle = probe.clone();
+    let deferred_drop: DropCounter = DropCounter {
+        count: Rc::clone(&dropped),
+    };
+    if let Ok(mut queue) = probe.inner.deferred_writes.try_borrow_mut() {
+        queue.push(Box::new(move |_: &mut SceneTree| {
+            let _: usize = deferred_scene.strong_count();
+            let _: u32 = deferred_drop.count.get();
+        }));
+        probe.inner.has_deferred.set(true);
+    }
+    assert!(probe.strong_count() > 3);
+    assert!(probe.has_error_boundaries());
+    assert!(probe.has_deferred_writes());
+    drop(app);
+    assert_eq!(probe.strong_count(), 1);
+    assert_eq!(dropped.get(), 10);
+    assert_eq!(unmounts.get(), 1);
+    assert_eq!(destroys.get(), 1);
+    assert!(mount_cleanup_ran.get());
+    assert!(node_scope_cleanup_ran.get());
+    assert!(direct_disposed.get());
+    assert!(!probe.has_error_boundaries());
+    assert!(!probe.has_deferred_writes());
+    assert_eq!(probe.with_read(SceneTree::live_node_count, 99), 1);
+    assert_eq!(probe.with_read(SceneTree::get_live_lifecycle_count, 99), 0);
+    assert!(
+        probe
+            .with_read(SceneTree::active_webview_node, Some(NodeId::default()))
+            .is_none()
+    );
+    assert!(
+        probe
+            .with_read(SceneTree::error_boundary_snapshots, Vec::new())
+            .is_empty()
+    );
+    drop(probe);
+    assert!(weak.upgrade().is_none());
+    let (borrowed_app, _): (App, WindowId) = headless_test_app();
+    let held: SceneHandle = borrowed_app.get_scene().clone();
+    let held_weak: WeakSceneHandle = held.downgrade();
+    let mut app_slot: Option<App> = Some(borrowed_app);
+    held.with_read(
+        |_: &SceneTree| {
+            let _: Option<App> = app_slot.take();
+        },
+        (),
+    );
+    assert_eq!(held.strong_count(), 1);
+    drop(held);
+    assert!(held_weak.upgrade().is_none());
+}

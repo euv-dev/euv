@@ -460,6 +460,11 @@ impl Default for PerfNonRegressionSuiteReport {
             idle_present_fps: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
             idle_redraw_count: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
             idle_cpu_percent: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
+            idle_rss_bytes: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
+            long_scroll_latency_p95_ms: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
+            soak_frames_completed: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
+            soak_live_node_drift: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
+            soak_latency_p95_ms: MeasuredValue::unobservable(VERIFY_REASON_SUITE_SKIPPED),
         }
     }
 }
@@ -507,6 +512,10 @@ impl Default for VerifyBaselineTolerances {
             max_scrollbar_grab_jump_px: VERIFY_DEFAULT_MAX_SCROLLBAR_GRAB_JUMP_PX,
             max_idle_fps: VERIFY_DEFAULT_MAX_IDLE_FPS,
             max_idle_cpu_percent: VERIFY_DEFAULT_MAX_IDLE_CPU_PERCENT,
+            max_idle_rss_bytes: VERIFY_DEFAULT_MAX_IDLE_RSS_BYTES,
+            max_long_scroll_latency_p95_ms: VERIFY_DEFAULT_MAX_LONG_SCROLL_P95_MS,
+            min_soak_frames: VERIFY_DEFAULT_MIN_SOAK_FRAMES,
+            max_soak_latency_p95_ms: VERIFY_DEFAULT_MAX_SOAK_LATENCY_P95_MS,
         }
     }
 }

@@ -83,18 +83,23 @@ impl SceneNode {
         extras.get_or_insert_with(Box::default)
     }
 
-    /// Drops any lazily allocated cold metadata on node disposal and clears extras flags.
+    /// Removes and returns any lazily allocated cold metadata while clearing extras flags.
     ///
-    /// # Arguments
+    /// # Returns
     ///
-    /// - `&Self` - Mutable scene node.
-    #[inline(always)]
-    pub(crate) fn clear_extras(&mut self) {
+    /// - `Option<Box<NodeExtras>>` - Detached cold metadata box if present.
+    pub(crate) fn take_extras(&mut self) -> Option<Box<NodeExtras>> {
         let extras_bits: u16 = NODE_FLAG_HAS_EXTRAS + NODE_FLAG_HAS_LIFECYCLE + NODE_FLAG_HAS_SCOPE;
         let cleared: u16 = self.get_node_flags() & !extras_bits;
         let _: &mut Self = self.set_node_flags(cleared);
         let Self { extras, .. } = self;
-        *extras = None;
+        extras.take()
+    }
+
+    /// Drops any lazily allocated cold metadata on node disposal and clears extras flags.
+    #[inline(always)]
+    pub(crate) fn clear_extras(&mut self) {
+        let _: Option<Box<NodeExtras>> = self.take_extras();
     }
 
     /// Returns a shared reference to the compiled `Style` without copying by value.

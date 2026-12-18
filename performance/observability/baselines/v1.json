@@ -15,7 +15,11 @@
     "min_reference_psnr_db": 40.0,
     "max_scrollbar_grab_jump_px": 0.001,
     "max_idle_fps": 0.0,
-    "max_idle_cpu_percent": 1.0
+    "max_idle_cpu_percent": 1.0,
+    "max_idle_rss_bytes": 536870912,
+    "max_long_scroll_latency_p95_ms": 16.67,
+    "min_soak_frames": 120,
+    "max_soak_latency_p95_ms": 16.67
   },
   "metrics": {
     "frame_latency_p50_ms": 0.116,

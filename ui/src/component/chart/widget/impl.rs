@@ -995,7 +995,7 @@ impl EuvEChart {
                 };
             };
             let body_scroll_reset: Rc<Cell<NodeId>> = Rc::clone(&body_scroll_cell);
-            let scene_reset: SceneHandle = local_fs_ctx.get_scene().clone();
+            let scene_reset: WeakSceneHandle = local_fs_ctx.get_scene().downgrade();
             let on_zoom_reset = move |_: &Event| {
                 let _: bool = zoom_sig.set_if_changed(1.0);
                 let node_id: NodeId = body_scroll_reset.get();
@@ -1153,7 +1153,7 @@ impl EuvEChart {
                 }
             };
             body_scroll_cell.set(body_host_node);
-            let scene_modal_scroll: SceneHandle = local_fs_ctx.get_scene().clone();
+            let scene_modal_scroll: WeakSceneHandle = local_fs_ctx.get_scene().downgrade();
             local_fs_ctx.on_scroll(body_host_node, move |_: &Event| {
                 scene_modal_scroll.mark_dirty(modal_canvas, DIRTY_PAINT);
             });
@@ -1449,13 +1449,13 @@ impl EuvEChart {
             }
         };
         inline_scroll_cell.set(chart_scroll);
-        let scene_inline_scroll: SceneHandle = ctx.get_scene().clone();
+        let scene_inline_scroll: WeakSceneHandle = ctx.get_scene().downgrade();
         ctx.on_scroll(chart_scroll, move |_: &Event| {
             scene_inline_scroll.mark_dirty(chart_canvas, DIRTY_PAINT);
         });
         if has_data_zoom {
             let portal_zoom_cb: Option<Rc<dyn Fn(f32, f32)>> = on_zoom_change.clone();
-            let portal_scene: SceneHandle = ctx.get_scene().clone();
+            let portal_scene: WeakSceneHandle = ctx.get_scene().downgrade();
             ctx.on_scroll(fs_portal, move |ui_event: &Event| {
                 if !fs_open.get_untracked() {
                     return;

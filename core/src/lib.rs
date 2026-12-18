@@ -99,7 +99,7 @@ use std::{
     panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind, set_hook, take_hook},
     path::{Path, PathBuf},
     ptr::null_mut,
-    rc::Rc,
+    rc::{Rc, Weak},
     slice::{from_raw_parts, from_raw_parts_mut},
     str::{Chars, from_utf8},
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering},

@@ -17,3 +17,9 @@ pub type AiConfigReader = Rc<RefCell<dyn FnMut(&[String]) -> Value>>;
 
 /// Mutable borrow guard over an `AiConfigReader` closure.
 pub(crate) type AiConfigReaderGuard<'a> = RefMut<'a, dyn FnMut(&[String]) -> Value>;
+
+/// Callback returning the host process idle CPU percentage when an OS sampler is available.
+pub type AiIdleCpuGetter = Rc<dyn Fn() -> Option<f64>>;
+
+/// Callback returning the host process idle resident set size in bytes when an OS sampler is available.
+pub type AiIdleRssGetter = Rc<dyn Fn() -> Option<u64>>;

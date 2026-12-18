@@ -282,7 +282,7 @@ impl EuvMermaid {
             };
             let body_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
             let body_scroll_reset: Rc<Cell<NodeId>> = Rc::clone(&body_scroll_cell);
-            let scene_reset: SceneHandle = ctx_fs_copy.get_scene().clone();
+            let scene_reset: WeakSceneHandle = ctx_fs_copy.get_scene().downgrade();
             let on_zoom_reset = move |_: &Event| {
                 let _: bool = zoom_sig.set_if_changed(1.0);
                 let node_id: NodeId = body_scroll_reset.get();

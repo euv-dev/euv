@@ -358,7 +358,7 @@ where
 ///
 /// # Arguments
 ///
-/// - `&SceneHandle` - Active scene handle.
+/// - `&WeakSceneHandle` - Active scene handle.
 /// - `NodeId` - Canvas node handle.
 /// - `Point` - Screen-space pointer coordinate.
 /// - `&RefCell<Rect>` - Last painted logical canvas rect.
@@ -368,7 +368,7 @@ where
 /// - `Option<Point>` - Canvas coordinate matching emitted hit boxes.
 #[must_use]
 pub(crate) fn to_canvas_point(
-    scene: &SceneHandle,
+    scene: &WeakSceneHandle,
     node: NodeId,
     screen_pt: Point,
     last_bounds: &RefCell<Rect>,
@@ -559,7 +559,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
     let hover_pos_sig: Signal<Option<Point>> = width_val.get_hover_pos_sig();
     let opt_sig: Option<Signal<EuvChartOption>> = *width_val.try_get_opt_sig();
     if width_val.get_enable_drag() {
-        let scene_down: SceneHandle = ctx.get_scene().clone();
+        let scene_down: WeakSceneHandle = ctx.get_scene().downgrade();
         let res_down: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(width_val.get_last_render());
         let b_down: Rc<RefCell<Rect>> = Rc::clone(width_val.get_last_bounds());
         let drag_down: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> =
@@ -707,7 +707,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
             }
         });
     }
-    let scene_move: SceneHandle = ctx.get_scene().clone();
+    let scene_move: WeakSceneHandle = ctx.get_scene().downgrade();
     let res_move: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(width_val.get_last_render());
     let b_move: Rc<RefCell<Rect>> = Rc::clone(width_val.get_last_bounds());
     let drag_move: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> =
@@ -829,7 +829,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
     });
     let drag_cancel: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> =
         Rc::clone(width_val.get_drag_state());
-    let scene_cancel: SceneHandle = ctx.get_scene().clone();
+    let scene_cancel: WeakSceneHandle = ctx.get_scene().downgrade();
     ctx.on_pointer_cancel(canvas_node, move |_: &Event| {
         drag_cancel.set((ChartDragTarget::None, 0.0, 0.0, 100.0));
         if hover_pos_sig.set_if_changed(None) {
@@ -838,13 +838,13 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
     });
     let drag_leave: Rc<Cell<(ChartDragTarget, f32, f32, f32)>> =
         Rc::clone(width_val.get_drag_state());
-    let scene_leave: SceneHandle = ctx.get_scene().clone();
+    let scene_leave: WeakSceneHandle = ctx.get_scene().downgrade();
     ctx.on_pointer_leave(canvas_node, move |_: &Event| {
         if drag_leave.get().0 == ChartDragTarget::None && hover_pos_sig.set_if_changed(None) {
             scene_leave.mark_dirty(canvas_node, DIRTY_PAINT);
         }
     });
-    let scene_click: SceneHandle = ctx.get_scene().clone();
+    let scene_click: WeakSceneHandle = ctx.get_scene().downgrade();
     let res_click: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(width_val.get_last_render());
     let b_click: Rc<RefCell<Rect>> = Rc::clone(width_val.get_last_bounds());
     let opt_click: Rc<LazyChartOption> = Rc::clone(width_val.get_static_opt());
@@ -917,7 +917,7 @@ pub(crate) fn wire_chart_pointer_events(ctx: &mut Context, width_val: ChartPoint
     });
     let opt_scroll: Rc<LazyChartOption> = Rc::clone(width_val.get_static_opt());
     let res_scroll: Rc<RefCell<EuvChartRenderResult>> = Rc::clone(width_val.get_last_render());
-    let scene_scroll: SceneHandle = ctx.get_scene().clone();
+    let scene_scroll: WeakSceneHandle = ctx.get_scene().downgrade();
     let z_cb_scroll: Option<Rc<dyn Fn(f32, f32)>> = width_val.try_get_on_zoom_change().clone();
     ctx.on_scroll(canvas_node, move |dispatched_event: &Event| {
         let EventKind::Scroll(delta) = dispatched_event.get_kind() else {

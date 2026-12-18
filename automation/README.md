@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-automation` provides a complete headless UI testing and verification driver over `App::headless`, covering pointer/secondary-click/touch/scroll/keyboard/modifier/IME input, window focus/resize/safe-area/theme/lifecycle/deep-link/system events, animation settling, RGBA framebuffer hashing and snapshots, declarative `UiTestScript` execution, `UiAnomalyAuditor` layout/contrast/z-order checks, and `euv.ui-e2e.v1` replay. Debug builds enable the live inspection bridge; optimized builds without debug assertions require the `devtools` feature.
+`euv-automation` provides a complete headless UI testing and verification driver over `App::headless`, covering pointer/secondary-click/touch/scroll/keyboard/modifier/IME input, window focus/resize/safe-area/theme/lifecycle/deep-link/system events, animation settling, RGBA framebuffer hashing and snapshots, compact single-line and semantic-diff snapshots, declarative `UiTestScript` execution, `UiAnomalyAuditor` layout/contrast/z-order checks, `euv-verify-protocol/v1` stability gates, and `euv.ui-e2e.v1` replay. Debug builds enable the live inspection bridge; optimized builds without debug assertions require the `devtools` feature.
 
 ## Installation
 

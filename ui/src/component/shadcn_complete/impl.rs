@@ -993,7 +993,7 @@ impl EuvDataTable {
         let row_nodes: Rc<Vec<NodeId>> = Rc::new(row_nodes_vec);
         let handle_rows: SceneHandle = handle.clone();
         let handle_sel: SceneHandle = handle.clone();
-        let handle_cleanup: SceneHandle = handle.clone();
+        let handle_cleanup: WeakSceneHandle = handle.downgrade();
         let row_nodes_filter: Rc<Vec<NodeId>> = Rc::clone(&row_nodes);
         let row_nodes_sel: Rc<Vec<NodeId>> = Rc::clone(&row_nodes);
         let row_nodes_cleanup: Rc<Vec<NodeId>> = Rc::clone(&row_nodes);
@@ -2434,7 +2434,7 @@ impl EuvResizable {
         });
         for target_node in [grip, left_pane, right_pane, container].into_iter() {
             let drag_move: Rc<Cell<bool>> = Rc::clone(&dragging);
-            let scene_move: SceneHandle = ctx.get_scene().clone();
+            let scene_move: WeakSceneHandle = ctx.get_scene().downgrade();
             ctx.on_pointer_move(target_node, move |ui_event: &Event| {
                 if !drag_move.get() {
                     return;

@@ -1723,7 +1723,7 @@ impl EuvWebViewSheet {
         let drag_down_y: Rc<Cell<f32>> = Rc::clone(&drag_start_y_cell);
         let drag_down_h: Rc<Cell<f32>> = Rc::clone(&drag_base_height_cell);
         let drag_down_moved: Rc<Cell<bool>> = Rc::clone(&drag_moved_cell);
-        let handle_down: SceneHandle = ctx.get_scene().clone();
+        let handle_down: WeakSceneHandle = ctx.get_scene().downgrade();
         ctx.on_pointer_down(grabber_row_node, move |event_ref: &Event| {
             if let EventKind::PointerDown(pointer_pos) = event_ref.get_kind() {
                 handle_down.with_write(
@@ -1746,7 +1746,7 @@ impl EuvWebViewSheet {
             }
         });
         for target_node in [grabber_row_node, sheet_panel_node, scrim_node].into_iter() {
-            let handle_move: SceneHandle = ctx.get_scene().clone();
+            let handle_move: WeakSceneHandle = ctx.get_scene().downgrade();
             let active_move: Rc<Cell<bool>> = Rc::clone(&drag_active_cell);
             let start_y_move: Rc<Cell<f32>> = Rc::clone(&drag_start_y_cell);
             let base_h_move: Rc<Cell<f32>> = Rc::clone(&drag_base_height_cell);
@@ -1787,7 +1787,7 @@ impl EuvWebViewSheet {
                     );
                 }
             });
-            let handle_cancel: SceneHandle = ctx.get_scene().clone();
+            let handle_cancel: WeakSceneHandle = ctx.get_scene().downgrade();
             let active_cancel: Rc<Cell<bool>> = Rc::clone(&drag_active_cell);
             let moved_cancel: Rc<Cell<bool>> = Rc::clone(&drag_moved_cell);
             ctx.on_pointer_cancel(target_node, move |_: &Event| {
@@ -1831,7 +1831,7 @@ impl EuvWebViewSheet {
                     (),
                 );
             });
-            let handle_up: SceneHandle = ctx.get_scene().clone();
+            let handle_up: WeakSceneHandle = ctx.get_scene().downgrade();
             let active_up: Rc<Cell<bool>> = Rc::clone(&drag_active_cell);
             let start_y_up: Rc<Cell<f32>> = Rc::clone(&drag_start_y_cell);
             ctx.on_pointer_up(target_node, move |event_ref: &Event| {

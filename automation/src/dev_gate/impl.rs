@@ -187,6 +187,7 @@ impl DevBridgeObservationSlot {
             published_seq,
             last_read_seq,
             dropped_total,
+            compact_tracker,
         } = self;
         if *published_seq > *last_read_seq {
             *dropped_total = dropped_total.saturating_add(1);
@@ -194,6 +195,9 @@ impl DevBridgeObservationSlot {
         let next_seq: u64 = published_seq.saturating_add(1);
         *published_seq = next_seq;
         frame.set_observation_seq(next_seq);
+        if let Some(snap) = frame.snapshot_value() {
+            compact_tracker.record_snapshot(snap, next_seq);
+        }
         *latest = Some(frame);
         next_seq
     }
@@ -227,6 +231,39 @@ impl DevBridgeObservationSlot {
         *last_read_seq = *published_seq;
         Some(frame)
     }
+
+    /// Reads the latest coalesced observation as a compact single-line snapshot or `~/+/-` semantic diff.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable observation slot.
+    /// - `Option<u64>` - Optional baseline `observation_seq` to diff against.
+    /// - `usize` - Maximum emitted lines (`0` = unbounded).
+    /// - `bool` - Whether to include structured `nodes` ref mappings.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiCompactSnapshot>` - Compact observation payload with dropped/gap metadata when published.
+    fn consume_compact(
+        &mut self,
+        diff_since_seq: Option<u64>,
+        max_nodes: usize,
+        include_refs: bool,
+    ) -> Option<AiCompactSnapshot> {
+        let frame: AiObservationFrame = self.consume_latest()?;
+        let snap: &AiRuntimeSnapshot = frame.snapshot_value()?;
+        let seq: u64 = frame.get_observation_seq();
+        let Self {
+            compact_tracker, ..
+        } = self;
+        let mut compact: AiCompactSnapshot =
+            compact_tracker.render_recorded(snap, seq, (diff_since_seq, max_nodes, include_refs));
+        let _: &mut AiCompactSnapshot = compact
+            .set_dropped_since_last_read(frame.get_dropped_since_last_read())
+            .set_gap_detected(frame.get_gap_detected())
+            .set_redacted_field_count(frame.get_redacted_field_count());
+        Some(compact)
+    }
 }
 
 /// Background non-blocking HTTP/JSON worker implementation isolating all network I/O, auth checks, observation reads, and serialization off the UI thread.
@@ -234,6 +271,42 @@ impl DevBridgeObservationSlot {
 #[cfg(not(target_arch = "wasm32"))]
 /// Inherent implementation of [`BridgeWorkerState`].
 impl BridgeWorkerState {
+    /// Parses optional compact/diff query flags (`compact`, `diff_since_seq`, `max_nodes`, `include_refs`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw URL query string without the leading `?`.
+    ///
+    /// # Returns
+    ///
+    /// - `(bool, Option<u64>, usize, bool)` - `(enabled, diff_since_seq, max_nodes, include_refs)`.
+    #[must_use]
+    fn parse_compact_query(query: &str) -> (bool, Option<u64>, usize, bool) {
+        let compact_flag: bool = query
+            .split('&')
+            .find_map(|pair: &str| pair.strip_prefix(HTTP_QUERY_COMPACT_PREFIX))
+            .is_some_and(|val: &str| val == HTTP_QUERY_TRUE);
+        let diff_since_seq: Option<u64> = query
+            .split('&')
+            .find_map(|pair: &str| pair.strip_prefix(HTTP_QUERY_DIFF_SINCE_SEQ_PREFIX))
+            .and_then(|val: &str| val.parse::<u64>().ok());
+        let max_nodes: usize = query
+            .split('&')
+            .find_map(|pair: &str| pair.strip_prefix(HTTP_QUERY_MAX_NODES_PREFIX))
+            .and_then(|val: &str| val.parse::<usize>().ok())
+            .unwrap_or(0);
+        let include_refs: bool = query
+            .split('&')
+            .find_map(|pair: &str| pair.strip_prefix(HTTP_QUERY_INCLUDE_REFS_PREFIX))
+            .is_some_and(|val: &str| val == HTTP_QUERY_TRUE);
+        (
+            compact_flag || diff_since_seq.is_some(),
+            diff_since_seq,
+            max_nodes,
+            include_refs,
+        )
+    }
+
     /// Returns `true` when `addr` strictly targets a loopback interface (`127.*`, `[::1]`, or `localhost`).
     ///
     /// # Arguments
@@ -989,13 +1062,23 @@ impl BridgeWorkerState {
             {
                 return denied;
             }
-            let obs_opt: Option<AiObservationFrame> = match SafeSync::rwlock_write(observation_slot)
-            {
-                Some(mut guard) => guard.consume_latest(),
+            let (compact_mode, diff_since_seq, max_nodes, include_refs): (
+                bool,
+                Option<u64>,
+                usize,
+                bool,
+            ) = Self::parse_compact_query(query);
+            let payload_opt: Option<Value> = match SafeSync::rwlock_write(observation_slot) {
+                Some(mut guard) if compact_mode => guard
+                    .consume_compact(diff_since_seq, max_nodes, include_refs)
+                    .map(|obs: AiCompactSnapshot| to_value(obs).unwrap_or(Value::Null)),
+                Some(mut guard) => guard
+                    .consume_latest()
+                    .map(|obs: AiObservationFrame| to_value(obs).unwrap_or(Value::Null)),
                 None => None,
             };
-            let resp: AiSchemaResponse = match obs_opt {
-                Some(obs) => AiSchemaResponse::success_v2(to_value(obs).unwrap_or(Value::Null)),
+            let resp: AiSchemaResponse = match payload_opt {
+                Some(val) => AiSchemaResponse::success_v2(val),
                 None => AiSchemaResponse::failure_with_code(
                     ERR_CODE_NO_OBSERVATION,
                     ERR_NO_OBSERVATION.to_string(),
@@ -1015,6 +1098,19 @@ impl BridgeWorkerState {
             {
                 return denied;
             }
+            let (compact_mode, diff_since_seq, max_nodes, include_refs): (
+                bool,
+                Option<u64>,
+                usize,
+                bool,
+            ) = Self::parse_compact_query(query);
+            if compact_mode {
+                return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::CompactSnapshot {
+                    diff_since_seq,
+                    max_nodes,
+                    include_refs,
+                }));
+            }
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::Snapshot {
                 include_layout_tree: true,
             }));
@@ -1024,6 +1120,19 @@ impl BridgeWorkerState {
                 Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
             {
                 return denied;
+            }
+            let (compact_mode, diff_since_seq, max_nodes, include_refs): (
+                bool,
+                Option<u64>,
+                usize,
+                bool,
+            ) = Self::parse_compact_query(query);
+            if compact_mode {
+                return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::CompactSnapshot {
+                    diff_since_seq,
+                    max_nodes,
+                    include_refs,
+                }));
             }
             return BridgeWorkerRoute::UiRequest(Box::new(AiSchemaRequest::SnapshotV2 {
                 include_layout_tree: true,
@@ -1904,6 +2013,33 @@ impl DevAutomationBridge {
         guard.consume_latest()
     }
 
+    /// Consumes the latest coalesced observation locally in compact single-line or `~/+/-` semantic-diff mode.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    /// - `Option<u64>` - Optional baseline `observation_seq` to diff against.
+    /// - `usize` - Maximum emitted lines (`0` = unbounded).
+    /// - `bool` - Whether to include structured `nodes` ref mappings.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiCompactSnapshot>` - Latest compact observation payload when published.
+    #[must_use]
+    pub fn consume_compact_observation(
+        &self,
+        diff_since_seq: Option<u64>,
+        max_nodes: usize,
+        include_refs: bool,
+    ) -> Option<AiCompactSnapshot> {
+        let Self {
+            observation_slot, ..
+        } = self;
+        let mut guard: RwLockWriteGuard<'_, DevBridgeObservationSlot> =
+            SafeSync::rwlock_write(observation_slot)?;
+        guard.consume_compact(diff_since_seq, max_nodes, include_refs)
+    }
+
     /// Returns the actual bound loopback address if the dev inspector listener is active.
     ///
     /// # Arguments
@@ -2335,6 +2471,28 @@ impl DevAutomationBridge {
     /// - `Option<AiObservationFrame>` - Always `None`.
     #[must_use]
     pub const fn consume_observation(&self) -> Option<AiObservationFrame> {
+        None
+    }
+
+    /// Zero-cost no-op compact observation reader in release builds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge stub.
+    /// - `Option<u64>` - Ignored baseline sequence.
+    /// - `usize` - Ignored max node limit.
+    /// - `bool` - Ignored ref-inclusion flag.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AiCompactSnapshot>` - Always `None`.
+    #[must_use]
+    pub const fn consume_compact_observation(
+        &self,
+        _diff_since_seq: Option<u64>,
+        _max_nodes: usize,
+        _include_refs: bool,
+    ) -> Option<AiCompactSnapshot> {
         None
     }
 

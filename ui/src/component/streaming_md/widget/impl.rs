@@ -253,7 +253,7 @@ impl EuvStreamingMarkdown {
         let mut popover_host: NodeId = NodeId::default();
         let mut jump_row_node: NodeId = NodeId::default();
         let root: NodeId = if use_inner_scroll {
-            let handle_jump: SceneHandle = ctx.get_scene().clone();
+            let handle_jump: WeakSceneHandle = ctx.get_scene().downgrade();
             let jump_btn: NodeId = EuvButton::new(SMD_BTN_JUMP_LATEST.to_string(), base_tokens)
                 .small()
                 .on_click(move |_: &Event| {

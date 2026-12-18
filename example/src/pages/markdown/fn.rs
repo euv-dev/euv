@@ -848,9 +848,9 @@ pub(crate) fn mount_markdown_page(state: &ShowcaseState, tokens: ThemeTokens) ->
     let attached_move: Rc<Cell<Option<NodeId>>> = Rc::clone(&attached_scroll);
     let attached_on_scroll: Rc<Cell<Option<NodeId>>> = Rc::clone(&attached_scroll);
     let attached_effect: Rc<Cell<Option<NodeId>>> = Rc::clone(&attached_scroll);
-    let enter_scene: SceneHandle = md_ctx.get_scene().clone();
-    let move_scene: SceneHandle = md_ctx.get_scene().clone();
-    let scroll_scene: SceneHandle = md_ctx.get_scene().clone();
+    let enter_scene: WeakSceneHandle = md_ctx.get_scene().downgrade();
+    let move_scene: WeakSceneHandle = md_ctx.get_scene().downgrade();
+    let scroll_scene: WeakSceneHandle = md_ctx.get_scene().downgrade();
     let mut ctx_hooks: Context = md_ctx.clone();
     ctx_hooks.on_pointer_enter(page_node, move |_: &Event| {
         if attached_enter.get().is_some() {

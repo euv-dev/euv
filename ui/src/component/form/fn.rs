@@ -194,10 +194,15 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
     let scene: SceneHandle = ctx.get_scene().clone();
     let active_portal_slot: Rc<Cell<Option<(NodeId, NodeId)>>> = Rc::new(Cell::new(None));
     let overlay_id_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
-    let scene_open: SceneHandle = scene.clone();
-    let ctx_open: Context = ctx.clone();
+    let scene_open: WeakSceneHandle = scene.downgrade();
+    let vp_sig: Signal<Size> = ctx.get_viewport_size();
+    let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+    let platform: PlatformKind = ctx.get_platform();
     ctx.on_context_menu(input_node, move |ev: &Event| {
         let EventKind::ContextMenu(click_pt) = ev.get_kind() else {
+            return;
+        };
+        let Some(strong_scene) = scene_open.upgrade() else {
             return;
         };
         let state_snap: Option<(bool, bool, bool, bool, NodeId)> = scene_open.with_read(
@@ -257,7 +262,7 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
             return;
         }
         active_portal_slot.set(Some((root_id, portal_id)));
-        let close_scene: SceneHandle = scene_open.clone();
+        let close_scene: WeakSceneHandle = scene_open.clone();
         let close_portal_slot: Rc<Cell<Option<(NodeId, NodeId)>>> = Rc::clone(&active_portal_slot);
         let close_overlay_slot: Rc<Cell<u64>> = Rc::clone(&overlay_id_slot);
         let close_menu: Rc<dyn Fn()> = Rc::new(move || {
@@ -283,8 +288,8 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
         let palette: ThemePalette = live_tok.get_palette();
         let geometry: ThemeGeometry = live_tok.get_geometry();
         let card_surface: SurfaceColors = palette.surface(SurfaceRole::Card);
-        let vp: Size = ctx_open.get_viewport_size().get_untracked();
-        let safe: SafeAreaInsets = ctx_open.get_safe_area().get_untracked();
+        let vp: Size = vp_sig.get_untracked();
+        let safe: SafeAreaInsets = safe_sig.get_untracked();
         let vp_w: f32 = vp.get_width().max(320.0);
         let vp_h: f32 = vp.get_height().max(240.0);
         let min_x: f32 = safe.get_left() + INPUT_CTX_MENU_MARGIN;
@@ -300,7 +305,7 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
         let can_copy: bool = !password && has_sel;
         let can_paste: bool = !disabled;
         let can_select_all: bool = has_val;
-        let scene_cut: SceneHandle = scene_open.clone();
+        let scene_cut: WeakSceneHandle = scene_open.clone();
         let close_cut: Rc<dyn Fn()> = Rc::clone(&close_menu);
         let on_cut: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let (cut_opt, change_cb): (Option<String>, Option<(EventHandler, Event)>) = scene_cut
@@ -339,7 +344,7 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
             }
             close_cut();
         }));
-        let scene_copy: SceneHandle = scene_open.clone();
+        let scene_copy: WeakSceneHandle = scene_open.clone();
         let close_copy: Rc<dyn Fn()> = Rc::clone(&close_menu);
         let on_copy: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             let sel_opt: Option<String> = scene_copy.with_read(
@@ -357,11 +362,11 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
             }
             close_copy();
         }));
-        let scene_paste: SceneHandle = scene_open.clone();
+        let scene_paste: WeakSceneHandle = scene_open.clone();
         let close_paste: Rc<dyn Fn()> = Rc::clone(&close_menu);
         let on_paste: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             close_paste();
-            let scene_apply: SceneHandle = scene_paste.clone();
+            let scene_apply: WeakSceneHandle = scene_paste.clone();
             SystemCapabilities::request_clipboard(Rc::new(move |clip_opt: Option<String>| {
                 let Some(raw_clip) = clip_opt else {
                     return;
@@ -410,7 +415,7 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
                 Context::notify_frame_needed();
             }));
         }));
-        let scene_sel_all: SceneHandle = scene_open.clone();
+        let scene_sel_all: WeakSceneHandle = scene_open.clone();
         let close_sel_all: Rc<dyn Fn()> = Rc::clone(&close_menu);
         let on_select_all: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
             scene_sel_all.with_write(
@@ -465,6 +470,7 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
             Space::Margin(Edges::symmetric(2.0, 0.0))
             Paint::Background(palette.get_border())
         };
+        let ctx_open: Context = Context::new(strong_scene, platform);
         let menu_content: NodeId = Context::with(ctx_open.clone(), || {
             let cut_row: NodeId = build_input_ctx_menu_row(
                 INPUT_CTX_LABEL_CUT,

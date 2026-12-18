@@ -1508,7 +1508,7 @@ impl EuvRangeSlider {
                 }
             }
         };
-        let scene_down: SceneHandle = ctx.get_scene().clone();
+        let scene_down: WeakSceneHandle = ctx.get_scene().downgrade();
         let drag_down: Rc<Cell<bool>> = Rc::clone(&dragging);
         let thumb_down: Rc<Cell<bool>> = Rc::clone(&active_thumb_high);
         let split_down: Rc<Cell<Option<f32>>> = Rc::clone(&pending_split);
@@ -1561,7 +1561,7 @@ impl EuvRangeSlider {
                 );
             }
         });
-        let scene_move: SceneHandle = ctx.get_scene().clone();
+        let scene_move: WeakSceneHandle = ctx.get_scene().downgrade();
         let drag_move: Rc<Cell<bool>> = Rc::clone(&dragging);
         let thumb_move: Rc<Cell<bool>> = Rc::clone(&active_thumb_high);
         let split_move: Rc<Cell<Option<f32>>> = Rc::clone(&pending_split);
@@ -1599,7 +1599,7 @@ impl EuvRangeSlider {
                 );
             }
         });
-        let scene_up: SceneHandle = ctx.get_scene().clone();
+        let scene_up: WeakSceneHandle = ctx.get_scene().downgrade();
         let drag_up: Rc<Cell<bool>> = Rc::clone(&dragging);
         let split_up: Rc<Cell<Option<f32>>> = Rc::clone(&pending_split);
         ctx.on_pointer_up(track_node, move |_: &Event| {
@@ -1612,7 +1612,7 @@ impl EuvRangeSlider {
                 (),
             );
         });
-        let scene_cancel: SceneHandle = ctx.get_scene().clone();
+        let scene_cancel: WeakSceneHandle = ctx.get_scene().downgrade();
         let drag_cancel: Rc<Cell<bool>> = Rc::clone(&dragging);
         let split_cancel: Rc<Cell<Option<f32>>> = Rc::clone(&pending_split);
         ctx.on_pointer_cancel(track_node, move |_: &Event| {
@@ -1625,7 +1625,7 @@ impl EuvRangeSlider {
                 (),
             );
         });
-        let scene_key: SceneHandle = ctx.get_scene().clone();
+        let scene_key: WeakSceneHandle = ctx.get_scene().downgrade();
         let thumb_key: Rc<Cell<bool>> = Rc::clone(&active_thumb_high);
         ctx.on_key(track_node, move |ui_event: &Event| {
             if disabled {

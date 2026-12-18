@@ -1109,7 +1109,7 @@ impl EuvChatThread {
         let mut list_host: NodeId = NodeId::default();
         let mut bottom_anchor: NodeId = NodeId::default();
         let mut jump_row_node: NodeId = NodeId::default();
-        let handle_jump: SceneHandle = ctx.get_scene().clone();
+        let handle_jump: WeakSceneHandle = ctx.get_scene().downgrade();
         let jump_btn: NodeId = EuvButton::new(CHAT_BTN_JUMP_LATEST.to_string(), base_tokens)
             .small()
             .on_click(move |_: &Event| {
@@ -1743,8 +1743,8 @@ impl EuvChatComposer {
             ctx.append_many(attach_row, attach_chips.as_slice());
         }
         attach_input_context_menu(input_node, base_tokens);
-        let handle_key: SceneHandle = ctx.get_scene().clone();
-        let handle_btn_clear: SceneHandle = ctx.get_scene().clone();
+        let handle_key: WeakSceneHandle = ctx.get_scene().downgrade();
+        let handle_btn_clear: WeakSceneHandle = ctx.get_scene().downgrade();
         ctx.on_key(input_node, move |ui_event: &Event| {
             if disabled {
                 return;
@@ -1875,7 +1875,7 @@ impl EuvChatComposer {
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
                 let send_cb_local: Option<ChatSendCallback> = send_cb_btn.as_ref().map(Rc::clone);
                 let stop_cb_local: Option<ChatActionCallback> = stop_cb_btn.as_ref().map(Rc::clone);
-                let handle_btn_local: SceneHandle = handle_btn_clear.clone();
+                let handle_btn_local: WeakSceneHandle = handle_btn_clear.clone();
                 let btn_nodes: Vec<NodeId> = Context::with(ctx_btn.clone(), || {
                     let live_pal: ThemePalette = tok.get_palette();
                     let icon_st: Style = style! {

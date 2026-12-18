@@ -1582,7 +1582,287 @@ fn mount_perf_probe_scene(app: &mut App, tick_sig: Signal<u32>) {
     });
 }
 
-/// Runs Suite 3 (`perf_non_regression`): real cold TTFF, p50/p95/p99 frame latency, steady-state allocations, and Idle settle FPS.
+/// Returns the default verifier version stamped when deserializing legacy v1 reports.
+///
+/// # Returns
+///
+/// - `String` - Canonical verifier version string.
+#[must_use]
+pub(crate) fn default_verifier_version() -> String {
+    VERIFY_PROTOCOL_VERIFIER_VERSION.to_string()
+}
+
+/// Returns the default maximum live idle RSS budget in bytes.
+///
+/// # Returns
+///
+/// - `u64` - Default idle RSS ceiling in bytes.
+#[must_use]
+pub(crate) const fn default_max_idle_rss_bytes() -> u64 {
+    VERIFY_DEFAULT_MAX_IDLE_RSS_BYTES
+}
+
+/// Returns the default maximum 95th-percentile long-scroll latency budget in milliseconds.
+///
+/// # Returns
+///
+/// - `f64` - Default long-scroll latency ceiling in milliseconds.
+#[must_use]
+pub(crate) const fn default_max_long_scroll_p95_ms() -> f64 {
+    VERIFY_DEFAULT_MAX_LONG_SCROLL_P95_MS
+}
+
+/// Returns the default minimum required consecutive soak frames completed without error.
+///
+/// # Returns
+///
+/// - `u64` - Default minimum soak frame count.
+#[must_use]
+pub(crate) const fn default_min_soak_frames() -> u64 {
+    VERIFY_DEFAULT_MIN_SOAK_FRAMES
+}
+
+/// Returns the default maximum 95th-percentile soak-window frame latency budget in milliseconds.
+///
+/// # Returns
+///
+/// - `f64` - Default soak latency ceiling in milliseconds.
+#[must_use]
+pub(crate) const fn default_max_soak_latency_p95_ms() -> f64 {
+    VERIFY_DEFAULT_MAX_SOAK_LATENCY_P95_MS
+}
+
+/// Appends a single `perf_non_regression` error failure record.
+///
+/// # Arguments
+///
+/// - `&mut Vec<VerifyFailure>` - Target failure list.
+/// - `&str` - Canonical rule identifier.
+/// - `String` - Expected threshold label.
+/// - `String` - Actual measured value label.
+fn push_perf_failure(
+    failures: &mut Vec<VerifyFailure>,
+    rule_id: &str,
+    expected: String,
+    actual: String,
+) {
+    failures.push(VerifyFailure::new(
+        VERIFY_SUITE_KEY_PERF.to_string(),
+        rule_id.to_string(),
+        VerifySeverity::Error,
+        expected,
+        actual,
+        VERIFY_ROUTE_PERF.to_string(),
+        None,
+    ));
+}
+
+/// Evaluates measured live idle CPU and RSS values against `tol`, returning `true` if any violation occurred.
+///
+/// # Arguments
+///
+/// - `&PerfNonRegressionSuiteReport` - Performance suite report containing optional live idle metrics.
+/// - `VerifyBaselineTolerances` - Active tolerance ceilings.
+/// - `&mut Vec<VerifyFailure>` - Target failure accumulator.
+///
+/// # Returns
+///
+/// - `bool` - `true` when one or more idle resource ceilings were violated.
+fn append_perf_idle_resource_failures(
+    perf: &PerfNonRegressionSuiteReport,
+    tol: VerifyBaselineTolerances,
+    failures: &mut Vec<VerifyFailure>,
+) -> bool {
+    let mut failed: bool = false;
+    if let Some(&idle_cpu) = perf.get_idle_cpu_percent().as_measured()
+        && idle_cpu > tol.get_max_idle_cpu_percent()
+    {
+        failed = true;
+        push_perf_failure(
+            failures,
+            VERIFY_RULE_PERF_IDLE_CPU,
+            format!("<= {:.2}%", tol.get_max_idle_cpu_percent()),
+            format!("{idle_cpu:.4}%"),
+        );
+    }
+    if let Some(&idle_rss) = perf.get_idle_rss_bytes().as_measured()
+        && (idle_rss == 0 || idle_rss > tol.get_max_idle_rss_bytes())
+    {
+        failed = true;
+        push_perf_failure(
+            failures,
+            VERIFY_RULE_PERF_IDLE_RSS,
+            format!("1..={} B", tol.get_max_idle_rss_bytes()),
+            format!("{idle_rss} B"),
+        );
+    }
+    failed
+}
+
+/// Evaluates soak-window frame completion and live node drift invariants, returning `true` on failure.
+///
+/// # Arguments
+///
+/// - `u64` - Consecutive soak frames completed without error.
+/// - `u64` - Absolute change in live `SceneTree` node count across the soak window.
+/// - `u64` - Minimum required completed soak frames.
+/// - `&mut Vec<VerifyFailure>` - Target failure accumulator.
+///
+/// # Returns
+///
+/// - `bool` - `true` when soak frames were insufficient or live node count drifted.
+fn append_perf_soak_failures(
+    frames: u64,
+    drift: u64,
+    min_frames: u64,
+    failures: &mut Vec<VerifyFailure>,
+) -> bool {
+    let mut failed: bool = false;
+    if frames < min_frames {
+        failed = true;
+        push_perf_failure(
+            failures,
+            VERIFY_RULE_PERF_SOAK_FRAMES,
+            format!(">= {min_frames}"),
+            frames.to_string(),
+        );
+    }
+    if drift > 0 {
+        failed = true;
+        push_perf_failure(
+            failures,
+            VERIFY_RULE_PERF_SOAK_NODE_DRIFT,
+            VERIFY_EXPECTED_ZERO.to_string(),
+            drift.to_string(),
+        );
+    }
+    failed
+}
+
+/// Executes a continuous `VERIFY_SOAK_FRAME_COUNT`-frame soak probe on an already-mounted app.
+///
+/// # Arguments
+///
+/// - `&mut App` - Warmed headless probe application.
+/// - `Signal<u32>` - Reactive tick counter mutated once per soak frame.
+///
+/// # Returns
+///
+/// - `(u64, u64, MeasuredValue<f64>)` - `(frames_completed, live_node_drift, latency_p95_ms)`.
+fn run_soak_stability_probe(
+    app: &mut App,
+    tick_sig: Signal<u32>,
+) -> (u64, u64, MeasuredValue<f64>) {
+    let start_nodes: usize = app.get_scene().with_read(SceneTree::live_node_count, 0);
+    let mut completed: u64 = 0;
+    let mut samples: Vec<f64> = Vec::with_capacity(VERIFY_SOAK_FRAME_COUNT as usize);
+    for step in 0..VERIFY_SOAK_FRAME_COUNT {
+        #[cfg(not(target_arch = "wasm32"))]
+        let t0: Instant = Instant::now();
+        #[cfg(target_arch = "wasm32")]
+        let t0_ms: Option<f64> = wasm_now_ms();
+        let _: bool = tick_sig.set(step + 100);
+        if app.step_frame().is_ok() {
+            completed += 1;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let ms: f64 = (t0.elapsed().as_nanos() as f64) / 1_000_000.0;
+            samples.push(ms.max(0.001));
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let (Some(start_ms), Some(end_ms)) = (t0_ms, wasm_now_ms()) {
+            samples.push((end_ms - start_ms).max(0.001));
+        }
+    }
+    let end_nodes: usize = app.get_scene().with_read(SceneTree::live_node_count, 0);
+    let drift: u64 = end_nodes.abs_diff(start_nodes) as u64;
+    #[cfg(not(target_arch = "wasm32"))]
+    let p95: MeasuredValue<f64> = MeasuredValue::measured(percentile_ms(&mut samples, 0.95));
+    #[cfg(target_arch = "wasm32")]
+    let p95: MeasuredValue<f64> = if samples.is_empty() {
+        MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT)
+    } else {
+        MeasuredValue::measured(percentile_ms(&mut samples, 0.95))
+    };
+    (completed, drift, p95)
+}
+
+/// Measures 95th-percentile frame latency while scrolling across a 200-row vertical `ScrollView`.
+///
+/// # Returns
+///
+/// - `MeasuredValue<f64>` - Measured p95 long-scroll frame latency in milliseconds, or `Unobservable` on `wasm32` without a clock.
+#[must_use]
+fn probe_long_scroll_latency_p95_ms() -> MeasuredValue<f64> {
+    #[cfg(target_arch = "wasm32")]
+    if wasm_now_ms().is_none() {
+        return MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT);
+    }
+    #[cfg(target_arch = "wasm32")]
+    let platform: PlatformKind = PlatformKind::Web;
+    #[cfg(not(target_arch = "wasm32"))]
+    let platform: PlatformKind = PlatformKind::MacOs;
+    reset_verify_reactive_runtime();
+    let sc_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let mut samples: Vec<f64> = Vec::with_capacity(VERIFY_LONG_SCROLL_MEASURE_STEPS);
+    if let Ok(mut app) = create_probe_app(platform, 640, 360, 1.0, SafeAreaInsets::default()) {
+        let sc_writer: Rc<Cell<NodeId>> = Rc::clone(&sc_cell);
+        let _: NodeId = app.mount(move || {
+            let mut ctx: Context = Context::current();
+            let sc: NodeId = ctx.scroll_view(
+                Style::default()
+                    .column()
+                    .width(Length::Number(640.0))
+                    .height(Length::Number(360.0))
+                    .background(COLOR_WHITE),
+            );
+            for idx in 0..VERIFY_LONG_SCROLL_ROW_COUNT {
+                let row: NodeId = ctx.view(
+                    Style::default()
+                        .width(Length::Number(640.0))
+                        .height(Length::Number(32.0))
+                        .flex_shrink(0.0),
+                );
+                let label: NodeId = ctx.text(
+                    format!("{VERIFY_PROBE_ITEM_PREFIX} #{idx}"),
+                    Style::default(),
+                );
+                ctx.append(row, label);
+                ctx.append(sc, row);
+            }
+            sc_writer.set(sc);
+            sc
+        });
+        let _: Result<FrameStats, PlatformError> = app.step_frame();
+        let sc: NodeId = sc_cell.get();
+        let total_steps: usize = VERIFY_LONG_SCROLL_WARMUP_STEPS + VERIFY_LONG_SCROLL_MEASURE_STEPS;
+        for step in 0..total_steps {
+            let offset_y: f32 = ((step as f32) * 180.0) % 5400.0;
+            #[cfg(not(target_arch = "wasm32"))]
+            let t0: Instant = Instant::now();
+            #[cfg(target_arch = "wasm32")]
+            let t0_ms: f64 = wasm_now_ms().unwrap_or(0.0);
+            app.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.set_scroll_offset(sc, Point::new(0.0, offset_y));
+                },
+                (),
+            );
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            if step >= VERIFY_LONG_SCROLL_WARMUP_STEPS {
+                #[cfg(not(target_arch = "wasm32"))]
+                let ms: f64 = (t0.elapsed().as_nanos() as f64) / 1_000_000.0;
+                #[cfg(target_arch = "wasm32")]
+                let ms: f64 = wasm_now_ms().unwrap_or(t0_ms) - t0_ms;
+                samples.push(ms.max(0.001));
+            }
+        }
+    }
+    MeasuredValue::measured(percentile_ms(&mut samples, 0.95).max(0.001))
+}
+
+/// Runs Suite 3 (`perf_non_regression`): real cold TTFF, p50/p95/p99 frame latency, long-scroll latency, soak stability, steady-state allocations, and idle settle FPS.
 ///
 /// # Arguments
 ///
@@ -1598,6 +1878,9 @@ fn probe_perf_non_regression_suite(
     let started: Instant = Instant::now();
     #[cfg(target_arch = "wasm32")]
     let started_ms: Option<f64> = wasm_now_ms();
+    let mut soak_frames_val: MeasuredValue<u64> = MeasuredValue::measured(0);
+    let mut soak_drift_val: MeasuredValue<u64> = MeasuredValue::measured(0);
+    let mut soak_p95_val: MeasuredValue<f64> = MeasuredValue::measured(0.0);
     #[cfg(not(target_arch = "wasm32"))]
     let (p50_val, p95_val, p99_val, ttff_val): (
         MeasuredValue<f64>,
@@ -1646,6 +1929,11 @@ fn probe_perf_non_regression_suite(
                 let ms: f64 = (t0.elapsed().as_nanos() as f64) / 1_000_000.0;
                 frame_samples.push(ms.max(0.001));
             }
+            let (s_frames, s_drift, s_p95): (u64, u64, MeasuredValue<f64>) =
+                run_soak_stability_probe(&mut app, tick_sig);
+            soak_frames_val = MeasuredValue::measured(s_frames);
+            soak_drift_val = MeasuredValue::measured(s_drift);
+            soak_p95_val = s_p95;
         }
         let p50: f64 = percentile_ms(&mut frame_samples, 0.50);
         let p95: f64 = percentile_ms(&mut frame_samples, 0.95);
@@ -1697,6 +1985,11 @@ fn probe_perf_non_regression_suite(
                 let ms: f64 = (wasm_now_ms().unwrap_or(t0) - t0).max(0.001);
                 frame_samples.push(ms);
             }
+            let (s_frames, s_drift, s_p95): (u64, u64, MeasuredValue<f64>) =
+                run_soak_stability_probe(&mut app, tick_sig);
+            soak_frames_val = MeasuredValue::measured(s_frames);
+            soak_drift_val = MeasuredValue::measured(s_drift);
+            soak_p95_val = s_p95;
         }
         let p50: f64 = percentile_ms(&mut frame_samples, 0.50);
         let p95: f64 = percentile_ms(&mut frame_samples, 0.95);
@@ -1708,6 +2001,9 @@ fn probe_perf_non_regression_suite(
             MeasuredValue::measured(median_ttff),
         )
     } else {
+        soak_frames_val = MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT);
+        soak_drift_val = MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT);
+        soak_p95_val = MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT);
         (
             MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT),
             MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT),
@@ -1715,6 +2011,7 @@ fn probe_perf_non_regression_suite(
             MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT),
         )
     };
+    let long_scroll_p95_val: MeasuredValue<f64> = probe_long_scroll_latency_p95_ms();
     reset_verify_reactive_runtime();
     let steady_alloc_val: MeasuredValue<u64> = if is_verify_allocator_installed() {
         let count_sig: Signal<u32> = Signal::new(0);
@@ -1862,6 +2159,12 @@ fn probe_perf_non_regression_suite(
             None,
         ));
     }
+    if let (Some(&s_frames), Some(&s_drift)) =
+        (soak_frames_val.as_measured(), soak_drift_val.as_measured())
+        && append_perf_soak_failures(s_frames, s_drift, VERIFY_DEFAULT_MIN_SOAK_FRAMES, failures)
+    {
+        suite_failed = true;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let elapsed_ms: u64 = elapsed_ms_since(started);
     #[cfg(target_arch = "wasm32")]
@@ -1886,6 +2189,11 @@ fn probe_perf_non_regression_suite(
         idle_present_fps: MeasuredValue::measured(idle_present_fps),
         idle_redraw_count: MeasuredValue::measured(idle_redraw_count),
         idle_cpu_percent: MeasuredValue::unobservable(VERIFY_REASON_HEADLESS_CPU_OS),
+        idle_rss_bytes: MeasuredValue::unobservable(VERIFY_REASON_HEADLESS_RSS_OS),
+        long_scroll_latency_p95_ms: long_scroll_p95_val,
+        soak_frames_completed: soak_frames_val,
+        soak_live_node_drift: soak_drift_val,
+        soak_latency_p95_ms: soak_p95_val,
     }
 }
 
@@ -2564,19 +2872,46 @@ pub(crate) fn evaluate_against_baseline(
                 None,
             ));
         }
-        if let Some(&idle_cpu) = perf.get_idle_cpu_percent().as_measured()
-            && idle_cpu > tol.get_max_idle_cpu_percent()
-        {
-            reg_failures.push(VerifyFailure::new(
-                VERIFY_SUITE_KEY_PERF.to_string(),
-                VERIFY_RULE_PERF_IDLE_CPU.to_string(),
-                VerifySeverity::Error,
-                format!("<= {:.2}%", tol.get_max_idle_cpu_percent()),
-                format!("{idle_cpu:.4}%"),
-                VERIFY_ROUTE_PERF.to_string(),
-                None,
-            ));
+        let _: bool = append_perf_idle_resource_failures(perf, tol, &mut reg_failures);
+        for (rule_id, metric, max_ms) in [
+            (
+                VERIFY_RULE_PERF_LONG_SCROLL_P95,
+                perf.get_long_scroll_latency_p95_ms(),
+                tol.get_max_long_scroll_latency_p95_ms(),
+            ),
+            (
+                VERIFY_RULE_PERF_SOAK_P95,
+                perf.get_soak_latency_p95_ms(),
+                tol.get_max_soak_latency_p95_ms(),
+            ),
+        ] {
+            if let Some(&actual_ms) = metric.as_measured()
+                && (actual_ms <= 0.0 || !actual_ms.is_finite() || actual_ms > max_ms)
+            {
+                push_perf_failure(
+                    &mut reg_failures,
+                    rule_id,
+                    format!("<= {max_ms:.2} ms"),
+                    format!("{actual_ms:.4} ms"),
+                );
+            }
         }
+        let soak_frames_val: u64 = perf
+            .get_soak_frames_completed()
+            .as_measured()
+            .copied()
+            .unwrap_or(tol.get_min_soak_frames());
+        let soak_drift_val: u64 = perf
+            .get_soak_live_node_drift()
+            .as_measured()
+            .copied()
+            .unwrap_or(0);
+        let _: bool = append_perf_soak_failures(
+            soak_frames_val,
+            soak_drift_val,
+            tol.get_min_soak_frames(),
+            &mut reg_failures,
+        );
     }
     let vis: &VisualQualitySuiteReport = suites.get_visual_quality();
     if vis.get_status() != VerifySuiteStatus::Skipped {
@@ -2773,6 +3108,9 @@ pub(crate) fn validate_verify_report_structure(
             report.get_schema_version()
         ));
     }
+    if report.get_verifier_version().trim().is_empty() {
+        errs.push(VERIFY_ERR_VERIFIER_VERSION_EMPTY.to_string());
+    }
     if report.get_commit_sha().trim().is_empty() {
         errs.push("commit_sha must not be empty".to_string());
     }
@@ -2823,6 +3161,13 @@ pub(crate) fn validate_verify_report_structure(
             errs.push("idle_cpu_percent cannot be measured in headless_cpu mode".to_string());
         }
         if suites
+            .get_perf_non_regression()
+            .get_idle_rss_bytes()
+            .is_measured()
+        {
+            errs.push(VERIFY_ERR_IDLE_RSS_HEADLESS.to_string());
+        }
+        if suites
             .get_visual_quality()
             .get_gpu_validation_errors()
             .is_measured()
@@ -2844,6 +3189,11 @@ pub(crate) fn validate_verify_report_structure(
             (VERIFY_METRIC_LABEL_P95, perf.get_frame_latency_p95_ms()),
             (VERIFY_METRIC_LABEL_P99, perf.get_frame_latency_p99_ms()),
             (VERIFY_METRIC_LABEL_TTFF, perf.get_cold_ttff_ms()),
+            (
+                VERIFY_METRIC_LABEL_LONG_SCROLL_P95,
+                perf.get_long_scroll_latency_p95_ms(),
+            ),
+            (VERIFY_METRIC_LABEL_SOAK_P95, perf.get_soak_latency_p95_ms()),
         ] {
             match val.as_measured() {
                 Some(&num) if num <= 0.0 || !num.is_finite() => {
@@ -2853,6 +3203,19 @@ pub(crate) fn validate_verify_report_structure(
                     errs.push(format!("{label} cannot be unobservable on pass verdict"));
                 }
                 _ => {}
+            }
+        }
+        if perf.get_idle_rss_bytes().as_measured() == Some(&0) {
+            errs.push(VERIFY_ERR_IDLE_RSS_ZERO.to_string());
+        }
+        if report.get_verdict() == VerifyVerdict::Pass {
+            if !perf.get_soak_frames_completed().is_measured() {
+                errs.push(VERIFY_ERR_SOAK_FRAMES_UNOBS.to_string());
+            }
+            match perf.get_soak_live_node_drift().as_measured() {
+                None => errs.push(VERIFY_ERR_SOAK_DRIFT_UNOBS.to_string()),
+                Some(&drift) if drift > 0 => errs.push(VERIFY_ERR_SOAK_DRIFT_NONZERO.to_string()),
+                Some(_) => {}
             }
         }
     }
@@ -3095,6 +3458,7 @@ pub(crate) fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyPr
     };
     let mut report: VerifyProtocolReportV1 = VerifyProtocolReportV1 {
         schema_version: VERIFY_PROTOCOL_SCHEMA_V1.to_string(),
+        verifier_version: VERIFY_PROTOCOL_VERIFIER_VERSION.to_string(),
         commit_sha,
         platform: host_platform_tag(),
         execution_mode: VerifyExecutionMode::HeadlessCpu,
@@ -3222,6 +3586,7 @@ fn isolated_worker_failure_report(config: &VerifyRunConfig) -> VerifyProtocolRep
     );
     let mut report: VerifyProtocolReportV1 = VerifyProtocolReportV1 {
         schema_version: VERIFY_PROTOCOL_SCHEMA_V1.to_string(),
+        verifier_version: VERIFY_PROTOCOL_VERIFIER_VERSION.to_string(),
         commit_sha: config.get_commit_sha().clone(),
         platform: host_platform_tag(),
         execution_mode: VerifyExecutionMode::HeadlessCpu,
@@ -3381,11 +3746,31 @@ pub(crate) fn run_live_verify_protocol_with_config(
         }
     }
     if suite_filter.includes_perf() {
+        let cpu_metric: MeasuredValue<f64> = hooks
+            .and_then(AiAppHooks::read_idle_cpu_percent)
+            .filter(|val: &f64| val.is_finite() && *val >= 0.0)
+            .map(MeasuredValue::measured)
+            .unwrap_or_else(|| MeasuredValue::unobservable(VERIFY_REASON_LIVE_NO_CPU_SAMPLER));
+        let rss_metric: MeasuredValue<u64> = hooks
+            .and_then(AiAppHooks::read_idle_rss_bytes)
+            .filter(|val: &u64| *val > 0)
+            .map(MeasuredValue::measured)
+            .unwrap_or_else(|| MeasuredValue::unobservable(VERIFY_REASON_LIVE_NO_RSS_SAMPLER));
+        let tol: VerifyBaselineTolerances = config
+            .baseline_value()
+            .map(VerifyBaselineV1::get_tolerances)
+            .unwrap_or_default();
+        let mut live_perf_failures: Vec<VerifyFailure> = Vec::new();
         let perf: &mut PerfNonRegressionSuiteReport =
             report.get_mut_suites().get_mut_perf_non_regression();
-        let _: &mut PerfNonRegressionSuiteReport = perf.set_idle_cpu_percent(
-            MeasuredValue::unobservable(VERIFY_REASON_LIVE_NO_CPU_SAMPLER),
-        );
+        let _: &mut PerfNonRegressionSuiteReport = perf
+            .set_idle_cpu_percent(cpu_metric)
+            .set_idle_rss_bytes(rss_metric);
+        if append_perf_idle_resource_failures(perf, tol, &mut live_perf_failures) {
+            let _: &mut PerfNonRegressionSuiteReport = perf.set_status(VerifySuiteStatus::Fail);
+            report.get_mut_failures().extend(live_perf_failures);
+            let _: &mut VerifyProtocolReportV1 = report.set_verdict(VerifyVerdict::Fail);
+        }
     }
     if suite_filter.includes_visual() {
         let ghost_metric: MeasuredValue<u64> = if suite_filter == VerifySuiteFilter::ThreeD {
@@ -3985,7 +4370,8 @@ pub(crate) fn dispatch_ai_protocol_json(
         VERIFY_OP_DIAGNOSTICS
         | VERIFY_OP_EXPLAIN_HIT_TEST
         | VERIFY_OP_AUDIT_ANOMALIES
-        | VERIFY_OP_CAPTURE_SCREENSHOT => match app {
+        | VERIFY_OP_CAPTURE_SCREENSHOT
+        | VERIFY_OP_COMPACT_SNAPSHOT => match app {
             Some(live_app) => match from_value::<AiSchemaRequest>(parsed.clone()) {
                 Ok(req) => {
                     let resp: AiSchemaResponse =
@@ -4047,7 +4433,7 @@ pub(crate) fn dispatch_ai_protocol_json(
 /// # Returns
 ///
 /// - `String` - Normalized JSON response string.
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 #[must_use]
 pub(crate) fn dispatch_headless_ai_protocol_json(request_json: &str) -> String {
     dispatch_ai_protocol_json(None, None, request_json)

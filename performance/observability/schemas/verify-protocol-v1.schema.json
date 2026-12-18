@@ -7,6 +7,7 @@
   "additionalProperties": false,
   "required": [
     "schema_version",
+    "verifier_version",
     "commit_sha",
     "platform",
     "execution_mode",
@@ -99,6 +100,7 @@
   },
   "properties": {
     "schema_version": { "const": "euv-verify-protocol/v1" },
+    "verifier_version": { "type": "string", "minLength": 1 },
     "commit_sha": { "type": "string", "minLength": 1 },
     "platform": { "type": "string", "minLength": 1 },
     "execution_mode": {
@@ -208,7 +210,12 @@
             "idle_live_fps",
             "idle_present_fps",
             "idle_redraw_count",
-            "idle_cpu_percent"
+            "idle_cpu_percent",
+            "idle_rss_bytes",
+            "long_scroll_latency_p95_ms",
+            "soak_frames_completed",
+            "soak_live_node_drift",
+            "soak_latency_p95_ms"
           ],
           "properties": {
             "status": { "$ref": "#/$defs/suiteStatus" },
@@ -221,7 +228,12 @@
             "idle_live_fps": { "$ref": "#/$defs/measuredF64" },
             "idle_present_fps": { "$ref": "#/$defs/measuredF64" },
             "idle_redraw_count": { "$ref": "#/$defs/measuredU64" },
-            "idle_cpu_percent": { "$ref": "#/$defs/measuredF64" }
+            "idle_cpu_percent": { "$ref": "#/$defs/measuredF64" },
+            "idle_rss_bytes": { "$ref": "#/$defs/measuredU64" },
+            "long_scroll_latency_p95_ms": { "$ref": "#/$defs/measuredF64" },
+            "soak_frames_completed": { "$ref": "#/$defs/measuredU64" },
+            "soak_live_node_drift": { "$ref": "#/$defs/measuredU64" },
+            "soak_latency_p95_ms": { "$ref": "#/$defs/measuredF64" }
           }
         },
         "visual_quality": {

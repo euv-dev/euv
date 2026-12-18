@@ -845,12 +845,12 @@ impl EuvAppShell {
     ///
     /// # Arguments
     ///
-    /// - `&SceneHandle` - Shared scene handle.
+    /// - `&WeakSceneHandle` - Shared scene handle.
     /// - `NodeId` - Managed router outlet host node handle.
     /// - `&Rc<RefCell<Vec<NodeId>>>` - Deduplication registry of already-hooked scroll wrappers.
     /// - `&ChromeScrollObserver` - Shared scroll observer handle.
     fn attach_outlet_scroll_observers(
-        scene: &SceneHandle,
+        scene: &WeakSceneHandle,
         outlet_host: NodeId,
         hooked: &Rc<RefCell<Vec<NodeId>>>,
         observer: &ChromeScrollObserver,
@@ -1129,7 +1129,7 @@ impl EuvAppShell {
             },
             (),
         );
-        let scene_hover: SceneHandle = ctx.get_scene().clone();
+        let scene_hover: WeakSceneHandle = ctx.get_scene().downgrade();
         let hov_h: Rc<Cell<bool>> = Rc::clone(&hovered_state);
         let prs_h: Rc<Cell<bool>> = Rc::clone(&pressed_state);
         ctx.on_hover(node_id, move |ui_event: &Event| {
@@ -1153,7 +1153,7 @@ impl EuvAppShell {
                 (),
             );
         });
-        let scene_down: SceneHandle = ctx.get_scene().clone();
+        let scene_down: WeakSceneHandle = ctx.get_scene().downgrade();
         let hov_d: Rc<Cell<bool>> = Rc::clone(&hovered_state);
         let prs_d: Rc<Cell<bool>> = Rc::clone(&pressed_state);
         ctx.on_pointer_down(node_id, move |_: &Event| {
@@ -1169,7 +1169,7 @@ impl EuvAppShell {
                 (),
             );
         });
-        let scene_up: SceneHandle = ctx.get_scene().clone();
+        let scene_up: WeakSceneHandle = ctx.get_scene().downgrade();
         let hov_u: Rc<Cell<bool>> = Rc::clone(&hovered_state);
         let prs_u: Rc<Cell<bool>> = Rc::clone(&pressed_state);
         ctx.on_pointer_up(node_id, move |_: &Event| {
@@ -1185,7 +1185,7 @@ impl EuvAppShell {
                 (),
             );
         });
-        let scene_cancel: SceneHandle = ctx.get_scene().clone();
+        let scene_cancel: WeakSceneHandle = ctx.get_scene().downgrade();
         let hov_c: Rc<Cell<bool>> = Rc::clone(&hovered_state);
         let prs_c: Rc<Cell<bool>> = Rc::clone(&pressed_state);
         ctx.on_pointer_cancel(node_id, move |_: &Event| {
@@ -1531,7 +1531,7 @@ impl ShellChromePreRevealTargets {
             return;
         }
         EuvAppShell::attach_outlet_scroll_observers(
-            self.get_handle(),
+            &self.get_handle().downgrade(),
             self.get_main_content(),
             self.get_hooked_scroll_nodes(),
             self.get_scroll_observer(),
@@ -2509,7 +2509,7 @@ impl EuvAppShell {
         let scroll_observer: ChromeScrollObserver = ChromeScrollObserver::new(
             auto_hide_enabled,
             auto_hide_chrome_signal,
-            ctx.get_scene().clone(),
+            ctx.get_scene().downgrade(),
             Rc::clone(&scroll_hide_state),
             ctx_fs_sig,
             menu_open,
@@ -2522,7 +2522,7 @@ impl EuvAppShell {
             });
         }
         if !has_managed_outlet {
-            let main_clamp_scene: SceneHandle = ctx.get_scene().clone();
+            let main_clamp_scene: WeakSceneHandle = ctx.get_scene().downgrade();
             let main_scroll_obs: ChromeScrollObserver = scroll_observer.clone();
             ctx.on_scroll(main_area, move |event_item: &Event| {
                 main_clamp_scene.with_write(
@@ -2540,12 +2540,12 @@ impl EuvAppShell {
             });
         } else if auto_hide_capable {
             Self::attach_outlet_scroll_observers(
-                ctx.get_scene(),
+                &ctx.get_scene().downgrade(),
                 main_content,
                 &hooked_scroll_nodes,
                 &scroll_observer,
             );
-            let scene_pe: SceneHandle = ctx.get_scene().clone();
+            let scene_pe: WeakSceneHandle = ctx.get_scene().downgrade();
             let hooked_pe: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&hooked_scroll_nodes);
             let obs_pe: ChromeScrollObserver = scroll_observer.clone();
             ctx.on_pointer_enter(main_area, move |_: &Event| {
@@ -2557,7 +2557,7 @@ impl EuvAppShell {
         let d_down_w: Rc<Cell<f32>> = drawer_drag_base_w.clone();
         let d_down_moved: Rc<Cell<bool>> = drawer_drag_moved.clone();
         let d_down_portal_left: Rc<Cell<f32>> = drawer_portal_left_cell.clone();
-        let h_down: SceneHandle = ctx.get_scene().clone();
+        let h_down: WeakSceneHandle = ctx.get_scene().downgrade();
         ctx.on_pointer_down(drawer_grabber, move |ui_event_primary: &Event| {
             if let EventKind::PointerDown(sample_point) = ui_event_primary.get_kind() {
                 h_down.with_write(
@@ -2587,7 +2587,7 @@ impl EuvAppShell {
             d_scrim_moved.set(false);
         });
         for target_node in [drawer_grabber, drawer_panel, drawer_portal].into_iter() {
-            let h_move: SceneHandle = ctx.get_scene().clone();
+            let h_move: WeakSceneHandle = ctx.get_scene().downgrade();
             let da_move: Rc<Cell<bool>> = drawer_drag_active.clone();
             let sx_move: Rc<Cell<f32>> = drawer_drag_start_x.clone();
             let bw_move: Rc<Cell<f32>> = drawer_drag_base_w.clone();
@@ -2631,7 +2631,7 @@ impl EuvAppShell {
                     );
                 }
             });
-            let h_up: SceneHandle = ctx.get_scene().clone();
+            let h_up: WeakSceneHandle = ctx.get_scene().downgrade();
             let da_up: Rc<Cell<bool>> = drawer_drag_active.clone();
             let sx_up: Rc<Cell<f32>> = drawer_drag_start_x.clone();
             let pl_up: Rc<Cell<f32>> = drawer_portal_left_cell.clone();
@@ -2708,7 +2708,7 @@ impl EuvAppShell {
                     (),
                 );
             });
-            let h_cancel: SceneHandle = ctx.get_scene().clone();
+            let h_cancel: WeakSceneHandle = ctx.get_scene().downgrade();
             let da_cancel: Rc<Cell<bool>> = drawer_drag_active.clone();
             let dm_cancel: Rc<Cell<bool>> = drawer_drag_moved.clone();
             ctx.on_pointer_cancel(target_node, move |_: &Event| {
@@ -2954,7 +2954,7 @@ impl EuvAppShell {
                         pre_reveal_crumb.sync_outlet_scroll_observers();
                     } else if auto_hide_capable && has_managed_outlet {
                         Self::attach_outlet_scroll_observers(
-                            &scene_crumb_hook,
+                            &scene_crumb_hook.downgrade(),
                             main_content,
                             &hooked_for_crumb,
                             &obs_for_crumb,
@@ -3194,7 +3194,7 @@ impl EuvAppShell {
                     auto_hide_active && !is_fullscreen && chrome_hidden.get();
                 if auto_hide_active && has_managed_outlet {
                     Self::attach_outlet_scroll_observers(
-                        &handle_layout,
+                        &handle_layout.downgrade(),
                         main_content,
                         &hooked_for_layout,
                         &scroll_obs_for_layout,

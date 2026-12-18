@@ -1072,7 +1072,7 @@ impl EuvSplitPane {
             let drag_move: Rc<Cell<bool>> = Rc::clone(&dragging);
             let moved_flag: Rc<Cell<bool>> = Rc::clone(&drag_moved);
             let origin_move: Rc<Cell<Option<Point>>> = Rc::clone(&down_origin);
-            let scene_move: SceneHandle = ctx.get_scene().clone();
+            let scene_move: WeakSceneHandle = ctx.get_scene().downgrade();
             ctx.on_pointer_move(target_node, move |ui_event: &Event| {
                 if !drag_move.get() {
                     return;

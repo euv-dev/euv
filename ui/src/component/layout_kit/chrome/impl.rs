@@ -475,7 +475,7 @@ impl EuvBackToTop {
         };
         let hovered: Signal<bool> = Signal::new(false);
         let pressed: Signal<bool> = Signal::new(false);
-        let scene_click: SceneHandle = ctx.get_scene().clone();
+        let scene_click: WeakSceneHandle = ctx.get_scene().downgrade();
         let on_enter = move |_: &Event| {
             let _: bool = hovered.set_if_changed(true);
         };
